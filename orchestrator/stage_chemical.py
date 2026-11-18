@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Callable
 
 from orchestrator import chemical_survey, extraction_state, live_base, resource_patches
+from orchestrator import session_semantics
 from orchestrator.oil_transaction import OilTransactionStore
 from orchestrator.game_bridge import GameBridge
 from orchestrator.parts_mall import MaterialShortage
@@ -584,6 +585,11 @@ def ensure_coal_mine(
                 component_ghost_count = (
                     len(ghost_records) if ghost_records is not None else 1
                 )
+            if session_semantics.integrate_semantics():
+                # Operation-session semantics: integrate types every pending
+                # coal mine as construction in flight; component diagnosis is
+                # deterministic-loop behaviour.
+                component_ghost_count = 1
             observed_nearby_count = (
                 len(ghost_records) if ghost_records is not None else None
             )

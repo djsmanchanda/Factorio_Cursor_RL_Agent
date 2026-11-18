@@ -75,6 +75,7 @@ _FAST_FILES = {
     "test_science_recipe_graph.py", "test_standing_stock_cap.py",
     "test_training_isolation.py",
     "test_teardown_storage_room.py", "test_starter_provider_retention.py",
+    "test_session_semantics.py",
     "test_test_taxonomy.py", "test_laya_coordinator_health.py", "test_undefined_names.py",
     "test_training_power.py", "test_training_rewards.py",
     "test_transport_occupancy.py",

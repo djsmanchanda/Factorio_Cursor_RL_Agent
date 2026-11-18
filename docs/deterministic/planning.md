@@ -25,6 +25,10 @@ These names describe intended responsibilities, not permission to build speculat
   persistence; diagnostics do not relax route legality.
 - Diagnose supply, delivery, inserter throughput, machine speed, and machine count in that order.
 - Repair existing capacity before duplicating it.
+  A compact steel seed tries the nearest legal direct-starter sites in survey
+  order until one candidate is collision-free, rather than giving up after the
+  first (2026-11-18: a retained starter provider chest blocked the first
+  candidate in every merged-main operation run, 0/40 seeds sited).
   A constructor-owned direct-mining steel seed whose exact drill has an empty
   native mining-area census can reuse its steel furnace and provider. A shared
   belt route uses a side pickup from an observed, pure-iron output terminal to
@@ -725,6 +729,24 @@ details, and either `bug` or `intended_difficulty`; controller decisions inspect
 those fields instead of matching human-readable log text.
 
 These are also useful RL priors and reward features. They are not a catalog the learned policy must copy.
+
+## Operation-session semantics
+
+The merged tree carries deterministic-loop improvements that the integration
+branch never had. Inside a Laya operation session
+(`orchestrator/session_semantics.py`, default on, one setting:
+`main_session_integrate_semantics`) they follow `integrate`'s semantics so
+the decision layer sees the options, batches and construction it was trained
+against: refineries sit by the transport bill around the reference point (no
+live demand read), only the nearest parallel collector band is surveyed, mall
+footprint legality does not refuse a chosen slot, the future mall grid
+reserves nothing, standing non-anchor cells carry no network gate, requesters
+keep their standard multiples, teardown orders need no storage-room proof,
+a pending coal mine is construction in flight (no component diagnosis),
+promoted slots are not retired, the plastic output packet claims no
+dependency budget, and bridge hops search the coarse lattice. The
+deterministic `run()` loop keeps every one of those behaviours unchanged.
+The steel-seed site iteration above is shared by both runtimes.
 
 ## Deterministic power districts
 

@@ -1,0 +1,339 @@
+# Path: tests/test_session_semantics.py | Purpose: The main_session_integrate_semantics switch (G5) and the steel-seed site iteration that unblocks the merged-main C3-C4 loss.
+
+from __future__ import annotations
+
+import pytest
+
+from orchestrator import autonomous_builder as ab
+from orchestrator import construction_coverage, live_base, mall_builder
+from orchestrator import session_semantics
+from orchestrator import demand_siting, stage_extraction
+from orchestrator.construction_coverage import StuckError
+from tests.test_extraction_separation import _patch_and_rates
+
+
+@pytest.fixture(autouse=True)
+def _outside_operation_session():
+    """Every test starts and ends outside an operation session, setting on."""
+    session_semantics.leave_operation_session()
+    session_semantics.set_main_session_integrate_semantics(True)
+    yield
+    session_semantics.leave_operation_session()
+    session_semantics.set_main_session_integrate_semantics(True)
+
+
+class _CannedRcon:
+    """Answers canned Lua surveys by recognizing the command text."""
+
+    def __init__(self, replies: list[tuple[str, str]], default: str = "NONE") -> None:
+        self.replies = list(replies)
+        self.default = default
+        self.commands: list[str] = []
+
+    def command(self, text: str) -> str:
+        self.commands.append(text)
+        for marker, reply in self.replies:
+            if marker in text:
+                return reply
+        return self.default
+
+
+# ---------------------------------------------------------------- the switch
+
+
+def test_integrate_semantics_is_off_outside_and_a_session_setting_inside() -> None:
+    assert session_semantics.integrate_semantics() is False
+
+    session_semantics.enter_operation_session()
+    assert session_semantics.integrate_semantics() is True
+
+    session_semantics.set_main_session_integrate_semantics(False)
+    assert session_semantics.integrate_semantics() is False
+
+    session_semantics.set_main_session_integrate_semantics(True)
+    session_semantics.leave_operation_session()
+    assert session_semantics.integrate_semantics() is False
+
+
+# ------------------------------------------------- #1 demand-sited siting
+
+
+def test_in_session_refinery_siting_reads_no_live_demand(monkeypatch) -> None:
+    _patch_and_rates(monkeypatch)
+    demand_calls: list[tuple] = []
+    monkeypatch.setattr(
+        demand_siting, "demand_point",
+        lambda *args, **kwargs: demand_calls.append(args) or (400.0, 80.0),
+    )
+    monkeypatch.setattr(
+        live_base, "find_clear_areas",
+        lambda *args, **_kwargs: {
+            anchor: (80.0, 80.0) if anchor[0] < 0 else (200.0, 80.0)
+            for anchor in args[2]
+        },
+    )
+    monkeypatch.setattr(
+        stage_extraction, "choose_mining_origin", lambda *_args: ((10.0, 20.0), 2),
+    )
+
+    session_semantics.enter_operation_session()
+    planned = stage_extraction.plan_local_extraction(
+        _CannedRcon([]), "nauvis", "player", "iron-plate", (0.0, 0.0), 2,
+        belt_type="fast-transport-belt", inserter_type="fast-inserter",
+    )
+
+    assert demand_calls == []
+    assert planned.smelter_origin == (81.0, 80.0)
+
+
+def test_outside_the_session_demand_siting_still_ranks_the_refinery(monkeypatch) -> None:
+    _patch_and_rates(monkeypatch)
+    monkeypatch.setattr(
+        demand_siting, "demand_point", lambda *_args, **_kwargs: (400.0, 80.0),
+    )
+    monkeypatch.setattr(
+        live_base, "find_clear_areas",
+        lambda *args, **_kwargs: {
+            anchor: (80.0, 80.0) if anchor[0] < 0 else (200.0, 80.0)
+            for anchor in args[2]
+        },
+    )
+    monkeypatch.setattr(
+        stage_extraction, "choose_mining_origin", lambda *_args: ((10.0, 20.0), 2),
+    )
+    messages: list[str] = []
+
+    planned = stage_extraction.plan_local_extraction(
+        _CannedRcon([]), "nauvis", "player", "iron-plate", (0.0, 0.0), 2,
+        belt_type="fast-transport-belt", inserter_type="fast-inserter",
+        observe=messages.append,
+    )
+
+    assert planned.smelter_origin == (201.0, 80.0)
+    assert any(message.startswith("DEMAND: iron-plate refinery output") for message in messages)
+
+
+# ------------------------------------------- #3/#4 mall grid and legality
+
+
+def test_in_session_the_mall_grid_reserves_nothing_and_legality_never_refuses(
+    monkeypatch,
+) -> None:
+    reference = (0.0, 0.0)
+    assert mall_builder.mall_grid_reserved_tiles(reference) != set()
+
+    session_semantics.enter_operation_session()
+    assert mall_builder.mall_grid_reserved_tiles(reference) == set()
+
+    def _forbidden(*_args, **_kwargs):
+        raise AssertionError("the footprint survey must not run in a session")
+
+    monkeypatch.setattr(mall_builder, "mall_cell_footprint_conflicts", _forbidden)
+    mall_builder.assert_mall_cell_footprint_free(
+        object(), "nauvis", {"phases": []}, "inserter", (32, 32), "left",
+    )
+
+    session_semantics.leave_operation_session()
+    monkeypatch.setattr(
+        mall_builder, "mall_cell_footprint_conflicts", lambda *_a, **_k: ((32, 33),),
+    )
+    with pytest.raises(StuckError, match="already occupied by foreign infrastructure"):
+        mall_builder.assert_mall_cell_footprint_free(
+            object(), "nauvis", {"phases": []}, "inserter", (32, 32), "left",
+        )
+
+
+def test_in_session_only_the_first_seed_half_funds_the_shared_substation() -> None:
+    reference = (0.0, 0.0)
+    origins = mall_builder._cell_origins(reference)
+    assert mall_builder.seed_cell_includes_substation(reference, origins[0], "left")
+    assert not mall_builder.seed_cell_includes_substation(reference, origins[1], "left")
+    assert mall_builder.seed_cell_includes_substation(reference, origins[2], "left")
+
+    session_semantics.enter_operation_session()
+    assert mall_builder.seed_cell_includes_substation(reference, origins[0], "left")
+    # The mirrored seed cell and every later paired cell stop funding a
+    # reserved substation: integrate funds only the first seed half.
+    assert not mall_builder.seed_cell_includes_substation(reference, origins[1], "left")
+    assert not mall_builder.seed_cell_includes_substation(reference, origins[2], "left")
+
+
+# ------------------------------------------------- #5 standing cell gates
+
+
+def test_in_session_standing_cells_carry_no_network_gate(monkeypatch) -> None:
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a, **_k: True)
+    monkeypatch.setattr(ab, "_metal_starter_transition_complete", lambda *_a, **_k: True)
+    assert ab._standing_mall_stock_target(None, "nauvis", "player", "transport-belt", 3) is not None
+
+    class _Forbidden:
+        def command(self, *_args):
+            raise AssertionError("no gate reconciliation may touch the client in a session")
+
+    session_semantics.enter_operation_session()
+    target = ab._standing_mall_stock_target(_Forbidden(), "nauvis", "player", "transport-belt", 3)
+    assert target is None
+    ab._refresh_owned_standing_gates(
+        _Forbidden(), object(), "nauvis", "player", lambda *_a: None,
+    )
+
+
+# ------------------------------------------ #7 released request multiples
+
+
+def test_in_session_requesters_keep_the_standard_multiple(monkeypatch) -> None:
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a, **_k: True)
+    assert ab._released_request_multiple(None, "nauvis", "player", 4) == 15
+
+    session_semantics.enter_operation_session()
+    assert ab._released_request_multiple(None, "nauvis", "player", 4) == 4
+
+
+# -------------------------------------------- #10 storage-proven teardown
+
+
+def test_in_session_teardown_orders_without_a_storage_room_proof(
+    monkeypatch, tmp_path,
+) -> None:
+    from orchestrator import recoverable_retirement as rr
+
+    plan = {"phases": [{"actions": [{
+        "action_type": "remove_entity", "entity": "electric-furnace",
+        "position": {"x": 1.5, "y": 1.5},
+    }]}]}
+    actions = rr._remove_actions(plan)
+    calls = {"count": 0}
+
+    def _matching(*_args, **_kwargs):
+        calls["count"] += 1
+        return actions if calls["count"] == 1 else ()
+
+    monkeypatch.setattr(rr, "_matching_actions", _matching)
+
+    report_path = tmp_path / "deconstruction-report.json"
+    report_path.write_text('{"actions": [{"status": "success"}]}')
+
+    class _Bridge:
+        def execute_deconstruction(self, *_args, **_kwargs):
+            return report_path
+
+    def _full_storage(*_args, **_kwargs):
+        raise rr.RecoverableRetirementStorageWait("storage full", needed=1, free=0)
+
+    monkeypatch.setattr(rr, "require_teardown_storage_room", _full_storage)
+    with pytest.raises(rr.RecoverableRetirementStorageWait):
+        rr.retire_entities_via_bots(
+            object(), _Bridge(), "nauvis", "player", plan, "test", lambda *_a: None,
+        )
+
+    calls["count"] = 0
+
+    def _forbidden(*_args, **_kwargs):
+        raise AssertionError("the room proof must not run in a session")
+
+    monkeypatch.setattr(rr, "require_teardown_storage_room", _forbidden)
+    session_semantics.enter_operation_session()
+    assert rr.retire_entities_via_bots(
+        object(), _Bridge(), "nauvis", "player", plan, "test", lambda *_a: None,
+    ) == 1
+
+
+# ------------------------------------------------- #16 bridge-hop search
+
+
+def test_in_session_bridge_hops_use_the_coarse_integrate_lattice() -> None:
+    # Everything is blocked except a one-tile corridor the shorter-hop lattice
+    # can climb one step at a time; integrate's coarse lattice cannot stand
+    # anywhere in it except at the start.
+    blocked = {(x, y) for x in range(-96, 97) for y in range(-96, 111)}
+    blocked -= {(0, y) for y in range(0, 7)}
+
+    # Outside a session the shorter-hop lattice escapes through the corridor.
+    assert construction_coverage._searched_bridge_hops(
+        (0.0, 0.0), (0.0, 14.0), 8.0, set(blocked),
+    ) == [(0.5, 6.5)]
+
+    session_semantics.enter_operation_session()
+    with pytest.raises(ValueError, match="no unobstructed power route"):
+        construction_coverage._searched_bridge_hops(
+            (0.0, 0.0), (0.0, 14.0), 8.0, set(blocked),
+        )
+
+
+# ------------------------------- the steel seed's mined site iteration fix
+
+
+_SITES_REPLY = (
+    "18.5 1.5 east 1 24.5 1.5;17.5 2.5 east -1 23.5 2.5;18.5 4.5 east 1 24.5 4.5"
+)
+
+
+def test_direct_starter_sites_returns_ranked_sites_and_none_cleanly() -> None:
+    client = _CannedRcon([("can_place_entity", _SITES_REPLY)])
+    sites = live_base.direct_plate_starter_sites(
+        client, "nauvis", "player", "iron-ore", (0.0, 0.0), limit=4,
+    )
+    assert [site.drill_position for site in sites] == [
+        (18.5, 1.5), (17.5, 2.5), (18.5, 4.5),
+    ]
+    assert all(site.output_direction == "east" for site in sites)
+    assert sites[0].pole_side == 1 and sites[1].pole_side == -1
+    assert "limit=4" in client.commands[0]
+
+    # The survey stops at its limit; the single-site caller sees one record.
+    single_client = _CannedRcon([])
+    single_client.replies = []
+    single_client.default = _SITES_REPLY.partition(";")[0]
+    single = live_base.direct_plate_starter_sites(
+        single_client, "nauvis", "player", "iron-ore", (0.0, 0.0), limit=1,
+    )
+    assert [site.drill_position for site in single] == [(18.5, 1.5)]
+    assert "limit=1" in single_client.commands[0]
+
+    assert live_base.direct_plate_starter_sites(
+        _CannedRcon([]), "nauvis", "player", "iron-ore", (0.0, 0.0),
+    ) == ()
+
+
+def test_mined_steel_seed_routes_around_a_blocked_first_site() -> None:
+    # The retained starter provider chest at (23.5, 1.5) collides with the
+    # first two candidates' footprints; the third site is free.
+    client = _CannedRcon([
+        ("can_place_entity", _SITES_REPLY),
+        ("collision_mask='water_tile'", "23,1"),
+    ])
+    plan = ab._mined_steel_seed_candidate(
+        client, "nauvis", "player", (0.0, 0.0),
+    )
+    assert plan is not None
+    drill = next(
+        action for action in plan["phases"][0]["actions"]
+        if action["entity"] == "electric-mining-drill"
+    )
+    assert (drill["position"]["x"], drill["position"]["y"]) == (18.5, 4.5)
+
+
+def test_mined_steel_seed_keeps_the_first_site_when_it_fits() -> None:
+    client = _CannedRcon([
+        ("can_place_entity", _SITES_REPLY),
+        ("collision_mask='water_tile'", ""),
+    ])
+    plan = ab._mined_steel_seed_candidate(
+        client, "nauvis", "player", (0.0, 0.0),
+    )
+    assert plan is not None
+    drill = next(
+        action for action in plan["phases"][0]["actions"]
+        if action["entity"] == "electric-mining-drill"
+    )
+    assert (drill["position"]["x"], drill["position"]["y"]) == (18.5, 1.5)
+
+
+def test_mined_steel_seed_is_none_when_every_ranked_site_is_blocked() -> None:
+    client = _CannedRcon([
+        ("can_place_entity", _SITES_REPLY),
+        ("collision_mask='water_tile'", "23,1;18,4;22,2"),
+    ])
+    assert ab._mined_steel_seed_candidate(
+        client, "nauvis", "player", (0.0, 0.0),
+    ) is None

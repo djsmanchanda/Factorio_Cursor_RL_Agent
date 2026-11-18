@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from orchestrator import extraction_state, live_base, operation_facts, resource_patches, stage_extraction
+from orchestrator import session_semantics
 from orchestrator.build_decisions import (
     _heaviest_source,
     _mineable,
@@ -276,6 +277,10 @@ _BOOTSTRAP_WORK_LEDGER: BootstrapWorkLedger | None = None
 # finite, steel-cyclic pole stock is selected, other projects must carry any
 # shared-stock shortfall instead of taking those anchors back.
 _STEEL_STARTER_RESERVATION_PRIORITY = 100
+# How many nearest legal direct-starter sites the compact steel seed tries
+# before declaring the patch full. One is the old, fragile behaviour; a few
+# keeps the same survey cost while the seed can route around a blocked site.
+_STEEL_SEED_SITE_CANDIDATES = 4
 
 
 def _reconcile_bootstrap_work(
@@ -4700,6 +4705,31 @@ def _recover_steel_seed_source(client, bridge, surface, force, path, plan, provi
             code="steel_seed_source_power_wait", state="power_wait")
 
 
+def _mined_steel_seed_candidate(
+    client, surface: str, force: str, reference_point: Point,
+) -> dict | None:
+    """The nearest direct-starter site whose mined steel seed actually fits.
+
+    The first passing direct-starter site is not always a buildable steel
+    seed: its candidate can collide with a retained starter provider chest or
+    a neighbouring service entity (live 2026-11-18: 0/40 merged-main runs ever
+    sited a seed because one blocked first candidate ended the search).
+    Iterate the nearest legal sites the same survey already ranks instead of
+    giving up after the first. Both runtimes share this recovery.
+    """
+    from planners.steel_bootstrap import steel_seed
+    for site in live_base.direct_plate_starter_sites(
+        client, surface, force, "iron-ore", reference_point,
+        limit=_STEEL_SEED_SITE_CANDIDATES,
+    ):
+        candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
+        area = _plan_area(candidate, padding=1)
+        occupied = live_base.occupied_tiles(client, surface, *area)
+        if not planned_footprint_tiles(candidate) & occupied:
+            return candidate
+    return None
+
+
 def _build_compact_steel_seed(client, bridge, surface, force, provider, reference_point, emit):
     """Fund and remember a belt-side seed, falling back to direct mining."""
     from planners.steel_bootstrap import steel_seed, VECTORS
@@ -4776,13 +4806,9 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
             if plan is not None:
                 break
         if plan is None:
-            site = live_base.direct_plate_starter_site(client, surface, force, "iron-ore", reference_point)
-            if site is not None:
-                candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
-                area = _plan_area(candidate, padding=1)
-                occupied = live_base.occupied_tiles(client, surface, *area)
-                if not planned_footprint_tiles(candidate) & occupied:
-                    plan = candidate
+            plan = _mined_steel_seed_candidate(
+                client, surface, force, reference_point,
+            )
         if plan is None:
             raise ProductionPrerequisiteDeferred(
                 "no collision-free compact steel seed fits beside iron or on a free patch",
@@ -5966,6 +5992,10 @@ _RELEASED_REQUEST_MULTIPLIERS = {4: 15}
 def _released_request_multiple(
     client: RconClient, surface: str, force: str, bootstrap: int,
 ) -> int:
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate requesters keep the standard
+        # bootstrap multiple; released rungs are deterministic-loop only.
+        return bootstrap
     if not _independent_mall_ready(client, surface, force):
         return bootstrap
     return _RELEASED_REQUEST_MULTIPLIERS.get(bootstrap, bootstrap)
@@ -6030,6 +6060,10 @@ def _startup_mall_item_cap(
 
 def _standing_mall_stock_target(client, surface, force, item, requested=1):
     """Current open bills plus one normal recipe window and opening reserve."""
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate has no standing network gate
+        # on non-anchor cells; their batches stop at the requested target.
+        return None
     spec = LINE_RECIPES[item]
     ledger = _MATERIAL_RESERVATION_LEDGER
     demand = (ledger.stock_targets().get(item, 0) if ledger is not None else 0)
@@ -6042,6 +6076,9 @@ def _standing_mall_stock_target(client, surface, force, item, requested=1):
 
 def _refresh_owned_standing_gates(client, bridge, surface, force, emit, *, requested=None):
     """Reconcile only registered, currently built mall recipes; borrowed cells remain owned by their loan."""
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate configures no standing gate.
+        return
     if not callable(getattr(client, "command", None)):
         return
     requested = requested or {}
@@ -8975,7 +9012,10 @@ def _build_assembled_stage(
         # Retiring first meant a pass that did not finish the line left the
         # recipe with no machine at all, so the next survey rebuilt the very
         # cell just removed -- seen twice in fifteen seconds at cell (35,31).
-        if existing:
+        if existing and not session_semantics.integrate_semantics():
+            # Operation-session semantics: integrate leaves the promoted cell's
+            # machines and provider standing; slot retirement is
+            # deterministic-loop behaviour.
             retired = 0
             for position in existing.machine_positions:
                 provider = _paired_mall_provider(client, surface, [position])
@@ -9726,7 +9766,8 @@ def ensure_produced(
     # production prep pass None on purpose). A network gate at the bare reserve stopped
     # both anchors at ~24/~92 and C1's per-second goals never registered (merge smoke 2026-11-17).
     if (stock_gate_target is None and not upgrade_bootstrap and item not in _MALL_RECIPE_ANCHORS
-            and str(LINE_RECIPES[item]["machine"]).startswith("assembling-machine")):
+            and str(LINE_RECIPES[item]["machine"]).startswith("assembling-machine")
+            and not session_semantics.integrate_semantics()):
         stock_gate_target = _standing_mall_stock_target(client, surface, force, item, stock_target)
     stock_gate_target = _effective_mall_stock_gate(
         client, surface, force, item,
@@ -14212,7 +14253,12 @@ def _reserve_plastic_output_chest(
     if _production_started(client, surface, force, "plastic-bar"):
         return
     stock = _transferable_or_available_stock(client, surface, force)
-    if _PLASTIC_OUTPUT_PACKET not in ledger.dependency_claimants:
+    if (
+        not session_semantics.integrate_semantics()
+        # Operation-session semantics: integrate fences the chest through the
+        # project bill only, without a dependency-budget claimant.
+        and _PLASTIC_OUTPUT_PACKET not in ledger.dependency_claimants
+    ):
         budget = dict(ledger.dependency_budget)
         for item, count in _PLASTIC_OUTPUT_RESERVE.items():
             budget[item] = budget.get(item, 0) + count

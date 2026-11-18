@@ -479,22 +479,26 @@ def direct_plate_starter(
     )
 
 
-def direct_plate_starter_site(
+def direct_plate_starter_sites(
     client: RconClient, surface: str, force: str, ore: str, near: Point,
-    *, search_radius: float = 400.0,
-) -> DirectPlateStarter | None:
-    """Nearest legal direct starter site, including either pole side.
+    *, search_radius: float = 400.0, limit: int = 4,
+) -> tuple[DirectPlateStarter, ...]:
+    """Nearest legal direct starter sites, including either pole side.
 
     Stone-brick requires two drill footprints; metal plates require one. Small
     patches are intentionally eligible. This is a temporary producer, not a
-    claim on the later managed mining district.
+    claim on the later managed mining district. ``limit`` bounds how many
+    passing sites are returned (nearest first); the survey cost of collecting
+    a few is one short Lua scan.
     """
+    limit = max(1, int(limit))
     min_x, min_y = near[0] - search_radius, near[1] - search_radius
     max_x, max_y = near[0] + search_radius, near[1] + search_radius
     lua = (
         "local s=game.surfaces['" + surface + "'];"
         "local f=game.forces['" + force + "'];"
         "local nx,ny=" + str(near[0]) + "," + str(near[1]) + ";"
+        "local out={};"
         "local rs=s.find_entities_filtered{name='" + ore + "',type='resource',"
         "area={{" + str(min_x) + "," + str(min_y) + "},{" + str(max_x) + "," + str(max_y) + "}}};"
         "table.sort(rs,function(a,b) local ad=(a.position.x-nx)^2+(a.position.y-ny)^2;"
@@ -504,6 +508,7 @@ def direct_plate_starter_site(
         "{'west',-1,0,defines.direction.west}};"
         "local two=" + ("true" if ore in {"iron-ore", "stone"} else "false") + ";"
         "local dual=" + ("true" if ore == "iron-ore" else "false") + ";"
+        "local limit=" + str(limit) + ";"
         "local function empty(p,r) local x,y=p.x or p[1],p.y or p[2];"
         "for _,e in pairs(s.find_entities_filtered{"
         "area={{x-r,y-r},{x+r,y+r}}}) do "
@@ -515,8 +520,9 @@ def direct_plate_starter_site(
         "for _,r in pairs(s.find_entities_filtered{type='resource',"
         "area={{p[1]-2.5,p[2]-2.5},{p[1]+2.5,p[2]+2.5}}}) do "
         "if r.name=='" + ore + "' then found=true else return false end end;return found end;"
-        "for i=1,math.min(#rs,512) do local p=rs[i].position;"
-        "if mines_only({p.x,p.y}) then for _,v in pairs(dirs) do local dx,dy=v[2],v[3];"
+        "local done=false;"
+        "local function record(p)"
+        " for _,v in pairs(dirs) do local dx,dy=v[2],v[3];"
         "local fp={p.x+3*dx,p.y+3*dy};local ip={p.x+5*dx,p.y+5*dy};"
         "local cp={p.x+6*dx,p.y+6*dy};"
         "if can('electric-mining-drill',p,v[4],1.4) "
@@ -536,22 +542,47 @@ def direct_plate_starter_site(
         "and can('medium-electric-pole',{sp[1]+2*px+2*py*side,sp[2]+2*py-2*px*side},nil,0.4))) "
         "and (dual or can('medium-electric-pole',{fp[1]-4*px+3*dx,fp[2]-4*py+3*dy},nil,0.4)));"
         "if can('medium-electric-pole',pp,nil,0.4) and extra then "
-        "if two then rcon.print(p.x..' '..p.y..' '..v[1]..' '..side..' '..sp[1]..' '..sp[2]) "
-        "else rcon.print(p.x..' '..p.y..' '..v[1]..' '..side) end;return end end end end end end;"
-        "rcon.print('NONE')"
+        "if two then out[#out+1]=p.x..' '..p.y..' '..v[1]..' '..side..' '..sp[1]..' '..sp[2] "
+        "else out[#out+1]=p.x..' '..p.y..' '..v[1]..' '..side end;"
+        "if #out>=limit then done=true return true end end end end end;"
+        "return done end;"
+        "for i=1,math.min(#rs,512) do if #out>=limit then break end local p=rs[i].position;"
+        "if mines_only({p.x,p.y}) then if record(p) then break end end end;"
+        "rcon.print(#out>0 and table.concat(out,';') or 'NONE')"
     )
     raw = _sc(client, lua)
     if raw == "NONE":
-        return None
-    fields = raw.split()
-    if len(fields) not in {4, 6}:
-        raise TelemetryError(f"malformed direct plate starter site survey: {raw!r}")
-    x, y, direction, pole_side, *additional = fields
-    return DirectPlateStarter(
-        (float(x), float(y)), direction, int(pole_side),
-        tuple((float(additional[index]), float(additional[index + 1]))
-              for index in range(0, len(additional), 2)),
+        return ()
+    sites: list[DirectPlateStarter] = []
+    for record in raw.split(";"):
+        fields = record.split()
+        if len(fields) not in {4, 6}:
+            raise TelemetryError(
+                f"malformed direct plate starter site survey: {raw!r}"
+            )
+        x, y, direction, pole_side, *additional = fields
+        sites.append(DirectPlateStarter(
+            (float(x), float(y)), direction, int(pole_side),
+            tuple((float(additional[index]), float(additional[index + 1]))
+                  for index in range(0, len(additional), 2)),
+        ))
+    return tuple(sites)
+
+
+def direct_plate_starter_site(
+    client: RconClient, surface: str, force: str, ore: str, near: Point,
+    *, search_radius: float = 400.0,
+) -> DirectPlateStarter | None:
+    """The nearest legal direct starter site, or ``None``.
+
+    Stone-brick requires two drill footprints; metal plates require one. Small
+    patches are intentionally eligible. This is a temporary producer, not a
+    claim on the later managed mining district.
+    """
+    sites = direct_plate_starter_sites(
+        client, surface, force, ore, near, search_radius=search_radius, limit=1,
     )
+    return sites[0] if sites else None
 
 
 

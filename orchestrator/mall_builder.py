@@ -511,6 +511,12 @@ def seed_cell_includes_substation(
     reference_point: Point, origin: tuple[int, int], side: str,
 ) -> bool:
     """Fund one reserved substation per paired cell, sharing the two seed cells."""
+    from orchestrator import session_semantics
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate funds the shared seed
+        # substation from the first half only.
+        start = (round(reference_point[0]) + 32, round(reference_point[1]) + 32)
+        return origin == (start[0], start[1]) and side == "left"
     origins = _cell_origins(reference_point)
     return side == "left" and origin != origins[1]
 
@@ -543,6 +549,11 @@ def powered_reserved_substation_neighbor(
     telemetry falls back to the normal power-extension path.
     """
     if not callable(getattr(client, "command", None)):
+        return None
+    from orchestrator import session_semantics
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate has no reserved-substation
+        # shortcut; its coverage path always bridges the substation.
         return None
     candidates = sorted(
         (
@@ -750,6 +761,11 @@ def mall_grid_reserved_tiles(reference_point: Point) -> set[tuple[int, int]]:
     district geometry is fixed and relative to the mall reference, so the whole
     reservation is cheap to describe on any map seed.
     """
+    from orchestrator import session_semantics
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate reserves nothing for future
+        # slots; its coverage and power route only around built entities.
+        return set()
     reserved = set(seed_expansion_reserved_tiles(reference_point))
     reserved |= footprint_tile_indices(seed_shared_substation(reference_point), 2)
     for origin in _cell_origins(reference_point):
@@ -876,6 +892,11 @@ def assert_mall_cell_footprint_free(
     origin: tuple[int, int], side: str,
 ) -> None:
     """Fail clearly when a chosen slot is genuinely occupied."""
+    from orchestrator import session_semantics
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate places the cell and lets the
+        # executor's exact-position identity decide; no footprint survey.
+        return
     conflicts = mall_cell_footprint_conflicts(client, surface, plan)
     if conflicts:
         raise StuckError(
