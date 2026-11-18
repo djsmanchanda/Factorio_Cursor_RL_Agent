@@ -103,6 +103,9 @@ class Settings:
     # for the oil-ladder kit while the bootstrap mall rations).
     ops_ac_loan_unlocks_slots: bool = False
     ops_oil_kit_caps: bool = False
+    # ops-kit-loan-promotion: a kit item re-borrowed three times keeps its
+    # fulfilled loan cell as a standing producer (host baseline quota kept).
+    ops_kit_loan_promotion: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate
