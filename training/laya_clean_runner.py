@@ -106,6 +106,10 @@ class Settings:
     # ops-kit-loan-promotion: a kit item re-borrowed three times keeps its
     # fulfilled loan cell as a standing producer (host baseline quota kept).
     ops_kit_loan_promotion: bool = False
+    # ops-plate-capacity-gate: while a plate measures far below its required rate
+    # with stock under the stocked window, the menu withholds NEW cells drawing it
+    # (G1 C4 proposal 1); the plate's own lifecycle and batch paths stay offered.
+    ops_plate_capacity_gate: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate
