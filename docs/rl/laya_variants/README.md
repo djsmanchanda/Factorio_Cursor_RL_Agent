@@ -25,6 +25,17 @@ What a variant may change:
   `ops-wait-growth5` and `ops-wait-sqrt` retain earlier timing alternatives.
   These files use the standard ops catalog. To compare against another admitted
   baseline, overlay only their named settings onto that baseline's full variant.
+- **Default-off deterministic levers (2026-11-18):**
+  `settings.ops_ac_loan_unlocks_slots` (`ops-ac-loan-unlocks-slots`) counts a
+  completed advanced-circuit bootstrap loan as "AC production started" for the
+  bootstrap-mall slot cap only, unblocking the C6 consumer cell;
+  `settings.ops_oil_kit_caps` (`ops-oil-kit-caps`) pins bill-sized standing mall
+  caps on the oil-ladder kit (pipe, poles, refinery, pumpjack,
+  pipe-to-ground, chemical-plant, offshore-pump) while the bootstrap mall
+  rations, so one batch covers the whole ladder. Neither changes
+  production-capability semantics or default behavior; both act inside the
+  deterministic runtime and log their action lines
+  ("AC BOOTSTRAP SEED DELIVERED", "OIL KIT MALL CAP") to the runner log.
 
 Windows:
 

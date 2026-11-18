@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ac-loan-unlocks-slots",
+  "description": "Lever A: a completed advanced-circuit bootstrap loan (the finite borrowed seed crafted and delivered its bill) lifts the 8/12-slot bootstrap-mall cap for the rest of the run; production-capability semantics stay unchanged. Evidence: cohort laya-integration-tip-c3-120-20261117 latched C6a in 35/108 runs and C6 in 0 -- every AC came from a MALL BOOTSTRAP LOAN and every AC recipe position stayed borrowed, so _production_started returned finite_advanced_circuit_borrowers_only and the consumer cell that would reach C6 could never claim a slot under the cap (data/review/controller-20261118/G1/REPORT.md, C6 proposal 1). Manipulation check: the runner log line 'AC BOOTSTRAP SEED DELIVERED' and the disappearance of bootstrap-mall slot-cap deferrals after it.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_ac_loan_unlocks_slots": true}
+}

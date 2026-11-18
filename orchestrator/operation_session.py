@@ -94,6 +94,12 @@ class DeterministicSession:
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
     capture_capability_facts = False  # Optional diagnostic I/O; never an operation eligibility fact.
+    # Default-off deterministic levers (2026-11-18); the runner sets them from
+    # Settings.ops_ac_loan_unlocks_slots / Settings.ops_oil_kit_caps.  apply_lever_settings
+    # pushes them into the builder module state before every operation, because the
+    # training layer may not import orchestrator.autonomous_builder directly.
+    ac_loan_unlocks_slots_enabled = False
+    oil_kit_caps_enabled = False
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
@@ -232,9 +238,15 @@ class DeterministicSession:
         ab._reconcile_submitted_bootstrap_replacement(self.client, self.bridge, SURFACE, FORCE, state, self.emit)
         return {"lifecycle": ab._bootstrap_state(recipe).lifecycle_state, "submitted": True}
 
+    def apply_lever_settings(self) -> None:
+        """Push the ops-set lever flags into the deterministic runtime (default off)."""
+        ab._AC_LOAN_UNLOCKS_MALL_SLOTS = self.ac_loan_unlocks_slots_enabled
+        ab._OIL_KIT_MALL_CAPS_ENABLED = self.oil_kit_caps_enabled
+
     def run(self, operation: str, **params) -> dict:
         """Run one operation; the tooling's own signals become a typed result."""
         self.last_operation_id = None
+        self.apply_lever_settings()
         try:
             self.invocations.require_clear()
         except ReadbackRequired as error:
@@ -320,6 +332,7 @@ class DeterministicSession:
 
     def economics(self) -> dict:
         """Read-only mall facts; failed components stay null, independently of other surveys."""
+        self.apply_lever_settings()
         ledger = ab._MATERIAL_RESERVATION_LEDGER
         projects = None if ledger is None else {}
         if ledger is not None:
@@ -338,7 +351,12 @@ class DeterministicSession:
             slots["scope"] = "demand" if independent else "bootstrap"
             # The operational cap helper catches telemetry errors and defaults to eight.
             # Observe its admission facts strictly here, so failure cannot become capacity.
-            advanced = independent or ab._production_started(self.client, SURFACE, FORCE, "advanced-circuit")
+            # Lever A (ops_ac_loan_unlocks_slots) lifts the bootstrap cap once the finite
+            # AC seed has delivered its bill, exactly as the builder's own admission does.
+            advanced = independent or ab._production_started(self.client, SURFACE, FORCE, "advanced-circuit") or (
+                ab._AC_LOAN_UNLOCKS_MALL_SLOTS
+                and ab._completed_ac_bootstrap_loan(self.client, SURFACE, FORCE)
+            )
             slots["capacity"] = (None if advanced else ab.DEMAND_MALL_SLOT_TARGET
                                  if ab._dense_bootstrap_mall_enabled(self.client, SURFACE, FORCE)
                                  else ab._PRE_ADVANCED_CIRCUIT_MALL_SLOT_TARGET)

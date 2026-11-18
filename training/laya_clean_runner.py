@@ -96,6 +96,13 @@ class Settings:
     ops_solid_fluid_filter: bool = False
     ops_chain_economics: bool = False
     ops_production_services: bool = False
+    # Default-off deterministic levers, armed by the ops runner from
+    # docs/rl/laya_variants/ops-ac-loan-unlocks-slots.json (a completed AC
+    # bootstrap loan lifts the bootstrap-mall slot cap) and
+    # docs/rl/laya_variants/ops-oil-kit-caps.json (bill-sized standing caps
+    # for the oil-ladder kit while the bootstrap mall rations).
+    ops_ac_loan_unlocks_slots: bool = False
+    ops_oil_kit_caps: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate
