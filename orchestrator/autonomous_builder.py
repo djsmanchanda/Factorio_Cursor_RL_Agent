@@ -3591,6 +3591,49 @@ _POST_STARTER_FULL_STACK_BATCH_ITEMS = frozenset({
     *BULK_CONSTRUCTION_ITEMS,
     "electronic-circuit",
 })
+# Lever A (``Settings.ops_ac_loan_unlocks_slots``, default off; the ops runner
+# arms it from the ops-ac-loan-unlocks-slots variant).  A COMPLETED
+# advanced-circuit bootstrap loan -- the finite borrowed seed crafted and
+# delivered its bill -- counts as "AC production started" for the slot-cap
+# decision ONLY.  Production-capability semantics elsewhere are unchanged: a
+# finite seed still supplies a bill, not standing capability
+# (``_production_started`` keeps returning finite borrowers only).  Cohort
+# laya-integration-tip-c3-120-20261117 reached C6a in 35/108 and C6 in 0/108
+# runs because every AC came from a loan, so the consumer cell that would
+# reach C6 could never claim a slot under this cap.
+_AC_LOAN_UNLOCKS_MALL_SLOTS = False
+#: Durable record that this run's AC bootstrap seed delivered its bill.  The
+#: loan tag itself is released on fulfillment, so the slot-cap decision needs
+#: this latch to keep counting the completed loan after the cell is restored.
+_AC_BOOTSTRAP_SEED_DELIVERED = False
+
+
+def _completed_ac_bootstrap_loan(
+    client: RconClient, surface: str, force: str,
+) -> bool:
+    """Whether a finite AC bootstrap seed has crafted and delivered its bill.
+
+    Delivery follows the loan's own AC fulfillment rule: spendable stock at or
+    above the loan's target count, so output still inside the borrowed machine
+    or locked in requester WIP does not count.  The latch is set where loan
+    execution observes that fulfillment (``_bootstrap_loan_step_decision``);
+    the live-loan survey below also covers the window between delivery and the
+    release pass.
+    """
+    if _AC_BOOTSTRAP_SEED_DELIVERED:
+        return True
+    if not hasattr(client, "command"):
+        return False
+    try:
+        loans = active_bootstrap_loans(client, surface, force)
+        stock = _transferable_or_available_stock(client, surface, force)
+    except Exception:
+        return False
+    return any(
+        loan.target_item == "advanced-circuit"
+        and int(stock.get("advanced-circuit", 0)) >= loan.target_count
+        for loan in loans
+    )
 
 
 def _bootstrap_mall_slot_limit(
@@ -3609,6 +3652,15 @@ def _bootstrap_mall_slot_limit(
     except Exception:
         advanced_started = False
     if advanced_started:
+        return None
+    if (
+        _AC_LOAN_UNLOCKS_MALL_SLOTS
+        and _completed_ac_bootstrap_loan(client, surface, force)
+    ):
+        # Lever A: a delivered AC seed proves the bootstrap mall has passed
+        # through advanced circuits, so the pre-AC slot budget no longer
+        # applies.  This branch is the ONLY decision the completed loan may
+        # influence; capability predicates are untouched.
         return None
     # Once the iron pioneer is gone, the two reserved modules can join the
     # opening module. This is the reduced-seed path: it reaches twelve slots
@@ -5521,6 +5573,33 @@ _STARTUP_MALL_ITEM_CAPS = {
     "splitter": 2,
     "underground-belt": 5,
 }
+# Lever B (``Settings.ops_oil_kit_caps``, default off; the ops runner arms it
+# from the ops-oil-kit-caps variant): bill-sized standing caps for the
+# oil-ladder kit.  Each value is the largest kit bill observed before C4
+# across the completed runs of cohort laya-integration-tip-c3-120-20261117
+# (110 at the 2026-11-18 G2 scan): pipe 289 (crude pipeline; 312 batch
+# events at 167), medium-electric-pole 37, oil-refinery 4 (= stage_chemical's
+# OPENING_REFINERY_COUNT), pumpjack 3, pipe-to-ground 20, chemical-plant 2;
+# offshore-pump 1 matches the ladder's single planned water source
+# (_CHEMICAL_BATCH_TARGETS).  One loan pass then stocks every later bill of
+# that item instead of re-serving each small bill (slow runs spent 28% of
+# pre-C4 time in temporary_mall_batch).  1,821/1,840 of those kit batch
+# events happen AFTER the direct metal starters retire but before advanced
+# circuits release the independent mall, so these caps gate on the
+# bootstrap-mall window, not on metal scarcity.
+_OIL_KIT_MALL_CAPS_ENABLED = False
+_OIL_KIT_MALL_ITEM_CAPS = {
+    "pipe": 289,
+    "medium-electric-pole": 37,
+    "oil-refinery": 4,
+    "pumpjack": 3,
+    "pipe-to-ground": 20,
+    "chemical-plant": 2,
+    "offshore-pump": 1,
+}
+#: One announce per (surface, force, item) so the lever's action stays greppable
+#: without repeating on every rationed-batch pass.
+_OIL_KIT_CAP_ANNOUNCED: set[tuple[str, str, str]] = set()
 _POST_METAL_STACK_RESERVES = ("electronic-circuit", "splitter")
 _STARTUP_MALL_REQUESTER_ITEMS = frozenset({"splitter", "underground-belt"})
 
@@ -5588,11 +5667,43 @@ def _startup_mall_item_cap(
     client: RconClient, surface: str, force: str, item: str,
 ) -> int | None:
     """The active provider ceiling for parts that would drain starter metal."""
-    if item not in _STARTUP_MALL_ITEM_CAPS:
-        return None
-    if _metal_starter_transition_complete(client, surface, force):
-        return None
-    return _STARTUP_MALL_ITEM_CAPS[item]
+    if item in _STARTUP_MALL_ITEM_CAPS:
+        if _metal_starter_transition_complete(client, surface, force):
+            return None
+        return _STARTUP_MALL_ITEM_CAPS[item]
+    if (
+        _OIL_KIT_MALL_CAPS_ENABLED
+        and item in _OIL_KIT_MALL_ITEM_CAPS
+        and not _independent_mall_ready(client, surface, force)
+    ):
+        # Lever B: the oil-ladder kit batches after the metal starters retire
+        # but while the bootstrap mall still rations slots, so the bill-sized
+        # ceiling gates on the bootstrap-mall window instead of metal
+        # scarcity.  The ceiling is a standing reserve, not a truncation:
+        # batch targets grow past it through max(required, cap) paths.
+        return _OIL_KIT_MALL_ITEM_CAPS[item]
+    return None
+
+
+def _emit_oil_kit_cap_if_armed(
+    client: RconClient, surface: str, force: str, item: str,
+    emit: Callable[[str], None],
+) -> None:
+    """Announce once when lever B actively caps this kit item (runner log)."""
+    if item not in _OIL_KIT_MALL_ITEM_CAPS:
+        return
+    if (surface, force, item) in _OIL_KIT_CAP_ANNOUNCED:
+        return
+    if _startup_mall_item_cap(client, surface, force, item) != (
+        _OIL_KIT_MALL_ITEM_CAPS[item]
+    ):
+        return
+    _OIL_KIT_CAP_ANNOUNCED.add((surface, force, item))
+    emit(
+        f"  OIL KIT MALL CAP (ops_oil_kit_caps): {item} carries its full "
+        f"ladder bill {_OIL_KIT_MALL_ITEM_CAPS[item]} as a standing cap "
+        "while the bootstrap mall rations"
+    )
 
 
 def _effective_mall_stock_gate(
@@ -6504,9 +6615,22 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
     Execution and previews share the same stock/credit/persisted-step calculation.
     The result grants no allocation, configuration or release authority.
     """
+    global _AC_BOOTSTRAP_SEED_DELIVERED
     minimum_fulfilled = _bootstrap_loan_minimum_fulfilled(
         loan, actual, products_finished,
     )
+    if (
+        loan.target_item == "advanced-circuit"
+        and minimum_fulfilled
+        and not _AC_BOOTSTRAP_SEED_DELIVERED
+    ):
+        # Lever A evidence latch: the finite AC seed crafted AND delivered its
+        # bill.  Observational only -- a preview may set it too, because it
+        # records a world fact, not an action.  The loan tag is released right
+        # after fulfillment, so without this durable record the slot-cap
+        # decision would stop counting the completed loan once the borrowed
+        # cell is restored.
+        _AC_BOOTSTRAP_SEED_DELIVERED = True
     completed_prerequisite = bool(
         loan.step_recipe is not None
         and loan.step_recipe != loan.target_item
@@ -6609,6 +6733,17 @@ def _submit_bootstrap_loan(
     loan, minimum_fulfilled, completed_prerequisite, planning_target, step = _bootstrap_loan_step_decision(
         loan, actual, usable, products_finished,
     )
+    if (
+        loan.target_item == "advanced-circuit"
+        and minimum_fulfilled
+        and _AC_LOAN_UNLOCKS_MALL_SLOTS
+    ):
+        # Lever A action line (runner log: grep "AC BOOTSTRAP SEED DELIVERED").
+        emit(
+            "  AC BOOTSTRAP SEED DELIVERED: the finite advanced-circuit loan "
+            "crafted and delivered its bill; the bootstrap mall slot cap is "
+            "lifted for the rest of the run (ops_ac_loan_unlocks_slots)"
+        )
     if completed_prerequisite:
         persisted = _bootstrap_loan_persisted_step(loan, actual)
         assert persisted is not None
@@ -9640,6 +9775,7 @@ def _rationed_mall_batch(
         # otherwise skip ensure_produced's fast-belt gate for a nested fast
         # belt/underground/splitter shortage.
         return False
+    _emit_oil_kit_cap_if_armed(client, surface, force, item, emit)
     stock = _transferable_or_available_stock(client, surface, force)
     done_at = _rationed_mall_completion_target(
         client, surface, force, item, target,
@@ -13634,6 +13770,8 @@ def initialize_operation_runtime(
     global _STARTUP_MALL_LIMITS_FALLBACK_PROBED
     global _BOOTSTRAP_LOAN_PROGRESS_REVISION
     global _POST_STARTER_TRANSITION_ANNOUNCED
+    global _AC_BOOTSTRAP_SEED_DELIVERED, _AC_LOAN_UNLOCKS_MALL_SLOTS
+    global _OIL_KIT_MALL_CAPS_ENABLED
     UNBACKED_DRAWS.clear()   # module state must not leak between runs
     resource_patches.clear_patch_cache()
     stage_extraction.clear_new_mine_cache()
@@ -13651,6 +13789,13 @@ def initialize_operation_runtime(
     _BOOTSTRAP_LOAN_PROGRESS_REVISION = 0
     _CRAFT_PROOF_CONSUMED.clear()
     _POST_STARTER_TRANSITION_ANNOUNCED = False
+    # Lever state starts disarmed and undelivered; the ops runner re-arms the
+    # levers from Settings after the session is built, so a deterministic
+    # ``run()`` in the same process keeps default behavior.
+    _AC_BOOTSTRAP_SEED_DELIVERED = False
+    _AC_LOAN_UNLOCKS_MALL_SLOTS = False
+    _OIL_KIT_MALL_CAPS_ENABLED = False
+    _OIL_KIT_CAP_ANNOUNCED.clear()
     catalog = load_json(bridge.export_recipe_catalog(force=force))
     learned = install_catalog_line_recipes(catalog)
     machines = install_catalog_machines(catalog)

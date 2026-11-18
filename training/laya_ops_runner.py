@@ -1140,6 +1140,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               logical_episode_id=recovery["session"]["episode_id"] if recovery else None)
     session.chain_economics_enabled = settings.ops_chain_economics
     session.stock_networks = lambda: adapter.query().get("networks")
+    # Default-off deterministic levers (Settings.ops_*); the session pushes them
+    # into the deterministic runtime on every operation (its module owns that
+    # import; the training layer may not).
+    session.ac_loan_unlocks_slots_enabled = settings.ops_ac_loan_unlocks_slots
+    session.oil_kit_caps_enabled = settings.ops_oil_kit_caps
+    _armed = ", ".join(
+        lever for lever, on in (
+            ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
+            ("ops_oil_kit_caps", settings.ops_oil_kit_caps),
+        ) if on
+    )
+    if _armed:
+        emit(f"LEVER: deterministic runtime levers armed: {_armed}")
     _append(journal, {"run_id": run_id, "event": "runtime_components", "runtime_components": manifest_ref})
     if not objective and objective_mode:
         _append(journal, {"run_id": run_id, "event": "mission_start", **summary["effective_mission"],
