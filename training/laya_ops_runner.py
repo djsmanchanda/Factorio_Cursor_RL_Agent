@@ -46,6 +46,11 @@ from training.laya_chain_facts import (ConsumerObservation, consumer_choices,
 from training.laya_phase_acceptance import LayaC6Acceptance, ops_phase_reached
 
 PLATES = {"iron-plate": "iron-ore", "copper-plate": "copper-ore", "stone-brick": "stone"}
+# ops_plate_capacity_gate (default off; G1 C4 proposal 1): a plate measured below this share of its
+# required rate, with stock under the stocked window, is starving -- new cells that draw it wait.
+PLATE_GATE_SHARE = 0.25
+# Option families that stand a NEW cell in the world; every other family reuses or serves what exists.
+PLATE_GATE_NEW_CELL_FAMILIES = frozenset({"mall_slot", "steel", "production_service"})
 # The tooling is already making it (a mall batch or loan in progress, a borrow queued): wait, and it is progress.
 IN_PROGRESS = {"temporary_mall_batch", "production_prerequisite_deferred", "rationed_mall_borrow_deferred",
                "rotating_mall_prerequisite_handoff", "prerequisite_advanced",
@@ -705,6 +710,77 @@ def plates_in(item: str, recipes: Mapping, seen: frozenset = frozenset()) -> set
     return set().union(*(plates_in(i["name"], recipes, seen | {item}) for i in recipe.get("ingredients", [])))
 
 
+def gated_plates(board: Mapping | None) -> dict[str, dict]:
+    """Plates whose measured rate is far under their required rate with stock under the stocked window.
+
+    Facts from the needs board only (the numbers STATUS prints); this never prescribes a remedy.
+    A plate with stocked demand or without a measured rate is never gated, so a full mall that
+    measures 0/s (laya_factory_status's blocked+stocked "satisfied") and an unmeasured starter
+    phase stay ungated.
+    """
+    from training.laya_factory_status import STOCKED_SECONDS
+    gates: dict[str, dict] = {}
+    for need in (board or {}).get("needs") or ():
+        item, required, measured = need.get("item"), need.get("required_per_s"), need.get("measured_per_s")
+        numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        if (item not in PLATES or not numeric(required) or required <= 0 or not numeric(measured)):
+            continue
+        if measured < PLATE_GATE_SHARE * required and (need.get("stock") or 0) < required * STOCKED_SECONDS:
+            gates[item] = {"measured_per_s": measured, "required_per_s": required, "stock": int(need.get("stock") or 0)}
+    return gates
+
+
+def apply_plate_capacity_gate(menu: dict, board: Mapping | None, recipes: Mapping | None, *,
+                              enabled: bool = False,
+                              emit: Callable[[str], None] = lambda _line: None) -> dict:
+    """Withhold new-cell options that draw a starving plate (ops_plate_capacity_gate, default off).
+
+    The plate's own lifecycle options, batch production through existing cells, retargets, raises,
+    resumes and waits are never gated, so the plate keeps every route to recover. A menu that the
+    gate would leave wait-only is returned untouched: the lever may slow construction, never
+    manufacture a stall.
+    """
+    gates = gated_plates(board) if enabled else {}
+    if not gates:
+        return menu
+    withheld: list[tuple[dict, set]] = []
+    kept: list[dict] = []
+    for option in menu.get("options") or ():
+        if option.get("family") not in PLATE_GATE_NEW_CELL_FAMILIES:
+            kept.append(option)
+            continue
+        # The steel seed always draws iron even before its recipe is observed.
+        chain = plates_in(option.get("product") or (option.get("params") or {}).get("item"), recipes or {})
+        if option.get("family") == "steel":
+            chain = {"iron-plate"} | chain
+        hit = chain & set(gates)
+        if hit:
+            withheld.append((option, hit))
+        else:
+            kept.append(option)
+    held = withheld and all(option.get("family") == "wait" for option in kept)
+    if held:  # Every non-wait option draws a starved plate: hold this decision's gate instead.
+        emit("PLATE CAPACITY GATE (ops_plate_capacity_gate) HELD: every non-wait option draws a gated plate")
+        menu["plate_capacity_gate"] = {"plates": gates, "withheld": [], "held": True}
+        return menu
+    if withheld:
+        menu["options"] = kept
+        withheld_ids = {option["option_id"] for option, _ in withheld}
+        menu["needs"] = [
+            {**need, "options": [oid for oid in need.get("options") or () if oid not in withheld_ids]}
+            for need in menu.get("needs") or ()]
+        menu["needs"] = [need for need in menu["needs"] if need.get("options") or need.get("need_id") == "wait"]
+        starved = "; ".join(f"{plate} {facts['measured_per_s']:.3g}/{facts['required_per_s']:.3g}/s"
+                            for plate, facts in sorted(gates.items()))
+        names = [option["option_id"] for option, _ in withheld]
+        shown = ", ".join(names[:5]) + (f" (+{len(names) - 5} more)" if len(names) > 5 else "")
+        emit(f"PLATE CAPACITY GATE (ops_plate_capacity_gate): {starved} short -- withheld {shown}")
+    menu["plate_capacity_gate"] = {"plates": gates,
+                                   "withheld": [{"option_id": option["option_id"], "plates": sorted(plates)}
+                                                for option, plates in withheld]}
+    return menu
+
+
 def saturated_feedstock(machines: list[Mapping], recipes: Mapping, stock: Mapping[str, int],
                         growable: tuple[str, ...]) -> dict[str, dict]:
     """Growable items whose machines all run flat out while another mall machine starves for them.
@@ -1155,6 +1231,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     )
     if _armed:
         emit(f"LEVER: deterministic runtime levers armed: {_armed}")
+    if settings.ops_plate_capacity_gate:  # Menu lever: it reshapes options, not the deterministic runtime.
+        emit("LEVER: ops_plate_capacity_gate armed (new cells drawing a plate measured "
+             f"<{PLATE_GATE_SHARE:.0%} of required with sub-window stock are withheld)")
     _append(journal, {"run_id": run_id, "event": "runtime_components", "runtime_components": manifest_ref})
     if not objective and objective_mode:
         _append(journal, {"run_id": run_id, "event": "mission_start", **summary["effective_mission"],
@@ -1399,6 +1478,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        if settings.ops_plate_capacity_gate:
+            menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
         compact = compact_status(board)
         catalog = OPS_CATALOG if settings.catalog == Settings().catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)

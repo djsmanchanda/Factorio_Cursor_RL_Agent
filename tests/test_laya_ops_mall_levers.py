@@ -208,6 +208,7 @@ def test_levers_default_off_and_variants_isolate_one_factor_each():
     assert Settings().ops_ac_loan_unlocks_slots is False
     assert Settings().ops_oil_kit_caps is False
     assert Settings().ops_kit_loan_promotion is False
+    assert Settings().ops_plate_capacity_gate is False
 
     ac = apply(load_variant(VARIANTS / "ops-ac-loan-unlocks-slots.json"))[0]
     assert ac.ops_ac_loan_unlocks_slots is True and ac.ops_oil_kit_caps is False
@@ -219,10 +220,15 @@ def test_levers_default_off_and_variants_isolate_one_factor_each():
     assert promo.ops_kit_loan_promotion is True
     assert promo.ops_ac_loan_unlocks_slots is False and promo.ops_oil_kit_caps is False
 
+    plate = apply(load_variant(VARIANTS / "ops-plate-capacity-gate.json"))[0]
+    assert plate.ops_plate_capacity_gate is True
+    assert plate.ops_ac_loan_unlocks_slots is False and plate.ops_oil_kit_caps is False
+    assert plate.ops_kit_loan_promotion is False
+
 
 def test_variant_files_must_keep_the_new_levers_boolean(tmp_path):
     for field in ("ops_ac_loan_unlocks_slots", "ops_oil_kit_caps",
-                  "ops_kit_loan_promotion"):
+                  "ops_kit_loan_promotion", "ops_plate_capacity_gate"):
         bad = tmp_path / "bad.json"
         bad.write_text(
             '{"version":"1.0.0","variant_id":"bad","settings":'
@@ -308,6 +314,25 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert any(
         "LEVER: deterministic runtime levers armed: ops_kit_loan_promotion"
         in line for line in kit_messages
+    )
+
+    plate_gate = _LeverSession()
+    plate_messages: list[str] = []
+    _run_with_settings(
+        tmp_path,
+        Settings(max_game_ticks=540000, max_wall_seconds=6000,
+                 ops_plate_capacity_gate=True),
+        plate_messages.append, plate_gate,
+    )
+    # The menu lever arms without touching the deterministic runtime levers.
+    assert plate_gate.ac_loan_unlocks_slots_enabled is False
+    assert plate_gate.oil_kit_caps_enabled is False
+    assert plate_gate.kit_loan_promotion_enabled is False
+    assert any(
+        "LEVER: ops_plate_capacity_gate armed" in line for line in plate_messages
+    )
+    assert not any(
+        "LEVER: deterministic runtime levers armed" in line for line in plate_messages
     )
 
 
@@ -599,3 +624,159 @@ def test_core_promotion_uses_the_shared_host_surplus_guard(
     )
     assert any("CORE MALL PERMANENT" in m for m in messages)
     assert "converted borrowed copper-cable producer" in result
+
+
+# --- Lever D: gate new cells on measured plate capacity (G1 C4 proposal 1) ---
+
+
+def _plate_board(*rows):
+    """A needs board whose rows carry the measured/required/stock facts the gate reads."""
+    return {"needs": [
+        {"item": item, "required_per_s": required, "measured_per_s": measured, "stock": stock}
+        for item, required, measured, stock in rows
+    ]}
+
+
+def _gate_menu():
+    return {
+        "options": [
+            {"option_id": "op.mall_slot.copper-cable", "family": "mall_slot", "product": "copper-cable"},
+            {"option_id": "op.mall_slot.transport-belt", "family": "mall_slot", "product": "transport-belt"},
+            {"option_id": "op.steel", "family": "steel", "product": "steel-plate"},
+            {"option_id": "op.produce.inserter", "family": "produce", "product": "inserter"},
+            {"option_id": "op.extend.copper-plate", "family": "extend", "product": "copper-plate"},
+            {"option_id": "wait.1800", "family": "wait", "need_id": "wait"},
+        ],
+        "needs": [
+            {"need_id": "stock:copper-cable", "condition": "short", "options": ["op.mall_slot.copper-cable"]},
+            {"need_id": "stock:transport-belt", "condition": "short", "options": ["op.mall_slot.transport-belt"]},
+            {"need_id": "stock:steel-plate", "condition": "short", "options": ["op.steel"]},
+            {"need_id": "item:copper-plate", "condition": "short", "options": ["op.extend.copper-plate"]},
+            {"need_id": "wait", "condition": "available", "options": ["wait.1800"]},
+        ],
+    }
+
+
+_GATE_RECIPES = {
+    "copper-cable": {"ingredients": [{"name": "copper-plate"}]},
+    "transport-belt": {"ingredients": [{"name": "iron-plate"}, {"name": "iron-gear-wheel"}]},
+    "steel-plate": {"ingredients": [{"name": "iron-plate"}]},
+}
+
+
+def test_gated_plates_need_a_starving_measurement_and_bare_stock():
+    from training.laya_ops_runner import gated_plates
+
+    starving = _plate_board(("copper-plate", 3.0, 0.62, 1))
+    assert gated_plates(starving) == {
+        "copper-plate": {"measured_per_s": 0.62, "required_per_s": 3.0, "stock": 1}}
+
+    # Measured above the gate share, unmeasured, stocked, or not a plate: never gated.
+    assert gated_plates(_plate_board(("copper-plate", 3.0, 2.9, 1))) == {}
+    assert gated_plates(_plate_board(("copper-plate", 3.0, None, 1))) == {}
+    assert gated_plates(_plate_board(("copper-plate", 3.0, 0.0, 1800))) == {}
+    assert gated_plates(_plate_board(("copper-plate", 0.0, 0.0, 0))) == {}
+    assert gated_plates(_plate_board(("copper-ore", 3.0, 0.0, 0))) == {}
+    assert gated_plates(None) == {}
+
+
+def test_plate_gate_withholds_only_new_cells_that_draw_the_starved_plate():
+    from training.laya_ops_runner import apply_plate_capacity_gate
+
+    menu = _gate_menu()
+    messages: list[str] = []
+    out = apply_plate_capacity_gate(
+        menu, _plate_board(("copper-plate", 3.0, 0.62, 1)), _GATE_RECIPES,
+        enabled=True, emit=messages.append,
+    )
+    # Copper starves: its cable slot is withheld; the belt slot (iron), steel seed
+    # (iron), the batch, the plate's own extend and waits all stay.
+    assert [o["option_id"] for o in out["options"]] == [
+        "op.mall_slot.transport-belt", "op.steel", "op.produce.inserter",
+        "op.extend.copper-plate", "wait.1800"]
+    assert out["needs"] == [
+        {"need_id": "stock:transport-belt", "condition": "short", "options": ["op.mall_slot.transport-belt"]},
+        {"need_id": "stock:steel-plate", "condition": "short", "options": ["op.steel"]},
+        {"need_id": "item:copper-plate", "condition": "short", "options": ["op.extend.copper-plate"]},
+        {"need_id": "wait", "condition": "available", "options": ["wait.1800"]},
+    ]
+    assert out["plate_capacity_gate"]["withheld"] == [
+        {"option_id": "op.mall_slot.copper-cable", "plates": ["copper-plate"]}]
+    assert len(messages) == 1
+    assert "PLATE CAPACITY GATE (ops_plate_capacity_gate)" in messages[0]
+    assert "copper-plate 0.62/3/s" in messages[0]
+    assert "op.mall_slot.copper-cable" in messages[0]
+
+
+def test_plate_gate_withholds_the_steel_seed_only_when_iron_gates():
+    from training.laya_ops_runner import apply_plate_capacity_gate
+
+    starved_iron = _plate_board(("iron-plate", 3.0, 0.1, 2))
+    messages: list[str] = []
+    out = apply_plate_capacity_gate(
+        _gate_menu(), starved_iron, _GATE_RECIPES, enabled=True, emit=messages.append)
+    # Iron starves: the belt slot and the steel seed are withheld together.
+    assert {w["option_id"] for w in out["plate_capacity_gate"]["withheld"]} == {
+        "op.mall_slot.transport-belt", "op.steel"}
+
+    # Copper-only starvation leaves both available.
+    out = apply_plate_capacity_gate(
+        _gate_menu(), _plate_board(("copper-plate", 3.0, 0.62, 1)), _GATE_RECIPES,
+        enabled=True, emit=messages.append)
+    assert {w["option_id"] for w in out["plate_capacity_gate"]["withheld"]} == {
+        "op.mall_slot.copper-cable"}
+
+
+def test_plate_gate_gates_production_service_cells_by_their_own_chain():
+    from training.laya_ops_runner import apply_plate_capacity_gate
+
+    menu = _gate_menu()
+    menu["options"].append({"option_id": "op.production_service.copper-cable", "family": "production_service",
+                            "product": "copper-cable", "params": {"item": "copper-cable"}})
+    menu["needs"].append({"need_id": "service:copper-cable", "condition": "available",
+                          "options": ["op.production_service.copper-cable"]})
+    out = apply_plate_capacity_gate(
+        menu, _plate_board(("copper-plate", 3.0, 0.62, 1)), _GATE_RECIPES,
+        enabled=True, emit=lambda _line: None)
+    assert "op.production_service.copper-cable" not in {o["option_id"] for o in out["options"]}
+    assert all("service:copper-cable" != n["need_id"] or not n["options"] for n in out["needs"])
+
+
+def test_plate_gate_never_leaves_a_wait_only_menu():
+    from training.laya_ops_runner import apply_plate_capacity_gate
+
+    menu = {
+        "options": [
+            {"option_id": "op.mall_slot.copper-cable", "family": "mall_slot", "product": "copper-cable"},
+            {"option_id": "wait.1800", "family": "wait", "need_id": "wait"},
+        ],
+        "needs": [{"need_id": "wait", "condition": "available", "options": ["wait.1800"]}],
+    }
+    messages: list[str] = []
+    out = apply_plate_capacity_gate(
+        menu, _plate_board(("copper-plate", 3.0, 0.62, 1)), _GATE_RECIPES,
+        enabled=True, emit=messages.append)
+    # Every non-wait option draws the starved plate: the gate holds, the menu is untouched.
+    assert [o["option_id"] for o in out["options"]] == ["op.mall_slot.copper-cable", "wait.1800"]
+    assert out["plate_capacity_gate"]["held"] is True
+    assert out["plate_capacity_gate"]["withheld"] == []
+    assert any("HELD" in m for m in messages)
+
+
+def test_plate_gate_off_or_healthy_leaves_the_menu_unchanged():
+    from training.laya_ops_runner import apply_plate_capacity_gate
+
+    menu = _gate_menu()
+    messages: list[str] = []
+    # Default off: a starving board never touches the menu.
+    out = apply_plate_capacity_gate(
+        menu, _plate_board(("copper-plate", 3.0, 0.62, 1)), _GATE_RECIPES,
+        enabled=False, emit=messages.append)
+    assert out is menu and "plate_capacity_gate" not in out and not messages
+
+    # Armed but nothing starves: unchanged, no evidence key, and the gate stays silent.
+    healthy = apply_plate_capacity_gate(
+        _gate_menu(), _plate_board(("copper-plate", 3.0, 2.9, 0)), _GATE_RECIPES,
+        enabled=True, emit=messages.append)
+    assert healthy["options"] == _gate_menu()["options"] and not messages
+    assert "plate_capacity_gate" not in healthy
