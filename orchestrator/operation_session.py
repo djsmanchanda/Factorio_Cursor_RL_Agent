@@ -36,6 +36,7 @@ from orchestrator.material_reservations import MaterialReservationLedger, set_ac
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.work_state import WorkStateSignal
 from orchestrator.operation_invocations import Invocations, ReadbackRequired
+from orchestrator import session_semantics
 from tools.rcon_client import RconClient
 
 SURFACE, FORCE = "nauvis", "player"
@@ -98,7 +99,8 @@ class DeterministicSession:
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
                  logical_episode_id: str | None = None, origin_episode_id: str | None = None,
-                 capture_capability_facts: bool = False) -> None:
+                 capture_capability_facts: bool = False,
+                 main_session_integrate_semantics: bool = True) -> None:
         import json
         if origin_episode_id is not None:  # reject an unsafe restored identity before any session I/O
             from orchestrator.checkpoint_restart_state import validate_episode_id
@@ -130,6 +132,13 @@ class DeterministicSession:
         except ReadbackRequired:
             return  # Keep read-only observation available; no constructor maintenance.
         self.bridge.operation_invocations = self.invocations
+        # One seam for the merged-main-only builder behaviours: inside this
+        # operation session they follow integrate's semantics (default on, so
+        # the decision layer sees the options, batches and construction it was
+        # trained against). The deterministic run() loop never enters here.
+        session_semantics.enter_operation_session(
+            main_session_integrate_semantics=main_session_integrate_semantics,
+        )
         ab.initialize_operation_runtime(self.bridge, SURFACE, FORCE, goal_item, emit)
         ab._restore_bootstrap_reservations()
         ab._reconcile_bootstrap_work(self.client, SURFACE, FORCE)

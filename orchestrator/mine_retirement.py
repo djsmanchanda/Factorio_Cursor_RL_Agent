@@ -137,15 +137,19 @@ def retire_depleted_mines(
         )
         if not entities:
             continue
-        try:
-            # Chests full of ore would otherwise send every bot to a full storage.
-            require_teardown_storage_room(client, surface, force, tuple(
-                (entity["name"], (entity["position"]["x"], entity["position"]["y"]))
-                for entity in entities
-            ), f"{resource} mine at {drill}")
-        except RecoverableRetirementStorageWait as error:
-            emit(f"MINE RETIREMENT DEFERRED: {error}")
-            continue
+        from orchestrator import session_semantics
+        if not session_semantics.integrate_semantics():
+            # Chests full of ore would otherwise send every bot to a full
+            # storage. Operation-session semantics: integrate orders the
+            # teardown without this room proof.
+            try:
+                require_teardown_storage_room(client, surface, force, tuple(
+                    (entity["name"], (entity["position"]["x"]), (entity["position"]["y"]))
+                    for entity in entities
+                ), f"{resource} mine at {drill}")
+            except RecoverableRetirementStorageWait as error:
+                emit(f"MINE RETIREMENT DEFERRED: {error}")
+                continue
         actions = [
             {"action": "deconstruct_entity", **entity, "block": "managed_mine"}
             for entity in entities

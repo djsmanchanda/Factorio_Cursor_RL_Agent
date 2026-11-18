@@ -1136,8 +1136,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                        runner_contracts={"ops_restart": OPS_RESTART_VERSION, "typed_operation_outcome": OUTCOME_VERSION}),
         legacy=bool(recovery) or (journal.exists() and journal.stat().st_size > 0))
     summary["runtime_components"] = manifest_ref
-    session = session or DeterministicSession(adapter.root, emit=lambda line: emit(f"  TOOL {line}"),
-                                              logical_episode_id=recovery["session"]["episode_id"] if recovery else None)
+    session = session or DeterministicSession(
+        adapter.root, emit=lambda line: emit(f"  TOOL {line}"),
+        logical_episode_id=recovery["session"]["episode_id"] if recovery else None,
+        main_session_integrate_semantics=settings.main_session_integrate_semantics,
+    )
     session.chain_economics_enabled = settings.ops_chain_economics
     session.stock_networks = lambda: adapter.query().get("networks")
     _append(journal, {"run_id": run_id, "event": "runtime_components", "runtime_components": manifest_ref})

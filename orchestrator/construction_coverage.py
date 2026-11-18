@@ -870,12 +870,25 @@ def _searched_bridge_hops(
     """
     cardinal = max(2, int(spacing) - 1)
     diagonal = max(1, int((spacing - 1) / 1.415))
-    # Shorter hops let a legal route escape a blocked coarse hop lattice.
-    steps = [(dx, dy) for hop in range(cardinal, 0, -1)
-             for dx, dy in ((hop, 0), (-hop, 0), (0, hop), (0, -hop))]
+    from orchestrator import session_semantics
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate searches the coarse hop
+        # lattice and scores plain length; shorter-hop escape and pole-count
+        # preference are deterministic-loop behaviour.
+        steps = [(cardinal, 0), (-cardinal, 0), (0, cardinal), (0, -cardinal)]
+    else:
+        # Shorter hops let a legal route escape a blocked coarse hop lattice.
+        steps = [(dx, dy) for hop in range(cardinal, 0, -1)
+                 for dx, dy in ((hop, 0), (-hop, 0), (0, hop), (0, -hop))]
     if not orthogonal:
-        steps.extend((dx, dy) for hop in range(diagonal, 0, -1)
-                     for dx, dy in ((hop, hop), (hop, -hop), (-hop, hop), (-hop, -hop)))
+        if session_semantics.integrate_semantics():
+            steps.extend([
+                (diagonal, diagonal), (diagonal, -diagonal),
+                (-diagonal, diagonal), (-diagonal, -diagonal),
+            ])
+        else:
+            steps.extend((dx, dy) for hop in range(diagonal, 0, -1)
+                         for dx, dy in ((hop, hop), (hop, -hop), (-hop, hop), (-hop, -hop)))
     margin = 96
     min_x, max_x = min(start[0], end[0]) - margin, max(start[0], end[0]) + margin
     min_y, max_y = min(start[1], end[1]) - margin, max(start[1], end[1]) + margin
@@ -907,8 +920,12 @@ def _searched_bridge_hops(
             wire_span = distance(position(node), position(nxt))
             if wire_span > spacing:
                 continue
-            # Prefer fewer poles among routes of equal physical length.
-            moved = spent[node] + wire_span + 0.01
+            if session_semantics.integrate_semantics():
+                # Operation-session semantics: integrate scores plain length.
+                moved = spent[node] + wire_span
+            else:
+                # Prefer fewer poles among routes of equal physical length.
+                moved = spent[node] + wire_span + 0.01
             if nxt not in spent or moved < spent[nxt]:
                 spent[nxt] = moved
                 came[nxt] = node

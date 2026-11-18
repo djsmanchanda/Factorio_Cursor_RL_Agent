@@ -96,6 +96,11 @@ class Settings:
     ops_solid_fluid_filter: bool = False
     ops_chain_economics: bool = False
     ops_production_services: bool = False
+    # Operation-session semantics (orchestrator/session_semantics.py). On
+    # (default): merged-main-only builder behaviours follow integrate inside an
+    # operation session, restoring the options/batches/construction the decision
+    # layer was trained against (laya-main-parity-40-20261118: C4 0/40 vs 30/40).
+    main_session_integrate_semantics: bool = True
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate

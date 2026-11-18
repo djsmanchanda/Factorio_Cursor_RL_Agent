@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Mapping
 
 from orchestrator import demand_siting, extraction_capacity, extraction_state, live_base, resource_patches
+from orchestrator import session_semantics
 from orchestrator.work_state import WorkStateSignal
 from planners.mining_geometry import mining_drill_positions, paired_mining_drill_positions
 from planners.plan_validation import ENTITY_FOOTPRINTS, actions
@@ -1289,6 +1290,11 @@ def plan_local_extraction(
                 parallel_source, requested, (patch_min[0], patch_min[1]),
                 (patch_max[0], patch_max[1]),
             ) if extraction_capacity.parallel_band_merge_reachable(belt_type) else ()
+            if session_semantics.integrate_semantics():
+                # Operation-session semantics: integrate tries only the single
+                # historical nearest band; the mirrored band is a
+                # deterministic-loop behaviour.
+                band_orders = band_orders[:1]
             for band_order in band_orders:
                 candidate_positions = extraction_capacity.parallel_phase_batch_positions(
                     parallel_source, requested, band_order=band_order,
@@ -1386,9 +1392,14 @@ def plan_local_extraction(
         default_bounds.max_x - default_bounds.min_x,
         default_bounds.max_y - default_bounds.min_y,
     )
-    demand = demand_siting.demand_point(
-        client, surface, force, recipe, reference_point,
-    )
+    if session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate sits refineries by the
+        # transport bill around the reference point; no live demand read.
+        demand = reference_point
+    else:
+        demand = demand_siting.demand_point(
+            client, surface, force, recipe, reference_point,
+        )
     smelter_origin = owned_smelter_origin
     smelter_flow_direction = "east"
     smelter_vertical_mirror = owned_smelter_vertical_mirror
@@ -1504,7 +1515,7 @@ def plan_local_extraction(
             f"No off-ore {recipe} site is available {route_description}; "
             f"last route rejection: {last_route_failure or 'no candidate was surveyed'}"
         )
-    if observe is not None:
+    if observe is not None and not session_semantics.integrate_semantics():
         sited_output = (
             smelter_origin[0] + geometries[smelter_vertical_mirror][2][0],
             smelter_origin[1] + geometries[smelter_vertical_mirror][2][1],

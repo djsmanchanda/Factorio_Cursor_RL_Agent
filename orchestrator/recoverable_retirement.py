@@ -121,14 +121,18 @@ def retire_entities_via_bots(
     poll_seconds: float = 2.0,
 ) -> int:
     """Order exact removals and wait until bots have recovered every entity."""
+    from orchestrator import session_semantics
     actions = _remove_actions(plan)
     matching = _matching_actions(client, surface, force, actions)
     if not matching:
         return 0
-    require_teardown_storage_room(client, surface, force, tuple(
-        (action["entity"], (float(action["position"]["x"]), float(action["position"]["y"])))
-        for action in matching
-    ), label)
+    if not session_semantics.integrate_semantics():
+        # Operation-session semantics: integrate orders the teardown without a
+        # storage-room proof; the room wait is deterministic-loop behaviour.
+        require_teardown_storage_room(client, surface, force, tuple(
+            (action["entity"], (float(action["position"]["x"]), float(action["position"]["y"])))
+            for action in matching
+        ), label)
 
     block = f"recoverable_{label}"
     deconstruction_actions = [
