@@ -110,6 +110,9 @@ class Settings:
     # with stock under the stocked window, the menu withholds NEW cells drawing it
     # (G1 C4 proposal 1); the plate's own lifecycle and batch paths stay offered.
     ops_plate_capacity_gate: bool = False
+    # ops-ac-consumer-batch: the productivity-module AC consumer is a finite borrowed-cell
+    # batch, not a standing consumer cell with its own construction kit bill.
+    ops_ac_consumer_batch: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate

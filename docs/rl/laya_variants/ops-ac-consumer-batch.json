@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ac-consumer-batch",
+  "description": "Lever D: the productivity-module AC consumer is a finite borrowed-cell batch (the rationed-batch loan assembling-machine-1 already uses) instead of a standing paired/quad consumer cell, while the independent mall is not ready and no module is stocked. Evidence (H1/H2, data/review/controller-20261118/H1/SUMMARY.md and H2/FINDINGS.md): in cohort laya-lever-screen-90-20261118 arm ac_slots, 21/21 runs that delivered the AC seed chose an AC-consuming option 215 times and built none (machine_consumption {} in 21/21, C6 advanced_circuit_consumer_output false in 21/21); 111/215 choices ended material_shortage on the standing cell's construction bill (passive-provider-chest short in 15 runs, assembling-machine-1 10, long-handed-inserter 11, medium-electric-pole 4, steel-chest 9, splitter/underground-belt 1) plus the steel-district and AC/cable conversion stages the service drags, and stacked mall-cell reservations (bills rising 5 -> 17 passive-provider-chests within 20 decisions) outrank the consumer; passive-provider-chest itself needs an advanced circuit. One module crafted by a borrowed assembler from stock AC is all C6's consumer leg asks for. Manipulation check: the runner log line 'AC CONSUMER BATCH (ops_ac_consumer_batch)' and temporary_mall_batch outcomes for productivity-module; the C6 machine_consumption evidence naming productivity-module.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_ac_consumer_batch": true}
+}

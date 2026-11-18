@@ -6001,6 +6001,31 @@ def release_finished_bootstrap_loans(
         )
 
 
+# Lever D (``Settings.ops_ac_consumer_batch``, default off; the ops runner arms
+# it from the ops-ac-consumer-batch variant).  Cohort laya-lever-screen-90-20261118
+# (arm ac_slots, 21 runs past the AC seed) chose an AC-consuming option in
+# 215 decisions and built none: the consumer service stands a permanent paired
+# cell, whose construction kit bill (passive-provider-chest, assembling-machine-1,
+# long-handed-inserter, poles, plus the steel-district and AC/cable conversion
+# stages it drags) competes with every other stacked mall reservation, and
+# passive-provider-chest itself needs an advanced circuit the base lacks.
+# The one consumer C6 needs is a finite batch: a borrowed mall assembler
+# crafting a productivity module from the AC and circuits already in stock.
+# With the lever, the module rides the existing rationed-batch loan (as
+# assembling-machine-1 does) while the independent mall is not ready, instead
+# of standing a cell.
+_AC_CONSUMER_BATCH_ENABLED = False
+_AC_CONSUMER_BATCH_ITEMS = frozenset({"productivity-module"})
+_AC_CONSUMER_BATCH_ANNOUNCED: set[str] = set()
+
+
+def _rationed_batch_item(item: str) -> bool:
+    """Whether ``item`` may be made as a finite borrowed-cell batch."""
+    return item in RATIONED_MALL_BATCH_ITEMS or (
+        _AC_CONSUMER_BATCH_ENABLED and item in _AC_CONSUMER_BATCH_ITEMS
+    )
+
+
 _PIPE_PERMANENT_DONORS = frozenset(
     RATIONED_MALL_BATCH_ITEMS.difference(CORE_MALL_PRODUCERS, {"pipe"})
 )
@@ -6108,7 +6133,7 @@ def _is_pre_core_temporary_mall_item(
     dedicated capability paths.
     """
     return bool(
-        item in RATIONED_MALL_BATCH_ITEMS
+        _rationed_batch_item(item)
         and item not in _MALL_RECIPE_ANCHORS
         and (item not in PERSISTENT_INTERMEDIATES or item == "iron-stick")
         and not _independent_mall_ready(client, surface, force)
@@ -9222,6 +9247,22 @@ def ensure_produced(
         # plastic is live it may allocate a normal permanent cell.
         upgrade_bootstrap = False
         temporary_mall = True
+    if (
+        _AC_CONSUMER_BATCH_ENABLED
+        and upgrade_bootstrap
+        and item in _AC_CONSUMER_BATCH_ITEMS
+        and not _independent_mall_ready(client, surface, force)
+        and _transferable_or_available_stock(client, surface, force).get(item, 0)
+        < max(1, stock_target)
+    ):
+        # Lever D: the consumer is a finite borrowed-cell batch, not a standing cell.
+        if item not in _AC_CONSUMER_BATCH_ANNOUNCED:
+            _AC_CONSUMER_BATCH_ANNOUNCED.add(item)
+            emit(
+                f"  AC CONSUMER BATCH (ops_ac_consumer_batch): {item} is made as a "
+                "finite borrowed-cell batch instead of a standing consumer cell"
+            )
+        upgrade_bootstrap = False
     temporary_precore = False
     if not upgrade_bootstrap:
         temporary_precore = _is_pre_core_temporary_mall_item(
@@ -9857,7 +9898,7 @@ def _rationed_mall_batch(
     pipe_batch = item == "pipe" and _pipe_is_temporary_batch(
         client, surface, force,
     )
-    if item not in RATIONED_MALL_BATCH_ITEMS and not pipe_batch:
+    if not _rationed_batch_item(item) and not pipe_batch:
         return False
     if not pipe_batch and _independent_mall_ready(client, surface, force):
         return False
