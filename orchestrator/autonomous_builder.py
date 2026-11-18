@@ -6005,6 +6005,25 @@ _PIPE_PERMANENT_DONORS = frozenset(
     RATIONED_MALL_BATCH_ITEMS.difference(CORE_MALL_PRODUCERS, {"pipe"})
 )
 _DYNAMIC_BELT_BORROWERS = frozenset({"copper-cable"})
+# Lever C (``Settings.ops_kit_loan_promotion``, default off; the ops runner
+# arms it from the ops-kit-loan-promotion variant).  G1 (2026-11-18, cohort
+# laya-integration-tip-c3-120-20261117) showed the post-C6a kit churn: runs
+# re-borrow the same cells for assembling-machine-1 (6 loan starts in
+# s85327) and electronic-circuit (12) while every fulfilled loan restores to
+# protect its host's baseline quota, so the consumer cell that would reach
+# C6 never gets a standing kit producer.  Once a kit item has been
+# re-borrowed this many times, its NEXT fulfilled loan may convert the
+# borrowed cell into that item's standing producer -- the same
+# promote_bootstrap_loan_plan the core-mall path already uses, behind the
+# same baseline-quota guard.  long-handed-inserter is deliberately absent:
+# loans never target it, so its shortage is served by other paths.
+_KIT_LOAN_PROMOTION_ENABLED = False
+_KIT_PROMOTION_ITEMS = frozenset({"assembling-machine-1", "electronic-circuit"})
+_KIT_PROMOTION_THRESHOLD = 3
+#: Loan starts per kit item this run; the promotion decision reads it at
+#: fulfillment, so the count records world facts (which bills returned), not
+#: actions.
+_KIT_LOAN_BORROWS: dict[str, int] = {}
 _BOOTSTRAP_LOAN_PROGRESS_REVISION = 0
 # Configuration changes require re-observation even when they do not prove output.
 _BOOTSTRAP_LOAN_CONFIGURATION_REVISION = 0
@@ -6668,6 +6687,38 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
     return loan, minimum_fulfilled, completed_prerequisite, planning_target, step
 
 
+def _mall_promotion_host_surplus(
+    client: RconClient, surface: str, force: str, loan,
+) -> tuple[int, int]:
+    """The host recipe's live machine count and its protected baseline quota.
+
+    Shared by every loan-promotion decision (core producers and, lever-gated,
+    the re-borrowed kit items): a promotion converts the borrowed cell, so the
+    host recipe must keep its BASELINE_MACHINES quota afterwards.  Unreadable
+    telemetry fails open like the core path always has (99 machines) because
+    the refusal is a capacity re-check, not a safety gate.
+    """
+    host_count = 0
+    if hasattr(client, "command"):
+        try:
+            host_line = live_base.find_line(
+                client, surface, force, loan.original_recipe,
+                LINE_RECIPES.get(loan.original_recipe, {}).get("machine", "assembling-machine-1"),
+            )
+            host_count = host_line.machine_count if host_line is not None else 0
+        except Exception:
+            host_count = 99
+    else:
+        host_count = 99
+    baseline_needed = BASELINE_MACHINES.get(loan.original_recipe, 0)
+    if (
+        loan.original_recipe == "copper-cable"
+        and _copper_cable_consumers_active(client, surface, force)
+    ):
+        baseline_needed = max(baseline_needed, 2)
+    return host_count, baseline_needed
+
+
 def _submit_bootstrap_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     loan: MallBootstrapLoan, emit: Callable[[str], None], *,
@@ -6888,24 +6939,9 @@ def _submit_bootstrap_loan(
             # its BASELINE_MACHINES quota (e.g. 2 for copper-cable, 2 for
             # iron-gear-wheel). Sacrificing a baseline machine permanently
             # starves downstream lines.
-            host_count = 0
-            if hasattr(client, "command"):
-                try:
-                    host_line = live_base.find_line(
-                        client, surface, force, loan.original_recipe,
-                        LINE_RECIPES.get(loan.original_recipe, {}).get("machine", "assembling-machine-1"),
-                    )
-                    host_count = host_line.machine_count if host_line is not None else 0
-                except Exception:
-                    host_count = 99
-            else:
-                host_count = 99
-            baseline_needed = BASELINE_MACHINES.get(loan.original_recipe, 0)
-            if (
-                loan.original_recipe == "copper-cable"
-                and _copper_cable_consumers_active(client, surface, force)
-            ):
-                baseline_needed = max(baseline_needed, 2)
+            host_count, baseline_needed = _mall_promotion_host_surplus(
+                client, surface, force, loan,
+            )
             if host_count > baseline_needed:
                 promotion_target = max(
                     1,
@@ -6980,6 +7016,58 @@ def _submit_bootstrap_loan(
                 f"converted borrowed {loan.original_recipe} producer into the "
                 "permanent pipe mall"
             )
+        kit_borrows = _KIT_LOAN_BORROWS.get(loan.target_item, 0)
+        if (
+            _KIT_LOAN_PROMOTION_ENABLED
+            and loan.target_item in _KIT_PROMOTION_ITEMS
+            and kit_borrows >= _KIT_PROMOTION_THRESHOLD
+            # The live catalog installs every recipe a loan can produce; a
+            # missing spec cannot build a promotion plan, so restore instead.
+            and LINE_RECIPES.get(loan.target_item)
+        ):
+            # Lever C: the kit item proved recurring demand by returning for
+            # its third loan; keeping the fulfilled cell as its standing
+            # producer stops the borrow/restore churn while the host keeps
+            # its baseline quota.  The guard is the same one the core-mall
+            # promotion uses; failure means the ordinary restore below.
+            host_count, baseline_needed = _mall_promotion_host_surplus(
+                client, surface, force, loan,
+            )
+            if host_count > baseline_needed:
+                promotion_target = max(
+                    1,
+                    loan.production_target,
+                    int(actual.get(loan.target_item, 0)) + 1,
+                )
+                plan = promote_bootstrap_loan_plan(
+                    loan,
+                    stock_target=_canonical_mall_provider_limit(
+                        surface, force, loan.target_item, promotion_target,
+                    ),
+                    clear_original_groups=True,
+                )
+                plan["surface"], plan["force"] = surface, force
+                _submit(
+                    client, bridge, surface, plan,
+                    f"promote_bootstrap_loan_{loan.target_item}", emit,
+                )
+                _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
+                _MALL_REFRESH_SIGNATURES.clear()
+                _BOOTSTRAP_SHARED_PROVIDER_ITEMS.discard(loan.target_item)
+                emit(
+                    f"  KIT LOAN PROMOTION (ops_kit_loan_promotion): "
+                    f"{loan.target_item} returned for loan {kit_borrows} of "
+                    f"{_KIT_PROMOTION_THRESHOLD}+; converted the borrowed "
+                    f"{loan.original_recipe} demand slot at "
+                    f"{loan.machine_position} into its standing producer; "
+                    f"kept {loan.original_recipe} at {host_count}/"
+                    f"{baseline_needed}"
+                )
+                return (
+                    f"converted borrowed {loan.original_recipe} producer into "
+                    f"the standing {loan.target_item} mall after "
+                    f"{kit_borrows} loans"
+                )
         _restore_bootstrap_loan(
             client, bridge, surface, force, loan, emit,
             reference_point=reference_point,
@@ -7899,6 +7987,12 @@ def _start_bootstrap_loan(
             reference_point=reference_point,
         )
     original_recipe, machine_position, origin, side, machine_name = borrowed
+    if target_item in _KIT_PROMOTION_ITEMS:
+        # Lever C's re-borrow fact: this pass actually borrowed a cell for the
+        # kit item (servicing an existing loan above does not count).  Counted
+        # with the lever off too, so a cohort's promotion decisions read the
+        # same world history either way.
+        _KIT_LOAN_BORROWS[target_item] = _KIT_LOAN_BORROWS.get(target_item, 0) + 1
     if existing:
         emit(
             f"  MALL BOOTSTRAP LOAN PARALLEL: {target_item} starts on a free "
@@ -13772,6 +13866,7 @@ def initialize_operation_runtime(
     global _POST_STARTER_TRANSITION_ANNOUNCED
     global _AC_BOOTSTRAP_SEED_DELIVERED, _AC_LOAN_UNLOCKS_MALL_SLOTS
     global _OIL_KIT_MALL_CAPS_ENABLED
+    global _KIT_LOAN_PROMOTION_ENABLED
     UNBACKED_DRAWS.clear()   # module state must not leak between runs
     resource_patches.clear_patch_cache()
     stage_extraction.clear_new_mine_cache()
@@ -13796,6 +13891,8 @@ def initialize_operation_runtime(
     _AC_LOAN_UNLOCKS_MALL_SLOTS = False
     _OIL_KIT_MALL_CAPS_ENABLED = False
     _OIL_KIT_CAP_ANNOUNCED.clear()
+    _KIT_LOAN_PROMOTION_ENABLED = False
+    _KIT_LOAN_BORROWS.clear()
     catalog = load_json(bridge.export_recipe_catalog(force=force))
     learned = install_catalog_line_recipes(catalog)
     machines = install_catalog_machines(catalog)

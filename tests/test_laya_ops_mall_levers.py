@@ -207,6 +207,7 @@ def test_oil_kit_cap_announce_emits_once_and_only_when_active(
 def test_levers_default_off_and_variants_isolate_one_factor_each():
     assert Settings().ops_ac_loan_unlocks_slots is False
     assert Settings().ops_oil_kit_caps is False
+    assert Settings().ops_kit_loan_promotion is False
 
     ac = apply(load_variant(VARIANTS / "ops-ac-loan-unlocks-slots.json"))[0]
     assert ac.ops_ac_loan_unlocks_slots is True and ac.ops_oil_kit_caps is False
@@ -214,9 +215,14 @@ def test_levers_default_off_and_variants_isolate_one_factor_each():
     kit = apply(load_variant(VARIANTS / "ops-oil-kit-caps.json"))[0]
     assert kit.ops_oil_kit_caps is True and kit.ops_ac_loan_unlocks_slots is False
 
+    promo = apply(load_variant(VARIANTS / "ops-kit-loan-promotion.json"))[0]
+    assert promo.ops_kit_loan_promotion is True
+    assert promo.ops_ac_loan_unlocks_slots is False and promo.ops_oil_kit_caps is False
+
 
 def test_variant_files_must_keep_the_new_levers_boolean(tmp_path):
-    for field in ("ops_ac_loan_unlocks_slots", "ops_oil_kit_caps"):
+    for field in ("ops_ac_loan_unlocks_slots", "ops_oil_kit_caps",
+                  "ops_kit_loan_promotion"):
         bad = tmp_path / "bad.json"
         bad.write_text(
             '{"version":"1.0.0","variant_id":"bad","settings":'
@@ -271,6 +277,7 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     # Defaults: the runner leaves both levers off on the session.
     assert session.ac_loan_unlocks_slots_enabled is False
     assert session.oil_kit_caps_enabled is False
+    assert session.kit_loan_promotion_enabled is False
 
     armed = _LeverSession()
     messages: list[str] = []
@@ -282,9 +289,25 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     )
     assert armed.ac_loan_unlocks_slots_enabled is True
     assert armed.oil_kit_caps_enabled is False  # lever B stays default-off
+    assert armed.kit_loan_promotion_enabled is False  # lever C stays default-off
     assert any(
         "LEVER: deterministic runtime levers armed: ops_ac_loan_unlocks_slots"
         in line for line in messages
+    )
+
+    kit_promo = _LeverSession()
+    kit_messages: list[str] = []
+    _run_with_settings(
+        tmp_path,
+        Settings(max_game_ticks=540000, max_wall_seconds=6000,
+                 ops_kit_loan_promotion=True),
+        kit_messages.append, kit_promo,
+    )
+    assert kit_promo.kit_loan_promotion_enabled is True
+    assert kit_promo.ac_loan_unlocks_slots_enabled is False
+    assert any(
+        "LEVER: deterministic runtime levers armed: ops_kit_loan_promotion"
+        in line for line in kit_messages
     )
 
 
@@ -295,15 +318,23 @@ def test_session_pushes_armed_levers_into_the_deterministic_runtime():
     session = DeterministicSession.__new__(DeterministicSession)
     session.ac_loan_unlocks_slots_enabled = True
     session.oil_kit_caps_enabled = False
+    session.kit_loan_promotion_enabled = False
     session.apply_lever_settings()
     assert ab._AC_LOAN_UNLOCKS_MALL_SLOTS is True
     assert ab._OIL_KIT_MALL_CAPS_ENABLED is False
+    assert ab._KIT_LOAN_PROMOTION_ENABLED is False
 
     session.ac_loan_unlocks_slots_enabled = False
     session.oil_kit_caps_enabled = True
     session.apply_lever_settings()
     assert ab._AC_LOAN_UNLOCKS_MALL_SLOTS is False
     assert ab._OIL_KIT_MALL_CAPS_ENABLED is True
+
+    session.oil_kit_caps_enabled = False
+    session.kit_loan_promotion_enabled = True
+    session.apply_lever_settings()
+    assert ab._OIL_KIT_MALL_CAPS_ENABLED is False
+    assert ab._KIT_LOAN_PROMOTION_ENABLED is True
 
 
 def test_economics_slots_report_the_lifted_cap_once_the_lever_delivers(monkeypatch):
@@ -334,3 +365,237 @@ def test_economics_slots_report_the_lifted_cap_once_the_lever_delivers(monkeypat
     # The observation mirrors the builder's admission: cap lifted, unlimited.
     assert slots["capacity"] is None and slots["unlimited"] is True
     assert slots["scope"] == "bootstrap"  # the independent mall itself is not released
+
+
+# --- Lever C: a re-borrowed kit item keeps its fulfilled cell ------------------
+
+
+def _kit_loan(target_count: int = 5) -> bootstrap.MallBootstrapLoan:
+    return bootstrap.MallBootstrapLoan(
+        original_recipe="inserter", target_item="assembling-machine-1",
+        target_count=target_count, side="right",
+        requester_position=(37.5, 46.5), current_recipe="assembling-machine-1",
+    )
+
+
+@pytest.fixture
+def fulfilled_kit_loan(monkeypatch):
+    """A fulfilled assembling-machine-1 loan on an inserter host with surplus."""
+    ab.LINE_RECIPES["assembling-machine-1"] = {
+        "machine": "assembling-machine-2",
+        "ingredients": ["iron-gear-wheel", "iron-plate"],
+        "amounts": [3, 3],
+        "craft_time": 0.5,
+        "product_amount": 1,
+    }
+    monkeypatch.setattr(
+        ab, "_bootstrap_loan_stock",
+        lambda *_a: ({"assembling-machine-1": 5}, {"assembling-machine-1": 5}),
+    )
+    monkeypatch.setattr(
+        ab.live_base, "transferable_items",
+        lambda *_a: {"assembling-machine-1": 5},
+    )
+    monkeypatch.setattr(ab, "_binding_loan_shields_preempt", lambda *_a, **_k: False)
+    monkeypatch.setattr(
+        ab.live_base, "find_line", lambda *_a: SimpleNamespace(machine_count=1),
+    )
+    monkeypatch.setattr(ab, "_restore_bootstrap_loan", lambda *a, **_k: None)
+    submitted: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        ab, "_submit",
+        lambda *a, **_k: submitted.append((a[4], a[3])) or None,
+    )
+    return submitted
+
+
+def test_fulfilled_kit_loan_restores_by_default_even_when_re_borrowed(
+    monkeypatch, fulfilled_kit_loan,
+):
+    ab._KIT_LOAN_BORROWS["assembling-machine-1"] = 6
+    restored: list[str] = []
+    monkeypatch.setattr(
+        ab, "_restore_bootstrap_loan",
+        lambda *a, **_k: restored.append(a[4].target_item) or None,
+    )
+    messages: list[str] = []
+
+    result = ab._submit_bootstrap_loan(
+        SimpleNamespace(command=lambda *_a: ""), SimpleNamespace(),
+        "nauvis", "player", _kit_loan(), messages.append,
+    )
+    # Default off: six re-borrows change nothing; the cell restores.
+    assert fulfilled_kit_loan == []  # no promotion plan was submitted
+    assert restored == ["assembling-machine-1"]
+    assert "restored" in result and "standing" not in result
+
+
+def test_kit_loan_promotion_converts_the_third_fulfilled_loan(
+    monkeypatch, fulfilled_kit_loan,
+):
+    ab._KIT_LOAN_PROMOTION_ENABLED = True
+    ab._KIT_LOAN_BORROWS["assembling-machine-1"] = 3
+    messages: list[str] = []
+
+    result = ab._submit_bootstrap_loan(
+        SimpleNamespace(command=lambda *_a: ""), SimpleNamespace(),
+        "nauvis", "player", _kit_loan(), messages.append,
+    )
+    assert any("KIT LOAN PROMOTION (ops_kit_loan_promotion)" in m for m in messages)
+    assert any("assembling-machine-1 returned for loan 3 of 3" in m for m in messages)
+    assert len(fulfilled_kit_loan) == 1
+    plan_name, plan = fulfilled_kit_loan[0]
+    assert plan_name == "promote_bootstrap_loan_assembling-machine-1"
+    machine = next(
+        action for action in plan["phases"][0]["actions"]
+        if action["entity"] == "assembling-machine-1"
+    )
+    assert machine["recipe"] == "assembling-machine-1"
+    assert "standing" in result
+
+
+def test_kit_loan_promotion_waits_for_the_re_borrow_threshold(
+    monkeypatch, fulfilled_kit_loan,
+):
+    ab._KIT_LOAN_PROMOTION_ENABLED = True
+    ab._KIT_LOAN_BORROWS["assembling-machine-1"] = 2
+    messages: list[str] = []
+
+    result = ab._submit_bootstrap_loan(
+        SimpleNamespace(command=lambda *_a: ""), SimpleNamespace(),
+        "nauvis", "player", _kit_loan(), messages.append,
+    )
+    assert fulfilled_kit_loan == []
+    assert "restored" in result
+
+
+def test_kit_loan_promotion_preserves_the_host_baseline_quota(
+    monkeypatch, fulfilled_kit_loan,
+):
+    ab._KIT_LOAN_PROMOTION_ENABLED = True
+    ab._KIT_LOAN_BORROWS["assembling-machine-1"] = 4
+    # The loan borrowed the mall's only electronic-circuit machine (baseline 1).
+    loan = bootstrap.MallBootstrapLoan(
+        original_recipe="electronic-circuit",
+        target_item="assembling-machine-1", target_count=5, side="right",
+        requester_position=(41.5, 39.5), current_recipe="assembling-machine-1",
+    )
+    monkeypatch.setattr(
+        ab.live_base, "find_line", lambda *_a: SimpleNamespace(machine_count=1),
+    )
+    restored: list[str] = []
+    monkeypatch.setattr(
+        ab, "_restore_bootstrap_loan",
+        lambda *a, **_k: restored.append(a[4].target_item) or None,
+    )
+    messages: list[str] = []
+
+    result = ab._submit_bootstrap_loan(
+        SimpleNamespace(command=lambda *_a: ""), SimpleNamespace(),
+        "nauvis", "player", loan, messages.append,
+    )
+    assert fulfilled_kit_loan == []
+    assert restored == ["assembling-machine-1"]
+    assert "restored" in result
+
+
+def test_kit_loan_start_counts_only_actual_borrows(monkeypatch):
+    counter_seen: list[str] = []
+    monkeypatch.setattr(ab, "active_bootstrap_loans", lambda *_a: ())
+    monkeypatch.setattr(
+        ab, "_borrow_free_mall_cell",
+        lambda *a, **_k: ("inserter", (33.5, 45.5), (29.0, 44.0), "right",
+                          "assembling-machine-1"),
+    )
+    monkeypatch.setattr(
+        ab, "_submit_bootstrap_loan", lambda *a, **_k: counter_seen.append("submitted") or "ok",
+    )
+
+    ab._start_bootstrap_loan(
+        object(), object(), "nauvis", "player", "assembling-machine-1", 5,
+        (0.0, 0.0), lambda _line: None,
+    )
+    ab._start_bootstrap_loan(
+        object(), object(), "nauvis", "player", "assembling-machine-1", 5,
+        (0.0, 0.0), lambda _line: None,
+    )
+    ab._start_bootstrap_loan(
+        object(), object(), "nauvis", "player", "pipe", 100,
+        (0.0, 0.0), lambda _line: None,
+    )
+    # Two real borrows for the kit item; pipe is not a kit item.
+    assert ab._KIT_LOAN_BORROWS == {"assembling-machine-1": 2}
+
+    # Servicing an existing loan never counts as a re-borrow.
+    monkeypatch.setattr(
+        ab, "active_bootstrap_loans", lambda *_a: (_kit_loan(),),
+    )
+    monkeypatch.setattr(
+        ab, "_submit_bootstrap_loan",
+        lambda *a, **_k: counter_seen.append("serviced") or "ok",
+    )
+    ab._start_bootstrap_loan(
+        object(), object(), "nauvis", "player", "assembling-machine-1", 5,
+        (0.0, 0.0), lambda _line: None,
+    )
+    assert ab._KIT_LOAN_BORROWS == {"assembling-machine-1": 2}
+    assert counter_seen[-1] == "serviced"
+
+
+def test_core_promotion_uses_the_shared_host_surplus_guard(
+    monkeypatch, fulfilled_kit_loan,
+):
+    # The helper extraction must keep the core-mall promotion's guard: a
+    # passive-provider-chest loan on a host with surplus promotes, on the
+    # last baseline machine it restores with the quota reason.
+    loan = bootstrap.MallBootstrapLoan(
+        original_recipe="copper-cable", target_item="passive-provider-chest",
+        target_count=5, side="right", requester_position=(39.5, 38.5),
+        current_recipe="passive-provider-chest",
+    )
+    ab.LINE_RECIPES["passive-provider-chest"] = {
+        "machine": "assembling-machine-2",
+        "ingredients": ["steel-chest", "electronic-circuit"],
+        "amounts": [1, 5],
+        "craft_time": 0.5,
+        "product_amount": 1,
+    }
+    monkeypatch.setattr(
+        ab, "_bootstrap_loan_stock",
+        lambda *_a: ({"passive-provider-chest": 5}, {"passive-provider-chest": 5}),
+    )
+    monkeypatch.setattr(
+        ab.live_base, "transferable_items",
+        lambda *_a: {"passive-provider-chest": 5},
+    )
+    host = {"count": 1}
+    monkeypatch.setattr(
+        ab.live_base, "find_line",
+        lambda *_a: SimpleNamespace(machine_count=host["count"]),
+    )
+    monkeypatch.setattr(ab, "_copper_cable_consumers_active", lambda *_a: False)
+    client = SimpleNamespace(command=lambda *_a: "")
+    messages: list[str] = []
+    restored: list[str] = []
+    monkeypatch.setattr(
+        ab, "_restore_bootstrap_loan",
+        lambda *a, **_k: restored.append(_k.get("reason")) or None,
+    )
+
+    host["count"] = 1  # baseline quota 1: the last cable machine is protected
+    result = ab._submit_bootstrap_loan(
+        client, SimpleNamespace(), "nauvis", "player", loan, messages.append,
+    )
+    assert restored == [
+        "passive-provider-chest fulfilled its required 5; preserving "
+        "copper-cable baseline machine quota (1/1)"
+    ]
+    assert "restored" in result
+
+    host["count"] = 2  # one spare cable machine: the core promotion fires
+    messages.clear()
+    result = ab._submit_bootstrap_loan(
+        client, SimpleNamespace(), "nauvis", "player", loan, messages.append,
+    )
+    assert any("CORE MALL PERMANENT" in m for m in messages)
+    assert "converted borrowed copper-cable producer" in result

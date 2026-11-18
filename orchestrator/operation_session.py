@@ -100,6 +100,7 @@ class DeterministicSession:
     # training layer may not import orchestrator.autonomous_builder directly.
     ac_loan_unlocks_slots_enabled = False
     oil_kit_caps_enabled = False
+    kit_loan_promotion_enabled = False
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
@@ -242,6 +243,7 @@ class DeterministicSession:
         """Push the ops-set lever flags into the deterministic runtime (default off)."""
         ab._AC_LOAN_UNLOCKS_MALL_SLOTS = self.ac_loan_unlocks_slots_enabled
         ab._OIL_KIT_MALL_CAPS_ENABLED = self.oil_kit_caps_enabled
+        ab._KIT_LOAN_PROMOTION_ENABLED = self.kit_loan_promotion_enabled
 
     def run(self, operation: str, **params) -> dict:
         """Run one operation; the tooling's own signals become a typed result."""

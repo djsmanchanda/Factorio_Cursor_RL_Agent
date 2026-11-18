@@ -36,6 +36,15 @@ What a variant may change:
   production-capability semantics or default behavior; both act inside the
   deterministic runtime and log their action lines
   ("AC BOOTSTRAP SEED DELIVERED", "OIL KIT MALL CAP") to the runner log.
+- **`settings.ops_kit_loan_promotion` (`ops-kit-loan-promotion`, 2026-11-18):**
+  a construction-kit item that has been re-borrowed 3+ times
+  (assembling-machine-1, electronic-circuit) keeps its next FULFILLED loan
+  cell as a standing producer, behind the same baseline-quota guard as the
+  core-mall promotion; hosts below quota still restore. Default off; logs
+  "KIT LOAN PROMOTION" per conversion. Targets G1's C6 proposal 3 (the
+  post-C6a kit re-borrow churn: s85327 re-borrowed assembling-machine-1 6
+  times and electronic-circuit 12 times while every fulfilled loan
+  restored).
 
 Windows:
 

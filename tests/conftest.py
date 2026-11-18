@@ -160,6 +160,8 @@ _ISOLATED_MUTABLE_STATE = {
         "_AC_BOOTSTRAP_SEED_DELIVERED",
         "_OIL_KIT_MALL_CAPS_ENABLED",
         "_OIL_KIT_CAP_ANNOUNCED",
+        "_KIT_LOAN_PROMOTION_ENABLED",
+        "_KIT_LOAN_BORROWS",
     ),
     "orchestrator.resource_patches": ("_PATCH_CACHE",),
     "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),

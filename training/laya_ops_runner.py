@@ -1145,10 +1145,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     # import; the training layer may not).
     session.ac_loan_unlocks_slots_enabled = settings.ops_ac_loan_unlocks_slots
     session.oil_kit_caps_enabled = settings.ops_oil_kit_caps
+    session.kit_loan_promotion_enabled = settings.ops_kit_loan_promotion
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
             ("ops_oil_kit_caps", settings.ops_oil_kit_caps),
+            ("ops_kit_loan_promotion", settings.ops_kit_loan_promotion),
         ) if on
     )
     if _armed:
