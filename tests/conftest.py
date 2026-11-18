@@ -162,6 +162,8 @@ _ISOLATED_MUTABLE_STATE = {
         "_OIL_KIT_CAP_ANNOUNCED",
         "_KIT_LOAN_PROMOTION_ENABLED",
         "_KIT_LOAN_BORROWS",
+        "_AC_CONSUMER_BATCH_ENABLED",
+        "_AC_CONSUMER_BATCH_ANNOUNCED",
     ),
     "orchestrator.resource_patches": ("_PATCH_CACHE",),
     "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),

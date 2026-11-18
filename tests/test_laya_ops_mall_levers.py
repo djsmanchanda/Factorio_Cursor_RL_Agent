@@ -780,3 +780,128 @@ def test_plate_gate_off_or_healthy_leaves_the_menu_unchanged():
         enabled=True, emit=messages.append)
     assert healthy["options"] == _gate_menu()["options"] and not messages
     assert "plate_capacity_gate" not in healthy
+
+
+# --- Lever D: the AC consumer is a finite borrowed-cell batch ----------------
+
+
+@pytest.fixture
+def consumer_world(monkeypatch):
+    """A pre-independent-mall world where productivity-module is unstocked and batching is recorded."""
+    calls: list[tuple] = []
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a: False)
+    monkeypatch.setattr(ab, "_metal_starter_transition_complete", lambda *_a: True)
+    monkeypatch.setattr("orchestrator.mall_construction.resume_for_item", lambda *_a, **_k: None)
+    monkeypatch.setattr(ab, "_ensure_chemical_ladder_predecessor", lambda *_a, **_k: None)
+    monkeypatch.setattr(ab, "_transferable_or_available_stock", lambda *_a: {})
+    monkeypatch.setattr(ab, "_rationed_mall_spare_target", lambda *_a: 1)
+
+    def batch(_c, _b, _s, _f, item, target, *_a, **_k):
+        calls.append((item, target))
+        return True
+
+    monkeypatch.setattr(ab, "_rationed_mall_batch", batch)
+
+    class Stop(Exception):
+        pass
+
+    def stop(*_a, **_k):  # The permanent-cell path begins here; reaching it means no batch was made.
+        raise Stop()
+
+    monkeypatch.setattr(ab, "_effective_mall_stock_gate", stop)
+    monkeypatch.setattr(ab, "_plan_line", stop)
+    return SimpleNamespace(calls=calls, Stop=Stop)
+
+
+def _ensure_consumer(item="productivity-module", **kwargs):
+    return ab.ensure_produced(
+        SimpleNamespace(command=lambda *_a: ""), object(), "nauvis", "player", item,
+        (0.0, 0.0), lambda _m: None, **kwargs,
+    )
+
+
+def test_ac_consumer_batch_is_default_off_and_the_service_stands_a_cell(consumer_world):
+    assert Settings().ops_ac_consumer_batch is False
+    assert ab._AC_CONSUMER_BATCH_ENABLED is False
+    assert not ab._is_pre_core_temporary_mall_item(object(), "nauvis", "player", "productivity-module")
+    with pytest.raises(consumer_world.Stop):
+        _ensure_consumer(upgrade_bootstrap=True, stock_target=1, minimum_machines=1,
+                         allow_promotion=False, zero_provider=True, machine_cap=1)
+    assert consumer_world.calls == []
+
+
+def test_armed_service_makes_the_module_as_a_finite_borrowed_batch(consumer_world):
+    ab._AC_CONSUMER_BATCH_ENABLED = True
+    messages: list[str] = []
+    with pytest.raises(ab.ProductionPrerequisiteDeferred) as caught:
+        ab.ensure_produced(
+            SimpleNamespace(command=lambda *_a: ""), object(), "nauvis", "player",
+            "productivity-module", (0.0, 0.0), messages.append,
+            upgrade_bootstrap=True, stock_target=1, minimum_machines=1,
+            allow_promotion=False, zero_provider=True, machine_cap=1,
+        )
+    assert caught.value.code == "temporary_mall_batch"
+    assert consumer_world.calls == [("productivity-module", 1)]
+    assert sum("AC CONSUMER BATCH (ops_ac_consumer_batch)" in m for m in messages) == 1
+
+
+def test_armed_batch_is_announced_once_and_other_items_are_untouched(consumer_world, monkeypatch):
+    ab._AC_CONSUMER_BATCH_ENABLED = True
+    assert ab._is_pre_core_temporary_mall_item(object(), "nauvis", "player", "productivity-module")
+    assert not ab._is_pre_core_temporary_mall_item(object(), "nauvis", "player", "speed-module")
+    # A non-consumer item keeps its own path: the service is not diverted to a batch.
+    with pytest.raises(consumer_world.Stop):
+        _ensure_consumer("copper-cable", upgrade_bootstrap=True, stock_target=1)
+    assert consumer_world.calls == []
+
+
+def test_armed_batch_steps_aside_once_a_module_is_stocked_or_the_mall_is_independent(
+    consumer_world, monkeypatch,
+):
+    ab._AC_CONSUMER_BATCH_ENABLED = True
+    monkeypatch.setattr(ab, "_transferable_or_available_stock", lambda *_a: {"productivity-module": 1})
+    with pytest.raises(consumer_world.Stop):
+        _ensure_consumer(upgrade_bootstrap=True, stock_target=1)
+    assert consumer_world.calls == []
+
+    monkeypatch.setattr(ab, "_transferable_or_available_stock", lambda *_a: {})
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a: True)
+    with pytest.raises(consumer_world.Stop):
+        _ensure_consumer(upgrade_bootstrap=True, stock_target=1)
+    assert consumer_world.calls == []
+
+
+def test_finite_batch_observation_supports_the_module_only_when_armed(monkeypatch):
+    from orchestrator import finite_mall
+
+    session = SimpleNamespace()
+    assert finite_mall.observe(session, "productivity-module", 1)["supported"] is False
+    ab._AC_CONSUMER_BATCH_ENABLED = True
+    monkeypatch.setattr(ab, "_rationed_batch_item", lambda item: item == "productivity-module")
+    # Armed: the module passes the support gate and proceeds to live observation (which this stub
+    # session cannot do), so the reason is no longer 'unsupported_item'.
+    assert finite_mall.observe(session, "productivity-module", 1)["reason"] != "unsupported_item"
+
+
+def test_ac_consumer_variants_isolate_the_lever_and_the_combo_adds_only_the_cap_lift():
+    batch = apply(load_variant(VARIANTS / "ops-ac-consumer-batch.json"))[0]
+    assert batch.ops_ac_consumer_batch is True
+    assert batch.ops_ac_loan_unlocks_slots is False and batch.ops_kit_loan_promotion is False
+    combo = apply(load_variant(VARIANTS / "ops-ac-consumer-batch-slots.json"))[0]
+    assert combo.ops_ac_consumer_batch is True and combo.ops_ac_loan_unlocks_slots is True
+    assert combo.ops_oil_kit_caps is False and combo.ops_plate_capacity_gate is False
+
+
+def test_session_pushes_the_consumer_batch_flag_into_the_builder():
+    from orchestrator.operation_session import DeterministicSession
+
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.ac_loan_unlocks_slots_enabled = False
+    session.oil_kit_caps_enabled = False
+    session.kit_loan_promotion_enabled = False
+    session.ac_consumer_batch_enabled = True
+    session.apply_lever_settings()
+    assert ab._AC_CONSUMER_BATCH_ENABLED is True
+    session.ac_consumer_batch_enabled = False
+    session.apply_lever_settings()
+    assert ab._AC_CONSUMER_BATCH_ENABLED is False

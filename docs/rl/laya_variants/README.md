@@ -45,6 +45,16 @@ What a variant may change:
   post-C6a kit re-borrow churn: s85327 re-borrowed assembling-machine-1 6
   times and electronic-circuit 12 times while every fulfilled loan
   restored).
+- **`settings.ops_ac_consumer_batch` (`ops-ac-consumer-batch`, 2026-11-19):**
+  with the independent mall not ready and no module stocked, the
+  productivity-module AC consumer is made as a finite borrowed-cell batch (the
+  rationed-batch loan assembling-machine-1 uses) instead of a standing
+  consumer cell with its own construction kit bill. Default off; logs "AC
+  CONSUMER BATCH (ops_ac_consumer_batch)" once per run. Targets the
+  laya-lever-screen-90 finding that 21/21 AC-seed runs chose a consumer
+  option 215 times and built none (`material_shortage` on the standing cell's
+  kit, mainly passive-provider-chest). `ops-ac-consumer-batch-slots` combines
+  it with `ops-ac-loan-unlocks-slots`.
 
 Windows:
 

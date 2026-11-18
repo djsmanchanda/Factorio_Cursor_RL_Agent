@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ac-consumer-batch-slots",
+  "description": "Combo of Lever A (ops_ac_loan_unlocks_slots: a delivered AC seed lifts the bootstrap-mall slot cap, C4-rate lead 22/30 vs 16/30 in laya-lever-screen-90-20261118) and Lever D (ops_ac_consumer_batch: the productivity-module consumer is a finite borrowed-cell batch). Two settings, one combined arm: tests whether the lifted cap lets the batch borrow and be fed more often than the batch alone. Manipulation check: 'AC BOOTSTRAP SEED DELIVERED' and 'AC CONSUMER BATCH (ops_ac_consumer_batch)' in the runner log.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_ac_loan_unlocks_slots": true, "ops_ac_consumer_batch": true}
+}
