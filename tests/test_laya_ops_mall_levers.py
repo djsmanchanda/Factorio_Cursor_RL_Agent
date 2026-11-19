@@ -892,6 +892,12 @@ def test_ac_consumer_variants_isolate_the_lever_and_the_combo_adds_only_the_cap_
     assert combo.ops_oil_kit_caps is False and combo.ops_plate_capacity_gate is False
 
 
+def test_plate_gate_ac_consumer_combo_sets_exactly_its_three_levers():
+    combo = apply(load_variant(VARIANTS / "ops-plate-gate-ac-consumer-slots.json"))[0]
+    assert combo.ops_plate_capacity_gate and combo.ops_ac_loan_unlocks_slots and combo.ops_ac_consumer_batch
+    assert combo.ops_oil_kit_caps is False and combo.ops_kit_loan_promotion is False
+
+
 def test_session_pushes_the_consumer_batch_flag_into_the_builder():
     from orchestrator.operation_session import DeterministicSession
 
