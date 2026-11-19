@@ -73,3 +73,5 @@ Empty and returned records remain clear; interrupted and legacy-unknown records
 continue to fence a fresh session. Existing source-hash compatibility still
 requires explicit migration for older generations. This does not transfer the
 acceptance accumulator or establish live restart equivalence.
+
+Since 19 November 2026 the default C6 is `c6-v4`: `c6-v3`'s machine-pair rule plus a durable consumer-product leg. The observer reads the force production counter of `productivity-module` (`C6_CONSUMER_PRODUCTS`) beside plastic and advanced circuits, and a rise since the baseline proves an advanced-circuit-consuming machine crafted, however briefly it held the recipe. c6-v3 never saw a finite borrowed-cell batch: the cell is restored in 2-3k ticks, strict samples are 10-15k ticks apart (laya-ac-consumer-75-20261119: modules made in 5 runs, C6 0). Snapshots without the counter fall back to the machine leg unchanged; evidence carries `consumer_product_deltas`.

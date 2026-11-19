@@ -20,6 +20,11 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 PREDICATE_SCHEMA_VERSION = 1
 PLASTIC_ITEM = "plastic-bar"
 ADVANCED_CIRCUIT_ITEM = "advanced-circuit"
+#: Items only an advanced-circuit-consuming machine can make. Their force production counter is durable,
+#: so a machine that held the recipe for less than the sampling interval still counts (c6-v4).
+C6_CONSUMER_PRODUCTS = ("productivity-module",)
+#: Every item the observer reads from the force production statistics.
+OBSERVED_PRODUCTION_ITEMS = (PLASTIC_ITEM, ADVANCED_CIRCUIT_ITEM, *C6_CONSUMER_PRODUCTS)
 ITEM_PRODUCTION_BASIS = "force-surface-item-input-v1"
 PRODUCTION_PROVENANCE_FIELDS = frozenset({"counter_basis", "counter_scope", "counter_generation", "sample_tick"})
 IRON_GEAR_RECIPE = "iron-gear-wheel"
@@ -273,7 +278,7 @@ class FactorySnapshot:
     # Force-wide science telemetry for C7-C9: per-pack produced/consumed counters, lab and
     # recycler counts and the completed mining-productivity level, or {"unavailable_reason": ...}.
     science: Mapping[str, Any] | None = None
-    # Per-machine advanced-circuit consumers for c6-v3: [{"unit", "recipe", "count"}] from
+    # Per-machine advanced-circuit consumers for c6-v3/c6-v4: [{"unit", "recipe", "count"}] from
     # products_finished, or {"unavailable_reason": ...}. A machine's counter is lifetime, so only
     # increases between consecutive samples on the same recipe count as consumption.
     ac_consumers: Any = None
@@ -964,18 +969,35 @@ def _machine_consumption(samples: Sequence[FactorySnapshot]) -> dict[str, int] |
     return per_recipe
 
 
-def _c6_v3(snapshot: FactorySnapshot, baseline: FactorySnapshot | None, history: Sequence[FactorySnapshot]) -> CheckpointResult:
-    """C6 counted per machine: new advanced circuits, and a non-chest machine crafted with them."""
+def _c6_v4(snapshot: FactorySnapshot, baseline: FactorySnapshot | None, history: Sequence[FactorySnapshot]) -> CheckpointResult:
+    """C6 counted per machine, or by a consumer product: new advanced circuits and a non-chest machine crafted with them.
+
+    c6-v3 saw a consumer only when one machine held one recipe across two samples. A borrowed mall cell that
+    crafts a productivity module for one finite batch holds it for less than the 10-decision sampling interval
+    (laya-ac-consumer-75-20261119: modules made in 5 runs, 0 seen by the sampler). A new productivity module in the
+    force production counter proves a machine consumed 5 advanced circuits whatever the sampling cadence.
+    """
     produced, production_evidence = _new_output(snapshot, baseline, ADVANCED_CIRCUIT_ITEM)
     samples = list(history) if history and history[-1] is snapshot else [*history, snapshot]
     samples = [s for s in samples if s.ac_consumers is not None]
     consumed = None if baseline is None or snapshot.ac_consumers is None else _machine_consumption(samples)
+    machine_leg = None if consumed is None else any(v > 0 for v in consumed.values())
+    product_deltas: dict[str, int | None] = {}
+    product_legs: list[bool | None] = []
+    for product in C6_CONSUMER_PRODUCTS:
+        leg, evidence = _new_output(snapshot, baseline, product)
+        product_deltas[product] = evidence.get("production_delta")
+        product_legs.append(leg)
+    # A counter the observation did not carry (older snapshots) neither fails nor proves the leg.
+    consumer = (True if machine_leg is True or any(leg is True for leg in product_legs)
+                else machine_leg if not any(leg is not None for leg in product_legs)
+                else (None if machine_leg is None else False))
     legacy, legacy_deltas = _consumer_leg(snapshot, baseline, exclude=C6_LOGISTICS_CHESTS)
-    return _all_checks("C6", "c6-v3", {
+    return _all_checks("C6", "c6-v4", {
         "advanced_circuits_newly_produced": produced,
-        "advanced_circuit_consumer_output": None if consumed is None else any(v > 0 for v in consumed.values()),
-    }, {**production_evidence, "machine_consumption": consumed, "window_samples": len(samples),
-        "c6_v2_consumer_output": legacy, "consumer_deltas": legacy_deltas})
+        "advanced_circuit_consumer_output": consumer,
+    }, {**production_evidence, "machine_consumption": consumed, "consumer_product_deltas": product_deltas,
+        "window_samples": len(samples), "c6_v2_consumer_output": legacy, "consumer_deltas": legacy_deltas})
 
 
 C6_V2 = MilestoneDefinition("C6", "advanced_circuit_consumption", "c6-v2", _c6_v2)
@@ -1051,7 +1073,7 @@ DEFAULT_MILESTONES: tuple[MilestoneDefinition, ...] = (
     MilestoneDefinition("C4", "first_plastic", "c4-v1", _c4),
     MilestoneDefinition("C5", "plastic_at_planned_rate", "c5-v4", _c5_planned_rate),
     MilestoneDefinition("C6a", "plastic_consumption", "c6a-v1", _c6a),
-    MilestoneDefinition("C6", "advanced_circuit_consumption", "c6-v3", _c6_v3),
+    MilestoneDefinition("C6", "advanced_circuit_consumption", "c6-v4", _c6_v4),
     MilestoneDefinition("C7", "chemical_science_research", "c7-v1", _c7),
     MilestoneDefinition("C8", "production_science_research", "c8-v1", _c8),
     MilestoneDefinition("C9", "mining_productivity_4", "c9-v1", _c9),
