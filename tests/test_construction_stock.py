@@ -1013,6 +1013,117 @@ def test_material_project_waits_without_producer_backing(monkeypatch) -> None:
         )
 
 
+def _cell_project_harness(monkeypatch, shortage_targets, ghost_bill, stock):
+    """Drive ``_reserve_compact_mall_project`` with a survey-capable client.
+
+    The ledger fake reproduces the merged-main regression shape: the only
+    active project is the cell's own bill (2 inserters), because the
+    foundation that also needs inserters was already submitted and its
+    ledger project turned ``constructing`` (inactive).
+    """
+    ledger = SimpleNamespace(
+        declare=lambda *_a, **_k: SimpleNamespace(state="supply_wait"),
+        shortage_targets=lambda _project, _stock: dict(shortage_targets),
+    )
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    monkeypatch.setattr(
+        builder, "compact_mall_project_bill",
+        lambda _item, **_kwargs: {"assembling-machine-1": 1, "inserter": 2},
+    )
+    monkeypatch.setattr(
+        builder, "_material_sources_and_rates", lambda *_a: ({}, {}),
+    )
+    monkeypatch.setattr(
+        builder, "construction_supply_chain_is_scheduled", lambda *_a: False,
+    )
+    monkeypatch.setattr(
+        builder, "_independent_mall_ready", lambda *_a: False,
+    )
+    monkeypatch.setattr(
+        builder.live_base, "transferable_items", lambda *_a: dict(stock),
+    )
+    monkeypatch.setattr(
+        builder.live_base, "pending_construction_items",
+        lambda *_a, **_k: dict(ghost_bill),
+    )
+    monkeypatch.setattr(
+        builder, "_quad_bootstrap_mall_enabled", lambda *_a, **_k: False,
+    )
+    monkeypatch.setattr(
+        builder, "preview_mall_allocation", lambda *_a, **_k: None,
+    )
+    loans: list[tuple[str, int]] = []
+
+    def start_loan(_client, _bridge, _surface, _force, item, target, *_a, **_k):
+        loans.append((item, int(target)))
+        return "borrowed a cell"
+
+    monkeypatch.setattr(builder, "_start_bootstrap_loan", start_loan)
+    plan = SimpleNamespace(
+        spec={}, mall_storage_limit=1, fill_provider=False,
+        mall_request_multiplier=None, shared_provider=False,
+    )
+    client = SimpleNamespace(command=lambda *_a: "")
+    return client, plan, loans
+
+
+def test_a_seedless_producer_borrows_a_stocked_last_feedstock_cell(
+    monkeypatch,
+) -> None:
+    """Plate-gate screen s85517 2026-11-19 (and main parity3 s85358): the
+    inserter seed was spent before the inserter cell existed and every lender
+    was the last gear/cable/circuit producer, so the loan was None and
+    ``producer_bootstrap_seed_shortage`` repeated (inserter 0/16). The gate
+    retries the loan with stocked protected cells allowed, sized to the batch.
+    Ported from main cae126f1."""
+    client, plan, _loans = _cell_project_harness(
+        monkeypatch,
+        shortage_targets={"inserter": 16},
+        ghost_bill={},
+        stock={"inserter": 0},
+    )
+    monkeypatch.setattr(builder, "_has_producer", lambda *_a: False)
+    seen: list[int | None] = []
+
+    def start_loan(*_a, protected_lender_stock=None, **_k):
+        seen.append(protected_lender_stock)
+        return "borrowed a cell" if protected_lender_stock else None
+
+    monkeypatch.setattr(builder, "_start_bootstrap_loan", start_loan)
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred):
+        builder._reserve_compact_mall_project(
+            client, "nauvis", "player", "inserter", plan, None,
+            lambda _message: None, bridge=object(), reference_point=(0.0, 0.0),
+        )
+
+    assert seen == [None, builder._SEED_LENDER_STOCK_MULTIPLE * 16]
+
+
+def test_stocked_last_gear_cell_lends_only_when_asked_and_covered(
+    monkeypatch,
+) -> None:
+    """The anchor guard stays the default; a sole gear cell is lendable to
+    the seed gate only while its stock covers the batch."""
+    _borrow_harness(monkeypatch, {
+        "iron-gear-wheel": (1, [(36.5, 32.5)]),
+    })
+    monkeypatch.setattr(
+        builder.live_base, "available_items",
+        lambda *_a: {"iron-gear-wheel": 263},
+    )
+
+    def borrow(**kwargs):
+        return builder._borrow_free_mall_cell(
+            object(), "nauvis", "player", "inserter", (3.0, -1.0),
+            allowed_original_recipes=None, allow_shared_provider=False,
+            require_stocked_original=False, excluded_origins=set(), **kwargs,
+        )
+
+    assert borrow() is None
+    assert borrow(protected_lender_stock=264) is None
+    lender = borrow(protected_lender_stock=72)
+    assert lender is not None and lender[0] == "iron-gear-wheel"
 def test_ready_pass_serves_peer_tasks_after_a_completion(monkeypatch) -> None:
     """Completing tasks pop out of the targets, so peers advance same pass."""
     served: list[str] = []

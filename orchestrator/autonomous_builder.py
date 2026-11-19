@@ -7412,8 +7412,14 @@ def _borrow_free_mall_cell(
     allow_shared_provider: bool, require_stocked_original: bool,
     excluded_origins: set[tuple[float, float]],
     observations: list[dict] | None = None,
+    protected_lender_stock: int | None = None,
 ) -> tuple[str, Point, tuple[int, int], str, str] | None:
     """Find one borrowable cell outside every active loan's own cell.
+
+    ``protected_lender_stock`` lets the seed gate lend a protected feedstock
+    or ingredient cell whose own product already sits in the network at that
+    level: its stock, not its machine, carries the batch (see the seed gate in
+    ``_reserve_compact_mall_project``).
 
     Each planner-owned cell hosts at most one loan: paired halves share one
     passive provider, so a second loan on the same origin would mix another
@@ -7472,12 +7478,16 @@ def _borrow_free_mall_cell(
         if require_stocked_original and stock.get(original_recipe, 0) < 1:
             note(original_recipe, 'original_stock_missing')
             continue
+        stocked_lender = (
+            protected_lender_stock is not None
+            and stock.get(original_recipe, 0) >= protected_lender_stock
+        )
         anchor_minimum = _MALL_RECIPE_ANCHORS.get(original_recipe, 0)
         if original_recipe in _recipe_ingredient_closure(target_item):
             # A loan cannot consume the only producer of its own inputs.
             # Stock is a buffer; keeping it stocked does not replace supply.
             anchor_minimum = max(1, anchor_minimum)
-        if line.machine_count <= anchor_minimum:
+        if line.machine_count <= anchor_minimum and not stocked_lender:
             # Gear and cable are the bootstrap mall's feedstock anchors. A
             # recipe loan may use a duplicate, never the last producer.
             # Counts are real machines only: borrowing the sole working cell
@@ -7924,6 +7934,7 @@ def _start_bootstrap_loan(
     allowed_original_recipes: frozenset[str] | None = None,
     allow_shared_provider: bool = False,
     require_stocked_original: bool = False,
+    protected_lender_stock: int | None = None,
 ) -> str | None:
     existing = active_bootstrap_loans(client, surface, force)
     for loan in existing:
@@ -7939,6 +7950,7 @@ def _start_bootstrap_loan(
         allowed_original_recipes=allowed_original_recipes,
         allow_shared_provider=allow_shared_provider,
         require_stocked_original=require_stocked_original,
+        protected_lender_stock=protected_lender_stock,
         excluded_origins={_loan_cell_origin(loan) for loan in existing},
     )
     if borrowed is None:
@@ -7971,6 +7983,7 @@ def _start_bootstrap_loan(
                 allowed_original_recipes=allowed_original_recipes,
                 allow_shared_provider=allow_shared_provider,
                 require_stocked_original=require_stocked_original,
+                protected_lender_stock=protected_lender_stock,
             )
         try:
             feeder = _feeder_waiter_preempts(
@@ -7993,6 +8006,7 @@ def _start_bootstrap_loan(
                 allowed_original_recipes=allowed_original_recipes,
                 allow_shared_provider=allow_shared_provider,
                 require_stocked_original=require_stocked_original,
+                protected_lender_stock=protected_lender_stock,
             )
         # No free cell: serial handoff. Service the durable loan first; once
         # its finite stock exists this call restores the original recipe and
@@ -8137,6 +8151,10 @@ def _allocate_dynamic_belt_capacity(
 #: stays held, so bots deliver the remainder while ghosts construct.
 _MATERIAL_PROJECT_PIPELINE_FRACTION = 0.5
 
+#: A seedless producer may borrow a protected feedstock cell only when that
+#: cell's product is stocked at this multiple of the batch being made.
+_SEED_LENDER_STOCK_MULTIPLE = 4
+
 
 def _material_bill_pipeline_ready(
     bill: Mapping[str, int], stock: Mapping[str, int], *,
@@ -8259,6 +8277,19 @@ def _reserve_compact_mall_project(
             client, bridge, surface, force, item, shortage[item],
             reference_point, emit,
         )
+        if remedy is None and not _has_producer(client, surface, force, item):
+            # No producer and no lendable cell: the seed was spent (placed
+            # ghosts drained it) and every feedstock/ingredient cell is the
+            # last of its kind, so the cell could never be funded. A lender
+            # whose own product is stocked well past this batch can carry it:
+            # its stock, not its machine, feeds the borrowed cell meanwhile.
+            remedy = _start_bootstrap_loan(
+                client, bridge, surface, force, item, shortage[item],
+                reference_point, emit,
+                protected_lender_stock=(
+                    _SEED_LENDER_STOCK_MULTIPLE * int(shortage[item])
+                ),
+            )
         if remedy is not None:
             raise ProductionPrerequisiteDeferred(remedy)
     if item in shortage and not _has_producer(client, surface, force, item):
