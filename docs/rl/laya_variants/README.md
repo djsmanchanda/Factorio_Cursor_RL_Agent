@@ -55,6 +55,8 @@ What a variant may change:
   option 215 times and built none (`material_shortage` on the standing cell's
   kit, mainly passive-provider-chest). `ops-ac-consumer-batch-slots` combines
   it with `ops-ac-loan-unlocks-slots`.
+  `ops-plate-gate-ac-consumer-slots` adds `ops-plate-capacity-gate` to that
+  combo (replication arm of laya-c6-rep-90-20261120).
 
 Windows:
 
