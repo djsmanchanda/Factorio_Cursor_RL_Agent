@@ -1190,6 +1190,65 @@ def test_a_no_loan_seed_gate_demands_the_cells_own_seed_not_the_ghost_bill(
     assert raised.value.details["ghost_owed_stock"] == 14
 
 
+def test_a_seedless_producer_borrows_a_stocked_last_feedstock_cell(
+    monkeypatch,
+) -> None:
+    """Parity3 s85358 2026-11-18: placed ghosts drained every inserter before
+    the inserter cell existed, and every lender was the last gear/cable/circuit
+    producer, so the loan was None and ``producer_bootstrap_seed_shortage``
+    repeated 52x (inserter 0/2, ghosts owing 18). Nothing can be drawn from
+    ghost-claimed stock (there is none), so the gate retries the loan with
+    stocked protected cells allowed, sized to the ghost-raised batch."""
+    client, plan, _loans = _cell_project_harness(
+        monkeypatch,
+        shortage_targets={"inserter": 2},
+        ghost_bill={"inserter": 18},
+        stock={"inserter": 0},
+    )
+    monkeypatch.setattr(builder, "_has_producer", lambda *_a: False)
+    seen: list[int | None] = []
+
+    def start_loan(*_a, protected_lender_stock=None, **_k):
+        seen.append(protected_lender_stock)
+        return "borrowed a cell" if protected_lender_stock else None
+
+    monkeypatch.setattr(builder, "_start_bootstrap_loan", start_loan)
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred):
+        builder._reserve_compact_mall_project(
+            client, "nauvis", "player", "inserter", plan, None,
+            lambda _message: None, bridge=object(), reference_point=(0.0, 0.0),
+        )
+
+    assert seen == [None, builder._SEED_LENDER_STOCK_MULTIPLE * 18]
+
+
+def test_stocked_last_gear_cell_lends_only_when_asked_and_covered(
+    monkeypatch,
+) -> None:
+    """The anchor guard stays the default; a sole gear cell is lendable to
+    the seed gate only while its stock covers the batch."""
+    _borrow_harness(monkeypatch, {
+        "iron-gear-wheel": (1, [(36.5, 32.5)]),
+    })
+    monkeypatch.setattr(
+        builder.live_base, "available_items",
+        lambda *_a: {"iron-gear-wheel": 263},
+    )
+
+    def borrow(**kwargs):
+        return builder._borrow_free_mall_cell(
+            object(), "nauvis", "player", "inserter", (3.0, -1.0),
+            allowed_original_recipes=None, allow_shared_provider=False,
+            require_stocked_original=False, excluded_origins=set(), **kwargs,
+        )
+
+    assert borrow() is None
+    assert borrow(protected_lender_stock=264) is None
+    lender = borrow(protected_lender_stock=72)
+    assert lender is not None and lender[0] == "iron-gear-wheel"
+
+
 def test_a_non_self_seeding_seed_gate_keeps_the_shortage_budget(
     monkeypatch,
 ) -> None:
