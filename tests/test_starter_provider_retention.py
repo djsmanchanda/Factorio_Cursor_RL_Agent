@@ -10,6 +10,7 @@ import pytest
 from jsonschema import Draft7Validator
 
 from orchestrator import autonomous_builder as builder
+from orchestrator import session_semantics
 from orchestrator import recoverable_retirement as retirement
 from orchestrator.bootstrap_district import (
     BootstrapDistrictLedger, BootstrapDistrictState, BootstrapLifecycleError,
@@ -69,6 +70,7 @@ class _World:
         self.ordered: list[set[str]] = []
         self.slow = set(slow)
         self.tmp_path = tmp_path
+        self.chest_full = True
 
     def signatures(self, _c, _s, _f, positions):
         return {p: {"name": self.entities.get(p, "NONE")} for p in positions}
@@ -77,7 +79,7 @@ class _World:
         self.ordered.append({a["name"] for a in plan["actions"]})
         for action in plan["actions"]:
             point = (action["position"]["x"], action["position"]["y"])
-            if action["name"] == CHEST:
+            if action["name"] == CHEST and self.chest_full:
                 continue  # a full chest: every bot is still hauling plates
             if action["name"] in self.slow:
                 self.slow.discard(action["name"])  # recovered only after this wait
@@ -372,7 +374,7 @@ def test_deterministic_loop_still_retires_on_first_delivery(tmp_path, monkeypatc
     assert world.entities.get(_starter_chest()) == CHEST
 
 
-def test_laya_retire_starter_retires_and_keeps_the_provider(tmp_path, monkeypatch):
+def test_laya_retire_starter_outside_an_operation_session_keeps_the_provider(tmp_path, monkeypatch):
     ledger, world = _reconcile_world(tmp_path, monkeypatch, session=True)
 
     result = _laya_retire_starter(world)
@@ -382,6 +384,23 @@ def test_laya_retire_starter_retires_and_keeps_the_provider(tmp_path, monkeypatc
     assert state.retained_providers == (_starter_chest(),)
     assert world.entities.get(_starter_chest()) == CHEST
     assert world.ordered and all(CHEST not in order for order in world.ordered)
+
+
+def test_laya_retire_starter_in_an_operation_session_returns_the_provider_chest(tmp_path, monkeypatch):
+    # Integrate's retire_starter returns the chest; nothing in a session reclaims a retained one.
+    ledger, world = _reconcile_world(tmp_path, monkeypatch, session=True)
+    world.chest_full = False  # bots can take the chest with the machinery
+    session_semantics.enter_operation_session()
+    try:
+        result = _laya_retire_starter(world)
+    finally:
+        session_semantics.leave_operation_session()
+
+    assert result == {"lifecycle": "released", "submitted": True}
+    state = ledger.load("iron-plate")
+    assert state.retained_providers == ()
+    assert any(CHEST in order for order in world.ordered)
+    assert _starter_chest() not in world.entities
 
 
 def test_selected_teardown_resumes_on_a_later_laya_operation(tmp_path, monkeypatch):

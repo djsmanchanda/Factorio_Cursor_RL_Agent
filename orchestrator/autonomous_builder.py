@@ -2658,6 +2658,10 @@ def _retire_standing_bootstrap_cells(
             retained = retire_direct_smelter_plan(
                 recipe, ore, starter.drill_position, starter.output_direction,
                 pole_side=starter.pole_side,
+                # An operation session follows integrate: the provider chest is
+                # returned with the machinery instead of being retained
+                # (nothing in a session ever reclaims a retained one).
+                retain_provider=not session_semantics.integrate_semantics(),
             )["retained"]
             try:
                 if lifecycle.lifecycle_state == "provisioning":
@@ -2860,7 +2864,11 @@ def _finish_direct_starter_retirement(
     geometry = lifecycle.starter_geometry
     drill = (float(geometry["drill_position"][0]), float(geometry["drill_position"][1]))
     direction, pole_side = str(geometry["output_direction"]), int(geometry["pole_side"])
-    plan = retire_direct_smelter_plan(recipe, ore, drill, direction, pole_side=pole_side)
+    # Restart-safe: the persisted lifecycle says whether a provider was retained.
+    plan = retire_direct_smelter_plan(
+        recipe, ore, drill, direction, pole_side=pole_side,
+        retain_provider=bool(lifecycle.retained_providers),
+    )
     plan["surface"], plan["force"] = surface, force
     try:
         retire_entities_via_bots(
