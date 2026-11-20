@@ -263,3 +263,18 @@ def test_power_bridge_uses_full_medium_pole_reach_on_a_diagonal() -> None:
 def test_power_bridge_uses_exact_nine_tile_axial_hop() -> None:
     """Supply-area width must not shorten a legal nine-tile copper link."""
     assert _power_bridge_hops((0.5, 0.5), (18.5, 0.5), 9.0, set()) == [(9.5, 0.5)]
+
+
+def test_power_bridge_can_start_with_a_short_hop_when_all_fixed_hops_are_blocked() -> None:
+    start, end = (82.5, -77.5), (86.0, -45.0)
+    blocked = {(82 + dx, -78 + dy) for length in (8, 9)
+               for dx, dy in ((length, 0), (-length, 0), (0, length), (0, -length))}
+
+    hops = _power_bridge_hops(start, end, 9.0, blocked, orthogonal=True)
+
+    assert hops
+    assert math.dist(start, hops[0]) < 8.0
+    assert {(math.floor(x), math.floor(y)) for x, y in hops}.isdisjoint(blocked)
+    chain = [start, *hops, end]
+    assert all(math.dist(a, b) <= 9.0 for a, b in zip(chain, chain[1:]))
+    assert all(a[0] == b[0] or a[1] == b[1] for a, b in zip(chain, hops))
