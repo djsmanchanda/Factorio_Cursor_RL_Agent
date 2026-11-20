@@ -885,30 +885,54 @@ def _searched_bridge_hops(
     def position(tile: tuple[int, int]) -> Point:
         return start if tile == origin else (tile[0] + 0.5, tile[1] + 0.5)
 
-    frontier: list[tuple[float, tuple[int, int]]] = [(0.0, origin)]
-    came: dict[tuple[int, int], tuple[int, int] | None] = {origin: None}
-    spent: dict[tuple[int, int], float] = {origin: 0.0}
-    while frontier:
-        _, node = heapq.heappop(frontier)
-        if distance(position(node), end) <= spacing:
-            chain: list[Point] = []
-            cursor: tuple[int, int] | None = node
-            while cursor is not None:
-                chain.append(position(cursor))
-                cursor = came[cursor]
-            chain.reverse()
-            return [hop for hop in chain[1:] if hop != end]
-        for dx, dy in steps:
-            nxt = (node[0] + dx, node[1] + dy)
-            if not (min_x <= nxt[0] <= max_x and min_y <= nxt[1] <= max_y):
+    def search(offsets, first_offsets):
+        frontier = [(distance(start, end), origin)]
+        came: dict[tuple[int, int], tuple[int, int] | None] = {origin: None}
+        spent = {origin: 0.0}
+        while frontier:
+            priority, node = heapq.heappop(frontier)
+            point = position(node)
+            remaining = distance(point, end)
+            if priority > spent[node] + remaining:
                 continue
-            if nxt in blocked:
-                continue
-            moved = spent[node] + distance(position(node), position(nxt))
-            if nxt not in spent or moved < spent[nxt]:
-                spent[nxt] = moved
-                came[nxt] = node
-                heapq.heappush(frontier, (moved + distance(position(nxt), end), nxt))
+            if remaining <= spacing:
+                chain: list[Point] = []
+                cursor: tuple[int, int] | None = node
+                while cursor is not None:
+                    chain.append(position(cursor))
+                    cursor = came[cursor]
+                chain.reverse()
+                return [hop for hop in chain[1:] if hop != end]
+            for dx, dy in first_offsets if node == origin else offsets:
+                nxt = (node[0] + dx, node[1] + dy)
+                if nxt in blocked or not (min_x <= nxt[0] <= max_x and min_y <= nxt[1] <= max_y):
+                    continue
+                next_point = position(nxt)
+                edge = distance(point, next_point)
+                if edge > spacing:
+                    continue
+                moved = spent[node] + edge
+                if moved < spent.get(nxt, math.inf):
+                    spent[nxt] = moved
+                    came[nxt] = node
+                    heapq.heappush(frontier, (moved + distance(next_point, end), nxt))
+        return None
+
+    hops = search(steps, steps)
+    if hops is not None:
+        return hops
+
+    # Equal-length hops sample a lattice and can miss a shorter legal move
+    # through a crowded exit. Search all real wire lengths before refusing.
+    radius = math.ceil(spacing)
+    candidates = [(dx, dy) for dx in range(-radius, radius + 1) for dy in range(-radius, radius + 1)
+                  if (dx or dy) and (not orthogonal or dx == 0 or dy == 0)]
+    offsets = [(dx, dy) for dx, dy in candidates if math.hypot(dx, dy) <= spacing]
+    first_offsets = [(dx, dy) for dx, dy in candidates
+                     if distance(start, position((origin[0] + dx, origin[1] + dy))) <= spacing]
+    hops = search(offsets, first_offsets)
+    if hops is not None:
+        return hops
     raise ValueError("no unobstructed power route is available")
 
 

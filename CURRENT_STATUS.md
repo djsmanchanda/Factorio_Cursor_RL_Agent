@@ -773,3 +773,8 @@ off, no push, controller freezes untouched. Local evidence:
 - Deterministic Laya reads skip 3,969 terrain queries per observation and record the time spent reading factory facts. Service options expose the last matching construction bill shortfall. The optional kit-stock preference retains seeded exploration.
 - The Lua fixture preserved the remaining facts. Offline re-scoring of seed 85614 lowered the repeated service choice from 4.42% to 0.80%. Verification passed 180 focused checks and 2,141 fast checks, with one skip.
 - The [performance plan](docs/rl/Laya_Performance_Plan_2026-11-20.md) records the same-tick benchmark, live speed comparison, and sustained production trial. Use matching Python and Lua query sources in a new frozen runner after the active campaigns.
+
+## 2026-11-20 23:54 IST — Short pole hops recovered in shared bridge search
+- The fixed-hop search missed a legal route when all eight- and nine-tile exits were blocked. Its fallback now tests legal wire lengths on the same surveyed grid and keeps the blocked tile and wire limits.
+- A regression using recorded copper bridge endpoints and synthetic blockers failed before the fix. It now finds a legal chain. A fully blocked synthetic corridor still refuses. Focused verification passed 97 checks. Fast verification passed 2,142 with one skip.
+- Existing cohort evidence identifies repeated copper-foundation routes but lacks the blocked-tile maps. Native efficacy remains unverified. Validate in a fresh matched disposable cohort using the same mods and engine.
