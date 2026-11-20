@@ -340,10 +340,18 @@ class SavedWorldAdapter:
                 "mod_hashes": self.manifest["mod_hashes"]}
 
     def query(self, candidates=None, inspect=None):
+        return self._query(candidates=candidates, inspect=inspect, survey_terrain=True)
+
+    def query_operations(self):
+        """Read live factory facts for deterministic operations, whose planners survey terrain separately."""
+        return self._query(survey_terrain=False)
+
+    def _query(self, *, survey_terrain: bool, candidates=None, inspect=None):
         verify_instance(self.root, runtime=self.runtime)
-        centers = self.quad_centers()
+        centers = self.quad_centers() if survey_terrain else None
         name = f"laya_saved_world/{uuid.uuid4().hex}.json"
         request = json.dumps({"bounds": BOUNDS, "candidates": candidates, "inspect": inspect,
+                              "survey_terrain": survey_terrain,
                               "extra_recipes": list(getattr(self, "extra_recipes", ()))}, separators=(",", ":"))
         source = self.lua_source
         # JSON is a Lua string via a long-bracket delimiter absent from JSON.
@@ -367,7 +375,8 @@ class SavedWorldAdapter:
                 if reason:
                     value["validations"][candidate["option_id"]] = {"reason": reason}
         if candidates is None and inspect is None:
-            value["quad_centers"] = centers
+            if centers is not None:
+                value["quad_centers"] = centers
             for key in ("ports", "poles", "machines", "resources"):
                 if value.get(key) == {}:
                     value[key] = []

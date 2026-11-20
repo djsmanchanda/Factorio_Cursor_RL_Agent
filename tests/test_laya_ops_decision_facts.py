@@ -150,6 +150,7 @@ def test_final_acceptance_is_fresh_while_reached_stays_latched(monkeypatch):
     # could not show a regression. Fresh statuses use the stateless predicates on the same sample.
     import orchestrator.checkpoint_observer as observer
     from orchestrator import checkpoint_milestones as cm
+    from orchestrator.checkpoint_evidence import new_evidence_state
     from training.laya_ops import DeterministicSession
 
     outcomes = iter([cm.PredicateStatus.PASSED, cm.PredicateStatus.FAILED, cm.PredicateStatus.UNKNOWN])
@@ -171,5 +172,6 @@ def test_final_acceptance_is_fresh_while_reached_stays_latched(monkeypatch):
     session = object.__new__(DeterministicSession)
     session.client = session.bridge = session.reference_point = None
     session._evaluator, session._baseline, session._history = cm.CheckpointEvaluator((Definition(),)), None, []
+    session._evidence_state = new_evidence_state()
     seen = [(session.acceptance()["C9"], session.acceptance_fresh["C9"]) for _ in range(3)]
     assert seen == [("passed", "passed"), ("passed", "failed"), ("passed", "unknown")]

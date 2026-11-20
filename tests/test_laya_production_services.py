@@ -5,11 +5,46 @@ from pathlib import Path
 import pytest
 
 from training.laya_chain_facts import committed_chain_facts
-from training.laya_ops_runner import add_production_service_options, operation_faults
+from training.laya_ops_runner import add_c6_consumer_options, add_production_service_options, add_service_kit_facts, operation_faults
 from training.laya_variants import apply, load_variant, VariantError
 from tests.test_laya_chain_facts import world
 
 pytestmark = pytest.mark.fast
+
+
+def test_module_service_exposes_steel_kit_shortfall_to_an_optional_rule():
+    from training.laya_guided_policy import matches
+
+    menu = add_c6_consumer_options({"options": [], "needs": []}, {"phase_id": "S1"},
+                                   {"recipe_observations": {"productivity-module": {"enabled": True}}})
+    option = menu["options"][0]
+    refusal = {"operation": "production_service", "params": option["params"], "ok": False,
+               "code": "material_shortage", "details": {"stage": "steel_district",
+               "required": {"fast-inserter": 23, "underground-belt": 2, "iron-plate": 20},
+               "available": {"fast-inserter": 2, "iron-plate": 4800}},
+               "stock_at": {"fast-inserter": 5, "underground-belt": 0, "iron-plate": 4800}}
+    rule = load_variant(Path("docs/rl/laya_variants/ops-service-kit-stock.json"))[
+        "catalog_patch"]["mission.ops-history-no-repeat"]["prefer"][0]
+
+    add_service_kit_facts(menu, [refusal], {"fast-inserter": 5, "iron-plate": 5000})
+    features = option["features"]
+    assert features["last_construction_shortfall"] == {"fast-inserter": 21, "underground-belt": 2}
+    assert features["last_construction_stage"] == "steel_district"
+    assert features["service_kit_stock_unchanged"] is True
+    assert matches(rule["when"], {"family": option["family"], **features})
+
+    add_service_kit_facts(menu, [refusal], {"fast-inserter": 6})
+    assert features["service_kit_stock_unchanged"] is False
+    assert not matches(rule["when"], {"family": option["family"], **features})
+
+    add_service_kit_facts(menu, [{**refusal, "stock_at": None}], {})
+    assert features["service_kit_stock_unchanged"] is None
+    for key in ("last_construction_shortfall", "last_construction_stage", "service_kit_stock_unchanged"):
+        del features[key]
+    add_service_kit_facts(menu, [refusal, {**refusal, "ok": True, "code": "producing"}], {})
+    assert "last_construction_shortfall" not in features
+    add_service_kit_facts(menu, [{**refusal, "params": {"item": "productivity-module"}}], {})
+    assert "last_construction_shortfall" not in features
 
 
 def test_permanent_service_reuses_shared_executor_without_claiming_sustained_output(monkeypatch, tmp_path):

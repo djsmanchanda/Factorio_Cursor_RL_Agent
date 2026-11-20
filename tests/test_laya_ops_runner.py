@@ -74,11 +74,23 @@ class FakeSession:
 
 
 def test_loop_runs_operations_and_records_each_outcome(tmp_path):
-    import json
+    class OpsWorld(FakeWorld):
+        queries = 0
+
+        def query(self):
+            raise AssertionError("deterministic ops must not request the geometry survey")
+
+        def query_operations(self):
+            self.queries += 1
+            facts = super().query()
+            del facts["resources"]
+            return facts
+
     session = FakeSession()
-    summary = run(FakeWorld(), GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=6, measure_ticks=600,
+    world = OpsWorld()
+    summary = run(world, GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=6, measure_ticks=600,
                   seed=3, run_id="t", session=session)
-    assert summary["decisions"] == 6 and session.calls
+    assert summary["decisions"] == 6 and session.calls and world.queries == 12
     ref = summary["runtime_components"]
     assert ref["state"] == "known"
     journal_rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
@@ -87,6 +99,7 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     rows = [json.loads(l) for l in (tmp_path / "decision-states.jsonl").read_text().splitlines()]
     assert len(rows) == 6 and all("outcome" in r and "distribution" in r for r in rows)
     assert all(r["outcome"]["typed_outcome"]["version"] == 1 for r in rows)
+    assert all(r["outcome"]["timing"]["observation_wall_seconds"] >= 0 for r in rows)
 
 
 def test_mall_slots_wait_for_their_plates_and_borrowing_for_slots():
