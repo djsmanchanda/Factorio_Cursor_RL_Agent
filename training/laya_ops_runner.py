@@ -880,6 +880,32 @@ def add_c6_consumer_options(menu: dict, phase: Mapping, facts: Mapping) -> dict:
     return menu
 
 
+def add_service_kit_facts(menu: dict, results: list[dict], stock: Mapping[str, int]) -> None:
+    """Expose the last matching construction refusal and whether its short items' network counts changed."""
+    latest = {_key(result): result for result in results if result["operation"] == "production_service"}
+    for option in menu["options"]:
+        if option["family"] != "production_service":
+            continue
+        result = latest.get(("production_service", option["product"]))
+        if (not result or result.get("ok") or result.get("params") != option["params"]
+                or result.get("code") != "material_shortage"):
+            continue
+        details = result.get("details") or {}
+        available = details.get("available") or {}
+        shortfall = {item: int(count) - int(available.get(item, 0))
+                     for item, count in (details.get("required") or {}).items()
+                     if int(count) > int(available.get(item, 0))}
+        if not shortfall:
+            continue
+        stock_at = result.get("stock_at")
+        option["features"].update(
+            last_construction_shortfall=shortfall,
+            last_construction_stage=details.get("stage"),
+            service_kit_stock_unchanged=(all(int(stock.get(item, 0)) == stock_at[item] for item in shortfall)
+                                         if stock_at is not None and shortfall.keys() <= stock_at.keys() else None),
+        )
+
+
 PLANNED_PLASTIC_SOURCE = "laya_ops_runner.status_board.required_per_s"
 
 
@@ -1214,8 +1240,13 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     summary["runtime_components"] = manifest_ref
     session = session or DeterministicSession(adapter.root, emit=lambda line: emit(f"  TOOL {line}"),
                                               logical_episode_id=recovery["session"]["episode_id"] if recovery else None)
+    query_operations = getattr(adapter, "query_operations", None)
+
+    def query():
+        return query_operations() if query_operations is not None else adapter.query()
+
     session.chain_economics_enabled = settings.ops_chain_economics
-    session.stock_networks = lambda: adapter.query().get("networks")
+    session.stock_networks = lambda: query().get("networks")
     # Default-off deterministic levers (Settings.ops_*); the session pushes them
     # into the deterministic runtime on every operation (its module owns that
     # import; the training layer may not).
@@ -1367,7 +1398,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             reports = collect_research_reports(session.bridge, surface="nauvis", force="player", requested=settings.research_target)
             packs = ((reports.get("research") or {}).get("technology") or {}).get("science_packs", {})
             adapter.extra_recipes = (*adapter.extra_recipes, *packs, "lab")
-        facts = adapter.query()
+        observation_started = time.monotonic()
+        facts = query()
+        observation_seconds = time.monotonic() - observation_started
         if hasattr(session, "observe_invocations"):
             for operation_id, observation in session.observe_invocations():
                 _append(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
@@ -1480,6 +1513,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        add_service_kit_facts(menu, results, stock)
         if settings.ops_plate_capacity_gate:
             menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
         compact = compact_status(board)
@@ -1527,7 +1561,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         _append(journal, record)
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
-            choice_facts = adapter.query() if c6.explicit_choice(chosen) else facts
+            if c6.explicit_choice(chosen):
+                observation_started = time.monotonic()
+                choice_facts = query()
+                observation_seconds += time.monotonic() - observation_started
+            else:
+                choice_facts = facts
         except Exception:  # Extra instrumentation failure must not prevent the selected operation.
             choice_facts = {}
         c6.choose(chosen, choice_facts, index=index)
@@ -1559,7 +1598,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             # The blocker's signature: stock of the items the refusal names, to see later whether it changed.
             result["blocker_stock"] = {item: int(stock.get(item, 0)) for item in blocker_items(result)}
         results.append(result)
-        after = adapter.query()
+        observation_started = time.monotonic()
+        after = query()
+        observation_seconds += time.monotonic() - observation_started
         if c6.explicit_choice(chosen):
             c6.outcome(result)
         c6.observe(after)
@@ -1585,6 +1626,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   "typed_outcome": normalize(result, chosen["family"]),
                                   "timing": {"policy_wall_seconds": policy_seconds,
                                              "operation_wall_seconds": operation_seconds,
+                                             "observation_wall_seconds": observation_seconds,
                                              "model_client_seconds": choice.get("client_latency_s")}})
         summary["decisions"] = index + 1
         wall_elapsed = elapsed_before + time.monotonic() - active_started
@@ -1682,7 +1724,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     check_acceptance("end")
     summary['stop_classification'] = stop_classification(summary['stop'])
     if checkpoint_dir is not None and samples:
-        save_checkpoint(adapter.query()["tick"], final=True)
+        save_checkpoint(query()["tick"], final=True)
     summary["cumulative_wall_seconds"] = elapsed_before + time.monotonic() - active_started
     session.close()
     # Typed outcomes, not only caught exceptions: an untyped_stuck is a tool fault even when nothing raised.

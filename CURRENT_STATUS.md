@@ -768,3 +768,8 @@ off, no push, controller freezes untouched. Local evidence:
 - What: after the completed replay proved protected source-pickup conflicts, added the shared one-furnace logistic alternative without relaxing district reservations. Execution's allocator gates the requester; retries cannot manufacture it recursively. Normal seed retirement recovers the owned feed after replacement delivery.
 - Evidence: independent review2P2 corrected by parent;5red/green regressions;119 focused and2086 fast passed,1skipped,exit0. Old replay200attempts/153sourcewaits/0plans/PMunplaced is fully assessed and physically cleaned; no candidate native delivery or adoption evidence yet.
 - Lifecycle: commit then fresh frozen disposable diagnostic; existing active campaign freezes unchanged. C5-v3 inherited, earlier C5-v2 kept separate. Research off; no push.
+
+## [2026-11-20 07:18 IST] Laya observation and service-kit planning
+- Deterministic Laya reads skip 3,969 terrain queries per observation and record the time spent reading factory facts. Service options expose the last matching construction bill shortfall. The optional kit-stock preference retains seeded exploration.
+- The Lua fixture preserved the remaining facts. Offline re-scoring of seed 85614 lowered the repeated service choice from 4.42% to 0.80%. Verification passed 180 focused checks and 2,141 fast checks, with one skip.
+- The [performance plan](docs/rl/Laya_Performance_Plan_2026-11-20.md) records the same-tick benchmark, live speed comparison, and sustained production trial. Use matching Python and Lua query sources in a new frozen runner after the active campaigns.

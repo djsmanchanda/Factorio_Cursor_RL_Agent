@@ -161,18 +161,23 @@ for _,name in ipairs(recipe_names) do
     facts.production[name]=stats.get_input_count(name); facts.consumption[name]=stats.get_output_count(name)
   end
 end
-local bounds=request.bounds
 -- Survey generated terrain only. No fixture, resource or item creation.
-for x=bounds.x_min+2.5,bounds.x_max_exclusive-2,4 do
-  for y=bounds.y_min+2.5,bounds.y_max_exclusive-2,4 do
-    local resources=surface.find_entities_filtered{type="resource",area={{x-1.4,y-1.4},{x+1.4,y+1.4}}}
-    local amount={}
-    for _, e in pairs(resources) do
-      if e.name=="iron-ore" or e.name=="copper-ore" or e.name=="coal" or e.name=="stone" then
-        amount[e.name]=(amount[e.name] or 0)+e.amount
+if request.survey_terrain == false then
+  facts.resources = nil
+  facts.observation_scope = "deterministic_operations"
+else
+  local bounds=request.bounds
+  for x=bounds.x_min+2.5,bounds.x_max_exclusive-2,4 do
+    for y=bounds.y_min+2.5,bounds.y_max_exclusive-2,4 do
+      local resources=surface.find_entities_filtered{type="resource",area={{x-1.4,y-1.4},{x+1.4,y+1.4}}}
+      local amount={}
+      for _, e in pairs(resources) do
+        if e.name=="iron-ore" or e.name=="copper-ore" or e.name=="coal" or e.name=="stone" then
+          amount[e.name]=(amount[e.name] or 0)+e.amount
+        end
       end
+      for name, count in pairs(amount) do table.insert(facts.resources,{item=name,position={x=x,y=y},remaining=count}) end
     end
-    for name, count in pairs(amount) do table.insert(facts.resources,{item=name,position={x=x,y=y},remaining=count}) end
   end
 end
 

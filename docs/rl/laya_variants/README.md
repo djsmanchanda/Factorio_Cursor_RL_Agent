@@ -57,6 +57,11 @@ What a variant may change:
   it with `ops-ac-loan-unlocks-slots`.
   `ops-plate-gate-ac-consumer-slots` adds `ops-plate-capacity-gate` to that
   combo (replication arm of laya-c6-rep-90-20261120).
+- **`ops-service-kit-stock` (2026-11-20):** applies a 0.05 weight to a
+  permanent service when the network counts of the components short in its
+  last matching construction refusal are unchanged. This patch leaves the
+  option available for exploration. Overlay only the preference onto a
+  matched baseline. See the [performance plan](../Laya_Performance_Plan_2026-11-20.md).
 
 Windows:
 
