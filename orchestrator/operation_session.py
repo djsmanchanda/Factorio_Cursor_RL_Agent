@@ -61,9 +61,12 @@ def receipt(operation: str, params: dict, result: object) -> dict:
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
-        done = isinstance(result, dict) and result.get("submitted") is True and result.get("lifecycle") == "released"
+        submitted = isinstance(result, dict) and result.get("submitted") is True
+        lifecycle = result.get("lifecycle") if submitted else None
+        done = lifecycle == "released"
         return {"ok": done, "operation": operation, "params": params,
-                "code": "done" if done else "retirement_pending", "result": _receipt_result(result)}
+                "code": "done" if done else "retirement_pending", "result": _receipt_result(result),
+                **({"state": "waiting"} if lifecycle in ("provisioning", "validating", "retiring") else {})}
     if operation in PRODUCING_OPERATIONS:
         code = "producing" if result is not None and result is not False else "prerequisite_advanced"
     elif operation in SUBMITTING_OPERATIONS:
