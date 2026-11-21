@@ -778,3 +778,7 @@ off, no push, controller freezes untouched. Local evidence:
 - The fixed-hop search missed a legal route when all eight- and nine-tile exits were blocked. Its fallback now tests legal wire lengths on the same surveyed grid and keeps the blocked tile and wire limits.
 - A regression using recorded copper bridge endpoints and synthetic blockers failed before the fix. It now finds a legal chain. A fully blocked synthetic corridor still refuses. Focused verification passed 97 checks. Fast verification passed 2,142 with one skip.
 - Existing cohort evidence identifies repeated copper-foundation routes but lacks the blocked-tile maps. Native efficacy remains unverified. Validate in a fresh matched disposable cohort using the same mods and engine.
+
+## 2026-11-21 08:53 IST — Retirement receipts distinguish observed waits
+- All 53 `retirement_pending` calls in the completed power-bridge cohort were for submitted replacements still provisioning. The receipt now reports a waiting state for known unreleased replacement stages. The lifecycle, success criterion, and retry policy are unchanged.
+- Evidence: 70 focused checks and 2,142 fast checks passed with one skip. Future frozen runners carry the corrected receipt. The active 2×/4× pacing cohort uses its original snapshot.

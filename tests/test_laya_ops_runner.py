@@ -163,6 +163,25 @@ def test_retire_starter_is_offered_after_the_foundation_until_released():
     assert "op.retire_starter.iron-plate" not in {o["option_id"] for o in compile_options(BOARD, released)["options"]}
 
 
+def test_retirement_receipt_reports_a_submitted_unreleased_replacement_as_waiting():
+    from orchestrator.operation_session import receipt
+    from training.laya_operation_outcome import normalize
+    from training.laya_ops_runner import operation_faults
+
+    params = {"recipe": "iron-plate"}
+    waiting = receipt("retire_starter", params, {"submitted": True, "lifecycle": "provisioning"})
+    unsubmitted = receipt("retire_starter", params, {"submitted": False, "lifecycle": "provisioning"})
+    completed = receipt("retire_starter", params, {"submitted": True, "lifecycle": "released"})
+
+    assert waiting["ok"] is False and waiting["code"] == "retirement_pending"
+    assert normalize(waiting)["state"] == "deferred"
+    assert normalize(unsubmitted)["state"] == "unknown"
+    assert normalize(completed)["state"] == "completed"
+    counts = operation_faults([waiting, unsubmitted, completed])["event_counts"]
+    assert counts == {"blocked": {"retirement_pending": 1}, "typed_fault": {"retirement_pending": 1},
+                      "untyped_fault": {}}
+
+
 def test_no_produce_for_items_nothing_can_make_yet():
     recipes = {"requester-chest": {"ingredients": [{"name": "electronic-circuit", "amount": 3},
                                                    {"name": "advanced-circuit", "amount": 1}]},
