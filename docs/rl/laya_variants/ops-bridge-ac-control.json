@@ -1,0 +1,6 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-bridge-ac-control",
+  "description": "Use the same ops rule catalog as the AC-consumer and slot treatment with both settings off.",
+  "catalog": "docs/rl/laya_ops_guidelines.json"
+}
