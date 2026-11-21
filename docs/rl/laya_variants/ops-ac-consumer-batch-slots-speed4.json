@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ac-consumer-batch-slots-speed4",
+  "description": "Compare live 4x pacing with the 2x AC consumer and slot baseline.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true
+  },
+  "runtime": {
+    "speed": 4.0
+  }
+}
