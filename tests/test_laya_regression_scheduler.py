@@ -11,7 +11,7 @@ import pytest
 
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
-from tools.laya_checkpoint_regression import report
+from tools.laya_checkpoint_regression import handoff_ready, report
 from training import laya_restart_checkpoint as checkpoint
 from orchestrator.checkpoint_milestones import CheckpointEvaluator
 from training.laya_restart_state import export_restart_state
@@ -19,6 +19,43 @@ from tests.test_laya_restart_state import snapshot
 from tests.test_milestone_checkpoint import FakeClient
 
 pytestmark = pytest.mark.fast
+
+
+def test_successor_handoff_requires_a_real_tail_and_an_unstarted_freeze(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    predecessor, successor = (tmp_path / name for name in ('predecessor', 'successor'))
+    predecessor.mkdir()
+    successor.mkdir()
+    job = {'id': 'prior', 'status': 'queued', 'admission_reserved': False}
+    prior_freeze = {'unit': 'predecessor.service'}
+    atomic_json(predecessor/'planned-jobs.json', {'jobs': [job]})
+    atomic_json(predecessor/'freeze.json', prior_freeze)
+    spec = {'until': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    atomic_json(successor/'regression.json', spec)
+    atomic_json(successor/'freeze.json', {'state': 'ready', 'planned_jobs': 1,
+                                         'spec_sha256': scheduler.sha(successor/'regression.json')})
+    fresh = {'id': 'next', 'status': 'queued', 'admission_reserved': False}
+    atomic_json(successor/'job-status.json', {'jobs': [fresh]})
+    state = SimpleNamespace(stdout='inactive\n')
+    monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: state)
+
+    for status in ('queued', 'preparing', 'running'):
+        atomic_json(predecessor/'job-status.json',
+                    {'jobs': [{**job, 'status': status, 'admission_reserved': status != 'queued'}]})
+        assert not handoff_ready(successor, predecessor)
+    state.stdout = 'active\n'
+    assert handoff_ready(successor, predecessor)
+    atomic_json(successor/'job-status.json', {'jobs': [{**fresh, 'attempts': [{}]}]})
+    assert not handoff_ready(successor, predecessor)
+    atomic_json(successor/'job-status.json', {'jobs': [fresh]})
+    atomic_json(predecessor/'job-status.json', {'jobs': [{**job, 'status': 'completed', 'world': 'world'}]})
+    assert not handoff_ready(successor, predecessor)
+    atomic_json(predecessor/'job-status.json',
+                {'jobs': [{**job, 'status': 'completed', 'world': 'world', 'cleanup_completed': True}]})
+    assert handoff_ready(successor, predecessor)
+    atomic_json(successor/'regression.json', {**spec, 'unfrozen_change': True})
+    assert not handoff_ready(successor, predecessor)
 
 
 def test_real_strict_baseline_save_bundle_roundtrip_and_tamper_rejection(tmp_path):
