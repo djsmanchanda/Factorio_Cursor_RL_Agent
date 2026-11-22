@@ -6676,7 +6676,7 @@ def _emit_loan_cell_telemetry(
         emit(f"  LOAN CELL TELEMETRY skipped: {error}")
 
 
-def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
+def _bootstrap_loan_step_decision(loan, actual, usable, products_finished, *, spendable=None):
     """Pure proposed step before live preemption, admission and release guards.
 
     Execution and previews share the same stock/credit/persisted-step calculation.
@@ -6698,6 +6698,8 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
         # decision would stop counting the completed loan once the borrowed
         # cell is restored.
         _AC_BOOTSTRAP_SEED_DELIVERED = True
+    # A prerequisite's stock target cannot be satisfied by another cell's WIP.
+    completion_stock = actual if spendable is None else spendable
     completed_prerequisite = bool(
         loan.step_recipe is not None
         and loan.step_recipe != loan.target_item
@@ -6711,7 +6713,7 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
             )
             or (
                 loan.step_target_count is not None
-                and int(actual.get(loan.step_recipe, 0)) >= loan.step_target_count
+                and int(completion_stock.get(loan.step_recipe, 0)) >= loan.step_target_count
             )
         )
     )
@@ -6733,6 +6735,53 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
     persisted = _bootstrap_loan_persisted_step(loan, actual) if loan.step_recipe is not None else None
     step = preserve_bootstrap_step(step, persisted, completed=completed_prerequisite)
     return loan, minimum_fulfilled, completed_prerequisite, planning_target, step
+
+
+def _replenish_depleted_loan_inputs(
+    client: RconClient, surface: str, force: str, loan: MallBootstrapLoan,
+    actual: Mapping[str, int], usable: Mapping[str, int], products_finished: int | None,
+    transferable: Mapping[str, int], target: int, emit: Callable[[str], None],
+) -> tuple[MallBootstrapLoan, MallBootstrapStep] | None:
+    """Allow a final step that never started to remake a physically depleted input."""
+    if (
+        loan.proposed or not loan.completed_step_targets
+        or loan.current_recipe != loan.target_item or loan.step_recipe != loan.target_item
+        or products_finished is None or products_finished != loan.step_baseline_finished
+    ):
+        return None
+    ingredients = LINE_RECIPES.get(loan.target_item, {}).get("ingredients", ())
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    allocatable = (ledger.preview_allocatable_stock(transferable, claimant=_material_project_id(loan.target_item))
+                   if ledger is not None else transferable)
+    candidates = [item for item, _ in loan.completed_step_targets
+                  if item in ingredients and allocatable.get(item, 0) == 0]
+    if not candidates or _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
+        return None
+    depleted = set()
+    for item in candidates:
+        try:
+            supply = live_base.loan_cell_input_supply(
+                client, surface, force, loan.requester_position, loan.machine_position, loan.target_item, item,
+                products_finished,
+            )
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if supply == (0, 0, 0):
+            depleted.add(item)
+    if not depleted:
+        return None
+    updated = replace(loan, observed_group=loan.live_group, completed_step_targets=tuple(
+        (item, count) for item, count in loan.completed_step_targets if item not in depleted
+    ))
+    physical_actual = {**actual, **{item: transferable.get(item, 0) for item in depleted}}
+    physical_usable = {**usable, **{item: 0 for item in depleted}}
+    credited_actual, credited_usable = _bootstrap_loan_credited_stock(updated, physical_actual, physical_usable)
+    step = next_bootstrap_step(loan.target_item, target, credited_usable, credited_actual)
+    if step is None or step.recipe == loan.target_item:
+        return None
+    emit(f"  MALL BOOTSTRAP LOAN REPLENISH: {loan.target_item} has no local, reachable or incoming "
+         f"{', '.join(sorted(depleted))}; resuming {step.recipe} through stock {step.target_count}")
+    return updated, step
 
 
 def _mall_promotion_host_surplus(
@@ -6800,8 +6849,8 @@ def _submit_bootstrap_loan(
     # restoring and re-borrowing every pass (2026-09-03 belt churn: 150
     # available hit the 147 spare ceiling while transferable sat at 138, and
     # the 12-pass guard tripped on the reconfigure cycle). Prerequisite
-    # ingredients keep their available-based accounting: stock already
-    # delivered to this loan's own requester is legitimately in flight.
+    # ingredients retain their existing planning stock and use craft or
+    # transferable evidence to complete a persisted step.
     # Dry harnesses without RCON keep legacy behavior.
     spendable: dict[str, int] | None = None
     if hasattr(client, "command"):
@@ -6831,6 +6880,7 @@ def _submit_bootstrap_loan(
     )
     loan, minimum_fulfilled, completed_prerequisite, planning_target, step = _bootstrap_loan_step_decision(
         loan, actual, usable, products_finished,
+        spendable=(spendable or {}) if hasattr(client, "command") else None,
     )
     if (
         loan.target_item == "advanced-circuit"
@@ -6943,6 +6993,12 @@ def _submit_bootstrap_loan(
                 loan.target_item, planning_target, spent_usable, spent_actual,
             )
     if step is not None:
+        if step.recipe == loan.target_item and spendable is not None:
+            replenishment = _replenish_depleted_loan_inputs(
+                client, surface, force, loan, actual, usable, products_finished, spendable, planning_target, emit,
+            )
+            if replenishment is not None:
+                loan, step = replenishment
         predecessor = _missing_chemical_ladder_predecessor(
             client, surface, force, step.recipe,
         )
