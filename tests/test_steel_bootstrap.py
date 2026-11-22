@@ -177,7 +177,7 @@ def test_steel_startup_fence_does_not_shrink_expanded_bill_on_restart(tmp_path, 
 
 def test_steel_promotion_is_gated_before_cached_source(monkeypatch):
     monkeypatch.setattr(builder, "MANAGED_INTERMEDIATE_SOURCES", {"steel-plate": (1,2)})
-    monkeypatch.setattr(builder, "_complete_material_producer", lambda *_a: None)
+    monkeypatch.setattr(builder, "_complete_material_producer", lambda *_a, **_k: None)
     ready = [False]
     monkeypatch.setattr(builder, "_power_generation_capability_started", lambda *_a: ready[0])
     calls = []

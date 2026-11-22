@@ -200,7 +200,9 @@ def dense_mall_module_centers(reference_point: Point) -> tuple[Point, ...]:
     )
 
 
-def _quad_mall_state(client: RconClient, surface: str, center: Point) -> tuple[str, str, str]:
+def _quad_mall_state(
+    client: RconClient, surface: str, center: Point, *, include_unconfigured: bool = False,
+) -> tuple[str, str, str]:
     """Read the two recipe groups and central requester for the quad module."""
     positions = {
         group: [
@@ -216,10 +218,12 @@ def _quad_mall_state(client: RconClient, surface: str, center: Point) -> tuple[s
         "{" + str(x) + "," + str(y) + "}" for group in ("top", "bottom")
         for x, y in positions[group]
     )
+    unconfigured = "(e and '?' or '-')" if include_unconfigured else "'-'"
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};"
         "for _,p in ipairs({" + literal + "}) do local e=s.find_entities_filtered{position=p,radius=0.4,limit=1}[1];"
-        "local ok,r=pcall(function() return e and e.get_recipe() end);out[#out+1]=(ok and r and r.name or '-') end;"
+        "local ok,r=pcall(function() return e and e.get_recipe() end);"
+        "out[#out+1]=(ok and r and r.name or " + unconfigured + ") end;"
         "local c=s.find_entities_filtered{position={" + str(center[0]) + "," + str(center[1]) + "},radius=0.4,limit=1}[1];"
         "out[#out+1]=(c and c.name or '-');rcon.print(table.concat(out,','))"
     )
@@ -247,16 +251,25 @@ def quad_mall_slot_count(
 
 def preview_quad_mall_allocation(
     client: RconClient, surface: str, recipe: str, reference_point: Point,
+    *, required_allocation: tuple[Point, str] | None = None,
+    include_unconfigured: bool = False,
 ) -> tuple[Point, str] | None:
     """Return the next open half, filling the three dense modules in order."""
     for center in dense_mall_module_centers(reference_point):
-        top, bottom, requester = _quad_mall_state(client, surface, center)
+        if required_allocation is not None and center != required_allocation[0]:
+            continue
+        top, bottom, requester = _quad_mall_state(
+            client, surface, center,
+            **({"include_unconfigured": True} if include_unconfigured else {}),
+        )
         if requester not in {"requester-chest", "entity-ghost", "-"}:
             continue
         if top == "-":
-            return center, "top"
-        if bottom == "-":
-            return center, "bottom"
+            candidate = (center, "top")
+            return candidate if required_allocation in (None, candidate) else None
+        if bottom == "-" and top != "?":
+            candidate = (center, "bottom")
+            return candidate if required_allocation in (None, candidate) else None
     return None
 
 
@@ -330,10 +343,12 @@ def mall_entity_positions(
 def preview_mall_allocation(
     client: RconClient, surface: str, recipe: str, reference_point: Point, *,
     demand_slot: bool = False,
+    required_allocation: tuple[Point, str] | None = None,
 ) -> tuple[tuple[int, int], str] | None:
     """Expose the allocator's next stable cell half for exact bill pricing."""
     return _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
+        **({"required_allocation": required_allocation} if required_allocation is not None else {}),
     )
 
 
@@ -678,6 +693,16 @@ def _slot_position(origin: tuple[int, int], side: str) -> Point:
     return (origin[0] + (1.5 if side == "left" else 7.5), origin[1] + 1.5)
 
 
+def compact_cell_machine_positions(allocation: tuple[Point, str]) -> tuple[Point, ...]:
+    position, group = allocation
+    if group in QUAD_MALL_GROUP_MACHINES:
+        x, y = position
+        return tuple((x + dx, y + dy) for dx, dy in (
+            QUAD_MALL_MACHINE_OFFSETS[side] for side in QUAD_MALL_GROUP_MACHINES[group]
+        ))
+    return (_slot_position(position, group),)
+
+
 def _related(existing_recipe: str | None, recipe: str) -> bool:
     if not existing_recipe or existing_recipe not in LINE_RECIPES:
         return False
@@ -740,6 +765,7 @@ def _side_clear(
 def _choose_slot(
     client: RconClient, surface: str, recipe: str, reference_point: Point, *,
     demand_slot: bool = False,
+    required_allocation: tuple[Point, str] | None = None,
 ) -> tuple[tuple[int, int], str] | None:
     """Pick a cell half for `recipe`.
 
@@ -753,6 +779,10 @@ def _choose_slot(
         if demand_slot
         else all_origins[:-_DEMAND_CELL_COUNT]
     )
+    if required_allocation is not None:
+        origins = [origin for origin in origins if origin == required_allocation[0]]
+        if not origins:
+            return None
     states = _district_state(client, surface, origins)
     preferred_open: list[tuple[tuple[int, int], str]] = []
     related_open: list[tuple[tuple[int, int], str]] = []
@@ -763,6 +793,8 @@ def _choose_slot(
         left_present, right_present = left != "-", right != "-"
         if left_present != right_present and requester_name == "requester-chest":
             side = "right" if left_present else "left"
+            if required_allocation is not None and side != required_allocation[1]:
+                continue
             if not _side_clear(client, surface, origin, side):
                 continue
             occupied_recipe = left if left_present else right
@@ -776,10 +808,11 @@ def _choose_slot(
             else:
                 other_open.append(candidate)
         elif not left_present and not right_present and requester_name == "requester-chest":
-            if _side_clear(client, surface, origin, "left"):
+            if required_allocation in (None, (origin, "left")) and _side_clear(client, surface, origin, "left"):
                 return origin, "left"
         elif not left_present and not right_present and requester_name == "-":
-            empty_origins.append(origin)
+            if required_allocation in (None, (origin, "left")):
+                empty_origins.append(origin)
     if preferred_open or related_open or other_open:
         return (preferred_open or related_open or other_open)[0]
     for origin in empty_origins:
@@ -939,6 +972,17 @@ def refresh_paired_mall_requests(
     return True
 
 
+def _defer_compact_allocation(recipe: str, allocation: tuple[Point, str]) -> None:
+    from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+
+    position, group = allocation
+    raise ProductionPrerequisiteDeferred(
+        f"Reserved {recipe} mall cell {group} at {position} is no longer assignable",
+        code="compact_mall_allocation_changed", state="planned",
+        details={"item": recipe, "position": list(position), "group": group},
+    )
+
+
 def build_compact_mall_stage(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, ingredient_sources: Mapping[str, Point], reference_point: Point,
@@ -950,6 +994,9 @@ def build_compact_mall_stage(
     machine_name: str | None = None,
     demand_slot: bool = False,
     quad_mall: bool = False,
+    required_allocation: tuple[Point, str] | None = None,
+    reservation_owner: str | None = None,
+    resuming_dispatch: bool = False,
 ) -> Point:
     """Fill one slot in the centralized dense mall, leaving its pair assignable."""
     if quad_mall:
@@ -959,6 +1006,9 @@ def build_compact_mall_stage(
             stock_gate_target=stock_gate_target, fill_chest=fill_chest,
             request_multiplier_override=request_multiplier_override,
             machine_name=machine_name,
+            **({"required_allocation": required_allocation} if required_allocation is not None else {}),
+            **({"reservation_owner": reservation_owner, "resuming_dispatch": resuming_dispatch}
+               if reservation_owner is not None else {}),
         )
     spec = LINE_RECIPES[recipe]
     if not spec.get("set_recipe", True):
@@ -974,8 +1024,11 @@ def build_compact_mall_stage(
         )
     allocation = _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
+        **({"required_allocation": required_allocation} if required_allocation is not None else {}),
     )
     if allocation is None:
+        if required_allocation is not None:
+            _defer_compact_allocation(recipe, required_allocation)
         raise StuckError(f"No assignable slot remains in the compact parts mall for {recipe}")
     origin, side = allocation
     plan = generate_paired_mall_layout(
@@ -1031,7 +1084,8 @@ def build_compact_mall_stage(
                 f"compact mall for {recipe} cannot stage generated power beside "
                 f"its planned substation at {substation}"
             )
-    _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit)
+    _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit,
+            **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
     chests = [
         (action["position"]["x"], action["position"]["y"])
         for phase in plan["phases"] for action in phase["actions"]
@@ -1058,6 +1112,9 @@ def build_quad_mall_stage(
     stock_gate_target: int | None = None, fill_chest: bool = False,
     request_multiplier_override: int | None = None,
     machine_name: str | None = None,
+    required_allocation: tuple[Point, str] | None = None,
+    reservation_owner: str | None = None,
+    resuming_dispatch: bool = False,
 ) -> Point:
     """Fill one half of the four-machine bootstrap module."""
     spec = LINE_RECIPES[recipe]
@@ -1078,8 +1135,12 @@ def build_quad_mall_stage(
             )
     allocation = preview_quad_mall_allocation(
         client, surface, recipe, reference_point,
+        **({"required_allocation": required_allocation, "include_unconfigured": not resuming_dispatch}
+           if required_allocation is not None else {}),
     )
     if allocation is None:
+        if required_allocation is not None:
+            _defer_compact_allocation(recipe, required_allocation)
         raise StuckError("No assignable half remains in the quad bootstrap mall")
     center, group = allocation
     # The opening four slots are the regular-inserter seed bank.  The dense
@@ -1191,7 +1252,8 @@ def build_quad_mall_stage(
                     "substation": [substation[0], substation[1]],
                 },
             )
-    _submit(client, bridge, surface, plan, f"quad_mall_{recipe}_{group}", emit)
+    _submit(client, bridge, surface, plan, f"quad_mall_{recipe}_{group}", emit,
+            **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
     machines = [
         (center[0] + QUAD_MALL_MACHINE_OFFSETS[side][0],
          center[1] + QUAD_MALL_MACHINE_OFFSETS[side][1])

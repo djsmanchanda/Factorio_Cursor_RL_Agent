@@ -363,7 +363,9 @@ def assert_affordable(
     if not required:
         ledger = active_material_ledger()
         if ledger is not None:
-            ledger.complete(name)
+            project = ledger.projects.get(name)
+            if project is None or project.compact_cell is None:
+                ledger.complete(name)
         return
     # Requester/buffer contents are already committed work-in-progress. They
     # cannot revive construction ghosts or be moved into a stage provider, so
@@ -514,6 +516,7 @@ def _submit(
     allow_unfunded_ghosts: bool = False,
     reservation_priority: int = 50,
     require_funded: bool = False,
+    reservation_owner: str | None = None,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -525,6 +528,8 @@ def _submit(
     submitted. An explicitly additive ``allow_unfunded_ghosts`` plan may place
     its legal, ownership-checked ghosts before missing construction items have
     producers; its persisted bill then drives those items through the mall.
+    A booked plan may use a separate material reservation owner while retaining
+    its placement name for ownership readback.
     Synchronous service infrastructure and destructive cutovers retain their
     funded boundaries. ``reservation_priority`` is forwarded to that persisted
     bill.
@@ -532,6 +537,7 @@ def _submit(
     synchronously: waiting inside that call would otherwise prevent the outer
     controller from producing a known shortage.
     """
+    material_owner = reservation_owner or name
     if not any(phase.get("actions") for phase in plan.get("phases", [])):
         raise StuckError(f"{name}: proposed zero actions")
     # Keep caller-owned/persisted plan identities stable. A failed coverage or
@@ -584,7 +590,7 @@ def _submit(
         ) from obstruction
     try:
         assert_affordable(
-            client, surface, plan.get("force", "player"), plan, name, emit,
+            client, surface, plan.get("force", "player"), plan, material_owner, emit,
             True, (), reservation_priority,
         )
     except MaterialShortage as shortage:
@@ -600,14 +606,14 @@ def _submit(
         ):
             raise
         ledger = active_material_ledger()
-        project = ledger.projects.get(name) if ledger is not None else None
+        project = ledger.projects.get(material_owner) if ledger is not None else None
         if project is not None and project.hold_until_producing:
             raise
         # Bots cannot distinguish this blueprint's items from another
         # project's reserved stock. Additive submission may wait for new
         # supply, but must not expose a foreign reservation to construction.
         if ledger is not None and any(
-            other.project_id != name
+            other.project_id != material_owner
             and ledger.project_is_active(other.project_id)
             and any(other.reserved.get(item, 0) > 0 for item in shortage.required)
             for other in ledger.projects.values()
@@ -649,6 +655,9 @@ def _submit(
     )
     for attempt in range(max_retries + 1):
         consume_plan_submission(f"{name}#retry{attempt}")
+        ledger = active_material_ledger()
+        if ledger is not None and reservation_owner is not None and expected_placements:
+            ledger.begin_compact_dispatch(material_owner)
         report = load_json(bridge.build_layout(authorization, plan))
         if expected_placements and report.get("attempted_placements") == 0:
             raise StuckError(
@@ -677,7 +686,7 @@ def _submit(
             ledger = active_material_ledger()
             if ledger is not None:
                 ledger.mark_constructing(
-                    name, live_base.available_items(
+                    material_owner, live_base.available_items(
                         client, surface, plan.get("force", "player"),
                     ),
                 )

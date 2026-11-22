@@ -305,6 +305,33 @@ def test_dense_bank_has_three_reserved_module_centres() -> None:
     assert len(set(centers)) == 3
 
 
+def test_booked_quad_half_parks_when_the_exact_machine_position_is_taken(monkeypatch):
+    from orchestrator import mall_builder
+
+    anchor = (3.0, -1.0)
+    booked, free, _ = dense_mall_module_centers(anchor)
+
+    def command(lua):
+        # The booked north machine now exists without a recipe. A different
+        # module remains available, so a fresh allocation would silently move.
+        assert "e and '?'" in lua
+        return "?,-,-,-,requester-chest" if "{" + f"{booked[0]},{booked[1]}" + "}" in lua else "-,-,-,-,-"
+
+    client = SimpleNamespace(command=command)
+    assert mall_builder.preview_quad_mall_allocation(
+        client, "nauvis", "chemical-science-pack", anchor, include_unconfigured=True,
+    ) == (free, "top")
+    monkeypatch.setattr(mall_builder, "_submit", lambda *_a, **_k: pytest.fail("wrong half dispatched"))
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:
+        build_quad_mall_stage(
+            client, object(), "nauvis", "player", "chemical-science-pack", {}, anchor,
+            lambda *_a: pytest.fail("wrong half staged"), lambda _message: None,
+            required_allocation=(booked, "top"),
+        )
+    assert deferred.value.code == "compact_mall_allocation_changed"
+
+
 def test_quad_top_admission_parks_when_power_cannot_stage(monkeypatch) -> None:
     """Run 5 (2026-09-17): the first quad-top admission killed the run with
     an untyped `cannot stage generated power` StuckError at the shared seed
