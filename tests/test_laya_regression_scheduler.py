@@ -179,6 +179,13 @@ def test_full_origin_cohort_runs_a_control_and_several_variants_on_shared_seeds(
         frozen_suite(tmp_path/'too-many', arms=tuple(f'arm{i}' for i in range(7)))
 
 
+def test_full_origin_plans_c7_strict_stop_when_declared(tmp_path):
+    root, _ = frozen_suite(tmp_path, spec_updates={'full_strict_target': 'C7'})
+    jobs = scheduler.read(root/'planned-jobs.json')['jobs']
+    assert len(jobs) == 4
+    assert all(j['origin'] == 'C0' and j['strict_target'] == 'C7' for j in jobs)
+
+
 def test_capture_selection_rejects_invalid_or_nonsetup_lanes(tmp_path):
     spec = {'name':'setup', 'purpose':'disposable_source_setup', 'arms':{'reference':{}},
             'seeds':[1], 'max_game_ticks':100, 'trial_wall_seconds':60,
@@ -310,6 +317,24 @@ def test_collect_result_preserves_research_receipt(tmp_path):
     result = scheduler.collect_result(tmp_path, {'origin':'C0','strict_target':None})
     assert result['research_acceptance'] == receipt
     assert result['objective_version'] == 'laya-research-consumption-v1'
+
+
+def test_collect_result_preserves_live_mission_and_initial_eligibility(tmp_path):
+    evidence = tmp_path/'evidence'
+    evidence.mkdir()
+    mission = {'objective_mode':'research_completion', 'research_target':'mining-productivity-4',
+               'operation_families':['research_select','research_labs','scale_production'],
+               'eligibility_version':'initial-research-eligibility-v1'}
+    eligibility = {'state':'eligible', 'target':'mining-productivity-4', 'requested_level':4, 'tick':512000}
+    job = {'origin':'C0'}
+    journal = evidence/'clean-decisions.jsonl'
+    journal.write_text(json.dumps({'event':'mission_start', **mission, 'initial_eligibility':eligibility})+'\n')
+    result = scheduler.collect_result(tmp_path, job)
+    assert result['observed_mission'] == mission
+    assert result['initial_research_eligibility'] == eligibility
+    journal.write_text(json.dumps({'event':'summary', 'accepted':[]})+'\n')
+    result = scheduler.collect_result(tmp_path, job)
+    assert result['observed_mission'] is None and result['initial_research_eligibility'] is None
 
 
 @pytest.mark.parametrize('field', ['game_port_base', 'rcon_port_base'])

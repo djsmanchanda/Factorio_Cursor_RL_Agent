@@ -183,6 +183,12 @@ def enqueue(repo, registry, spec):
         mission_settings(spec, arm, new=True)
     setup = spec.get('purpose') == 'disposable_source_setup'
     mixed = spec.get('design') == 'mixed-start-v1'
+    full_strict_target = spec.get('full_strict_target')
+    if full_strict_target is not None:
+        from orchestrator.checkpoint_milestones import MILESTONE_IDS
+
+        if mixed or not spec.get('include_full', True) or full_strict_target not in MILESTONE_IDS[1:]:
+            raise ValueError('full_strict_target requires an explicit full-origin milestone')
     # Full-origin/checkpoint cohorts may run a control plus several one-factor
     # variants on the same seeds, as the batch cohorts did (owner 2026-11-06);
     # the mixed-start A/A design stays two arms.
@@ -254,7 +260,7 @@ def enqueue(repo, registry, spec):
     else:
         # Explicit source/reload setup, or legacy full-origin API. Never label
         # this as the requested mixed suite or redistribute unavailable lanes.
-        inputs = [(None, 'C0', None)] if spec.get('include_full', True) else []
+        inputs = [(None, 'C0', full_strict_target)] if spec.get('include_full', True) else []
         for value in spec.get('checkpoints', []):
             path = Path(value).resolve()
             metadata, _ = load_checkpoint(path)
@@ -498,6 +504,7 @@ def scoped_stop(code, world, python, runtime_root=None):
 
 def collect_result(world, job):
     latches, final, errors, observations, summary, research = {}, None, [], [], {}, None
+    observed_mission, initial_eligibility = None, None
     journal = world/'evidence/clean-decisions.jsonl'
     if journal.exists():
         for line in journal.read_text().splitlines():
@@ -515,6 +522,10 @@ def collect_result(world, job):
                 summary = row
             elif row.get('event') == 'research_acceptance':
                 research = row
+            elif row.get('event') == 'mission_start':
+                observed_mission = {field: row[field] for field in ('objective_mode', 'research_target',
+                    'operation_families', 'eligibility_version') if field in row}
+                initial_eligibility = row.get('initial_eligibility')
             elif row.get('event') == 'acceptance':
                 statuses = row.get('statuses') or {}
                 if not isinstance(statuses, dict):
@@ -607,6 +618,8 @@ def collect_result(world, job):
             'stage_latency':latency, 'progress_latency':latency.get(first, {}),
             'runner_stop':summary.get('stop'), 'stop_classification':classification,
             'research_acceptance':summary.get('research_acceptance') or research,
+            'observed_mission':summary.get('effective_mission') or observed_mission,
+            'initial_research_eligibility':initial_eligibility,
             'objective_version':summary.get('objective_version'),
             'decisions':summary.get('decisions'), 'failures':summary.get('failures'),
             'evidence_errors':errors, 'successor_passed':passed,

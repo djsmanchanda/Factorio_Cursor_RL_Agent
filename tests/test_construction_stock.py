@@ -1022,6 +1022,7 @@ def _cell_project_harness(monkeypatch, shortage_targets, ghost_bill, stock):
     ledger project turned ``constructing`` (inactive).
     """
     ledger = SimpleNamespace(
+        projects={},
         declare=lambda *_a, **_k: SimpleNamespace(state="supply_wait"),
         shortage_targets=lambda _project, _stock: dict(shortage_targets),
     )
@@ -1050,7 +1051,7 @@ def _cell_project_harness(monkeypatch, shortage_targets, ghost_bill, stock):
         builder, "_quad_bootstrap_mall_enabled", lambda *_a, **_k: False,
     )
     monkeypatch.setattr(
-        builder, "preview_mall_allocation", lambda *_a, **_k: None,
+        builder, "preview_mall_allocation", lambda *_a, **_k: ((0, 0), "left"),
     )
     loans: list[tuple[str, int]] = []
 

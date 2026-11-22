@@ -126,7 +126,7 @@ def test_interrupted_build_resumes_in_place_through_real_produce(rig, monkeypatc
     monkeypatch.setattr(ab, '_service_bootstrap_loan', lambda *_a: None)
     monkeypatch.setattr(ab, '_effective_mall_stock_gate', lambda *_a, **kw: kw['requested'])
     monkeypatch.setattr(ab, '_allocate_dynamic_belt_capacity', lambda *_a, **kw: False)
-    monkeypatch.setattr(ab, '_complete_material_producer', lambda *_a: None)
+    monkeypatch.setattr(ab, '_complete_material_producer', lambda *_a, **_k: None)
     monkeypatch.setattr(ab, '_tag_finite_mall_cells', lambda *_a: None)
     monkeypatch.setattr(ab, 'MANAGED_INTERMEDIATE_SOURCES', {})
     monkeypatch.setattr(ab, '_refresh_mall_cell', lambda *_a, **kw: provider)

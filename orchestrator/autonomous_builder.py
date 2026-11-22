@@ -64,6 +64,7 @@ from orchestrator.mall_builder import (
     mall_slot_positions,
     mall_allocation_completes_pair,
     mall_cell_needs_rebuild,
+    compact_cell_machine_positions,
     mall_demand_slot_count,
     mall_entity_positions,
     mall_slot_is_demand,
@@ -93,7 +94,8 @@ from orchestrator.mall_bootstrap import (
     restore_bootstrap_loan_plan,
 )
 from orchestrator.material_reservations import (
-    MaterialReservationLedger, plan_material_bill, set_active_material_ledger,
+    CompactCellClaim, MaterialProject, MaterialReservationError, MaterialReservationLedger,
+    plan_material_bill, set_active_material_ledger,
 )
 from orchestrator.parts_mall import (
     MaterialShortage, add_demands, mission_mall_targets, wait_for_stock,
@@ -8261,24 +8263,54 @@ def _reserve_compact_mall_project(
     plan: _LinePlan, stock_gate_target: int | None,
     emit: Callable[[str], None], *, bridge: GameBridge | None = None,
     reference_point: Point | None = None,
-) -> None:
+) -> MaterialProject | None:
     """Protect the complete cell and its first craft before recursion starts."""
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         return
-    independent_mall = _independent_mall_ready(client, surface, force)
+    demand_slot = getattr(plan, "demand_slot", False)
     quad_mall = bool(
         reference_point is not None
         and _quad_bootstrap_mall_enabled(
             client, surface, force, reference_point, item,
         )
     )
-    allocation = (
-        preview_quad_mall_allocation(client, surface, item, reference_point)
-        if quad_mall else
-        preview_mall_allocation(client, surface, item, reference_point)
-        if reference_point is not None else None
-    )
+    allocation = None
+    if reference_point is not None:
+        active_claims = [
+            project.compact_cell for project in ledger.projects.values()
+            if project.target_item == item and ledger.project_is_active(project.project_id)
+            and project.compact_cell is not None and project.compact_cell.demand_slot == demand_slot
+        ]
+        existing_positions = set(getattr(getattr(plan, "existing", None), "machine_positions", ()))
+        pending_dispatch = next((
+            claim for claim in active_claims
+            if claim.dispatch_started and not set(compact_cell_machine_positions(claim.allocation)) <= existing_positions
+        ), None)
+        previous = pending_dispatch or next((
+            claim for claim in active_claims if claim.quad == quad_mall and not claim.dispatch_started
+        ), None)
+        preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
+        options = ({"include_unconfigured": True} if quad_mall else
+                   {"demand_slot": True} if demand_slot else {})
+        if previous is not None and previous.quad == quad_mall:
+            retry_options = {} if quad_mall and pending_dispatch is not None else options
+            allocation = preview(client, surface, item, reference_point,
+                                 required_allocation=previous.allocation, **retry_options)
+        if allocation is None and pending_dispatch is not None:
+            raise ProductionPrerequisiteDeferred(
+                f"{item} compact mall has an outstanding dispatch requiring readback",
+                code="compact_mall_dispatch_wait", state="constructing",
+                details={"item": item, "allocation": pending_dispatch.allocation},
+            )
+        if allocation is None:
+            allocation = preview(client, surface, item, reference_point, **options)
+        if allocation is None and hasattr(client, "command"):
+            raise ProductionPrerequisiteDeferred(
+                f"No compact mall allocation is available for {item}",
+                code="compact_mall_allocation_changed", state="planned", details={"item": item},
+            )
+    claim = CompactCellClaim(allocation, demand_slot) if allocation is not None else None
     project_spec = getattr(plan, "spec", None) or LINE_RECIPES.get(item, {})
     if quad_mall and allocation is not None:
         project_id = f"quad_mall_{item}_{allocation[1]}"
@@ -8310,15 +8342,39 @@ def _reserve_compact_mall_project(
                 else True
             ),
         )
+    if claim is not None:
+        prior = next((
+            project for project in ledger.projects.values()
+            if project.target_item == item and ledger.project_is_active(project.project_id)
+            and project.compact_cell is not None
+            and project.compact_cell.allocation == claim.allocation
+            and project.compact_cell.demand_slot == claim.demand_slot
+        ), None)
+        current = ledger.projects.get(project_id)
+        if prior is not None:
+            project_id = prior.project_id
+        elif current is not None and ledger.project_is_active(project_id):
+            old = current.compact_cell
+            if current.state == "constructing" or (
+                old is not None and (old.dispatch_started or old.demand_slot != claim.demand_slot)
+            ):
+                (x, y), group = claim.allocation
+                project_id = f"{project_id}:{x:g},{y:g}:{group}"
     stock = live_base.transferable_items(client, surface, force)
     sources, rates = _material_sources_and_rates(
         client, surface, force, bill, stock,
     )
-    project = ledger.declare(
-        project_id, bill, stock, target_item=item,
-        source_producers=sources, expected_rates=rates,
-        priority=100, hold_until_producing=True,
-    )
+    try:
+        project = ledger.declare(
+            project_id, bill, stock, target_item=item,
+            source_producers=sources, expected_rates=rates,
+            priority=100, hold_until_producing=True, compact_cell=claim,
+        )
+    except MaterialReservationError as error:
+        raise ProductionPrerequisiteDeferred(
+            str(error), code="compact_mall_allocation_changed", state="planned",
+            details={"item": item, "project_id": project_id},
+        ) from error
     shortage = ledger.shortage_targets(project_id, stock)
     emit(
         f"  MATERIAL PROJECT: {project_id} state={project.state} "
@@ -8335,7 +8391,7 @@ def _reserve_compact_mall_project(
     )
     if not shortage:
         emit(f"  MATERIAL PROJECT READY: {project_id} has its complete startup bill")
-        return
+        return project if claim is not None else None
     if _material_bill_pipeline_ready(
         bill, stock,
         is_scheduled=lambda name: construction_supply_chain_is_scheduled(
@@ -8346,7 +8402,7 @@ def _reserve_compact_mall_project(
             f"  MATERIAL PROJECT PIPELINE READY: {project_id} has half its "
             "bill; missing items are backed by live producers; placing now"
         )
-        return
+        return project if claim is not None else None
     emit(
         f"  MATERIAL PROJECT WAIT: {project_id} needs total stock "
         + ", ".join(f"{name}={count}" for name, count in shortage.items())
@@ -8389,9 +8445,24 @@ def _reserve_compact_mall_project(
     raise MaterialShortage(project_id, shortage, stock)
 
 
-def _complete_material_producer(item: str) -> None:
-    if _MATERIAL_RESERVATION_LEDGER is not None:
-        _MATERIAL_RESERVATION_LEDGER.complete(_material_project_id(item))
+def _compact_claim_producing(client, surface, claim, line):
+    positions = compact_cell_machine_positions(claim.allocation)
+    if not claim.dispatch_started or not set(positions) <= set(getattr(line, "machine_positions", ())):
+        return False
+    return any(value > 0 for value in live_base.progress_counters(client, surface, positions).values())
+
+
+def _complete_material_producer(item: str, *, client=None, surface=None, line=None) -> None:
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return
+    for project in list(ledger.projects.values()):
+        if project.compact_cell is None:
+            if project.project_id == _material_project_id(item):
+                ledger.complete(project.project_id)
+        elif project.target_item == item and project.state == "constructing" and line is not None:
+            if _compact_claim_producing(client, surface, project.compact_cell, line):
+                ledger.complete(project.project_id)
 
 
 def complete_producing_material_projects(
@@ -8412,7 +8483,8 @@ def complete_producing_material_projects(
         item = project.target_item
         if (
             project.state != "constructing" or not project.hold_until_producing
-            or item is None or project.project_id != _material_project_id(item)
+            or item is None
+            or (project.compact_cell is None and project.project_id != _material_project_id(item))
             or item not in LINE_RECIPES
         ):
             continue
@@ -8420,9 +8492,10 @@ def complete_producing_material_projects(
             client, surface, force, item, LINE_RECIPES[item]["machine"],
             include_ghosts=False,
         )
-        if line is not None and (
-            line.working_count > 0 or getattr(line, "produced_count", 0) > 0
-        ):
+        producing = (_compact_claim_producing(client, surface, project.compact_cell, line)
+                     if project.compact_cell is not None else line is not None and (
+                         line.working_count > 0 or getattr(line, "produced_count", 0) > 0))
+        if producing:
             ledger.complete(project.project_id)
             emit(f"  MATERIAL PROJECT CLOSED: {project.project_id} producer has run")
 
@@ -8589,6 +8662,7 @@ def _build_assembled_stage(
     stock_gate_target: int | None = None,
     machine_count: int = _DEFAULT_MACHINE_COUNT,
     zero_provider: bool = False,
+    compact_project: MaterialProject | None = None,
 ) -> None:
     """Build one stage for an assembled item, once its inputs have sources."""
     # The pre-advanced-circuit budget is global. Previously only optional demand cells
@@ -8818,9 +8892,15 @@ def _build_assembled_stage(
                     "compact mall slot(s) and cleared their request groups"
                 )
     elif not upgrade_bootstrap:
-        quad_mall = _quad_bootstrap_mall_enabled(
+        compact_claim = compact_project.compact_cell if compact_project is not None else None
+        quad_enabled = _quad_bootstrap_mall_enabled(
             client, surface, force, reference_point, item,
         )
+        if compact_claim is not None and compact_claim.quad and not quad_enabled:
+            raise ProductionPrerequisiteDeferred(
+                f"Reserved quad mall cell for {item} lost eligibility while preparing inputs",
+                code="compact_mall_allocation_changed", state="planned", details={"item": item},
+            )
         output = build_compact_mall_stage(
             client, bridge, surface, force, item, sources, reference_point,
             bring_stage_up, emit, stock_target=mall_storage_limit,
@@ -8830,7 +8910,12 @@ def _build_assembled_stage(
             shared_provider=getattr(plan, "shared_provider", False),
             machine_name=spec["machine"],
             demand_slot=getattr(plan, "demand_slot", False),
-            quad_mall=quad_mall,
+            quad_mall=compact_claim.quad if compact_claim is not None else quad_enabled,
+            **({
+                "required_allocation": compact_claim.allocation,
+                "reservation_owner": compact_project.project_id,
+                "resuming_dispatch": compact_claim.dispatch_started,
+            } if compact_claim is not None else {}),
         )
         if item in PERSISTENT_INTERMEDIATES:
             MANAGED_INTERMEDIATE_SOURCES[item] = output
@@ -9479,7 +9564,7 @@ def ensure_produced(
     if existing and (
         existing.working_count > 0 or getattr(existing, "produced_count", 0) > 0
     ):
-        _complete_material_producer(item)
+        _complete_material_producer(item, client=client, surface=surface, line=existing)
     if (
         existing
         and plan.at_size
@@ -9507,12 +9592,13 @@ def ensure_produced(
             mall_provider=mall_provider, upgrade_bootstrap=upgrade_bootstrap,
         )
     if not _mineable(item):
+        compact_project = None
         if (
             not upgrade_bootstrap
             and not getattr(plan, "promote_to_line", False)
             and getattr(plan, "spec", LINE_RECIPES[item]).get("set_recipe", True)
         ):
-            _reserve_compact_mall_project(
+            compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
             )
@@ -9527,6 +9613,7 @@ def ensure_produced(
             stock_gate_target=stock_gate_target,
             machine_count=max(1, int(minimum_machines)),
             zero_provider=zero_provider,
+            **({"compact_project": compact_project} if compact_project is not None else {}),
         )
         return None
     build_mining_stage(client, bridge, surface, force, item, reference_point, emit)
