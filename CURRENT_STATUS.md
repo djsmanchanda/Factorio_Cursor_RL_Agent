@@ -782,3 +782,9 @@ off, no push, controller freezes untouched. Local evidence:
 ## 2026-11-21 08:53 IST — Retirement receipts distinguish observed waits
 - All 53 `retirement_pending` calls in the completed power-bridge cohort were for submitted replacements still provisioning. The receipt now reports a waiting state for known unreleased replacement stages. The lifecycle, success criterion, and retry policy are unchanged.
 - Evidence: 70 focused checks and 2,142 fast checks passed with one skip. Future frozen runners carry the corrected receipt. The active 2×/4× pacing cohort uses its original snapshot.
+
+## 2026-11-22 08:06 IST — Steel seed refusals identify failed site checks
+
+- Both 93009 arms spent roughly eight combined operation minutes searching for compact steel before plastic. Site waits now retain the iron-bearing belt census, occupied and reserved candidate counts, four sampled belt refusals, and the outcome of the existing single mined fallback. Existing site enumeration and the ore and placement validators govern the choice.
+- Two regression cases cover no observed feeder and every candidate rejected. The focused suites passed 44 checks. Fast verification passed 2,143 checks with one skip.
+- Lifecycle requires fresh Python runners to collect the new receipts. A native trace that demonstrates a missed legal site is still needed to justify widening the search.
