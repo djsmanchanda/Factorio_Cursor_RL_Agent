@@ -377,6 +377,12 @@ These names describe intended responsibilities, not permission to build speculat
   when possible. If the missing dependency requires a furnace, fluid stage,
   extraction, or another external capability, it restores the active loan,
   establishes that capability, and only then borrows a slot again.
+  A final step with zero crafts may reopen a credited prerequisite after the
+  assembler reports ingredient shortage. The loan checks allocatable stock,
+  physically local inputs, reachable stock and deliveries assigned to its
+  requester. All four counts must be zero before it can replace the credit
+  and persist a bounded replenishment step under the same loan identity.
+  The resumed step needs observed crafts or transferable stock to advance.
   Logistic chest promotion has an additional recipe gate: passive-provider and
   requester chests first establish the dedicated steel-plate capability, then
   wait for a working steel-chest mall batch or its exact stocked chest seed,

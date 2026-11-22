@@ -45,7 +45,9 @@ def observe_step_proposal(client, surface, force, loan):
             or loan.step_baseline_finished is None or products_finished < loan.step_baseline_finished):
         raise ValueError('loan progress observation unavailable')
     actual = {**actual, loan.target_item: spendable.get(loan.target_item, 0)}
-    _, minimum, completed, _, step = ab._bootstrap_loan_step_decision(loan, actual, usable, products_finished)
+    _, minimum, completed, _, step = ab._bootstrap_loan_step_decision(
+        loan, actual, usable, products_finished, spendable=spendable,
+    )
     after = ab.live_base.game_tick(client)
     if (type(before) is not int or type(after) is not int or after < before
             or ledger is not ab._MATERIAL_RESERVATION_LEDGER

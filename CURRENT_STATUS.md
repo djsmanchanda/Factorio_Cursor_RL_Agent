@@ -788,3 +788,9 @@ off, no push, controller freezes untouched. Local evidence:
 - Both 93009 arms spent roughly eight combined operation minutes searching for compact steel before plastic. Site waits now retain the iron-bearing belt census, occupied and reserved candidate counts, four sampled belt refusals, and the outcome of the existing single mined fallback. Existing site enumeration and the ore and placement validators govern the choice.
 - Two regression cases cover no observed feeder and every candidate rejected. The focused suites passed 44 checks. Fast verification passed 2,143 checks with one skip.
 - Lifecycle requires fresh Python runners to collect the new receipts. A native trace that demonstrates a missed legal site is still needed to justify widening the search.
+
+## 2026-11-22 08:17 IST — Finite mall loans replenish a verified depleted input
+
+- Seed 93010's terminal pole loan had credit for 16 sticks and zero local, reachable or transferable supply. A zero-craft final step can now reopen its borrowed cell's prerequisite after an atomic inventory, status and targeted-delivery read confirms depletion. A resumed prerequisite needs actual crafts or transferable stock to advance.
+- The pole fixture reopens eight iron-stick crafts on the same tagged cell and resumes without a second submission after restart. Cases with local, reachable, incoming or unknown supply and with existing final craft progress preserve the configured step. The read-only owner projection preserves foreign holds. The targeted tests passed, and the fast gate passed 2,143 checks with one skip.
+- Lifecycle requires a fresh frozen Python runner. The matched trial includes the same steel-site diagnostics in both arms and measures native replenishment, craft and stock outcomes.
