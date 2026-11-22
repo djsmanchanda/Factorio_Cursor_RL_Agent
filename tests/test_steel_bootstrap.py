@@ -34,6 +34,47 @@ def test_seed_cannot_precede_iron_retirement(monkeypatch):
     assert error.value.code == "steel_iron_retirement_wait"
 
 
+@pytest.mark.parametrize("has_feed", (False, True))
+def test_compact_seed_site_wait_retains_why_each_search_failed(tmp_path, monkeypatch, has_feed):
+    origin = (0.5, 0.5)
+    reserved = set().union(*(
+        builder.planned_footprint_tiles(steel_seed(origin, direction, pole_side=side))
+        for direction in VECTORS for side in (-1, 1)
+    ))
+    occupied = builder.planned_footprint_tiles(steel_seed((15.5, 15.5), "north", mined=True))
+    monkeypatch.setattr(builder, "_bootstrap_state", lambda _: SimpleNamespace(
+        lifecycle_state="released", reservations={"refinery_growth": reserved},
+    ))
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", SimpleNamespace(path=tmp_path / "ledger.json"))
+    monkeypatch.setattr(builder, "_adopt_legacy_steel_seed_reservation", lambda *_: None)
+    monkeypatch.setattr(builder, "_transferable_or_available_stock", lambda *_: {})
+    monkeypatch.setattr(builder.live_base, "occupied_tiles", lambda *_: set(occupied))
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter_site", lambda *_: (
+        SimpleNamespace(drill_position=(15.5, 15.5), output_direction="north") if has_feed else None
+    ))
+    monkeypatch.setattr(builder, "_submit", lambda *_a, **_kw: pytest.fail("Refused site submitted a plan"))
+    client = SimpleNamespace(command=lambda _: json.dumps([origin] if has_feed else []))
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refused:
+        builder._build_compact_steel_seed(client, object(), "nauvis", "player", origin, origin, lambda _: None)
+
+    assert refused.value.code == "steel_seed_site_wait"
+    facts = refused.value.details
+    assert facts["iron_feed_belts"] == int(has_feed)
+    assert facts["belt_candidates_checked"] == (8 if has_feed else 0)
+    assert facts["belt_candidates_occupied"] == 0
+    assert facts["belt_candidates_reserved"] == (8 if has_feed else 0)
+    if has_feed:
+        assert len(facts["belt_rejections"]) == 4
+        assert facts["belt_rejections"][0]["reserved_tile"] is not None
+        assert facts["mined_fallback"]["status"] == "steel_footprint_occupied"
+        assert facts["mined_fallback"]["occupied_tiles"]
+    else:
+        assert not facts["belt_rejections"]
+        assert facts["mined_fallback"]["status"] == "no_plate_starter_site"
+    assert not (tmp_path / "ledger.steel-seed.json").exists()
+
+
 def test_verified_iron_pioneer_output_breaks_steel_cycle(monkeypatch):
     client = SimpleNamespace(command=lambda *_a: "")
     monkeypatch.setattr(

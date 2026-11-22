@@ -4460,35 +4460,58 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         )
         sources = [tuple(p) for p in json.loads(client.command("/sc " + lua).strip())]
         sources.sort(key=lambda p: math.dist(p, reference_point))
-        blocked = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
+        occupied = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
         # Reserve the complete future refinery, not only today's live bodies.
-        for tiles in state.reservations.values():
-            blocked.update(tiles)
+        reserved = set().union(*state.reservations.values())
+        blocked = occupied | reserved
+        checked = occupied_count = reserved_count = 0
+        rejections = []
         plan = None
         for source in sources:
             for direction in VECTORS:
                 for side in (-1, 1):
                     candidate = steel_seed(source, direction, pole_side=side)
-                    if not planned_footprint_tiles(candidate) & blocked:
+                    overlap = planned_footprint_tiles(candidate) & blocked
+                    checked += 1
+                    if not overlap:
                         plan = candidate
                         break
+                    live_overlap = overlap & occupied
+                    reserved_overlap = overlap & reserved
+                    occupied_count += bool(live_overlap)
+                    reserved_count += bool(reserved_overlap)
+                    if len(rejections) < 4:
+                        rejections.append({
+                            "source": list(source), "direction": direction, "pole_side": side,
+                            "occupied_tile": min(live_overlap, default=None),
+                            "reserved_tile": min(reserved_overlap, default=None),
+                        })
                 if plan is not None:
                     break
             if plan is not None:
                 break
         if plan is None:
+            fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
             site = live_base.direct_plate_starter_site(client, surface, force, "iron-ore", reference_point)
             if site is not None:
                 candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
                 area = _plan_area(candidate, padding=1)
-                occupied = live_base.occupied_tiles(client, surface, *area)
-                if not planned_footprint_tiles(candidate) & occupied:
+                mined_occupied = live_base.occupied_tiles(client, surface, *area)
+                overlap = planned_footprint_tiles(candidate) & mined_occupied
+                if not overlap:
                     plan = candidate
-        if plan is None:
-            raise ProductionPrerequisiteDeferred(
-                "no collision-free compact steel seed fits beside iron or on a free patch",
-                code="steel_seed_site_wait", state="planned",
-            )
+                else:
+                    fallback.update(status="steel_footprint_occupied", origin=list(site.drill_position),
+                                    direction=site.output_direction, occupied_tiles=sorted(overlap)[:4])
+            if plan is None:
+                raise ProductionPrerequisiteDeferred(
+                    "no collision-free compact steel seed fits beside iron or on a free patch",
+                    code="steel_seed_site_wait", state="planned",
+                    details={"iron_provider": list(provider), "belt_feed_radius": 32, "belt_survey_radius": 45,
+                             "iron_feed_belts": len(sources), "belt_candidates_checked": checked,
+                             "belt_candidates_occupied": occupied_count, "belt_candidates_reserved": reserved_count,
+                             "belt_rejections": rejections, "mined_fallback": fallback},
+                )
         plan.update(surface=surface, force=force)
         assert_affordable(client, surface, force, plan, steel_project, emit, reserve_project=True,
                           reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
