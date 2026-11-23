@@ -4871,3 +4871,82 @@ def test_a_refused_mall_cell_release_is_a_lifecycle_conflict_not_a_collision(mon
                    lambda _m: None)
     assert refused.value.code == "mall_cell_lifecycle_conflict"
     assert refused.value.details["reasons"] == ["release_owner_missing"]
+
+
+class _ReadbackClient:
+    """Live-shaped client: entity_at / unset_assemblers_at answer per position."""
+
+    def __init__(self, entities, unset):
+        self.entities, self.unset = entities, unset
+        self.command_calls = []
+
+    def command(self, code):
+        self.command_calls.append(code)
+        if "entity-ghost" in code or "candidate.type~=" in code:
+            key = next(k for k in self.entities if k in code)
+            return self.entities[key]
+        if "get_recipe() end" in code and "assembling-machine" in code:
+            return self.unset if isinstance(self.unset, str) else "1=assembling-machine-1" if self.unset else ""
+        return ""
+
+
+def test_dispatch_readback_reapplies_the_recipe_on_an_installed_unconfigured_cell(monkeypatch):
+    from orchestrator import autonomous_builder as builder
+    from orchestrator.material_reservations import CompactCellClaim
+
+    positions = [(33.5, 33.5)]
+    client = _ReadbackClient(
+        {"33.5": "assembling-machine-1 assembling-machine-1 player -"},
+        {str((33.5, 33.5)): "assembling-machine-1"},
+    )
+    configured = []
+    from orchestrator import mall_builder
+    monkeypatch.setattr(mall_builder, "_configure_built_mall_recipes",
+                        lambda *a, **k: configured.append((a[5], a[6])))
+    claim = CompactCellClaim(((32, 32), "left"), False, dispatch_started=True)
+    plan = SimpleNamespace(spec={"machine": "assembling-machine-1"}, existing=None)
+    messages = []
+    resume = builder._compact_dispatch_readback(
+        client, object(), "nauvis", "player", "iron-gear-wheel", plan, 4, claim,
+        messages.append,
+    )
+    assert resume["resume"] == "recipe_reapplied"
+    assert resume["readback"] == {"(33.5, 33.5)": "installed_unconfigured"}
+    assert configured == [("assembling-machine-1", positions)]
+    assert any("COMPACT DISPATCH RESUME" in message for message in messages)
+
+
+def test_dispatch_readback_names_coverage_for_ghosts_and_keeps_the_hold(monkeypatch):
+    from orchestrator import autonomous_builder as builder
+    from orchestrator.material_reservations import CompactCellClaim
+
+    client = _ReadbackClient(
+        {"33.5": "entity-ghost entity-ghost player assembling-machine-1"},
+        {},
+    )
+    claim = CompactCellClaim(((32, 32), "left"), False, dispatch_started=True)
+    plan = SimpleNamespace(spec={"machine": "assembling-machine-1"}, existing=None)
+    configured = []
+    from orchestrator import mall_builder
+    monkeypatch.setattr(mall_builder, "_configure_built_mall_recipes",
+                        lambda *a, **k: configured.append(a))
+    resume = builder._compact_dispatch_readback(
+        client, object(), "nauvis", "player", "iron-gear-wheel", plan, 4, claim,
+        lambda *_: None,
+    )
+    assert resume["readback"] == {"(33.5, 33.5)": "ghost"}
+    assert resume["next_action"] == "complete_coverage_and_wait_for_bot_revival"
+    assert not configured
+
+
+def test_dispatch_readback_without_a_live_client_keeps_the_bare_wait():
+    from orchestrator import autonomous_builder as builder
+    from orchestrator.material_reservations import CompactCellClaim
+
+    claim = CompactCellClaim(((32, 32), "left"), False, dispatch_started=True)
+    plan = SimpleNamespace(spec={"machine": "assembling-machine-1"}, existing=None)
+    resume = builder._compact_dispatch_readback(
+        object(), object(), "nauvis", "player", "iron-gear-wheel", plan, 4, claim,
+        lambda *_: None,
+    )
+    assert resume == {"readback": "unavailable_without_live_client"}
