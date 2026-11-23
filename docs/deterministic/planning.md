@@ -596,6 +596,9 @@ These names describe intended responsibilities, not permission to build speculat
   are unavailable. Long-reach routes check
   complete 2x2 footprints and the shorter endpoint's wire reach, and remain
   subject to the same material reservation and observed-connectivity gates.
+  Bridges also clear exact booked replacement and transport tiles in the
+  active bootstrap district ledger. Broader growth and service envelopes
+  permit service placements where the district has no booked footprint.
 - The base has one primary electric grid: every new pole, substation, roboport,
   mine, and production district connects to the highest-generation network.
   Capacity telemetry measures that same network, never a nearer island.

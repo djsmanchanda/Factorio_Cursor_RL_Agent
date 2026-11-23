@@ -7,9 +7,12 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from tools.rcon_client import RconClient
+
+if TYPE_CHECKING:
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger
 
 SNAPSHOT_SUBDIR = Path("factorio_mod") / "snapshots"
 GHOST_OBSERVATION_SUBDIR = Path("factorio_mod") / "ghost_observations"
@@ -61,6 +64,7 @@ class GameBridge:
         if episode_id is not None and (not isinstance(episode_id, str) or not episode_id):
             raise ValueError("episode_id must be a non-empty string when supplied")
         self.episode_id = episode_id
+        self.bootstrap_districts: BootstrapDistrictLedger | None = None
         if not self.script_output.is_dir():
             raise BridgeError(f"script-output directory not found: {self.script_output}")
         if retain_reports < 1:

@@ -140,6 +140,7 @@ class DeterministicSession:
             self.invocations.require_clear()
         except ReadbackRequired:
             return  # Keep read-only observation available; no constructor maintenance.
+        self.bridge.bootstrap_districts = ab._BOOTSTRAP_DISTRICT_LEDGER
         self.bridge.operation_invocations = self.invocations
         ab.initialize_operation_runtime(self.bridge, SURFACE, FORCE, goal_item, emit)
         ab._restore_bootstrap_reservations()

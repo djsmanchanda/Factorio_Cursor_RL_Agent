@@ -274,6 +274,17 @@ class BootstrapDistrictLedger:
             )
         return states
 
+    def planned_placement_tiles(self) -> dict[str, set[Tile]]:
+        """Read committed placements separately from general service envelopes."""
+        from orchestrator.extraction_transport import planned_footprint_tiles
+
+        return {
+            state.recipe: planned_footprint_tiles({"phases": [{
+                "actions": state.replacement_actions + state.transport_actions,
+            }]}) | state.reservations.get("transport_service", frozenset())
+            for state in self.states() if state.replacement_actions
+        }
+
     def _save(self, state: BootstrapDistrictState) -> BootstrapDistrictState:
         path = self._path(state.recipe)
         path.parent.mkdir(parents=True, exist_ok=True)
