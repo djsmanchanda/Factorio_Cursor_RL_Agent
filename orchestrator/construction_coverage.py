@@ -10,6 +10,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Callable
+from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
 from orchestrator.controller_budget import consume_plan_submission, consume_wait
 from orchestrator import extraction_state, live_base, resource_patches
 from orchestrator.game_bridge import GameBridge, load_json
@@ -1211,7 +1212,20 @@ def extend_power(
                 client, surface, corridor_min, corridor_max,
             )
     blocked |= reserved_tiles or set()
-    hookup_blocked = set(blocked)
+    district_claims = {}
+    districts = getattr(bridge, "bootstrap_districts", None)
+    if isinstance(districts, BootstrapDistrictLedger) and (
+        districts.episode_id, districts.surface, districts.force
+    ) == (bridge.episode_id, surface, force):
+        try:
+            district_claims = districts.planned_placement_tiles()
+        except (OSError, BootstrapLifecycleError) as error:
+            raise StuckError(
+                f"cannot read district placements for power routing: {error}",
+                code="power_district_reservations_unreadable",
+            ) from error
+    district_tiles = set().union(*district_claims.values())
+    hookup_blocked = blocked | district_tiles
     blocked -= {(math.floor(target_position[0]), math.floor(target_position[1]))}
     if own_network is None:
         # The consumer's own body is an obstacle, not an endpoint: the chain has
@@ -1268,12 +1282,18 @@ def extend_power(
     else:
         endpoint = near_position
         blocked -= {(math.floor(near_position[0]), math.floor(near_position[1]))}
+    # Existing anchors can connect across reserved ground. New bridge poles
+    # still require their complete footprints to clear the district claims.
+    blocked.update(district_tiles)
     try:
         hops = _power_bridge_hops(
             target_position, endpoint, spacing, blocked,
             orthogonal=avoid_resources,
         )
     except ValueError as error:
+        district_details = {"district_reserved_tiles": {
+            recipe: len(tiles) for recipe, tiles in district_claims.items()
+        }} if district_claims else {}
         raise StuckError(
             f"power gap cannot be routed safely: {error}",
             code="power_route_unavailable",
@@ -1281,7 +1301,7 @@ def extend_power(
                      "consumer_position": list(near_position),
                      "source_position": list(target_position),
                      "endpoint": list(endpoint), "bridge_pole": bridge_pole,
-                     "blocked_tiles": len(blocked), "reason": str(error)},
+                     "blocked_tiles": len(blocked), "reason": str(error), **district_details},
         ) from error
     action_names = [bridge_pole] * len(hops)
     if own_network is None:

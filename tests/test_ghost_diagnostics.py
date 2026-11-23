@@ -1066,6 +1066,74 @@ def test_power_bridge_routes_around_a_reserved_refinery_footprint(monkeypatch) -
     }]
 
 
+@pytest.mark.parametrize("big_poles, scoped, trapped", ((0, True, False), (2, True, False),
+                                                     (2, False, False), (2, True, True)))
+def test_power_bridge_respects_the_persisted_stone_belt_corridor(tmp_path, monkeypatch, big_poles, scoped, trapped):
+    from types import SimpleNamespace
+
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
+    from planners.infrastructure import POLE_SPECS
+    from planners.infrastructure_geometry import footprint_tile_indices
+
+    ledger = BootstrapDistrictLedger(tmp_path / "script-output", episode_id="test", surface="nauvis",
+                                    force="player", bootstrap_profile="reduced-v1")
+    source = (77.5, -82.5)
+    endpoint = (112.0, -58.0)
+    belts = {(x, -83) for x in range(80, 90)}
+    actions = [
+        {"action_type": "place_ghost", "entity": "transport-belt", "position": {"x": x + 0.5, "y": y + 0.5}}
+        for x, y in sorted(belts)
+    ]
+    ledger.record_pioneer("stone-brick", "stone", [actions[0]])
+    ledger.provision("stone-brick", reservations={role: frozenset({(200, 200)}) for role in REQUIRED_RESERVATION_ROLES},
+                     replacement_origin=(78.0, -95.0), replacement_provider=(93.5, -80.5),
+                     replacement_furnaces=6, replacement_actions=actions)
+    bridge = SimpleNamespace(episode_id="test" if scoped else "other-episode", bootstrap_districts=ledger)
+    client = _Client("")
+    submitted = []
+    generation = []
+    monkeypatch.setattr(live_base, "pole_network_id", lambda *_a: 8)
+    monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *_a, **_k: (source, "medium-electric-pole"))
+    monkeypatch.setattr(live_base, "entity_at", lambda *_a: {"name": "substation"})
+    # One fixture blocker recreates the retained copper bridge's original pair.
+    occupied = {(79, -83)}
+    if trapped:
+        occupied.update((x, y) for x in range(68, 87) for y in range(-92, -72))
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_a, **_k: set(occupied))
+    monkeypatch.setattr(construction_coverage.resource_patches, "box_has_reserved_patch", lambda *_a, **_k: True)
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_a: {"medium-electric-pole": 20, "big-electric-pole": big_poles})
+    monkeypatch.setattr(construction_coverage, "_submit", lambda _c, _b, _s, plan, *_a, **kw: submitted.append((plan, kw)))
+    monkeypatch.setattr(construction_coverage, "_await_bot_built_infrastructure", lambda *_a, **_k: None)
+    monkeypatch.setattr(live_base, "network_generation_kw", lambda *_a: generation.append(_a[-1]) or 167.0)
+    monkeypatch.setattr(builder, "_top_up_solar_generation", lambda *_a, **_k: False)
+
+    if trapped:
+        with pytest.raises(construction_coverage.StuckError) as refusal:
+            construction_coverage.extend_power(client, bridge, "nauvis", "player", endpoint, lambda _: None)
+        assert refusal.value.code == "power_route_unavailable"
+        assert refusal.value.details["district_reserved_tiles"]["stone-brick"] >= len(belts)
+        assert not submitted and not generation
+        return
+
+    assert construction_coverage.extend_power(client, bridge, "nauvis", "player", endpoint, lambda _: None)
+    plan, flags = submitted[0]
+    assert flags["require_funded"] is True
+    assert generation == [endpoint]
+    poles = [
+        (action["entity"], (action["position"]["x"], action["position"]["y"]))
+        for action in plan["phases"][0]["actions"]
+    ]
+    if scoped:
+        for name, point in poles:
+            assert not footprint_tile_indices(point, int(POLE_SPECS[name]["size"])) & belts
+    else:
+        assert poles[0] == ("big-electric-pole", (84.0, -82.0))
+    chain = [("medium-electric-pole", source), *poles, ("substation", endpoint)]
+    for (left_name, left), (right_name, right) in zip(chain, chain[1:]):
+        assert math.dist(left, right) <= min(POLE_SPECS[left_name]["wire"], POLE_SPECS[right_name]["wire"])
+    assert {name for name, _ in poles} == {"big-electric-pole" if big_poles else "medium-electric-pole"}
+
+
 def test_power_bridge_retries_when_placed_chain_is_still_disconnected(
     monkeypatch,
 ) -> None:

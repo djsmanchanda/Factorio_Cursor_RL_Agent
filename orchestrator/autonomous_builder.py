@@ -14508,6 +14508,7 @@ def run(
         script_output=Path(script_output), host=rcon_host, port=rcon_port,
         password=rcon_password, command_timeout=30.0, episode_id=episode_id,
     )
+    bridge.bootstrap_districts = _BOOTSTRAP_DISTRICT_LEDGER
     budget = begin_run_budget(max_iterations)
     reset_coverage_progress()
     _TRANSFERABLE_WAITS.clear()

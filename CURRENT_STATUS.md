@@ -800,3 +800,8 @@ off, no push, controller freezes untouched. Local evidence:
 - The five-run C7 review measured zero chemical packs produced or consumed and zero labs. Control 93304 retained three concurrent chemical-science bills after its compact allocation changed. The shared planner now carries the exact half through prerequisite work, rebalances superseded unsubmitted bills in one ledger update and persists dispatch before the native call. Completion uses progress at the booked machines.
 - Measurement-only mission receipts report zero active research families. The coordinator preserves separately what the runner observed, including starting eligibility. A full-origin run can declare a strict stop.
 - The fast gate passed 2,148 checks with one skip. A paused copy of the exact cohort source verified that Mining Productivity 4 can be queued and requires production science as well as chemical science. Next use fresh frozen runners for a matched research-enabled smoke. Native C7 remains unverified.
+
+## 2026-11-23 12:22 IST — Test district clearance on the research-enabled C7 baseline
+
+- The 48-job district replication reached strict C6 in 10/24 clearance runs and 4/24 controls. Both arms of the separate C7 smoke built labs and produced and consumed zero chemical packs. This trial applies the verified power routing change to the research-enabled compact-claim baseline and measures the first unmet production or lab dependency.
+- The integration fast suite passed 2,148 checks with one skip. Lifecycle uses fresh frozen disposable C0 jobs under host admission.
