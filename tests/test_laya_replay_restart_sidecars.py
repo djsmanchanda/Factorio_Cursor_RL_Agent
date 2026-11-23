@@ -119,6 +119,7 @@ def test_legacy_bundle_gets_unknown_provenance_markers(tmp_path):
         del state['evidence_state']
         del state['sidecars']['operation_invocations']
         del state['sidecars']['loan_gate_retries']
+        del state['sidecars']['research_labs']
     bundle, loader = _bundle(tmp_path, server, mutate=legacy)
     world = tmp_path / 'replay'
     replay.restore_sidecars(bundle, world, loader=loader)
