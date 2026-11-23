@@ -811,3 +811,9 @@ off, no push, controller freezes untouched. Local evidence:
 - Clearance 93417's quad substation overlapped four earlier paired placements. Control 93502's quad assembler overlapped a standing assembler. Captured layouts reproduce both invalid selections.
 - Paired and quad allocation now checks the entire generated footprint before reserving materials, then checks again before placement. An invalid booked half defers at that allocation while a fresh selection can consider another candidate. Exact same-force replays keep existing shared hardware eligible.
 - The focused run passed 169 tests. The fast gate passed 2,148 tests with one skip. Use fresh frozen Python runners for the matched live trial. Alternate bay availability, compact dispatch recovery, and C7 impact still need native evidence.
+
+## 2026-11-23 23:03 IST — Preserve lab ownership and complete C6 decision journals in checkpoints
+
+- The retained C6 sources restored 258 and 257 sidecars with all digests intact. Their payloads were under 1 MiB each. The prior file bound was 256, and the ownership registry did not recognize the lab packet file.
+- Restart state v5 registers and validates episode-scoped lab packets. The file bound is 512 and the raw and serialized byte limits remain enforced. Older bundles are readable.
+- The focused suites passed 103 checks. The fast gate passed 2,150 checks with one skip. Lifecycle uses fresh frozen disposable capture runners. Native capture and independent reload are pending.
