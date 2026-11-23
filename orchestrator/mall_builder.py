@@ -21,7 +21,9 @@ from planners.quad_mall_layout import (
 )
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import footprint_tile_indices
-from planners.plan_validation import ENTITY_FOOTPRINTS
+from planners.plan_validation import (
+    ENTITY_FOOTPRINTS, actions, occupied_tile_indices, validate_no_collisions,
+)
 from planners.recipe_data import LINE_RECIPES
 from planners.stock_gating import stock_gate
 from tools.rcon_client import RconClient
@@ -252,7 +254,8 @@ def quad_mall_slot_count(
 def preview_quad_mall_allocation(
     client: RconClient, surface: str, recipe: str, reference_point: Point,
     *, required_allocation: tuple[Point, str] | None = None,
-    include_unconfigured: bool = False,
+    include_unconfigured: bool = False, force: str = "player",
+    machine_name: str | None = None,
 ) -> tuple[Point, str] | None:
     """Return the next open half, filling the three dense modules in order."""
     for center in dense_mall_module_centers(reference_point):
@@ -265,11 +268,18 @@ def preview_quad_mall_allocation(
         if requester not in {"requester-chest", "entity-ghost", "-"}:
             continue
         if top == "-":
-            candidate = (center, "top")
-            return candidate if required_allocation in (None, candidate) else None
-        if bottom == "-" and top != "?":
-            candidate = (center, "bottom")
-            return candidate if required_allocation in (None, candidate) else None
+            group = "top"
+        elif bottom == "-" and top != "?":
+            group = "bottom"
+        else:
+            continue
+        candidate = (center, group)
+        if required_allocation not in (None, candidate):
+            continue
+        plan = _quad_mall_plan(recipe, reference_point, candidate, machine_name=machine_name)
+        _add_quad_support_repairs(client, surface, plan)
+        if _mall_footprints_clear(client, surface, force, plan):
+            return candidate
     return None
 
 
@@ -344,11 +354,13 @@ def preview_mall_allocation(
     client: RconClient, surface: str, recipe: str, reference_point: Point, *,
     demand_slot: bool = False,
     required_allocation: tuple[Point, str] | None = None,
+    force: str = "player",
+    machine_name: str | None = None,
 ) -> tuple[tuple[int, int], str] | None:
     """Expose the allocator's next stable cell half for exact bill pricing."""
     return _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
-        **({"required_allocation": required_allocation} if required_allocation is not None else {}),
+        required_allocation=required_allocation, force=force, machine_name=machine_name,
     )
 
 
@@ -766,6 +778,8 @@ def _choose_slot(
     client: RconClient, surface: str, recipe: str, reference_point: Point, *,
     demand_slot: bool = False,
     required_allocation: tuple[Point, str] | None = None,
+    force: str = "player",
+    machine_name: str | None = None,
 ) -> tuple[tuple[int, int], str] | None:
     """Pick a cell half for `recipe`.
 
@@ -783,6 +797,11 @@ def _choose_slot(
         origins = [origin for origin in origins if origin == required_allocation[0]]
         if not origins:
             return None
+
+    def geometry_clear(candidate):
+        plan = _paired_mall_plan(recipe, reference_point, candidate, machine_name=machine_name)
+        return _mall_footprints_clear(client, surface, force, plan)
+
     states = _district_state(client, surface, origins)
     preferred_open: list[tuple[tuple[int, int], str]] = []
     related_open: list[tuple[tuple[int, int], str]] = []
@@ -808,13 +827,17 @@ def _choose_slot(
             else:
                 other_open.append(candidate)
         elif not left_present and not right_present and requester_name == "requester-chest":
-            if required_allocation in (None, (origin, "left")) and _side_clear(client, surface, origin, "left"):
-                return origin, "left"
+            candidate = (origin, "left")
+            if (required_allocation in (None, candidate)
+                    and _side_clear(client, surface, origin, "left")
+                    and geometry_clear(candidate)):
+                return candidate
         elif not left_present and not right_present and requester_name == "-":
             if required_allocation in (None, (origin, "left")):
                 empty_origins.append(origin)
-    if preferred_open or related_open or other_open:
-        return (preferred_open or related_open or other_open)[0]
+    for candidate in (*preferred_open, *related_open, *other_open):
+        if geometry_clear(candidate):
+            return candidate
     for origin in empty_origins:
         footprint_min = (origin[0] - 2, origin[1])
         footprint_max = (origin[0] + 12, origin[1] + 7)
@@ -823,6 +846,7 @@ def _choose_slot(
             and not resource_patches.box_has_reserved_patch(
                 client, surface, footprint_min, footprint_max,
             )
+            and geometry_clear((origin, "left"))
         ):
             return origin, "left"
     return None
@@ -972,6 +996,101 @@ def refresh_paired_mall_requests(
     return True
 
 
+def _paired_mall_plan(
+    recipe: str, reference_point: Point, allocation: tuple[Point, str], *,
+    machine_name: str | None = None, fill_chest: bool = False, **layout_options,
+) -> dict:
+    origin, side = allocation
+    spec = LINE_RECIPES[recipe]
+    return generate_paired_mall_layout(
+        recipe, machine_name or spec["machine"], spec["ingredients"], spec["amounts"], origin, side,
+        product_amount=spec.get("product_amount", 1),
+        # Blueprints carry the machine footprint only.  The recipe is applied
+        # by the post-construction stock-gate configuration pass.
+        craft_time=spec["craft_time"], set_recipe=False,
+        include_substation=(
+            seed_cell_includes_substation(reference_point, origin, side)
+            or not seed_cell_uses_shared_substation(reference_point, origin)
+        ),
+        substation_position=cell_substation(reference_point, origin),
+        fill_chest=fill_chest or recipe in {"iron-gear-wheel", "copper-cable"},
+        shared_provider=False, **layout_options,
+    )
+
+
+def _quad_mall_plan(
+    recipe: str, reference_point: Point, allocation: tuple[Point, str], *,
+    machine_name: str | None = None, **layout_options,
+) -> dict:
+    center, group = allocation
+    spec = LINE_RECIPES[recipe]
+    # The opening four slots are the regular-inserter seed bank.  The dense
+    # expansion adds vertical north/south machines around that bank; their
+    # requester and provider transfers use long-handed inserters in the
+    # declared order. Horizontal west/east positions keep regular inserters.
+    seed_inserter = "inserter"
+    support_inserter = quad_support_inserter_type(recipe)
+    return generate_quad_mall_layout(
+        recipe, machine_name or spec["machine"], spec["ingredients"], spec["amounts"], center,
+        group,
+        product_amount=spec.get("product_amount", 1), craft_time=spec["craft_time"],
+        # Assemblers are blueprinted first; configure the recipe only after
+        # construction has produced a real machine.
+        set_recipe=False,
+        inserter_type=seed_inserter,
+        support_inserter_type=support_inserter,
+        include_substation=not (
+            center == quad_mall_center(reference_point) and group == "top"
+        ),
+        **layout_options,
+    )
+
+
+def _add_quad_support_repairs(client: RconClient, surface: str, plan: dict) -> int:
+    """Keep the existing exact wrong-tier support repair on older quad cells."""
+    if not callable(getattr(client, "command", None)):
+        return 0
+    phase = plan["phases"][0]
+    repairs = []
+    for action in phase["actions"]:
+        if action["entity"] != "long-handed-inserter":
+            continue
+        position = action["position"]
+        existing = live_base.entity_at(client, surface, (position["x"], position["y"]))
+        if not existing:
+            continue
+        actual = existing.get("ghost_name") if existing["type"] == "entity-ghost" else existing["name"]
+        if actual in {"inserter", "fast-inserter", "bulk-inserter"}:
+            repairs.append({
+                "action_type": "remove_entity", "entity": actual, "position": position,
+            })
+    phase["actions"] = repairs + phase["actions"]
+    return len(repairs)
+
+
+def _mall_footprints_clear(client: RconClient, surface: str, force: str, plan: dict) -> bool:
+    """Check every placement, including shared anchors outside the machine box."""
+    named_plan = [("mall", plan)]
+    validate_no_collisions(named_plan)
+    if not callable(getattr(client, "command", None)):
+        return True
+    tiles = occupied_tile_indices(named_plan)
+    ignore_exact = {
+        (action["entity"], (action["position"]["x"], action["position"]["y"])): force
+        for action in actions(plan)
+        if action["action_type"] in {"place_entity", "place_ghost", "remove_entity"}
+    }
+    # Keep shared hardware and idempotent retries eligible. Only an exact
+    # placement or an explicit same-force repair may be ignored.
+    xs, ys = zip(*tiles)
+    occupied = live_base.occupied_tiles(
+        client, surface, (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1),
+        ignore_exact=ignore_exact,
+        ignore_types=("logistic-robot", "construction-robot", "combat-robot", "tile-ghost", "item-entity"),
+    )
+    return not tiles.intersection(occupied)
+
+
 def _defer_compact_allocation(recipe: str, allocation: tuple[Point, str]) -> None:
     from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
 
@@ -1024,28 +1143,17 @@ def build_compact_mall_stage(
         )
     allocation = _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
-        **({"required_allocation": required_allocation} if required_allocation is not None else {}),
+        required_allocation=required_allocation, force=force, machine_name=machine_name,
     )
     if allocation is None:
         if required_allocation is not None:
             _defer_compact_allocation(recipe, required_allocation)
         raise StuckError(f"No assignable slot remains in the compact parts mall for {recipe}")
     origin, side = allocation
-    plan = generate_paired_mall_layout(
-        recipe, machine_name or spec["machine"], spec["ingredients"], spec["amounts"], origin, side,
-        stock_target=stock_target, product_amount=spec.get("product_amount", 1),
-        # Blueprints carry the machine footprint only.  The recipe is applied
-        # by the post-construction stock-gate configuration pass.
-        craft_time=spec["craft_time"], set_recipe=False,
-        include_substation=(
-            seed_cell_includes_substation(reference_point, origin, side)
-            or not seed_cell_uses_shared_substation(reference_point, origin)
-        ),
-        substation_position=cell_substation(reference_point, origin),
-        stock_gate_target=stock_gate_target,
-        fill_chest=fill_chest or recipe in {"iron-gear-wheel", "copper-cable"},
-        request_multiplier_override=request_multiplier_override,
-        shared_provider=False,
+    plan = _paired_mall_plan(
+        recipe, reference_point, allocation, machine_name=machine_name,
+        stock_target=stock_target, stock_gate_target=stock_gate_target,
+        fill_chest=fill_chest, request_multiplier_override=request_multiplier_override,
     )
     plan["surface"], plan["force"] = surface, force
     machine = _slot_position(origin, side)
@@ -1084,6 +1192,8 @@ def build_compact_mall_stage(
                 f"compact mall for {recipe} cannot stage generated power beside "
                 f"its planned substation at {substation}"
             )
+    if not _mall_footprints_clear(client, surface, force, plan):
+        _defer_compact_allocation(recipe, allocation)
     _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit,
             **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
     chests = [
@@ -1135,6 +1245,7 @@ def build_quad_mall_stage(
             )
     allocation = preview_quad_mall_allocation(
         client, surface, recipe, reference_point,
+        force=force, machine_name=machine_name,
         **({"required_allocation": required_allocation, "include_unconfigured": not resuming_dispatch}
            if required_allocation is not None else {}),
     )
@@ -1143,62 +1254,14 @@ def build_quad_mall_stage(
             _defer_compact_allocation(recipe, required_allocation)
         raise StuckError("No assignable half remains in the quad bootstrap mall")
     center, group = allocation
-    # The opening four slots are the regular-inserter seed bank.  The dense
-    # expansion adds vertical north/south machines around that bank; their
-    # requester and provider transfers use long-handed inserters in the
-    # declared order. Horizontal west/east positions keep regular inserters.
-    seed_inserter = "inserter"
-    support_inserter = quad_support_inserter_type(recipe)
-    plan = generate_quad_mall_layout(
-        recipe, machine_name or spec["machine"], spec["ingredients"], spec["amounts"], center,
-        group, stock_target=stock_target,
-        product_amount=spec.get("product_amount", 1), craft_time=spec["craft_time"],
-        stock_gate_target=stock_gate_target, fill_chest=fill_chest,
-        # Assemblers are blueprinted first; configure the recipe only after
-        # construction has produced a real machine.
-        set_recipe=False,
-        request_multiplier_override=request_multiplier_override,
-        inserter_type=seed_inserter,
-        support_inserter_type=support_inserter,
-        include_substation=not (
-            center == quad_mall_center(reference_point) and group == "top"
-        ),
+    plan = _quad_mall_plan(
+        recipe, reference_point, allocation, machine_name=machine_name,
+        stock_target=stock_target, stock_gate_target=stock_gate_target,
+        fill_chest=fill_chest, request_multiplier_override=request_multiplier_override,
     )
-    # Older runs admitted this expansion with regular vertical inserters.
-    # Remove those exact wrong-tier entities/ghosts before resubmitting the
-    # corrected long-handed pair; otherwise idempotent placement sees an
-    # occupied tile and leaves the fourth machine half permanently missing.
-    if callable(getattr(client, "command", None)):
-        wrong_supports = []
-        for side in QUAD_MALL_GROUP_MACHINES[group]:
-            if side not in {"north", "south"}:
-                continue
-            y = -3.0 if side == "north" else 3.0
-            output_y = -2.0 if side == "north" else 2.0
-            for y_offset in (y, output_y):
-                position = (center[0], center[1] + y_offset)
-                existing = live_base.entity_at(client, surface, position)
-                if not existing:
-                    continue
-                actual = (
-                    existing.get("ghost_name")
-                    if existing.get("type") == "entity-ghost"
-                    else existing.get("name")
-                )
-                if actual in {"inserter", "fast-inserter", "bulk-inserter"}:
-                    wrong_supports.append({
-                        "action_type": "remove_entity",
-                        "entity": actual,
-                        "position": {"x": position[0], "y": position[1]},
-                    })
-        if wrong_supports:
-            plan["phases"][0]["actions"] = (
-                wrong_supports + plan["phases"][0]["actions"]
-            )
-            emit(
-                f"  QUAD MALL REPAIR: replacing {len(wrong_supports)} "
-                "vertical inserter(s) with long-handed transfers"
-            )
+    repairs = _add_quad_support_repairs(client, surface, plan)
+    if repairs:
+        emit(f"  QUAD MALL REPAIR: replacing {repairs} vertical inserter(s) with long-handed transfers")
     plan["surface"], plan["force"] = surface, force
     emit(f"quad bootstrap mall for {recipe}: assigning {group} half at {center}")
     seed_module = center == quad_mall_center(reference_point) and group == "top"
@@ -1252,6 +1315,8 @@ def build_quad_mall_stage(
                     "substation": [substation[0], substation[1]],
                 },
             )
+    if not _mall_footprints_clear(client, surface, force, plan):
+        _defer_compact_allocation(recipe, allocation)
     _submit(client, bridge, surface, plan, f"quad_mall_{recipe}_{group}", emit,
             **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
     machines = [

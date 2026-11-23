@@ -1226,6 +1226,8 @@ def occupied_tiles(
     client: RconClient, surface: str, min_point: Point, max_point: Point,
     *, ignore_names: Sequence[str] = (), include_resources: bool = False,
     include_clutter: bool = False, include_water: bool = True,
+    ignore_exact: Mapping[tuple[str, Point], str] | None = None,
+    ignore_types: Sequence[str] = (),
 ) -> set[tuple[int, int]]:
     """Every tile index inside the box that a route may not occupy.
 
@@ -1249,8 +1251,27 @@ def occupied_tiles(
     built on it and no caller ever wants to route through it. Fluid routing is
     the sole exception: it requests ``include_water=False`` and handles the
     separately surveyed terrain only through pipe-to-ground/landfill actions.
+
+    ``ignore_exact`` admits same-force placement replays and explicit removals
+    by prototype and centre, including their ghost equivalents.
     """
     ignored = "{" + ",".join("['" + name + "']=true" for name in ignore_names) + "}"
+    type_filter = "".join("e.type~=" + json.dumps(kind) + " and " for kind in ignore_types)
+    exact_filter = ""
+    exact_check = ""
+    if ignore_exact:
+        payload = json.dumps([
+            [name, *position, force] for (name, position), force in ignore_exact.items()
+        ])
+        exact_filter = (
+            "local exact=helpers.json_to_table(" + json.dumps(payload) + ");"
+            "local function ignored_exact(e) "
+            "local n=e.type=='entity-ghost' and e.ghost_name or e.name;"
+            "for _,p in ipairs(exact) do "
+            "if n==p[1] and e.position.x==p[2] and e.position.y==p[3] "
+            "and e.force.name==p[4] then return true end end;return false end;"
+        )
+        exact_check = "not ignored_exact(e) and "
     water_scan = (
         "for _,t in pairs(s.find_tiles_filtered{area=area,collision_mask='water_tile'}) do "
         "out[#out+1]=t.position.x..','..t.position.y end;"
@@ -1265,11 +1286,12 @@ def occupied_tiles(
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};"
         "local ignored=" + ignored + ";"
+        + exact_filter +
         "local area={{" + str(min_point[0]) + "," + str(min_point[1]) + "},"
         "{" + str(max_point[0]) + "," + str(max_point[1]) + "}};"
         + water_scan + "for _,e in pairs(s.find_entities_filtered{area=area}) do "
         "if " + resource_check + "e.type~='character' and "
-        + clutter_check + "not ignored[e.name] then "
+        + clutter_check + type_filter + exact_check + "not ignored[e.name] then "
         "local b=e.bounding_box;"
         "for x=math.floor(b.left_top.x),math.ceil(b.right_bottom.x)-1 do "
         "for y=math.floor(b.left_top.y),math.ceil(b.right_bottom.y)-1 do "
