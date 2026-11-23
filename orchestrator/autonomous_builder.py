@@ -8258,6 +8258,60 @@ def _material_bill_pipeline_ready(
     )
 
 
+def _compact_dispatch_readback(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    item: str, plan, stock_gate_target: int | None,
+    claim, emit: Callable[[str], None],
+) -> dict:
+    """Verify a pending compact-mall dispatch against its own hardware.
+
+    A coverage wait can abort ``build_compact_mall_stage`` before its recipe
+    pass runs; bots then revive every ghost while no later pass can reach the
+    configuration, because every retry raises at reserve time. Live 93530
+    (2026-11-23): 36 dispatch waits over a fully built cell whose machine had
+    recipe NONE at terminal, the claim holding all six reserved entities.
+    Read back each machine position before waiting: configure an
+    installed-but-unconfigured machine with the existing idempotent recipe
+    pass, and name the verified state and next eligible action otherwise.
+    The hold itself is preserved; only own-hardware evidence is recorded.
+    """
+    if not hasattr(client, "command"):
+        return {"readback": "unavailable_without_live_client"}
+    from orchestrator.mall_builder import _configure_built_mall_recipes
+    positions = compact_cell_machine_positions(claim.allocation)
+    machine_name = (getattr(plan, "spec", None) or {}).get("machine") or LINE_RECIPES.get(item, {}).get("machine")
+    installed_unset = live_base.unset_assemblers_at(client, surface, force, positions)
+    states = {}
+    for position in positions:
+        entity = live_base.entity_at(client, surface, position)
+        if entity is None:
+            states[str(position)] = "absent"
+        elif entity.get("type") == "entity-ghost":
+            states[str(position)] = "ghost"
+        elif position in installed_unset:
+            states[str(position)] = "installed_unconfigured"
+        else:
+            states[str(position)] = "installed"
+    targets = [position for position in positions
+               if states[str(position)] == "installed_unconfigured"]
+    if targets:
+        _configure_built_mall_recipes(
+            client, bridge, surface, force, item, machine_name, targets,
+            stock_gate_target, emit,
+        )
+        emit(
+            f"  COMPACT DISPATCH RESUME: {item} cell {claim.allocation} was "
+            f"installed without a recipe; re-applied the configuration pass to "
+            f"{targets}"
+        )
+        return {"readback": states, "resume": "recipe_reapplied"}
+    if any(state == "ghost" for state in states.values()):
+        return {"readback": states, "next_action": "complete_coverage_and_wait_for_bot_revival"}
+    if all(state == "installed" for state in states.values()) and states:
+        return {"readback": states, "next_action": "re_survey; machine is installed and configured"}
+    return {"readback": states, "next_action": "wait_for_readback"}
+
+
 def _reserve_compact_mall_project(
     client: RconClient, surface: str, force: str, item: str,
     plan: _LinePlan, stock_gate_target: int | None,
@@ -8300,10 +8354,14 @@ def _reserve_compact_mall_project(
             allocation = preview(client, surface, item, reference_point,
                                  required_allocation=previous.allocation, **placement, **retry_options)
         if allocation is None and pending_dispatch is not None:
+            resume = _compact_dispatch_readback(
+                client, bridge, surface, force, item, plan, stock_gate_target,
+                pending_dispatch, emit,
+            )
             raise ProductionPrerequisiteDeferred(
                 f"{item} compact mall has an outstanding dispatch requiring readback",
                 code="compact_mall_dispatch_wait", state="constructing",
-                details={"item": item, "allocation": pending_dispatch.allocation},
+                details={"item": item, "allocation": pending_dispatch.allocation, **resume},
             )
         if allocation is None:
             allocation = preview(client, surface, item, reference_point, **placement, **options)
