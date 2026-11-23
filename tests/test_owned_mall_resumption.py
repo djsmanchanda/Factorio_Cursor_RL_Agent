@@ -67,6 +67,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(live_base, 'requester_logistic_groups', lambda *_a: tuple(world.groups))
     monkeypatch.setattr(live_base, 'pole_network_id', lambda *_a: 1)
     monkeypatch.setattr(live_base, 'network_generation_kw', lambda *_a: 1000)
+    monkeypatch.setattr(live_base, 'occupied_tiles', lambda *_a, **_k: set())
     monkeypatch.setattr(mall_builder, '_choose_slot', lambda *_a, **_k: (origin, 'right'))
     def await_hardware(_client, _surface, _force, converted, *_a, **_k):
         if converted and not world.real:

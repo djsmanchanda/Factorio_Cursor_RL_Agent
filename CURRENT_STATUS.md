@@ -805,3 +805,9 @@ off, no push, controller freezes untouched. Local evidence:
 
 - The 48-job district replication reached strict C6 in 10/24 clearance runs and 4/24 controls. Both arms of the separate C7 smoke built labs and produced and consumed zero chemical packs. This trial applies the verified power routing change to the research-enabled compact-claim baseline and measures the first unmet production or lab dependency.
 - The integration fast suite passed 2,148 checks with one skip. Lifecycle uses fresh frozen disposable C0 jobs under host admission.
+
+## 2026-11-23 14:00 IST — Preflight the full compact mall footprint before booking it
+
+- Clearance 93417's quad substation overlapped four earlier paired placements. Control 93502's quad assembler overlapped a standing assembler. Captured layouts reproduce both invalid selections.
+- Paired and quad allocation now checks the entire generated footprint before reserving materials, then checks again before placement. An invalid booked half defers at that allocation while a fresh selection can consider another candidate. Exact same-force replays keep existing shared hardware eligible.
+- The focused run passed 169 tests. The fast gate passed 2,148 tests with one skip. Use fresh frozen Python runners for the matched live trial. Alternate bay availability, compact dispatch recovery, and C7 impact still need native evidence.

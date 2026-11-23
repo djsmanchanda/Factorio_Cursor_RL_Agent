@@ -8269,6 +8269,8 @@ def _reserve_compact_mall_project(
     if ledger is None:
         return
     demand_slot = getattr(plan, "demand_slot", False)
+    project_spec = getattr(plan, "spec", None) or LINE_RECIPES.get(item, {})
+    placement = {"force": force, "machine_name": project_spec.get("machine")}
     quad_mall = bool(
         reference_point is not None
         and _quad_bootstrap_mall_enabled(
@@ -8296,7 +8298,7 @@ def _reserve_compact_mall_project(
         if previous is not None and previous.quad == quad_mall:
             retry_options = {} if quad_mall and pending_dispatch is not None else options
             allocation = preview(client, surface, item, reference_point,
-                                 required_allocation=previous.allocation, **retry_options)
+                                 required_allocation=previous.allocation, **placement, **retry_options)
         if allocation is None and pending_dispatch is not None:
             raise ProductionPrerequisiteDeferred(
                 f"{item} compact mall has an outstanding dispatch requiring readback",
@@ -8304,14 +8306,13 @@ def _reserve_compact_mall_project(
                 details={"item": item, "allocation": pending_dispatch.allocation},
             )
         if allocation is None:
-            allocation = preview(client, surface, item, reference_point, **options)
+            allocation = preview(client, surface, item, reference_point, **placement, **options)
         if allocation is None and hasattr(client, "command"):
             raise ProductionPrerequisiteDeferred(
                 f"No compact mall allocation is available for {item}",
                 code="compact_mall_allocation_changed", state="planned", details={"item": item},
             )
     claim = CompactCellClaim(allocation, demand_slot) if allocation is not None else None
-    project_spec = getattr(plan, "spec", None) or LINE_RECIPES.get(item, {})
     if quad_mall and allocation is not None:
         project_id = f"quad_mall_{item}_{allocation[1]}"
         bill = quad_mall_project_bill(
@@ -8691,6 +8692,7 @@ def _build_assembled_stage(
                 allocation = preview_mall_allocation(
                     client, surface, item, reference_point,
                     demand_slot=getattr(plan, "demand_slot", False),
+                    force=force, machine_name=plan.spec.get("machine"),
                 )
                 pair_completion = mall_allocation_completes_pair(
                     client, surface, allocation,
@@ -9855,17 +9857,6 @@ def _bootstrap_demand_cell_affordable(
     quad_mall = _quad_bootstrap_mall_enabled(
         client, surface, force, reference_point, item,
     )
-    allocation = (
-        preview_quad_mall_allocation(client, surface, item, reference_point)
-        if quad_mall else
-        preview_mall_allocation(
-            client, surface, item, reference_point,
-            demand_slot=independent_mall,
-        )
-    )
-    if allocation is None:
-        return False, {}
-    _origin, side = allocation
     # The reserved machine must match the machine the plan will place: the
     # capability-aware mall tier, not a hardcoded tier-1 name (a quad cell
     # places tier-2 machines once the base can make them). Items without a
@@ -9886,6 +9877,19 @@ def _bootstrap_demand_cell_affordable(
         cell_machine = "assembling-machine-1"
     except KeyError:
         cell_machine = "assembling-machine-1"
+    allocation = (
+        preview_quad_mall_allocation(
+            client, surface, item, reference_point, force=force, machine_name=cell_machine,
+        )
+        if quad_mall else
+        preview_mall_allocation(
+            client, surface, item, reference_point,
+            demand_slot=independent_mall, force=force, machine_name=cell_machine,
+        )
+    )
+    if allocation is None:
+        return False, {}
+    _origin, side = allocation
     bill = (
         quad_mall_project_bill(
             item, side, stock_target=max(1, target),
