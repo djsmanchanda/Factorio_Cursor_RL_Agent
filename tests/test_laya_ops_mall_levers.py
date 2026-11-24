@@ -954,3 +954,9 @@ def test_ladder_placed_rungs_variant_is_one_setting_and_reaches_the_runtime():
     session.ladder_placed_rungs_enabled = new.ops_ladder_placed_rungs
     session.apply_lever_settings()
     assert ab._LADDER_PLACED_RUNGS_ENABLED is True
+
+
+def test_ladder_engine_variant_adds_only_engine_batch_to_the_ladder_variant():
+    ladder = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs.json"))[0]
+    both = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs-engine-batch.json"))[0]
+    assert both == dataclasses.replace(ladder, ops_engine_batch=True)

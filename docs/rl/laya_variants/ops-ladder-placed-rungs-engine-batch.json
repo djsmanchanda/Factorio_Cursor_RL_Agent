@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-placed-rungs-engine-batch",
+  "description": "ops-ladder-placed-rungs plus ops_engine_batch: with the sulfur ladder able to open, also let engine-unit use the pre-core finite batch allocator.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_engine_batch": true
+  }
+}
