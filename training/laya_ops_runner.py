@@ -1254,12 +1254,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.oil_kit_caps_enabled = settings.ops_oil_kit_caps
     session.kit_loan_promotion_enabled = settings.ops_kit_loan_promotion
     session.ac_consumer_batch_enabled = settings.ops_ac_consumer_batch
+    session.engine_batch_enabled = settings.ops_engine_batch
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
             ("ops_oil_kit_caps", settings.ops_oil_kit_caps),
             ("ops_kit_loan_promotion", settings.ops_kit_loan_promotion),
             ("ops_ac_consumer_batch", settings.ops_ac_consumer_batch),
+            ("ops_engine_batch", settings.ops_engine_batch),
         ) if on
     )
     if _armed:

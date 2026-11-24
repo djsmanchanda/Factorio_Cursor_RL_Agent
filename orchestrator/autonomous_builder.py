@@ -6042,12 +6042,16 @@ def release_finished_bootstrap_loans(
 _AC_CONSUMER_BATCH_ENABLED = False
 _AC_CONSUMER_BATCH_ITEMS = frozenset({"productivity-module"})
 _AC_CONSUMER_BATCH_ANNOUNCED: set[str] = set()
+# Let a bounded engine bill use the pre-core mall loan allocator.
+_ENGINE_BATCH_ENABLED = False
 
 
 def _rationed_batch_item(item: str) -> bool:
     """Whether ``item`` may be made as a finite borrowed-cell batch."""
-    return item in RATIONED_MALL_BATCH_ITEMS or (
-        _AC_CONSUMER_BATCH_ENABLED and item in _AC_CONSUMER_BATCH_ITEMS
+    return (
+        item in RATIONED_MALL_BATCH_ITEMS
+        or (_AC_CONSUMER_BATCH_ENABLED and item in _AC_CONSUMER_BATCH_ITEMS)
+        or (_ENGINE_BATCH_ENABLED and item == "engine-unit")
     )
 
 

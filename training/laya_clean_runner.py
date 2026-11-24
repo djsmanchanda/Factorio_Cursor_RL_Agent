@@ -113,6 +113,7 @@ class Settings:
     # ops-ac-consumer-batch: the productivity-module AC consumer is a finite borrowed-cell
     # batch, not a standing consumer cell with its own construction kit bill.
     ops_ac_consumer_batch: bool = False
+    ops_engine_batch: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate

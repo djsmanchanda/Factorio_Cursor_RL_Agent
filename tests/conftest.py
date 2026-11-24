@@ -164,6 +164,7 @@ _ISOLATED_MUTABLE_STATE = {
         "_KIT_LOAN_BORROWS",
         "_AC_CONSUMER_BATCH_ENABLED",
         "_AC_CONSUMER_BATCH_ANNOUNCED",
+        "_ENGINE_BATCH_ENABLED",
     ),
     "orchestrator.resource_patches": ("_PATCH_CACHE",),
     "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),
