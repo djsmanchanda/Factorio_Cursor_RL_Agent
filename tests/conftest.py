@@ -166,6 +166,7 @@ _ISOLATED_MUTABLE_STATE = {
         "_AC_CONSUMER_BATCH_ANNOUNCED",
         "_ENGINE_BATCH_ENABLED",
         "_LADDER_PLACED_RUNGS_ENABLED",
+        "_AC_KIT_PROMOTION_ENABLED",
     ),
     "orchestrator.resource_patches": ("_PATCH_CACHE",),
     "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),

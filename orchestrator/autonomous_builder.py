@@ -6077,6 +6077,12 @@ _DYNAMIC_BELT_BORROWERS = frozenset({"copper-cable"})
 _KIT_LOAN_PROMOTION_ENABLED = False
 _KIT_PROMOTION_ITEMS = frozenset({"assembling-machine-1", "electronic-circuit"})
 _KIT_PROMOTION_THRESHOLD = 3
+# C7 200b: 29/50 runs held the sulfur ladder at the advanced-circuit rung, which needs a standing producer
+# that has run; loan cells never count, and runs borrow for advanced circuits about once (median 1).
+# When armed, the first fulfilled advanced-circuit loan may become that standing producer, behind the
+# same host baseline-quota guard as the kit promotion above.
+_AC_KIT_PROMOTION_ENABLED = False
+_AC_KIT_PROMOTION_THRESHOLD = 1
 #: Loan starts per kit item this run; the promotion decision reads it at
 #: fulfillment, so the count records world facts (which bills returned), not
 #: actions.
@@ -7130,10 +7136,17 @@ def _submit_bootstrap_loan(
                 "permanent pipe mall"
             )
         kit_borrows = _KIT_LOAN_BORROWS.get(loan.target_item, 0)
-        if (
+        kit_promotable = (
             _KIT_LOAN_PROMOTION_ENABLED
             and loan.target_item in _KIT_PROMOTION_ITEMS
             and kit_borrows >= _KIT_PROMOTION_THRESHOLD
+        ) or (
+            _AC_KIT_PROMOTION_ENABLED
+            and loan.target_item == "advanced-circuit"
+            and kit_borrows >= _AC_KIT_PROMOTION_THRESHOLD
+        )
+        if (
+            kit_promotable
             # The live catalog installs every recipe a loan can produce; a
             # missing spec cannot build a promotion plan, so restore instead.
             and LINE_RECIPES.get(loan.target_item)
@@ -7167,10 +7180,15 @@ def _submit_bootstrap_loan(
                 _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
                 _MALL_REFRESH_SIGNATURES.clear()
                 _BOOTSTRAP_SHARED_PROVIDER_ITEMS.discard(loan.target_item)
+                lever, threshold = (
+                    ("ops_ac_kit_promotion", _AC_KIT_PROMOTION_THRESHOLD)
+                    if loan.target_item == "advanced-circuit" and _AC_KIT_PROMOTION_ENABLED
+                    else ("ops_kit_loan_promotion", _KIT_PROMOTION_THRESHOLD)
+                )
                 emit(
-                    f"  KIT LOAN PROMOTION (ops_kit_loan_promotion): "
+                    f"  KIT LOAN PROMOTION ({lever}): "
                     f"{loan.target_item} returned for loan {kit_borrows} of "
-                    f"{_KIT_PROMOTION_THRESHOLD}+; converted the borrowed "
+                    f"{threshold}+; converted the borrowed "
                     f"{loan.original_recipe} demand slot at "
                     f"{loan.machine_position} into its standing producer; "
                     f"kept {loan.original_recipe} at {host_count}/"
@@ -8114,7 +8132,7 @@ def _start_bootstrap_loan(
             reference_point=reference_point,
         )
     original_recipe, machine_position, origin, side, machine_name = borrowed
-    if target_item in _KIT_PROMOTION_ITEMS:
+    if target_item in _KIT_PROMOTION_ITEMS or target_item == "advanced-circuit":
         # Lever C's re-borrow fact: this pass actually borrowed a cell for the
         # kit item (servicing an existing loan above does not count).  Counted
         # with the lever off too, so a cohort's promotion decisions read the
@@ -14180,7 +14198,7 @@ def initialize_operation_runtime(
     global _POST_STARTER_TRANSITION_ANNOUNCED
     global _AC_BOOTSTRAP_SEED_DELIVERED, _AC_LOAN_UNLOCKS_MALL_SLOTS
     global _OIL_KIT_MALL_CAPS_ENABLED
-    global _KIT_LOAN_PROMOTION_ENABLED
+    global _KIT_LOAN_PROMOTION_ENABLED, _AC_KIT_PROMOTION_ENABLED
     UNBACKED_DRAWS.clear()   # module state must not leak between runs
     resource_patches.clear_patch_cache()
     stage_extraction.clear_new_mine_cache()
@@ -14206,6 +14224,7 @@ def initialize_operation_runtime(
     _OIL_KIT_MALL_CAPS_ENABLED = False
     _OIL_KIT_CAP_ANNOUNCED.clear()
     _KIT_LOAN_PROMOTION_ENABLED = False
+    _AC_KIT_PROMOTION_ENABLED = False
     _KIT_LOAN_BORROWS.clear()
     catalog = load_json(bridge.export_recipe_catalog(force=force))
     learned = install_catalog_line_recipes(catalog)

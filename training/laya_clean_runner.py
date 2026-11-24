@@ -115,6 +115,7 @@ class Settings:
     ops_ac_consumer_batch: bool = False
     ops_engine_batch: bool = False
     ops_ladder_placed_rungs: bool = False
+    ops_ac_kit_promotion: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate
