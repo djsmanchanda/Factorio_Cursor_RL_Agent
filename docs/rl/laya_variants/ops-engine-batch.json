@@ -1,0 +1,11 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-engine-batch",
+  "description": "In the pre-core mall, make engine-unit eligible for the existing finite batch allocator. Preserve the slot cap, lender guards, material checks and normal independent-mall route.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_engine_batch": true
+  }
+}

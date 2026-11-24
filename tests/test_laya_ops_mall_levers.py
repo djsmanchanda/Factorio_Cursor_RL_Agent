@@ -1,4 +1,5 @@
 # Path: tests/test_laya_ops_mall_levers.py | Purpose: Default-off deterministic levers wired from Laya settings -- the C6 slot-cap latch and the oil-ladder kit caps.
+import dataclasses
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -911,3 +912,32 @@ def test_session_pushes_the_consumer_batch_flag_into_the_builder():
     session.ac_consumer_batch_enabled = False
     session.apply_lever_settings()
     assert ab._AC_CONSUMER_BATCH_ENABLED is False
+
+
+def test_engine_batch_variant_routes_capability_request_through_rationed_mall(consumer_world, monkeypatch):
+    # Both s94127 arms opened with a one-engine capability request at 8/8 slots.
+    assert not ab._is_pre_core_temporary_mall_item(object(), "nauvis", "player", "engine-unit")
+    with pytest.raises(consumer_world.Stop):
+        _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
+    assert not consumer_world.calls
+
+    from orchestrator.operation_session import DeterministicSession
+
+    old = apply(load_variant(VARIANTS / "ops-ac-consumer-batch-slots.json"))[0]
+    new = apply(load_variant(VARIANTS / "ops-engine-batch.json"))[0]
+    assert not old.ops_engine_batch
+    assert new == dataclasses.replace(old, ops_engine_batch=True)
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.engine_batch_enabled = new.ops_engine_batch
+    session.apply_lever_settings()
+    assert not ab._rationed_batch_item("speed-module")
+    with pytest.raises(ab.ProductionPrerequisiteDeferred) as result:
+        _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
+    assert result.value.code == "temporary_mall_batch"
+    assert result.value.details == {"item": "engine-unit", "target": 1}
+    assert consumer_world.calls == [("engine-unit", 1)]
+
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_: True)
+    with pytest.raises(consumer_world.Stop):
+        _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
+    assert consumer_world.calls == [("engine-unit", 1)]
