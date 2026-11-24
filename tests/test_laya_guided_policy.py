@@ -1,5 +1,7 @@
 # Path: tests/test_laya_guided_policy.py | Purpose: Protect the doc-guided policy: only visible rules steer, weights multiply, exploration floor, full record.
 
+from pathlib import Path
+
 import pytest
 
 from training.laya_guided_policy import GuidedPolicy, load_preferences, matches
@@ -148,3 +150,38 @@ def test_builds_whose_inputs_nobody_makes_are_flagged():
     assert option_features(s, m)["asm.c"]["inputs_missing"]
     s["observation_digest"]["factory_status"]["needs"][0]["measured"] = 0.2
     assert not option_features(s, m)["asm.c"]["inputs_missing"]
+
+
+
+def test_owned_goal_supply_preference_uses_current_unsubmitted_bills():
+    from training.laya_guided_policy import option_features
+
+    rule = 'mission.ops-shortage'
+    s = state([rule])
+    s['observation_digest']['factory_status']['needs'] = [{'item': 'chemical-science-pack', 'goal': 1}]
+    supply = {'active': True, 'target_item': 'chemical-science-pack', 'state': 'supply_wait',
+              'missing': {'engine-unit': 2, 'sulfur': 0}}
+    s['observation_digest']['mall_economics'] = {'projects': {
+        'owned_science': supply,
+        'already_submitted': {**supply, 'state': 'constructing', 'missing': {'sulfur': 2}},
+        'foreign_goal': {**supply, 'target_item': 'fast-inserter', 'missing': {'pipe': 1}},
+        'released': {**supply, 'active': False, 'missing': {'sulfur': 1}},
+    }}
+    items = ('engine-unit', 'sulfur', 'pipe')
+    m = {'needs': [], 'options': [{'option_id': i, 'family': 'produce', 'product': i,
+                                  'need_id': f'stock:{i}'} for i in items]}
+    flags = option_features(s, m)
+    assert {i: flags[i]['owned_goal_supply'] for i in items} == {
+        'engine-unit': True, 'sulfur': False, 'pipe': False,
+    }
+    p = load_preferences()
+    variant_path = Path(__file__).resolve().parents[1] / 'docs/rl/laya_variants/ops-owned-goal-supply.json'
+    from training.laya_variants import load_variant
+    tuned = load_variant(variant_path)['catalog_patch'][rule]['prefer']
+    assert tuned[:-1] == p[rule]
+    baseline = GuidedPolicy(0, preferences=p).distribution(s, m)
+    changed = GuidedPolicy(0, preferences={**p, rule: tuned}).distribution(s, m)
+    assert [r['weight'] for r in changed] == [baseline[0]['weight'] * 2, baseline[1]['weight'], baseline[2]['weight']]
+    assert all(r['probability'] >= 0.15 / len(items) for r in changed)
+    del s['observation_digest']['mall_economics']
+    assert not any(v['owned_goal_supply'] for v in option_features(s, m).values())

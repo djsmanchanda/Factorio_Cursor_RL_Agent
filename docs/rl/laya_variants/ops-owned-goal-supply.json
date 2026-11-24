@@ -1,0 +1,39 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-owned-goal-supply",
+  "description": "Keep the checkpoint baseline settings. Apply one extra factor of 2 under the existing shortage rule to already-offered produce options for a missing item on an active, unsubmitted project serving a current goal.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true
+  },
+  "catalog_patch": {
+    "mission.ops-shortage": {
+      "prefer": [
+        {
+          "when": {
+            "family": "produce"
+          },
+          "weight": 4.0
+        },
+        {
+          "when": {
+            "family": [
+              "foundation",
+              "extend"
+            ],
+            "last_code": "material_shortage"
+          },
+          "weight": 0.3
+        },
+        {
+          "when": {
+            "family": "produce",
+            "owned_goal_supply": true
+          },
+          "weight": 2.0
+        }
+      ]
+    }
+  }
+}
