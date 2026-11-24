@@ -1,0 +1,11 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-placed-rungs",
+  "description": "After the independent mall, count placed, stocked, loaned and embodied one-shot oil-kit rungs (chemical plant, oil refinery, offshore pump, pumpjack) toward the chemical ladder, as before it. Pipe keeps its standing-producer rule; a crafted mall producer still passes.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true
+  }
+}

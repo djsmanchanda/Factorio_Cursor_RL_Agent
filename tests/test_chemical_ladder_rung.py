@@ -159,3 +159,34 @@ def test_a_reopened_rung_explains_its_count_and_an_unreadable_cell(monkeypatch):
     assert "waits at pipe" in lines[0]
     assert "held 75/100 = stock 60 + placed 0 + loan 15 + embodied 0" in lines[0]
     assert "loan cell unreadable: RuntimeError" in lines[0]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_placed_oil_kit_holds_one_shot_rungs_after_the_independent_mall(monkeypatch, enabled):
+    # C7 200b s94500 d95 / s94525 d257: two placed chemical plants and four placed refineries
+    # still read "waits at" once advanced circuits had run, so no run ever made sulfur.
+    monkeypatch.setattr(ab, "_LADDER_PLACED_RUNGS_ENABLED", enabled)
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *a: True)
+    monkeypatch.setattr(ab, "_production_started", lambda *a: False)
+    monkeypatch.setattr(ab, "active_bootstrap_loans", lambda *a: ())
+    placed = {"chemical-plant": 2, "oil-refinery": 4, "offshore-pump": 1, "pumpjack": 3}
+    monkeypatch.setattr(ab.live_base, "transferable_items", lambda *a: {})
+    monkeypatch.setattr(ab.live_base, "placed_entity_count", lambda c, s, f, name: placed.get(name, 0))
+    for rung in placed:
+        assert ab._chemical_capability_started(Client(), "nauvis", "player", rung) is enabled, rung
+
+
+def test_held_rung_credit_falls_back_to_a_crafted_producer_and_leaves_pipe_alone(monkeypatch):
+    monkeypatch.setattr(ab, "_LADDER_PLACED_RUNGS_ENABLED", True)
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *a: True)
+    monkeypatch.setattr(ab, "_pipe_is_temporary_batch", lambda *a: False)
+    monkeypatch.setattr(ab, "active_bootstrap_loans", lambda *a: ())
+    monkeypatch.setattr(ab.live_base, "transferable_items", lambda *a: {"pipe": 500})
+    monkeypatch.setattr(ab.live_base, "placed_entity_count", lambda *a: 0)
+    crafted = set()
+    monkeypatch.setattr(ab, "_production_started", lambda c, s, f, item: item in crafted)
+    assert not ab._chemical_capability_started(Client(), "nauvis", "player", "chemical-plant")
+    crafted.add("chemical-plant")  # the old route still passes when the world holds nothing
+    assert ab._chemical_capability_started(Client(), "nauvis", "player", "chemical-plant")
+    # Pipe is consumed continuously: plenty of stock does not replace its standing producer.
+    assert not ab._chemical_capability_started(Client(), "nauvis", "player", "pipe")
