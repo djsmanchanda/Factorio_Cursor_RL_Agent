@@ -106,6 +106,7 @@ class DeterministicSession:
     kit_loan_promotion_enabled = False
     ac_consumer_batch_enabled = False
     engine_batch_enabled = False
+    ladder_placed_rungs_enabled = False
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
@@ -252,6 +253,7 @@ class DeterministicSession:
         ab._KIT_LOAN_PROMOTION_ENABLED = self.kit_loan_promotion_enabled
         ab._AC_CONSUMER_BATCH_ENABLED = self.ac_consumer_batch_enabled
         ab._ENGINE_BATCH_ENABLED = self.engine_batch_enabled
+        ab._LADDER_PLACED_RUNGS_ENABLED = self.ladder_placed_rungs_enabled
 
     def run(self, operation: str, **params) -> dict:
         """Run one operation; the tooling's own signals become a typed result."""

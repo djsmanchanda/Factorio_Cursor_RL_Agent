@@ -941,3 +941,16 @@ def test_engine_batch_variant_routes_capability_request_through_rationed_mall(co
     with pytest.raises(consumer_world.Stop):
         _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
     assert consumer_world.calls == [("engine-unit", 1)]
+
+
+def test_ladder_placed_rungs_variant_is_one_setting_and_reaches_the_runtime():
+    from orchestrator.operation_session import DeterministicSession
+
+    old = apply(load_variant(VARIANTS / "ops-ac-consumer-batch-slots.json"))[0]
+    new = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs.json"))[0]
+    assert not old.ops_ladder_placed_rungs
+    assert new == dataclasses.replace(old, ops_ladder_placed_rungs=True)
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.ladder_placed_rungs_enabled = new.ops_ladder_placed_rungs
+    session.apply_lever_settings()
+    assert ab._LADDER_PLACED_RUNGS_ENABLED is True

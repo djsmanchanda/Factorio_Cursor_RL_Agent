@@ -6044,6 +6044,9 @@ _AC_CONSUMER_BATCH_ITEMS = frozenset({"productivity-module"})
 _AC_CONSUMER_BATCH_ANNOUNCED: set[str] = set()
 # Let a bounded engine bill use the pre-core mall loan allocator.
 _ENGINE_BATCH_ENABLED = False
+# Credit placed/stocked/loaned one-shot oil-kit rungs after the independent mall too (C7 200b: placed plants and
+# refineries never opened the sulfur ladder once advanced circuits had run).
+_LADDER_PLACED_RUNGS_ENABLED = False
 
 
 def _rationed_batch_item(item: str) -> bool:
@@ -9053,9 +9056,15 @@ def _chemical_capability_started(
         operation_facts.record("chemical_capability", item=item, result=result,
                                basis="sulfuric_acid_line", surface=surface, force=force)
         return result
-    if item in _CHEMICAL_BATCH_TARGETS and _chemical_uses_rotating_batch(
+    rotating = item in _CHEMICAL_BATCH_TARGETS and _chemical_uses_rotating_batch(
         client, surface, force, item,
-    ):
+    )
+    # One-shot kit rungs (plants, refinery, pumps) are built once; after the
+    # independent mall a crafted mall producer is one way to hold them, not the
+    # only one. Pipe is consumed continuously and keeps its producer rule.
+    held = (_LADDER_PLACED_RUNGS_ENABLED and not rotating
+            and item in _CHEMICAL_BATCH_TARGETS and item != "pipe")
+    if rotating or held:
         # The rung exists to supply the oil cell, which reserves its stock and
         # then places it. Count what the world holds -- physical stock with
         # reservations included, plus placed entities. Unreserved stock alone
@@ -9072,9 +9081,10 @@ def _chemical_capability_started(
         _LADDER_CREDIT[item] = parts
         result = sum(parts.values()) >= _CHEMICAL_BATCH_TARGETS[item]
         operation_facts.record("chemical_capability", item=item, result=result,
-                               basis="rotating_batch_credit", parts=parts,
+                               basis="rotating_batch_credit" if rotating else "held_rung_credit", parts=parts,
                                required=_CHEMICAL_BATCH_TARGETS[item], surface=surface, force=force)
-        return result
+        if result or rotating:
+            return result
     with operation_facts.collect("production_capability") as capability:
         result = _production_started(client, surface, force, item)
     operation_facts.record("chemical_capability", item=item, result=result,
