@@ -1256,6 +1256,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.ac_consumer_batch_enabled = settings.ops_ac_consumer_batch
     session.engine_batch_enabled = settings.ops_engine_batch
     session.ladder_placed_rungs_enabled = settings.ops_ladder_placed_rungs
+    session.ac_kit_promotion_enabled = settings.ops_ac_kit_promotion
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
@@ -1264,6 +1265,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_ac_consumer_batch", settings.ops_ac_consumer_batch),
             ("ops_engine_batch", settings.ops_engine_batch),
             ("ops_ladder_placed_rungs", settings.ops_ladder_placed_rungs),
+            ("ops_ac_kit_promotion", settings.ops_ac_kit_promotion),
         ) if on
     )
     if _armed:

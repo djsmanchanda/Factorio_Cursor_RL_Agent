@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-ac-kit-promotion",
+  "description": "ops-ladder-placed-rungs plus ops_ac_kit_promotion: the first fulfilled advanced-circuit loan may become the standing producer the sulfur ladder's advanced-circuit rung requires (host baseline-quota guard unchanged).",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_ac_kit_promotion": true
+  }
+}

@@ -960,3 +960,51 @@ def test_ladder_engine_variant_adds_only_engine_batch_to_the_ladder_variant():
     ladder = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs.json"))[0]
     both = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs-engine-batch.json"))[0]
     assert both == dataclasses.replace(ladder, ops_engine_batch=True)
+
+
+@pytest.fixture
+def fulfilled_ac_loan(monkeypatch, fulfilled_kit_loan):
+    ab.LINE_RECIPES["advanced-circuit"] = {
+        "machine": "assembling-machine-2",
+        "ingredients": ["electronic-circuit", "plastic-bar", "copper-cable"],
+        "amounts": [2, 2, 4], "craft_time": 6, "product_amount": 1,
+    }
+    monkeypatch.setattr(ab, "_bootstrap_loan_stock",
+                        lambda *_a: ({"advanced-circuit": 5}, {"advanced-circuit": 5}))
+    monkeypatch.setattr(ab.live_base, "transferable_items", lambda *_a: {"advanced-circuit": 5})
+    loan = bootstrap.MallBootstrapLoan(
+        original_recipe="inserter", target_item="advanced-circuit", target_count=5, side="right",
+        requester_position=(37.5, 46.5), current_recipe="advanced-circuit")
+    return loan, fulfilled_kit_loan
+
+
+@pytest.mark.parametrize("armed", [False, True])
+def test_first_fulfilled_advanced_circuit_loan_becomes_its_standing_producer(fulfilled_ac_loan, armed):
+    # C7 200b: 29/50 runs held the sulfur ladder at the advanced-circuit rung; runs borrow for it about once.
+    loan, submitted = fulfilled_ac_loan
+    ab._AC_KIT_PROMOTION_ENABLED = armed
+    ab._KIT_LOAN_BORROWS["advanced-circuit"] = 1
+    messages: list[str] = []
+    result = ab._submit_bootstrap_loan(SimpleNamespace(command=lambda *_a: ""), SimpleNamespace(),
+                                       "nauvis", "player", loan, messages.append)
+    if not armed:
+        assert submitted == [] and "restored" in result
+        return
+    assert [name for name, _ in submitted] == ["promote_bootstrap_loan_advanced-circuit"]
+    assert any("KIT LOAN PROMOTION (ops_ac_kit_promotion)" in m and "loan 1 of 1+" in m for m in messages)
+    assert "standing" in result
+
+
+def test_ac_kit_promotion_leaves_the_generic_kit_lever_and_its_threshold_alone(fulfilled_kit_loan):
+    ab._AC_KIT_PROMOTION_ENABLED = True
+    ab._KIT_LOAN_BORROWS["assembling-machine-1"] = 1
+    result = ab._submit_bootstrap_loan(SimpleNamespace(command=lambda *_a: ""), SimpleNamespace(),
+                                       "nauvis", "player", _kit_loan(), lambda *_a: None)
+    assert fulfilled_kit_loan == [] and "restored" in result
+
+
+def test_ladder_ac_kit_promotion_variant_adds_only_that_setting():
+    ladder = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs.json"))[0]
+    both = apply(load_variant(VARIANTS / "ops-ladder-ac-kit-promotion.json"))[0]
+    assert both == dataclasses.replace(ladder, ops_ac_kit_promotion=True)
+
