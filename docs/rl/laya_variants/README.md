@@ -25,6 +25,43 @@ What a variant may change:
   `ops-wait-growth5` and `ops-wait-sqrt` retain earlier timing alternatives.
   These files use the standard ops catalog. To compare against another admitted
   baseline, overlay only their named settings onto that baseline's full variant.
+- **Default-off deterministic levers (2026-11-18):**
+  `settings.ops_ac_loan_unlocks_slots` (`ops-ac-loan-unlocks-slots`) counts a
+  completed advanced-circuit bootstrap loan as "AC production started" for the
+  bootstrap-mall slot cap only, unblocking the C6 consumer cell;
+  `settings.ops_oil_kit_caps` (`ops-oil-kit-caps`) pins bill-sized standing mall
+  caps on the oil-ladder kit (pipe, poles, refinery, pumpjack,
+  pipe-to-ground, chemical-plant, offshore-pump) while the bootstrap mall
+  rations, so one batch covers the whole ladder. Neither changes
+  production-capability semantics or default behavior; both act inside the
+  deterministic runtime and log their action lines
+  ("AC BOOTSTRAP SEED DELIVERED", "OIL KIT MALL CAP") to the runner log.
+- **`settings.ops_kit_loan_promotion` (`ops-kit-loan-promotion`, 2026-11-18):**
+  a construction-kit item that has been re-borrowed 3+ times
+  (assembling-machine-1, electronic-circuit) keeps its next FULFILLED loan
+  cell as a standing producer, behind the same baseline-quota guard as the
+  core-mall promotion; hosts below quota still restore. Default off; logs
+  "KIT LOAN PROMOTION" per conversion. Targets G1's C6 proposal 3 (the
+  post-C6a kit re-borrow churn: s85327 re-borrowed assembling-machine-1 6
+  times and electronic-circuit 12 times while every fulfilled loan
+  restored).
+- **`settings.ops_ac_consumer_batch` (`ops-ac-consumer-batch`, 2026-11-19):**
+  with the independent mall not ready and no module stocked, the
+  productivity-module AC consumer is made as a finite borrowed-cell batch (the
+  rationed-batch loan assembling-machine-1 uses) instead of a standing
+  consumer cell with its own construction kit bill. Default off; logs "AC
+  CONSUMER BATCH (ops_ac_consumer_batch)" once per run. Targets the
+  laya-lever-screen-90 finding that 21/21 AC-seed runs chose a consumer
+  option 215 times and built none (`material_shortage` on the standing cell's
+  kit, mainly passive-provider-chest). `ops-ac-consumer-batch-slots` combines
+  it with `ops-ac-loan-unlocks-slots`.
+  `ops-plate-gate-ac-consumer-slots` adds `ops-plate-capacity-gate` to that
+  combo (replication arm of laya-c6-rep-90-20261120).
+- **`ops-service-kit-stock` (2026-11-20):** applies a 0.05 weight to a
+  permanent service when the network counts of the components short in its
+  last matching construction refusal are unchanged. This patch leaves the
+  option available for exploration. Overlay only the preference onto a
+  matched baseline. See the [performance plan](../Laya_Performance_Plan_2026-11-20.md).
 
 Windows:
 

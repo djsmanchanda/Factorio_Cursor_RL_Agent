@@ -33,6 +33,19 @@ def manager(root, action, extra=()):
     ], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def _copy_file(src: Path, dst: Path) -> None:
+    """Copy a file using CoW reflinks when the filesystem supports them (zero extra blocks on btrfs)."""
+    if subprocess.run(["cp", "--reflink=auto", "-p", str(src), str(dst)],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        shutil.copy2(src, dst)
+
+
+def _copy_tree(src: Path, dst: Path) -> None:
+    if subprocess.run(["cp", "-a", "--reflink=auto", str(src), str(dst)],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        shutil.copytree(src, dst)
+
+
 def prepare(args):
     runtime = getattr(args, "runtime", "disposable_saved_world")
     if runtime not in {"disposable_saved_world", "disposable_mall"}:
@@ -60,11 +73,11 @@ def prepare(args):
     from tools.laya_admission import wait_for_admission
     wait_for_admission(root, ROOT / "data/laya-saved-world/admission-control.json")
     root.mkdir(parents=True)
-    shutil.copy2(source, root / "baseline.zip")
+    _copy_file(source, root / "baseline.zip")
     frozen = root / "frozen"
     (frozen / "scripts").mkdir(parents=True)
     for script in ("manage_linux_deterministic_server.sh", "factorio_runtime_config.sh"):
-        shutil.copy2(ROOT / "scripts" / script, frozen / "scripts")
+        _copy_file(ROOT / "scripts" / script, frozen / "scripts" / script)
     # Both runtime mods are staged so the Laya server enables the identical mod
     # set as every deterministic server. The Laya runner drives the deterministic
     # namespace, so the staged Laya mod stays at its inactive default.
@@ -73,7 +86,7 @@ def prepare(args):
         ("factorio_laya_agent", "factorio_laya_agent"),
         ("factorio_training_lab", "factorio_training_lab"),
     ]:
-        shutil.copytree(args.mods_source / source_name, frozen / folder)
+        _copy_tree(args.mods_source / source_name, frozen / folder)
     manifest = {"version": PROFILE, "runtime": runtime, "production_authority": False,
                 "comparison_eligible": False, "source_save": str(source), "source_sha256": file_hash(source),
                 "game_port": args.game_port, "rcon_port": args.rcon_port, "mod_hashes": {},

@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-kit-loan-promotion",
+  "description": "Lever C: promote a re-borrowed construction-kit item to a standing mall cell. Evidence (G1, data/review/controller-20261118/G1/REPORT.md, C6 proposal 3): in cohort laya-integration-tip-c3-120-20261117 the post-C6a runs die on the mall construction kit -- passive-provider-chest 377, assembling-machine-1 331, long-handed-inserter 175, electronic-circuit 41 shortage mentions -- while fulfilled kit loans always restore to protect their host's baseline quota and the same item re-borrows a cell again (s85327: assembling-machine-1 6 loan starts, electronic-circuit 12). When a kit item (assembling-machine-1, electronic-circuit) has been re-borrowed 3+ times, its next FULFILLED loan converts the borrowed cell into that item's standing producer via the same promote_bootstrap_loan_plan the core-mall path uses, behind the same baseline-quota guard; the host recipe keeps its BASELINE_MACHINES quota. long-handed-inserter is out of scope because loans never target it. Manipulation check: the runner log line 'KIT LOAN PROMOTION (ops_kit_loan_promotion)' at each conversion, and the drop in 'MALL BOOTSTRAP LOAN: borrowed ... to make assembling-machine-1/electronic-circuit' starts after the first promotion.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_kit_loan_promotion": true}
+}

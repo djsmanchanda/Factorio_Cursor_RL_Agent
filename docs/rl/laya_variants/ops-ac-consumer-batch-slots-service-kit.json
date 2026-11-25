@@ -1,0 +1,23 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ac-consumer-batch-slots-service-kit",
+  "description": "Add only the service construction kit retry preference to the matched AC consumer + slot baseline.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true
+  },
+  "catalog_patch": {
+    "mission.ops-history-no-repeat": {
+      "prefer": [
+        {
+          "when": {
+            "family": "production_service",
+            "service_kit_stock_unchanged": true
+          },
+          "weight": 0.05
+        }
+      ]
+    }
+  }
+}

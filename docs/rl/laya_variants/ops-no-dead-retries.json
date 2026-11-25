@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-no-dead-retries",
+  "description": "Single-factor quoted catalog rule (mission.ops-history-no-repeat): de-weight terminally blocked plate extensions (terminal_extension_block: 0.02) and unchanged blockers (blocker_unchanged: 0.1) so Laya stops spending 25-35% of decisions retrying dead extensions and stale refusals.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "catalog_patch": {
+    "mission.ops-history-no-repeat": {
+      "prefer": [
+        {"when": {"terminal_extension_block": true}, "weight": 0.02},
+        {"when": {"blocker_unchanged": true}, "weight": 0.1}
+      ]
+    }
+  }
+}

@@ -162,7 +162,7 @@ def test_runtime_quad_reservation_uses_long_handed_support_inserters(monkeypatch
     monkeypatch.setattr(builder, "_quad_bootstrap_mall_enabled", lambda *_a: True)
     monkeypatch.setattr(
         builder, "preview_quad_mall_allocation",
-        lambda *_a: (quad_mall_center((3.0, -1.0)), "top"),
+        lambda *_a, **_k: (quad_mall_center((3.0, -1.0)), "top"),
     )
     monkeypatch.setattr(builder, "quad_mall_project_bill", fake_bill)
     monkeypatch.setattr(builder, "_transferable_or_available_stock", lambda *_a: {})
@@ -312,6 +312,93 @@ def test_dense_bank_has_three_reserved_module_centres() -> None:
     assert len(centers) == 3
     assert centers[0] == quad_mall_center((3.0, -1.0))
     assert len(set(centers)) == 3
+
+
+def test_booked_quad_half_parks_when_the_exact_machine_position_is_taken(monkeypatch):
+    from orchestrator import mall_builder
+
+    anchor = (3.0, -1.0)
+    booked, free, _ = dense_mall_module_centers(anchor)
+
+    def command(lua):
+        if "ignored_exact" in lua:
+            return ""
+        if "candidate in pairs" in lua:
+            return "NONE"
+        # The booked north machine now exists without a recipe. A different
+        # module remains available, so a fresh allocation would silently move.
+        assert "e and '?'" in lua
+        return "?,-,-,-,requester-chest" if "{" + f"{booked[0]},{booked[1]}" + "}" in lua else "-,-,-,-,-"
+
+    client = SimpleNamespace(command=command)
+    assert mall_builder.preview_quad_mall_allocation(
+        client, "nauvis", "chemical-science-pack", anchor, include_unconfigured=True,
+    ) == (free, "top")
+    monkeypatch.setattr(mall_builder, "_submit", lambda *_a, **_k: pytest.fail("wrong half dispatched"))
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:
+        build_quad_mall_stage(
+            client, object(), "nauvis", "player", "chemical-science-pack", {}, anchor,
+            lambda *_a: pytest.fail("wrong half staged"), lambda _message: None,
+            required_allocation=(booked, "top"),
+        )
+    assert deferred.value.code == "compact_mall_allocation_changed"
+
+
+@pytest.mark.parametrize(("item", "allocation", "machine", "blockers"), [
+    # Clearance 93417, layout_551872.json over paired layouts 543861 and 546636.
+    ("advanced-circuit", ((33.5, 43.5), "top"), "assembling-machine-2", {
+        (36, 45), (36, 46), (37, 45), (37, 46),
+    }),
+    # Control 93502, layout_736669.json over an assembler centred at (44.5, 45.5).
+    ("transport-belt", ((42.5, 38.5), "bottom"), "assembling-machine-1", {
+        (x, y) for x in range(43, 46) for y in range(44, 47)
+    }),
+])
+def test_quad_allocation_rejects_captured_footprint_overlap(
+    monkeypatch, item, allocation, machine, blockers,
+):
+    from orchestrator import mall_builder
+
+    group = allocation[1]
+    state = ("-", "-", "-") if group == "top" else ("iron-gear-wheel", "-", "requester-chest")
+    monkeypatch.setattr(
+        mall_builder, "_quad_mall_state",
+        lambda _client, _surface, center, **_k: (
+            state if center == allocation[0] else ("inserter", "inserter", "requester-chest")
+        ),
+    )
+    monkeypatch.setattr(mall_builder.live_base, "entity_at", lambda *_a: None)
+    client = SimpleNamespace(command=lambda _lua: ";".join(f"{x},{y}" for x, y in blockers))
+    options = {"required_allocation": allocation, "machine_name": machine}
+
+    assert mall_builder.preview_quad_mall_allocation(
+        client, "nauvis", item, (0, 0), **options,
+    ) is None
+
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", SimpleNamespace(projects={}))
+    monkeypatch.setattr(builder, "_quad_bootstrap_mall_enabled", lambda *_a: True)
+    monkeypatch.setattr(builder, "quad_mall_project_bill", lambda *_a, **_k: pytest.fail("blocked footprint billed"))
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:
+        builder._reserve_compact_mall_project(
+            client, "nauvis", "player", item, SimpleNamespace(spec={"machine": machine}),
+            None, lambda _message: None, reference_point=(0, 0),
+        )
+    assert deferred.value.code == "compact_mall_allocation_changed"
+
+    monkeypatch.setattr(mall_builder, "_submit", lambda *_a, **_k: pytest.fail("blocked footprint submitted"))
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:
+        build_quad_mall_stage(
+            client, object(), "nauvis", "player", item, {}, (0, 0),
+            lambda *_a: pytest.fail("blocked footprint staged"), lambda _message: None,
+            **options,
+        )
+    assert deferred.value.code == "compact_mall_allocation_changed"
+
+    client.command = lambda _lua: ""
+    assert mall_builder.preview_quad_mall_allocation(
+        client, "nauvis", item, (0, 0), **options,
+    ) == allocation
 
 
 def test_quad_top_admission_parks_when_power_cannot_stage(monkeypatch) -> None:

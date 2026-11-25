@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 
 import json
+import math
 import os
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -44,6 +45,34 @@ def plan_material_bill(plan: Mapping[str, object]) -> dict[str, int]:
 
 
 @dataclass(frozen=True)
+class CompactCellClaim:
+    allocation: tuple[tuple[float, float], str]
+    demand_slot: bool = False
+    dispatch_started: bool = False
+
+    def __post_init__(self) -> None:
+        position, group = self.allocation
+        if (len(position) != 2 or not all(type(value) in (int, float) and math.isfinite(value) for value in position)
+                or group not in {"top", "bottom", "left", "right"}
+                or type(self.demand_slot) is not bool or type(self.dispatch_started) is not bool):
+            raise MaterialReservationError("Invalid compact mall cell claim")
+
+    @property
+    def quad(self) -> bool:
+        return self.allocation[1] in {"top", "bottom"}
+
+    def to_dict(self) -> dict:
+        position, group = self.allocation
+        return {"position": list(position), "group": group, "demand_slot": self.demand_slot,
+                "dispatch_started": self.dispatch_started}
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, object]) -> CompactCellClaim:
+        return cls((tuple(payload["position"]), payload["group"]),
+                   payload["demand_slot"], payload["dispatch_started"])
+
+
+@dataclass(frozen=True)
 class MaterialProject:
     project_id: str
     target_item: str | None
@@ -57,6 +86,7 @@ class MaterialProject:
     sequence: int
     hold_until_producing: bool = False
     revision: int = 1
+    compact_cell: CompactCellClaim | None = None
 
     def __post_init__(self) -> None:
         if not self.project_id:
@@ -103,6 +133,7 @@ class MaterialProject:
             "sequence": self.sequence,
             "hold_until_producing": self.hold_until_producing,
             "revision": self.revision,
+            **({"compact_cell": self.compact_cell.to_dict()} if self.compact_cell is not None else {}),
         }
 
     @classmethod
@@ -136,6 +167,7 @@ class MaterialProject:
                 sequence=int(payload["sequence"]),
                 hold_until_producing=bool(payload.get("hold_until_producing", False)),
                 revision=int(payload["revision"]),
+                compact_cell=CompactCellClaim.from_dict(payload["compact_cell"]) if "compact_cell" in payload else None,
             )
         except MaterialReservationError:
             raise
@@ -409,11 +441,20 @@ class MaterialReservationLedger:
         expected_rates: Mapping[str, float | None] | None = None,
         priority: int = 50,
         hold_until_producing: bool = False,
+        compact_cell: CompactCellClaim | None = None,
     ) -> MaterialProject:
         bill = _counts(required, "required")
         sources = source_producers or {}
         rates = expected_rates or {}
         existing = self.projects.get(project_id)
+        old_cell = existing.compact_cell if existing is not None and self._active(existing) else None
+        if compact_cell is not None and old_cell is not None:
+            if compact_cell.demand_slot != old_cell.demand_slot:
+                raise MaterialReservationError(f"Compact mall project {project_id} has a different active scope")
+            if old_cell.dispatch_started and compact_cell.allocation != old_cell.allocation:
+                raise MaterialReservationError(f"Compact mall dispatch requires readback for {project_id}")
+            if old_cell.dispatch_started:
+                compact_cell = old_cell
         sequence = existing.sequence if existing is not None else (
             max((project.sequence for project in self.projects.values()), default=0) + 1
         )
@@ -425,7 +466,7 @@ class MaterialReservationLedger:
             # reused for later builds. Their old consumed bill cannot fund
             # another build; only an explicitly held producer stays active.
             and self._active(existing)
-            and existing.required == bill
+            and (existing.required == bill or (old_cell is not None and old_cell.dispatch_started))
         )
         project = MaterialProject(
             project_id=project_id,
@@ -451,12 +492,46 @@ class MaterialReservationLedger:
                 or (existing.hold_until_producing if existing is not None else False)
             ),
             revision=revision,
+            compact_cell=compact_cell or old_cell,
         )
+        previous = self.projects.copy()
+        if compact_cell is not None:
+            for other in self.projects.values():
+                claim = other.compact_cell
+                if (other.project_id != project_id and other.target_item == target_item and self._active(other)
+                        and other.state != "constructing" and claim is not None
+                        and claim.demand_slot == compact_cell.demand_slot and not claim.dispatch_started):
+                    self.projects[other.project_id] = replace(
+                        other, state="failed", reserved={}, eta_seconds={}, revision=other.revision + 1,
+                    )
         self.projects[project_id] = project
         self._rebalance(stock)
         self.revision += 1
-        self._save()
+        try:
+            self._save()
+        except OSError:
+            self.projects = previous
+            self.revision -= 1
+            raise
         return self.projects[project_id]
+
+    def begin_compact_dispatch(self, project_id: str) -> None:
+        """Persist the dispatch fence before a compact cell can place anything."""
+        project = self.projects.get(project_id)
+        claim = project.compact_cell if project is not None else None
+        if claim is None or claim.dispatch_started or not self._active(project):
+            return
+        self.projects[project_id] = replace(
+            project, state="constructing", compact_cell=replace(claim, dispatch_started=True),
+            revision=project.revision + 1,
+        )
+        self.revision += 1
+        try:
+            self._save()
+        except OSError:
+            self.projects[project_id] = project
+            self.revision -= 1
+            raise
 
     def stock_targets(self) -> dict[str, int]:
         totals: Counter[str] = Counter()

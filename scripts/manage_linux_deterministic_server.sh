@@ -176,8 +176,14 @@ assert_stopped() {
 write_server_files() {
   mkdir -p "$MODS_PATH" "$DATA_ROOT/saves" "$DATA_ROOT/logs" "$DATA_ROOT/script-output"
   write_factorio_runtime_config "$CONFIG_PATH" "$READ_DATA" "$DATA_ROOT" "$UPDATE_THREADS"
-  if [[ ! -f "$SERVER_SETTINGS" ]]; then
-    cat > "$SERVER_SETTINGS" <<'EOF'
+  local autosave_line=""
+  if (( FLEET_MODE )); then
+    # Disposable headless fleet worlds never reload _autosaveN.zip; disabling
+    # periodic blocking autosaves avoids synchronized zlib + disk stalls.
+    autosave_line='  "autosave_interval": 0,'$'\n'
+  fi
+  if (( FLEET_MODE )) || [[ ! -f "$SERVER_SETTINGS" ]]; then
+    cat > "$SERVER_SETTINGS" <<EOF
 {
   "name": "Factorio RL Linux Deterministic Server",
   "description": "Private isolated native Linux deterministic Factorio server",
@@ -185,7 +191,7 @@ write_server_files() {
   "game_password": "",
   "require_user_verification": false,
   "auto_pause": false,
-  "auto_pause_when_players_connect": false
+${autosave_line}  "auto_pause_when_players_connect": false
 }
 EOF
   fi
@@ -256,7 +262,11 @@ sync_mod_copy() {
   [[ "$target_root" != "/" ]] || die "refusing to deploy a mod directly under /"
   mkdir -p "$target_root"
   rm -rf "$target_root/$mod_name"
-  cp -a "$REPO_ROOT/$source_name" "$target_root/$mod_name"
+  if (( FLEET_MODE )); then
+    cp -a --reflink=auto "$REPO_ROOT/$source_name" "$target_root/$mod_name"
+  else
+    cp -a "$REPO_ROOT/$source_name" "$target_root/$mod_name"
+  fi
 }
 
 sync_mod_copy_abs() {
@@ -328,7 +338,11 @@ bootstrap() {
   assert_stopped
   mkdir -p "$DATA_ROOT/saves"
   if [[ ! -f "$SAVE_PATH" ]]; then
-    cp -p "$SOURCE_SAVE" "$SAVE_PATH"
+    if (( FLEET_MODE )); then
+      cp --reflink=auto -p "$SOURCE_SAVE" "$SAVE_PATH"
+    else
+      cp -p "$SOURCE_SAVE" "$SAVE_PATH"
+    fi
   fi
   sync_mod
   ensure_secret
@@ -448,6 +462,9 @@ start_server() {
     --start-server "$SAVE_PATH" --server-settings "$SERVER_SETTINGS" \
     --bind "127.0.0.1:$GAME_PORT" --rcon-bind "127.0.0.1:$RCON_PORT" \
     --rcon-password "$(<"$SECRET_PATH")" --console-log "$DATA_ROOT/logs/factorio-console.log")
+  if (( FLEET_MODE )); then
+    launch+=(--no-log-rotation)
+  fi
   if (( 10#$NICE_LEVEL > 0 )); then
     launch=(nice -n "$NICE_LEVEL" "${launch[@]}")
   fi

@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from jsonschema import Draft7Validator
 
@@ -16,6 +19,7 @@ from orchestrator.mall_bootstrap import (
     bootstrap_external_shortages,
     bootstrap_loan_plan,
     next_bootstrap_step,
+    parse_bootstrap_loan_group,
     promote_bootstrap_loan_plan,
     restore_bootstrap_loan_plan,
 )
@@ -502,6 +506,110 @@ def _telemetry_loan(**overrides) -> MallBootstrapLoan:
     }
     fields.update(overrides)
     return MallBootstrapLoan(**fields)
+
+
+@pytest.mark.parametrize("enabled, supply, crafts, restored", (
+    (False, (0, 0, 0), 0, False), (True, (0, 0, 0), 0, True),
+    (True, (0, 0, 8), 0, False), (True, (0, 8, 0), 0, False),
+    (True, (8, 0, 0), 0, False), (True, None, 0, False), (True, (0, 0, 0), 1, False),
+))
+def test_final_pole_loan_replenishes_only_proven_depleted_credits(tmp_path, monkeypatch, enabled, supply, crafts, restored):
+    from orchestrator import autonomous_builder as builder
+    from orchestrator.material_reservations import MaterialReservationLedger
+
+    pole = "big-electric-pole"
+    monkeypatch.setitem(LINE_RECIPES, pole, {
+        "machine": "assembling-machine-2", "ingredients": ["iron-stick", "steel-plate", "copper-cable"],
+        "amounts": [8, 5, 4], "product_amount": 1, "craft_time": 0.5,
+    })
+    loan = _telemetry_loan(
+        target_item=pole, current_recipe=pole, step_recipe=pole, target_count=2, spare_target_count=2,
+        step_target_count=2, step_required_crafts=2, step_minimum_crafts=2,
+        completed_step_targets=(("iron-stick", 16),),
+    )
+    stock = {"iron-plate": 100, "steel-plate": 100, "copper-cable": 100}
+    broad_stock = {**stock, "iron-stick": 16}  # Another requester's WIP cannot feed this loan.
+    ledger = MaterialReservationLedger(tmp_path / "script-output", episode_id="loan-test", surface="nauvis", force="player")
+    ledger.declare("another-project", {"steel-plate": 7}, stock)
+    revision = ledger.revision
+    monkeypatch.setattr(builder, "_LOAN_INPUT_RECOVERY_ENABLED", enabled)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    for name, fake in {
+        "_bootstrap_loan_stock": lambda *_: (broad_stock, broad_stock),
+        "_bootstrap_loan_products_finished": lambda *_: 40 + crafts,
+        "_missing_chemical_ladder_predecessor": lambda *_: None,
+        "_emit_loan_cell_telemetry": lambda *_a, **_kw: None,
+        "_deliver_cell_ingredients": lambda *_: None,
+        "_loan_machine_status": lambda *_: "item_ingredient_shortage",
+        "consume_wait": lambda *_: None,
+    }.items():
+        monkeypatch.setattr(builder, name, fake)
+    monkeypatch.setattr(builder.time, "sleep", lambda _: None)
+    monkeypatch.setattr(builder.live_base, "game_tick", lambda *_: 500)
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_: stock)
+    monkeypatch.setattr(builder.live_base, "loan_cell_input_supply", lambda *_: supply)
+    plans = []
+    monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, plan, *_: plans.append(plan))
+    client = SimpleNamespace(command=lambda *_: "")
+
+    builder._submit_bootstrap_loan(client, object(), "nauvis", "player", loan, lambda _: None)
+
+    assert ledger.revision == revision
+    if not restored:
+        assert not plans
+        return
+    requester, machine, _provider = plans[0]["phases"][0]["actions"]
+    assert loan.live_group in requester["clear_logistic_groups"]
+    assert machine["recipe"] == "iron-stick"
+    tag = requester["logistic_sections"][0]["group"]
+    original, target, count, spare, side, step, stock_target, baseline, required, minimum, credits = parse_bootstrap_loan_group(tag)
+    assert (step, stock_target, required, credits) == ("iron-stick", 16, 8, ())
+    resumed = MallBootstrapLoan(original, target, count, side, loan.requester_position, step,
+                                spare_target_count=spare, step_recipe=step, step_target_count=stock_target,
+                                step_baseline_finished=baseline, step_required_crafts=required,
+                                step_minimum_crafts=minimum, completed_step_targets=credits, observed_group=tag)
+    builder._submit_bootstrap_loan(client, object(), "nauvis", "player", resumed, lambda _: None)
+    assert len(plans) == 1
+
+
+def test_loan_input_supply_counts_only_delivery_to_its_requester():
+    from orchestrator.live_base import loan_cell_input_supply
+
+    lupa = pytest.importorskip("lupa")
+    lua = lupa.LuaRuntime()
+    commands = []
+    lua.globals().report = commands.append
+    lua.execute("""
+        local force={}; local inventory={get_item_count=function(_) return 0 end}
+        local point={logistic_network={get_item_count=function(_) return 0 end},
+                     targeted_items_deliver={{name='iron-stick',count=8},{name='steel-plate',count=4}}}
+        local chest={force=force,get_inventory=function(_) return inventory end,
+                     get_logistic_point=function(_) return point end}
+        local machine={force=force,position={39.5,45.5},status=4,products_finished=40,
+                       get_recipe=function() return {name='big-electric-pole'} end,
+                       get_inventory=function(_) return inventory end}
+        local surface={find_entities_filtered=function(q)
+            if q.type=='logistic-container' then return {chest} end
+            if q.type=='assembling-machine' then return {machine} end
+            return {}
+        end}
+        game={surfaces={nauvis=surface},forces={player=force}}
+        defines={inventory={chest=1,crafter_input=2},entity_status={item_ingredient_shortage=4},
+                 logistic_member_index={logistic_container=1}}
+        rcon={print=report}
+    """)
+
+    def command(text):
+        lua.execute(text.removeprefix("/sc "))
+        return commands.pop()
+
+    client = SimpleNamespace(command=command)
+    assert loan_cell_input_supply(client, "nauvis", "player", (36.5, 45.5), (39.5, 45.5),
+                                  "big-electric-pole", "iron-stick", 40) == (0, 0, 8)
+    assert loan_cell_input_supply(client, "nauvis", "player", (36.5, 45.5), (39.5, 45.5),
+                                  "other-recipe", "iron-stick", 40) is None
+    assert loan_cell_input_supply(client, "nauvis", "player", (36.5, 45.5), (39.5, 45.5),
+                                  "big-electric-pole", "iron-stick", 39) is None
 
 
 def test_loan_cell_telemetry_names_missing_ingredient_pool_and_loans(

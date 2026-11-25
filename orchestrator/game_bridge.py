@@ -7,10 +7,13 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from tools.rcon_client import RconClient
 from tools.runtime_namespace import DETERMINISTIC_RUNTIME, resolve as resolve_runtime
+
+if TYPE_CHECKING:
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger
 
 SNAPSHOT_SUBDIR = Path("factorio_mod") / "snapshots"
 GHOST_OBSERVATION_SUBDIR = Path("factorio_mod") / "ghost_observations"
@@ -66,6 +69,7 @@ class GameBridge:
         # The runtime selects the mod namespace: command prefix and script-output
         # root. The default preserves the original deterministic wire contract.
         self._namespace = resolve_runtime(runtime)
+        self.bootstrap_districts: BootstrapDistrictLedger | None = None
         if not self.script_output.is_dir():
             raise BridgeError(f"script-output directory not found: {self.script_output}")
         if retain_reports < 1:
@@ -149,6 +153,7 @@ class GameBridge:
     ) -> Path:
         directory = self.script_output / subdir
         deadline = time.monotonic() + timeout
+        sleep_seconds = min(0.01, self._poll_interval)
         while time.monotonic() < deadline:
             if directory.is_dir():
                 fresh: list[tuple[int, str, Path]] = []
@@ -173,7 +178,8 @@ class GameBridge:
                         return candidate
                     except (json.JSONDecodeError, OSError):
                         pass
-            time.sleep(self._poll_interval)
+            time.sleep(sleep_seconds)
+            sleep_seconds = min(self._poll_interval, sleep_seconds * 2.0)
         raise BridgeError(
             f"Timed out after {timeout:.0f}s waiting for a new or updated file in {directory}. "
             "Is the mod loaded and the server unpaused (auto_pause off with zero players)?"

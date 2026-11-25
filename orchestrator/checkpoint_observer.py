@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
-from orchestrator.checkpoint_milestones import FactorySnapshot, ITEM_PRODUCTION_BASIS
+from orchestrator.checkpoint_milestones import FactorySnapshot, ITEM_PRODUCTION_BASIS, OBSERVED_PRODUCTION_ITEMS
 from tools.rcon_client import RconError
 from orchestrator import live_base
 from orchestrator.baseline_production import BASELINE_MACHINES
@@ -562,7 +562,7 @@ class LiveCheckpointObservationAdapter:
         lua = (
             f"local s=game.surfaces[{json.dumps(self.surface)}];local f=game.forces[{json.dumps(self.force)}];"
             "local stats=f.get_item_production_statistics(s);local counts={};"
-            "for _,item in ipairs({'plastic-bar','advanced-circuit'}) do counts[item]=stats.get_input_count(item) end;"
+            "for _,item in ipairs(" + json.dumps(list(OBSERVED_PRODUCTION_ITEMS)).replace("[", "{").replace("]", "}") + ") do counts[item]=stats.get_input_count(item) end;"
             "rcon.print(helpers.table_to_json({tick=game.tick,surface=s.index,force=f.index,counts=counts}))"
         )
         try:
@@ -582,7 +582,7 @@ class LiveCheckpointObservationAdapter:
         scope = json.dumps([self.surface, result["surface"], self.force, result["force"]], separators=(",", ":"))
         return {item: {"produced": result["counts"][item], "counter_basis": ITEM_PRODUCTION_BASIS,
                        "counter_scope": scope, "counter_generation": 0, "sample_tick": result["tick"]}
-                for item in ("plastic-bar", "advanced-circuit")}
+                for item in OBSERVED_PRODUCTION_ITEMS}
 
     def _plastic(self, client: Any) -> Any:
         """Plastic telemetry for c5-v2 and c6a-v1 in one read; None when the read fails (both stay unknown).

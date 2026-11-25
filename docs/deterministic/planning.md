@@ -415,6 +415,12 @@ gated separately and is not changed by the release.
   when possible. If the missing dependency requires a furnace, fluid stage,
   extraction, or another external capability, it restores the active loan,
   establishes that capability, and only then borrows a slot again.
+  A final step with zero crafts may reopen a credited prerequisite after the
+  assembler reports ingredient shortage. The loan checks allocatable stock,
+  physically local inputs, reachable stock and deliveries assigned to its
+  requester. All four counts must be zero before it can replace the credit
+  and persist a bounded replenishment step under the same loan identity.
+  The resumed step needs observed crafts or transferable stock to advance.
   Logistic chest promotion has an additional recipe gate: passive-provider and
   requester chests first establish the dedicated steel-plate capability, then
   wait for a working steel-chest mall batch or its exact stocked chest seed,
@@ -654,6 +660,9 @@ gated separately and is not changed by the release.
   are unavailable. Long-reach routes check
   complete 2x2 footprints and the shorter endpoint's wire reach, and remain
   subject to the same material reservation and observed-connectivity gates.
+  Bridges also clear exact booked replacement and transport tiles in the
+  active bootstrap district ledger. Broader growth and service envelopes
+  permit service placements where the district has no booked footprint.
 - The base has one primary electric grid: every new pole, substation, roboport,
   mine, and production district connects to the highest-generation network.
   Capacity telemetry measures that same network, never a nearer island.

@@ -363,3 +363,215 @@ def test_a_world_whose_runner_has_ended_is_finishing_not_unstable(tmp_path):
 def test_an_admitted_world_not_yet_created_by_prepare_is_starting(tmp_path):
     # Caught live: a reserved job's world directory did not exist yet, and each admission was cut back.
     assert not _world_unstable(tmp_path / "not-created-yet", 600)
+
+
+def test_terminal_reserved_job_holds_slot_without_triggering_runner_unstable(tmp_path):
+    # Caught live 2026-11-25 11:47 IST (ackit-198): one infrastructure_failure job that retained
+    # admission_reserved=True was polled as an active world and collapsed target 14 -> 4.
+    import os
+    import time
+
+    registry = tmp_path / "experiments"
+    cohort = registry / "ackit"
+    cohort.mkdir(parents=True)
+    dead_world = tmp_path / "dead-world"
+    dead_world.mkdir()
+    old = time.time() - 3600
+    os.utime(dead_world, (old, old))
+    live_world = world(tmp_path, "live-world", "speed=2.0", 118)
+    now = time.time()
+    (cohort / "job-status.json").write_text(json.dumps({
+        "name": "ackit",
+        "updated": now,
+        "jobs": [
+            {"id": "failed-port", "status": "infrastructure_failure", "admission_reserved": True,
+             "world": str(dead_world)},
+            {"id": "healthy", "status": "running", "admission_reserved": True,
+             "world": str(live_world), "started": now - 300},
+        ],
+    }))
+    found = host.discover(registry, now=now)
+    assert len(found) == 1
+    assert found[0].running == 2  # conservative slot reservation preserved
+    assert found[0].worlds == [live_world]  # dead terminal world not polled for liveness
+    metrics = host.measure(found, window_s=180)
+    assert metrics["unstable"] == []
+
+
+def test_pre_boot_status_files_are_ignored_after_reboot(tmp_path, monkeypatch):
+    # Caught live 2026-11-25 14:01 IST: pre-reboot job-status.json stayed <900s stale after reboot
+    # and flagged 15 dead pre-boot running rows as runner_unstable.
+    registry = tmp_path / "experiments"
+    cohort = registry / "ackit"
+    cohort.mkdir(parents=True)
+    boot_epoch = 2_000_000_000.0
+    monkeypatch.setattr(host, "_host_boot_time", lambda: boot_epoch)
+    (cohort / "job-status.json").write_text(json.dumps({
+        "name": "ackit",
+        "updated": boot_epoch - 30.0,
+        "jobs": [{"id": "pre-boot", "status": "running", "admission_reserved": True,
+                  "world": str(tmp_path / "w")}],
+    }))
+    assert host.discover(registry, now=boot_epoch + 120.0) == []
+
+
+def test_ephemeral_port_overlap_and_tcp_listen_rejection(tmp_path, monkeypatch):
+    import socket
+    from tools import laya_regression_scheduler as reg
+
+    assert reg.ephemeral_port_overlap({"game_port_base": 44000, "rcon_port_base": 44300}, 198,
+                                      ephemeral=(32768, 60999)) == ["game_port_base", "rcon_port_base"]
+    assert reg.ephemeral_port_overlap({"game_port_base": 24000, "rcon_port_base": 24300}, 198,
+                                      ephemeral=(32768, 60999)) == []
+    monkeypatch.setattr(reg, "ephemeral_port_range", lambda: (32768, 60999))
+    with pytest.raises(ValueError, match="ephemeral outgoing ports"):
+        reg.validate_port_ranges({"game_port_base": 44000, "rcon_port_base": 44300}, 198, reject_ephemeral=True)
+
+    # SO_REUSEADDR must still reject an active TCP LISTEN socket on rcon_port.
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    try:
+        busy_tcp = listener.getsockname()[1]
+        udp_probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_probe.bind(("127.0.0.1", 0))
+        free_udp = udp_probe.getsockname()[1]
+        udp_probe.close()
+        assert reg.ports_free(free_udp, busy_tcp) is False
+    finally:
+        listener.close()
+
+
+def _stalled_cohort(registry: Path, *, now: float, last_admit: float, until: str = "2099-01-01T00:00:00+05:30") -> Path:
+    cohort = registry / "laya-stalled"
+    cohort.mkdir(parents=True, exist_ok=True)
+    (cohort / "regression.json").write_text(json.dumps(
+        {"game_port_base": 21000, "rcon_port_base": 21300, "until": until}))
+    (cohort / "job-status.json").write_text(json.dumps({"updated": now, "last_admit": last_admit, "jobs": [
+        {"id": "done", "status": "completed"}, {"id": "failed", "status": "infrastructure_failure"},
+        {"id": "head", "status": "queued"}, {"id": "next", "status": "queued"}]}))
+    (cohort / "coordinator-health.json").write_text(json.dumps({"pid": 4242, "state": "running", "wall": now}))
+    return cohort
+
+
+def test_admission_stall_names_the_head_job_whose_ports_are_taken(tmp_path):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - 700)
+    probed = []
+    def taken(game, rcon):
+        probed.append((game, rcon))
+        return False
+    stalls = host.admission_stalls(registry, now, ports_free=taken, process_start=lambda pid: now - 3600,
+                                   holders=lambda game, rcon: [f"udp *:{game} cloudflared"])
+    assert probed == [(21002, 21302)]  # the first queued job's index, not the first job's
+    assert stalls == [{"cohort": "laya-stalled", "job": "head", "job_index": 2, "game_port_udp": 21002,
+                       "rcon_port_tcp": 21302, "idle_seconds": 700, "queued": 2,
+                       "holders": ["udp *:21002 cloudflared"]}]
+
+
+@pytest.mark.parametrize("case", ["recent_admit", "ports_free", "fresh_coordinator", "dead_coordinator", "past_deadline"])
+def test_admission_stall_stays_quiet_without_a_blocked_idle_head_job(tmp_path, case):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - (300 if case == "recent_admit" else 700),
+                    until="2020-01-01T00:00:00+05:30" if case == "past_deadline" else "2099-01-01T00:00:00+05:30")
+    start = {"fresh_coordinator": now - 120, "dead_coordinator": None}.get(case, now - 3600)
+    stalls = host.admission_stalls(registry, now, ports_free=lambda game, rcon: case == "ports_free",
+                                   process_start=lambda pid: start, holders=lambda game, rcon: [])
+    assert stalls == []
+
+
+def test_admission_stall_probe_sees_a_held_udp_game_port(tmp_path):
+    import socket
+    holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    holder.bind(("127.0.0.1", 0))
+    try:
+        port = holder.getsockname()[1]
+        assert host._ports_free(port, port) is False
+    finally:
+        holder.close()
+    assert host._ports_free(port, port) is True
+
+
+def test_cycle_publishes_admission_stalls_for_the_supervisor(tmp_path, monkeypatch):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - 900)
+    monkeypatch.setattr(host, "_process_start_epoch", lambda pid: now - 3600)
+    monkeypatch.setattr(host, "_ports_free", lambda game, rcon: False)
+    monkeypatch.setattr(host, "_port_holders", lambda game, rcon: ["udp *:21002"])
+    report = host.cycle(_config(), {"target": 4, "mode": "performance"}, registry=registry,
+                        root=tmp_path / "host", now=now)
+    assert report["admission_stalls"][0]["job"] == "head" and "admission_stall" in report["observed_constraints"]
+    assert json.loads((tmp_path / "host" / "target.json").read_text())["admission_stalls"] == report["admission_stalls"]
+
+
+def test_total_ups_scales_with_active_slots_and_prefers_higher_aggregate_ups(tmp_path):
+    # Measure 13 of 15 active 2x worlds (2 preparing/warming up): Total UPS must
+    # scale mean_UPS * active_slots instead of undercounting by sample count.
+    worlds = [world(tmp_path, f"w{i}", "speed=2.0", 110.0) for i in range(13)]
+    metrics = host.measure([host.Cohort("c", tmp_path, 0, 15, 20, 0, worlds)], window_s=180)
+    assert metrics["active_slots"] == 15
+    assert metrics["ups_samples"] == 13
+    assert metrics["total_ups"] == pytest.approx(55.0 * 15)
+    assert metrics["measured_total_ups"] == pytest.approx(110.0 * 15)
+
+    # 110 x 9 (990) -> 105 x 12 (1260): keep climbing when Total UPS increases.
+    config = _config(start_slots=9, max_slots=24, step=3, min_ups_p95=50.0, min_ups_p98=41.5,
+                     growth_margin_ups=0.0, min_total_ups_gain=0.0, window_seconds=60)
+    state = {"target": 9, "mode": "performance"}
+    t, reason, state = choose(config, state, _metrics(active_slots=9, ups_samples=8, ups_p95=55.0, ups_p98=54.0,
+                                                      ups_mean=55.0, total_ups=55.0 * 9), now=100)
+    assert (t, reason) == (12, "trial_increase")
+    t, reason, state = choose(config, state, _metrics(active_slots=12, ups_samples=10, ups_p95=52.5, ups_p98=51.0,
+                                                      ups_mean=52.5, total_ups=52.5 * 12), now=160)
+    assert (t, reason) == (12, "trial_window")
+    t, reason, state = choose(config, state, _metrics(active_slots=12, ups_samples=10, ups_p95=52.5, ups_p98=51.0,
+                                                      ups_mean=52.5, total_ups=52.5 * 12), now=220)
+    assert (t, reason) == (15, "trial_increase")
+    assert state["sweet_spot"] == 12
+
+    # 110 x 17 (1870) vs 100 x 18 (1800): revert to 17 when Total UPS drops.
+    config1 = _config(start_slots=17, max_slots=24, step=1, min_ups_p95=50.0, min_ups_p98=41.5,
+                      growth_margin_ups=0.0, min_total_ups_gain=0.0, window_seconds=60)
+    state1 = {"target": 17, "mode": "performance"}
+    t, reason, state1 = choose(config1, state1, _metrics(active_slots=17, ups_samples=15, ups_p95=55.0, ups_p98=54.0,
+                                                         ups_mean=55.0, total_ups=55.0 * 17), now=100)
+    assert (t, reason) == (18, "trial_increase")
+    t, reason, state1 = choose(config1, state1, _metrics(active_slots=18, ups_samples=15, ups_p95=50.0, ups_p98=49.0,
+                                                         ups_mean=50.0, total_ups=50.0 * 18), now=160)
+    assert (t, reason) == (18, "trial_window")
+    t, reason, state1 = choose(config1, state1, _metrics(active_slots=18, ups_samples=15, ups_p95=50.0, ups_p98=49.0,
+                                                         ups_mean=50.0, total_ups=50.0 * 18), now=220)
+    assert (t, reason) == (17, "sweet_spot")
+    assert state1["sweet_spot"] == 17
+
+
+def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files(tmp_path, monkeypatch):
+    import os
+    import time
+
+    registry = tmp_path / "experiments"
+    archived = registry / "laya-archived"
+    archived.mkdir(parents=True)
+    archived_status = archived / "job-status.json"
+    archived_status.write_text("{not-json-must-not-be-read", encoding="utf-8")
+    (archived / "regression.json").write_text(json.dumps({
+        "until": "2099-01-01T00:00:00+05:30", "game_port_base": 21000, "rcon_port_base": 21300,
+    }), encoding="utf-8")
+    (archived / "coordinator-health.json").write_text(json.dumps({"state": "stopped", "pid": 999999}), encoding="utf-8")
+    old = time.time() - 7200
+    os.utime(archived_status, (old, old))
+
+    read_calls = []
+    real_read = host._read_json
+    def spy_read(path, fallback):
+        read_calls.append(path)
+        return real_read(path, fallback)
+    monkeypatch.setattr(host, "_read_json", spy_read)
+
+    assert host.discover(registry, stale_seconds=900) == []
+    assert archived_status not in read_calls
+    assert host.admission_stalls(registry, time.time(), process_start=lambda pid: None) == []
+    assert archived_status not in read_calls

@@ -1268,3 +1268,60 @@ off, no push, controller freezes untouched. Local evidence:
 - What: Codex (gpt-6.1-sol) final review of 0d3ce49d returned "safe after follow-up fixes", no revert, no P0. Fixed in `f0999bef`: C5 ends open windows on any observed clock rollback, including samples without a plastic counter (P1), and caps record windows kept before the first target declaration at 64, reading unknown past the cap (P2). Both are inside the fold, so bounded and full histories still agree. Ledgers from `b35b85d7` still validate. c5-v4 is kept; no cohort has measured it.
 - Evidence: the review's c5-v4 exactness check passed over 100 adversarial streams and 500 restart round trips. The new regressions fail before and pass after. Fast gate 2,321 passed, 1 skipped.
 - Lifecycle: none for running cohorts. Seed-85382 smoke check still open (see the previous entry).
+
+## [2026-11-20 07:18 IST] Laya observation and service-kit planning
+- Deterministic Laya reads skip 3,969 terrain queries per observation and record the time spent reading factory facts. Service options expose the last matching construction bill shortfall. The optional kit-stock preference retains seeded exploration.
+- The Lua fixture preserved the remaining facts. Offline re-scoring of seed 85614 lowered the repeated service choice from 4.42% to 0.80%. Verification passed 180 focused checks and 2,141 fast checks, with one skip.
+- The [performance plan](docs/rl/Laya_Performance_Plan_2026-11-20.md) records the same-tick benchmark, live speed comparison, and sustained production trial. Use matching Python and Lua query sources in a new frozen runner after the active campaigns.
+
+## 2026-11-20 23:54 IST — Short pole hops recovered in shared bridge search
+- The fixed-hop search missed a legal route when all eight- and nine-tile exits were blocked. Its fallback now tests legal wire lengths on the same surveyed grid and keeps the blocked tile and wire limits.
+- A regression using recorded copper bridge endpoints and synthetic blockers failed before the fix. It now finds a legal chain. A fully blocked synthetic corridor still refuses. Focused verification passed 97 checks. Fast verification passed 2,142 with one skip.
+- Existing cohort evidence identifies repeated copper-foundation routes but lacks the blocked-tile maps. Native efficacy remains unverified. Validate in a fresh matched disposable cohort using the same mods and engine.
+
+## 2026-11-21 08:53 IST — Retirement receipts distinguish observed waits
+- All 53 `retirement_pending` calls in the completed power-bridge cohort were for submitted replacements still provisioning. The receipt now reports a waiting state for known unreleased replacement stages. The lifecycle, success criterion, and retry policy are unchanged.
+- Evidence: 70 focused checks and 2,142 fast checks passed with one skip. Future frozen runners carry the corrected receipt. The active 2×/4× pacing cohort uses its original snapshot.
+
+## 2026-11-22 08:06 IST — Steel seed refusals identify failed site checks
+
+- Both 93009 arms spent roughly eight combined operation minutes searching for compact steel before plastic. Site waits now retain the iron-bearing belt census, occupied and reserved candidate counts, four sampled belt refusals, and the outcome of the existing single mined fallback. Existing site enumeration and the ore and placement validators govern the choice.
+- Two regression cases cover no observed feeder and every candidate rejected. The focused suites passed 44 checks. Fast verification passed 2,143 checks with one skip.
+- Lifecycle requires fresh Python runners to collect the new receipts. A native trace that demonstrates a missed legal site is still needed to justify widening the search.
+
+## 2026-11-22 08:17 IST — Finite mall loans replenish a verified depleted input
+
+- Seed 93010's terminal pole loan had credit for 16 sticks and zero local, reachable or transferable supply. A zero-craft final step can now reopen its borrowed cell's prerequisite after an atomic inventory, status and targeted-delivery read confirms depletion. A resumed prerequisite needs actual crafts or transferable stock to advance.
+- The pole fixture reopens eight iron-stick crafts on the same tagged cell and resumes without a second submission after restart. Cases with local, reachable, incoming or unknown supply and with existing final craft progress preserve the configured step. The read-only owner projection preserves foreign holds. The targeted tests passed, and the fast gate passed 2,143 checks with one skip.
+- Lifecycle requires a fresh frozen Python runner. The matched trial includes the same steel-site diagnostics in both arms and measures native replenishment, craft and stock outcomes.
+
+## 2026-11-22 18:45 IST — Compact mall construction retains its booked half
+
+- The five-run C7 review measured zero chemical packs produced or consumed and zero labs. Control 93304 retained three concurrent chemical-science bills after its compact allocation changed. The shared planner now carries the exact half through prerequisite work, rebalances superseded unsubmitted bills in one ledger update and persists dispatch before the native call. Completion uses progress at the booked machines.
+- Measurement-only mission receipts report zero active research families. The coordinator preserves separately what the runner observed, including starting eligibility. A full-origin run can declare a strict stop.
+- The fast gate passed 2,148 checks with one skip. A paused copy of the exact cohort source verified that Mining Productivity 4 can be queued and requires production science as well as chemical science. Next use fresh frozen runners for a matched research-enabled smoke. Native C7 remains unverified.
+
+## 2026-11-23 12:22 IST — Test district clearance on the research-enabled C7 baseline
+
+- The 48-job district replication reached strict C6 in 10/24 clearance runs and 4/24 controls. Both arms of the separate C7 smoke built labs and produced and consumed zero chemical packs. This trial applies the verified power routing change to the research-enabled compact-claim baseline and measures the first unmet production or lab dependency.
+- The integration fast suite passed 2,148 checks with one skip. Lifecycle uses fresh frozen disposable C0 jobs under host admission.
+
+## 2026-11-23 14:00 IST — Preflight the full compact mall footprint before booking it
+
+- Clearance 93417's quad substation overlapped four earlier paired placements. Control 93502's quad assembler overlapped a standing assembler. Captured layouts reproduce both invalid selections.
+- Paired and quad allocation now checks the entire generated footprint before reserving materials, then checks again before placement. An invalid booked half defers at that allocation while a fresh selection can consider another candidate. Exact same-force replays keep existing shared hardware eligible.
+- The focused run passed 169 tests. The fast gate passed 2,148 tests with one skip. Use fresh frozen Python runners for the matched live trial. Alternate bay availability, compact dispatch recovery, and C7 impact still need native evidence.
+
+## 2026-11-23 23:03 IST — Preserve lab ownership and complete C6 decision journals in checkpoints
+
+- The retained C6 sources restored 258 and 257 sidecars with all digests intact. Their payloads were under 1 MiB each. The prior file bound was 256, and the ownership registry did not recognize the lab packet file.
+- Restart state v5 registers and validates episode-scoped lab packets. The file bound is 512 and the raw and serialized byte limits remain enforced. Older bundles are readable.
+- The focused suites passed 103 checks. The fast gate passed 2,150 checks with one skip. Lifecycle uses fresh frozen disposable capture runners. Native capture and independent reload are pending.
+
+## 2026-11-25 — Integrate the Laya runtime and storage work with main
+
+- The merge preserves main's operation-session semantics, seedless producer funding, and starter provider recovery. It adds the tested Laya work through `cf454313`, including the multi-site routing and compact-cell legality, observation and scheduler performance, and terminal scratch retention changes.
+- District clearance reached strict C6 in 13/24 versus 5/24 and 10/24 versus 4/24 across two full-origin trials. The AC batch-and-slots combination improved C6 in three matched comparisons, with earlier milestone regressions in two comparisons. Their settings are opt-in. Depleted-input recovery also stays opt-in after reaching C6 in 7/24 versus 9/24. The retirement retry-horizon and finite-credit trials remain on their side branches.
+- Placed-rung credit increased sulfur-stage attachment from 0/66 to 25/66 on the completed ladder cohort. Strict C7 remained 0/66 in every arm. The ladder, engine batch, AC promotion, fast loan polling, and dead-retry preferences remain available as trial variants.
+- Verification on the integrated tree passed 2,418 fast checks with 19 skips under Python 3.13, 116 Lua tests, and syntax checks for all generated runtime mods. Native merged-candidate gameplay remains unmeasured.
+- The integrated Python and Lua changes apply to a newly frozen disposable run with a matching mod build. Existing campaign copies keep their frozen inputs. No service, server, save, or installed mod was changed by the merge.

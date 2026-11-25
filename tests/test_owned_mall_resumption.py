@@ -67,6 +67,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(live_base, 'requester_logistic_groups', lambda *_a: tuple(world.groups))
     monkeypatch.setattr(live_base, 'pole_network_id', lambda *_a: 1)
     monkeypatch.setattr(live_base, 'network_generation_kw', lambda *_a: 1000)
+    monkeypatch.setattr(live_base, 'occupied_tiles', lambda *_a, **_k: set())
     monkeypatch.setattr(mall_builder, '_choose_slot', lambda *_a, **_k: (origin, 'right'))
     # The deterministic footprint legality survey (main b30d2ede) is not under test here: the slot is clear.
     monkeypatch.setattr(mall_builder, 'mall_cell_footprint_conflicts', lambda *_a: ())
@@ -128,7 +129,7 @@ def test_interrupted_build_resumes_in_place_through_real_produce(rig, monkeypatc
     monkeypatch.setattr(ab, '_service_bootstrap_loan', lambda *_a: None)
     monkeypatch.setattr(ab, '_effective_mall_stock_gate', lambda *_a, **kw: kw['requested'])
     monkeypatch.setattr(ab, '_allocate_dynamic_belt_capacity', lambda *_a, **kw: False)
-    monkeypatch.setattr(ab, '_complete_material_producer', lambda *_a: None)
+    monkeypatch.setattr(ab, '_complete_material_producer', lambda *_a, **_k: None)
     monkeypatch.setattr(ab, '_tag_finite_mall_cells', lambda *_a: None)
     monkeypatch.setattr(ab, 'MANAGED_INTERMEDIATE_SOURCES', {})
     monkeypatch.setattr(ab, '_refresh_mall_cell', lambda *_a, **kw: provider)

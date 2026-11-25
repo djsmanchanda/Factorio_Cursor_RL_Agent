@@ -74,11 +74,23 @@ class FakeSession:
 
 
 def test_loop_runs_operations_and_records_each_outcome(tmp_path):
-    import json
+    class OpsWorld(FakeWorld):
+        queries = 0
+
+        def query(self):
+            raise AssertionError("deterministic ops must not request the geometry survey")
+
+        def query_operations(self):
+            self.queries += 1
+            facts = super().query()
+            del facts["resources"]
+            return facts
+
     session = FakeSession()
-    summary = run(FakeWorld(), GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=6, measure_ticks=600,
+    world = OpsWorld()
+    summary = run(world, GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=6, measure_ticks=600,
                   seed=3, run_id="t", session=session)
-    assert summary["decisions"] == 6 and session.calls
+    assert summary["decisions"] == 6 and session.calls and world.queries == 12
     ref = summary["runtime_components"]
     assert ref["state"] == "known"
     journal_rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
@@ -86,7 +98,9 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     assert journal_rows[-1]["runtime_components"] == ref
     rows = [json.loads(l) for l in (tmp_path / "decision-states.jsonl").read_text().splitlines()]
     assert len(rows) == 6 and all("outcome" in r and "distribution" in r for r in rows)
+    assert all("distribution" not in r["choice"] for r in rows)
     assert all(r["outcome"]["typed_outcome"]["version"] == 1 for r in rows)
+    assert all(r["outcome"]["timing"]["observation_wall_seconds"] >= 0 for r in rows)
 
 
 def test_mall_slots_wait_for_their_plates_and_borrowing_for_slots():
@@ -148,6 +162,25 @@ def test_retire_starter_is_offered_after_the_foundation_until_released():
     # Through the real receipt: a stringified result once crashed the next menu (live 2026-10-15).
     released = base + [receipt("retire_starter", {"recipe": "iron-plate"}, {"lifecycle": "released", "submitted": True})]
     assert "op.retire_starter.iron-plate" not in {o["option_id"] for o in compile_options(BOARD, released)["options"]}
+
+
+def test_retirement_receipt_reports_a_submitted_unreleased_replacement_as_waiting():
+    from orchestrator.operation_session import receipt
+    from training.laya_operation_outcome import normalize
+    from training.laya_ops_runner import operation_faults
+
+    params = {"recipe": "iron-plate"}
+    waiting = receipt("retire_starter", params, {"submitted": True, "lifecycle": "provisioning"})
+    unsubmitted = receipt("retire_starter", params, {"submitted": False, "lifecycle": "provisioning"})
+    completed = receipt("retire_starter", params, {"submitted": True, "lifecycle": "released"})
+
+    assert waiting["ok"] is False and waiting["code"] == "retirement_pending"
+    assert normalize(waiting)["state"] == "deferred"
+    assert normalize(unsubmitted)["state"] == "unknown"
+    assert normalize(completed)["state"] == "completed"
+    counts = operation_faults([waiting, unsubmitted, completed])["event_counts"]
+    assert counts == {"blocked": {"retirement_pending": 1}, "typed_fault": {"retirement_pending": 1},
+                      "untyped_fault": {}}
 
 
 def test_no_produce_for_items_nothing_can_make_yet():

@@ -69,6 +69,7 @@ class HostBudget:
         self.min_gb = float(options.get("admit_min_available_gb", 4.5))
         self.next_admit = 0.0
         self.reason = "waiting_for_gate"
+        self._occupancy_cache: dict[Path, tuple[tuple[int, int, int, int], int]] = {}
 
     @contextmanager
     def lock(self):
@@ -89,14 +90,25 @@ class HostBudget:
             for path in self.registry.glob("*/job-status.json"):
                 if path.parent.name.startswith("_host-scheduler"):
                     continue
+                st = path.stat()
+                sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+                cached = self._occupancy_cache.get(path)
+                if cached is not None and cached[0] == sig:
+                    occupied += cached[1]
+                    continue
                 data = json.loads(path.read_text())
                 if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-                    continue  # Pre-registry cohorts wrote other shapes (a bare list); they own no live worlds.
-                # Stale running records remain reserved until the owner reconciles
-                # them; a dead supervisor may have left its Factorio worlds alive.
-                occupied += sum(bool(job.get("admission_reserved")) or
+                    count = 0  # Pre-registry cohorts wrote other shapes (a bare list); they own no live worlds.
+                else:
+                    # Stale running records remain reserved until the owner reconciles
+                    # them; a dead supervisor may have left its Factorio worlds alive.
+                    count = sum(bool(job.get("admission_reserved")) or
                                 job.get("status") in {"preparing", "running"}
                                 for job in data["jobs"])
+                if len(self._occupancy_cache) >= 512:
+                    self._occupancy_cache.clear()
+                self._occupancy_cache[path] = (sig, count)
+                occupied += count
         except (OSError, ValueError, KeyError, TypeError):
             self.reason = "unavailable_host_budget"
             return False

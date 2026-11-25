@@ -74,6 +74,56 @@ def test_real_evaluator_baseline_history_and_ownership_roundtrip(tmp_path):
         import_restart_state(bundle, target, episode_id="laya-original", mod_scope="factorio-2/test-mod-hash")
 
 
+def test_frontier_size_capture_preserves_invocations_and_lab_ownership(tmp_path, monkeypatch):
+    from orchestrator import checkpoint_restart_state as restart
+    from planners.research_labs import logistic_lab_row
+
+    source, _ = make_bundle(tmp_path)
+    episode = "laya-original"
+    registry = sidecar_registry(source, episode)
+    lab_plan = logistic_lab_row(2, {"chemical-science-pack": 1}, origin=(30, 30))
+    lab_plan.update(surface="nauvis", force="player")
+    labs = {"baseline_labs": 0, "packets": [
+        {"id": "research_labs_0", "count": 2, "complete": True, "plan": lab_plan},
+    ]}
+    registry["research_labs"].write_text(json.dumps(labs))
+    journal = registry["operation_invocations"]
+    journal.mkdir()
+    for number in range(257):
+        invocation = f"{number:032x}"
+        record = {"version": 1, "episode_id": episode, "operation_id": invocation,
+                  "operation": "observe", "params": {}, "scope": {"surface": "nauvis", "force": "player"},
+                  "submissions": [], "finished": True}
+        (journal / f"{invocation}.json").write_text(json.dumps(record))
+    baseline = snapshot(0, 1)
+    bundle = export_restart_state(source, episode, "mods", baseline, [baseline], CheckpointEvaluator())
+    target = tmp_path / "target/server/script-output"
+    import_restart_state(bundle, target, episode_id=episode, mod_scope="mods")
+    saved = sidecar_registry(target, episode)
+    assert json.loads(saved["research_labs"].read_text()) == labs
+    assert len(list(saved["operation_invocations"].glob("*.json"))) == 257
+
+    with monkeypatch.context() as old:
+        old.setattr(restart, "MAX_FILES", 256)
+        with pytest.raises(ValueError, match="file-count limit.*257/256"):
+            export_restart_state(source, episode, "mods", baseline, [baseline], CheckpointEvaluator())
+
+    labs["packets"][0]["plan"]["force"] = "enemy"
+    registry["research_labs"].write_text(json.dumps(labs))
+    with pytest.raises(ValueError, match="research lab packet identity or scope"):
+        export_restart_state(source, episode, "mods", baseline, [baseline], CheckpointEvaluator())
+
+
+def test_v4_without_research_lab_ownership_imports(tmp_path):
+    _, bundle = make_bundle(tmp_path)
+    bundle["version"] = 4
+    del bundle["sidecars"]["research_labs"]
+    episode = "laya-original"
+    target = tmp_path / "target/server/script-output"
+    import_restart_state(bundle, target, episode_id=episode, mod_scope="factorio-2/test-mod-hash")
+    assert not sidecar_registry(target, episode)["research_labs"].exists()
+
+
 def test_snapshot_fields_roundtrip_without_from_mapping_coercions(tmp_path):
     source = tmp_path / "server" / "script-output"
     baseline = FactorySnapshot(recipes={"recipe": RecipeEvidence(name="recipe", output_count=4, produced=None)})
@@ -124,7 +174,7 @@ def test_training_export_import_restores_real_session_boundary(tmp_path):
                                  mod_scope="factorio-2/test-mod-hash")
     assert TrainingRestartState is RestartState
     assert type(state) is RestartState
-    assert bundle["version"] == VERSION == 4
+    assert bundle["version"] == VERSION == 5
     session = DeterministicSession.__new__(DeterministicSession)
     session.episode_id = "laya-original"
     session.script_output = target
@@ -171,6 +221,7 @@ def test_legacy_invocation_provenance_stays_unknown(tmp_path, version):
     bundle['version'] = version
     del bundle['sidecars']['operation_invocations']
     del bundle['sidecars']['loan_gate_retries']
+    del bundle['sidecars']['research_labs']
     if version == 1:
         del bundle['evidence_state']
     target = tmp_path / 'target' / 'script-output'
@@ -257,6 +308,7 @@ def test_legacy_marker_obeys_total_file_bound(tmp_path, monkeypatch):
     bundle['version'] = 2
     del bundle['sidecars']['operation_invocations']
     del bundle['sidecars']['loan_gate_retries']
+    del bundle['sidecars']['research_labs']
     monkeypatch.setattr(restart, 'MAX_FILES', sum(len(files) for files in bundle['sidecars'].values()))
     target = tmp_path / 'target/server/script-output'
     with pytest.raises(ValueError, match='marker exceeds'):
@@ -277,6 +329,7 @@ def test_only_owned_journals_are_transferred_and_legacy_unknown_survives(tmp_pat
     bundle['version'] = 2
     del bundle['sidecars']['operation_invocations']
     del bundle['sidecars']['loan_gate_retries']
+    del bundle['sidecars']['research_labs']
     target = tmp_path / 'legacy/server/script-output'
     import_restart_state(bundle, target, episode_id='laya-original', mod_scope='mods')
     upgraded = export_restart_state(target, 'laya-original', 'mods', baseline, [baseline], CheckpointEvaluator())

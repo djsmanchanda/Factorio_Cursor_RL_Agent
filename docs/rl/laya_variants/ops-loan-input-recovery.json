@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-loan-input-recovery",
+  "description": "Let a stalled finite loan remake an input when local, reachable and incoming supply are all zero.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_loan_input_recovery": true
+  }
+}

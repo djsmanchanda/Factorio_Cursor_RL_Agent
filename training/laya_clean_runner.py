@@ -101,6 +101,29 @@ class Settings:
     # operation session, restoring the options/batches/construction the decision
     # layer was trained against (laya-main-parity-40-20261118: C4 0/40 vs 30/40).
     main_session_integrate_semantics: bool = True
+    # Default-off deterministic levers, armed by the ops runner from
+    # docs/rl/laya_variants/ops-ac-loan-unlocks-slots.json (a completed AC
+    # bootstrap loan lifts the bootstrap-mall slot cap) and
+    # docs/rl/laya_variants/ops-oil-kit-caps.json (bill-sized standing caps
+    # for the oil-ladder kit while the bootstrap mall rations).
+    ops_ac_loan_unlocks_slots: bool = False
+    ops_oil_kit_caps: bool = False
+    # ops-kit-loan-promotion: a kit item re-borrowed three times keeps its
+    # fulfilled loan cell as a standing producer (host baseline quota kept).
+    ops_kit_loan_promotion: bool = False
+    # ops-plate-capacity-gate: while a plate measures far below its required rate
+    # with stock under the stocked window, the menu withholds NEW cells drawing it
+    # (G1 C4 proposal 1); the plate's own lifecycle and batch paths stay offered.
+    ops_plate_capacity_gate: bool = False
+    # ops-ac-consumer-batch: the productivity-module AC consumer is a finite borrowed-cell
+    # batch, not a standing consumer cell with its own construction kit bill.
+    ops_ac_consumer_batch: bool = False
+    ops_engine_batch: bool = False
+    ops_ladder_placed_rungs: bool = False
+    ops_ac_kit_promotion: bool = False
+    ops_fast_loan_poll: bool = False
+    ops_district_clearance: bool = False
+    ops_loan_input_recovery: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate
@@ -625,7 +648,7 @@ def _training_record(path: Path, **fields: Any) -> None:
 
 def _append(path: Path, record: Mapping) -> None:
     with path.open("a") as out:
-        out.write(json.dumps(record, sort_keys=True) + "\n")
+        out.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def _stock(facts: Mapping) -> dict[str, int]:

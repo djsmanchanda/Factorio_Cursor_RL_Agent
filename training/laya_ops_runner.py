@@ -46,6 +46,11 @@ from training.laya_chain_facts import (ConsumerObservation, consumer_choices,
 from training.laya_phase_acceptance import LayaC6Acceptance, ops_phase_reached
 
 PLATES = {"iron-plate": "iron-ore", "copper-plate": "copper-ore", "stone-brick": "stone"}
+# ops_plate_capacity_gate (default off; G1 C4 proposal 1): a plate measured below this share of its
+# required rate, with stock under the stocked window, is starving -- new cells that draw it wait.
+PLATE_GATE_SHARE = 0.25
+# Option families that stand a NEW cell in the world; every other family reuses or serves what exists.
+PLATE_GATE_NEW_CELL_FAMILIES = frozenset({"mall_slot", "steel", "production_service"})
 # The tooling is already making it (a mall batch or loan in progress, a borrow queued): wait, and it is progress.
 IN_PROGRESS = {"temporary_mall_batch", "production_prerequisite_deferred", "rationed_mall_borrow_deferred",
                "rotating_mall_prerequisite_handoff", "prerequisite_advanced",
@@ -248,11 +253,33 @@ def recipe_demand(results: list[dict], economics: Mapping | None = None) -> tupl
 
 
 def material_results(results: list[dict], transactions: Mapping | None) -> list[dict]:
-    """A current owned remaining bill supersedes its historical shortage, never another consumer's."""
-    stages = {stage for tx in (transactions or {}).values() if not tx.get("error")
-              for stage in tx.get("replaces_shortage_stages", ())}
-    return [r for r in results if r.get("code") != "material_shortage"
-            or (r.get("details") or {}).get("stage") not in stages]
+    """A current owned remaining bill supersedes its historical shortage, never another consumer's.
+
+    Stage names are shared between consumers (``chemical_oil_cell_packets`` is both the plastic
+    opening's and the deferred sulfur stage's packet bill), so a transaction only retires shortages
+    of its own ``target_item``: a finished plastic ``opening_oil`` still retires plastic's paid bill
+    but never hides sulfur's (live laya-c7-ladder-198-20261125 s94715: chemical-plant and
+    pipe-to-ground were never offered).
+    """
+    superseded = [
+        (set(tx.get("replaces_shortage_stages", ())), tx.get("target_item"))
+        for tx in (transactions or {}).values()
+        if not tx.get("error")
+    ]
+    if not superseded:
+        return list(results)
+
+    def _replaced(r: Mapping) -> bool:
+        if r.get("code") != "material_shortage":
+            return False
+        stage = (r.get("details") or {}).get("stage")
+        item = (r.get("params") or {}).get("item")
+        for stages, target_item in superseded:
+            if stage in stages and (target_item is None or item is None or item == target_item):
+                return True
+        return False
+
+    return [r for r in results if not _replaced(r)]
 
 
 RECENT = 8  # decisions kept verbatim in the history; older ones survive only in the per-operation summary
@@ -363,10 +390,11 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             sections["NEXT"] = [f"{step['phase_id']} {step['name']}: "
                                 + ", ".join(f"{i} {r}/s" for i, r in step["targets"].items())]
     minutes = lambda tick: f"+{(tick - start_tick) / 3600:.1f}min"
+    last_by_key = {_key(r): r for r in results}
     major = [(start_tick + t, f"{pid} reached") for pid, t in phase_ticks.items()]
     major += [(r.get("tick", start_tick), f"{r['operation']} {(r.get('params') or {}).get('recipe') or ''}".strip()
                + ("" if r.get("ok") else f" -> {_outcome(r)}"))
-              for r in results if r["operation"] in MAJOR and (r.get("ok") or _last_of(results, r))]
+              for r in results if r["operation"] in MAJOR and (r.get("ok") or last_by_key.get(_key(r)) is r)]
     sections["MAJOR"] = [f"{minutes(t)} {text}" for t, text in sorted(major)]
     # Recent moves, oldest first; identical consecutive moves collapse into one with a count.
     recent: list[list] = []
@@ -438,8 +466,11 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             sections["STARTERS"] = [f"{name} {fact['blocker']} out={value(fact.get('output_count'))}"
                                     for name, fact in starters.items()]
     blocked = []
-    for key in dict.fromkeys(_key(r) for r in results if r["operation"] != "wait"):
-        attempts = [r for r in results if r["operation"] != "wait" and _key(r) == key]
+    attempts_by_key: dict[tuple, list[dict]] = {}
+    for r in results:
+        if r["operation"] != "wait":
+            attempts_by_key.setdefault(_key(r), []).append(r)
+    for key, attempts in attempts_by_key.items():
         if (count := no_progress(attempts)) >= 2:
             blocked.append(f"{' '.join(str(k) for k in key if k)} {_outcome(attempts[-1])} x{count}")
     if blocked:
@@ -619,10 +650,17 @@ def fit_rules(guidelines: list[dict], brief_text: str, limit: int = CONTEXT_CHAR
     import json
     room = limit - len(brief_text)
     kept = [g for g in guidelines if g.get("kind") == "hard"]
+    kept_ids = {id(g) for g in kept}
+    # Incremental exact JSON array length avoids O(R^2) json.dumps calls per decision.
+    current_len = 2 if not kept else 2 + sum(len(json.dumps(g)) for g in kept) + 2 * (len(kept) - 1)
     for rule in (g for g in guidelines if g.get("kind") != "hard"):
-        if len(json.dumps(kept + [rule])) <= room:
+        rule_len = len(json.dumps(rule))
+        added = rule_len if not kept else rule_len + 2
+        if current_len + added <= room:
             kept.append(rule)
-    return [g for g in guidelines if g in kept]
+            kept_ids.add(id(rule))
+            current_len += added
+    return [g for g in guidelines if id(g) in kept_ids]
 
 
 def _last_of(results: list[dict], r: Mapping) -> bool:
@@ -703,6 +741,77 @@ def plates_in(item: str, recipes: Mapping, seen: frozenset = frozenset()) -> set
     if not recipe or item in seen:
         return set()
     return set().union(*(plates_in(i["name"], recipes, seen | {item}) for i in recipe.get("ingredients", [])))
+
+
+def gated_plates(board: Mapping | None) -> dict[str, dict]:
+    """Plates whose measured rate is far under their required rate with stock under the stocked window.
+
+    Facts from the needs board only (the numbers STATUS prints); this never prescribes a remedy.
+    A plate with stocked demand or without a measured rate is never gated, so a full mall that
+    measures 0/s (laya_factory_status's blocked+stocked "satisfied") and an unmeasured starter
+    phase stay ungated.
+    """
+    from training.laya_factory_status import STOCKED_SECONDS
+    gates: dict[str, dict] = {}
+    for need in (board or {}).get("needs") or ():
+        item, required, measured = need.get("item"), need.get("required_per_s"), need.get("measured_per_s")
+        numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        if (item not in PLATES or not numeric(required) or required <= 0 or not numeric(measured)):
+            continue
+        if measured < PLATE_GATE_SHARE * required and (need.get("stock") or 0) < required * STOCKED_SECONDS:
+            gates[item] = {"measured_per_s": measured, "required_per_s": required, "stock": int(need.get("stock") or 0)}
+    return gates
+
+
+def apply_plate_capacity_gate(menu: dict, board: Mapping | None, recipes: Mapping | None, *,
+                              enabled: bool = False,
+                              emit: Callable[[str], None] = lambda _line: None) -> dict:
+    """Withhold new-cell options that draw a starving plate (ops_plate_capacity_gate, default off).
+
+    The plate's own lifecycle options, batch production through existing cells, retargets, raises,
+    resumes and waits are never gated, so the plate keeps every route to recover. A menu that the
+    gate would leave wait-only is returned untouched: the lever may slow construction, never
+    manufacture a stall.
+    """
+    gates = gated_plates(board) if enabled else {}
+    if not gates:
+        return menu
+    withheld: list[tuple[dict, set]] = []
+    kept: list[dict] = []
+    for option in menu.get("options") or ():
+        if option.get("family") not in PLATE_GATE_NEW_CELL_FAMILIES:
+            kept.append(option)
+            continue
+        # The steel seed always draws iron even before its recipe is observed.
+        chain = plates_in(option.get("product") or (option.get("params") or {}).get("item"), recipes or {})
+        if option.get("family") == "steel":
+            chain = {"iron-plate"} | chain
+        hit = chain & set(gates)
+        if hit:
+            withheld.append((option, hit))
+        else:
+            kept.append(option)
+    held = withheld and all(option.get("family") == "wait" for option in kept)
+    if held:  # Every non-wait option draws a starved plate: hold this decision's gate instead.
+        emit("PLATE CAPACITY GATE (ops_plate_capacity_gate) HELD: every non-wait option draws a gated plate")
+        menu["plate_capacity_gate"] = {"plates": gates, "withheld": [], "held": True}
+        return menu
+    if withheld:
+        menu["options"] = kept
+        withheld_ids = {option["option_id"] for option, _ in withheld}
+        menu["needs"] = [
+            {**need, "options": [oid for oid in need.get("options") or () if oid not in withheld_ids]}
+            for need in menu.get("needs") or ()]
+        menu["needs"] = [need for need in menu["needs"] if need.get("options") or need.get("need_id") == "wait"]
+        starved = "; ".join(f"{plate} {facts['measured_per_s']:.3g}/{facts['required_per_s']:.3g}/s"
+                            for plate, facts in sorted(gates.items()))
+        names = [option["option_id"] for option, _ in withheld]
+        shown = ", ".join(names[:5]) + (f" (+{len(names) - 5} more)" if len(names) > 5 else "")
+        emit(f"PLATE CAPACITY GATE (ops_plate_capacity_gate): {starved} short -- withheld {shown}")
+    menu["plate_capacity_gate"] = {"plates": gates,
+                                   "withheld": [{"option_id": option["option_id"], "plates": sorted(plates)}
+                                                for option, plates in withheld]}
+    return menu
 
 
 def saturated_feedstock(machines: list[Mapping], recipes: Mapping, stock: Mapping[str, int],
@@ -804,6 +913,32 @@ def add_c6_consumer_options(menu: dict, phase: Mapping, facts: Mapping) -> dict:
     return menu
 
 
+def add_service_kit_facts(menu: dict, results: list[dict], stock: Mapping[str, int]) -> None:
+    """Expose the last matching construction refusal and whether its short items' network counts changed."""
+    latest = {_key(result): result for result in results if result["operation"] == "production_service"}
+    for option in menu["options"]:
+        if option["family"] != "production_service":
+            continue
+        result = latest.get(("production_service", option["product"]))
+        if (not result or result.get("ok") or result.get("params") != option["params"]
+                or result.get("code") != "material_shortage"):
+            continue
+        details = result.get("details") or {}
+        available = details.get("available") or {}
+        shortfall = {item: int(count) - int(available.get(item, 0))
+                     for item, count in (details.get("required") or {}).items()
+                     if int(count) > int(available.get(item, 0))}
+        if not shortfall:
+            continue
+        stock_at = result.get("stock_at")
+        option["features"].update(
+            last_construction_shortfall=shortfall,
+            last_construction_stage=details.get("stage"),
+            service_kit_stock_unchanged=(all(int(stock.get(item, 0)) == stock_at[item] for item in shortfall)
+                                         if stock_at is not None and shortfall.keys() <= stock_at.keys() else None),
+        )
+
+
 PLANNED_PLASTIC_SOURCE = "laya_ops_runner.status_board.required_per_s"
 
 
@@ -872,12 +1007,46 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     # A foundation reserves its whole bill when placed (earmarked), including the drills a starter needs, so
     # foundations wait until the iron and copper starters stand (docs/deterministic/planning.md: startup builds
     # the starters before any mine-to-refinery foundation).
+    # Pre-index history once so long runs stay O(N + M) instead of scanning results per option.
+    by_key: dict[tuple, list[dict]] = {}
+    by_need: dict[Any, list[dict]] = {}
+    last_all_by_key: dict[tuple, dict] = {}
+    last_idx_by_key: dict[tuple, int] = {}
+    retired_plates: set[str] = set()
+    steel_made = False
+    grow_seen: list[dict] = []
+    last_non_wait: dict | None = None
+    last_progress_idx = -1
+    for idx, r in enumerate(results):
+        key = _key(r)
+        last_all_by_key[key] = r
+        op = r["operation"]
+        if op == "retire_starter" and r.get("ok") and (r.get("result") or {}).get("lifecycle") == "released":
+            plate_name = (r.get("params") or {}).get("recipe")
+            if plate_name:
+                retired_plates.add(plate_name)
+        elif op == "steel" and r.get("ok"):
+            steel_made = True
+        elif op == "grow":
+            grow_seen.append(r.get("params") or {})
+        if op != "wait":
+            last_non_wait = r
+            by_key.setdefault(key, []).append(r)
+            last_idx_by_key[key] = idx
+            by_need.setdefault(r.get("need_id"), []).append(r)
+            if r.get("ok"):
+                last_progress_idx = idx
+        if r.get("code") in BUILT:
+            last_progress_idx = idx
+    since_build_count = since_build(results)
+    stuck_now = since_build_count >= STUCK_DECISIONS
+
     starters_done = {"iron-plate", "copper-plate"} <= {p for p, s in stages.items() if s != "none"}
     for plate in PLATES:
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
-                 "foundation": ("extend",) + (() if retired(results, plate) else ("retire_starter",))}[stages.get(plate, "none")]
+                 "foundation": ("extend",) + (() if plate in retired_plates else ("retire_starter",))}[stages.get(plate, "none")]
         if plate not in unmet and PLATES[plate] not in unmet:
             # Retiring a starter is lifecycle cleanup, not production, so it outlives the plate's goal (live
             # 2026-10-15: once C4's board held only plastic, the iron starter was never retired).
@@ -888,17 +1057,16 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         # The tooling said it waits on bots or coverage: retry after a wait, not at once.
                         "waiting": in_progress(codes.get((operation, plate))),
                         "unchanged_failure": (operation, plate) in stuck}
-            cause = unbuildable_cause(results, operation, plate)
-            if cause is not None:
+            last_op = last_all_by_key.get((operation, plate))
+            if last_op is not None and not last_op.get("ok") and last_op.get("code") == "district_expansion_unbuildable":
                 # Typed and terminal for this district: re-picking it cannot change the outcome.
-                features["unbuildable_cause"] = cause
+                features["unbuildable_cause"] = (last_op.get("details") or {}).get("cause") or "untyped"
             options.append({
                 "option_id": f"op.{operation}.{plate}", "family": operation, "product": plate,
                 "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": {"recipe": plate},
                 "features": features})
     # Steel: the poles every foundation and power bridge needs are made from it. Fence the seed's poles first,
     # then build the seed once the iron foundation stands (the tooling's own order).
-    steel_made = any(r.get("ok") and r["operation"] == "steel" for r in results)
     if not steel_made and codes.get(("reserve_steel_seed", None)) != "ok":
         options.append({"option_id": "op.reserve_steel_seed", "family": "reserve_steel_seed", "product": "steel-plate",
                         "need_id": "stock:steel-plate", "summary": "fence the steel starter's poles",
@@ -917,6 +1085,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         chain = plates_in(item, recipes or {})
         if codes.get(("mall_slot", item)) != "ok" and chain and chain <= started and (
                 not recipes or obtainable(recipes, item, stock or {})):
+            last_slot = last_all_by_key.get(("mall_slot", item))
             options.append({
                 "option_id": f"op.mall_slot.{item}", "family": "mall_slot", "product": item, "need_id": f"stock:{item}",
                 "summary": f"mall slot for {item}", "params": {"item": item},
@@ -924,8 +1093,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                              "waiting": in_progress(codes.get(("mall_slot", item))),
                              "unchanged_failure": ("mall_slot", item) in stuck, "batch_active": batch_active,
                              "shortage": short.get(item, 0),
-                             "borrows": next((r.get("code") for r in reversed(results)
-                                              if _key(r) == ("mall_slot", item)), None) in BORROW_CODES,
+                             "borrows": (None if last_slot is None else last_slot.get("code")) in BORROW_CODES,
                              "goal_need": goal_blocked or bool(sources.get(item, set()) & goal)}})
     # Borrowing a slot to batch an item needs standing slots to borrow from.
     slots = any(code == "ok" for (operation, _), code in codes.items() if operation == "mall_slot")
@@ -1006,8 +1174,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          **({"packets_pending": packets_pending[item]} if item in packets_pending else {})}})
     # A feedstock producer at its limit (live 2026-10-15: one gear AM1 behind every belt, inserter and drill).
     for item, fact in saturated_feedstock(machines or [], recipes or {}, stock or {}, growable).items():
-        if any(r["operation"] == "grow" and (r.get("params") or {}) == {"item": item, "machines": fact["machines"]}
-               for r in results):
+        if {"item": item, "machines": fact["machines"]} in grow_seen:
             continue  # Growth from this count was already asked for; its cell is still being built.
         options.append({
             "option_id": f"op.grow.{item}", "family": "grow", "product": item, "need_id": f"stock:{item}",
@@ -1016,33 +1183,64 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             "features": {"last_code": codes.get(("grow", item), "new"), "saturated": True,
                          "starved_consumers": fact["starved_consumers"], "batch_active": batch_active,
                          "goal_need": bool(sources.get(item, set()) & goal)}})
+    stock_map = stock or {}
     for option in options:  # Laya's own recent decisions, per option and per need
         params = option["params"]
         key = (option["family"], params.get("recipe") or params.get("item"))
-        option["features"].update(history_features(results, key, option["family"]),
-                                  blocker_unchanged=blocker_unchanged(results, key, stock or {}))
-        mine = [r for r in results if r["operation"] != "wait" and _key(r) == key]
+        mine = by_key.get(key) or ()
+        # Equivalent to repeat_fails(results, key) in O(|mine|) instead of O(N).
+        rep_count = 0
+        if mine:
+            last_code = mine[-1].get("code")
+            for r in reversed(mine):
+                if r.get("ok") or r.get("code") in BUILT or r.get("code") != last_code:
+                    break
+                rep_count += 1
+        # Equivalent to blocker_unchanged(results, key, stock_map) in O(1).
+        unchanged_blocker = False
+        if mine:
+            last_attempt = mine[-1]
+            if (not last_attempt.get("ok") and last_attempt.get("code") not in BUILT
+                    and "blocker_stock" in last_attempt
+                    and not any(int(stock_map.get(item, 0)) > int(seen)
+                                for item, seen in last_attempt["blocker_stock"].items())):
+                unchanged_blocker = last_progress_idx <= last_idx_by_key[key]
+        option["features"].update(
+            repeat_fails=min(rep_count, 3),
+            after_success_same_family=bool(last_non_wait and last_non_wait.get("ok")
+                                           and last_non_wait["operation"] == option["family"]),
+            tried=bool(mine),
+            stuck=stuck_now,
+            blocker_unchanged=unchanged_blocker,
+        )
         if option["family"] == "extend" and mine:
             latest = mine[-1]
             details = latest.get("details") or {}
             coverage = details.get("search_coverage")
-            if (details.get("refusal_code") == "managed_extension_infrastructure_conflict"
-                    and isinstance(coverage, Mapping)):
-                option["extension_search"] = {
-                    "state": "last_attempt_unrevalidated", "tick": latest.get("tick"),
-                    "refusal_code": details["refusal_code"],
-                    "search_coverage": copy.deepcopy(coverage),
-                    "first_validator_refusal": details.get("first_validator_refusal"),
-                    "collision_tiles": copy.deepcopy(details.get("collision_tiles")),
-                }
-        served = [r for r in results if r["operation"] != "wait" and r.get("need_id") == option["need_id"]]
+            is_conflict = (not latest.get("ok")
+                           and (details.get("refusal_code") == "managed_extension_infrastructure_conflict"
+                                or latest.get("code") == "managed_extension_infrastructure_conflict"))
+            if is_conflict:
+                option["features"]["extension_conflict"] = True
+                if isinstance(coverage, Mapping):
+                    option["extension_search"] = {
+                        "state": "last_attempt_unrevalidated", "tick": latest.get("tick"),
+                        "refusal_code": "managed_extension_infrastructure_conflict",
+                        "search_coverage": copy.deepcopy(coverage),
+                        "first_validator_refusal": details.get("first_validator_refusal"),
+                        "collision_tiles": copy.deepcopy(details.get("collision_tiles")),
+                    }
+        if option["family"] == "extend" and (
+            "unbuildable_cause" in option["features"] or option["features"].get("extension_conflict")
+        ):
+            option["features"]["terminal_extension_block"] = True
+        served = by_need.get(option["need_id"]) or ()
         # Capped like repeat_fails so catalog rules can match exact values; the brief shows the full count.
         option["features"].update(no_progress=min(no_progress(mine), NO_PROGRESS_CAP) if mine else 0,
                                   need_no_progress=min(no_progress(served), NO_PROGRESS_CAP) if served else 0)
-    stuck = since_build(results) >= STUCK_DECISIONS
     for ticks in WAIT_TICKS:
         options.append({"option_id": f"wait.{ticks}", "family": "wait", "need_id": "wait", "wait_ticks": ticks,
-                        "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck}})
+                        "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck_now}})
     needs = sorted({o["need_id"] for o in options})
     return {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
                                                                           if o["need_id"] == n]} for n in needs],
@@ -1141,8 +1339,45 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         logical_episode_id=recovery["session"]["episode_id"] if recovery else None,
         main_session_integrate_semantics=settings.main_session_integrate_semantics,
     )
+    query_operations = getattr(adapter, "query_operations", None)
+
+    def query():
+        return query_operations() if query_operations is not None else adapter.query()
+
     session.chain_economics_enabled = settings.ops_chain_economics
-    session.stock_networks = lambda: adapter.query().get("networks")
+    session.stock_networks = lambda: query().get("networks")
+    # Default-off deterministic levers (Settings.ops_*); the session pushes them
+    # into the deterministic runtime on every operation (its module owns that
+    # import; the training layer may not).
+    session.ac_loan_unlocks_slots_enabled = settings.ops_ac_loan_unlocks_slots
+    session.oil_kit_caps_enabled = settings.ops_oil_kit_caps
+    session.kit_loan_promotion_enabled = settings.ops_kit_loan_promotion
+    session.ac_consumer_batch_enabled = settings.ops_ac_consumer_batch
+    session.engine_batch_enabled = settings.ops_engine_batch
+    session.ladder_placed_rungs_enabled = settings.ops_ladder_placed_rungs
+    session.ac_kit_promotion_enabled = settings.ops_ac_kit_promotion
+    session.fast_loan_poll_enabled = settings.ops_fast_loan_poll
+    session.district_clearance_enabled = settings.ops_district_clearance
+    session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
+    _armed = ", ".join(
+        lever for lever, on in (
+            ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
+            ("ops_oil_kit_caps", settings.ops_oil_kit_caps),
+            ("ops_kit_loan_promotion", settings.ops_kit_loan_promotion),
+            ("ops_ac_consumer_batch", settings.ops_ac_consumer_batch),
+            ("ops_engine_batch", settings.ops_engine_batch),
+            ("ops_ladder_placed_rungs", settings.ops_ladder_placed_rungs),
+            ("ops_ac_kit_promotion", settings.ops_ac_kit_promotion),
+            ("ops_fast_loan_poll", settings.ops_fast_loan_poll),
+            ("ops_district_clearance", settings.ops_district_clearance),
+            ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
+        ) if on
+    )
+    if _armed:
+        emit(f"LEVER: deterministic runtime levers armed: {_armed}")
+    if settings.ops_plate_capacity_gate:  # Menu lever: it reshapes options, not the deterministic runtime.
+        emit("LEVER: ops_plate_capacity_gate armed (new cells drawing a plate measured "
+             f"<{PLATE_GATE_SHARE:.0%} of required with sub-window stock are withheld)")
     _append(journal, {"run_id": run_id, "event": "runtime_components", "runtime_components": manifest_ref})
     if not objective and objective_mode:
         _append(journal, {"run_id": run_id, "event": "mission_start", **summary["effective_mission"],
@@ -1274,7 +1509,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             reports = collect_research_reports(session.bridge, surface="nauvis", force="player", requested=settings.research_target)
             packs = ((reports.get("research") or {}).get("technology") or {}).get("science_packs", {})
             adapter.extra_recipes = (*adapter.extra_recipes, *packs, "lab")
-        facts = adapter.query()
+        observation_started = time.monotonic()
+        facts = query()
+        observation_seconds = time.monotonic() - observation_started
         if hasattr(session, "observe_invocations"):
             for operation_id, observation in session.observe_invocations():
                 _append(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
@@ -1387,6 +1624,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        add_service_kit_facts(menu, results, stock)
+        if settings.ops_plate_capacity_gate:
+            menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
         compact = compact_status(board)
         catalog = OPS_CATALOG if settings.catalog == Settings().catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
@@ -1432,7 +1672,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         _append(journal, record)
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
-            choice_facts = adapter.query() if c6.explicit_choice(chosen) else facts
+            if c6.explicit_choice(chosen):
+                observation_started = time.monotonic()
+                choice_facts = query()
+                observation_seconds += time.monotonic() - observation_started
+            else:
+                choice_facts = facts
         except Exception:  # Extra instrumentation failure must not prevent the selected operation.
             choice_facts = {}
         c6.choose(chosen, choice_facts, index=index)
@@ -1464,7 +1709,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             # The blocker's signature: stock of the items the refusal names, to see later whether it changed.
             result["blocker_stock"] = {item: int(stock.get(item, 0)) for item in blocker_items(result)}
         results.append(result)
-        after = adapter.query()
+        observation_started = time.monotonic()
+        after = query()
+        observation_seconds += time.monotonic() - observation_started
         if c6.explicit_choice(chosen):
             c6.outcome(result)
         c6.observe(after)
@@ -1472,11 +1719,15 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         after_transactions = session.material_transactions() if hasattr(session, "material_transactions") else {}
         emit(f"  OUTCOME: {'ok' if result.get('ok') else result.get('code')}"
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else ""))
+        # Match laya_clean_runner: store the weighted distribution once at top level,
+        # not duplicated inside choice (~26 KB/decision saved with zero data loss).
+        choice_distribution = choice.get("distribution")
+        choice_record = {k: v for k, v in choice.items() if k != "distribution"}
         _training_record(records, run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
                          state=state, options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
                                                                       "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill")} for o in menu["options"]],
-                         distribution=choice["distribution"], choice=choice,
+                         distribution=choice_distribution, choice=choice_record,
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
                                   **({'configuration_receipt': {
@@ -1490,6 +1741,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   "typed_outcome": normalize(result, chosen["family"]),
                                   "timing": {"policy_wall_seconds": policy_seconds,
                                              "operation_wall_seconds": operation_seconds,
+                                             "observation_wall_seconds": observation_seconds,
                                              "model_client_seconds": choice.get("client_latency_s")}})
         summary["decisions"] = index + 1
         wall_elapsed = elapsed_before + time.monotonic() - active_started
@@ -1504,7 +1756,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         _write_status(status_path, {"run_id": run_id, "index": index, "tick": facts["tick"], "phase": phase,
                                     "research_acceptance": objective.brief() if objective else None,
                                     "reached": reached, "laya_acceptance": summary["laya_acceptance"],
-                                    "production_service": summary.get("production_service"), "board": compact, "brief": state["brief"], "choice": {**choice, "summary": chosen["summary"]},
+                                    "production_service": summary.get("production_service"), "board": compact, "brief": state["brief"], "choice": {**choice_record, "summary": chosen["summary"]},
                                     "menu": {o["option_id"]: o["summary"] for o in menu["options"]},
                                     "mall_utilization": summary["mall_utilization"],
                                     "decision_timing": summary["decision_timing"],
@@ -1587,7 +1839,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     check_acceptance("end")
     summary['stop_classification'] = stop_classification(summary['stop'])
     if checkpoint_dir is not None and samples:
-        save_checkpoint(adapter.query()["tick"], final=True)
+        save_checkpoint(query()["tick"], final=True)
     summary["cumulative_wall_seconds"] = elapsed_before + time.monotonic() - active_started
     session.close()
     # Typed outcomes, not only caught exceptions: an untyped_stuck is a tool fault even when nothing raised.

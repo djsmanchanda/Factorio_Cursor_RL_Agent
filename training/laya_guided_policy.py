@@ -43,6 +43,16 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
     # Items the phase goals need (goal rate > 0), as opposed to stock-chain-only items.
     goal_items = {row["item"] for row in status.get("needs") or [] if row.get("goal", row.get("required") or 0) > 0}
     phase = (state.get("observation_digest") or {}).get("mission_phase")
+    projects = ((state.get("observation_digest") or {}).get("mall_economics") or {}).get("projects")
+    # A submitted project may already be consuming its reservation. Only an
+    # observed shortfall on a waiting goal project supports this preference.
+    owned_goal_supply = {
+        item for project in (projects.values() if isinstance(projects, Mapping) else ())
+        if isinstance(project, Mapping) and project.get("active") is True
+        and project.get("state") == "supply_wait" and project.get("target_item") in goal_items
+        and isinstance(project.get("missing"), Mapping)
+        for item, missing in project["missing"].items() if type(missing) is int and missing > 0
+    }
     conditions = {n["need_id"]: n.get("condition") for n in menu["needs"]}
     others = any(o["family"] != "wait" for o in menu["options"])
     # Accessible stock: provider/storage items minus what pending ghosts already reserve.
@@ -87,6 +97,7 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
             "condition": conditions.get(need), "phase": phase, "in_bottleneck": item in in_chain,
             "deepest_bottleneck": item in deepest, "others_available": others,
             "goal_need": item in goal_items, "goal_options_available": goal_options,
+            "owned_goal_supply": option["family"] == "produce" and option.get("product") in owned_goal_supply,
             "starves_goal": starves_goal(option),
             # Retargets of an existing mall slot (training/laya_mall_slots.py): what giving the slot away costs.
             "slot_free": bool(option.get("slot")) and (option["slot"]["idle"] or option["slot"]["stocked"]),

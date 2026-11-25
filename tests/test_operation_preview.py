@@ -29,6 +29,36 @@ def test_loan_preview_preserves_observed_obligation_without_allocating(item, ste
     assert preserve_bootstrap_step(MallBootstrapStep(item, 10, 10), persisted, completed=False) == persisted
 
 
+def test_preview_exposes_each_observed_active_bill_even_without_a_loan():
+    item = 'chemical-science-pack'
+    project = {
+        'active': True, 'target_item': item, 'state': 'supply_wait',
+        'required': {'advanced-circuit': 3, 'engine-unit': 2, 'sulfur': 1},
+        'reserved': {'advanced-circuit': 3}, 'missing': {'engine-unit': 2, 'sulfur': 1},
+    }
+    second = {**project, 'state': 'constructing', 'reserved': dict(project['required']), 'missing': {}}
+    economics = {'projects': {'paired_mall_chemical-science-pack': project, 'another_cell': second,
+                              'finished': {**project, 'active': False},
+                              'foreign': {**project, 'target_item': 'sulfur'}}, 'loans': None}
+    before = copy.deepcopy(economics)
+    fact = preview_operation('produce', {'item': item}, economics)
+    fields = ('state', 'required', 'reserved', 'missing')
+    assert fact['material_projects'] == [
+        {'project_id': pid, **{key: row[key] for key in fields}}
+        for pid, row in [('another_cell', second), ('paired_mall_chemical-science-pack', project)]
+    ]
+    assert fact['immediate_obligation'] is None and fact['reservation_owner'] is None
+    assert fact['ingredient_bill'] is None and fact['active_loan'] is None
+    fact['material_projects'][1]['missing']['sulfur'] = 9
+    assert economics == before
+
+
+def test_preview_distinguishes_missing_project_survey_from_an_observed_empty_ledger():
+    params = {'item': 'sulfur'}
+    assert preview_operation('production_service', params, None)['material_projects'] is None
+    assert preview_operation('production_service', params, {'projects': {}})['material_projects'] == []
+
+
 def test_unknown_observation_never_claims_zero_or_release():
     preview = preview_operation('production_service', {'item': 'inserter'}, None)
     assert preview['active_loan'] is None and preview['immediate_obligation'] is None

@@ -8,7 +8,7 @@ def observe(session, item, stock_target):
     if type(stock_target) is not int or stock_target < 1:
         raise ValueError('finite batch needs a positive absolute stock target')
     spec = ab.LINE_RECIPES.get(item) or {}
-    supported = (item in ab.RATIONED_MALL_BATCH_ITEMS and item not in ab._MALL_RECIPE_ANCHORS
+    supported = (ab._rationed_batch_item(item) and item not in ab._MALL_RECIPE_ANCHORS
                  and spec.get('machine') in ab.live_base.ASSEMBLER_TIERS
                  and not spec.get('fluid_ingredients'))
     facts = {'item': item, 'stock_target': stock_target, 'supported': supported,

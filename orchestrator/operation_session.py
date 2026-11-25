@@ -22,6 +22,7 @@ import copy
 from contextlib import nullcontext
 from dataclasses import asdict
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -62,9 +63,12 @@ def receipt(operation: str, params: dict, result: object) -> dict:
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
-        done = isinstance(result, dict) and result.get("submitted") is True and result.get("lifecycle") == "released"
+        submitted = isinstance(result, dict) and result.get("submitted") is True
+        lifecycle = result.get("lifecycle") if submitted else None
+        done = lifecycle == "released"
         return {"ok": done, "operation": operation, "params": params,
-                "code": "done" if done else "retirement_pending", "result": _receipt_result(result)}
+                "code": "done" if done else "retirement_pending", "result": _receipt_result(result),
+                **({"state": "waiting"} if lifecycle in ("provisioning", "validating", "retiring") else {})}
     if operation in PRODUCING_OPERATIONS:
         code = "producing" if result is not None and result is not False else "prerequisite_advanced"
     elif operation in SUBMITTING_OPERATIONS:
@@ -95,6 +99,20 @@ class DeterministicSession:
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
     capture_capability_facts = False  # Optional diagnostic I/O; never an operation eligibility fact.
+    # Default-off deterministic levers (2026-11-18); the runner sets them from
+    # Settings.ops_ac_loan_unlocks_slots / Settings.ops_oil_kit_caps.  apply_lever_settings
+    # pushes them into the builder module state before every operation, because the
+    # training layer may not import orchestrator.autonomous_builder directly.
+    ac_loan_unlocks_slots_enabled = False
+    oil_kit_caps_enabled = False
+    kit_loan_promotion_enabled = False
+    ac_consumer_batch_enabled = False
+    engine_batch_enabled = False
+    ladder_placed_rungs_enabled = False
+    ac_kit_promotion_enabled = False
+    fast_loan_poll_enabled = False
+    district_clearance_enabled = False
+    loan_input_recovery_enabled = False
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
@@ -243,14 +261,30 @@ class DeterministicSession:
                                                       retirement_selected=True)
         return {"lifecycle": ab._bootstrap_state(recipe).lifecycle_state, "submitted": True}
 
+    def apply_lever_settings(self) -> None:
+        """Push the ops-set lever flags into the deterministic runtime (default off)."""
+        ab._AC_LOAN_UNLOCKS_MALL_SLOTS = self.ac_loan_unlocks_slots_enabled
+        ab._OIL_KIT_MALL_CAPS_ENABLED = self.oil_kit_caps_enabled
+        ab._KIT_LOAN_PROMOTION_ENABLED = self.kit_loan_promotion_enabled
+        ab._AC_CONSUMER_BATCH_ENABLED = self.ac_consumer_batch_enabled
+        ab._ENGINE_BATCH_ENABLED = self.engine_batch_enabled
+        ab._LADDER_PLACED_RUNGS_ENABLED = self.ladder_placed_rungs_enabled
+        ab._AC_KIT_PROMOTION_ENABLED = self.ac_kit_promotion_enabled
+        ab._FAST_LOAN_POLL_ENABLED = self.fast_loan_poll_enabled
+        ab._LOAN_INPUT_RECOVERY_ENABLED = self.loan_input_recovery_enabled
+
     def run(self, operation: str, **params) -> dict:
         """Run one operation; the tooling's own signals become a typed result."""
         self.last_operation_id = None
+        self.apply_lever_settings()
         try:
             self.invocations.require_clear()
         except ReadbackRequired as error:
             return {"ok": False, "operation": operation, "params": params, "code": "readback_required",
                     "state": "unknown", "message": str(error)}
+        self.bridge.bootstrap_districts = (
+            ab._BOOTSTRAP_DISTRICT_LEDGER if self.district_clearance_enabled else None
+        )
         record = self.invocations.begin(operation, params)
         self.last_operation_id = record["operation_id"]
         original = self.bridge.build_layout
@@ -277,7 +311,11 @@ class DeterministicSession:
             self.bridge.build_layout = original
         outcome["operation_id"] = record["operation_id"]
         if operation not in {"raise_stock_gate", "reconcile_mall_loan"}:
-            self._maintain_mall()
+            self._last_run_read_only = not outcome.get("ok") and not record.get("submissions")
+            try:
+                self._maintain_mall()
+            finally:
+                self._last_run_read_only = False
         return outcome
 
     def observe_invocations(self):
@@ -289,17 +327,35 @@ class DeterministicSession:
         from orchestrator.finite_mall import observe
         return observe(self, item, stock_target)
 
+    def _should_refresh_feedstock_caps(self, *, read_only: bool) -> bool:
+        """Skip repeated anchor-chest RCON scans on read-only refusals once all anchors are wired."""
+        if not read_only:
+            return True
+        last = getattr(self, "_last_chest_cap_refresh", None)
+        if last is None or time.monotonic() - last >= 10.0:
+            return True
+        wired = {key[3] for key in ab._MALL_REFRESH_SIGNATURES if len(key) >= 4 and key[0] == "chest_gate"}
+        return not (set(ab._MALL_RECIPE_ANCHORS) <= wired)
+
     def _maintain_mall(self) -> None:
         """After every operation: cap standing gear/cable cells, hand back cells whose loan is already stocked,
         and release the reservations of mall cells that are already producing."""
+        read_only = bool(getattr(self, "_last_run_read_only", False))
         self.invocations.require_clear()
-        for name, upkeep in (
-                ("MATERIAL PROJECT CLOSE", lambda: ab.complete_producing_material_projects(self.client, SURFACE, FORCE,
-                                                                                            self.emit)),
-                ("MALL CHEST CAP", lambda: ab.refresh_feedstock_chest_caps(self.client, self.bridge, SURFACE, FORCE,
-                                                                           self.emit)),
-                ("LOAN RELEASE", lambda: ab.release_finished_bootstrap_loans(self.client, self.bridge, SURFACE, FORCE,
-                                                                            self.reference_point, self.emit))):
+        upkeeps: list[tuple[str, Callable[[], None]]] = [
+            ("MATERIAL PROJECT CLOSE", lambda: ab.complete_producing_material_projects(self.client, SURFACE, FORCE,
+                                                                                       self.emit)),
+        ]
+        if self._should_refresh_feedstock_caps(read_only=read_only):
+            def _refresh_caps() -> None:
+                ab.refresh_feedstock_chest_caps(self.client, self.bridge, SURFACE, FORCE, self.emit)
+                self._last_chest_cap_refresh = time.monotonic()
+            upkeeps.append(("MALL CHEST CAP", _refresh_caps))
+        upkeeps.append(
+            ("LOAN RELEASE", lambda: ab.release_finished_bootstrap_loans(self.client, self.bridge, SURFACE, FORCE,
+                                                                         self.reference_point, self.emit)),
+        )
+        for name, upkeep in upkeeps:
             try:
                 upkeep()
             except WorkStateSignal as signal:  # Not this operation's outcome; retried after the next one.
@@ -331,6 +387,7 @@ class DeterministicSession:
 
     def economics(self) -> dict:
         """Read-only mall facts; failed components stay null, independently of other surveys."""
+        self.apply_lever_settings()
         ledger = ab._MATERIAL_RESERVATION_LEDGER
         projects = None if ledger is None else {}
         if ledger is not None:
@@ -349,7 +406,12 @@ class DeterministicSession:
             slots["scope"] = "demand" if independent else "bootstrap"
             # The operational cap helper catches telemetry errors and defaults to eight.
             # Observe its admission facts strictly here, so failure cannot become capacity.
-            advanced = independent or ab._production_started(self.client, SURFACE, FORCE, "advanced-circuit")
+            # Lever A (ops_ac_loan_unlocks_slots) lifts the bootstrap cap once the finite
+            # AC seed has delivered its bill, exactly as the builder's own admission does.
+            advanced = independent or ab._production_started(self.client, SURFACE, FORCE, "advanced-circuit") or (
+                ab._AC_LOAN_UNLOCKS_MALL_SLOTS
+                and ab._completed_ac_bootstrap_loan(self.client, SURFACE, FORCE)
+            )
             slots["capacity"] = (None if advanced else ab.DEMAND_MALL_SLOT_TARGET
                                  if ab._dense_bootstrap_mall_enabled(self.client, SURFACE, FORCE)
                                  else ab._PRE_ADVANCED_CIRCUIT_MALL_SLOT_TARGET)
@@ -375,8 +437,14 @@ class DeterministicSession:
         except Exception:
             cells = None
         try:
-            from orchestrator.configuration_preconditions import supports_configuration_preconditions
-            guarded_configuration = supports_configuration_preconditions(self.client)
+            cache = getattr(self, "_guarded_configuration_cache", None)
+            if cache is not None and cache[0] is self.client:
+                guarded_configuration = cache[1]
+            else:
+                from orchestrator.configuration_preconditions import supports_configuration_preconditions
+                guarded_configuration = supports_configuration_preconditions(self.client)
+                if guarded_configuration is not None:
+                    self._guarded_configuration_cache = (self.client, guarded_configuration)
         except Exception:
             guarded_configuration = None
         try:
@@ -390,7 +458,13 @@ class DeterministicSession:
             from orchestrator.configuration_preconditions import supports_unconfigured_recipe_preconditions
             pending_mall_cells = observe(self.client, self.invocations, self.reference_point)
             if pending_mall_cells:
-                owned_mall_resume_guarded = supports_unconfigured_recipe_preconditions(self.client)
+                resume_cache = getattr(self, "_unconfigured_recipe_cache", None)
+                if resume_cache is not None and resume_cache[0] is self.client:
+                    owned_mall_resume_guarded = resume_cache[1]
+                else:
+                    owned_mall_resume_guarded = supports_unconfigured_recipe_preconditions(self.client)
+                    if owned_mall_resume_guarded:
+                        self._unconfigured_recipe_cache = (self.client, True)
         except Exception:
             pending_mall_cells = None
         if self.chain_economics_enabled and projects is not None:

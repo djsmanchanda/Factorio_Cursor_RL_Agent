@@ -177,6 +177,49 @@ assert(facts.production["petroleum-gas"]==nil)
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.lua
+def test_operations_observation_omits_only_the_terrain_survey():
+    lua = shutil.which("lua")
+    if not lua:
+        pytest.skip("Lua runtime unavailable")
+    source = (ROOT / "training/laya_saved_world.lua").read_text()
+    fixture = '''
+local terrain_queries=0
+request.bounds={x_min=-128,y_min=-128,x_max_exclusive=128,y_max_exclusive=128}
+local surface=game.surfaces.nauvis
+local original=surface.find_entities_filtered
+surface.find_entities_filtered=function(filter)
+  if filter.type=="resource" then
+    terrain_queries=terrain_queries+1
+    if terrain_queries==1 then return {{name="iron-ore",amount=300}} end
+  end
+  return original(filter)
+end
+'''
+    assertions = '''
+local full=observe()
+assert(terrain_queries==3969 and full.resources[1].remaining==300)
+assert(full.observation_scope==nil)
+terrain_queries=0
+request.survey_terrain=false
+local ops=observe()
+assert(terrain_queries==0 and ops.resources==nil)
+assert(ops.observation_scope=="deterministic_operations")
+full.resources=nil
+ops.observation_scope=nil
+local function equal(a,b)
+  if type(a)~="table" or type(b)~="table" then return a==b end
+  for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+  for k in pairs(b) do if a[k]==nil then return false end end
+  return true
+end
+assert(equal(full,ops))
+'''
+    result = subprocess.run([lua, "-"], input=LUA_PRELUDE + fixture + "\nlocal function observe()\n"
+                            + source + "\nend\n" + assertions, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_schema_accepts_legacy_catalog_and_explicit_observed_enabled_states():
     from training.laya_saved_world import FACTS_VALIDATOR
     facts = {"version": "saved-world-v1", "tick": 0, "surface": "nauvis", "force": "player",
@@ -196,6 +239,20 @@ def test_schema_accepts_legacy_catalog_and_explicit_observed_enabled_states():
     facts["recipe_observations"] = {"plastic-bar": plastic()}
     del facts["recipe_observations"]["plastic-bar"]["enabled"]
     assert list(FACTS_VALIDATOR.iter_errors(facts))
+
+
+def test_schema_distinguishes_omitted_terrain_from_an_empty_full_survey():
+    from training.laya_saved_world import FACTS_VALIDATOR
+
+    facts = {"version": "saved-world-v1", "tick": 0, "surface": "nauvis", "force": "player",
+             "mods": {}, "networks": {}, "ports": [], "poles": [], "machines": [],
+             "player_stock": {}, "production": {}, "consumption": {}, "researched": {}, "pending_ghosts": 0}
+    assert not FACTS_VALIDATOR.is_valid(facts)
+    assert FACTS_VALIDATOR.is_valid({**facts, "resources": []})
+    scoped = {**facts, "observation_scope": "deterministic_operations"}
+    assert FACTS_VALIDATOR.is_valid(scoped)
+    assert not FACTS_VALIDATOR.is_valid({**scoped, "resources": []})
+    assert not FACTS_VALIDATOR.is_valid({**scoped, "quad_centers": []})
 
 
 def test_engine_measurement_uses_exported_plastic_counts_and_keeps_fluid_unknown():

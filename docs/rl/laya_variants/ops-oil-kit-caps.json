@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-oil-kit-caps",
+  "description": "Lever B: bill-sized standing mall caps for the oil-ladder kit (pipe 289, medium-electric-pole 37, oil-refinery 4, pumpjack 3, pipe-to-ground 20, chemical-plant 2 -- the largest pre-C4 kit bills observed across the cohort's completed runs; offshore-pump 1 matches the ladder's single planned water source) while the bootstrap mall still rations, so one batch covers the whole ladder instead of re-serving each small bill. Evidence: slow runs spent 28% of pre-C4 time in temporary_mall_batch (G1 report), and 1,821/1,840 pre-C4 kit batch events in cohort laya-integration-tip-c3-120-20261117 happen after the metal starters retire but before advanced circuits release the independent mall, so the caps gate on the bootstrap-mall window (data/review/controller-20261118/G1/REPORT.md, C4 proposal 2). Manipulation check: the runner log line 'OIL KIT MALL CAP (ops_oil_kit_caps)' per kit item, and 'RATIONED MALL: pipe ... spare ceiling=289' batch lines.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_oil_kit_caps": true}
+}

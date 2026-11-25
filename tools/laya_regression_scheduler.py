@@ -97,6 +97,65 @@ def tree_hash(root):
     return result.hexdigest()
 
 
+_OCCUPANCY_CACHE: dict[Path, tuple[tuple[int, int, int, int], int]] = {}
+_OCCUPANCY_CACHE_LIMIT = 512
+_PROJECTION_SYNCED: dict[Path, tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None]] = {}
+_RUNTIME_KEYS = frozenset({'update_threads', 'cpu_affinity', 'nice', 'python_nice'})
+
+
+def _file_sig(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _validate_runtime(runtime, label='runtime'):
+    if runtime is None:
+        return {}
+    if not isinstance(runtime, dict):
+        raise ValueError(f'{label} must be a mapping')
+    unknown = set(runtime) - _RUNTIME_KEYS
+    if unknown:
+        raise ValueError(f'{label} has unsupported keys: {", ".join(sorted(unknown))}')
+    threads = runtime.get('update_threads')
+    if threads is not None and (type(threads) is not int or not 1 <= threads <= 64):
+        raise ValueError(f'{label}.update_threads must be an integer in 1..64')
+    affinity = runtime.get('cpu_affinity')
+    if affinity is not None and (not isinstance(affinity, str) or not affinity.strip()):
+        raise ValueError(f'{label}.cpu_affinity must be a nonempty string')
+    for field in ('nice', 'python_nice'):
+        val = runtime.get(field)
+        if val is not None and (type(val) is not int or not 0 <= val <= 19):
+            raise ValueError(f'{label}.{field} must be an integer in 0..19')
+    return dict(runtime)
+
+
+def _runtime_settings(spec, arm):
+    merged = _validate_runtime(spec.get('runtime'), 'runtime')
+    arm_cfg = (spec.get('arms') or {}).get(arm) or {}
+    merged.update(_validate_runtime(arm_cfg.get('runtime'), f'arms.{arm}.runtime'))
+    return merged
+
+
+def _cohort_occupied(path: Path) -> int:
+    sig = _file_sig(path)
+    if sig is None:
+        return 0
+    cached = _OCCUPANCY_CACHE.get(path)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    data = read(path)
+    jobs = data if isinstance(data, list) else data.get('jobs', [])
+    count = sum(bool(j.get('admission_reserved')) or j.get('status') in {'preparing', 'running'}
+                for j in jobs if isinstance(j, dict))
+    if len(_OCCUPANCY_CACHE) >= _OCCUPANCY_CACHE_LIMIT:
+        _OCCUPANCY_CACHE.clear()
+    _OCCUPANCY_CACHE[path] = (sig, count)
+    return count
+
+
 def may_admit(registry, now, *, available_gb=None):
     """Caller must hold the same admission lock as the frozen cohort runners."""
     try:
@@ -108,10 +167,7 @@ def may_admit(registry, now, *, available_gb=None):
         for path in registry.glob('*/job-status.json'):
             if path.parent.name.startswith('_host-scheduler'):
                 continue
-            data = read(path)
-            jobs = data if isinstance(data,list) else data.get('jobs', [])
-            occupied += sum(bool(j.get('admission_reserved')) or j.get('status') in {'preparing', 'running'}
-                            for j in jobs)
+            occupied += _cohort_occupied(path)
         if available_gb is None:
             for line in Path('/proc/meminfo').read_text().splitlines():
                 if line.startswith('MemAvailable:'):
@@ -183,6 +239,12 @@ def enqueue(repo, registry, spec):
         mission_settings(spec, arm, new=True)
     setup = spec.get('purpose') == 'disposable_source_setup'
     mixed = spec.get('design') == 'mixed-start-v1'
+    full_strict_target = spec.get('full_strict_target')
+    if full_strict_target is not None:
+        from orchestrator.checkpoint_milestones import MILESTONE_IDS
+
+        if mixed or not spec.get('include_full', True) or full_strict_target not in MILESTONE_IDS[1:]:
+            raise ValueError('full_strict_target requires an explicit full-origin milestone')
     # Full-origin/checkpoint cohorts may run a control plus several one-factor
     # variants on the same seeds, as the batch cohorts did (owner 2026-11-06);
     # the mixed-start A/A design stays two arms.
@@ -200,7 +262,10 @@ def enqueue(repo, registry, spec):
     speed = spec.setdefault('game_speed', DEFAULT_GAME_SPEED)
     if type(speed) not in (int, float) or not .25 <= speed <= 8:
         raise ValueError('Game speed must be 0.25..8')
+    _validate_runtime(spec.get('runtime'), 'runtime')
     for _arm, _config in (spec.get('arms') or {}).items():
+        if isinstance(_config, dict):
+            _validate_runtime(_config.get('runtime'), f'arms.{_arm}.runtime')
         _target = (_config or {}).get('research_target')
         if _target is not None and (
                 not isinstance(_target, str)
@@ -254,7 +319,7 @@ def enqueue(repo, registry, spec):
     else:
         # Explicit source/reload setup, or legacy full-origin API. Never label
         # this as the requested mixed suite or redistribute unavailable lanes.
-        inputs = [(None, 'C0', None)] if spec.get('include_full', True) else []
+        inputs = [(None, 'C0', full_strict_target)] if spec.get('include_full', True) else []
         for value in spec.get('checkpoints', []):
             path = Path(value).resolve()
             metadata, _ = load_checkpoint(path)
@@ -381,7 +446,33 @@ def enqueue(repo, registry, spec):
     return root
 
 
-def validate_port_ranges(spec, planned_jobs, registry=None):
+def ephemeral_port_range() -> tuple[int, int] | None:
+    """Read Linux's outgoing ephemeral port range so cohorts can avoid random collisions."""
+    try:
+        parts = Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split()
+        low, high = int(parts[0]), int(parts[1])
+        if 1 <= low <= high <= 65535:
+            return (low, high)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def ephemeral_port_overlap(spec, planned_jobs, ephemeral=None) -> list[str]:
+    """Return port base fields whose planned range overlaps Linux's ephemeral outgoing ports."""
+    bounds = ephemeral_port_range() if ephemeral is None else ephemeral
+    if bounds is None or planned_jobs <= 0:
+        return []
+    eph_low, eph_high = bounds
+    overlaps = []
+    for field in ('game_port_base', 'rcon_port_base'):
+        base = spec.get(field)
+        if type(base) is int and base <= eph_high and eph_low <= base + planned_jobs - 1:
+            overlaps.append(field)
+    return overlaps
+
+
+def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=True):
     """Reject impossible ranges before creating a freeze or reserving a world.
 
     Factorio game ports are UDP and RCON is TCP: equal port numbers across
@@ -394,6 +485,15 @@ def validate_port_ranges(spec, planned_jobs, registry=None):
         if type(base) is not int or not 1 <= base <= base + planned_jobs - 1 <= 65535:
             raise ValueError(f'{field} range must fit in 1..65535 for {planned_jobs} jobs')
         ranges[field] = (base, base + planned_jobs - 1)
+    if reject_ephemeral:
+        eph = ephemeral_port_range()
+        eph_overlaps = ephemeral_port_overlap(spec, planned_jobs, ephemeral=eph)
+        if eph_overlaps:
+            raise ValueError(
+                f'Port range overlaps ephemeral outgoing ports {eph}: {", ".join(eph_overlaps)}; '
+                'pick bases below the ephemeral range (e.g. 20000..31999); random outgoing sockets '
+                'otherwise take cohort ports (2026-11-25: cloudflared held UDP 44048 and stalled ackit-198)'
+            )
     if registry is None:
         return
     predecessors = set()
@@ -433,6 +533,10 @@ def ports_free(game, rcon):
         for port, kind in ((game, socket.SOCK_DGRAM), (rcon, socket.SOCK_STREAM)):
             sock = socket.socket(socket.AF_INET, kind)
             sockets.append(sock)
+            # Ignore TCP TIME_WAIT from cleanly closed RCON sessions; active LISTEN
+            # sockets on Linux still fail bind() with EADDRINUSE.
+            if kind == socket.SOCK_STREAM:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(('127.0.0.1', port))
         return True
     except OSError:
@@ -485,7 +589,14 @@ def scoped_stop(code, world, python, runtime_root=None):
     manifest = world/'manifest.json'
     if manifest.exists():
         data = read(manifest)
-        if not ports_free(data['game_port'], data['rcon_port']):
+        free = False
+        for attempt in range(5):
+            if ports_free(data['game_port'], data['rcon_port']):
+                free = True
+                break
+            if attempt < 4:
+                time.sleep(0.25)
+        if not free:
             raise ValueError('Owned ports remain occupied; reservation retained')
     # A removed PID file must not turn a still-alive owned process into a free slot.
     for proc in Path('/proc').glob('[0-9]*'):
@@ -496,8 +607,36 @@ def scoped_stop(code, world, python, runtime_root=None):
             continue
 
 
+def _prune_terminal_world_scratch(world: Path) -> None:
+    """Remove disposable post-stop runtime copies while preserving all diagnostic evidence.
+
+    Keeps evidence/*, logs/*, server/logs/*, server/factorio-current.log,
+    server/script-output/operation-invocations-*, manifest.json, and initial-state.json.
+    Removes only duplicated saves, autosaves, ephemeral saved-world queries, and
+    per-world mod/script copies already anchored by manifest hashes and arms/*/code.
+    """
+    if not world.exists():
+        return
+    for file_path in (world / 'baseline.zip', world / 'server/saves/mod_playground.zip'):
+        try:
+            file_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    saves_dir = world / 'server/saves'
+    if saves_dir.is_dir():
+        for autosave in saves_dir.glob('_autosave*.zip'):
+            try:
+                autosave.unlink(missing_ok=True)
+            except OSError:
+                pass
+    for dir_path in (world / 'server/script-output/laya_saved_world', world / 'frozen', world / 'server/mods'):
+        if dir_path.is_dir():
+            shutil.rmtree(dir_path, ignore_errors=True)
+
+
 def collect_result(world, job):
     latches, final, errors, observations, summary, research = {}, None, [], [], {}, None
+    observed_mission, initial_eligibility = None, None
     journal = world/'evidence/clean-decisions.jsonl'
     if journal.exists():
         for line in journal.read_text().splitlines():
@@ -515,6 +654,10 @@ def collect_result(world, job):
                 summary = row
             elif row.get('event') == 'research_acceptance':
                 research = row
+            elif row.get('event') == 'mission_start':
+                observed_mission = {field: row[field] for field in ('objective_mode', 'research_target',
+                    'operation_families', 'eligibility_version') if field in row}
+                initial_eligibility = row.get('initial_eligibility')
             elif row.get('event') == 'acceptance':
                 statuses = row.get('statuses') or {}
                 if not isinstance(statuses, dict):
@@ -607,6 +750,8 @@ def collect_result(world, job):
             'stage_latency':latency, 'progress_latency':latency.get(first, {}),
             'runner_stop':summary.get('stop'), 'stop_classification':classification,
             'research_acceptance':summary.get('research_acceptance') or research,
+            'observed_mission':summary.get('effective_mission') or observed_mission,
+            'initial_research_eligibility':initial_eligibility,
             'objective_version':summary.get('objective_version'),
             'decisions':summary.get('decisions'), 'failures':summary.get('failures'),
             'evidence_errors':errors, 'successor_passed':passed,
@@ -626,14 +771,23 @@ def _publish(root, mutate, min_interval=0.0):
     with lock(root/'status.lock'):
         status, seq, plan = laya_status_journal.load(root)
         projection = root/'job-status.json'
-        try:
-            projected = read(projection)
-        except FileNotFoundError:
-            projected = None
-        except (OSError, ValueError) as exc:
-            raise laya_status_journal.JournalUnavailable(f'status projection unavailable: {exc}') from exc
-        if projected != status:
-            atomic_json(projection, status)
+        journal_path = root/'job-status.journal.jsonl'
+        proj_key = projection.resolve()
+        proj_sig = _file_sig(projection)
+        journal_sig = _file_sig(journal_path)
+        synced = _PROJECTION_SYNCED.get(proj_key)
+        if proj_sig is None or synced != (proj_sig, journal_sig):
+            try:
+                projected = read(projection)
+            except FileNotFoundError:
+                projected = None
+            except (OSError, ValueError) as exc:
+                raise laya_status_journal.JournalUnavailable(f'status projection unavailable: {exc}') from exc
+            if projected != status:
+                atomic_json(projection, status)
+                proj_sig = _file_sig(projection)
+            if proj_sig is not None:
+                _PROJECTION_SYNCED[proj_key] = (proj_sig, journal_sig)
         previous = copy.deepcopy(status)
         value = mutate(status)
         if (isinstance(value, str) and value in WAITING_OUTCOMES
@@ -646,6 +800,10 @@ def _publish(root, mutate, min_interval=0.0):
                 [job for job in status['jobs'] if not job.get('legacy_status_missing')])
         laya_status_journal.append(root, previous, status, seq, plan)
         atomic_json(root/'job-status.json', status)
+        new_proj_sig = _file_sig(projection)
+        new_journal_sig = _file_sig(journal_path)
+        if new_proj_sig is not None:
+            _PROJECTION_SYNCED[proj_key] = (new_proj_sig, new_journal_sig)
         return value
 
 
@@ -769,6 +927,7 @@ def _execute_job(root, executor, spec, freeze, job):
             boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip() or None
         except OSError:
             boot_id = None
+        runtime_cfg = _runtime_settings(spec, job['arm'])
         attempt = {'version':1, 'id':attempt_id, 'started':time.time(),
                    'boot_id':boot_id, 'coordinator':{'pid':os.getpid(),
                    'creation_token':runner_process._process_creation_token(os.getpid())},
@@ -776,7 +935,9 @@ def _execute_job(root, executor, spec, freeze, job):
                    'frozen_identity':{'arm':identity, 'source_sha256':freeze.get('source_sha256'),
                        'mods_sha256':freeze.get('mods_sha256'), 'engine_sha256':freeze.get('engine_sha256'),
                        'spec_sha256':freeze.get('spec_sha256'), 'bundle_sha256':job.get('bundle_sha256')},
-                   'mission':mission_settings(spec, job['arm']), 'invocations':[], 'outcome':None}
+                   'mission':mission_settings(spec, job['arm']),
+                   **({'runtime': runtime_cfg} if runtime_cfg else {}),
+                   'invocations':[], 'outcome':None}
         def begin(status):
             row = next(j for j in status['jobs'] if j['id'] == job['id'])
             row.setdefault('attempts', []).append(attempt)
@@ -808,8 +969,8 @@ def _execute_job(root, executor, spec, freeze, job):
                 row = next(j for j in status['jobs'] if j['id'] == job['id'])
                 next(a for a in row['attempts'] if a['id'] == attempt_id)['mission'] = effective
             _publish(root, set_mission)
-            def execute(arguments):
-                command = base + arguments
+            def execute(arguments, *, nice=0):
+                command = (['nice', '-n', str(nice)] if nice else []) + base + arguments
                 receipt = {'phase':arguments[0], 'argv':command, 'cwd':str(code),
                            'started':time.time(), 'child_identity':None, 'runner_identity':None, 'outcome':None}
                 def add(status):
@@ -859,8 +1020,15 @@ def _execute_job(root, executor, spec, freeze, job):
                 return completed
             restart = ['--restart-checkpoint', job['bundle']] if job['bundle'] else []
             common = ['--root',str(world),'--actions',ACTION_PATH]
+            prepare_runtime = []
+            if runtime_cfg.get('update_threads') is not None:
+                prepare_runtime += ['--update-threads', str(runtime_cfg['update_threads'])]
+            if runtime_cfg.get('cpu_affinity'):
+                prepare_runtime += ['--cpu-affinity', str(runtime_cfg['cpu_affinity'])]
+            if int(runtime_cfg.get('nice') or 0) > 0:
+                prepare_runtime += ['--nice', str(runtime_cfg['nice'])]
             execute(['prepare',*common,'--game-port',str(job['game_port']), '--rcon-port',str(job['rcon_port']),
-                     '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],*restart])
+                     '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],*prepare_runtime,*restart])
             verify_engine(world, freeze['engine_sha256'])
             _update_job(root, job['id'], {'status':'running','started':time.time()})
             run = ['run',*common,'--no-helper','--seed',str(job['seed']),
@@ -887,7 +1055,7 @@ def _execute_job(root, executor, spec, freeze, job):
             if effective['objective_mode'] != 'legacy_unspecified':
                 run += ['--objective-mode', effective['objective_mode']]
                 _update_job(root, job['id'], {'effective_mission': effective, 'run_command': base + run})
-            execute(run)
+            execute(run, nice=int(runtime_cfg.get('python_nice') or 0))
             if tracked_hash(code) != identity['code_sha256']:
                 raise ValueError('Frozen code changed during attempt')
             result = {'status':'completed', **collect_result(world,job)}
@@ -922,6 +1090,7 @@ def _execute_job(root, executor, spec, freeze, job):
         try:
             _publish(root, terminal)
             scoped_stop(code, world, spec['python'], Path(spec['factorio_binary']).resolve().parents[2])
+            _prune_terminal_world_scratch(world)
             _update_job(root, job['id'], {'admission_reserved':False,'cleanup_completed':True,
                 'runner_exited':time.time(), 'server_seconds':time.time()-job['preparation_started']})
         except BaseException as cleanup_error:
@@ -966,9 +1135,15 @@ def run_campaign(root, *, workers=MAX_MIXED_WORKERS, executor=subprocess.run, ad
                 'coordinator_pid':os.getpid(), 'scheduler_source_sha256':sha(Path(__file__))})
         with ThreadPoolExecutor(max_workers=workers) as pool:
             active = set()
+            status_path = root/'job-status.json'
+            last_status_sig = None
+            queued = True
             while True:
-                status = read(root/'job-status.json')
-                queued = any(j['status']=='queued' for j in status['jobs'])
+                sig = _file_sig(status_path)
+                if sig is None or sig != last_status_sig:
+                    status = read(status_path)
+                    queued = any(j['status']=='queued' for j in status['jobs'])
+                    last_status_sig = sig
                 if not active and not queued:
                     finalize_checks(root, spec)
                     return 'complete'
