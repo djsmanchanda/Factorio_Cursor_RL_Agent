@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-fast-loan-poll",
+  "description": "ops-ladder-placed-rungs plus ops_fast_loan_poll (bootstrap-loan poll 0.75 s instead of 5 s). One setting versus the ladder variant.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_fast_loan_poll": true
+  }
+}

@@ -464,10 +464,13 @@ def test_sulfur_retry_keeps_its_site_when_only_its_own_placements_stand_there(mo
     assert not any("SULFUR SITE" in line for line in emitted)
 
 
-@pytest.mark.parametrize("variant, lever", [("ops-fast-loan-poll-ac-slots", "ops_fast_loan_poll"),
-                                            ("ops-no-dead-retries-ac-slots", None)])
-def test_scaleup_arm_variants_add_one_factor_to_the_c7_baseline(variant, lever) -> None:
-    base = load_variant("docs/rl/laya_variants/ops-ac-consumer-batch-slots.json")
+@pytest.mark.parametrize("base_variant, variant, lever", [
+    ("ops-ac-consumer-batch-slots", "ops-fast-loan-poll-ac-slots", "ops_fast_loan_poll"),
+    ("ops-ac-consumer-batch-slots", "ops-no-dead-retries-ac-slots", None),
+    ("ops-ladder-placed-rungs", "ops-ladder-fast-loan-poll", "ops_fast_loan_poll"),
+    ("ops-ladder-placed-rungs", "ops-ladder-no-dead-retries", None)])
+def test_scaleup_arm_variants_add_one_factor_to_their_base(base_variant, variant, lever) -> None:
+    base = load_variant(f"docs/rl/laya_variants/{base_variant}.json")
     arm = load_variant(f"docs/rl/laya_variants/{variant}.json")
     added = {k: v for k, v in arm["settings"].items() if base["settings"].get(k) != v}
     assert added == ({lever: True} if lever else {})
