@@ -122,6 +122,7 @@ class Settings:
     ops_ladder_placed_rungs: bool = False
     ops_ac_kit_promotion: bool = False
     ops_fast_loan_poll: bool = False
+    ops_post_ac_finite_batch: bool = False
     ops_district_clearance: bool = False
     ops_loan_input_recovery: bool = False
 

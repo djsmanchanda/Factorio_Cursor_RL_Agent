@@ -1014,3 +1014,170 @@ def test_ladder_ac_kit_promotion_variant_adds_only_that_setting():
     ladder = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs.json"))[0]
     both = apply(load_variant(VARIANTS / "ops-ladder-ac-kit-promotion.json"))[0]
     assert both == dataclasses.replace(ladder, ops_ac_kit_promotion=True)
+
+
+def test_post_ac_finite_batch_borrows_when_permanent_cell_unaffordable_and_steps_aside_when_affordable(
+    monkeypatch,
+):
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a: True)
+    monkeypatch.setattr(ab, "_recipe_depends_on_fast_transport_belt", lambda *_a: False)
+    monkeypatch.setattr(ab, "_transferable_or_available_stock", lambda *_a: {})
+    monkeypatch.setattr(ab, "_unfunded_ladder_ingredient", lambda *_a: None)
+    monkeypatch.setattr(ab, "active_bootstrap_loans", lambda *_a: ())
+    monkeypatch.setattr(ab, "_bootstrap_loan_stock", lambda *_a: ({}, {}))
+    monkeypatch.setattr(ab, "bootstrap_external_shortages", lambda *_a: ())
+    monkeypatch.setattr(ab.live_base, "find_line", lambda *_a, **_k: None)
+
+    starts: list[tuple[str, int, int | None]] = []
+
+    def fake_start(_c, _b, _s, _f, item, target, _ref, _emit, *, spare_target_count=None, **_k):
+        starts.append((item, target, spare_target_count))
+        return f"borrowed inserter cell for {item}"
+
+    monkeypatch.setattr(ab, "_start_bootstrap_loan", fake_start)
+
+    # Default off: post-AC chemical-plant never borrows.
+    assert not ab._is_post_ac_finite_batch_item(object(), "nauvis", "player", "chemical-plant")
+    assert not ab._rationed_mall_batch(
+        object(), object(), "nauvis", "player", "chemical-plant", 2, (0.0, 0.0), lambda _m: None,
+    )
+    assert starts == []
+
+    # Armed + unaffordable permanent cell -> borrows for exact finite target (no stack inflation).
+    ab._POST_AC_FINITE_BATCH_ENABLED = True
+    assert ab._is_post_ac_finite_batch_item(object(), "nauvis", "player", "chemical-plant")
+    assert ab._is_post_ac_finite_batch_item(object(), "nauvis", "player", "pipe-to-ground")
+    assert not ab._is_post_ac_finite_batch_item(object(), "nauvis", "player", "pipe")
+    assert not ab._is_post_ac_finite_batch_item(object(), "nauvis", "player", "advanced-circuit")
+
+    monkeypatch.setattr(
+        ab, "_bootstrap_demand_cell_affordable",
+        lambda *_a, **_k: (False, {"passive-provider-chest": 1, "assembling-machine-1": 1}),
+    )
+    notes: list[str] = []
+    assert ab._rationed_mall_batch(
+        object(), object(), "nauvis", "player", "chemical-plant", 2, (0.0, 0.0), notes.append,
+        post_ac_fallback=True,
+    )
+    assert starts == [("chemical-plant", 2, 2)]
+    assert any("POST-AC FINITE BATCH (ops_post_ac_finite_batch)" in m for m in notes)
+
+    # Strictly affordable permanent cell -> steps aside so ensure_produced builds the cell.
+    monkeypatch.setattr(ab, "_bootstrap_demand_cell_affordable", lambda *_a, **_k: (True, {}))
+    assert not ab._rationed_mall_batch(
+        object(), object(), "nauvis", "player", "chemical-plant", 2, (0.0, 0.0), lambda _m: None,
+        post_ac_fallback=True,
+    )
+    assert starts == [("chemical-plant", 2, 2)]
+
+    # Existing live standing producer -> steps aside even if a new cell would be unaffordable.
+    monkeypatch.setattr(
+        ab, "_bootstrap_demand_cell_affordable",
+        lambda *_a, **_k: (False, {"passive-provider-chest": 1}),
+    )
+    monkeypatch.setattr(
+        ab.live_base, "find_line",
+        lambda *_a, **_k: SimpleNamespace(machine_count=1, machine_positions=((10.5, 10.5),)),
+    )
+    assert not ab._rationed_mall_batch(
+        object(), object(), "nauvis", "player", "chemical-plant", 2, (0.0, 0.0), lambda _m: None,
+        post_ac_fallback=True,
+    )
+    assert starts == [("chemical-plant", 2, 2)]
+
+
+def test_post_ac_finite_batch_protects_sole_advanced_circuit_cell_from_borrowing(monkeypatch):
+    monkeypatch.setitem(ab.LINE_RECIPES, "advanced-circuit", {
+        "machine": "assembling-machine-2",
+        "ingredients": ["electronic-circuit", "plastic-bar", "copper-cable"],
+        "amounts": [2, 2, 4], "craft_time": 6, "product_amount": 1,
+    })
+    monkeypatch.setitem(ab.LINE_RECIPES, "pipe-to-ground", {
+        "machine": "assembling-machine-1",
+        "ingredients": ["pipe", "iron-plate"],
+        "amounts": [10, 5], "craft_time": 0.5, "product_amount": 2,
+    })
+    monkeypatch.setattr(ab.live_base, "available_items", lambda *_a: {"advanced-circuit": 50})
+    monkeypatch.setattr(
+        ab.live_base, "find_line",
+        lambda _c, _s, _f, recipe, tier, **_k: (
+            SimpleNamespace(machine_count=1, machine_positions=((34.5, 46.5),))
+            if recipe == "advanced-circuit" and tier == "assembling-machine-2" else None
+        ),
+    )
+    ab._POST_AC_FINITE_BATCH_ENABLED = True
+    observations: list[dict] = []
+    chosen = ab._borrow_free_mall_cell(
+        object(), "nauvis", "player", "pipe-to-ground", (0.0, 0.0),
+        allowed_original_recipes=frozenset({"advanced-circuit"}),
+        allow_shared_provider=True, require_stocked_original=False,
+        excluded_origins=set(), observations=observations,
+    )
+    assert chosen is None
+    assert any(
+        o["recipe"] == "advanced-circuit" and o["reason"] == "protected_anchor_or_ingredient_producer"
+        for o in observations
+    )
+
+
+def test_ladder_post_ac_finite_batch_variant_adds_only_that_setting_and_reaches_runtime():
+    from orchestrator.operation_session import DeterministicSession
+
+    ladder = apply(load_variant(VARIANTS / "ops-ladder-placed-rungs.json"))[0]
+    both = apply(load_variant(VARIANTS / "ops-ladder-post-ac-finite-batch.json"))[0]
+    assert not ladder.ops_post_ac_finite_batch
+    assert both == dataclasses.replace(ladder, ops_post_ac_finite_batch=True)
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.post_ac_finite_batch_enabled = both.ops_post_ac_finite_batch
+    session.apply_lever_settings()
+    assert ab._POST_AC_FINITE_BATCH_ENABLED is True
+    session.post_ac_finite_batch_enabled = False
+    session.apply_lever_settings()
+    assert ab._POST_AC_FINITE_BATCH_ENABLED is False
+
+
+def test_produce_to_demand_routes_post_ac_chemical_plant_through_finite_batch_before_service_loan(
+    consumer_world, monkeypatch,
+):
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a: True)
+    monkeypatch.setattr(ab, "_MATERIAL_RESERVATION_LEDGER", object())
+    service_calls: list[str] = []
+    monkeypatch.setattr(
+        ab, "_service_bootstrap_loan",
+        lambda _c, _b, _s, _f, item, *_a, **_k: (service_calls.append(item), None)[1],
+    )
+    monkeypatch.setitem(ab.LINE_RECIPES, "chemical-plant", {
+        "machine": "assembling-machine-1",
+        "ingredients": ["steel-plate", "iron-gear-wheel", "electronic-circuit", "pipe"],
+        "amounts": [5, 5, 5, 5], "craft_time": 5, "product_amount": 1,
+    })
+
+    # Default off: bypasses _rationed_mall_batch and falls through into _service_bootstrap_loan / permanent cell path.
+    with pytest.raises(consumer_world.Stop):
+        ab.produce_to_demand(
+            object(), object(), "nauvis", "player", "chemical-plant", (0.0, 0.0),
+            lambda _m: None, stock_target=2, finite=True,
+        )
+    assert consumer_world.calls == []
+    assert service_calls == ["chemical-plant"]
+
+    # Armed: routes through _rationed_mall_batch with post_ac_fallback=True BEFORE _service_bootstrap_loan.
+    ab._POST_AC_FINITE_BATCH_ENABLED = True
+    monkeypatch.setattr(
+        ab, "_service_bootstrap_loan",
+        lambda *_a, **_k: pytest.fail("post-AC finite fallback must run before single-loan handoff"),
+    )
+    seen_kwargs: list[dict] = []
+
+    def fake_batch(_c, _b, _s, _f, item, target, _ref, _emit, **kwargs):
+        seen_kwargs.append({"item": item, "target": target, **kwargs})
+        return True
+
+    monkeypatch.setattr(ab, "_rationed_mall_batch", fake_batch)
+    with pytest.raises(ab.ProductionPrerequisiteDeferred) as exc:
+        ab.produce_to_demand(
+            object(), object(), "nauvis", "player", "chemical-plant", (0.0, 0.0),
+            lambda _m: None, stock_target=2, finite=True,
+        )
+    assert exc.value.code == "temporary_mall_batch"
+    assert seen_kwargs == [{"item": "chemical-plant", "target": 2, "force_temporary": False, "post_ac_fallback": True}]

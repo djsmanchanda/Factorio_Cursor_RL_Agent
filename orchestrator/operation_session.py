@@ -111,6 +111,7 @@ class DeterministicSession:
     ladder_placed_rungs_enabled = False
     ac_kit_promotion_enabled = False
     fast_loan_poll_enabled = False
+    post_ac_finite_batch_enabled = False
     district_clearance_enabled = False
     loan_input_recovery_enabled = False
 
@@ -271,6 +272,7 @@ class DeterministicSession:
         ab._LADDER_PLACED_RUNGS_ENABLED = self.ladder_placed_rungs_enabled
         ab._AC_KIT_PROMOTION_ENABLED = self.ac_kit_promotion_enabled
         ab._FAST_LOAN_POLL_ENABLED = self.fast_loan_poll_enabled
+        ab._POST_AC_FINITE_BATCH_ENABLED = self.post_ac_finite_batch_enabled
         ab._LOAN_INPUT_RECOVERY_ENABLED = self.loan_input_recovery_enabled
 
     def run(self, operation: str, **params) -> dict:

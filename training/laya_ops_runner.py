@@ -1357,6 +1357,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.ladder_placed_rungs_enabled = settings.ops_ladder_placed_rungs
     session.ac_kit_promotion_enabled = settings.ops_ac_kit_promotion
     session.fast_loan_poll_enabled = settings.ops_fast_loan_poll
+    session.post_ac_finite_batch_enabled = settings.ops_post_ac_finite_batch
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     _armed = ", ".join(
@@ -1369,6 +1370,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_ladder_placed_rungs", settings.ops_ladder_placed_rungs),
             ("ops_ac_kit_promotion", settings.ops_ac_kit_promotion),
             ("ops_fast_loan_poll", settings.ops_fast_loan_poll),
+            ("ops_post_ac_finite_batch", settings.ops_post_ac_finite_batch),
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
         ) if on
