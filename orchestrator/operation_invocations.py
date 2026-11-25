@@ -76,6 +76,13 @@ class Invocations:
     def __init__(self, directory, episode_id):
         self.episode_id = episode_id
         self.directory = Path(directory) / ('operation-invocations-' + hashlib.sha256(episode_id.encode()).hexdigest()[:20])
+        # Stat-keyed decoded-record cache avoids O(N^2) re-parsing and
+        # plan-validation across hundreds of finished invocations on long runs.
+        self._record_cache = {}
+        # Invocations already observed completely installed (pending=0, unplaced=0)
+        # or finished without eligible placement submissions need no repeated RCON surveys.
+        self._observed_complete = set()
+        self._ineligible_finished = set()
         self._check_directory()
         parents = []
         parent = self.directory
@@ -124,15 +131,32 @@ class Invocations:
         self.save(record)
         return record
 
+    def _load_cached(self, path):
+        stat = path.stat()
+        key = (stat.st_mtime_ns, stat.st_size)
+        cached = self._record_cache.get(path.name)
+        if cached is not None and cached[0] == key:
+            return cached[1], cached[2]
+        record = decode_record(path.read_bytes(), path.name, self.episode_id)
+        uncertain = (path.name == 'legacy-unknown.json'
+                     or any(entry['dispatch'] != 'returned' for entry in record['submissions']))
+        self._record_cache[path.name] = (key, record, uncertain)
+        return record, uncertain
+
     def require_clear(self):
         try:
             self._check_directory()
+            seen = set()
             for path in self.directory.iterdir():
                 if path.is_symlink() or not path.is_file():
                     raise ValueError("unknown invocation provenance")
-                record = decode_record(path.read_bytes(), path.name, self.episode_id)
-                if path.name == 'legacy-unknown.json' or any(entry['dispatch'] != 'returned' for entry in record['submissions']):
+                seen.add(path.name)
+                _record, uncertain = self._load_cached(path)
+                if uncertain:
                     raise ValueError('unresolved submission provenance')
+            if len(self._record_cache) > len(seen):
+                for stale in set(self._record_cache) - seen:
+                    self._record_cache.pop(stale, None)
         except (OSError, ValueError, TypeError) as error:
             raise ReadbackRequired("Invocation readback required; prior dispatch is unknown") from error
 
@@ -168,7 +192,7 @@ class Invocations:
         """Selected evidence, including construction waits; this never clears a fence."""
         self.require_clear()
         for path in sorted(self.directory.glob('*.json')):
-            record = decode_record(path.read_bytes(), path.name, self.episode_id)
+            record, _uncertain = self._load_cached(path)
             for index, entry in enumerate(record['submissions']):
                 if entry['dispatch'] == 'returned':
                     yield {"operation_id": record['operation_id'], "submission": index,
@@ -177,12 +201,16 @@ class Invocations:
 
     def observe(self, client):
         for path in sorted(self.directory.glob('*.json')):
+            if path.name in self._observed_complete or path.name in self._ineligible_finished:
+                continue
             try:
-                record = decode_record(path.read_bytes(), path.name, self.episode_id)
+                record, _uncertain = self._load_cached(path)
                 submissions = record['submissions']
                 if (not record['finished'] or not submissions
                         or record.get('outcome', {}).get('code') not in {'submitted', 'prerequisite_advanced'}
                         or record['scope'] != {'surface': 'nauvis', 'force': 'player'}):
+                    if record.get('finished'):
+                        self._ineligible_finished.add(path.name)
                     continue
                 totals = dict.fromkeys(('required', 'installed', 'pending', 'unplaced'), 0)
                 for entry in submissions:
@@ -191,9 +219,9 @@ class Invocations:
                     plan = entry['plan']
                     if plan.get("surface") != "nauvis" or plan.get("force") != "player":
                         raise ValueError("scope mismatch")
-                    validate_build_plan(plan)
                     actions = [a for phase in plan['phases'] for a in phase['actions']]
                     if not actions or any(a.get('action_type') not in {'place_entity', 'place_ghost', 'place_tile_ghost'} for a in actions):
+                        self._ineligible_finished.add(path.name)
                         raise ValueError('unsupported plan')
                     if any(a.get('surface', 'nauvis') != 'nauvis' or a.get('force', 'player') != 'player' for a in actions):
                         raise ValueError('scope mismatch')
@@ -212,6 +240,8 @@ class Invocations:
                     raise ValueError('incomplete survey')
                 outcome = {'operation': record['operation'], 'construction': {**totals, 'missing': totals['unplaced']}}
                 outcome['status'] = 'observed' if not totals['pending'] and not totals['unplaced'] else 'construction_pending'
+                if outcome['status'] == 'observed':
+                    self._observed_complete.add(path.name)
             except Exception:  # Unreadable or unsupported evidence stays unknown.
                 continue
             yield record['operation_id'], outcome

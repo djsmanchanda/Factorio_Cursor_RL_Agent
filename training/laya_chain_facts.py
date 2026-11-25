@@ -35,18 +35,26 @@ class ConsumerObservation:
             return {"status": "unknown", "reason": "invalid_catalog"}
         consumers = set()
         for name, recipe in catalog.items():
-            if not isinstance(recipe, Mapping) or not isinstance(recipe.get("ingredients"), list):
+            if not isinstance(recipe, Mapping):
+                self.previous = None
+                return {"status": "unknown", "reason": "invalid_catalog"}
+            ingredients = recipe.get("ingredients")
+            # Factorio serializes empty Lua arrays (zero-ingredient recipes such
+            # as biter-egg or parameter-0..9) as empty JSON objects {}.
+            if isinstance(ingredients, Mapping) and not ingredients:
+                ingredients = []
+            elif not isinstance(ingredients, list):
                 self.previous = None
                 return {"status": "unknown", "reason": "invalid_catalog"}
             if any(not isinstance(part, Mapping) or not isinstance(part.get("name"), str)
                    or type(part.get("amount")) not in (int, float) or not math.isfinite(part["amount"])
-                   or part["amount"] <= 0 for part in recipe["ingredients"]):
+                   or part["amount"] <= 0 for part in ingredients):
                 self.previous = None
                 return {"status": "unknown", "reason": "invalid_catalog"}
             if any(isinstance(part, Mapping) and part.get("name") == self.ingredient
                    and part.get("type", "item") == "item" and isinstance(part.get("amount"), (int, float))
                    and not isinstance(part.get("amount"), bool) and part["amount"] > 0
-                   for part in recipe["ingredients"]):
+                   for part in ingredients):
                 consumers.add(name)
         current = {}
         invalid = False

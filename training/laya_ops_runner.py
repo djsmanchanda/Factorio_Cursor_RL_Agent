@@ -253,11 +253,31 @@ def recipe_demand(results: list[dict], economics: Mapping | None = None) -> tupl
 
 
 def material_results(results: list[dict], transactions: Mapping | None) -> list[dict]:
-    """A current owned remaining bill supersedes its historical shortage, never another consumer's."""
-    stages = {stage for tx in (transactions or {}).values() if not tx.get("error")
-              for stage in tx.get("replaces_shortage_stages", ())}
-    return [r for r in results if r.get("code") != "material_shortage"
-            or (r.get("details") or {}).get("stage") not in stages]
+    """A current owned remaining bill supersedes its historical shortage, never another consumer's.
+
+    A completed transaction (e.g. finished ``opening_oil`` for ``plastic-bar``) has no
+    remaining bill and must never hide a later consumer's shortage (e.g. ``sulfur``
+    raising ``chemical_oil_cell_packets`` for chemical-plant and pipe-to-ground).
+    """
+    superseded = [
+        (set(tx.get("replaces_shortage_stages", ())), tx.get("target_item"))
+        for tx in (transactions or {}).values()
+        if not tx.get("error") and not tx.get("complete")
+    ]
+    if not superseded:
+        return list(results)
+
+    def _replaced(r: Mapping) -> bool:
+        if r.get("code") != "material_shortage":
+            return False
+        stage = (r.get("details") or {}).get("stage")
+        item = (r.get("params") or {}).get("item")
+        for stages, target_item in superseded:
+            if stage in stages and (target_item is None or item is None or item == target_item):
+                return True
+        return False
+
+    return [r for r in results if not _replaced(r)]
 
 
 RECENT = 8  # decisions kept verbatim in the history; older ones survive only in the per-operation summary
@@ -368,10 +388,11 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             sections["NEXT"] = [f"{step['phase_id']} {step['name']}: "
                                 + ", ".join(f"{i} {r}/s" for i, r in step["targets"].items())]
     minutes = lambda tick: f"+{(tick - start_tick) / 3600:.1f}min"
+    last_by_key = {_key(r): r for r in results}
     major = [(start_tick + t, f"{pid} reached") for pid, t in phase_ticks.items()]
     major += [(r.get("tick", start_tick), f"{r['operation']} {(r.get('params') or {}).get('recipe') or ''}".strip()
                + ("" if r.get("ok") else f" -> {_outcome(r)}"))
-              for r in results if r["operation"] in MAJOR and (r.get("ok") or _last_of(results, r))]
+              for r in results if r["operation"] in MAJOR and (r.get("ok") or last_by_key.get(_key(r)) is r)]
     sections["MAJOR"] = [f"{minutes(t)} {text}" for t, text in sorted(major)]
     # Recent moves, oldest first; identical consecutive moves collapse into one with a count.
     recent: list[list] = []
@@ -443,8 +464,11 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             sections["STARTERS"] = [f"{name} {fact['blocker']} out={value(fact.get('output_count'))}"
                                     for name, fact in starters.items()]
     blocked = []
-    for key in dict.fromkeys(_key(r) for r in results if r["operation"] != "wait"):
-        attempts = [r for r in results if r["operation"] != "wait" and _key(r) == key]
+    attempts_by_key: dict[tuple, list[dict]] = {}
+    for r in results:
+        if r["operation"] != "wait":
+            attempts_by_key.setdefault(_key(r), []).append(r)
+    for key, attempts in attempts_by_key.items():
         if (count := no_progress(attempts)) >= 2:
             blocked.append(f"{' '.join(str(k) for k in key if k)} {_outcome(attempts[-1])} x{count}")
     if blocked:
@@ -624,10 +648,17 @@ def fit_rules(guidelines: list[dict], brief_text: str, limit: int = CONTEXT_CHAR
     import json
     room = limit - len(brief_text)
     kept = [g for g in guidelines if g.get("kind") == "hard"]
+    kept_ids = {id(g) for g in kept}
+    # Incremental exact JSON array length avoids O(R^2) json.dumps calls per decision.
+    current_len = 2 if not kept else 2 + sum(len(json.dumps(g)) for g in kept) + 2 * (len(kept) - 1)
     for rule in (g for g in guidelines if g.get("kind") != "hard"):
-        if len(json.dumps(kept + [rule])) <= room:
+        rule_len = len(json.dumps(rule))
+        added = rule_len if not kept else rule_len + 2
+        if current_len + added <= room:
             kept.append(rule)
-    return [g for g in guidelines if g in kept]
+            kept_ids.add(id(rule))
+            current_len += added
+    return [g for g in guidelines if id(g) in kept_ids]
 
 
 def _last_of(results: list[dict], r: Mapping) -> bool:
@@ -974,12 +1005,46 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     # A foundation reserves its whole bill when placed (earmarked), including the drills a starter needs, so
     # foundations wait until the iron and copper starters stand (docs/deterministic/planning.md: startup builds
     # the starters before any mine-to-refinery foundation).
+    # Pre-index history once so long runs stay O(N + M) instead of scanning results per option.
+    by_key: dict[tuple, list[dict]] = {}
+    by_need: dict[Any, list[dict]] = {}
+    last_all_by_key: dict[tuple, dict] = {}
+    last_idx_by_key: dict[tuple, int] = {}
+    retired_plates: set[str] = set()
+    steel_made = False
+    grow_seen: list[dict] = []
+    last_non_wait: dict | None = None
+    last_progress_idx = -1
+    for idx, r in enumerate(results):
+        key = _key(r)
+        last_all_by_key[key] = r
+        op = r["operation"]
+        if op == "retire_starter" and r.get("ok") and (r.get("result") or {}).get("lifecycle") == "released":
+            plate_name = (r.get("params") or {}).get("recipe")
+            if plate_name:
+                retired_plates.add(plate_name)
+        elif op == "steel" and r.get("ok"):
+            steel_made = True
+        elif op == "grow":
+            grow_seen.append(r.get("params") or {})
+        if op != "wait":
+            last_non_wait = r
+            by_key.setdefault(key, []).append(r)
+            last_idx_by_key[key] = idx
+            by_need.setdefault(r.get("need_id"), []).append(r)
+            if r.get("ok"):
+                last_progress_idx = idx
+        if r.get("code") in BUILT:
+            last_progress_idx = idx
+    since_build_count = since_build(results)
+    stuck_now = since_build_count >= STUCK_DECISIONS
+
     starters_done = {"iron-plate", "copper-plate"} <= {p for p, s in stages.items() if s != "none"}
     for plate in PLATES:
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
-                 "foundation": ("extend",) + (() if retired(results, plate) else ("retire_starter",))}[stages.get(plate, "none")]
+                 "foundation": ("extend",) + (() if plate in retired_plates else ("retire_starter",))}[stages.get(plate, "none")]
         if plate not in unmet and PLATES[plate] not in unmet:
             # Retiring a starter is lifecycle cleanup, not production, so it outlives the plate's goal (live
             # 2026-10-15: once C4's board held only plastic, the iron starter was never retired).
@@ -990,17 +1055,16 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         # The tooling said it waits on bots or coverage: retry after a wait, not at once.
                         "waiting": in_progress(codes.get((operation, plate))),
                         "unchanged_failure": (operation, plate) in stuck}
-            cause = unbuildable_cause(results, operation, plate)
-            if cause is not None:
+            last_op = last_all_by_key.get((operation, plate))
+            if last_op is not None and not last_op.get("ok") and last_op.get("code") == "district_expansion_unbuildable":
                 # Typed and terminal for this district: re-picking it cannot change the outcome.
-                features["unbuildable_cause"] = cause
+                features["unbuildable_cause"] = (last_op.get("details") or {}).get("cause") or "untyped"
             options.append({
                 "option_id": f"op.{operation}.{plate}", "family": operation, "product": plate,
                 "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": {"recipe": plate},
                 "features": features})
     # Steel: the poles every foundation and power bridge needs are made from it. Fence the seed's poles first,
     # then build the seed once the iron foundation stands (the tooling's own order).
-    steel_made = any(r.get("ok") and r["operation"] == "steel" for r in results)
     if not steel_made and codes.get(("reserve_steel_seed", None)) != "ok":
         options.append({"option_id": "op.reserve_steel_seed", "family": "reserve_steel_seed", "product": "steel-plate",
                         "need_id": "stock:steel-plate", "summary": "fence the steel starter's poles",
@@ -1019,6 +1083,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         chain = plates_in(item, recipes or {})
         if codes.get(("mall_slot", item)) != "ok" and chain and chain <= started and (
                 not recipes or obtainable(recipes, item, stock or {})):
+            last_slot = last_all_by_key.get(("mall_slot", item))
             options.append({
                 "option_id": f"op.mall_slot.{item}", "family": "mall_slot", "product": item, "need_id": f"stock:{item}",
                 "summary": f"mall slot for {item}", "params": {"item": item},
@@ -1026,8 +1091,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                              "waiting": in_progress(codes.get(("mall_slot", item))),
                              "unchanged_failure": ("mall_slot", item) in stuck, "batch_active": batch_active,
                              "shortage": short.get(item, 0),
-                             "borrows": next((r.get("code") for r in reversed(results)
-                                              if _key(r) == ("mall_slot", item)), None) in BORROW_CODES,
+                             "borrows": (None if last_slot is None else last_slot.get("code")) in BORROW_CODES,
                              "goal_need": goal_blocked or bool(sources.get(item, set()) & goal)}})
     # Borrowing a slot to batch an item needs standing slots to borrow from.
     slots = any(code == "ok" for (operation, _), code in codes.items() if operation == "mall_slot")
@@ -1108,8 +1172,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          **({"packets_pending": packets_pending[item]} if item in packets_pending else {})}})
     # A feedstock producer at its limit (live 2026-10-15: one gear AM1 behind every belt, inserter and drill).
     for item, fact in saturated_feedstock(machines or [], recipes or {}, stock or {}, growable).items():
-        if any(r["operation"] == "grow" and (r.get("params") or {}) == {"item": item, "machines": fact["machines"]}
-               for r in results):
+        if {"item": item, "machines": fact["machines"]} in grow_seen:
             continue  # Growth from this count was already asked for; its cell is still being built.
         options.append({
             "option_id": f"op.grow.{item}", "family": "grow", "product": item, "need_id": f"stock:{item}",
@@ -1118,33 +1181,64 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             "features": {"last_code": codes.get(("grow", item), "new"), "saturated": True,
                          "starved_consumers": fact["starved_consumers"], "batch_active": batch_active,
                          "goal_need": bool(sources.get(item, set()) & goal)}})
+    stock_map = stock or {}
     for option in options:  # Laya's own recent decisions, per option and per need
         params = option["params"]
         key = (option["family"], params.get("recipe") or params.get("item"))
-        option["features"].update(history_features(results, key, option["family"]),
-                                  blocker_unchanged=blocker_unchanged(results, key, stock or {}))
-        mine = [r for r in results if r["operation"] != "wait" and _key(r) == key]
+        mine = by_key.get(key) or ()
+        # Equivalent to repeat_fails(results, key) in O(|mine|) instead of O(N).
+        rep_count = 0
+        if mine:
+            last_code = mine[-1].get("code")
+            for r in reversed(mine):
+                if r.get("ok") or r.get("code") in BUILT or r.get("code") != last_code:
+                    break
+                rep_count += 1
+        # Equivalent to blocker_unchanged(results, key, stock_map) in O(1).
+        unchanged_blocker = False
+        if mine:
+            last_attempt = mine[-1]
+            if (not last_attempt.get("ok") and last_attempt.get("code") not in BUILT
+                    and "blocker_stock" in last_attempt
+                    and not any(int(stock_map.get(item, 0)) > int(seen)
+                                for item, seen in last_attempt["blocker_stock"].items())):
+                unchanged_blocker = last_progress_idx <= last_idx_by_key[key]
+        option["features"].update(
+            repeat_fails=min(rep_count, 3),
+            after_success_same_family=bool(last_non_wait and last_non_wait.get("ok")
+                                           and last_non_wait["operation"] == option["family"]),
+            tried=bool(mine),
+            stuck=stuck_now,
+            blocker_unchanged=unchanged_blocker,
+        )
         if option["family"] == "extend" and mine:
             latest = mine[-1]
             details = latest.get("details") or {}
             coverage = details.get("search_coverage")
-            if (details.get("refusal_code") == "managed_extension_infrastructure_conflict"
-                    and isinstance(coverage, Mapping)):
-                option["extension_search"] = {
-                    "state": "last_attempt_unrevalidated", "tick": latest.get("tick"),
-                    "refusal_code": details["refusal_code"],
-                    "search_coverage": copy.deepcopy(coverage),
-                    "first_validator_refusal": details.get("first_validator_refusal"),
-                    "collision_tiles": copy.deepcopy(details.get("collision_tiles")),
-                }
-        served = [r for r in results if r["operation"] != "wait" and r.get("need_id") == option["need_id"]]
+            is_conflict = (not latest.get("ok")
+                           and (details.get("refusal_code") == "managed_extension_infrastructure_conflict"
+                                or latest.get("code") == "managed_extension_infrastructure_conflict"))
+            if is_conflict:
+                option["features"]["extension_conflict"] = True
+                if isinstance(coverage, Mapping):
+                    option["extension_search"] = {
+                        "state": "last_attempt_unrevalidated", "tick": latest.get("tick"),
+                        "refusal_code": "managed_extension_infrastructure_conflict",
+                        "search_coverage": copy.deepcopy(coverage),
+                        "first_validator_refusal": details.get("first_validator_refusal"),
+                        "collision_tiles": copy.deepcopy(details.get("collision_tiles")),
+                    }
+        if option["family"] == "extend" and (
+            "unbuildable_cause" in option["features"] or option["features"].get("extension_conflict")
+        ):
+            option["features"]["terminal_extension_block"] = True
+        served = by_need.get(option["need_id"]) or ()
         # Capped like repeat_fails so catalog rules can match exact values; the brief shows the full count.
         option["features"].update(no_progress=min(no_progress(mine), NO_PROGRESS_CAP) if mine else 0,
                                   need_no_progress=min(no_progress(served), NO_PROGRESS_CAP) if served else 0)
-    stuck = since_build(results) >= STUCK_DECISIONS
     for ticks in WAIT_TICKS:
         options.append({"option_id": f"wait.{ticks}", "family": "wait", "need_id": "wait", "wait_ticks": ticks,
-                        "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck}})
+                        "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck_now}})
     needs = sorted({o["need_id"] for o in options})
     return {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
                                                                           if o["need_id"] == n]} for n in needs],
@@ -1257,6 +1351,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.engine_batch_enabled = settings.ops_engine_batch
     session.ladder_placed_rungs_enabled = settings.ops_ladder_placed_rungs
     session.ac_kit_promotion_enabled = settings.ops_ac_kit_promotion
+    session.fast_loan_poll_enabled = settings.ops_fast_loan_poll
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
@@ -1266,6 +1361,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_engine_batch", settings.ops_engine_batch),
             ("ops_ladder_placed_rungs", settings.ops_ladder_placed_rungs),
             ("ops_ac_kit_promotion", settings.ops_ac_kit_promotion),
+            ("ops_fast_loan_poll", settings.ops_fast_loan_poll),
         ) if on
     )
     if _armed:

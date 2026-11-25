@@ -247,6 +247,8 @@ _MAX_UNCHANGED_PASSES = 12
 # condition.
 _PENDING_FOUNDATION_POLL_SECONDS = 10.0
 _BOOTSTRAP_LOAN_POLL_SECONDS = 5.0
+_FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
+_FAST_LOAN_POLL_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
 _MAX_PRIORITY_SLEEP_SECONDS = 30.0
 
@@ -7286,7 +7288,11 @@ def _submit_bootstrap_loan(
         except Exception:
             before_tick = None
         consume_wait(f"bootstrap_loan_{loan.target_item}")
-        time.sleep(_BOOTSTRAP_LOAN_POLL_SECONDS)
+        time.sleep(
+            _FAST_BOOTSTRAP_LOAN_POLL_SECONDS
+            if _FAST_LOAN_POLL_ENABLED
+            else _BOOTSTRAP_LOAN_POLL_SECONDS
+        )
         after = _bootstrap_loan_products_finished(client, surface, loan)
         try:
             after_tick = live_base.game_tick(client)
