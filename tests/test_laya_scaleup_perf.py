@@ -308,6 +308,10 @@ def test_completed_opening_oil_transaction_never_hides_sulfur_shortages() -> Non
     active_plastic_tx = {"opening_oil": {**completed_plastic_tx["opening_oil"], "complete": False}}
     menu_active = compile_options(board, results, transactions=active_plastic_tx)
     assert "op.produce.chemical-plant" in {o["option_id"] for o in menu_active["options"]}
+    # The finished transaction still retires plastic's own paid packet bill.
+    plastic_short = {**results[-1], "params": {"item": "plastic-bar"}}
+    own = compile_options(board, [*results[:-1], plastic_short], transactions=completed_plastic_tx)
+    assert "op.produce.chemical-plant" not in {o["option_id"] for o in own["options"]}
 
 
 def test_session_caches_static_executor_capabilities(monkeypatch) -> None:
@@ -426,3 +430,48 @@ def test_sulfur_extension_relocates_when_default_offset_is_occupied(monkeypatch)
     assert "sulfur" in outputs
     assert any("SULFUR SITE: relocated deferred sulfur stage" in line for line in emitted)
     assert "chemical_sulfur_machines" in submitted
+
+
+def test_sulfur_retry_keeps_its_site_when_only_its_own_placements_stand_there(monkeypatch) -> None:
+    refinery_line = SimpleNamespace(machine_positions=[(10.5, 20.5)])
+    monkeypatch.setattr(stage_chemical.live_base, "find_line", lambda *_a, **_k: refinery_line)
+    monkeypatch.setattr(stage_chemical, "_recover_fluid_row_layout", lambda *_a: ((0.0, 0.0), "north", None))
+    monkeypatch.setattr(
+        stage_chemical.live_base, "nearest_entity_site",
+        lambda *_a: {"name": "offshore-pump", "position": (40.5, 40.5), "direction": "west"},
+    )
+    monkeypatch.setattr(stage_chemical, "verified_offshore_pump_output_tile", lambda _w: (41, 40))
+    default_plan = stage_chemical.strip_local_power(
+        stage_chemical.generate_fluid_machine_row("sulfur", 2, 18.0, 16.0),
+        remove_substations=False,
+    )
+    own_tiles = set(stage_chemical._planned_hard_tiles(default_plan))
+    # The earlier attempt's ghosts occupy the site; an exact-placement survey ignores them.
+    monkeypatch.setattr(stage_chemical.live_base, "occupied_tiles",
+                        lambda *_a, ignore_exact=None, **_k: set() if ignore_exact else set(own_tiles))
+    monkeypatch.setattr(stage_chemical.live_base, "water_tiles", lambda *_a, **_k: set())
+    monkeypatch.setattr(
+        stage_chemical, "_route_oil_fluid_link",
+        lambda source, targets, fluid, **_k: ({"phases": []}, [{"fluid": fluid, "tiles": [source, *targets]}], False),
+    )
+    monkeypatch.setattr(stage_chemical, "_submit_oil_cell_packets", lambda *_a, **_k: None)
+    monkeypatch.setattr(stage_chemical, "_diagnose_machines", lambda *_a, **_k: [])
+    emitted: list[str] = []
+    stage_chemical._extend_sulfur_stage(
+        object(), object(), "nauvis", "player",
+        lambda *_a, **_k: None, emitted.append, {"plastic-bar": (-10.0, -10.0)},
+    )
+    assert not any("SULFUR SITE" in line for line in emitted)
+
+
+@pytest.mark.parametrize("variant, lever", [("ops-fast-loan-poll-ac-slots", "ops_fast_loan_poll"),
+                                            ("ops-no-dead-retries-ac-slots", None)])
+def test_scaleup_arm_variants_add_one_factor_to_the_c7_baseline(variant, lever) -> None:
+    base = load_variant("docs/rl/laya_variants/ops-ac-consumer-batch-slots.json")
+    arm = load_variant(f"docs/rl/laya_variants/{variant}.json")
+    added = {k: v for k, v in arm["settings"].items() if base["settings"].get(k) != v}
+    assert added == ({lever: True} if lever else {})
+    assert set(base["settings"]) <= set(arm["settings"])
+    assert (arm.get("catalog_patch") is None) == (lever is not None)
+    if lever is None:
+        assert arm["catalog_patch"] == load_variant("docs/rl/laya_variants/ops-no-dead-retries.json")["catalog_patch"]
