@@ -276,8 +276,20 @@ class Cohort:
     worlds: list[Path] = field(default_factory=list)
 
 
+def _host_boot_time() -> float | None:
+    """Host boot epoch from /proc/stat; cohorts updated before it cannot own live processes."""
+    try:
+        for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines():
+            if line.startswith("btime "):
+                return float(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def discover(registry: Path, *, now: float | None = None, stale_seconds: float = 900) -> list[Cohort]:
     now = time.time() if now is None else now
+    boot_time = _host_boot_time()
     cohorts: list[Cohort] = []
     for status_path in sorted(registry.glob("*/job-status.json")):
         if status_path.parent.name.startswith("_host-scheduler"):
@@ -294,12 +306,19 @@ def discover(registry: Path, *, now: float | None = None, stale_seconds: float =
         updated = float(data.get("updated") or status_path.stat().st_mtime)
         if now - updated > stale_seconds:
             continue
+        # A status file written before this Linux boot cannot have live runners;
+        # wait for controller recovery instead of flagging dead pre-boot worlds unstable.
+        if boot_time is not None and now >= boot_time and updated < boot_time:
+            continue
         running = [job for job in jobs if isinstance(job, dict) and
                    (job.get("status") in OCCUPYING or job.get("admission_reserved"))]
         queued = sum(1 for job in jobs if isinstance(job, dict) and job.get("status") == "queued")
         started = [float(job["started"]) for job in jobs if isinstance(job, dict) and job.get("started")]
         oldest = min(started) if started else updated
-        worlds = [Path(job["world"]) for job in running if job.get("world")]
+        # Terminal jobs that retained admission_reserved still count toward conservative
+        # slot occupancy above, but are not live runners and must not trigger runner_unstable.
+        worlds = [Path(job["world"]) for job in running
+                  if job.get("status") in OCCUPYING and job.get("world")]
         cohorts.append(Cohort(
             name=status_path.parent.name,
             path=status_path.parent,

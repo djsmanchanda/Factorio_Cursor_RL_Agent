@@ -363,3 +363,80 @@ def test_a_world_whose_runner_has_ended_is_finishing_not_unstable(tmp_path):
 def test_an_admitted_world_not_yet_created_by_prepare_is_starting(tmp_path):
     # Caught live: a reserved job's world directory did not exist yet, and each admission was cut back.
     assert not _world_unstable(tmp_path / "not-created-yet", 600)
+
+
+def test_terminal_reserved_job_holds_slot_without_triggering_runner_unstable(tmp_path):
+    # Caught live 2026-11-25 11:47 IST (ackit-198): one infrastructure_failure job that retained
+    # admission_reserved=True was polled as an active world and collapsed target 14 -> 4.
+    import os
+    import time
+
+    registry = tmp_path / "experiments"
+    cohort = registry / "ackit"
+    cohort.mkdir(parents=True)
+    dead_world = tmp_path / "dead-world"
+    dead_world.mkdir()
+    old = time.time() - 3600
+    os.utime(dead_world, (old, old))
+    live_world = world(tmp_path, "live-world", "speed=2.0", 118)
+    now = time.time()
+    (cohort / "job-status.json").write_text(json.dumps({
+        "name": "ackit",
+        "updated": now,
+        "jobs": [
+            {"id": "failed-port", "status": "infrastructure_failure", "admission_reserved": True,
+             "world": str(dead_world)},
+            {"id": "healthy", "status": "running", "admission_reserved": True,
+             "world": str(live_world), "started": now - 300},
+        ],
+    }))
+    found = host.discover(registry, now=now)
+    assert len(found) == 1
+    assert found[0].running == 2  # conservative slot reservation preserved
+    assert found[0].worlds == [live_world]  # dead terminal world not polled for liveness
+    metrics = host.measure(found, window_s=180)
+    assert metrics["unstable"] == []
+
+
+def test_pre_boot_status_files_are_ignored_after_reboot(tmp_path, monkeypatch):
+    # Caught live 2026-11-25 14:01 IST: pre-reboot job-status.json stayed <900s stale after reboot
+    # and flagged 15 dead pre-boot running rows as runner_unstable.
+    registry = tmp_path / "experiments"
+    cohort = registry / "ackit"
+    cohort.mkdir(parents=True)
+    boot_epoch = 2_000_000_000.0
+    monkeypatch.setattr(host, "_host_boot_time", lambda: boot_epoch)
+    (cohort / "job-status.json").write_text(json.dumps({
+        "name": "ackit",
+        "updated": boot_epoch - 30.0,
+        "jobs": [{"id": "pre-boot", "status": "running", "admission_reserved": True,
+                  "world": str(tmp_path / "w")}],
+    }))
+    assert host.discover(registry, now=boot_epoch + 120.0) == []
+
+
+def test_ephemeral_port_overlap_and_tcp_listen_rejection(tmp_path, monkeypatch):
+    import socket
+    from tools import laya_regression_scheduler as reg
+
+    assert reg.ephemeral_port_overlap({"game_port_base": 44000, "rcon_port_base": 44300}, 198,
+                                      ephemeral=(32768, 60999)) == ["game_port_base", "rcon_port_base"]
+    assert reg.ephemeral_port_overlap({"game_port_base": 24000, "rcon_port_base": 24300}, 198,
+                                      ephemeral=(32768, 60999)) == []
+    monkeypatch.setattr(reg, "ephemeral_port_range", lambda: (32768, 60999))
+    with pytest.raises(ValueError, match="ephemeral outgoing ports"):
+        reg.validate_port_ranges({"game_port_base": 44000, "rcon_port_base": 44300}, 198, reject_ephemeral=True)
+
+    # SO_REUSEADDR must still reject an active TCP LISTEN socket on rcon_port.
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    try:
+        busy_tcp = listener.getsockname()[1]
+        udp_probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_probe.bind(("127.0.0.1", 0))
+        free_udp = udp_probe.getsockname()[1]
+        udp_probe.close()
+        assert reg.ports_free(free_udp, busy_tcp) is False
+    finally:
+        listener.close()

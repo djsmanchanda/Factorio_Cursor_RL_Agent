@@ -387,7 +387,33 @@ def enqueue(repo, registry, spec):
     return root
 
 
-def validate_port_ranges(spec, planned_jobs, registry=None):
+def ephemeral_port_range() -> tuple[int, int] | None:
+    """Read Linux's outgoing ephemeral port range so cohorts can avoid random collisions."""
+    try:
+        parts = Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split()
+        low, high = int(parts[0]), int(parts[1])
+        if 1 <= low <= high <= 65535:
+            return (low, high)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def ephemeral_port_overlap(spec, planned_jobs, ephemeral=None) -> list[str]:
+    """Return port base fields whose planned range overlaps Linux's ephemeral outgoing ports."""
+    bounds = ephemeral_port_range() if ephemeral is None else ephemeral
+    if bounds is None or planned_jobs <= 0:
+        return []
+    eph_low, eph_high = bounds
+    overlaps = []
+    for field in ('game_port_base', 'rcon_port_base'):
+        base = spec.get(field)
+        if type(base) is int and base <= eph_high and eph_low <= base + planned_jobs - 1:
+            overlaps.append(field)
+    return overlaps
+
+
+def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=False):
     """Reject impossible ranges before creating a freeze or reserving a world.
 
     Factorio game ports are UDP and RCON is TCP: equal port numbers across
@@ -400,6 +426,14 @@ def validate_port_ranges(spec, planned_jobs, registry=None):
         if type(base) is not int or not 1 <= base <= base + planned_jobs - 1 <= 65535:
             raise ValueError(f'{field} range must fit in 1..65535 for {planned_jobs} jobs')
         ranges[field] = (base, base + planned_jobs - 1)
+    if reject_ephemeral:
+        eph = ephemeral_port_range()
+        eph_overlaps = ephemeral_port_overlap(spec, planned_jobs, ephemeral=eph)
+        if eph_overlaps:
+            raise ValueError(
+                f'Port range overlaps ephemeral outgoing ports {eph}: {", ".join(eph_overlaps)}; '
+                'pick non-ephemeral bases (e.g. 20000..31999 or 61000..65535)'
+            )
     if registry is None:
         return
     predecessors = set()
@@ -439,6 +473,10 @@ def ports_free(game, rcon):
         for port, kind in ((game, socket.SOCK_DGRAM), (rcon, socket.SOCK_STREAM)):
             sock = socket.socket(socket.AF_INET, kind)
             sockets.append(sock)
+            # Ignore TCP TIME_WAIT from cleanly closed RCON sessions; active LISTEN
+            # sockets on Linux still fail bind() with EADDRINUSE.
+            if kind == socket.SOCK_STREAM:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(('127.0.0.1', port))
         return True
     except OSError:
@@ -491,7 +529,14 @@ def scoped_stop(code, world, python, runtime_root=None):
     manifest = world/'manifest.json'
     if manifest.exists():
         data = read(manifest)
-        if not ports_free(data['game_port'], data['rcon_port']):
+        free = False
+        for attempt in range(5):
+            if ports_free(data['game_port'], data['rcon_port']):
+                free = True
+                break
+            if attempt < 4:
+                time.sleep(0.25)
+        if not free:
             raise ValueError('Owned ports remain occupied; reservation retained')
     # A removed PID file must not turn a still-alive owned process into a free slot.
     for proc in Path('/proc').glob('[0-9]*'):
