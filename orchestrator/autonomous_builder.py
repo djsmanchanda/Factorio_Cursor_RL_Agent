@@ -6581,6 +6581,14 @@ _ENGINE_BATCH_ENABLED = False
 # Credit placed/stocked/loaned one-shot oil-kit rungs after the independent mall too (C7 200b: placed plants and
 # refineries never opened the sulfur ladder once advanced circuits had run).
 _LADDER_PLACED_RUNGS_ENABLED = False
+# After advanced circuits unlock the independent mall, allow finite demand-owned
+# rationed batches (e.g. chemical-plant=2, pipe-to-ground=8 for the sulfur cell)
+# to borrow an idle mall half whenever a new dedicated cell cannot be funded
+# without stealing reserved hardware or when no open slot remains, and protect
+# the sole advanced-circuit producer from being borrowed away (C7 scaleup-200c &
+# threads-pilot-12: CP_ok=0/20, PTG_ok=0 because paired_mall_* stacked 18-24
+# chest/AM1 reservations behind earlier cells).
+_POST_AC_FINITE_BATCH_ENABLED = False
 
 
 def _rationed_batch_item(item: str) -> bool:
@@ -6709,6 +6717,20 @@ def _is_pre_core_temporary_mall_item(
         and item not in _MALL_RECIPE_ANCHORS
         and (item not in PERSISTENT_INTERMEDIATES or item == "iron-stick")
         and not _independent_mall_ready(client, surface, force)
+    )
+
+
+def _is_post_ac_finite_batch_item(
+    client: RconClient, surface: str, force: str, item: str,
+) -> bool:
+    """Whether ``item`` may fall back to a borrowed mall batch after AC unlocks the mall."""
+    return bool(
+        _POST_AC_FINITE_BATCH_ENABLED
+        and _rationed_batch_item(item)
+        and item not in _MALL_RECIPE_ANCHORS
+        and item not in PERSISTENT_INTERMEDIATES
+        and item != "pipe"
+        and _independent_mall_ready(client, surface, force)
     )
 
 
@@ -8127,9 +8149,13 @@ def _borrow_free_mall_cell(
             and stock.get(original_recipe, 0) >= protected_lender_stock
         )
         anchor_minimum = _MALL_RECIPE_ANCHORS.get(original_recipe, 0)
-        if original_recipe in _recipe_ingredient_closure(target_item):
-            # A loan cannot consume the only producer of its own inputs.
-            # Stock is a buffer; keeping it stocked does not replace supply.
+        if (
+            original_recipe in _recipe_ingredient_closure(target_item)
+            or (_POST_AC_FINITE_BATCH_ENABLED and original_recipe == "advanced-circuit")
+        ):
+            # A loan cannot consume the only producer of its own inputs, nor
+            # (when post-AC finite batching is armed) the sole advanced-circuit
+            # cell that holds C6 and keeps the chemical ladder open.
             anchor_minimum = max(1, anchor_minimum)
         if line.machine_count <= anchor_minimum and not stocked_lender:
             # Gear and cable are the bootstrap mall's feedstock anchors. A
@@ -10254,10 +10280,15 @@ def ensure_produced(
         temporary_precore = _is_pre_core_temporary_mall_item(
             client, surface, force, item,
         )
-        if temporary_mall or temporary_precore:
+        post_ac_finite = (
+            not temporary_precore
+            and _is_post_ac_finite_batch_item(client, surface, force, item)
+        )
+        if temporary_mall or temporary_precore or post_ac_finite:
             if _rationed_mall_batch(
                 client, bridge, surface, force, item, max(1, stock_target),
                 reference_point, emit, force_temporary=temporary_mall,
+                **({"post_ac_fallback": True} if post_ac_finite else {}),
             ):
                 raise ProductionPrerequisiteDeferred(
                     f"{item} is being made as a temporary bootstrap mall batch",
@@ -10640,7 +10671,7 @@ def _drain_aware_pop_due(
 
 def _bootstrap_demand_cell_affordable(
     client: RconClient, surface: str, force: str, item: str, target: int,
-    reference_point: Point,
+    reference_point: Point, *, strict_unreserved: bool = False,
 ) -> tuple[bool, dict[str, int]]:
     """Whether one more shared-output cell can be funded without stealing."""
     independent_mall = _independent_mall_ready(client, surface, force)
@@ -10683,7 +10714,8 @@ def _bootstrap_demand_cell_affordable(
         if quad_mall else
         preview_mall_allocation(
             client, surface, item, reference_point,
-            demand_slot=independent_mall, force=force, machine_name=cell_machine,
+            demand_slot=False if strict_unreserved else independent_mall,
+            force=force, machine_name=cell_machine,
         )
     )
     if allocation is None:
@@ -10708,18 +10740,24 @@ def _bootstrap_demand_cell_affordable(
         )
     )
     stock = _transferable_or_available_stock(client, surface, force)
-    available = (
-        _MATERIAL_RESERVATION_LEDGER.allocatable_stock(
-            stock, claimant=_material_project_id(item),
+    if _MATERIAL_RESERVATION_LEDGER is not None:
+        available = (
+            _MATERIAL_RESERVATION_LEDGER.preview_allocatable_stock(
+                stock, claimant=_material_project_id(item),
+            )
+            if strict_unreserved else
+            _MATERIAL_RESERVATION_LEDGER.allocatable_stock(
+                stock, claimant=_material_project_id(item),
+            )
         )
-        if _MATERIAL_RESERVATION_LEDGER is not None else stock
-    )
+    else:
+        available = stock
     shortage = {
         ingredient: required
         for ingredient, required in bill.items()
         if available.get(ingredient, 0) < required
     }
-    if shortage and hasattr(client, "command"):
+    if shortage and not strict_unreserved and hasattr(client, "command"):
         # A reserved-but-flowing input is not stolen by one more cell: when
         # its producer chain runs to raw extraction and spendable stock is
         # present, the cell bill draws from surplus flow that refills behind
@@ -10884,6 +10922,7 @@ def _rationed_mall_batch(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, target: int, reference_point: Point,
     emit: Callable[[str], None], *, force_temporary: bool = False, reuse_only: bool = False,
+    post_ac_fallback: bool = False,
 ) -> bool:
     """Make a finite construction batch in a borrowed cell when necessary.
 
@@ -10900,7 +10939,7 @@ def _rationed_mall_batch(
     )
     if not _rationed_batch_item(item) and not pipe_batch:
         return False
-    if not pipe_batch and _independent_mall_ready(client, surface, force):
+    if not pipe_batch and not post_ac_fallback and _independent_mall_ready(client, surface, force):
         return False
     if (
         _recipe_depends_on_fast_transport_belt(item)
@@ -10956,6 +10995,7 @@ def _rationed_mall_batch(
             _rationed_mall_batch(
                 client, bridge, surface, force, prerequisite, required,
                 reference_point, emit,
+                post_ac_fallback=post_ac_fallback and prerequisite != "pipe",
             )
             raise ProductionPrerequisiteDeferred(
                 f"rotating mall restored {item} before producing "
@@ -11049,7 +11089,25 @@ def _rationed_mall_batch(
             return True
     slot_claim = None
     own_loan = any(loan.target_item == item for loan in active)
-    if not reuse_only and (not active or (
+    if post_ac_fallback and not own_loan:
+        for tier in live_base.ASSEMBLER_TIERS:
+            existing_live = live_base.find_line(
+                client, surface, force, item, str(tier), include_ghosts=False,
+            )
+            if existing_live is not None and existing_live.machine_count > 0:
+                return False
+        affordable, shortage = _bootstrap_demand_cell_affordable(
+            client, surface, force, item, target, reference_point,
+            strict_unreserved=True,
+        )
+        if affordable:
+            return False
+        emit(
+            f"  POST-AC FINITE BATCH (ops_post_ac_finite_batch): {item} permanent cell "
+            f"unavailable ({', '.join(sorted(shortage)) if shortage else 'no_free_slot'}); "
+            f"borrowing a mall half for finite stock {target}"
+        )
+    elif not reuse_only and (not active or (
         not own_loan
         and _metal_starter_transition_complete(client, surface, force)
     )):
@@ -11097,7 +11155,7 @@ def _rationed_mall_batch(
                 "slot without consuming reserved "
                 + ", ".join(sorted(shortage))
             )
-    spare_target = _rationed_mall_spare_target(
+    spare_target = target if post_ac_fallback else _rationed_mall_spare_target(
         client, surface, force, item, target,
     )
     remedy = _start_bootstrap_loan(
@@ -14922,6 +14980,7 @@ def initialize_operation_runtime(
     global _OIL_KIT_MALL_CAPS_ENABLED
     global _KIT_LOAN_PROMOTION_ENABLED, _AC_KIT_PROMOTION_ENABLED
     global _AC_CONSUMER_BATCH_ENABLED, _ENGINE_BATCH_ENABLED, _LADDER_PLACED_RUNGS_ENABLED
+    global _POST_AC_FINITE_BATCH_ENABLED
     global _FAST_LOAN_POLL_ENABLED, _LOAN_INPUT_RECOVERY_ENABLED
     UNBACKED_DRAWS.clear()   # module state must not leak between runs
     resource_patches.clear_patch_cache()
@@ -14955,6 +15014,7 @@ def initialize_operation_runtime(
     _AC_CONSUMER_BATCH_ANNOUNCED.clear()
     _ENGINE_BATCH_ENABLED = False
     _LADDER_PLACED_RUNGS_ENABLED = False
+    _POST_AC_FINITE_BATCH_ENABLED = False
     _FAST_LOAN_POLL_ENABLED = False
     _LOAN_INPUT_RECOVERY_ENABLED = False
     _KIT_LOAN_BORROWS.clear()

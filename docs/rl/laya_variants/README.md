@@ -62,6 +62,16 @@ What a variant may change:
   last matching construction refusal are unchanged. This patch leaves the
   option available for exploration. Overlay only the preference onto a
   matched baseline. See the [performance plan](../Laya_Performance_Plan_2026-11-20.md).
+- **`settings.ops_post_ac_finite_batch` (`ops-ladder-post-ac-finite-batch`, 2026-11-26):**
+  after advanced circuits unlock the independent mall, finite demand-owned
+  rationed items (such as `chemical-plant` and `pipe-to-ground` for the sulfur
+  cell) fall back to borrowing an idle mall half for their exact finite target
+  whenever a dedicated cell cannot be funded without stealing reserved hardware
+  or no open slot remains, and the sole `advanced-circuit` cell is protected
+  from being borrowed. Default off; logs `POST-AC FINITE BATCH (ops_post_ac_finite_batch)`.
+  Targets the `laya-c7-scaleup-200c-20261125` and `laya-c7-threads-pilot-12-20261126`
+  finding that `op.produce.chemical-plant` succeeded 0/20 times because
+  `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
 
 Windows:
 

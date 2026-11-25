@@ -1,0 +1,12 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-post-ac-finite-batch",
+  "description": "ops-ladder-placed-rungs plus ops_post_ac_finite_batch: after advanced circuits unlock the independent mall, finite demand-owned rationed items (such as chemical-plant and pipe-to-ground for sulfur) fall back to borrowing an idle mall half whenever a dedicated cell cannot be funded without stealing reserved hardware or no open slot remains, while protecting the sole advanced-circuit producer from being borrowed.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true
+  }
+}
