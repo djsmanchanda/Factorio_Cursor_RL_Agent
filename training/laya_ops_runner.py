@@ -1712,11 +1712,15 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         after_transactions = session.material_transactions() if hasattr(session, "material_transactions") else {}
         emit(f"  OUTCOME: {'ok' if result.get('ok') else result.get('code')}"
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else ""))
+        # Match laya_clean_runner: store the weighted distribution once at top level,
+        # not duplicated inside choice (~26 KB/decision saved with zero data loss).
+        choice_distribution = choice.get("distribution")
+        choice_record = {k: v for k, v in choice.items() if k != "distribution"}
         _training_record(records, run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
                          state=state, options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
                                                                       "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill")} for o in menu["options"]],
-                         distribution=choice["distribution"], choice=choice,
+                         distribution=choice_distribution, choice=choice_record,
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
                                   **({'configuration_receipt': {
@@ -1745,7 +1749,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         _write_status(status_path, {"run_id": run_id, "index": index, "tick": facts["tick"], "phase": phase,
                                     "research_acceptance": objective.brief() if objective else None,
                                     "reached": reached, "laya_acceptance": summary["laya_acceptance"],
-                                    "production_service": summary.get("production_service"), "board": compact, "brief": state["brief"], "choice": {**choice, "summary": chosen["summary"]},
+                                    "production_service": summary.get("production_service"), "board": compact, "brief": state["brief"], "choice": {**choice_record, "summary": chosen["summary"]},
                                     "menu": {o["option_id"]: o["summary"] for o in menu["options"]},
                                     "mall_utilization": summary["mall_utilization"],
                                     "decision_timing": summary["decision_timing"],

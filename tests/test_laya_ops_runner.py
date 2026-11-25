@@ -98,6 +98,7 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     assert journal_rows[-1]["runtime_components"] == ref
     rows = [json.loads(l) for l in (tmp_path / "decision-states.jsonl").read_text().splitlines()]
     assert len(rows) == 6 and all("outcome" in r and "distribution" in r for r in rows)
+    assert all("distribution" not in r["choice"] for r in rows)
     assert all(r["outcome"]["typed_outcome"]["version"] == 1 for r in rows)
     assert all(r["outcome"]["timing"]["observation_wall_seconds"] >= 0 for r in rows)
 
