@@ -255,14 +255,16 @@ def recipe_demand(results: list[dict], economics: Mapping | None = None) -> tupl
 def material_results(results: list[dict], transactions: Mapping | None) -> list[dict]:
     """A current owned remaining bill supersedes its historical shortage, never another consumer's.
 
-    A completed transaction (e.g. finished ``opening_oil`` for ``plastic-bar``) has no
-    remaining bill and must never hide a later consumer's shortage (e.g. ``sulfur``
-    raising ``chemical_oil_cell_packets`` for chemical-plant and pipe-to-ground).
+    Stage names are shared between consumers (``chemical_oil_cell_packets`` is both the plastic
+    opening's and the deferred sulfur stage's packet bill), so a transaction only retires shortages
+    of its own ``target_item``: a finished plastic ``opening_oil`` still retires plastic's paid bill
+    but never hides sulfur's (live laya-c7-ladder-198-20261125 s94715: chemical-plant and
+    pipe-to-ground were never offered).
     """
     superseded = [
         (set(tx.get("replaces_shortage_stages", ())), tx.get("target_item"))
         for tx in (transactions or {}).values()
-        if not tx.get("error") and not tx.get("complete")
+        if not tx.get("error")
     ]
     if not superseded:
         return list(results)

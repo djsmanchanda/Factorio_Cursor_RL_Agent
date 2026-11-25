@@ -844,8 +844,21 @@ def _extend_sulfur_stage(
                 client, surface, survey_bounds[0], survey_bounds[1],
             )
         if cand_hard & (base_occupied | base_water):
-            last_error = f"sulfur footprint at ({cand_x}, {cand_y}) intersects occupied/water tiles"
-            continue
+            # A retry finds this site's own earlier placements and ghosts: those keep the
+            # site (idempotent replay, as before the fallback), only foreign entities move it.
+            own = {
+                (a["entity"], (a["position"]["x"], a["position"]["y"])): force
+                for phase in cand_sulfur["phases"] for a in phase["actions"]
+                if a.get("action_type") in {"place_entity", "place_ghost"} and "position" in a
+            }
+            xs, ys = zip(*cand_hard)
+            foreign_tiles = live_base.occupied_tiles(
+                client, surface, (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1),
+                include_water=False, ignore_exact=own,
+            )
+            if cand_hard & (foreign_tiles | base_water):
+                last_error = f"sulfur footprint at ({cand_x}, {cand_y}) intersects occupied/water tiles"
+                continue
         hard = base_occupied | cand_hard
         endpoint_tiles = {(math.floor(x), math.floor(y)) for x, y in endpoints}
         terrain_water = base_water - (hard | endpoint_tiles)

@@ -1,0 +1,11 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-fast-loan-poll-ac-slots",
+  "description": "ops-ac-consumer-batch-slots plus ops_fast_loan_poll: the synchronous bootstrap-loan poll sleeps 0.75 s instead of 5 s. One setting versus the C7 baseline variant. Manipulation check: shorter temporary_mall_batch operation_wall_seconds.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_fast_loan_poll": true
+  }
+}

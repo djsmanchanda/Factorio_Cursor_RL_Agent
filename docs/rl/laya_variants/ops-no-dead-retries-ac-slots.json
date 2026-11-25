@@ -1,0 +1,28 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-no-dead-retries-ac-slots",
+  "description": "ops-ac-consumer-batch-slots plus the ops-no-dead-retries catalog patch (mission.ops-history-no-repeat de-weights terminal_extension_block 0.02 and blocker_unchanged 0.1). One quoted-rule patch versus the C7 baseline variant.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "catalog_patch": {
+    "mission.ops-history-no-repeat": {
+      "prefer": [
+        {
+          "when": {
+            "terminal_extension_block": true
+          },
+          "weight": 0.02
+        },
+        {
+          "when": {
+            "blocker_unchanged": true
+          },
+          "weight": 0.1
+        }
+      ]
+    }
+  },
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true
+  }
+}
