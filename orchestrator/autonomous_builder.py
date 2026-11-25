@@ -65,6 +65,7 @@ from orchestrator.mall_builder import (
     mall_slot_positions,
     mall_allocation_completes_pair,
     mall_cell_needs_rebuild,
+    compact_cell_machine_positions,
     mall_demand_slot_count,
     mall_entity_positions,
     mall_grid_reserved_tiles,
@@ -96,7 +97,8 @@ from orchestrator.mall_bootstrap import (
     restore_bootstrap_loan_plan,
 )
 from orchestrator.material_reservations import (
-    MaterialReservationLedger, plan_material_bill, set_active_material_ledger,
+    CompactCellClaim, MaterialProject, MaterialReservationError, MaterialReservationLedger,
+    plan_material_bill, set_active_material_ledger,
 )
 from orchestrator.logistic_chest_budget import plan_dependency_chest_budget
 from orchestrator.parts_mall import (
@@ -251,6 +253,9 @@ _MAX_UNCHANGED_PASSES = 12
 # condition.
 _PENDING_FOUNDATION_POLL_SECONDS = 10.0
 _BOOTSTRAP_LOAN_POLL_SECONDS = 5.0
+_FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
+_FAST_LOAN_POLL_ENABLED = False
+_LOAN_INPUT_RECOVERY_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
 _MAX_PRIORITY_SLEEP_SECONDS = 30.0
 
@@ -3858,6 +3863,49 @@ _POST_STARTER_FULL_STACK_BATCH_ITEMS = frozenset({
     *BULK_CONSTRUCTION_ITEMS,
     "electronic-circuit",
 })
+# Lever A (``Settings.ops_ac_loan_unlocks_slots``, default off; the ops runner
+# arms it from the ops-ac-loan-unlocks-slots variant).  A COMPLETED
+# advanced-circuit bootstrap loan -- the finite borrowed seed crafted and
+# delivered its bill -- counts as "AC production started" for the slot-cap
+# decision ONLY.  Production-capability semantics elsewhere are unchanged: a
+# finite seed still supplies a bill, not standing capability
+# (``_production_started`` keeps returning finite borrowers only).  Cohort
+# laya-integration-tip-c3-120-20261117 reached C6a in 35/108 and C6 in 0/108
+# runs because every AC came from a loan, so the consumer cell that would
+# reach C6 could never claim a slot under this cap.
+_AC_LOAN_UNLOCKS_MALL_SLOTS = False
+#: Durable record that this run's AC bootstrap seed delivered its bill.  The
+#: loan tag itself is released on fulfillment, so the slot-cap decision needs
+#: this latch to keep counting the completed loan after the cell is restored.
+_AC_BOOTSTRAP_SEED_DELIVERED = False
+
+
+def _completed_ac_bootstrap_loan(
+    client: RconClient, surface: str, force: str,
+) -> bool:
+    """Whether a finite AC bootstrap seed has crafted and delivered its bill.
+
+    Delivery follows the loan's own AC fulfillment rule: spendable stock at or
+    above the loan's target count, so output still inside the borrowed machine
+    or locked in requester WIP does not count.  The latch is set where loan
+    execution observes that fulfillment (``_bootstrap_loan_step_decision``);
+    the live-loan survey below also covers the window between delivery and the
+    release pass.
+    """
+    if _AC_BOOTSTRAP_SEED_DELIVERED:
+        return True
+    if not hasattr(client, "command"):
+        return False
+    try:
+        loans = active_bootstrap_loans(client, surface, force)
+        stock = _transferable_or_available_stock(client, surface, force)
+    except Exception:
+        return False
+    return any(
+        loan.target_item == "advanced-circuit"
+        and int(stock.get("advanced-circuit", 0)) >= loan.target_count
+        for loan in loans
+    )
 
 
 def _bootstrap_mall_slot_limit(
@@ -3876,6 +3924,15 @@ def _bootstrap_mall_slot_limit(
     except Exception:
         advanced_started = False
     if advanced_started:
+        return None
+    if (
+        _AC_LOAN_UNLOCKS_MALL_SLOTS
+        and _completed_ac_bootstrap_loan(client, surface, force)
+    ):
+        # Lever A: a delivered AC seed proves the bootstrap mall has passed
+        # through advanced circuits, so the pre-AC slot budget no longer
+        # applies.  This branch is the ONLY decision the completed loan may
+        # influence; capability predicates are untouched.
         return None
     # The reserved dense modules may join the opening bank only once every
     # plate's initial six-drill mine is verified and measured demand asks for
@@ -4714,7 +4771,7 @@ def _recover_steel_seed_source(client, bridge, surface, force, path, plan, provi
 
 
 def _mined_steel_seed_candidate(
-    client, surface: str, force: str, reference_point: Point,
+    client, surface: str, force: str, reference_point: Point, *, fallback: dict | None = None,
 ) -> dict | None:
     """The nearest direct-starter site whose mined steel seed actually fits.
 
@@ -4733,8 +4790,14 @@ def _mined_steel_seed_candidate(
         candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
         area = _plan_area(candidate, padding=1)
         occupied = live_base.occupied_tiles(client, surface, *area)
-        if not planned_footprint_tiles(candidate) & occupied:
+        overlap = planned_footprint_tiles(candidate) & occupied
+        if not overlap:
             return candidate
+        if fallback is not None and fallback["status"] == "no_plate_starter_site":
+            fallback.update(
+                status="steel_footprint_occupied", origin=list(site.drill_position),
+                direction=site.output_direction, occupied_tiles=sorted(overlap)[:4],
+            )
     return None
 
 
@@ -4797,31 +4860,48 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         )
         sources = [tuple(p) for p in json.loads(client.command("/sc " + lua).strip())]
         sources.sort(key=lambda p: math.dist(p, reference_point))
-        blocked = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
+        occupied = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
         # Reserve the complete future refinery, not only today's live bodies.
-        for tiles in state.reservations.values():
-            blocked.update(tiles)
+        reserved = set().union(*state.reservations.values())
+        blocked = occupied | reserved
+        checked = occupied_count = reserved_count = 0
+        rejections = []
         plan = None
         for source in sources:
             for direction in VECTORS:
                 for side in (-1, 1):
                     candidate = steel_seed(source, direction, pole_side=side)
-                    if not planned_footprint_tiles(candidate) & blocked:
+                    overlap = planned_footprint_tiles(candidate) & blocked
+                    checked += 1
+                    if not overlap:
                         plan = candidate
                         break
+                    live_overlap = overlap & occupied
+                    reserved_overlap = overlap & reserved
+                    occupied_count += bool(live_overlap)
+                    reserved_count += bool(reserved_overlap)
+                    if len(rejections) < 4:
+                        rejections.append({
+                            "source": list(source), "direction": direction, "pole_side": side,
+                            "occupied_tile": min(live_overlap, default=None),
+                            "reserved_tile": min(reserved_overlap, default=None),
+                        })
                 if plan is not None:
                     break
             if plan is not None:
                 break
         if plan is None:
-            plan = _mined_steel_seed_candidate(
-                client, surface, force, reference_point,
-            )
-        if plan is None:
-            raise ProductionPrerequisiteDeferred(
-                "no collision-free compact steel seed fits beside iron or on a free patch",
-                code="steel_seed_site_wait", state="planned",
-            )
+            fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
+            plan = _mined_steel_seed_candidate(client, surface, force, reference_point, fallback=fallback)
+            if plan is None:
+                raise ProductionPrerequisiteDeferred(
+                    "no collision-free compact steel seed fits beside iron or on a free patch",
+                    code="steel_seed_site_wait", state="planned",
+                    details={"iron_provider": list(provider), "belt_feed_radius": 32, "belt_survey_radius": 45,
+                             "iron_feed_belts": len(sources), "belt_candidates_checked": checked,
+                             "belt_candidates_occupied": occupied_count, "belt_candidates_reserved": reserved_count,
+                             "belt_rejections": rejections, "mined_fallback": fallback},
+                )
         plan.update(surface=surface, force=force)
         assert_affordable(client, surface, force, plan, steel_project, emit, reserve_project=True,
                           reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
@@ -5967,6 +6047,33 @@ _STARTUP_MALL_ITEM_CAPS = {
     "splitter": 2,
     "underground-belt": 5,
 }
+# Lever B (``Settings.ops_oil_kit_caps``, default off; the ops runner arms it
+# from the ops-oil-kit-caps variant): bill-sized standing caps for the
+# oil-ladder kit.  Each value is the largest kit bill observed before C4
+# across the completed runs of cohort laya-integration-tip-c3-120-20261117
+# (110 at the 2026-11-18 G2 scan): pipe 289 (crude pipeline; 312 batch
+# events at 167), medium-electric-pole 37, oil-refinery 4 (= stage_chemical's
+# OPENING_REFINERY_COUNT), pumpjack 3, pipe-to-ground 20, chemical-plant 2;
+# offshore-pump 1 matches the ladder's single planned water source
+# (_CHEMICAL_BATCH_TARGETS).  One loan pass then stocks every later bill of
+# that item instead of re-serving each small bill (slow runs spent 28% of
+# pre-C4 time in temporary_mall_batch).  1,821/1,840 of those kit batch
+# events happen AFTER the direct metal starters retire but before advanced
+# circuits release the independent mall, so these caps gate on the
+# bootstrap-mall window, not on metal scarcity.
+_OIL_KIT_MALL_CAPS_ENABLED = False
+_OIL_KIT_MALL_ITEM_CAPS = {
+    "pipe": 289,
+    "medium-electric-pole": 37,
+    "oil-refinery": 4,
+    "pumpjack": 3,
+    "pipe-to-ground": 20,
+    "chemical-plant": 2,
+    "offshore-pump": 1,
+}
+#: One announce per (surface, force, item) so the lever's action stays greppable
+#: without repeating on every rationed-batch pass.
+_OIL_KIT_CAP_ANNOUNCED: set[tuple[str, str, str]] = set()
 _POST_METAL_STACK_RESERVES = ("electronic-circuit", "splitter")
 _STARTUP_MALL_REQUESTER_ITEMS = frozenset({"splitter", "underground-belt"})
 
@@ -6059,11 +6166,43 @@ def _startup_mall_item_cap(
     client: RconClient, surface: str, force: str, item: str,
 ) -> int | None:
     """The active provider ceiling for parts that would drain starter metal."""
-    if item not in _STARTUP_MALL_ITEM_CAPS:
-        return None
-    if _metal_starter_transition_complete(client, surface, force):
-        return None
-    return _STARTUP_MALL_ITEM_CAPS[item]
+    if item in _STARTUP_MALL_ITEM_CAPS:
+        if _metal_starter_transition_complete(client, surface, force):
+            return None
+        return _STARTUP_MALL_ITEM_CAPS[item]
+    if (
+        _OIL_KIT_MALL_CAPS_ENABLED
+        and item in _OIL_KIT_MALL_ITEM_CAPS
+        and not _independent_mall_ready(client, surface, force)
+    ):
+        # Lever B: the oil-ladder kit batches after the metal starters retire
+        # but while the bootstrap mall still rations slots, so the bill-sized
+        # ceiling gates on the bootstrap-mall window instead of metal
+        # scarcity.  The ceiling is a standing reserve, not a truncation:
+        # batch targets grow past it through max(required, cap) paths.
+        return _OIL_KIT_MALL_ITEM_CAPS[item]
+    return None
+
+
+def _emit_oil_kit_cap_if_armed(
+    client: RconClient, surface: str, force: str, item: str,
+    emit: Callable[[str], None],
+) -> None:
+    """Announce once when lever B actively caps this kit item (runner log)."""
+    if item not in _OIL_KIT_MALL_ITEM_CAPS:
+        return
+    if (surface, force, item) in _OIL_KIT_CAP_ANNOUNCED:
+        return
+    if _startup_mall_item_cap(client, surface, force, item) != (
+        _OIL_KIT_MALL_ITEM_CAPS[item]
+    ):
+        return
+    _OIL_KIT_CAP_ANNOUNCED.add((surface, force, item))
+    emit(
+        f"  OIL KIT MALL CAP (ops_oil_kit_caps): {item} carries its full "
+        f"ladder bill {_OIL_KIT_MALL_ITEM_CAPS[item]} as a standing cap "
+        "while the bootstrap mall rations"
+    )
 
 
 def _standing_mall_stock_target(client, surface, force, item, requested=1):
@@ -6421,10 +6560,67 @@ def release_finished_bootstrap_loans(
         )
 
 
+# Lever D (``Settings.ops_ac_consumer_batch``, default off; the ops runner arms
+# it from the ops-ac-consumer-batch variant).  Cohort laya-lever-screen-90-20261118
+# (arm ac_slots, 21 runs past the AC seed) chose an AC-consuming option in
+# 215 decisions and built none: the consumer service stands a permanent paired
+# cell, whose construction kit bill (passive-provider-chest, assembling-machine-1,
+# long-handed-inserter, poles, plus the steel-district and AC/cable conversion
+# stages it drags) competes with every other stacked mall reservation, and
+# passive-provider-chest itself needs an advanced circuit the base lacks.
+# The one consumer C6 needs is a finite batch: a borrowed mall assembler
+# crafting a productivity module from the AC and circuits already in stock.
+# With the lever, the module rides the existing rationed-batch loan (as
+# assembling-machine-1 does) while the independent mall is not ready, instead
+# of standing a cell.
+_AC_CONSUMER_BATCH_ENABLED = False
+_AC_CONSUMER_BATCH_ITEMS = frozenset({"productivity-module"})
+_AC_CONSUMER_BATCH_ANNOUNCED: set[str] = set()
+# Let a bounded engine bill use the pre-core mall loan allocator.
+_ENGINE_BATCH_ENABLED = False
+# Credit placed/stocked/loaned one-shot oil-kit rungs after the independent mall too (C7 200b: placed plants and
+# refineries never opened the sulfur ladder once advanced circuits had run).
+_LADDER_PLACED_RUNGS_ENABLED = False
+
+
+def _rationed_batch_item(item: str) -> bool:
+    """Whether ``item`` may be made as a finite borrowed-cell batch."""
+    return (
+        item in RATIONED_MALL_BATCH_ITEMS
+        or (_AC_CONSUMER_BATCH_ENABLED and item in _AC_CONSUMER_BATCH_ITEMS)
+        or (_ENGINE_BATCH_ENABLED and item == "engine-unit")
+    )
+
+
 _PIPE_PERMANENT_DONORS = frozenset(
     RATIONED_MALL_BATCH_ITEMS.difference(CORE_MALL_PRODUCERS, {"pipe"})
 )
 _DYNAMIC_BELT_BORROWERS = frozenset({"copper-cable"})
+# Lever C (``Settings.ops_kit_loan_promotion``, default off; the ops runner
+# arms it from the ops-kit-loan-promotion variant).  G1 (2026-11-18, cohort
+# laya-integration-tip-c3-120-20261117) showed the post-C6a kit churn: runs
+# re-borrow the same cells for assembling-machine-1 (6 loan starts in
+# s85327) and electronic-circuit (12) while every fulfilled loan restores to
+# protect its host's baseline quota, so the consumer cell that would reach
+# C6 never gets a standing kit producer.  Once a kit item has been
+# re-borrowed this many times, its NEXT fulfilled loan may convert the
+# borrowed cell into that item's standing producer -- the same
+# promote_bootstrap_loan_plan the core-mall path already uses, behind the
+# same baseline-quota guard.  long-handed-inserter is deliberately absent:
+# loans never target it, so its shortage is served by other paths.
+_KIT_LOAN_PROMOTION_ENABLED = False
+_KIT_PROMOTION_ITEMS = frozenset({"assembling-machine-1", "electronic-circuit"})
+_KIT_PROMOTION_THRESHOLD = 3
+# C7 200b: 29/50 runs held the sulfur ladder at the advanced-circuit rung, which needs a standing producer
+# that has run; loan cells never count, and runs borrow for advanced circuits about once (median 1).
+# When armed, the first fulfilled advanced-circuit loan may become that standing producer, behind the
+# same host baseline-quota guard as the kit promotion above.
+_AC_KIT_PROMOTION_ENABLED = False
+_AC_KIT_PROMOTION_THRESHOLD = 1
+#: Loan starts per kit item this run; the promotion decision reads it at
+#: fulfillment, so the count records world facts (which bills returned), not
+#: actions.
+_KIT_LOAN_BORROWS: dict[str, int] = {}
 _BOOTSTRAP_LOAN_PROGRESS_REVISION = 0
 # Configuration changes require re-observation even when they do not prove output.
 _BOOTSTRAP_LOAN_CONFIGURATION_REVISION = 0
@@ -6509,7 +6705,7 @@ def _is_pre_core_temporary_mall_item(
     dedicated capability paths.
     """
     return bool(
-        item in RATIONED_MALL_BATCH_ITEMS
+        _rationed_batch_item(item)
         and item not in _MALL_RECIPE_ANCHORS
         and (item not in PERSISTENT_INTERMEDIATES or item == "iron-stick")
         and not _independent_mall_ready(client, surface, force)
@@ -7029,15 +7225,30 @@ def _emit_loan_cell_telemetry(
         emit(f"  LOAN CELL TELEMETRY skipped: {error}")
 
 
-def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
+def _bootstrap_loan_step_decision(loan, actual, usable, products_finished, *, spendable=None):
     """Pure proposed step before live preemption, admission and release guards.
 
     Execution and previews share the same stock/credit/persisted-step calculation.
     The result grants no allocation, configuration or release authority.
     """
+    global _AC_BOOTSTRAP_SEED_DELIVERED
     minimum_fulfilled = _bootstrap_loan_minimum_fulfilled(
         loan, actual, products_finished,
     )
+    if (
+        loan.target_item == "advanced-circuit"
+        and minimum_fulfilled
+        and not _AC_BOOTSTRAP_SEED_DELIVERED
+    ):
+        # Lever A evidence latch: the finite AC seed crafted AND delivered its
+        # bill.  Observational only -- a preview may set it too, because it
+        # records a world fact, not an action.  The loan tag is released right
+        # after fulfillment, so without this durable record the slot-cap
+        # decision would stop counting the completed loan once the borrowed
+        # cell is restored.
+        _AC_BOOTSTRAP_SEED_DELIVERED = True
+    # A prerequisite's stock target cannot be satisfied by another cell's WIP.
+    completion_stock = actual if spendable is None else spendable
     completed_prerequisite = bool(
         loan.step_recipe is not None
         and loan.step_recipe != loan.target_item
@@ -7051,7 +7262,7 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
             )
             or (
                 loan.step_target_count is not None
-                and int(actual.get(loan.step_recipe, 0)) >= loan.step_target_count
+                and int(completion_stock.get(loan.step_recipe, 0)) >= loan.step_target_count
             )
         )
     )
@@ -7073,6 +7284,85 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished):
     persisted = _bootstrap_loan_persisted_step(loan, actual) if loan.step_recipe is not None else None
     step = preserve_bootstrap_step(step, persisted, completed=completed_prerequisite)
     return loan, minimum_fulfilled, completed_prerequisite, planning_target, step
+
+
+def _replenish_depleted_loan_inputs(
+    client: RconClient, surface: str, force: str, loan: MallBootstrapLoan,
+    actual: Mapping[str, int], usable: Mapping[str, int], products_finished: int | None,
+    transferable: Mapping[str, int], target: int, emit: Callable[[str], None],
+) -> tuple[MallBootstrapLoan, MallBootstrapStep] | None:
+    """Allow a final step that never started to remake a physically depleted input."""
+    if (
+        loan.proposed or not loan.completed_step_targets
+        or loan.current_recipe != loan.target_item or loan.step_recipe != loan.target_item
+        or products_finished is None or products_finished != loan.step_baseline_finished
+    ):
+        return None
+    ingredients = LINE_RECIPES.get(loan.target_item, {}).get("ingredients", ())
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    allocatable = (ledger.preview_allocatable_stock(transferable, claimant=_material_project_id(loan.target_item))
+                   if ledger is not None else transferable)
+    candidates = [item for item, _ in loan.completed_step_targets
+                  if item in ingredients and allocatable.get(item, 0) == 0]
+    if not candidates or _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
+        return None
+    depleted = set()
+    for item in candidates:
+        try:
+            supply = live_base.loan_cell_input_supply(
+                client, surface, force, loan.requester_position, loan.machine_position, loan.target_item, item,
+                products_finished,
+            )
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if supply == (0, 0, 0):
+            depleted.add(item)
+    if not depleted:
+        return None
+    updated = replace(loan, observed_group=loan.live_group, completed_step_targets=tuple(
+        (item, count) for item, count in loan.completed_step_targets if item not in depleted
+    ))
+    physical_actual = {**actual, **{item: transferable.get(item, 0) for item in depleted}}
+    physical_usable = {**usable, **{item: 0 for item in depleted}}
+    credited_actual, credited_usable = _bootstrap_loan_credited_stock(updated, physical_actual, physical_usable)
+    step = next_bootstrap_step(loan.target_item, target, credited_usable, credited_actual)
+    if step is None or step.recipe == loan.target_item:
+        return None
+    emit(f"  MALL BOOTSTRAP LOAN REPLENISH: {loan.target_item} has no local, reachable or incoming "
+         f"{', '.join(sorted(depleted))}; resuming {step.recipe} through stock {step.target_count}")
+    return updated, step
+
+
+def _mall_promotion_host_surplus(
+    client: RconClient, surface: str, force: str, loan,
+) -> tuple[int, int]:
+    """The host recipe's live machine count and its protected baseline quota.
+
+    Shared by every loan-promotion decision (core producers and, lever-gated,
+    the re-borrowed kit items): a promotion converts the borrowed cell, so the
+    host recipe must keep its BASELINE_MACHINES quota afterwards.  Unreadable
+    telemetry fails open like the core path always has (99 machines) because
+    the refusal is a capacity re-check, not a safety gate.
+    """
+    host_count = 0
+    if hasattr(client, "command"):
+        try:
+            host_line = live_base.find_line(
+                client, surface, force, loan.original_recipe,
+                LINE_RECIPES.get(loan.original_recipe, {}).get("machine", "assembling-machine-1"),
+            )
+            host_count = host_line.machine_count if host_line is not None else 0
+        except Exception:
+            host_count = 99
+    else:
+        host_count = 99
+    baseline_needed = BASELINE_MACHINES.get(loan.original_recipe, 0)
+    if (
+        loan.original_recipe == "copper-cable"
+        and _copper_cable_consumers_active(client, surface, force)
+    ):
+        baseline_needed = max(baseline_needed, 2)
+    return host_count, baseline_needed
 
 
 def _submit_bootstrap_loan(
@@ -7108,8 +7398,8 @@ def _submit_bootstrap_loan(
     # restoring and re-borrowing every pass (2026-09-03 belt churn: 150
     # available hit the 147 spare ceiling while transferable sat at 138, and
     # the 12-pass guard tripped on the reconfigure cycle). Prerequisite
-    # ingredients keep their available-based accounting: stock already
-    # delivered to this loan's own requester is legitimately in flight.
+    # ingredients retain their existing planning stock and use craft or
+    # transferable evidence to complete a persisted step.
     # Dry harnesses without RCON keep legacy behavior.
     spendable: dict[str, int] | None = None
     if hasattr(client, "command"):
@@ -7139,7 +7429,19 @@ def _submit_bootstrap_loan(
     )
     loan, minimum_fulfilled, completed_prerequisite, planning_target, step = _bootstrap_loan_step_decision(
         loan, actual, usable, products_finished,
+        spendable=(spendable or {}) if hasattr(client, "command") else None,
     )
+    if (
+        loan.target_item == "advanced-circuit"
+        and minimum_fulfilled
+        and _AC_LOAN_UNLOCKS_MALL_SLOTS
+    ):
+        # Lever A action line (runner log: grep "AC BOOTSTRAP SEED DELIVERED").
+        emit(
+            "  AC BOOTSTRAP SEED DELIVERED: the finite advanced-circuit loan "
+            "crafted and delivered its bill; the bootstrap mall slot cap is "
+            "lifted for the rest of the run (ops_ac_loan_unlocks_slots)"
+        )
     if completed_prerequisite:
         persisted = _bootstrap_loan_persisted_step(loan, actual)
         assert persisted is not None
@@ -7240,6 +7542,12 @@ def _submit_bootstrap_loan(
                 loan.target_item, planning_target, spent_usable, spent_actual,
             )
     if step is not None:
+        if _LOAN_INPUT_RECOVERY_ENABLED and step.recipe == loan.target_item and spendable is not None:
+            replenishment = _replenish_depleted_loan_inputs(
+                client, surface, force, loan, actual, usable, products_finished, spendable, planning_target, emit,
+            )
+            if replenishment is not None:
+                loan, step = replenishment
         predecessor = _missing_chemical_ladder_predecessor(
             client, surface, force, step.recipe,
         )
@@ -7284,24 +7592,9 @@ def _submit_bootstrap_loan(
             # its BASELINE_MACHINES quota (e.g. 2 for copper-cable, 2 for
             # iron-gear-wheel). Sacrificing a baseline machine permanently
             # starves downstream lines.
-            host_count = 0
-            if hasattr(client, "command"):
-                try:
-                    host_line = live_base.find_line(
-                        client, surface, force, loan.original_recipe,
-                        LINE_RECIPES.get(loan.original_recipe, {}).get("machine", "assembling-machine-1"),
-                    )
-                    host_count = host_line.machine_count if host_line is not None else 0
-                except Exception:
-                    host_count = 99
-            else:
-                host_count = 99
-            baseline_needed = BASELINE_MACHINES.get(loan.original_recipe, 0)
-            if (
-                loan.original_recipe == "copper-cable"
-                and _copper_cable_consumers_active(client, surface, force)
-            ):
-                baseline_needed = max(baseline_needed, 2)
+            host_count, baseline_needed = _mall_promotion_host_surplus(
+                client, surface, force, loan,
+            )
             if host_count > baseline_needed:
                 promotion_target = max(
                     1,
@@ -7376,6 +7669,70 @@ def _submit_bootstrap_loan(
                 f"converted borrowed {loan.original_recipe} producer into the "
                 "permanent pipe mall"
             )
+        kit_borrows = _KIT_LOAN_BORROWS.get(loan.target_item, 0)
+        kit_promotable = (
+            _KIT_LOAN_PROMOTION_ENABLED
+            and loan.target_item in _KIT_PROMOTION_ITEMS
+            and kit_borrows >= _KIT_PROMOTION_THRESHOLD
+        ) or (
+            _AC_KIT_PROMOTION_ENABLED
+            and loan.target_item == "advanced-circuit"
+            and kit_borrows >= _AC_KIT_PROMOTION_THRESHOLD
+        )
+        if (
+            kit_promotable
+            # The live catalog installs every recipe a loan can produce; a
+            # missing spec cannot build a promotion plan, so restore instead.
+            and LINE_RECIPES.get(loan.target_item)
+        ):
+            # Lever C: the kit item proved recurring demand by returning for
+            # its third loan; keeping the fulfilled cell as its standing
+            # producer stops the borrow/restore churn while the host keeps
+            # its baseline quota.  The guard is the same one the core-mall
+            # promotion uses; failure means the ordinary restore below.
+            host_count, baseline_needed = _mall_promotion_host_surplus(
+                client, surface, force, loan,
+            )
+            if host_count > baseline_needed:
+                promotion_target = max(
+                    1,
+                    loan.production_target,
+                    int(actual.get(loan.target_item, 0)) + 1,
+                )
+                plan = promote_bootstrap_loan_plan(
+                    loan,
+                    stock_target=_canonical_mall_provider_limit(
+                        surface, force, loan.target_item, promotion_target,
+                    ),
+                    clear_original_groups=True,
+                )
+                plan["surface"], plan["force"] = surface, force
+                _submit(
+                    client, bridge, surface, plan,
+                    f"promote_bootstrap_loan_{loan.target_item}", emit,
+                )
+                _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
+                _MALL_REFRESH_SIGNATURES.clear()
+                _BOOTSTRAP_SHARED_PROVIDER_ITEMS.discard(loan.target_item)
+                lever, threshold = (
+                    ("ops_ac_kit_promotion", _AC_KIT_PROMOTION_THRESHOLD)
+                    if loan.target_item == "advanced-circuit" and _AC_KIT_PROMOTION_ENABLED
+                    else ("ops_kit_loan_promotion", _KIT_PROMOTION_THRESHOLD)
+                )
+                emit(
+                    f"  KIT LOAN PROMOTION ({lever}): "
+                    f"{loan.target_item} returned for loan {kit_borrows} of "
+                    f"{threshold}+; converted the borrowed "
+                    f"{loan.original_recipe} demand slot at "
+                    f"{loan.machine_position} into its standing producer; "
+                    f"kept {loan.original_recipe} at {host_count}/"
+                    f"{baseline_needed}"
+                )
+                return (
+                    f"converted borrowed {loan.original_recipe} producer into "
+                    f"the standing {loan.target_item} mall after "
+                    f"{kit_borrows} loans"
+                )
         _restore_bootstrap_loan(
             client, bridge, surface, force, loan, emit,
             reference_point=reference_point,
@@ -7463,7 +7820,11 @@ def _submit_bootstrap_loan(
         except Exception:
             before_tick = None
         consume_wait(f"bootstrap_loan_{loan.target_item}")
-        time.sleep(_BOOTSTRAP_LOAN_POLL_SECONDS)
+        time.sleep(
+            _FAST_BOOTSTRAP_LOAN_POLL_SECONDS
+            if _FAST_LOAN_POLL_ENABLED
+            else _BOOTSTRAP_LOAN_POLL_SECONDS
+        )
         after = _bootstrap_loan_products_finished(client, surface, loan)
         try:
             after_tick = live_base.game_tick(client)
@@ -8309,6 +8670,12 @@ def _start_bootstrap_loan(
             reference_point=reference_point,
         )
     original_recipe, machine_position, origin, side, machine_name = borrowed
+    if target_item in _KIT_PROMOTION_ITEMS or target_item == "advanced-circuit":
+        # Lever C's re-borrow fact: this pass actually borrowed a cell for the
+        # kit item (servicing an existing loan above does not count).  Counted
+        # with the lever off too, so a cohort's promotion decisions read the
+        # same world history either way.
+        _KIT_LOAN_BORROWS[target_item] = _KIT_LOAN_BORROWS.get(target_item, 0) + 1
     if existing:
         emit(
             f"  MALL BOOTSTRAP LOAN PARALLEL: {target_item} starts on a free "
@@ -8489,30 +8856,119 @@ def _ghost_owed_shortage_targets(
     return raised
 
 
+def _compact_dispatch_readback(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    item: str, plan, stock_gate_target: int | None,
+    claim, emit: Callable[[str], None],
+) -> dict:
+    """Verify a pending compact-mall dispatch against its own hardware.
+
+    A coverage wait can abort ``build_compact_mall_stage`` before its recipe
+    pass runs; bots then revive every ghost while no later pass can reach the
+    configuration, because every retry raises at reserve time. Live 93530
+    (2026-11-23): 36 dispatch waits over a fully built cell whose machine had
+    recipe NONE at terminal, the claim holding all six reserved entities.
+    Read back each machine position before waiting: configure an
+    installed-but-unconfigured machine with the existing idempotent recipe
+    pass, and name the verified state and next eligible action otherwise.
+    The hold itself is preserved; only own-hardware evidence is recorded.
+    """
+    if not hasattr(client, "command"):
+        return {"readback": "unavailable_without_live_client"}
+    from orchestrator.mall_builder import _configure_built_mall_recipes
+    positions = compact_cell_machine_positions(claim.allocation)
+    machine_name = (getattr(plan, "spec", None) or {}).get("machine") or LINE_RECIPES.get(item, {}).get("machine")
+    installed_unset = live_base.unset_assemblers_at(client, surface, force, positions)
+    states = {}
+    for position in positions:
+        entity = live_base.entity_at(client, surface, position)
+        if entity is None:
+            states[str(position)] = "absent"
+        elif entity.get("type") == "entity-ghost":
+            states[str(position)] = "ghost"
+        elif position in installed_unset:
+            states[str(position)] = "installed_unconfigured"
+        else:
+            states[str(position)] = "installed"
+    targets = [position for position in positions
+               if states[str(position)] == "installed_unconfigured"]
+    if targets:
+        _configure_built_mall_recipes(
+            client, bridge, surface, force, item, machine_name, targets,
+            stock_gate_target, emit,
+        )
+        emit(
+            f"  COMPACT DISPATCH RESUME: {item} cell {claim.allocation} was "
+            f"installed without a recipe; re-applied the configuration pass to "
+            f"{targets}"
+        )
+        return {"readback": states, "resume": "recipe_reapplied"}
+    if any(state == "ghost" for state in states.values()):
+        return {"readback": states, "next_action": "complete_coverage_and_wait_for_bot_revival"}
+    if all(state == "installed" for state in states.values()) and states:
+        return {"readback": states, "next_action": "re_survey; machine is installed and configured"}
+    return {"readback": states, "next_action": "wait_for_readback"}
+
+
 def _reserve_compact_mall_project(
     client: RconClient, surface: str, force: str, item: str,
     plan: _LinePlan, stock_gate_target: int | None,
     emit: Callable[[str], None], *, bridge: GameBridge | None = None,
     reference_point: Point | None = None,
-) -> None:
+) -> MaterialProject | None:
     """Protect the complete cell and its first craft before recursion starts."""
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         return
-    independent_mall = _independent_mall_ready(client, surface, force)
+    demand_slot = getattr(plan, "demand_slot", False)
+    project_spec = getattr(plan, "spec", None) or LINE_RECIPES.get(item, {})
+    placement = {"force": force, "machine_name": project_spec.get("machine")}
     quad_mall = bool(
         reference_point is not None
         and _quad_bootstrap_mall_enabled(
             client, surface, force, reference_point, item,
         )
     )
-    allocation = (
-        preview_quad_mall_allocation(client, surface, item, reference_point)
-        if quad_mall else
-        preview_mall_allocation(client, surface, item, reference_point)
-        if reference_point is not None else None
-    )
-    project_spec = getattr(plan, "spec", None) or LINE_RECIPES.get(item, {})
+    allocation = None
+    if reference_point is not None:
+        active_claims = [
+            project.compact_cell for project in ledger.projects.values()
+            if project.target_item == item and ledger.project_is_active(project.project_id)
+            and project.compact_cell is not None and project.compact_cell.demand_slot == demand_slot
+        ]
+        existing_positions = set(getattr(getattr(plan, "existing", None), "machine_positions", ()))
+        pending_dispatch = next((
+            claim for claim in active_claims
+            if claim.dispatch_started and not set(compact_cell_machine_positions(claim.allocation)) <= existing_positions
+        ), None)
+        previous = pending_dispatch or next((
+            claim for claim in active_claims if claim.quad == quad_mall and not claim.dispatch_started
+        ), None)
+        preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
+        options = ({"include_unconfigured": True} if quad_mall else
+                   {"demand_slot": True} if demand_slot else {})
+        if previous is not None and previous.quad == quad_mall:
+            retry_options = {} if quad_mall and pending_dispatch is not None else options
+            allocation = preview(client, surface, item, reference_point,
+                                 required_allocation=previous.allocation, **placement, **retry_options)
+        if allocation is None and pending_dispatch is not None:
+            resume = _compact_dispatch_readback(
+                client, bridge, surface, force, item, plan, stock_gate_target,
+                pending_dispatch, emit,
+            )
+            raise ProductionPrerequisiteDeferred(
+                f"{item} compact mall has an outstanding dispatch requiring readback",
+                code="compact_mall_dispatch_wait", state="constructing",
+                details={"item": item, "allocation": pending_dispatch.allocation, **resume},
+            )
+        if allocation is None:
+            allocation = preview(client, surface, item, reference_point, **placement, **options)
+        if allocation is None and hasattr(client, "command"):
+            raise ProductionPrerequisiteDeferred(
+                f"No compact mall allocation is available for {item}",
+                code="compact_mall_allocation_changed", state="planned", details={"item": item},
+            )
+    claim = CompactCellClaim(allocation, demand_slot) if allocation is not None else None
     if quad_mall and allocation is not None:
         project_id = f"quad_mall_{item}_{allocation[1]}"
         bill = quad_mall_project_bill(
@@ -8543,15 +8999,39 @@ def _reserve_compact_mall_project(
                 else True
             ),
         )
+    if claim is not None:
+        prior = next((
+            project for project in ledger.projects.values()
+            if project.target_item == item and ledger.project_is_active(project.project_id)
+            and project.compact_cell is not None
+            and project.compact_cell.allocation == claim.allocation
+            and project.compact_cell.demand_slot == claim.demand_slot
+        ), None)
+        current = ledger.projects.get(project_id)
+        if prior is not None:
+            project_id = prior.project_id
+        elif current is not None and ledger.project_is_active(project_id):
+            old = current.compact_cell
+            if current.state == "constructing" or (
+                old is not None and (old.dispatch_started or old.demand_slot != claim.demand_slot)
+            ):
+                (x, y), group = claim.allocation
+                project_id = f"{project_id}:{x:g},{y:g}:{group}"
     stock = live_base.transferable_items(client, surface, force)
     sources, rates = _material_sources_and_rates(
         client, surface, force, bill, stock,
     )
-    project = ledger.declare(
-        project_id, bill, stock, target_item=item,
-        source_producers=sources, expected_rates=rates,
-        priority=100, hold_until_producing=True,
-    )
+    try:
+        project = ledger.declare(
+            project_id, bill, stock, target_item=item,
+            source_producers=sources, expected_rates=rates,
+            priority=100, hold_until_producing=True, compact_cell=claim,
+        )
+    except MaterialReservationError as error:
+        raise ProductionPrerequisiteDeferred(
+            str(error), code="compact_mall_allocation_changed", state="planned",
+            details={"item": item, "project_id": project_id},
+        ) from error
     ledger_shortage = ledger.shortage_targets(project_id, stock)
     # The ghost bill is loan demand: it sizes the one batch that satisfies the
     # submitted ghosts and this cell together. It is not the cell's own seed
@@ -8575,7 +9055,7 @@ def _reserve_compact_mall_project(
     )
     if not shortage:
         emit(f"  MATERIAL PROJECT READY: {project_id} has its complete startup bill")
-        return
+        return project if claim is not None else None
     if _material_bill_pipeline_ready(
         bill, stock,
         is_scheduled=lambda name: construction_supply_chain_is_scheduled(
@@ -8586,7 +9066,7 @@ def _reserve_compact_mall_project(
             f"  MATERIAL PROJECT PIPELINE READY: {project_id} has half its "
             "bill; missing items are backed by live producers; placing now"
         )
-        return
+        return project if claim is not None else None
     emit(
         f"  MATERIAL PROJECT WAIT: {project_id} needs total stock "
         + ", ".join(f"{name}={count}" for name, count in shortage.items())
@@ -8640,9 +9120,24 @@ def _reserve_compact_mall_project(
     raise MaterialShortage(project_id, shortage, stock)
 
 
-def _complete_material_producer(item: str) -> None:
-    if _MATERIAL_RESERVATION_LEDGER is not None:
-        _MATERIAL_RESERVATION_LEDGER.complete(_material_project_id(item))
+def _compact_claim_producing(client, surface, claim, line):
+    positions = compact_cell_machine_positions(claim.allocation)
+    if not claim.dispatch_started or not set(positions) <= set(getattr(line, "machine_positions", ())):
+        return False
+    return any(value > 0 for value in live_base.progress_counters(client, surface, positions).values())
+
+
+def _complete_material_producer(item: str, *, client=None, surface=None, line=None) -> None:
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return
+    for project in list(ledger.projects.values()):
+        if project.compact_cell is None:
+            if project.project_id == _material_project_id(item):
+                ledger.complete(project.project_id)
+        elif project.target_item == item and project.state == "constructing" and line is not None:
+            if _compact_claim_producing(client, surface, project.compact_cell, line):
+                ledger.complete(project.project_id)
 
 
 def complete_producing_material_projects(
@@ -8663,7 +9158,8 @@ def complete_producing_material_projects(
         item = project.target_item
         if (
             project.state != "constructing" or not project.hold_until_producing
-            or item is None or project.project_id != _material_project_id(item)
+            or item is None
+            or (project.compact_cell is None and project.project_id != _material_project_id(item))
             or item not in LINE_RECIPES
         ):
             continue
@@ -8671,9 +9167,10 @@ def complete_producing_material_projects(
             client, surface, force, item, LINE_RECIPES[item]["machine"],
             include_ghosts=False,
         )
-        if line is not None and (
-            line.working_count > 0 or getattr(line, "produced_count", 0) > 0
-        ):
+        producing = (_compact_claim_producing(client, surface, project.compact_cell, line)
+                     if project.compact_cell is not None else line is not None and (
+                         line.working_count > 0 or getattr(line, "produced_count", 0) > 0))
+        if producing:
             ledger.complete(project.project_id)
             emit(f"  MATERIAL PROJECT CLOSED: {project.project_id} producer has run")
 
@@ -8847,6 +9344,7 @@ def _build_assembled_stage(
     stock_gate_target: int | None = None,
     machine_count: int = _DEFAULT_MACHINE_COUNT,
     zero_provider: bool = False,
+    compact_project: MaterialProject | None = None,
 ) -> None:
     """Build one stage for an assembled item, once its inputs have sources."""
     # The pre-advanced-circuit budget is global. Previously only optional demand cells
@@ -8875,6 +9373,7 @@ def _build_assembled_stage(
                 allocation = preview_mall_allocation(
                     client, surface, item, reference_point,
                     demand_slot=getattr(plan, "demand_slot", False),
+                    force=force, machine_name=plan.spec.get("machine"),
                 )
                 pair_completion = mall_allocation_completes_pair(
                     client, surface, allocation,
@@ -9077,9 +9576,15 @@ def _build_assembled_stage(
                     "compact mall slot(s) and cleared their request groups"
                 )
     elif not upgrade_bootstrap:
-        quad_mall = _quad_bootstrap_mall_enabled(
+        compact_claim = compact_project.compact_cell if compact_project is not None else None
+        quad_enabled = _quad_bootstrap_mall_enabled(
             client, surface, force, reference_point, item,
         )
+        if compact_claim is not None and compact_claim.quad and not quad_enabled:
+            raise ProductionPrerequisiteDeferred(
+                f"Reserved quad mall cell for {item} lost eligibility while preparing inputs",
+                code="compact_mall_allocation_changed", state="planned", details={"item": item},
+            )
         output = build_compact_mall_stage(
             client, bridge, surface, force, item, sources, reference_point,
             bring_stage_up, emit, stock_target=mall_storage_limit,
@@ -9089,7 +9594,12 @@ def _build_assembled_stage(
             shared_provider=getattr(plan, "shared_provider", False),
             machine_name=spec["machine"],
             demand_slot=getattr(plan, "demand_slot", False),
-            quad_mall=quad_mall,
+            quad_mall=compact_claim.quad if compact_claim is not None else quad_enabled,
+            **({
+                "required_allocation": compact_claim.allocation,
+                "reservation_owner": compact_project.project_id,
+                "resuming_dispatch": compact_claim.dispatch_started,
+            } if compact_claim is not None else {}),
         )
         if item in PERSISTENT_INTERMEDIATES:
             MANAGED_INTERMEDIATE_SOURCES[item] = output
@@ -9163,9 +9673,15 @@ def _chemical_capability_started(
         operation_facts.record("chemical_capability", item=item, result=result,
                                basis="sulfuric_acid_line", surface=surface, force=force)
         return result
-    if item in _CHEMICAL_BATCH_TARGETS and _chemical_uses_rotating_batch(
+    rotating = item in _CHEMICAL_BATCH_TARGETS and _chemical_uses_rotating_batch(
         client, surface, force, item,
-    ):
+    )
+    # One-shot kit rungs (plants, refinery, pumps) are built once; after the
+    # independent mall a crafted mall producer is one way to hold them, not the
+    # only one. Pipe is consumed continuously and keeps its producer rule.
+    held = (_LADDER_PLACED_RUNGS_ENABLED and not rotating
+            and item in _CHEMICAL_BATCH_TARGETS and item != "pipe")
+    if rotating or held:
         # The rung exists to supply the oil cell, which reserves its stock and
         # then places it. Count what the world holds -- physical stock with
         # reservations included, plus placed entities. Unreserved stock alone
@@ -9182,9 +9698,10 @@ def _chemical_capability_started(
         _LADDER_CREDIT[item] = parts
         result = sum(parts.values()) >= _CHEMICAL_BATCH_TARGETS[item]
         operation_facts.record("chemical_capability", item=item, result=result,
-                               basis="rotating_batch_credit", parts=parts,
+                               basis="rotating_batch_credit" if rotating else "held_rung_credit", parts=parts,
                                required=_CHEMICAL_BATCH_TARGETS[item], surface=surface, force=force)
-        return result
+        if result or rotating:
+            return result
     with operation_facts.collect("production_capability") as capability:
         result = _production_started(client, surface, force, item)
     operation_facts.record("chemical_capability", item=item, result=result,
@@ -9716,6 +10233,22 @@ def ensure_produced(
         # plastic is live it may allocate a normal permanent cell.
         upgrade_bootstrap = False
         temporary_mall = True
+    if (
+        _AC_CONSUMER_BATCH_ENABLED
+        and upgrade_bootstrap
+        and item in _AC_CONSUMER_BATCH_ITEMS
+        and not _independent_mall_ready(client, surface, force)
+        and _transferable_or_available_stock(client, surface, force).get(item, 0)
+        < max(1, stock_target)
+    ):
+        # Lever D: the consumer is a finite borrowed-cell batch, not a standing cell.
+        if item not in _AC_CONSUMER_BATCH_ANNOUNCED:
+            _AC_CONSUMER_BATCH_ANNOUNCED.add(item)
+            emit(
+                f"  AC CONSUMER BATCH (ops_ac_consumer_batch): {item} is made as a "
+                "finite borrowed-cell batch instead of a standing consumer cell"
+            )
+        upgrade_bootstrap = False
     temporary_precore = False
     if not upgrade_bootstrap:
         temporary_precore = _is_pre_core_temporary_mall_item(
@@ -9832,7 +10365,7 @@ def ensure_produced(
     if existing and (
         existing.working_count > 0 or getattr(existing, "produced_count", 0) > 0
     ):
-        _complete_material_producer(item)
+        _complete_material_producer(item, client=client, surface=surface, line=existing)
     if (
         existing
         and plan.at_size
@@ -9860,12 +10393,13 @@ def ensure_produced(
             mall_provider=mall_provider, upgrade_bootstrap=upgrade_bootstrap,
         )
     if not _mineable(item):
+        compact_project = None
         if (
             not upgrade_bootstrap
             and not getattr(plan, "promote_to_line", False)
             and getattr(plan, "spec", LINE_RECIPES[item]).get("set_recipe", True)
         ):
-            _reserve_compact_mall_project(
+            compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
             )
@@ -9880,6 +10414,7 @@ def ensure_produced(
             stock_gate_target=stock_gate_target,
             machine_count=max(1, int(minimum_machines)),
             zero_provider=zero_provider,
+            **({"compact_project": compact_project} if compact_project is not None else {}),
         )
         return None
     build_mining_stage(client, bridge, surface, force, item, reference_point, emit)
@@ -10121,17 +10656,6 @@ def _bootstrap_demand_cell_affordable(
     quad_mall = _quad_bootstrap_mall_enabled(
         client, surface, force, reference_point, item,
     )
-    allocation = (
-        preview_quad_mall_allocation(client, surface, item, reference_point)
-        if quad_mall else
-        preview_mall_allocation(
-            client, surface, item, reference_point,
-            demand_slot=independent_mall,
-        )
-    )
-    if allocation is None:
-        return False, {}
-    _origin, side = allocation
     # The reserved machine must match the machine the plan will place: the
     # capability-aware mall tier, not a hardcoded tier-1 name (a quad cell
     # places tier-2 machines once the base can make them). Items without a
@@ -10152,6 +10676,19 @@ def _bootstrap_demand_cell_affordable(
         cell_machine = "assembling-machine-1"
     except KeyError:
         cell_machine = "assembling-machine-1"
+    allocation = (
+        preview_quad_mall_allocation(
+            client, surface, item, reference_point, force=force, machine_name=cell_machine,
+        )
+        if quad_mall else
+        preview_mall_allocation(
+            client, surface, item, reference_point,
+            demand_slot=independent_mall, force=force, machine_name=cell_machine,
+        )
+    )
+    if allocation is None:
+        return False, {}
+    _origin, side = allocation
     bill = (
         quad_mall_project_bill(
             item, side, stock_target=max(1, target),
@@ -10361,7 +10898,7 @@ def _rationed_mall_batch(
     pipe_batch = item == "pipe" and _pipe_is_temporary_batch(
         client, surface, force,
     )
-    if item not in RATIONED_MALL_BATCH_ITEMS and not pipe_batch:
+    if not _rationed_batch_item(item) and not pipe_batch:
         return False
     if not pipe_batch and _independent_mall_ready(client, surface, force):
         return False
@@ -10373,6 +10910,7 @@ def _rationed_mall_batch(
         # otherwise skip ensure_produced's fast-belt gate for a nested fast
         # belt/underground/splitter shortage.
         return False
+    _emit_oil_kit_cap_if_armed(client, surface, force, item, emit)
     stock = _transferable_or_available_stock(client, surface, force)
     done_at = _rationed_mall_completion_target(
         client, surface, force, item, target,
@@ -14380,6 +14918,11 @@ def initialize_operation_runtime(
     global _STARTUP_MALL_LIMITS_FALLBACK_PROBED
     global _BOOTSTRAP_LOAN_PROGRESS_REVISION
     global _POST_STARTER_TRANSITION_ANNOUNCED
+    global _AC_BOOTSTRAP_SEED_DELIVERED, _AC_LOAN_UNLOCKS_MALL_SLOTS
+    global _OIL_KIT_MALL_CAPS_ENABLED
+    global _KIT_LOAN_PROMOTION_ENABLED, _AC_KIT_PROMOTION_ENABLED
+    global _AC_CONSUMER_BATCH_ENABLED, _ENGINE_BATCH_ENABLED, _LADDER_PLACED_RUNGS_ENABLED
+    global _FAST_LOAN_POLL_ENABLED, _LOAN_INPUT_RECOVERY_ENABLED
     UNBACKED_DRAWS.clear()   # module state must not leak between runs
     resource_patches.clear_patch_cache()
     stage_extraction.clear_new_mine_cache()
@@ -14399,6 +14942,22 @@ def initialize_operation_runtime(
     _BOOTSTRAP_LOAN_PROGRESS_REVISION = 0
     _CRAFT_PROOF_CONSUMED.clear()
     _POST_STARTER_TRANSITION_ANNOUNCED = False
+    # Lever state starts disarmed and undelivered; the ops runner re-arms the
+    # levers from Settings after the session is built, so a deterministic
+    # ``run()`` in the same process keeps default behavior.
+    _AC_BOOTSTRAP_SEED_DELIVERED = False
+    _AC_LOAN_UNLOCKS_MALL_SLOTS = False
+    _OIL_KIT_MALL_CAPS_ENABLED = False
+    _OIL_KIT_CAP_ANNOUNCED.clear()
+    _KIT_LOAN_PROMOTION_ENABLED = False
+    _AC_KIT_PROMOTION_ENABLED = False
+    _AC_CONSUMER_BATCH_ENABLED = False
+    _AC_CONSUMER_BATCH_ANNOUNCED.clear()
+    _ENGINE_BATCH_ENABLED = False
+    _LADDER_PLACED_RUNGS_ENABLED = False
+    _FAST_LOAN_POLL_ENABLED = False
+    _LOAN_INPUT_RECOVERY_ENABLED = False
+    _KIT_LOAN_BORROWS.clear()
     catalog = load_json(bridge.export_recipe_catalog(force=force))
     learned = install_catalog_line_recipes(catalog)
     machines = install_catalog_machines(catalog)

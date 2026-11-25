@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -12,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.laya_regression_scheduler import enqueue, read, run_one, run_campaign, recover, TERMINAL
+from tools.laya_regression_scheduler import enqueue, read, run_one, run_campaign, recover, sha, TERMINAL
 from tools import laya_experiment_contract, laya_manipulation_check
 from training.laya_restart_checkpoint import load
 from orchestrator.checkpoint_milestones import MILESTONE_IDS
@@ -188,15 +190,51 @@ def report(root):
     return result
 
 
+def handoff_ready(root, predecessor):
+    """Allow a fresh frozen successor once its predecessor has only running or cleaned jobs."""
+    if root == predecessor:
+        raise ValueError('Handoff requires distinct cohorts')
+    previous = read(predecessor/'job-status.json')['jobs']
+    planned = read(predecessor/'planned-jobs.json')['jobs']
+    if not previous or sorted(j['id'] for j in planned) != sorted(j['id'] for j in previous):
+        return False
+    for job in previous:
+        if job['status'] == 'running' and job.get('admission_reserved') is True:
+            continue
+        if (job['status'] not in TERMINAL or job.get('admission_reserved')
+                or (job.get('world') and not job.get('cleanup_completed'))):
+            return False
+    if any(j['status'] == 'running' for j in previous):
+        unit = read(predecessor/'freeze.json').get('unit', predecessor.name+'.service')
+        state = subprocess.run(['systemctl', '--user', 'show', unit, '-p', 'ActiveState', '--value'],
+                               check=True, capture_output=True, text=True).stdout.strip()
+        if state != 'active':
+            return False
+
+    freeze = read(root/'freeze.json')
+    spec_file = root/'regression.json'
+    spec = read(spec_file)
+    if (freeze['state'] != 'ready' or freeze['spec_sha256'] != sha(spec_file)
+            or datetime.fromisoformat(spec['until']).timestamp() <= time.time()):
+        return False
+    jobs = read(root/'job-status.json')['jobs']
+    return len(jobs) == freeze['planned_jobs'] > 0 and all(
+        j['status'] == 'queued' and not j.get('attempts') and not j.get('admission_reserved')
+        for j in jobs
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['enqueue', 'step', 'run', 'cleanup', 'report', 'catalog', 'validate'])
+    parser.add_argument('action', choices=['enqueue', 'step', 'run', 'cleanup', 'report', 'catalog', 'validate',
+                                           'handoff-ready'])
     parser.add_argument('--adaptive-workers', action='store_true',
                         help='use host admission instead of the frozen dispatch-pool cap; records an operational override')
     parser.add_argument('--spec', type=Path)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--registry', type=Path, default=ROOT/'data/laya-experiments')
     parser.add_argument('--bundle', type=Path)
+    parser.add_argument('--predecessor', type=Path)
     args = parser.parse_args(argv)
     if args.action == 'enqueue':
         if not args.spec:
@@ -215,6 +253,12 @@ def main(argv=None):
         parser.error('--root required')
     root = args.root.resolve()
     root.relative_to(args.registry.resolve())
+    if args.action == 'handoff-ready':
+        if not args.predecessor:
+            parser.error('--predecessor required')
+        predecessor = args.predecessor.resolve()
+        predecessor.relative_to(args.registry.resolve())
+        return 0 if handoff_ready(root, predecessor) else 1
     if args.action == 'cleanup':
         recover(root)
         print(json.dumps({'cleanup':'verified'}))

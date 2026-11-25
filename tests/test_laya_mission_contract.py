@@ -67,7 +67,9 @@ def test_dispatch_forwards_arm_specific_mission_before_runner_call(tmp_path, mon
         assert '--research-target' not in run
     assert run[run.index('--objective-mode')+1] == mode
     job = scheduler.read(root/'job-status.json')['jobs'][0]
-    assert job['effective_mission']['operation_families'] == cap['operation_families']
+    assert job['effective_mission']['operation_families'] == (
+        cap['operation_families'] if mode == 'research_completion' else []
+    )
 
 
 @pytest.mark.parametrize('document', ['[]', '{"version":1,"runners":null}', '{"version":2,"runners":{}}'])

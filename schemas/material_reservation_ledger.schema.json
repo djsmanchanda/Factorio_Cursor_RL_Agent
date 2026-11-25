@@ -93,7 +93,23 @@
         "priority": { "type": "integer", "minimum": 0 },
         "sequence": { "type": "integer", "minimum": 1 },
         "hold_until_producing": { "type": "boolean" },
-        "revision": { "type": "integer", "minimum": 1 }
+        "revision": { "type": "integer", "minimum": 1 },
+        "compact_cell": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["position", "group", "demand_slot", "dispatch_started"],
+          "properties": {
+            "position": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "group": { "enum": ["top", "bottom", "left", "right"] },
+            "demand_slot": { "type": "boolean" },
+            "dispatch_started": { "type": "boolean" }
+          }
+        }
       }
     }
   }

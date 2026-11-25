@@ -55,3 +55,21 @@ def test_mission_catalog_is_separate_and_scopes_the_users_transport_rule():
     assert not any(r["rule_id"].startswith("mission.") for r in load_guideline_context(ROOT, ["*"])["guidelines"])
     with pytest.raises(LayaKnowledgeError, match="under docs/rl"):
         load_guideline_context(ROOT, ["*"], catalog="docs/system_invariants.md")
+
+
+def test_guideline_context_caches_and_returns_isolated_copies(monkeypatch):
+    from orchestrator import laya_knowledge
+
+    laya_knowledge._GUIDELINE_CACHE.clear()
+    first = load_guideline_context(ROOT, ["recovery"])
+    first["guidelines"].append({"rule_id": "mutated"})
+    reads = 0
+    real_read_bytes = Path.read_bytes
+    def spy_read_bytes(self):
+        nonlocal reads
+        reads += 1
+        return real_read_bytes(self)
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+    second = load_guideline_context(ROOT, ["recovery"])
+    assert reads == 0
+    assert all(r["rule_id"] != "mutated" for r in second["guidelines"])

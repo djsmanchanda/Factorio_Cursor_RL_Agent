@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 from orchestrator import mall_builder  # noqa: E402
@@ -106,6 +107,36 @@ def test_post_plastic_demand_bank_reserves_twelve_separate_slots(
     assert permanent == (origins[0], "left")
     assert demand == (demand_origins[0], "left")
     assert mall_builder.DEMAND_MALL_SLOT_TARGET == 12
+
+
+def test_pair_preview_checks_the_substation_beyond_the_open_machine_half(monkeypatch):
+    reference = (0, 0)
+    origins = mall_builder._cell_origins(reference)
+    blocked = origins[2]
+    fallback = origins[4]
+    states = {origin: ("inserter", "inserter", "requester-chest") for origin in origins}
+    states[blocked] = ("iron-gear-wheel", "-", "requester-chest")
+    states[fallback] = ("-", "-", "-")
+    monkeypatch.setattr(mall_builder, "_district_state", lambda *_a: states)
+    monkeypatch.setattr(mall_builder, "_side_clear", lambda *_a: True)
+    monkeypatch.setattr(mall_builder.live_base, "area_clear", lambda *_a: True)
+    monkeypatch.setattr(mall_builder.resource_patches, "box_has_reserved_patch", lambda *_a: False)
+    station = mall_builder.cell_substation(reference, blocked)
+    occupied_tile = (int(station[0]) - 1, int(station[1]) - 1)
+
+    def survey(_client, _surface, _min_point, _max_point, *, ignore_exact, **_options):
+        if ("substation", station) in ignore_exact:
+            return {occupied_tile}
+        return set()
+
+    monkeypatch.setattr(mall_builder.live_base, "occupied_tiles", survey)
+    client = SimpleNamespace(command=lambda _lua: "")
+    assert mall_builder.preview_mall_allocation(
+        client, "nauvis", "inserter", reference, required_allocation=(blocked, "right"),
+    ) is None
+    assert mall_builder.preview_mall_allocation(
+        client, "nauvis", "inserter", reference,
+    ) == (fallback, "left")
 
 
 def test_shared_output_right_half_gets_one_permanent_provider(monkeypatch) -> None:

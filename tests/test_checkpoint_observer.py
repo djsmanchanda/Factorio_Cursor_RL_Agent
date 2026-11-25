@@ -19,7 +19,7 @@ class _Client:
     def command(self, text: str) -> str:
         if "local counts={}" in text:
             return json.dumps({"tick": 120, "surface": 1, "force": 1,
-                               "counts": {"plastic-bar": 5, "advanced-circuit": 7}})
+                               "counts": {"plastic-bar": 5, "advanced-circuit": 7, "productivity-module": 1}})
         if "electric-furnace" in text:
             return "1|101|working|2;2|102|working|3;3|103|working|4"
         return ""
@@ -62,6 +62,7 @@ def test_live_adapter_builds_structured_snapshot_without_logs(monkeypatch) -> No
     assert snapshot.starters["copper"].present is False
     assert snapshot.production["plastic-bar"].produced == 5
     assert snapshot.production["advanced-circuit"].produced == 7
+    assert snapshot.production["productivity-module"].produced == 1
     assert snapshot.production["plastic-bar"].counter_basis == "force-surface-item-input-v1"
     assert snapshot.providers["plastic-bar"].available == 2
     assert snapshot.providers["plastic-bar"].delivered is None
@@ -418,6 +419,7 @@ def test_item_production_uses_surface_item_statistics_not_machine_lifetime_count
             return {get_input_count=function(item)
                 if item=='plastic-bar' then return 4800 end
                 if item=='advanced-circuit' then return 297 end
+                if item=='productivity-module' then return 2 end
                 error('unexpected item')
             end}
         end}
@@ -436,11 +438,12 @@ def test_item_production_uses_surface_item_statistics_not_machine_lifetime_count
         'produced': 297, 'counter_basis': 'force-surface-item-input-v1',
         'counter_scope': '["nauvis",1,"player",2]', 'counter_generation': 0, 'sample_tick': 498680}
     assert result['plastic-bar']['produced'] == 4800
+    assert result['productivity-module']['produced'] == 2
 
 
 @pytest.mark.parametrize('bad', [None, {}, {'tick': 1, 'surface': 1, 'force': 1, 'counts': {}},
-    {'tick': 1, 'surface': 1, 'force': 1, 'counts': {'plastic-bar': 5, 'advanced-circuit': -1}},
-    {'tick': 1, 'surface': 1, 'force': 1, 'counts': {'plastic-bar': 5, 'advanced-circuit': True}}])
+    {'tick': 1, 'surface': 1, 'force': 1, 'counts': {'plastic-bar': 5, 'productivity-module': 0, 'advanced-circuit': -1}},
+    {'tick': 1, 'surface': 1, 'force': 1, 'counts': {'plastic-bar': 5, 'productivity-module': 0, 'advanced-circuit': True}}])
 def test_item_production_missing_or_invalid_is_not_zero(bad):
     client = SimpleNamespace(command=lambda _: json.dumps(bad))
     with pytest.raises(ObservationUnsupported, match='item production survey failed'):

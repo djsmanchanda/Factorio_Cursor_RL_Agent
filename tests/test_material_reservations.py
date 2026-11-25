@@ -14,7 +14,7 @@ from orchestrator import autonomous_builder as builder
 from orchestrator import construction_coverage
 from orchestrator.mall_builder import compact_mall_project_bill
 from orchestrator.material_reservations import (
-    MaterialReservationLedger, set_active_material_ledger,
+    CompactCellClaim, MaterialReservationLedger, set_active_material_ledger,
 )
 from orchestrator.parts_mall import MaterialShortage
 from planners.plan_validation import actions
@@ -674,7 +674,7 @@ def test_missing_self_seed_starts_a_borrowed_mall_producer(
     )
     monkeypatch.setattr(
         builder, "preview_mall_allocation",
-        lambda *_a: ((35, 31), "left"),
+        lambda *_a, **_k: ((35, 31), "left"),
     )
     plan = SimpleNamespace(
         mall_storage_limit=2, fill_provider=False, mall_request_multiplier=None,
@@ -688,6 +688,105 @@ def test_missing_self_seed_starts_a_borrowed_mall_producer(
         )
 
     assert ledger.required_stock("requester-chest") == 1
+
+
+@pytest.mark.parametrize("dispatched", (False, True))
+def test_compact_science_claim_reconciles_after_quad_eligibility_changes(tmp_path, monkeypatch, dispatched):
+    ledger = _ledger(tmp_path)
+    item = "chemical-science-pack"
+    top = f"quad_mall_{item}_top"
+    paired = f"paired_mall_{item}"
+    stock = {"passive-provider-chest": 5}
+    ledger.declare("unrelated-project", {"passive-provider-chest": 1}, stock)
+    mode = {"quad": True}
+    for name, fake in {
+        "_quad_bootstrap_mall_enabled": lambda *_: mode["quad"],
+        "preview_quad_mall_allocation": lambda *_a, **_kw: ((42.5, 38.5), "top"),
+        "preview_mall_allocation": lambda *_a, **_kw: ((57, 35), "left"),
+        "quad_mall_project_bill": lambda *_a, **_kw: {"passive-provider-chest": 3},
+        "compact_mall_project_bill": lambda *_a, **_kw: {"passive-provider-chest": 2},
+        "_material_sources_and_rates": lambda *_: ({}, {}),
+    }.items():
+        monkeypatch.setattr(builder, name, fake)
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_: stock)
+    plan = SimpleNamespace(mall_storage_limit=1, fill_provider=False, mall_request_multiplier=None)
+
+    def reserve(loaded):
+        monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", loaded)
+        return builder._reserve_compact_mall_project(
+            object(), "nauvis", "player", item, plan, None, lambda _: None, reference_point=(0.0, 0.0),
+        )
+
+    assert reserve(ledger).compact_cell.allocation == ((42.5, 38.5), "top")
+    assert ledger.projects[top].state == "ready"
+    if dispatched:
+        ledger.begin_compact_dispatch(top)
+    mode["quad"] = False
+    loaded = _ledger(tmp_path)
+    Draft7Validator(SCHEMA).validate(json.loads(loaded.path.read_text()))
+    if dispatched:
+        with pytest.raises(builder.ProductionPrerequisiteDeferred) as refusal:
+            reserve(loaded)
+        assert refusal.value.code == "compact_mall_dispatch_wait"
+        assert loaded.projects[top].compact_cell.dispatch_started is True
+        assert paired not in loaded.projects
+        return
+    assert reserve(loaded).compact_cell.allocation == ((57, 35), "left")
+    reloaded = _ledger(tmp_path)
+    assert reserve(reloaded).compact_cell.allocation == ((57, 35), "left")
+    assert reloaded.projects[top].state == "failed"
+    assert reloaded.projects[paired].reserved == {"passive-provider-chest": 2}
+    assert reloaded.projects["unrelated-project"].reserved == {"passive-provider-chest": 1}
+
+
+def test_compact_dispatch_is_fenced_before_native_call_and_closes_at_booked_cell(tmp_path, monkeypatch):
+    ledger = _ledger(tmp_path)
+    item = "chemical-science-pack"
+    owner = "chemical-science-reservation"
+    claim = CompactCellClaim(((42.5, 38.5), "top"))
+    positions = builder.compact_cell_machine_positions(claim.allocation)
+    bill = {"assembling-machine-2": 1}
+    ledger.declare(owner, bill, bill, target_item=item, hold_until_producing=True, compact_cell=claim)
+    monkeypatch.setattr(construction_coverage, "active_material_ledger", lambda: ledger)
+    monkeypatch.setattr(construction_coverage, "clear_plan_clutter", lambda *_: None)
+    monkeypatch.setattr(construction_coverage, "relocate_obstructing_poles", lambda *_: None)
+    client = SimpleNamespace(command=True)
+    monkeypatch.setattr(builder.live_base, "plan_construction_status", lambda *_: {"remaining": {}})
+
+    def lost_response(*_):
+        saved = _ledger(tmp_path).projects[owner]
+        assert saved.state == "constructing"
+        assert saved.compact_cell.dispatch_started
+        assert saved.reserved == bill
+        raise TimeoutError("no executor response")
+
+    plan = {"force": "player", "surface": "nauvis", "phases": [{"name": "cell", "actions": [
+        {"action_type": "place_ghost", "entity": "assembling-machine-2",
+         "position": dict(zip(("x", "y"), positions[0]))},
+    ]}]}
+    with pytest.raises(TimeoutError):
+        construction_coverage._submit(
+            client, SimpleNamespace(build_layout=lost_response), "nauvis", plan,
+            "native_placement_owner", lambda _: None, reservation_owner=owner,
+        )
+
+    reloaded = _ledger(tmp_path)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", reloaded)
+    monkeypatch.setattr(builder.live_base, "progress_counters", lambda *_: {positions[0]: 0})
+    builder._complete_material_producer(
+        item, client=client, surface="nauvis", line=SimpleNamespace(machine_positions=positions),
+    )
+    assert reloaded.project_is_active(owner)
+
+    monkeypatch.setattr(builder.live_base, "progress_counters", lambda *_: {positions[0]: 1})
+    builder._complete_material_producer(
+        item, client=client, surface="nauvis", line=SimpleNamespace(machine_positions=((60.5, 60.5),)),
+    )
+    assert reloaded.project_is_active(owner)
+    builder._complete_material_producer(
+        item, client=client, surface="nauvis", line=SimpleNamespace(machine_positions=positions),
+    )
+    assert _ledger(tmp_path).projects[owner].state == "completed"
 
 
 def test_rationed_mall_batches_low_demand_buildings_without_a_new_cell(

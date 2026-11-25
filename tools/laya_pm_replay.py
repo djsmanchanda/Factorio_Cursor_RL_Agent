@@ -897,7 +897,7 @@ def pm_samples(rows: list) -> dict:
         if not isinstance(row, dict):
             continue
         c6 = (row.get("predicate_evidence") or {}).get("C6") or {}
-        current = c6.get("predicate_version") == "c6-v3"
+        current = c6.get("predicate_version") in ("c6-v3", "c6-v4")
         passed = current and (c6.get("status") == "passed" or (row.get("statuses") or {}).get("C6") is True)
         window = ((c6.get("evidence") or {}).get("machine_consumption") or {}).get(PM_ITEM)
         if passed and type(window) is int and window > 0:

@@ -1257,6 +1257,8 @@ def occupied_tiles(
     client: RconClient, surface: str, min_point: Point, max_point: Point,
     *, ignore_names: Sequence[str] = (), include_resources: bool = False,
     include_clutter: bool = False, include_water: bool = True,
+    ignore_exact: Mapping[tuple[str, Point], str] | None = None,
+    ignore_types: Sequence[str] = (),
 ) -> set[tuple[int, int]]:
     """Every tile index inside the box that a route may not occupy.
 
@@ -1280,8 +1282,27 @@ def occupied_tiles(
     built on it and no caller ever wants to route through it. Fluid routing is
     the sole exception: it requests ``include_water=False`` and handles the
     separately surveyed terrain only through pipe-to-ground/landfill actions.
+
+    ``ignore_exact`` admits same-force placement replays and explicit removals
+    by prototype and centre, including their ghost equivalents.
     """
     ignored = "{" + ",".join("['" + name + "']=true" for name in ignore_names) + "}"
+    type_filter = "".join("e.type~=" + json.dumps(kind) + " and " for kind in ignore_types)
+    exact_filter = ""
+    exact_check = ""
+    if ignore_exact:
+        payload = json.dumps([
+            [name, *position, force] for (name, position), force in ignore_exact.items()
+        ])
+        exact_filter = (
+            "local exact=helpers.json_to_table(" + json.dumps(payload) + ");"
+            "local function ignored_exact(e) "
+            "local n=e.type=='entity-ghost' and e.ghost_name or e.name;"
+            "for _,p in ipairs(exact) do "
+            "if n==p[1] and e.position.x==p[2] and e.position.y==p[3] "
+            "and e.force.name==p[4] then return true end end;return false end;"
+        )
+        exact_check = "not ignored_exact(e) and "
     water_scan = (
         "for _,t in pairs(s.find_tiles_filtered{area=area,collision_mask='water_tile'}) do "
         "out[#out+1]=t.position.x..','..t.position.y end;"
@@ -1296,11 +1317,12 @@ def occupied_tiles(
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};"
         "local ignored=" + ignored + ";"
+        + exact_filter +
         "local area={{" + str(min_point[0]) + "," + str(min_point[1]) + "},"
         "{" + str(max_point[0]) + "," + str(max_point[1]) + "}};"
         + water_scan + "for _,e in pairs(s.find_entities_filtered{area=area}) do "
         "if " + resource_check + "e.type~='character' and "
-        + clutter_check + "not ignored[e.name] then "
+        + clutter_check + type_filter + exact_check + "not ignored[e.name] then "
         "local b=e.bounding_box;"
         "for x=math.floor(b.left_top.x),math.ceil(b.right_bottom.x)-1 do "
         "for y=math.floor(b.left_top.y),math.ceil(b.right_bottom.y)-1 do "
@@ -2705,31 +2727,56 @@ def teardown_storage_room(
     return int(parts[0]), int(parts[1])
 
 
-def loan_cell_item_count(
-    client: RconClient, surface: str, requester_position: Point, machine_position: Point, item: str,
-) -> int:
-    """`item` physically inside one mall cell: its requester chest, its assembler's input slots and the
-    hands of inserters feeding that assembler. None of these are logistic-network stock."""
+def _loan_cell_inventory_query(surface: str, requester_position: Point, machine_position: Point, item: str) -> str:
     def at(point: Point, kind: str) -> str:
         return (f"s.find_entities_filtered{{position={{{point[0]},{point[1]}}},radius=0.5,"
                 f"type='{kind}',limit=1}}[1]")
-    lua = (
-        "local s=game.surfaces['" + surface + "'];local n=0;"
+    return (
+        "local s=game.surfaces[" + json.dumps(surface) + "];local item=" + json.dumps(item) + ";local n=0;"
         "local c=" + at(requester_position, "logistic-container") + ";"
         "local m=" + at(machine_position, "assembling-machine") + ";"
         "if not c or not m then rcon.print('UNKNOWN') return end;"
-        "n=n+c.get_inventory(defines.inventory.chest).get_item_count('" + item + "');"
-        "if m then local inv=m.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input);"
-        "if inv then n=n+inv.get_item_count('" + item + "') end;"
+        "n=n+c.get_inventory(defines.inventory.chest).get_item_count(item);"
+        "local inv=m.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input);"
+        "if not inv then rcon.print('UNKNOWN') return end;"
+        "n=n+inv.get_item_count(item);"
         "for _,i in pairs(s.find_entities_filtered{position=m.position,radius=4,type='inserter'}) do "
-        "local h=i.held_stack;if i.drop_target==m and h and h.valid_for_read and h.name=='" + item + "' then "
-        "n=n+h.count end end end;"
-        "rcon.print(n)"
+        "local h=i.held_stack;if i.drop_target==m and h and h.valid_for_read and h.name==item then "
+        "n=n+h.count end end;"
     )
-    raw = _sc(client, lua)
+
+
+def loan_cell_item_count(
+    client: RconClient, surface: str, requester_position: Point, machine_position: Point, item: str,
+) -> int:
+    """Count the item in the requester, machine input and its feeding inserters."""
+    raw = _sc(client, _loan_cell_inventory_query(surface, requester_position, machine_position, item) + "rcon.print(n)")
     if not raw.isdigit():
         raise RuntimeError(f"loan cell query returned {raw[:80]!r}")
     return int(raw)
+
+
+def loan_cell_input_supply(
+    client: RconClient, surface: str, force: str, requester: Point, machine: Point,
+    recipe: str, item: str, products_finished: int,
+) -> tuple[int, int, int] | None:
+    """Sample the local, reachable and incoming counts for a starved loan in one read."""
+    lua = _loan_cell_inventory_query(surface, requester, machine, item) + (
+        "local force=game.forces[" + json.dumps(force) + "];local recipe=m.get_recipe();"
+        "if c.force~=force or m.force~=force or not recipe or recipe.name~=" + json.dumps(recipe)
+        + " or m.products_finished~=" + str(products_finished)
+        + " or m.status~=defines.entity_status.item_ingredient_shortage then rcon.print('UNKNOWN') return end;"
+        "local p=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
+        "local net=p and p.logistic_network;if not net then rcon.print('UNKNOWN') return end;"
+        "local incoming=0;for _,delivery in pairs(p.targeted_items_deliver) do "
+        "if delivery.name==item then incoming=incoming+delivery.count end end;"
+        "rcon.print(n..' '..net.get_item_count(item)..' '..incoming)"
+    )
+    counts = _sc(client, lua).split()
+    if len(counts) != 3 or not all(count.isdigit() for count in counts):
+        return None
+    local, reachable, incoming = map(int, counts)
+    return local, reachable, incoming
 
 
 def built_network_count(client: RconClient, surface: str, force: str) -> int:

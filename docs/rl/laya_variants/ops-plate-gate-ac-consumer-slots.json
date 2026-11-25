@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-plate-gate-ac-consumer-slots",
+  "description": "Combo for the matched replication laya-c6-rep-90-20261120: Lever C (ops_plate_capacity_gate, the C6a lead in plate-gate-screen-60) plus Levers A and D (ops_ac_loan_unlocks_slots and ops_ac_consumer_batch, ops-ac-consumer-batch-slots, the C6 lead 12/40 vs 0/40 under c6-v4 in laya-ac-consumer-fix-rep-80-20261119). Three settings, one combined arm: asks whether withholding new plate-starved cells lifts the C4->C6a conversion that the AC consumer batch then needs. Manipulation check: 'LEVER: ops_plate_capacity_gate armed', 'PLATE CAPACITY GATE', 'AC BOOTSTRAP SEED DELIVERED' and 'AC CONSUMER BATCH (ops_ac_consumer_batch)' in the runner log.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_plate_capacity_gate": true, "ops_ac_loan_unlocks_slots": true, "ops_ac_consumer_batch": true}
+}

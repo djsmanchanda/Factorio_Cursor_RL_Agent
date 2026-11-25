@@ -24,8 +24,10 @@ from orchestrator.loan_gate_retries import (
     retry_path, decode_state as decode_gate_retries, empty_state as empty_gate_retries,
 )
 
-VERSION = 4
-MAX_FILES = 256
+VERSION = 5
+_READABLE_VERSIONS = (1, 2, 3, 4, VERSION)
+# A recorded C6 source has 250 invocation receipts and seven other sidecars.
+MAX_FILES = 512
 MAX_BYTES = 16 * 1024 * 1024
 MAX_HISTORY = 20
 SURFACE, FORCE, PROFILE = "nauvis", "player", "reduced-v1"
@@ -64,13 +66,14 @@ def _scope(episode_id: str, mod_scope: str) -> dict:
 
 
 def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
-    """Exact ownership locations; bootstrap_district is a directory, others files."""
+    """Exact ownership locations for this episode's files and directories."""
     validate_episode_id(episode_id)
     logs = Path(script_output).parent / "logs"
     material = logs / "deterministic-material-reservations" / f"{episode_id}.json"
     return {"material_reservations": material,
             "steel_seed": material.with_suffix(".steel-seed.json"),
             "steel_district": material.with_suffix(".steel-district.json"),
+            "research_labs": material.with_suffix(".research-labs.json"),
             "bootstrap_work": logs / "deterministic-bootstrap-work" / f"{episode_id}.json",
             "bootstrap_district": logs / "deterministic-bootstrap-districts" / episode_id,
             "loan_gate_retries": retry_path(script_output, episode_id),
@@ -101,28 +104,71 @@ def _files(path: Path, role: str) -> list[Path]:
     return result
 
 
+def _validate_research_labs(data: bytes) -> None:
+    from planners.plan_validation import validate_build_plan
+
+    record = json.loads(data)
+    if not isinstance(record, dict) or set(record) != {"baseline_labs", "packets"}:
+        raise ValueError("Invalid owned research lab record")
+    baseline, packets = record["baseline_labs"], record["packets"]
+    if type(baseline) is not int or baseline < 0 or not isinstance(packets, list):
+        raise ValueError("Invalid owned research lab baseline or packets")
+    committed = 0
+    for packet in packets:
+        if not isinstance(packet, dict) or set(packet) - {"id", "count", "plan", "complete"}:
+            raise ValueError("Invalid owned research lab packet")
+        count, plan = packet.get("count"), packet.get("plan")
+        if (type(count) is not int or not 1 <= count <= 6
+                or packet.get("id") != f"research_labs_{committed}"
+                or type(packet.get("complete", False)) is not bool
+                or not isinstance(plan, dict)
+                or (plan.get("surface"), plan.get("force")) != (SURFACE, FORCE)):
+            raise ValueError("Invalid owned research lab packet identity or scope")
+        validate_build_plan(plan)
+        phases = plan["phases"]
+        if len(phases) != 1 or phases[0]["name"] != "funded_research_labs":
+            raise ValueError("Invalid owned research lab build phase")
+        actions = phases[0]["actions"]
+        allowed = {"lab", "inserter", "requester-chest", "medium-electric-pole"}
+        if (any(a["action_type"] != "place_ghost" or a.get("entity") not in allowed for a in actions)
+                or any(sum(a["entity"] == entity for a in actions) != count
+                       for entity in ("lab", "inserter", "requester-chest"))):
+            raise ValueError("Invalid owned research lab placements")
+        committed += count
+        if committed > 256:
+            raise ValueError("Owned research lab count exceeds controller limit")
+
+
+def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> None:
+    if role == "operation_invocations":
+        decode_record(data, name, episode_id)
+    elif role == "loan_gate_retries":
+        decode_gate_retries(data, episode_id)
+    elif role == "research_labs":
+        _validate_research_labs(data)
+    else:
+        json.loads(data)
+
+
 def _read_sidecars(registry: dict[str, Path], episode_id: str) -> dict:
     result = {}
     total = count = 0
     for role, path in registry.items():
         entries = {}
         for entry in _files(path, role):
+            if count >= MAX_FILES:
+                raise ValueError(f"Sidecar file-count limit exceeded at {role}: {count + 1}/{MAX_FILES}")
             if entry.stat().st_size > MAX_BYTES - total:
-                raise ValueError("Sidecar bundle exceeds size limits")
+                raise ValueError(f"Sidecar byte limit exceeded at {role}: limit {MAX_BYTES}")
             data = entry.read_bytes()
             total += len(data)
             count += 1
-            if total > MAX_BYTES or count > MAX_FILES:
-                raise ValueError("Sidecar bundle exceeds size limits")
+            if total > MAX_BYTES:
+                raise ValueError(f"Sidecar byte limit exceeded at {role}: {total}/{MAX_BYTES}")
             try:
-                if role == "operation_invocations":
-                    decode_record(data, entry.name, episode_id)
-                elif role == "loan_gate_retries":
-                    decode_gate_retries(data, episode_id)
-                else:
-                    json.loads(data)
+                _validate_sidecar(role, data, entry.name, episode_id)
             except (ValueError, UnicodeDecodeError) as error:
-                raise ValueError(f"Invalid JSON sidecar: {entry}") from error
+                raise ValueError(f"Invalid {role} sidecar: {entry}: {error}") from error
             entries[entry.name] = {"sha256": hashlib.sha256(data).hexdigest(),
                                    "base64": base64.b64encode(data).decode("ascii")}
         result[role] = entries
@@ -278,13 +324,15 @@ def plan_sidecars(bundle: dict, script_output: Path, *, episode_id: str) -> list
     must be empty.
     """
     validate_episode_id(episode_id)
-    if not isinstance(bundle, dict) or type(bundle.get("version")) is not int or bundle["version"] not in (1, 2, 3, VERSION):
+    if not isinstance(bundle, dict) or type(bundle.get("version")) is not int or bundle["version"] not in _READABLE_VERSIONS:
         raise ValueError("Restart version or scope mismatch")
     if not isinstance(bundle.get("scope"), dict) or bundle["scope"].get("episode_id") != episode_id:
         raise ValueError("Restart version or scope mismatch")
     registry = sidecar_registry(script_output, episode_id)
     sidecars = bundle.get("sidecars")
     expected_roles = set(registry)
+    if bundle['version'] < 5:
+        expected_roles.remove('research_labs')
     if bundle['version'] < 4:
         expected_roles.remove('loan_gate_retries')
     if bundle['version'] < 3:
@@ -306,16 +354,12 @@ def plan_sidecars(bundle: dict, script_output: Path, *, episode_id: str) -> list
                 raise ValueError("Invalid sidecar payload")
             try:
                 data = base64.b64decode(payload["base64"], validate=True)
-                json.loads(data)
             except (ValueError, TypeError, UnicodeDecodeError) as error:
                 raise ValueError("Invalid sidecar encoding or JSON") from error
             total += len(data)
             if total > MAX_BYTES or len(pending) >= MAX_FILES or hashlib.sha256(data).hexdigest() != payload["sha256"]:
                 raise ValueError("Sidecar limit or digest mismatch")
-            if role == "operation_invocations":
-                decode_record(data, name, episode_id)
-            elif role == "loan_gate_retries":
-                decode_gate_retries(data, episode_id)
+            _validate_sidecar(role, data, name, episode_id)
             pending.append((path / name if role in _DIRECTORY_ROLES else path, data))
     if bundle["version"] < 3:
         pending.append((registry["operation_invocations"] / "legacy-unknown.json", b'{"provenance":"unknown"}'))
@@ -384,9 +428,9 @@ def import_restart_state(bundle: dict, script_output: Path, *, episode_id: str, 
         raise ValueError("Restart bundle must be JSON") from error
     if len(encoded.encode()) > MAX_BYTES * 2:
         raise ValueError("Restart bundle exceeds size limit")
-    if not isinstance(bundle, dict) or set(bundle) != ({"version", "scope", "milestones", "baseline", "history", "reached", "sidecars"} | ({"evidence_state"} if bundle.get("version") in (2, 3, 4) else set())):
+    if not isinstance(bundle, dict) or set(bundle) != ({"version", "scope", "milestones", "baseline", "history", "reached", "sidecars"} | ({"evidence_state"} if bundle.get("version") in _READABLE_VERSIONS[1:] else set())):
         raise ValueError("Invalid restart bundle shape")
-    if type(bundle["version"]) is not int or bundle["version"] not in (1, 2, 3, VERSION) or bundle["scope"] != scope:
+    if type(bundle["version"]) is not int or bundle["version"] not in _READABLE_VERSIONS or bundle["scope"] != scope:
         raise ValueError("Restart version or scope mismatch")
     evaluator = CheckpointEvaluator()
     current = _milestones(evaluator)

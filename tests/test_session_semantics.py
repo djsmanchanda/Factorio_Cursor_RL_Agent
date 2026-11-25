@@ -241,10 +241,8 @@ def test_in_session_teardown_orders_without_a_storage_room_proof(
 # ------------------------------------------------- #16 bridge-hop search
 
 
-def test_in_session_bridge_hops_use_the_coarse_integrate_lattice() -> None:
-    # Everything is blocked except a one-tile corridor the shorter-hop lattice
-    # can climb one step at a time; integrate's coarse lattice cannot stand
-    # anywhere in it except at the start.
+def test_in_session_bridge_hops_can_escape_a_blocked_coarse_lattice() -> None:
+    # The coarse lattice cannot leave the start in this one-tile corridor.
     blocked = {(x, y) for x in range(-96, 97) for y in range(-96, 111)}
     blocked -= {(0, y) for y in range(0, 7)}
 
@@ -254,10 +252,9 @@ def test_in_session_bridge_hops_use_the_coarse_integrate_lattice() -> None:
     ) == [(0.5, 6.5)]
 
     session_semantics.enter_operation_session()
-    with pytest.raises(ValueError, match="no unobstructed power route"):
-        construction_coverage._searched_bridge_hops(
-            (0.0, 0.0), (0.0, 14.0), 8.0, set(blocked),
-        )
+    assert construction_coverage._searched_bridge_hops(
+        (0.0, 0.0), (0.0, 14.0), 8.0, set(blocked),
+    ) == [(0.5, 6.5)]
 
 
 # ------------------------------- the steel seed's mined site iteration fix

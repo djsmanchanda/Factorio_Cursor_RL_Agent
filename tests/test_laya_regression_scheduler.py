@@ -11,7 +11,7 @@ import pytest
 
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
-from tools.laya_checkpoint_regression import report
+from tools.laya_checkpoint_regression import handoff_ready, report
 from training import laya_restart_checkpoint as checkpoint
 from orchestrator.checkpoint_milestones import CheckpointEvaluator
 from training.laya_restart_state import export_restart_state
@@ -19,6 +19,43 @@ from tests.test_laya_restart_state import snapshot
 from tests.test_milestone_checkpoint import FakeClient
 
 pytestmark = pytest.mark.fast
+
+
+def test_successor_handoff_requires_a_real_tail_and_an_unstarted_freeze(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    predecessor, successor = (tmp_path / name for name in ('predecessor', 'successor'))
+    predecessor.mkdir()
+    successor.mkdir()
+    job = {'id': 'prior', 'status': 'queued', 'admission_reserved': False}
+    prior_freeze = {'unit': 'predecessor.service'}
+    atomic_json(predecessor/'planned-jobs.json', {'jobs': [job]})
+    atomic_json(predecessor/'freeze.json', prior_freeze)
+    spec = {'until': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    atomic_json(successor/'regression.json', spec)
+    atomic_json(successor/'freeze.json', {'state': 'ready', 'planned_jobs': 1,
+                                         'spec_sha256': scheduler.sha(successor/'regression.json')})
+    fresh = {'id': 'next', 'status': 'queued', 'admission_reserved': False}
+    atomic_json(successor/'job-status.json', {'jobs': [fresh]})
+    state = SimpleNamespace(stdout='inactive\n')
+    monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: state)
+
+    for status in ('queued', 'preparing', 'running'):
+        atomic_json(predecessor/'job-status.json',
+                    {'jobs': [{**job, 'status': status, 'admission_reserved': status != 'queued'}]})
+        assert not handoff_ready(successor, predecessor)
+    state.stdout = 'active\n'
+    assert handoff_ready(successor, predecessor)
+    atomic_json(successor/'job-status.json', {'jobs': [{**fresh, 'attempts': [{}]}]})
+    assert not handoff_ready(successor, predecessor)
+    atomic_json(successor/'job-status.json', {'jobs': [fresh]})
+    atomic_json(predecessor/'job-status.json', {'jobs': [{**job, 'status': 'completed', 'world': 'world'}]})
+    assert not handoff_ready(successor, predecessor)
+    atomic_json(predecessor/'job-status.json',
+                {'jobs': [{**job, 'status': 'completed', 'world': 'world', 'cleanup_completed': True}]})
+    assert handoff_ready(successor, predecessor)
+    atomic_json(successor/'regression.json', {**spec, 'unfrozen_change': True})
+    assert not handoff_ready(successor, predecessor)
 
 
 def test_real_strict_baseline_save_bundle_roundtrip_and_tamper_rejection(tmp_path):
@@ -111,7 +148,7 @@ def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_
     spec = {'name':'regression-test','arms':{arm:{'revision':'HEAD'} for arm in arms},
         'seeds':[1,2], 'max_game_ticks':1000,'trial_wall_seconds':60,'until':'2099-01-01T00:00:00+00:00',
         'source_save':str(source),'mods_source':str(mods),'python':sys.executable,
-        'factorio_binary':sys.executable, 'after':['predecessor'], 'game_port_base':49100,'rcon_port_base':49200}
+        'factorio_binary':sys.executable, 'after':['predecessor'], 'game_port_base':29100,'rcon_port_base':29200}
     if contract is not None:
         spec['experiment_contract'] = contract
     spec.update(spec_updates or {})
@@ -140,6 +177,13 @@ def test_full_origin_cohort_runs_a_control_and_several_variants_on_shared_seeds(
     (tmp_path/'too-many').mkdir()
     with pytest.raises(ValueError, match='measurement arms'):
         frozen_suite(tmp_path/'too-many', arms=tuple(f'arm{i}' for i in range(7)))
+
+
+def test_full_origin_plans_c7_strict_stop_when_declared(tmp_path):
+    root, _ = frozen_suite(tmp_path, spec_updates={'full_strict_target': 'C7'})
+    jobs = scheduler.read(root/'planned-jobs.json')['jobs']
+    assert len(jobs) == 4
+    assert all(j['origin'] == 'C0' and j['strict_target'] == 'C7' for j in jobs)
 
 
 def test_capture_selection_rejects_invalid_or_nonsetup_lanes(tmp_path):
@@ -275,10 +319,28 @@ def test_collect_result_preserves_research_receipt(tmp_path):
     assert result['objective_version'] == 'laya-research-consumption-v1'
 
 
+def test_collect_result_preserves_live_mission_and_initial_eligibility(tmp_path):
+    evidence = tmp_path/'evidence'
+    evidence.mkdir()
+    mission = {'objective_mode':'research_completion', 'research_target':'mining-productivity-4',
+               'operation_families':['research_select','research_labs','scale_production'],
+               'eligibility_version':'initial-research-eligibility-v1'}
+    eligibility = {'state':'eligible', 'target':'mining-productivity-4', 'requested_level':4, 'tick':512000}
+    job = {'origin':'C0'}
+    journal = evidence/'clean-decisions.jsonl'
+    journal.write_text(json.dumps({'event':'mission_start', **mission, 'initial_eligibility':eligibility})+'\n')
+    result = scheduler.collect_result(tmp_path, job)
+    assert result['observed_mission'] == mission
+    assert result['initial_research_eligibility'] == eligibility
+    journal.write_text(json.dumps({'event':'summary', 'accepted':[]})+'\n')
+    result = scheduler.collect_result(tmp_path, job)
+    assert result['observed_mission'] is None and result['initial_research_eligibility'] is None
+
+
 @pytest.mark.parametrize('field', ['game_port_base', 'rcon_port_base'])
-@pytest.mark.parametrize('base', [0, 65533, 65600, True, '49100'])
+@pytest.mark.parametrize('base', [0, 65533, 65600, True, '29100'])
 def test_invalid_port_range_rejected_before_freeze(tmp_path, field, base):
-    spec = {'game_port_base': 49100, 'rcon_port_base': 49200, field: base}
+    spec = {'game_port_base': 29100, 'rcon_port_base': 29200, field: base}
     with pytest.raises(ValueError, match=field):
         scheduler.validate_port_ranges(spec, 4, tmp_path/'registry')
     assert not (tmp_path/'registry').exists()
@@ -287,15 +349,15 @@ def test_invalid_port_range_rejected_before_freeze(tmp_path, field, base):
 def test_ports_conflict_only_with_same_protocol_or_unreleased_worlds(tmp_path):
     registry = tmp_path/'registry'
     root = registry/'old'
-    atomic_json(root/'regression.json', {'game_port_base': 50000, 'rcon_port_base': 51000})
+    atomic_json(root/'regression.json', {'game_port_base': 20000, 'rcon_port_base': 21000})
     atomic_json(root/'freeze.json', {'planned_jobs': 4})
     atomic_json(root/'job-status.json', {'jobs': [{'status': 'running'}]})
-    spec = {'game_port_base': 50002, 'rcon_port_base': 52000}
+    spec = {'game_port_base': 20002, 'rcon_port_base': 22000}
     with pytest.raises(ValueError, match='overlaps old'):
         scheduler.validate_port_ranges(spec, 4, registry)
     scheduler.validate_port_ranges({**spec, 'after': ['old']}, 4, registry)
     # UDP and TCP can use the same numeric port. Bounds are inclusive.
-    scheduler.validate_port_ranges({'game_port_base': 51000, 'rcon_port_base': 50000}, 4, registry)
+    scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 20000}, 4, registry)
     scheduler.validate_port_ranges({'game_port_base': 65532, 'rcon_port_base': 65532}, 4)
     atomic_json(root/'job-status.json', {'jobs': [{'status': 'completed', 'world': 'owned'}]})
     with pytest.raises(ValueError, match='overlaps old'):
@@ -755,3 +817,70 @@ def test_assignment_checkpoint_order_survives_input_relocation_at_freeze(tmp_pat
     monkeypatch.setattr(scheduler, 'ports_free', lambda *a: True)
     assert scheduler._reserve_job(root)[2]['id'] == plan[0]['id']
     assert report(root)['experiment_contract']['state'] == 'valid_declared'
+
+
+def test_cohort_port_windows_default_to_below_the_ephemeral_range(monkeypatch):
+    monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (32768, 60999))
+    with pytest.raises(ValueError, match='ephemeral'):
+        scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198)
+    scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 21300}, 198)
+    scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198, reject_ephemeral=False)
+
+
+def test_may_admit_caches_unchanged_status_files_and_invalidates_on_change(tmp_path, monkeypatch):
+    registry = tmp_path / 'registry'
+    now = time.time()
+    atomic_json(registry / '_host-scheduler-gate/job-status.json', {'updated': now, 'controller': {'slots': 2}})
+    archived = registry / 'archived/job-status.json'
+    active = registry / 'active/job-status.json'
+    atomic_json(archived, {'jobs': [{'id': 'done', 'status': 'completed'}]})
+    atomic_json(active, {'jobs': [{'id': 'r1', 'status': 'running', 'admission_reserved': True}]})
+
+    scheduler._OCCUPANCY_CACHE.clear()
+    reads = []
+    real_read = scheduler.read
+    def spy(path):
+        reads.append(Path(path))
+        return real_read(path)
+    monkeypatch.setattr(scheduler, 'read', spy)
+
+    assert scheduler.may_admit(registry, now, available_gb=10.0) is True
+    assert reads.count(archived) == 1 and reads.count(active) == 1
+    reads.clear()
+    # Second call reuses cached occupancy for unchanged status files.
+    assert scheduler.may_admit(registry, now, available_gb=10.0) is True
+    assert archived not in reads and active not in reads
+    # Atomic update to active invalidates only active and blocks admission at cap.
+    atomic_json(active, {'jobs': [
+        {'id': 'r1', 'status': 'running', 'admission_reserved': True},
+        {'id': 'r2', 'status': 'preparing', 'admission_reserved': True},
+    ]})
+    assert scheduler.may_admit(registry, now, available_gb=10.0) is False
+    assert archived not in reads and reads.count(active) == 1
+
+
+def test_runtime_settings_forward_update_threads_and_python_nice_and_reject_invalid(tmp_path, monkeypatch):
+    for sub in ('bad', 'bad2', 'ok'):
+        (tmp_path / sub).mkdir()
+    with pytest.raises(ValueError, match='update_threads'):
+        frozen_suite(tmp_path / 'bad', spec_updates={'runtime': {'update_threads': 0}})
+    with pytest.raises(ValueError, match='unsupported keys'):
+        frozen_suite(tmp_path / 'bad2', spec_updates={'runtime': {'bogus': 1}})
+
+    root, registry = frozen_suite(tmp_path / 'ok', spec_updates={
+        'runtime': {'update_threads': 1, 'python_nice': 5},
+    })
+    atomic_json(registry / 'predecessor/job-status.json', {'jobs': [{'status': 'completed'}]})
+    monkeypatch.setattr(scheduler, 'may_admit', lambda *a, **k: True)
+    monkeypatch.setattr(scheduler, 'ports_free', lambda *a: True)
+    monkeypatch.setattr(scheduler, 'verify_engine', lambda *a: None)
+    monkeypatch.setattr(scheduler, 'scoped_stop', lambda *a, **k: None)
+    seen = []
+    def fake_exec(cmd, **kwargs):
+        seen.append(cmd)
+        return type('Done', (), {'returncode': 0})()
+    assert scheduler.run_one(root, executor=fake_exec) == 'completed'
+    assert '--update-threads' in seen[0] and seen[0][seen[0].index('--update-threads') + 1] == '1'
+    assert seen[1][:3] == ['nice', '-n', '5']
+    job = scheduler.read(root / 'job-status.json')['jobs'][0]
+    assert job['attempts'][0]['runtime'] == {'update_threads': 1, 'python_nice': 5}

@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-plate-capacity-gate",
+  "description": "C4 proposal 1 (data/review/controller-20261118/G1/REPORT.md): gate new cell construction on measured plate capacity. A plate measured below 25% of its required rate with network stock under the stocked window (600 s of demand) is starving; while it starves, the menu withholds options that stand a NEW cell drawing it (mall slots, the steel seed, production-service cells). The plate's own starter/foundation/extend lifecycle, batch production through existing cells, retargets, raises, resumes, research and waits are never gated, and a menu the gate would leave wait-only is returned untouched, so the lever can slow construction but never manufacture a stall. Evidence: slow C4 runs spent 28% of pre-C4 time in temporary_mall_batch re-serving copper-plate (56 game min vs 12 in fast runs) while new cells kept adding plate demand -- s85334 held copper-plate at 0.62/3.0/s with stock 1-151 for 87 consecutive decisions, choosing mall slots for gear/cable/circuit and the steel seed in that window. Manipulation check: the runner log line 'PLATE CAPACITY GATE (ops_plate_capacity_gate)' per withheld decision (plus the arming line 'LEVER: ops_plate_capacity_gate armed'), and the menu's plate_capacity_gate record naming the gated plates and withheld options.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {"ops_plate_capacity_gate": true}
+}

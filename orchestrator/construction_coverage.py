@@ -10,6 +10,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Callable
+from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
 from orchestrator.controller_budget import consume_plan_submission, consume_wait
 from orchestrator import extraction_state, live_base, resource_patches
 from orchestrator.game_bridge import GameBridge, load_json
@@ -363,7 +364,9 @@ def assert_affordable(
     if not required:
         ledger = active_material_ledger()
         if ledger is not None:
-            ledger.complete(name)
+            project = ledger.projects.get(name)
+            if project is None or project.compact_cell is None:
+                ledger.complete(name)
         return
     # Requester/buffer contents are already committed work-in-progress. They
     # cannot revive construction ghosts or be moved into a stage provider, so
@@ -514,6 +517,7 @@ def _submit(
     allow_unfunded_ghosts: bool = False,
     reservation_priority: int = 50,
     require_funded: bool = False,
+    reservation_owner: str | None = None,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -525,6 +529,8 @@ def _submit(
     submitted. An explicitly additive ``allow_unfunded_ghosts`` plan may place
     its legal, ownership-checked ghosts before missing construction items have
     producers; its persisted bill then drives those items through the mall.
+    A booked plan may use a separate material reservation owner while retaining
+    its placement name for ownership readback.
     Synchronous service infrastructure and destructive cutovers retain their
     funded boundaries. ``reservation_priority`` is forwarded to that persisted
     bill.
@@ -532,6 +538,7 @@ def _submit(
     synchronously: waiting inside that call would otherwise prevent the outer
     controller from producing a known shortage.
     """
+    material_owner = reservation_owner or name
     if not any(phase.get("actions") for phase in plan.get("phases", [])):
         raise StuckError(f"{name}: proposed zero actions")
     # Keep caller-owned/persisted plan identities stable. A failed coverage or
@@ -584,7 +591,7 @@ def _submit(
         ) from obstruction
     try:
         assert_affordable(
-            client, surface, plan.get("force", "player"), plan, name, emit,
+            client, surface, plan.get("force", "player"), plan, material_owner, emit,
             True, (), reservation_priority,
         )
     except MaterialShortage as shortage:
@@ -600,14 +607,14 @@ def _submit(
         ):
             raise
         ledger = active_material_ledger()
-        project = ledger.projects.get(name) if ledger is not None else None
+        project = ledger.projects.get(material_owner) if ledger is not None else None
         if project is not None and project.hold_until_producing:
             raise
         # Bots cannot distinguish this blueprint's items from another
         # project's reserved stock. Additive submission may wait for new
         # supply, but must not expose a foreign reservation to construction.
         if ledger is not None and any(
-            other.project_id != name
+            other.project_id != material_owner
             and ledger.project_is_active(other.project_id)
             and any(other.reserved.get(item, 0) > 0 for item in shortage.required)
             for other in ledger.projects.values()
@@ -649,6 +656,9 @@ def _submit(
     )
     for attempt in range(max_retries + 1):
         consume_plan_submission(f"{name}#retry{attempt}")
+        ledger = active_material_ledger()
+        if ledger is not None and reservation_owner is not None and expected_placements:
+            ledger.begin_compact_dispatch(material_owner)
         report = load_json(bridge.build_layout(authorization, plan))
         if expected_placements and report.get("attempted_placements") == 0:
             raise StuckError(
@@ -677,7 +687,7 @@ def _submit(
             ledger = active_material_ledger()
             if ledger is not None:
                 ledger.mark_constructing(
-                    name, live_base.available_items(
+                    material_owner, live_base.available_items(
                         client, surface, plan.get("force", "player"),
                     ),
                 )
@@ -872,9 +882,7 @@ def _searched_bridge_hops(
     diagonal = max(1, int((spacing - 1) / 1.415))
     from orchestrator import session_semantics
     if session_semantics.integrate_semantics():
-        # Operation-session semantics: integrate searches the coarse hop
-        # lattice and scores plain length; shorter-hop escape and pole-count
-        # preference are deterministic-loop behaviour.
+        # Start with the trial's coarse hop lattice for operation sessions.
         steps = [(cardinal, 0), (-cardinal, 0), (0, cardinal), (0, -cardinal)]
     else:
         # Shorter hops let a legal route escape a blocked coarse hop lattice.
@@ -898,38 +906,57 @@ def _searched_bridge_hops(
     def position(tile: tuple[int, int]) -> Point:
         return start if tile == origin else (tile[0] + 0.5, tile[1] + 0.5)
 
-    frontier: list[tuple[float, tuple[int, int]]] = [(0.0, origin)]
-    came: dict[tuple[int, int], tuple[int, int] | None] = {origin: None}
-    spent: dict[tuple[int, int], float] = {origin: 0.0}
-    while frontier:
-        _, node = heapq.heappop(frontier)
-        if distance(position(node), end) <= spacing:
-            chain: list[Point] = []
-            cursor: tuple[int, int] | None = node
-            while cursor is not None:
-                chain.append(position(cursor))
-                cursor = came[cursor]
-            chain.reverse()
-            return [hop for hop in chain[1:] if hop != end]
-        for dx, dy in steps:
-            nxt = (node[0] + dx, node[1] + dy)
-            if not (min_x <= nxt[0] <= max_x and min_y <= nxt[1] <= max_y):
+    # The deterministic route prefers fewer poles on equal-length paths.
+    hop_penalty = 0.0 if session_semantics.integrate_semantics() else 0.01
+
+    def search(offsets, first_offsets):
+        frontier = [(distance(start, end), origin)]
+        came: dict[tuple[int, int], tuple[int, int] | None] = {origin: None}
+        spent = {origin: 0.0}
+        while frontier:
+            priority, node = heapq.heappop(frontier)
+            point = position(node)
+            remaining = distance(point, end)
+            if priority > spent[node] + remaining:
                 continue
-            if nxt in blocked:
-                continue
-            wire_span = distance(position(node), position(nxt))
-            if wire_span > spacing:
-                continue
-            if session_semantics.integrate_semantics():
-                # Operation-session semantics: integrate scores plain length.
-                moved = spent[node] + wire_span
-            else:
-                # Prefer fewer poles among routes of equal physical length.
-                moved = spent[node] + wire_span + 0.01
-            if nxt not in spent or moved < spent[nxt]:
-                spent[nxt] = moved
-                came[nxt] = node
-                heapq.heappush(frontier, (moved + distance(position(nxt), end), nxt))
+            if remaining <= spacing:
+                chain: list[Point] = []
+                cursor: tuple[int, int] | None = node
+                while cursor is not None:
+                    chain.append(position(cursor))
+                    cursor = came[cursor]
+                chain.reverse()
+                return [hop for hop in chain[1:] if hop != end]
+            for dx, dy in first_offsets if node == origin else offsets:
+                nxt = (node[0] + dx, node[1] + dy)
+                if nxt in blocked or not (min_x <= nxt[0] <= max_x and min_y <= nxt[1] <= max_y):
+                    continue
+                next_point = position(nxt)
+                edge = distance(point, next_point)
+                if edge > spacing:
+                    continue
+                moved = spent[node] + edge + hop_penalty
+                if moved < spent.get(nxt, math.inf):
+                    spent[nxt] = moved
+                    came[nxt] = node
+                    heapq.heappush(frontier, (moved + distance(next_point, end), nxt))
+        return None
+
+    hops = search(steps, steps)
+    if hops is not None:
+        return hops
+
+    # Equal-length hops sample a lattice and can miss a shorter legal move
+    # through a crowded exit. Search all real wire lengths before refusing.
+    radius = math.ceil(spacing)
+    candidates = [(dx, dy) for dx in range(-radius, radius + 1) for dy in range(-radius, radius + 1)
+                  if (dx or dy) and (not orthogonal or dx == 0 or dy == 0)]
+    offsets = [(dx, dy) for dx, dy in candidates if math.hypot(dx, dy) <= spacing]
+    first_offsets = [(dx, dy) for dx, dy in candidates
+                     if distance(start, position((origin[0] + dx, origin[1] + dy))) <= spacing]
+    hops = search(offsets, first_offsets)
+    if hops is not None:
+        return hops
     raise ValueError("no unobstructed power route is available")
 
 
@@ -1199,7 +1226,20 @@ def extend_power(
                 client, surface, corridor_min, corridor_max,
             )
     blocked |= reserved_tiles or set()
-    hookup_blocked = set(blocked)
+    district_claims = {}
+    districts = getattr(bridge, "bootstrap_districts", None)
+    if isinstance(districts, BootstrapDistrictLedger) and (
+        districts.episode_id, districts.surface, districts.force
+    ) == (bridge.episode_id, surface, force):
+        try:
+            district_claims = districts.planned_placement_tiles()
+        except (OSError, BootstrapLifecycleError) as error:
+            raise StuckError(
+                f"cannot read district placements for power routing: {error}",
+                code="power_district_reservations_unreadable",
+            ) from error
+    district_tiles = set().union(*district_claims.values())
+    hookup_blocked = blocked | district_tiles
     blocked -= {(math.floor(target_position[0]), math.floor(target_position[1]))}
     if own_network is None:
         # The consumer's own body is an obstacle, not an endpoint: the chain has
@@ -1256,12 +1296,18 @@ def extend_power(
     else:
         endpoint = near_position
         blocked -= {(math.floor(near_position[0]), math.floor(near_position[1]))}
+    # Existing anchors can connect across reserved ground. New bridge poles
+    # still require their complete footprints to clear the district claims.
+    blocked.update(district_tiles)
     try:
         hops = _power_bridge_hops(
             target_position, endpoint, spacing, blocked,
             orthogonal=avoid_resources,
         )
     except ValueError as error:
+        district_details = {"district_reserved_tiles": {
+            recipe: len(tiles) for recipe, tiles in district_claims.items()
+        }} if district_claims else {}
         raise StuckError(
             f"power gap cannot be routed safely: {error}",
             code="power_route_unavailable",
@@ -1269,7 +1315,7 @@ def extend_power(
                      "consumer_position": list(near_position),
                      "source_position": list(target_position),
                      "endpoint": list(endpoint), "bridge_pole": bridge_pole,
-                     "blocked_tiles": len(blocked), "reason": str(error)},
+                     "blocked_tiles": len(blocked), "reason": str(error), **district_details},
         ) from error
     action_names = [bridge_pole] * len(hops)
     if own_network is None:

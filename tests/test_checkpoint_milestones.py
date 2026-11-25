@@ -36,7 +36,7 @@ def test_default_registry_is_ordered_and_versioned_with_advanced_circuit_milesto
     milestones = default_milestones()
     assert [item.checkpoint_id for item in milestones] == ["C0", "C1", "C2", "C3", "C4", "C5", "C6a", "C6", "C7", "C8", "C9"]
     assert [item.predicate_version for item in milestones] == [f"c{i}-v1" for i in range(5)] + [
-        "c5-v4", "c6a-v1", "c6-v3", "c7-v1", "c8-v1", "c9-v1"]
+        "c5-v4", "c6a-v1", "c6-v4", "c7-v1", "c8-v1", "c9-v1"]
     assert milestones[7].name == "advanced_circuit_consumption"
 
 
@@ -233,7 +233,7 @@ def test_c6_v3_does_not_count_a_relabelled_machines_lifetime_counter():
     baseline = _ac(1, 0, [])
     relabel = _ac(2, 411, [(7, "electric-furnace", 2294)])
     result = evaluate_milestone("C6", relabel, baseline=baseline, history=[baseline, relabel])
-    assert result.predicate_version == "c6-v3" and result.failed
+    assert result.predicate_version == "c6-v4" and result.failed
     assert result.evidence["machine_consumption"] == {}
     later = _ac(3, 413, [(7, "electric-furnace", 2295)])
     passed = evaluate_milestone("C6", later, baseline=baseline, history=[baseline, relabel, later])
@@ -251,6 +251,42 @@ def test_c6_v3_consumer_leg_is_unknown_without_machine_telemetry():
     baseline = _ac(1, 0, [])
     unreadable = FactorySnapshot.from_mapping({"tick": 2, "production": {"advanced-circuit": {"produced": 5}}})
     assert evaluate_milestone("C6", unreadable, baseline=baseline, history=[baseline, unreadable]).unknown
+
+
+def _module_sample(tick, modules, *, ac=5, machines=(), module_counter=True):
+    scoped = lambda n: {"produced": n, "counter_basis": "force-surface-item-input-v1",
+                        "counter_scope": '["nauvis",1,"player",1]', "counter_generation": 0, "sample_tick": tick}
+    production = {"advanced-circuit": scoped(ac)}
+    if module_counter:
+        production["productivity-module"] = scoped(modules)
+    return FactorySnapshot.from_mapping({"tick": tick, "production": production,
+        "ac_consumers": [{"unit": u, "recipe": r, "count": c} for u, r, c in machines]})
+
+
+def test_c6_v4_counts_a_module_crafted_by_a_cell_the_sampler_never_saw_on_the_recipe():
+    # A finite borrowed-cell batch crafts one module and is restored between two samples
+    # (laya-ac-consumer-75-20261119): the machine list is empty at both samples.
+    baseline = _module_sample(1, 0, ac=3)
+    later = _module_sample(2, 1, ac=9)
+    result = evaluate_milestone("C6", later, baseline=baseline, history=[baseline, later])
+    assert result.passed
+    assert result.evidence["machine_consumption"] == {} and result.evidence["consumer_product_deltas"] == {"productivity-module": 1}
+
+
+def test_c6_v4_needs_a_new_module_not_a_stocked_one_or_a_missing_counter():
+    baseline = _module_sample(1, 4, ac=3)
+    idle = _module_sample(2, 4, ac=9)
+    assert evaluate_milestone("C6", idle, baseline=baseline, history=[baseline, idle]).failed
+    # Without the module counter the machine leg decides alone, as c6-v3 did.
+    old_baseline = _module_sample(1, 0, ac=3, module_counter=False)
+    old_later = _module_sample(2, 0, ac=9, module_counter=False)
+    assert evaluate_milestone("C6", old_later, baseline=old_baseline, history=[old_baseline, old_later]).failed
+
+
+def test_c6_v4_still_needs_new_advanced_circuits():
+    baseline = _module_sample(1, 0, ac=3)
+    later = _module_sample(2, 1, ac=3)
+    assert evaluate_milestone("C6", later, baseline=baseline, history=[baseline, later]).failed
 
 
 def _item_sample(tick, produced, *, scope='["nauvis",1,"player",1]', generation=0, consumers=()):

@@ -150,6 +150,7 @@ def test_legacy_transfer_preserves_unknown_retry_provenance(env, tmp_path, versi
     bundle = export_restart_state(env.session.script_output, 'episode', 'mods', sample, [sample], CheckpointEvaluator())
     bundle['version'] = version
     del bundle['sidecars']['loan_gate_retries']
+    del bundle['sidecars']['research_labs']
     if version < 3:
         del bundle['sidecars']['operation_invocations']
     if version == 1:

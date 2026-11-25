@@ -13,6 +13,7 @@ class OperationPreview(TypedDict):
     step_proposal: dict | None
     ingredient_bill: dict | None
     reservation_owner: str | None
+    material_projects: list[dict] | None
     active_loan: dict | None
     displaced_production: str | None
     dependency_edges: list[dict]
@@ -45,7 +46,9 @@ def observe_step_proposal(client, surface, force, loan):
             or loan.step_baseline_finished is None or products_finished < loan.step_baseline_finished):
         raise ValueError('loan progress observation unavailable')
     actual = {**actual, loan.target_item: spendable.get(loan.target_item, 0)}
-    _, minimum, completed, _, step = ab._bootstrap_loan_step_decision(loan, actual, usable, products_finished)
+    _, minimum, completed, _, step = ab._bootstrap_loan_step_decision(
+        loan, actual, usable, products_finished, spendable=spendable,
+    )
     after = ab.live_base.game_tick(client)
     if (type(before) is not int or type(after) is not int or after < before
             or ledger is not ab._MATERIAL_RESERVATION_LEDGER
@@ -65,15 +68,32 @@ def observe_step_proposal(client, surface, force, loan):
             'minimum_fulfilled': minimum, 'completed_prerequisite': completed}
 
 
+def _material_projects(projects: Mapping | None, item: str) -> list[dict] | None:
+    """Keep each active bill under its own owner, including before a loan exists."""
+    if not isinstance(projects, Mapping):
+        return None
+    result = []
+    for project_id, project in projects.items():
+        if not isinstance(project, Mapping) or project.get('target_item') != item or project.get('active') is not True:
+            continue
+        bills = {key: project.get(key) for key in ('required', 'reserved', 'missing')}
+        if not all(isinstance(bill, Mapping) for bill in bills.values()):
+            return None
+        result.append({'project_id': project_id, 'state': project.get('state'),
+                       **{key: dict(bill) for key, bill in bills.items()}})
+    return sorted(result, key=lambda project: project['project_id'])
+
+
 def preview_operation(family: str, params: Mapping, economics: Mapping | None) -> OperationPreview | None:
-    """Project only observed loan facts; observations may be stale by execution time."""
+    """Project observed material and loan facts; execution still checks live admission."""
     if family not in {"produce", "production_service"} or not params.get("item"):
         return None
     item = params["item"]
+    projects = (economics or {}).get("projects")
     result: OperationPreview = {
         "version": 1, "requested_postcondition": {"item": item, "stock_target": params.get("stock_target", 1 if family == "produce" else 10)},
         "immediate_obligation": None, "step_proposal": None, "ingredient_bill": None,
-        "reservation_owner": None, "active_loan": None,
+        "reservation_owner": None, "material_projects": _material_projects(projects, item), "active_loan": None,
         "displaced_production": None, "dependency_edges": [], "cycle": "unknown",
         "unknown": {"immediate_obligation": "operation may choose a prerequisite or another path",
                     "bill": "current operation bill is not observed", "reservation_owner": "operation owner is not established",
@@ -96,7 +116,6 @@ def preview_operation(family: str, params: Mapping, economics: Mapping | None) -
     result["active_loan"] = {key: copy.deepcopy(loan.get(key)) for key in ("identity", "making", "target", "step_recipe", "step_target", "step_required_crafts", "step_completed_crafts", "machine_status", "releasing")}
     result["active_loan"]["remaining_crafts"] = remaining
     owner = loan.get('owner')
-    projects = (economics or {}).get('projects')
     project = projects.get(owner) if isinstance(projects, Mapping) else None
     if isinstance(project, Mapping) and project.get('active') is True:
         result["reservation_owner"] = owner

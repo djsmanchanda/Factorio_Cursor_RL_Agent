@@ -28,8 +28,8 @@ def mission_settings(spec, arm, *, new=False, capability=None):
                                        capability.get('actions') != 'deterministic' or
                                        not REQUIRED <= set(capability.get('operation_families', []))):
             raise ValueError('unsupported capability: frozen runner lacks research completion operations')
-    return {'objective_mode': mode, 'research_target': target,
-            'operation_families': capability.get('operation_families') if capability else None}
+    families = [] if mode == 'measurement_only' else capability.get('operation_families') if capability else None
+    return {'objective_mode': mode, 'research_target': target, 'operation_families': families}
 
 
 def frozen_capability(code, runner, python):

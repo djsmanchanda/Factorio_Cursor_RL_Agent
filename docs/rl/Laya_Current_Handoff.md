@@ -722,3 +722,22 @@ Completed5ebb136b replay is assessed/physically cleaned:200attempts,153source wa
 Independent review found2P2(noP1); parent reproduced5 failing regressions and corrected stock/funding recursion plus requester/inserter retirement after proven replacement steel delivery, without another delegate.119 focused and2086 fast passed,1skip,exit0. No cap/catalog/loan/donor/persistent or promotion-admission change. Existing belt recovery records without transport_mode still resume. C5-v3 integration is inherited; completed replay's C5-v2 evidence stays separate. Latest integrationc2ee6a2b includes owner's4f872643; primary unrecognized changes preserved.
 
 Lifecycle: commit then separate frozen disposable90game-minute/200step/7200s diagnostic from exact version4C4 tick495062/private matching mods; existing active cohorts and freezes untouched. Predicted observation: funded two-entity input, bot completion, later retained-furnace steel crafts and exact-provider increase, then PM progression or next measured dependency. No live efficacy/adoption yet. ResearchOFF,standard research retained,nopush,one-shot assessment only. Evidence: primary/data/laya-orchestration/parent-next-setup-20261116/steel_logistic_recovery_helper_runs/; previous terminal-assessment primary/data/laya-orchestration/pm-steel-source-recovery-20261117/.
+
+### 2026-11-22 18:45 IST — C7 frontier and compact mall reservation reconciliation
+
+Five frozen C0 observations reached strict C6 in three runs and strict C7
+in zero. All five ended with zero chemical pack production, zero consumption
+and zero labs. In the three C6 runs, 25 selected chemical production actions
+returned 19 material shortages, four prerequisite deferrals and two
+prerequisite advances. The measurement-only objective exposed no lab or
+research menu across 1,559 decisions.
+
+The planner now scopes reservations to the selected compact half, keeps
+another plan from silently reusing that bill, and checks the booked machines
+for production before release. The scheduler records both the declared and
+observed missions. Fast verification passed 2,148 checks with one skip.
+Mining Productivity 4 was queueable on the unchanged standard origin in an
+isolated paused preflight. Its actual lab bill requires red, green, blue and
+purple packs. The ensuing paired C0 smoke uses the same research mission in
+both arms and stops on strict C7 or its time budget. Its job plan lives in
+the local experiment registry under laya-c7-cell-reservations-smoke-20261122.
