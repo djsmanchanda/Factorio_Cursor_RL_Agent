@@ -440,3 +440,68 @@ def test_ephemeral_port_overlap_and_tcp_listen_rejection(tmp_path, monkeypatch):
         assert reg.ports_free(free_udp, busy_tcp) is False
     finally:
         listener.close()
+
+
+def _stalled_cohort(registry: Path, *, now: float, last_admit: float, until: str = "2099-01-01T00:00:00+05:30") -> Path:
+    cohort = registry / "laya-stalled"
+    cohort.mkdir(parents=True, exist_ok=True)
+    (cohort / "regression.json").write_text(json.dumps(
+        {"game_port_base": 21000, "rcon_port_base": 21300, "until": until}))
+    (cohort / "job-status.json").write_text(json.dumps({"updated": now, "last_admit": last_admit, "jobs": [
+        {"id": "done", "status": "completed"}, {"id": "failed", "status": "infrastructure_failure"},
+        {"id": "head", "status": "queued"}, {"id": "next", "status": "queued"}]}))
+    (cohort / "coordinator-health.json").write_text(json.dumps({"pid": 4242, "state": "running", "wall": now}))
+    return cohort
+
+
+def test_admission_stall_names_the_head_job_whose_ports_are_taken(tmp_path):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - 700)
+    probed = []
+    def taken(game, rcon):
+        probed.append((game, rcon))
+        return False
+    stalls = host.admission_stalls(registry, now, ports_free=taken, process_start=lambda pid: now - 3600,
+                                   holders=lambda game, rcon: [f"udp *:{game} cloudflared"])
+    assert probed == [(21002, 21302)]  # the first queued job's index, not the first job's
+    assert stalls == [{"cohort": "laya-stalled", "job": "head", "job_index": 2, "game_port_udp": 21002,
+                       "rcon_port_tcp": 21302, "idle_seconds": 700, "queued": 2,
+                       "holders": ["udp *:21002 cloudflared"]}]
+
+
+@pytest.mark.parametrize("case", ["recent_admit", "ports_free", "fresh_coordinator", "dead_coordinator", "past_deadline"])
+def test_admission_stall_stays_quiet_without_a_blocked_idle_head_job(tmp_path, case):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - (300 if case == "recent_admit" else 700),
+                    until="2020-01-01T00:00:00+05:30" if case == "past_deadline" else "2099-01-01T00:00:00+05:30")
+    start = {"fresh_coordinator": now - 120, "dead_coordinator": None}.get(case, now - 3600)
+    stalls = host.admission_stalls(registry, now, ports_free=lambda game, rcon: case == "ports_free",
+                                   process_start=lambda pid: start, holders=lambda game, rcon: [])
+    assert stalls == []
+
+
+def test_admission_stall_probe_sees_a_held_udp_game_port(tmp_path):
+    import socket
+    holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    holder.bind(("127.0.0.1", 0))
+    try:
+        port = holder.getsockname()[1]
+        assert host._ports_free(port, port) is False
+    finally:
+        holder.close()
+    assert host._ports_free(port, port) is True
+
+
+def test_cycle_publishes_admission_stalls_for_the_supervisor(tmp_path, monkeypatch):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - 900)
+    monkeypatch.setattr(host, "_process_start_epoch", lambda pid: now - 3600)
+    monkeypatch.setattr(host, "_ports_free", lambda game, rcon: False)
+    monkeypatch.setattr(host, "_port_holders", lambda game, rcon: ["udp *:21002"])
+    report = host.cycle(_config(), {"target": 4, "mode": "performance"}, registry=registry,
+                        root=tmp_path / "host", now=now)
+    assert report["admission_stalls"][0]["job"] == "head" and "admission_stall" in report["observed_constraints"]
+    assert json.loads((tmp_path / "host" / "target.json").read_text())["admission_stalls"] == report["admission_stalls"]

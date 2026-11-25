@@ -37,6 +37,7 @@ import json
 import math
 import os
 import re
+import socket
 import statistics
 import subprocess
 import time
@@ -591,6 +592,96 @@ def choose(
     return done(target, "ups_growth_hold" if not growth_ready else "hold")
 
 
+ADMISSION_STALL_SECONDS = 600.0
+
+
+def _process_start_epoch(pid: int) -> float | None:
+    """Wall-clock start of a live process (/proc/<pid>/stat starttime + boot time)."""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        boot = _host_boot_time()
+        return None if boot is None else boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _ports_free(game: int, rcon: int) -> bool:
+    """Same probe as the cohort coordinator: UDP game port and TCP RCON port bindable on 127.0.0.1."""
+    sockets = []
+    try:
+        for port, kind in ((game, socket.SOCK_DGRAM), (rcon, socket.SOCK_STREAM)):
+            sock = socket.socket(socket.AF_INET, kind)
+            sockets.append(sock)
+            if kind == socket.SOCK_STREAM:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        for sock in sockets:
+            sock.close()
+
+
+def _port_holders(game: int, rcon: int) -> list[str]:
+    """Best-effort `ss` lines naming whatever holds the blocked ports (process names need same-user sockets)."""
+    lines = []
+    for flag, port in (("-uanpH", game), ("-tanpH", rcon)):
+        try:
+            out = subprocess.run(["ss", flag, f"sport = :{port}"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        lines += [" ".join(line.split()) for line in out.splitlines() if line.strip()]
+    return lines
+
+
+def admission_stalls(registry: Path, now: float, *, threshold: float = ADMISSION_STALL_SECONDS,
+                     ports_free=None, process_start=None, holders=None) -> list[dict[str, Any]]:
+    """Cohorts whose live coordinator has admitted nothing for ``threshold`` seconds because the
+    first queued job's ports are taken.
+
+    A frozen coordinator always tries the first queued job and silently returns ``ports_unavailable``
+    while its ports are held (2026-11-25: cloudflared held UDP 44048 and ackit-198 idled ~2.5 h).
+    """
+    ports_free = ports_free or _ports_free
+    process_start = process_start or _process_start_epoch
+    holders = holders or _port_holders
+    stalls = []
+    for spec_path in sorted(registry.glob("*/regression.json")):
+        cohort = spec_path.parent
+        if cohort.name.startswith("_host-scheduler"):
+            continue
+        spec = _read_json(spec_path, {})
+        status = _read_json(cohort / "job-status.json", {})
+        health = _read_json(cohort / "coordinator-health.json", {})
+        jobs = status.get("jobs") if isinstance(status, dict) else None
+        if not isinstance(jobs, list) or not isinstance(spec, dict) or not isinstance(health, dict):
+            continue
+        index = next((i for i, job in enumerate(jobs) if isinstance(job, dict) and job.get("status") == "queued"), None)
+        pid = health.get("pid")
+        if index is None or health.get("state") != "running" or type(pid) is not int:
+            continue
+        started = process_start(pid)
+        if started is None:
+            continue  # No live coordinator: a dead coordinator is a different alert.
+        try:
+            if now >= dt.datetime.fromisoformat(spec["until"]).timestamp():
+                continue  # Past the deadline the coordinator cancels, it does not admit.
+            game, rcon = int(spec["game_port_base"]) + index, int(spec["rcon_port_base"]) + index
+        except (KeyError, TypeError, ValueError):
+            continue
+        since = max(float(status.get("last_admit") or 0.0), started)
+        if now - since <= threshold or ports_free(game, rcon):
+            continue
+        stalls.append({
+            "cohort": cohort.name, "job": jobs[index].get("id"), "job_index": index,
+            "game_port_udp": game, "rcon_port_tcp": rcon, "idle_seconds": round(now - since),
+            "queued": sum(1 for job in jobs if isinstance(job, dict) and job.get("status") == "queued"),
+            "holders": holders(game, rcon),
+        })
+    return stalls
+
+
 def write_gate(registry: Path, target: int, now: float) -> None:
     """Publish the host target through the status file existing cohort budgets already read.
 
@@ -669,6 +760,9 @@ def cycle(
         observed.append("memory")
     if metrics.get("unstable"):
         observed.append("runner_unstable")
+    stalls = admission_stalls(registry, now)
+    if stalls:
+        observed.append("admission_stall")
     report = {
         "target_slots": target,
         "effective_max": min(int(effective_max(config, metrics, state.get("mode") or "performance")[0]), int(config["manual_target"])) if config.get("manual_target") is not None else int(effective_max(config, metrics, state.get("mode") or "performance")[0]),
@@ -684,6 +778,7 @@ def cycle(
         ],
         "metrics": {key: value for key, value in metrics.items() if key != "unstable"},
         "unstable": metrics["unstable"],
+        "admission_stalls": stalls,
         "sweet_spot": state.get("sweet_spot"),
         "growth_ups_p95": float(config["min_ups_p95"]) + float(config["growth_margin_ups"]),
         "manual_target": config.get("manual_target"),
@@ -898,7 +993,9 @@ def _main(argv: list[str] | None = None) -> int:
                 report = cycle(config, state, registry=registry, root=root, controller=identity)
             print(json.dumps({"target": report["target_slots"], "reason": report["reason"],
                               "active": report["active_slots"], "queued": report["queued"],
-                              "mode": report["mode"], "temp_c": report["metrics"].get("temp_c")}, sort_keys=True),
+                              "mode": report["mode"], "temp_c": report["metrics"].get("temp_c"),
+                              **({"admission_stalls": report["admission_stalls"]} if report["admission_stalls"] else {})},
+                             sort_keys=True),
                   flush=True)
         except Exception as error:  # A transient cohort/log read must not kill the host budget.
             print(json.dumps({"error": f"{type(error).__name__}: {error}"}), flush=True)
