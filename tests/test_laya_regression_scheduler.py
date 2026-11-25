@@ -825,3 +825,62 @@ def test_cohort_port_windows_default_to_below_the_ephemeral_range(monkeypatch):
         scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198)
     scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 21300}, 198)
     scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198, reject_ephemeral=False)
+
+
+def test_may_admit_caches_unchanged_status_files_and_invalidates_on_change(tmp_path, monkeypatch):
+    registry = tmp_path / 'registry'
+    now = time.time()
+    atomic_json(registry / '_host-scheduler-gate/job-status.json', {'updated': now, 'controller': {'slots': 2}})
+    archived = registry / 'archived/job-status.json'
+    active = registry / 'active/job-status.json'
+    atomic_json(archived, {'jobs': [{'id': 'done', 'status': 'completed'}]})
+    atomic_json(active, {'jobs': [{'id': 'r1', 'status': 'running', 'admission_reserved': True}]})
+
+    scheduler._OCCUPANCY_CACHE.clear()
+    reads = []
+    real_read = scheduler.read
+    def spy(path):
+        reads.append(Path(path))
+        return real_read(path)
+    monkeypatch.setattr(scheduler, 'read', spy)
+
+    assert scheduler.may_admit(registry, now, available_gb=10.0) is True
+    assert reads.count(archived) == 1 and reads.count(active) == 1
+    reads.clear()
+    # Second call reuses cached occupancy for unchanged status files.
+    assert scheduler.may_admit(registry, now, available_gb=10.0) is True
+    assert archived not in reads and active not in reads
+    # Atomic update to active invalidates only active and blocks admission at cap.
+    atomic_json(active, {'jobs': [
+        {'id': 'r1', 'status': 'running', 'admission_reserved': True},
+        {'id': 'r2', 'status': 'preparing', 'admission_reserved': True},
+    ]})
+    assert scheduler.may_admit(registry, now, available_gb=10.0) is False
+    assert archived not in reads and reads.count(active) == 1
+
+
+def test_runtime_settings_forward_update_threads_and_python_nice_and_reject_invalid(tmp_path, monkeypatch):
+    for sub in ('bad', 'bad2', 'ok'):
+        (tmp_path / sub).mkdir()
+    with pytest.raises(ValueError, match='update_threads'):
+        frozen_suite(tmp_path / 'bad', spec_updates={'runtime': {'update_threads': 0}})
+    with pytest.raises(ValueError, match='unsupported keys'):
+        frozen_suite(tmp_path / 'bad2', spec_updates={'runtime': {'bogus': 1}})
+
+    root, registry = frozen_suite(tmp_path / 'ok', spec_updates={
+        'runtime': {'update_threads': 1, 'python_nice': 5},
+    })
+    atomic_json(registry / 'predecessor/job-status.json', {'jobs': [{'status': 'completed'}]})
+    monkeypatch.setattr(scheduler, 'may_admit', lambda *a, **k: True)
+    monkeypatch.setattr(scheduler, 'ports_free', lambda *a: True)
+    monkeypatch.setattr(scheduler, 'verify_engine', lambda *a: None)
+    monkeypatch.setattr(scheduler, 'scoped_stop', lambda *a, **k: None)
+    seen = []
+    def fake_exec(cmd, **kwargs):
+        seen.append(cmd)
+        return type('Done', (), {'returncode': 0})()
+    assert scheduler.run_one(root, executor=fake_exec) == 'completed'
+    assert '--update-threads' in seen[0] and seen[0][seen[0].index('--update-threads') + 1] == '1'
+    assert seen[1][:3] == ['nice', '-n', '5']
+    job = scheduler.read(root / 'job-status.json')['jobs'][0]
+    assert job['attempts'][0]['runtime'] == {'update_threads': 1, 'python_nice': 5}

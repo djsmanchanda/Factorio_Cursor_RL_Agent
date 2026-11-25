@@ -288,48 +288,100 @@ def _host_boot_time() -> float | None:
     return None
 
 
+_DISCOVER_CACHE: dict[Path, tuple[tuple[int, int, int, int], dict[str, Any] | None]] = {}
+_DISCOVER_CACHE_LIMIT = 512
+
+
+def _stat_sig(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _summarize_status(status_path: Path, sig: tuple[int, int, int, int]) -> dict[str, Any] | None:
+    cached = _DISCOVER_CACHE.get(status_path)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    data = _read_json(status_path, None)
+    summary: dict[str, Any] | None = None
+    if isinstance(data, dict):
+        jobs = data.get("jobs")
+        if isinstance(jobs, list) and any(
+            isinstance(job, dict) and (job.get("status") in ACTIVE_QUEUE or job.get("admission_reserved"))
+            for job in jobs
+        ):
+            updated = float(data.get("updated") or (sig[3] / 1e9))
+            running = [job for job in jobs if isinstance(job, dict) and
+                       (job.get("status") in OCCUPYING or job.get("admission_reserved"))]
+            queued = sum(1 for job in jobs if isinstance(job, dict) and job.get("status") == "queued")
+            started = [float(job["started"]) for job in jobs if isinstance(job, dict) and job.get("started")]
+            oldest = min(started) if started else updated
+            # Terminal jobs that retained admission_reserved still count toward conservative
+            # slot occupancy above, but are not live runners and must not trigger runner_unstable.
+            worlds = [Path(job["world"]) for job in running
+                      if job.get("status") in OCCUPYING and job.get("world")]
+            summary = {
+                "updated": updated,
+                "running": len(running),
+                "queued": queued,
+                "oldest": oldest,
+                "worlds": worlds,
+            }
+    if len(_DISCOVER_CACHE) >= _DISCOVER_CACHE_LIMIT:
+        _DISCOVER_CACHE.clear()
+    _DISCOVER_CACHE[status_path] = (sig, summary)
+    return summary
+
+
 def discover(registry: Path, *, now: float | None = None, stale_seconds: float = 900) -> list[Cohort]:
-    now = time.time() if now is None else now
+    wall_now = time.time()
+    now = wall_now if now is None else now
+    real_clock = abs(now - wall_now) < 60.0
     boot_time = _host_boot_time()
     cohorts: list[Cohort] = []
     for status_path in sorted(registry.glob("*/job-status.json")):
         if status_path.parent.name.startswith("_host-scheduler"):
             continue
-        data = _read_json(status_path, None)
-        if not isinstance(data, dict):
+        sig = _stat_sig(status_path)
+        if sig is None:
             continue
-        jobs = data.get("jobs")
-        if not isinstance(jobs, list) or not any(
-            isinstance(job, dict) and (job.get("status") in ACTIVE_QUEUE or job.get("admission_reserved"))
-            for job in jobs
-        ):
+        # Historical archived cohorts (hundreds of MB of old job-status.json) have
+        # old mtimes and cannot hold active live worlds; skip parsing them entirely.
+        if real_clock:
+            mtime = sig[3] / 1e9
+            if now - mtime > stale_seconds:
+                continue
+            if boot_time is not None and now >= boot_time and mtime < boot_time:
+                continue
+        summary = _summarize_status(status_path, sig)
+        if summary is None:
             continue
-        updated = float(data.get("updated") or status_path.stat().st_mtime)
+        updated = summary["updated"]
         if now - updated > stale_seconds:
             continue
         # A status file written before this Linux boot cannot have live runners;
         # wait for controller recovery instead of flagging dead pre-boot worlds unstable.
         if boot_time is not None and now >= boot_time and updated < boot_time:
             continue
-        running = [job for job in jobs if isinstance(job, dict) and
-                   (job.get("status") in OCCUPYING or job.get("admission_reserved"))]
-        queued = sum(1 for job in jobs if isinstance(job, dict) and job.get("status") == "queued")
-        started = [float(job["started"]) for job in jobs if isinstance(job, dict) and job.get("started")]
-        oldest = min(started) if started else updated
-        # Terminal jobs that retained admission_reserved still count toward conservative
-        # slot occupancy above, but are not live runners and must not trigger runner_unstable.
-        worlds = [Path(job["world"]) for job in running
-                  if job.get("status") in OCCUPYING and job.get("world")]
         cohorts.append(Cohort(
             name=status_path.parent.name,
             path=status_path.parent,
             updated=updated,
-            running=len(running),
-            queued=queued,
-            oldest=oldest,
-            worlds=worlds,
+            running=summary["running"],
+            queued=summary["queued"],
+            oldest=summary["oldest"],
+            worlds=list(summary["worlds"]),
         ))
     return cohorts
+
+
+def _trial_sample_floor(active: int) -> int:
+    """Minimum measured worlds required to judge Total UPS without locking out high-slot turnover."""
+    if active <= 4:
+        return max(1, active)
+    return max(4, active - max(1, active // 6))
 
 
 def measure(cohorts: list[Cohort], *, window_s: float) -> dict[str, Any]:
@@ -349,15 +401,23 @@ def measure(cohorts: list[Cohort], *, window_s: float) -> dict[str, Any]:
                 speeds.add(speed)
             if _world_unstable(world, window_s):
                 unstable.append(f"{cohort.name}:{world.name}")
+    active_slots = sum(cohort.running for cohort in cohorts)
+    ups_mean = statistics.fmean(samples) if samples else None
+    measured_ups_mean = statistics.fmean(measured) if measured else None
+    # Aggregate Total UPS = mean_UPS * active_slots so 1-2 newly-starting worlds
+    # do not undercount total throughput or distort N vs N+1 trial comparisons.
+    total_ups = (ups_mean * active_slots) if (ups_mean is not None and active_slots > 0) else (sum(samples) if samples else None)
+    measured_total_ups = (measured_ups_mean * active_slots) if (measured_ups_mean is not None and active_slots > 0) else (sum(measured) if measured else None)
     return {
-        "active_slots": sum(cohort.running for cohort in cohorts),
+        "active_slots": active_slots,
         "queued": sum(cohort.queued for cohort in cohorts),
         "ups_samples": len(samples),
         "ups_p95": _percentile(samples, 0.05),
         "ups_p98": _percentile(samples, 0.02),
-        "ups_mean": statistics.fmean(samples) if samples else None,
-        "total_ups": sum(samples) if samples else None,
-        "measured_ups_mean": statistics.fmean(measured) if measured else None,
+        "ups_mean": ups_mean,
+        "total_ups": total_ups,
+        "measured_ups_mean": measured_ups_mean,
+        "measured_total_ups": measured_total_ups,
         "game_speeds": sorted(speeds),
         "unstable": unstable,
         "temp_c": _package_temp_c(),
@@ -498,7 +558,7 @@ def choose(
         active = int(metrics["active_slots"])
         samples = int(metrics.get("ups_samples") or 0)
         started = state.get("trial_started")
-        if active != target or samples != active:
+        if active != target or samples < _trial_sample_floor(active):
             state["trial_ready_since"] = None
             if now - float(started if started is not None else now) < 3 * float(config["window_seconds"]):
                 return done(target, "trial_wait")
@@ -578,7 +638,7 @@ def choose(
         and state["healthy_windows"] >= grow_after
         and target < cap
         and int(metrics["active_slots"]) == target
-        and int(metrics.get("ups_samples") or 0) == int(metrics["active_slots"])
+        and int(metrics.get("ups_samples") or 0) >= _trial_sample_floor(int(metrics["active_slots"]))
         and int(metrics.get("queued") or 0) > 0
     ):
         state["trial_base"] = target
@@ -651,22 +711,33 @@ def admission_stalls(registry: Path, now: float, *, threshold: float = ADMISSION
         cohort = spec_path.parent
         if cohort.name.startswith("_host-scheduler"):
             continue
-        spec = _read_json(spec_path, {})
-        status = _read_json(cohort / "job-status.json", {})
+        # Check the tiny coordinator-health.json first so archived cohorts never
+        # trigger multi-megabyte job-status.json reads.
         health = _read_json(cohort / "coordinator-health.json", {})
-        jobs = status.get("jobs") if isinstance(status, dict) else None
-        if not isinstance(jobs, list) or not isinstance(spec, dict) or not isinstance(health, dict):
+        if not isinstance(health, dict) or health.get("state") != "running":
             continue
-        index = next((i for i, job in enumerate(jobs) if isinstance(job, dict) and job.get("status") == "queued"), None)
         pid = health.get("pid")
-        if index is None or health.get("state") != "running" or type(pid) is not int:
+        if type(pid) is not int:
             continue
         started = process_start(pid)
         if started is None:
             continue  # No live coordinator: a dead coordinator is a different alert.
+        spec = _read_json(spec_path, {})
+        if not isinstance(spec, dict):
+            continue
         try:
             if now >= dt.datetime.fromisoformat(spec["until"]).timestamp():
                 continue  # Past the deadline the coordinator cancels, it does not admit.
+        except (KeyError, TypeError, ValueError):
+            continue
+        status = _read_json(cohort / "job-status.json", {})
+        jobs = status.get("jobs") if isinstance(status, dict) else None
+        if not isinstance(jobs, list):
+            continue
+        index = next((i for i, job in enumerate(jobs) if isinstance(job, dict) and job.get("status") == "queued"), None)
+        if index is None:
+            continue
+        try:
             game, rcon = int(spec["game_port_base"]) + index, int(spec["rcon_port_base"]) + index
         except (KeyError, TypeError, ValueError):
             continue
