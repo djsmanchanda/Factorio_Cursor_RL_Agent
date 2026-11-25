@@ -300,6 +300,9 @@ class SavedWorldAdapter:
         server = self.root / "server"
         self.bridge = GameBridge(server / "script-output", host="127.0.0.1", port=self.manifest["rcon_port"],
                                  password=(server / "rcon-password").read_text().strip(), command_timeout=30)
+        self._cached_catalog_sig: str | None = None
+        self._cached_recipe_observations: dict | None = None
+        self._cached_product_items: list[str] | None = None
 
     def close(self):
         self.bridge.close()
@@ -350,9 +353,16 @@ class SavedWorldAdapter:
         verify_instance(self.root, runtime=self.runtime)
         centers = self.quad_centers() if survey_terrain else None
         name = f"laya_saved_world/{uuid.uuid4().hex}.json"
-        request = json.dumps({"bounds": BOUNDS, "candidates": candidates, "inspect": inspect,
-                              "survey_terrain": survey_terrain,
-                              "extra_recipes": list(getattr(self, "extra_recipes", ()))}, separators=(",", ":"))
+        cached_sig = getattr(self, "_cached_catalog_sig", None)
+        cached_products = getattr(self, "_cached_product_items", None)
+        payload = {"bounds": BOUNDS, "candidates": candidates, "inspect": inspect,
+                   "survey_terrain": survey_terrain,
+                   "extra_recipes": list(getattr(self, "extra_recipes", ())),
+                   "include_catalog_sig": candidates is None and inspect is None}
+        if candidates is None and inspect is None and cached_sig is not None and cached_products is not None:
+            payload["cached_catalog_sig"] = cached_sig
+            payload["cached_product_items"] = cached_products
+        request = json.dumps(payload, separators=(",", ":"))
         source = self.lua_source
         # JSON is a Lua string via a long-bracket delimiter absent from JSON.
         delimiter = "="
@@ -364,7 +374,13 @@ class SavedWorldAdapter:
         body = " ".join(line.split("--", 1)[0] for line in body.splitlines())
         cmd = f'/sc local ok,value=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and value or nil,error=not ok and tostring(value) or nil}}),false); rcon.print("saved-world-report")'
         self.bridge.command(cmd)
-        result = load_json(self.bridge.script_output / name)
+        report_path = self.bridge.script_output / name
+        try:
+            result = load_json(report_path)
+        finally:
+            # Remove ephemeral observation payloads immediately so long runs do
+            # not accumulate thousands of files (~400 KB each) in script-output.
+            report_path.unlink(missing_ok=True)
         if not result["ok"]:
             raise SavedWorldError(result["error"])
         value = result["value"]
@@ -375,14 +391,33 @@ class SavedWorldAdapter:
                 if reason:
                     value["validations"][candidate["option_id"]] = {"reason": reason}
         if candidates is None and inspect is None:
+            catalog_sig = value.pop("catalog_sig", None)
+            catalog_cached = bool(value.pop("recipe_observations_cached", False))
             if centers is not None:
                 value["quad_centers"] = centers
             for key in ("ports", "poles", "machines", "resources"):
                 if value.get(key) == {}:
                     value[key] = []
+            # Validate dynamic observation fields; when recipe_observations was
+            # served from the verified cache, validate the lightweight payload
+            # first (avoiding ~190ms Draft7Validator overhead per query) and
+            # then reattach the already-validated catalog.
             errors = list(FACTS_VALIDATOR.iter_errors(value))
             if errors:
                 raise SavedWorldError(f"saved-world facts violate their contract: {errors[0].message}")
+            if catalog_cached and catalog_sig == cached_sig and getattr(self, "_cached_recipe_observations", None) is not None:
+                value["recipe_observations"] = self._cached_recipe_observations
+            elif catalog_sig is not None and isinstance(value.get("recipe_observations"), dict):
+                product_items = sorted({
+                    part["name"]
+                    for recipe in value["recipe_observations"].values()
+                    if isinstance(recipe, dict) and isinstance(recipe.get("products"), list)
+                    for part in recipe["products"]
+                    if isinstance(part, dict) and part.get("type") == "item" and isinstance(part.get("name"), str)
+                })
+                self._cached_catalog_sig = catalog_sig
+                self._cached_recipe_observations = value["recipe_observations"]
+                self._cached_product_items = product_items
         return value
 
     def options(self, facts, seed=0):

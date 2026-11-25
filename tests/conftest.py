@@ -55,7 +55,7 @@ _DETERMINISTIC_HINTS = (
 _FAST_FILES = {
     "test_laya_replay_restart_sidecars.py", "test_laya_pm_replay_review_fixes.py",
     "test_laya_decision_pacing.py", "test_mall_reconciliation.py",
-    "test_laya_ops_mall_levers.py",
+    "test_laya_ops_mall_levers.py", "test_laya_scaleup_perf.py",
     "test_checkpoint_observer.py",
     "test_laya_ops_initialization.py", "test_mall_cell_release_lua.py",
     "test_laya_batch.py", "test_laya_host_scheduler.py", "test_laya_research.py", "test_laya_ops_checkpoint.py",
@@ -167,6 +167,7 @@ _ISOLATED_MUTABLE_STATE = {
         "_ENGINE_BATCH_ENABLED",
         "_LADDER_PLACED_RUNGS_ENABLED",
         "_AC_KIT_PROMOTION_ENABLED",
+        "_FAST_LOAN_POLL_ENABLED",
     ),
     "orchestrator.resource_patches": ("_PATCH_CACHE",),
     "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),

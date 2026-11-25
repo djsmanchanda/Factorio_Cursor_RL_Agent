@@ -18,37 +18,38 @@ local facts = {version="saved-world-v1", tick=game.tick, surface="nauvis", force
   player_stock={}, production={}, consumption={}, researched={}, pending_ghosts=0,
   infrastructure_counts={}, recipes={}, recipe_observations={}, enabled_recipes={}}
 local generation = {}
-for _, e in pairs(surface.find_entities_filtered{force=force}) do
-  facts.infrastructure_counts[e.name]=(facts.infrastructure_counts[e.name] or 0)+1
-  if e.type == "generator" or e.type == "solar-panel" or e.type == "electric-energy-interface" then
-    local ok, id = pcall(function() return e.electric_network_id end)
-    if ok and id then generation[tostring(id)] = true end
-  end
-end
 local status_names = {}
 for name, id in pairs(defines.entity_status) do status_names[id] = name end
 for _, e in pairs(surface.find_entities_filtered{force=force}) do
-  if e.type == "roboport" and e.logistic_network then
+  facts.infrastructure_counts[e.name]=(facts.infrastructure_counts[e.name] or 0)+1
+  local etype = e.type
+  if etype == "generator" or etype == "solar-panel" or etype == "electric-energy-interface" then
+    local ok, id = pcall(function() return e.electric_network_id end)
+    if ok and id then generation[tostring(id)] = true end
+  elseif etype == "roboport" and e.logistic_network then
     local net = e.logistic_network; local id = tostring(net.network_id)
     if not facts.networks[id] then facts.networks[id] = {items={}, reserved={},
       construction_robots=net.all_construction_robots, available_construction_robots=net.available_construction_robots,
       logistic_robots=net.all_logistic_robots} end
     table.insert(facts.ports, {position=e.position, network=id, energy=e.energy,
       construction_radius=e.prototype.construction_radius, logistic_radius=e.prototype.logistic_radius})
-  elseif e.type == "electric-pole" then
+  elseif etype == "electric-pole" then
     table.insert(facts.poles, {name=e.name, position=e.position, wire=e.prototype.get_max_wire_distance(),
       supply=e.prototype.get_supply_area_distance(), grid=tostring(e.electric_network_id),
-      generated=generation[tostring(e.electric_network_id)] == true})
-  elseif e.type == "mining-drill" or e.type == "furnace" or e.type == "assembling-machine" or e.type == "rocket-silo" then
+      generated=false})
+  elseif etype == "mining-drill" or etype == "furnace" or etype == "assembling-machine" or etype == "rocket-silo" then
     local m={name=e.name, position=e.position, energy=e.energy,status=status_names[e.status] or "unknown"}
     if e.type~="mining-drill" then local recipe=e.get_recipe(); m.recipe=recipe and recipe.name end
-    if e.type~="mining-drill" then
+    if etype~="mining-drill" then
       m.unit_number=e.unit_number
       local ok, count=pcall(function() return e.products_finished end)
       if ok then m.products_finished=count end
     end
     table.insert(facts.machines,m)
   end
+end
+for _, pole in ipairs(facts.poles) do
+  pole.generated = generation[pole.grid] == true
 end
 -- Provider/storage inventories are transferable. Requester/buffer inventories,
 -- machine WIP, player inventories and flying-bot cargo stay separate.
@@ -84,45 +85,82 @@ local recipe_names={"iron-plate","copper-plate","stone-brick","steel-plate","iro
   "roboport","pipe","underground-belt","splitter","assembling-machine-2","chemical-plant","oil-refinery","pumpjack"}
 -- Full observation catalog is separate from the solid-only operation menu.
 -- No route selection: multi-product oil recipes remain raw observed metadata.
--- Index crafting prototypes once per survey, rather than scanning every entity
--- prototype again for each recipe.
-local crafting_machines={}
-for machine,p in pairs(prototypes.entity) do
-  if p.type=="assembling-machine" or p.type=="furnace" then
-    crafting_machines[machine]={categories=p.crafting_categories or {},
-      ingredient_count=p.ingredient_count or 0,speed=p.get_crafting_speed("normal")}
+-- When the caller holds an unchanged recipe catalog (verified by exact
+-- recipe-state signature), skip rebuilding and transferring the ~390 KB
+-- recipe_observations blob while still reading fresh item statistics.
+local use_cached_catalog = false
+local catalog_sig = nil
+if request.include_catalog_sig then
+  local sig_parts = {}
+  for mname, mver in pairs(script.active_mods or {}) do
+    table.insert(sig_parts, "m:" .. tostring(mname) .. "=" .. tostring(mver))
+  end
+  for name, r in pairs(force.recipes) do
+    table.insert(sig_parts, name .. ":" .. (r.enabled and "1" or "0") .. ":" .. tostring(r.productivity_bonus or 0))
+  end
+  table.sort(sig_parts)
+  local h1, h2 = 5381, 2166136261
+  for _, entry in ipairs(sig_parts) do
+    for i = 1, #entry do
+      local b = string.byte(entry, i)
+      h1 = (h1 * 33 + b) % 4294967296
+      h2 = (h2 * 16777619 + b) % 4294967296
+    end
+  end
+  catalog_sig = tostring(#sig_parts) .. ":" .. tostring(h1) .. ":" .. tostring(h2)
+  facts.catalog_sig = catalog_sig
+  if request.cached_catalog_sig and request.cached_catalog_sig == catalog_sig and request.cached_product_items then
+    use_cached_catalog = true
   end
 end
-for name,r in pairs(force.recipes) do
-  local ingredients={}; local products={}
-  for _,part in pairs(r.ingredients) do
-    table.insert(ingredients,{name=part.name,type=part.type,amount=part.amount})
+if use_cached_catalog then
+  facts.recipe_observations = nil
+  facts.recipe_observations_cached = true
+  for _, item_name in ipairs(request.cached_product_items) do
+    facts.production[item_name] = stats.get_input_count(item_name)
+    facts.consumption[item_name] = stats.get_output_count(item_name)
   end
-  for _,part in pairs(r.products) do
-    table.insert(products,{name=part.name,type=part.type,amount=part.amount,
-      amount_min=part.amount_min,amount_max=part.amount_max,probability=part.probability,
-      independent_probability=part.independent_probability,shared_probability=part.shared_probability,
-      extra_count_fraction=part.extra_count_fraction,
-      ignored_by_productivity=part.ignored_by_productivity})
-    if part.type=="item" then
-      facts.production[part.name]=stats.get_input_count(part.name)
-      facts.consumption[part.name]=stats.get_output_count(part.name)
+else
+  -- Index crafting prototypes once per survey, rather than scanning every entity
+  -- prototype again for each recipe.
+  local crafting_machines={}
+  for machine,p in pairs(prototypes.entity) do
+    if p.type=="assembling-machine" or p.type=="furnace" then
+      crafting_machines[machine]={categories=p.crafting_categories or {},
+        ingredient_count=p.ingredient_count or 0,speed=p.get_crafting_speed("normal")}
     end
   end
-  local categories=r.categories or r.prototype.categories or {}
-  local speeds={}
-  for machine,p in pairs(crafting_machines) do
-    local compatible=false
-    for _,category in pairs(categories) do
-      if p.categories[category] then compatible=true end
+  for name,r in pairs(force.recipes) do
+    local ingredients={}; local products={}
+    for _,part in pairs(r.ingredients) do
+      table.insert(ingredients,{name=part.name,type=part.type,amount=part.amount})
     end
-    if compatible and p.speed>0 and (p.ingredient_count==0 or #r.ingredients<=p.ingredient_count) then
-      speeds[machine]=p.speed
+    for _,part in pairs(r.products) do
+      table.insert(products,{name=part.name,type=part.type,amount=part.amount,
+        amount_min=part.amount_min,amount_max=part.amount_max,probability=part.probability,
+        independent_probability=part.independent_probability,shared_probability=part.shared_probability,
+        extra_count_fraction=part.extra_count_fraction,
+        ignored_by_productivity=part.ignored_by_productivity})
+      if part.type=="item" then
+        facts.production[part.name]=stats.get_input_count(part.name)
+        facts.consumption[part.name]=stats.get_output_count(part.name)
+      end
     end
+    local categories=r.categories or r.prototype.categories or {}
+    local speeds={}
+    for machine,p in pairs(crafting_machines) do
+      local compatible=false
+      for _,category in pairs(categories) do
+        if p.categories[category] then compatible=true end
+      end
+      if compatible and p.speed>0 and (p.ingredient_count==0 or #r.ingredients<=p.ingredient_count) then
+        speeds[machine]=p.speed
+      end
+    end
+    facts.recipe_observations[name]={enabled=r.enabled,ingredients=ingredients,products=products,
+      category=categories[1],categories=categories,machine_speeds=speeds,
+      energy_ticks=r.energy*60,productivity_bonus=r.productivity_bonus}
   end
-  facts.recipe_observations[name]={enabled=r.enabled,ingredients=ingredients,products=products,
-    category=categories[1],categories=categories,machine_speeds=speeds,
-    energy_ticks=r.energy*60,productivity_bonus=r.productivity_bonus}
 end
 -- Query observed demand and its enabled item-recipe closure, including recipes machines already use.
 -- Fluid recipes are enabled capabilities, but stay out of the solid-only geometry recipe map.
@@ -139,16 +177,24 @@ while index<=#recipe_names do
   local r=force.recipes[name]
   if r and r.enabled then
     facts.enabled_recipes[name]=true
-    local observation=facts.recipe_observations[name]
+    local obs_ingredients = nil
+    if facts.recipe_observations and facts.recipe_observations[name] then
+      obs_ingredients = facts.recipe_observations[name].ingredients
+    else
+      obs_ingredients = {}
+      for _,part in pairs(r.ingredients) do
+        table.insert(obs_ingredients,{name=part.name,type=part.type,amount=part.amount})
+      end
+    end
     local solid=true
-    for _,part in pairs(observation.ingredients) do
+    for _,part in pairs(obs_ingredients) do
       if part.type=="fluid" then solid=false end
       if part.type=="item" then include(part.name) end
     end
     if solid then
       local amount=0
       for _,part in pairs(r.products) do if part.name==name then amount=part.amount or 0 end end
-      if amount>0 then facts.recipes[name]={ingredients=observation.ingredients,product_amount=amount,
+      if amount>0 then facts.recipes[name]={ingredients=obs_ingredients,product_amount=amount,
         energy_ticks=math.max(1,math.floor(r.energy*60+.5))} end
     end
   end

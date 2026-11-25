@@ -116,6 +116,7 @@ class Settings:
     ops_engine_batch: bool = False
     ops_ladder_placed_rungs: bool = False
     ops_ac_kit_promotion: bool = False
+    ops_fast_loan_poll: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate

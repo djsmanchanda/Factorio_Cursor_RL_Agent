@@ -774,41 +774,12 @@ def _extend_sulfur_stage(
     if water["output"] is None:
         raise StuckError("existing offshore pump has an unsupported direction")
 
-    sulfur_x, sulfur_y = ox + 18, oy + 16
-    sulfur = strip_local_power(
-        generate_fluid_machine_row("sulfur", 2, sulfur_x, sulfur_y),
-        remove_substations=False,
-    )
-    _publish_output_chest(sulfur)
     petroleum_from = oriented_header_attachment(
         refinery_recipe, "petroleum-gas",
         max(1, len(refinery_line.machine_positions)), (ox, oy),
         direction=refinery_direction, mirror=refinery_mirror,
     )["attach"]
-    sulfur_gas = header_attachment(
-        "sulfur", "petroleum-gas", 2, sulfur_x, sulfur_y,
-    )["attach"]
-    sulfur_water = header_attachment(
-        "sulfur", "water", 2, sulfur_x, sulfur_y,
-    )["attach"]
-    endpoints = [petroleum_from, sulfur_gas, water["output"], sulfur_water]
-    margin = 24
-    hard = live_base.occupied_tiles(
-        client, surface,
-        (min(x for x, _ in endpoints) - margin, min(y for _, y in endpoints) - margin),
-        (max(x for x, _ in endpoints) + margin, max(y for _, y in endpoints) + margin),
-        include_water=False,
-    )
-    hard |= _planned_hard_tiles(sulfur)
-    terrain_water = live_base.water_tiles(
-        client, surface,
-        (min(x for x, _ in endpoints) - margin, min(y for _, y in endpoints) - margin),
-        (max(x for x, _ in endpoints) + margin, max(y for _, y in endpoints) + margin),
-    )
-    endpoint_tiles = {(math.floor(x), math.floor(y)) for x, y in endpoints}
-    terrain_water -= hard | endpoint_tiles
-    hard -= endpoint_tiles
-    foreign = [
+    refinery_foreign = [
         {"fluid": "water", "separated_by_pump": False, "tiles": [water["output"]]},
         # The keepout must cover the WHOLE built row: a 1-machine phantom
         # leaves the eastern headers unreserved and later links route gas
@@ -818,37 +789,116 @@ def _extend_sulfur_stage(
             refinery_recipe, max(1, len(refinery_line.machine_positions)),
             (ox, oy), direction=refinery_direction, mirror=refinery_mirror,
         ),
-        *fluid_network_segments("sulfur", 2, sulfur_x, sulfur_y),
     ]
-    links: list[tuple[str, dict]] = []
-    for name, source, target, fluid, existing_tiles in (
-        (
-            "chemical_sulfur_petroleum_pipeline", petroleum_from,
-            [sulfur_gas], "petroleum-gas", [],
-        ),
-        (
-            "chemical_sulfur_water_pipeline", water["output"],
-            [sulfur_water], "water", [water["output"]],
-        ),
-    ):
-        try:
-            link, segments, _crossed_water = _route_oil_fluid_link(
-                source, target, fluid, foreign=foreign, hard=hard,
-                terrain_water=terrain_water, existing_tiles=existing_tiles,
+    default_origin = (ox + 18, oy + 16)
+    offsets = sorted(
+        ((dx, dy) for dx in (-16, -8, 0, 8, 16, 24) for dy in (-16, -8, 0, 8, 16, 24)),
+        key=lambda d: (abs(d[0]) + abs(d[1]), abs(d[1]), abs(d[0]), d[0], d[1]),
+    )
+    survey_bounds: tuple[Point, Point] | None = None
+    base_occupied: set[tuple[int, int]] = set()
+    base_water: set[tuple[int, int]] = set()
+    selected: tuple[float, float, dict, list[tuple[str, dict]], list[tuple[str, int]]] | None = None
+    last_error: str = "no clear site near the oil refinery"
+
+    for idx, (dx, dy) in enumerate(offsets):
+        cand_x, cand_y = default_origin[0] + dx, default_origin[1] + dy
+        cand_sulfur = strip_local_power(
+            generate_fluid_machine_row("sulfur", 2, cand_x, cand_y),
+            remove_substations=False,
+        )
+        _publish_output_chest(cand_sulfur)
+        sulfur_gas = header_attachment(
+            "sulfur", "petroleum-gas", 2, cand_x, cand_y,
+        )["attach"]
+        sulfur_water = header_attachment(
+            "sulfur", "water", 2, cand_x, cand_y,
+        )["attach"]
+        endpoints = [petroleum_from, sulfur_gas, water["output"], sulfur_water]
+        cand_hard = _planned_hard_tiles(cand_sulfur)
+        margin = 24
+        need_lo = (
+            min(*(x for x, _ in endpoints), *(t[0] for t in cand_hard)) - margin,
+            min(*(y for _, y in endpoints), *(t[1] for t in cand_hard)) - margin,
+        )
+        need_hi = (
+            max(*(x for x, _ in endpoints), *(t[0] for t in cand_hard)) + margin,
+            max(*(y for _, y in endpoints), *(t[1] for t in cand_hard)) + margin,
+        )
+        if (
+            survey_bounds is None
+            or need_lo[0] < survey_bounds[0][0] or need_lo[1] < survey_bounds[0][1]
+            or need_hi[0] > survey_bounds[1][0] or need_hi[1] > survey_bounds[1][1]
+        ):
+            # Survey once for the default offset; if a fallback search is needed,
+            # expand once to cover the full bounded candidate ring.
+            pad = 0 if idx == 0 else 28
+            survey_bounds = (
+                (need_lo[0] - pad, need_lo[1] - pad),
+                (need_hi[0] + pad, need_hi[1] + pad),
             )
-        except ValueError as error:
-            raise StuckError(
-                f"{fluid} cannot be routed to the deferred sulfur stage: {error}"
-            ) from error
-        links.append((name, link))
-        foreign.extend(segments)
-        dives = _link_dive_tiles(segments, hard)
-        if dives:
-            emit(
-                f"  FLUID ROUTE: {fluid} dives under "
-                f"{len(dives)} blocked tile(s) with pipe-to-ground "
-                "instead of detouring"
+            base_occupied = live_base.occupied_tiles(
+                client, surface, survey_bounds[0], survey_bounds[1], include_water=False,
             )
+            base_water = live_base.water_tiles(
+                client, surface, survey_bounds[0], survey_bounds[1],
+            )
+        if cand_hard & (base_occupied | base_water):
+            last_error = f"sulfur footprint at ({cand_x}, {cand_y}) intersects occupied/water tiles"
+            continue
+        hard = base_occupied | cand_hard
+        endpoint_tiles = {(math.floor(x), math.floor(y)) for x, y in endpoints}
+        terrain_water = base_water - (hard | endpoint_tiles)
+        hard = hard - endpoint_tiles
+        foreign = [
+            *refinery_foreign,
+            *fluid_network_segments("sulfur", 2, cand_x, cand_y),
+        ]
+        cand_links: list[tuple[str, dict]] = []
+        cand_dives: list[tuple[str, int]] = []
+        routed = True
+        for name, source, target, fluid, existing_tiles in (
+            (
+                "chemical_sulfur_petroleum_pipeline", petroleum_from,
+                [sulfur_gas], "petroleum-gas", [],
+            ),
+            (
+                "chemical_sulfur_water_pipeline", water["output"],
+                [sulfur_water], "water", [water["output"]],
+            ),
+        ):
+            try:
+                link, segments, _crossed_water = _route_oil_fluid_link(
+                    source, target, fluid, foreign=foreign, hard=hard,
+                    terrain_water=terrain_water, existing_tiles=existing_tiles,
+                )
+            except ValueError as error:
+                last_error = f"{fluid} cannot be routed to the deferred sulfur stage: {error}"
+                routed = False
+                break
+            cand_links.append((name, link))
+            foreign.extend(segments)
+            dives = _link_dive_tiles(segments, hard)
+            if dives:
+                cand_dives.append((fluid, len(dives)))
+        if routed:
+            selected = (cand_x, cand_y, cand_sulfur, cand_links, cand_dives)
+            break
+
+    if selected is None:
+        raise StuckError(last_error)
+    sulfur_x, sulfur_y, sulfur, links, dive_notes = selected
+    if (sulfur_x, sulfur_y) != default_origin:
+        emit(
+            f"  SULFUR SITE: relocated deferred sulfur stage from "
+            f"{default_origin} to ({sulfur_x}, {sulfur_y})"
+        )
+    for fluid, dive_count in dive_notes:
+        emit(
+            f"  FLUID ROUTE: {fluid} dives under "
+            f"{dive_count} blocked tile(s) with pipe-to-ground "
+            "instead of detouring"
+        )
 
     power, machines = _split_plan_power(sulfur)
     packets = [

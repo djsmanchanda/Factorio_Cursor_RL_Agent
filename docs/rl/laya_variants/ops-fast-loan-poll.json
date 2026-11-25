@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-fast-loan-poll",
+  "description": "Single-factor throughput lever: cut synchronous _submit_bootstrap_loan polling sleep from 5.0s to 0.75s (180 game ticks at 4x) to reclaim the 33-46% wall-time spent waiting inside temporary_mall_batch refusals.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_fast_loan_poll": true
+  }
+}
