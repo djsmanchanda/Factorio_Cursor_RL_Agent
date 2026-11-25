@@ -97,6 +97,65 @@ def tree_hash(root):
     return result.hexdigest()
 
 
+_OCCUPANCY_CACHE: dict[Path, tuple[tuple[int, int, int, int], int]] = {}
+_OCCUPANCY_CACHE_LIMIT = 512
+_PROJECTION_SYNCED: dict[Path, tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None]] = {}
+_RUNTIME_KEYS = frozenset({'update_threads', 'cpu_affinity', 'nice', 'python_nice'})
+
+
+def _file_sig(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _validate_runtime(runtime, label='runtime'):
+    if runtime is None:
+        return {}
+    if not isinstance(runtime, dict):
+        raise ValueError(f'{label} must be a mapping')
+    unknown = set(runtime) - _RUNTIME_KEYS
+    if unknown:
+        raise ValueError(f'{label} has unsupported keys: {", ".join(sorted(unknown))}')
+    threads = runtime.get('update_threads')
+    if threads is not None and (type(threads) is not int or not 1 <= threads <= 64):
+        raise ValueError(f'{label}.update_threads must be an integer in 1..64')
+    affinity = runtime.get('cpu_affinity')
+    if affinity is not None and (not isinstance(affinity, str) or not affinity.strip()):
+        raise ValueError(f'{label}.cpu_affinity must be a nonempty string')
+    for field in ('nice', 'python_nice'):
+        val = runtime.get(field)
+        if val is not None and (type(val) is not int or not 0 <= val <= 19):
+            raise ValueError(f'{label}.{field} must be an integer in 0..19')
+    return dict(runtime)
+
+
+def _runtime_settings(spec, arm):
+    merged = _validate_runtime(spec.get('runtime'), 'runtime')
+    arm_cfg = (spec.get('arms') or {}).get(arm) or {}
+    merged.update(_validate_runtime(arm_cfg.get('runtime'), f'arms.{arm}.runtime'))
+    return merged
+
+
+def _cohort_occupied(path: Path) -> int:
+    sig = _file_sig(path)
+    if sig is None:
+        return 0
+    cached = _OCCUPANCY_CACHE.get(path)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    data = read(path)
+    jobs = data if isinstance(data, list) else data.get('jobs', [])
+    count = sum(bool(j.get('admission_reserved')) or j.get('status') in {'preparing', 'running'}
+                for j in jobs if isinstance(j, dict))
+    if len(_OCCUPANCY_CACHE) >= _OCCUPANCY_CACHE_LIMIT:
+        _OCCUPANCY_CACHE.clear()
+    _OCCUPANCY_CACHE[path] = (sig, count)
+    return count
+
+
 def may_admit(registry, now, *, available_gb=None):
     """Caller must hold the same admission lock as the frozen cohort runners."""
     try:
@@ -108,10 +167,7 @@ def may_admit(registry, now, *, available_gb=None):
         for path in registry.glob('*/job-status.json'):
             if path.parent.name.startswith('_host-scheduler'):
                 continue
-            data = read(path)
-            jobs = data if isinstance(data,list) else data.get('jobs', [])
-            occupied += sum(bool(j.get('admission_reserved')) or j.get('status') in {'preparing', 'running'}
-                            for j in jobs)
+            occupied += _cohort_occupied(path)
         if available_gb is None:
             for line in Path('/proc/meminfo').read_text().splitlines():
                 if line.startswith('MemAvailable:'):
@@ -206,7 +262,10 @@ def enqueue(repo, registry, spec):
     speed = spec.setdefault('game_speed', DEFAULT_GAME_SPEED)
     if type(speed) not in (int, float) or not .25 <= speed <= 8:
         raise ValueError('Game speed must be 0.25..8')
+    _validate_runtime(spec.get('runtime'), 'runtime')
     for _arm, _config in (spec.get('arms') or {}).items():
+        if isinstance(_config, dict):
+            _validate_runtime(_config.get('runtime'), f'arms.{_arm}.runtime')
         _target = (_config or {}).get('research_target')
         if _target is not None and (
                 not isinstance(_target, str)
@@ -685,14 +744,23 @@ def _publish(root, mutate, min_interval=0.0):
     with lock(root/'status.lock'):
         status, seq, plan = laya_status_journal.load(root)
         projection = root/'job-status.json'
-        try:
-            projected = read(projection)
-        except FileNotFoundError:
-            projected = None
-        except (OSError, ValueError) as exc:
-            raise laya_status_journal.JournalUnavailable(f'status projection unavailable: {exc}') from exc
-        if projected != status:
-            atomic_json(projection, status)
+        journal_path = root/'job-status.journal.jsonl'
+        proj_key = projection.resolve()
+        proj_sig = _file_sig(projection)
+        journal_sig = _file_sig(journal_path)
+        synced = _PROJECTION_SYNCED.get(proj_key)
+        if proj_sig is None or synced != (proj_sig, journal_sig):
+            try:
+                projected = read(projection)
+            except FileNotFoundError:
+                projected = None
+            except (OSError, ValueError) as exc:
+                raise laya_status_journal.JournalUnavailable(f'status projection unavailable: {exc}') from exc
+            if projected != status:
+                atomic_json(projection, status)
+                proj_sig = _file_sig(projection)
+            if proj_sig is not None:
+                _PROJECTION_SYNCED[proj_key] = (proj_sig, journal_sig)
         previous = copy.deepcopy(status)
         value = mutate(status)
         if (isinstance(value, str) and value in WAITING_OUTCOMES
@@ -705,6 +773,10 @@ def _publish(root, mutate, min_interval=0.0):
                 [job for job in status['jobs'] if not job.get('legacy_status_missing')])
         laya_status_journal.append(root, previous, status, seq, plan)
         atomic_json(root/'job-status.json', status)
+        new_proj_sig = _file_sig(projection)
+        new_journal_sig = _file_sig(journal_path)
+        if new_proj_sig is not None:
+            _PROJECTION_SYNCED[proj_key] = (new_proj_sig, new_journal_sig)
         return value
 
 
@@ -828,6 +900,7 @@ def _execute_job(root, executor, spec, freeze, job):
             boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip() or None
         except OSError:
             boot_id = None
+        runtime_cfg = _runtime_settings(spec, job['arm'])
         attempt = {'version':1, 'id':attempt_id, 'started':time.time(),
                    'boot_id':boot_id, 'coordinator':{'pid':os.getpid(),
                    'creation_token':runner_process._process_creation_token(os.getpid())},
@@ -835,7 +908,9 @@ def _execute_job(root, executor, spec, freeze, job):
                    'frozen_identity':{'arm':identity, 'source_sha256':freeze.get('source_sha256'),
                        'mods_sha256':freeze.get('mods_sha256'), 'engine_sha256':freeze.get('engine_sha256'),
                        'spec_sha256':freeze.get('spec_sha256'), 'bundle_sha256':job.get('bundle_sha256')},
-                   'mission':mission_settings(spec, job['arm']), 'invocations':[], 'outcome':None}
+                   'mission':mission_settings(spec, job['arm']),
+                   **({'runtime': runtime_cfg} if runtime_cfg else {}),
+                   'invocations':[], 'outcome':None}
         def begin(status):
             row = next(j for j in status['jobs'] if j['id'] == job['id'])
             row.setdefault('attempts', []).append(attempt)
@@ -867,8 +942,8 @@ def _execute_job(root, executor, spec, freeze, job):
                 row = next(j for j in status['jobs'] if j['id'] == job['id'])
                 next(a for a in row['attempts'] if a['id'] == attempt_id)['mission'] = effective
             _publish(root, set_mission)
-            def execute(arguments):
-                command = base + arguments
+            def execute(arguments, *, nice=0):
+                command = (['nice', '-n', str(nice)] if nice else []) + base + arguments
                 receipt = {'phase':arguments[0], 'argv':command, 'cwd':str(code),
                            'started':time.time(), 'child_identity':None, 'runner_identity':None, 'outcome':None}
                 def add(status):
@@ -918,8 +993,15 @@ def _execute_job(root, executor, spec, freeze, job):
                 return completed
             restart = ['--restart-checkpoint', job['bundle']] if job['bundle'] else []
             common = ['--root',str(world),'--actions',ACTION_PATH]
+            prepare_runtime = []
+            if runtime_cfg.get('update_threads') is not None:
+                prepare_runtime += ['--update-threads', str(runtime_cfg['update_threads'])]
+            if runtime_cfg.get('cpu_affinity'):
+                prepare_runtime += ['--cpu-affinity', str(runtime_cfg['cpu_affinity'])]
+            if int(runtime_cfg.get('nice') or 0) > 0:
+                prepare_runtime += ['--nice', str(runtime_cfg['nice'])]
             execute(['prepare',*common,'--game-port',str(job['game_port']), '--rcon-port',str(job['rcon_port']),
-                     '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],*restart])
+                     '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],*prepare_runtime,*restart])
             verify_engine(world, freeze['engine_sha256'])
             _update_job(root, job['id'], {'status':'running','started':time.time()})
             run = ['run',*common,'--no-helper','--seed',str(job['seed']),
@@ -946,7 +1028,7 @@ def _execute_job(root, executor, spec, freeze, job):
             if effective['objective_mode'] != 'legacy_unspecified':
                 run += ['--objective-mode', effective['objective_mode']]
                 _update_job(root, job['id'], {'effective_mission': effective, 'run_command': base + run})
-            execute(run)
+            execute(run, nice=int(runtime_cfg.get('python_nice') or 0))
             if tracked_hash(code) != identity['code_sha256']:
                 raise ValueError('Frozen code changed during attempt')
             result = {'status':'completed', **collect_result(world,job)}
@@ -1025,9 +1107,15 @@ def run_campaign(root, *, workers=MAX_MIXED_WORKERS, executor=subprocess.run, ad
                 'coordinator_pid':os.getpid(), 'scheduler_source_sha256':sha(Path(__file__))})
         with ThreadPoolExecutor(max_workers=workers) as pool:
             active = set()
+            status_path = root/'job-status.json'
+            last_status_sig = None
+            queued = True
             while True:
-                status = read(root/'job-status.json')
-                queued = any(j['status']=='queued' for j in status['jobs'])
+                sig = _file_sig(status_path)
+                if sig is None or sig != last_status_sig:
+                    status = read(status_path)
+                    queued = any(j['status']=='queued' for j in status['jobs'])
+                    last_status_sig = sig
                 if not active and not queued:
                     finalize_checks(root, spec)
                     return 'complete'

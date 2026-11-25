@@ -186,7 +186,13 @@ EOF
 update-runner-threads-count=$UPDATE_THREADS
 EOF
   fi
-  cat > "$SERVER_SETTINGS" <<'EOF'
+  local autosave_line=""
+  if (( FLEET_MODE )); then
+    # Disposable headless fleet worlds never reload _autosaveN.zip; disabling
+    # periodic blocking autosaves avoids synchronized zlib + disk stalls.
+    autosave_line='  "autosave_interval": 0,'$'\n'
+  fi
+  cat > "$SERVER_SETTINGS" <<EOF
 {
   "name": "Factorio RL Linux Deterministic Server",
   "description": "Private isolated native Linux deterministic Factorio server",
@@ -194,7 +200,7 @@ EOF
   "game_password": "",
   "require_user_verification": false,
   "auto_pause": false,
-  "auto_pause_when_players_connect": false
+${autosave_line}  "auto_pause_when_players_connect": false
 }
 EOF
   cat > "$MODS_PATH/mod-list.json" <<'EOF'
@@ -414,6 +420,9 @@ start_server() {
     --start-server "$SAVE_PATH" --server-settings "$SERVER_SETTINGS" \
     --bind "127.0.0.1:$GAME_PORT" --rcon-bind "127.0.0.1:$RCON_PORT" \
     --rcon-password "$(<"$SECRET_PATH")" --console-log "$DATA_ROOT/logs/factorio-console.log")
+  if (( FLEET_MODE )); then
+    launch+=(--no-log-rotation)
+  fi
   if (( 10#$NICE_LEVEL > 0 )); then
     launch=(nice -n "$NICE_LEVEL" "${launch[@]}")
   fi

@@ -505,3 +505,73 @@ def test_cycle_publishes_admission_stalls_for_the_supervisor(tmp_path, monkeypat
                         root=tmp_path / "host", now=now)
     assert report["admission_stalls"][0]["job"] == "head" and "admission_stall" in report["observed_constraints"]
     assert json.loads((tmp_path / "host" / "target.json").read_text())["admission_stalls"] == report["admission_stalls"]
+
+
+def test_total_ups_scales_with_active_slots_and_prefers_higher_aggregate_ups(tmp_path):
+    # Measure 13 of 15 active 2x worlds (2 preparing/warming up): Total UPS must
+    # scale mean_UPS * active_slots instead of undercounting by sample count.
+    worlds = [world(tmp_path, f"w{i}", "speed=2.0", 110.0) for i in range(13)]
+    metrics = host.measure([host.Cohort("c", tmp_path, 0, 15, 20, 0, worlds)], window_s=180)
+    assert metrics["active_slots"] == 15
+    assert metrics["ups_samples"] == 13
+    assert metrics["total_ups"] == pytest.approx(55.0 * 15)
+    assert metrics["measured_total_ups"] == pytest.approx(110.0 * 15)
+
+    # 110 x 9 (990) -> 105 x 12 (1260): keep climbing when Total UPS increases.
+    config = _config(start_slots=9, max_slots=24, step=3, min_ups_p95=50.0, min_ups_p98=41.5,
+                     growth_margin_ups=0.0, min_total_ups_gain=0.0, window_seconds=60)
+    state = {"target": 9, "mode": "performance"}
+    t, reason, state = choose(config, state, _metrics(active_slots=9, ups_samples=8, ups_p95=55.0, ups_p98=54.0,
+                                                      ups_mean=55.0, total_ups=55.0 * 9), now=100)
+    assert (t, reason) == (12, "trial_increase")
+    t, reason, state = choose(config, state, _metrics(active_slots=12, ups_samples=10, ups_p95=52.5, ups_p98=51.0,
+                                                      ups_mean=52.5, total_ups=52.5 * 12), now=160)
+    assert (t, reason) == (12, "trial_window")
+    t, reason, state = choose(config, state, _metrics(active_slots=12, ups_samples=10, ups_p95=52.5, ups_p98=51.0,
+                                                      ups_mean=52.5, total_ups=52.5 * 12), now=220)
+    assert (t, reason) == (15, "trial_increase")
+    assert state["sweet_spot"] == 12
+
+    # 110 x 17 (1870) vs 100 x 18 (1800): revert to 17 when Total UPS drops.
+    config1 = _config(start_slots=17, max_slots=24, step=1, min_ups_p95=50.0, min_ups_p98=41.5,
+                      growth_margin_ups=0.0, min_total_ups_gain=0.0, window_seconds=60)
+    state1 = {"target": 17, "mode": "performance"}
+    t, reason, state1 = choose(config1, state1, _metrics(active_slots=17, ups_samples=15, ups_p95=55.0, ups_p98=54.0,
+                                                         ups_mean=55.0, total_ups=55.0 * 17), now=100)
+    assert (t, reason) == (18, "trial_increase")
+    t, reason, state1 = choose(config1, state1, _metrics(active_slots=18, ups_samples=15, ups_p95=50.0, ups_p98=49.0,
+                                                         ups_mean=50.0, total_ups=50.0 * 18), now=160)
+    assert (t, reason) == (18, "trial_window")
+    t, reason, state1 = choose(config1, state1, _metrics(active_slots=18, ups_samples=15, ups_p95=50.0, ups_p98=49.0,
+                                                         ups_mean=50.0, total_ups=50.0 * 18), now=220)
+    assert (t, reason) == (17, "sweet_spot")
+    assert state1["sweet_spot"] == 17
+
+
+def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files(tmp_path, monkeypatch):
+    import os
+    import time
+
+    registry = tmp_path / "experiments"
+    archived = registry / "laya-archived"
+    archived.mkdir(parents=True)
+    archived_status = archived / "job-status.json"
+    archived_status.write_text("{not-json-must-not-be-read", encoding="utf-8")
+    (archived / "regression.json").write_text(json.dumps({
+        "until": "2099-01-01T00:00:00+05:30", "game_port_base": 21000, "rcon_port_base": 21300,
+    }), encoding="utf-8")
+    (archived / "coordinator-health.json").write_text(json.dumps({"state": "stopped", "pid": 999999}), encoding="utf-8")
+    old = time.time() - 7200
+    os.utime(archived_status, (old, old))
+
+    read_calls = []
+    real_read = host._read_json
+    def spy_read(path, fallback):
+        read_calls.append(path)
+        return real_read(path, fallback)
+    monkeypatch.setattr(host, "_read_json", spy_read)
+
+    assert host.discover(registry, stale_seconds=900) == []
+    assert archived_status not in read_calls
+    assert host.admission_stalls(registry, time.time(), process_start=lambda pid: None) == []
+    assert archived_status not in read_calls

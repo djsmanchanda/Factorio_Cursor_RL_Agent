@@ -138,3 +138,35 @@ def test_reset_writes_a_verified_episode_manifest(tmp_path: Path) -> None:
     assert 'rm -f "$SOURCE_SAVE"' not in MANAGER.read_text(encoding="utf-8")
     manager_source = MANAGER.read_text(encoding="utf-8")
     assert 'sync_mod\n  mkdir -p "$DATA_ROOT/saves/backups"' in manager_source
+
+
+def test_fleet_mode_disables_autosaves_and_log_rotation_without_affecting_standalone_mode(tmp_path: Path) -> None:
+    source = tmp_path / "source.zip"
+    source.write_bytes(b"immutable-source")
+    runtime = tmp_path / "runtime"
+    (runtime / "bin/x64").mkdir(parents=True)
+    (runtime / "data/base").mkdir(parents=True)
+    fake_bin = runtime / "bin/x64/factorio"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n")
+    fake_bin.chmod(0o755)
+
+    fleet_root = tmp_path / "fleet"
+    subprocess.run([
+        "bash", str(MANAGER), "bootstrap", "--fleet-mode",
+        "--root", str(fleet_root), "--runtime-root", str(runtime),
+        "--source-save", str(source), "--update-threads", "1",
+    ], check=True, capture_output=True, text=True)
+    fleet_settings = json.loads((fleet_root / "server-settings.json").read_text())
+    assert fleet_settings["autosave_interval"] == 0
+    assert "update-runner-threads-count=1" in (fleet_root / "config.ini").read_text()
+
+    standalone_root = tmp_path / "standalone"
+    subprocess.run([
+        "bash", str(MANAGER), "bootstrap",
+        "--root", str(standalone_root), "--runtime-root", str(runtime),
+        "--gui-mods", str(tmp_path / "gui-mods"),
+        "--source-save", str(source),
+    ], check=True, capture_output=True, text=True)
+    standalone_settings = json.loads((standalone_root / "server-settings.json").read_text())
+    assert "autosave_interval" not in standalone_settings
+    assert '--no-log-rotation' in MANAGER.read_text(encoding="utf-8")
