@@ -1127,7 +1127,9 @@ def run_campaign(root, *, workers=MAX_MIXED_WORKERS, executor=subprocess.run, ad
     with lock(root/'coordinator.lock'), laya_coordinator_health.coordinator_health(root):
         recover(root)
         spec = read(root/'regression.json')
-        validate_port_ranges(spec, len(read(root/'job-status.json')['jobs']))
+        # The ephemeral-range guard is a freeze-time rule; a cohort frozen before it keeps its
+        # window (the host reserves 40000-46999 from ephemeral allocation for those).
+        validate_port_ranges(spec, len(read(root/'job-status.json')['jobs']), reject_ephemeral=False)
         workers = cohort_workers(spec, workers, adaptive=adaptive)
         if adaptive:
             atomic_json(root/'dispatch-control.json', {'mode':'host-adaptive', 'pool_max':workers,

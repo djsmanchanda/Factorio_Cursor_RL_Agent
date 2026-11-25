@@ -884,3 +884,18 @@ def test_runtime_settings_forward_update_threads_and_python_nice_and_reject_inva
     assert seen[1][:3] == ['nice', '-n', '5']
     job = scheduler.read(root / 'job-status.json')['jobs'][0]
     assert job['attempts'][0]['runtime'] == {'update_threads': 1, 'python_nice': 5}
+
+
+def test_a_cohort_frozen_in_the_ephemeral_range_still_starts(tmp_path, monkeypatch):
+    # The guard applies when freezing; ackit-198 (44000/44300, frozen before it) must keep running.
+    monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (32768, 60999))
+    monkeypatch.setattr(scheduler, 'recover', lambda root: None)
+    atomic_json(tmp_path/'regression.json', {'game_port_base': 44000, 'rcon_port_base': 44300})
+    atomic_json(tmp_path/'job-status.json', {'jobs': [{'status': 'queued'}] * 198})
+    class Reached(Exception):
+        pass
+    def stop(*_args, **_kwargs):
+        raise Reached
+    monkeypatch.setattr(scheduler, 'cohort_workers', stop)
+    with pytest.raises(Reached):
+        scheduler.run_campaign(tmp_path)
