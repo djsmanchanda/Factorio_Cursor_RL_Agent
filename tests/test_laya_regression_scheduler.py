@@ -148,7 +148,7 @@ def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_
     spec = {'name':'regression-test','arms':{arm:{'revision':'HEAD'} for arm in arms},
         'seeds':[1,2], 'max_game_ticks':1000,'trial_wall_seconds':60,'until':'2099-01-01T00:00:00+00:00',
         'source_save':str(source),'mods_source':str(mods),'python':sys.executable,
-        'factorio_binary':sys.executable, 'after':['predecessor'], 'game_port_base':49100,'rcon_port_base':49200}
+        'factorio_binary':sys.executable, 'after':['predecessor'], 'game_port_base':29100,'rcon_port_base':29200}
     if contract is not None:
         spec['experiment_contract'] = contract
     spec.update(spec_updates or {})
@@ -338,9 +338,9 @@ def test_collect_result_preserves_live_mission_and_initial_eligibility(tmp_path)
 
 
 @pytest.mark.parametrize('field', ['game_port_base', 'rcon_port_base'])
-@pytest.mark.parametrize('base', [0, 65533, 65600, True, '49100'])
+@pytest.mark.parametrize('base', [0, 65533, 65600, True, '29100'])
 def test_invalid_port_range_rejected_before_freeze(tmp_path, field, base):
-    spec = {'game_port_base': 49100, 'rcon_port_base': 49200, field: base}
+    spec = {'game_port_base': 29100, 'rcon_port_base': 29200, field: base}
     with pytest.raises(ValueError, match=field):
         scheduler.validate_port_ranges(spec, 4, tmp_path/'registry')
     assert not (tmp_path/'registry').exists()
@@ -349,15 +349,15 @@ def test_invalid_port_range_rejected_before_freeze(tmp_path, field, base):
 def test_ports_conflict_only_with_same_protocol_or_unreleased_worlds(tmp_path):
     registry = tmp_path/'registry'
     root = registry/'old'
-    atomic_json(root/'regression.json', {'game_port_base': 50000, 'rcon_port_base': 51000})
+    atomic_json(root/'regression.json', {'game_port_base': 20000, 'rcon_port_base': 21000})
     atomic_json(root/'freeze.json', {'planned_jobs': 4})
     atomic_json(root/'job-status.json', {'jobs': [{'status': 'running'}]})
-    spec = {'game_port_base': 50002, 'rcon_port_base': 52000}
+    spec = {'game_port_base': 20002, 'rcon_port_base': 22000}
     with pytest.raises(ValueError, match='overlaps old'):
         scheduler.validate_port_ranges(spec, 4, registry)
     scheduler.validate_port_ranges({**spec, 'after': ['old']}, 4, registry)
     # UDP and TCP can use the same numeric port. Bounds are inclusive.
-    scheduler.validate_port_ranges({'game_port_base': 51000, 'rcon_port_base': 50000}, 4, registry)
+    scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 20000}, 4, registry)
     scheduler.validate_port_ranges({'game_port_base': 65532, 'rcon_port_base': 65532}, 4)
     atomic_json(root/'job-status.json', {'jobs': [{'status': 'completed', 'world': 'owned'}]})
     with pytest.raises(ValueError, match='overlaps old'):
@@ -817,3 +817,11 @@ def test_assignment_checkpoint_order_survives_input_relocation_at_freeze(tmp_pat
     monkeypatch.setattr(scheduler, 'ports_free', lambda *a: True)
     assert scheduler._reserve_job(root)[2]['id'] == plan[0]['id']
     assert report(root)['experiment_contract']['state'] == 'valid_declared'
+
+
+def test_cohort_port_windows_default_to_below_the_ephemeral_range(monkeypatch):
+    monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (32768, 60999))
+    with pytest.raises(ValueError, match='ephemeral'):
+        scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198)
+    scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 21300}, 198)
+    scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198, reject_ephemeral=False)

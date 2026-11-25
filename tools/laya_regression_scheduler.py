@@ -413,7 +413,7 @@ def ephemeral_port_overlap(spec, planned_jobs, ephemeral=None) -> list[str]:
     return overlaps
 
 
-def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=False):
+def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=True):
     """Reject impossible ranges before creating a freeze or reserving a world.
 
     Factorio game ports are UDP and RCON is TCP: equal port numbers across
@@ -432,7 +432,8 @@ def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=
         if eph_overlaps:
             raise ValueError(
                 f'Port range overlaps ephemeral outgoing ports {eph}: {", ".join(eph_overlaps)}; '
-                'pick non-ephemeral bases (e.g. 20000..31999 or 61000..65535)'
+                'pick bases below the ephemeral range (e.g. 20000..31999); random outgoing sockets '
+                'otherwise take cohort ports (2026-11-25: cloudflared held UDP 44048 and stalled ackit-198)'
             )
     if registry is None:
         return
