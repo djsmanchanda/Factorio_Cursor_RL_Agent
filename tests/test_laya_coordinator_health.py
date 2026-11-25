@@ -233,7 +233,7 @@ def test_run_campaign_pulses_during_blocked_executor(tmp_path, monkeypatch):
         return 'completed'
     monkeypatch.setattr(health, 'atomic_json', record)
     monkeypatch.setattr(scheduler, 'recover', lambda root: None)
-    monkeypatch.setattr(scheduler, 'validate_port_ranges', lambda *args: None)
+    monkeypatch.setattr(scheduler, 'validate_port_ranges', lambda *args, **kwargs: None)
     monkeypatch.setattr(scheduler, '_reserve_job', lambda root: ())
     monkeypatch.setattr(scheduler, '_execute_job', execute)
     real_context = health.coordinator_health
