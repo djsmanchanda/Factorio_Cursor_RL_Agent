@@ -247,7 +247,11 @@ sync_mod_copy() {
   [[ "$target_root" != "/" ]] || die "refusing to deploy a mod directly under /"
   mkdir -p "$target_root"
   rm -rf "$target_root/$mod_name"
-  cp -a "$REPO_ROOT/$source_name" "$target_root/$mod_name"
+  if (( FLEET_MODE )); then
+    cp -a --reflink=auto "$REPO_ROOT/$source_name" "$target_root/$mod_name"
+  else
+    cp -a "$REPO_ROOT/$source_name" "$target_root/$mod_name"
+  fi
 }
 
 deploy_if_required() {
@@ -305,7 +309,11 @@ bootstrap() {
   assert_stopped
   mkdir -p "$DATA_ROOT/saves"
   if [[ ! -f "$SAVE_PATH" ]]; then
-    cp -p "$SOURCE_SAVE" "$SAVE_PATH"
+    if (( FLEET_MODE )); then
+      cp --reflink=auto -p "$SOURCE_SAVE" "$SAVE_PATH"
+    else
+      cp -p "$SOURCE_SAVE" "$SAVE_PATH"
+    fi
   fi
   sync_mod
   ensure_secret

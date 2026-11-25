@@ -607,6 +607,33 @@ def scoped_stop(code, world, python, runtime_root=None):
             continue
 
 
+def _prune_terminal_world_scratch(world: Path) -> None:
+    """Remove disposable post-stop runtime copies while preserving all diagnostic evidence.
+
+    Keeps evidence/*, logs/*, server/logs/*, server/factorio-current.log,
+    server/script-output/operation-invocations-*, manifest.json, and initial-state.json.
+    Removes only duplicated saves, autosaves, ephemeral saved-world queries, and
+    per-world mod/script copies already anchored by manifest hashes and arms/*/code.
+    """
+    if not world.exists():
+        return
+    for file_path in (world / 'baseline.zip', world / 'server/saves/mod_playground.zip'):
+        try:
+            file_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    saves_dir = world / 'server/saves'
+    if saves_dir.is_dir():
+        for autosave in saves_dir.glob('_autosave*.zip'):
+            try:
+                autosave.unlink(missing_ok=True)
+            except OSError:
+                pass
+    for dir_path in (world / 'server/script-output/laya_saved_world', world / 'frozen', world / 'server/mods'):
+        if dir_path.is_dir():
+            shutil.rmtree(dir_path, ignore_errors=True)
+
+
 def collect_result(world, job):
     latches, final, errors, observations, summary, research = {}, None, [], [], {}, None
     observed_mission, initial_eligibility = None, None
@@ -1063,6 +1090,7 @@ def _execute_job(root, executor, spec, freeze, job):
         try:
             _publish(root, terminal)
             scoped_stop(code, world, spec['python'], Path(spec['factorio_binary']).resolve().parents[2])
+            _prune_terminal_world_scratch(world)
             _update_job(root, job['id'], {'admission_reserved':False,'cleanup_completed':True,
                 'runner_exited':time.time(), 'server_seconds':time.time()-job['preparation_started']})
         except BaseException as cleanup_error:

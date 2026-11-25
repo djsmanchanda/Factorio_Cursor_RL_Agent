@@ -641,7 +641,7 @@ def _training_record(path: Path, **fields: Any) -> None:
 
 def _append(path: Path, record: Mapping) -> None:
     with path.open("a") as out:
-        out.write(json.dumps(record, sort_keys=True) + "\n")
+        out.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def _stock(facts: Mapping) -> dict[str, int]:
