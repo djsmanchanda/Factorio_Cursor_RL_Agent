@@ -899,3 +899,22 @@ def test_a_cohort_frozen_in_the_ephemeral_range_still_starts(tmp_path, monkeypat
     monkeypatch.setattr(scheduler, 'cohort_workers', stop)
     with pytest.raises(Reached):
         scheduler.run_campaign(tmp_path)
+
+
+def test_a_wound_up_predecessor_releases_its_successor(tmp_path, monkeypatch):
+    # 2026-11-26: scaleup-200c's 9 never-started rows (cancelled_before_start, no world) held the factorial back.
+    registry = tmp_path/'registry'
+    old = registry/'old'
+    world = tmp_path/'world'
+    atomic_json(world/'manifest.json', {'game_port': 1, 'rcon_port': 1})
+    done = {'id': 'a', 'status': 'completed', 'cleanup_completed': True, 'world': str(world)}
+    skipped = {'id': 'b', 'status': 'cancelled_before_start'}
+    atomic_json(old/'freeze.json', {'planned_jobs': 2})
+    atomic_json(old/'planned-jobs.json', {'jobs': [{'id': 'a'}, {'id': 'b'}]})
+    atomic_json(old/'job-status.json', {'jobs': [done, skipped]})
+    monkeypatch.setattr(scheduler.subprocess, 'check_output', lambda *a, **k: 'inactive\n')
+    monkeypatch.setattr(scheduler, 'ports_free', lambda game, rcon: True)
+    assert scheduler.predecessors_done(registry, ['old'])
+    # A started job still needs its cleanup receipt and its world checked.
+    atomic_json(old/'job-status.json', {'jobs': [done, {**skipped, 'world': str(world)}]})
+    assert not scheduler.predecessors_done(registry, ['old'])

@@ -177,6 +177,11 @@ def may_admit(registry, now, *, available_gb=None):
         return False
 
 
+def _never_started(job):
+    """A job closed out before admission (wind-up or refreeze) never had a world to clean up."""
+    return job.get('status') == 'cancelled_before_start' and not job.get('world')
+
+
 def predecessors_done(registry, names):
     for name in names:
         try:
@@ -190,7 +195,7 @@ def predecessors_done(registry, names):
                 plan = read(registry/name/'planned-jobs.json')['jobs']
                 if (len(jobs) != freeze['planned_jobs'] or len({j['id'] for j in jobs}) != len(jobs)
                         or {j['id'] for j in jobs} != {j['id'] for j in plan}
-                        or not all(j.get('cleanup_completed') for j in jobs)):
+                        or not all(j.get('cleanup_completed') or _never_started(j) for j in jobs)):
                     return False
                 unit = freeze.get('unit', name+'.service')
                 active = subprocess.check_output(['systemctl','--user','show',unit,'-p','ActiveState','--value'],text=True).strip()
@@ -198,6 +203,8 @@ def predecessors_done(registry, names):
                     return False
                 configs = set()
                 for job in jobs:
+                    if _never_started(job):
+                        continue  # a wound-up cohort's unstarted rows own no world, ports or process
                     world = Path(job['world'])
                     configs.add(str(world/'server/config.ini').encode())
                     manifest = read(world/'manifest.json')
