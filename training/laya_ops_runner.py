@@ -763,6 +763,16 @@ def gated_plates(board: Mapping | None) -> dict[str, dict]:
     return gates
 
 
+def without_families(menu: dict, families) -> dict:
+    """Drop ``families`` options and their need references; every other option is untouched."""
+    dropped = {o["option_id"] for o in menu.get("options") or () if o.get("family") in families}
+    if not dropped:
+        return menu
+    return {**menu, "options": [o for o in menu["options"] if o["option_id"] not in dropped],
+            "needs": [{**need, "options": [i for i in need.get("options") or () if i not in dropped]}
+                      for need in menu.get("needs") or ()]}
+
+
 def apply_plate_capacity_gate(menu: dict, board: Mapping | None, recipes: Mapping | None, *,
                               enabled: bool = False,
                               emit: Callable[[str], None] = lambda _line: None) -> dict:
@@ -1281,7 +1291,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     ``carried`` seeds the history with an earlier segment's lifecycle receipts when a fresh controller is
     restarted on the same world; everything else starts fresh.
     """
-    from training.laya_mission_capabilities import ELIGIBILITY_VERSION, FAMILIES, observe_start_and_research, refusal_message, validate_mode
+    from training.laya_mission_capabilities import (ELIGIBILITY_VERSION, FAMILIES, NOT_ATTEMPTED_BY_CONTRACT,
+                                                    observe_start_and_research, refusal_message, validate_mode)
     validate_mode(objective_mode, settings.research_target)
     from training.laya_ops import DeterministicSession
     journal.parent.mkdir(parents=True, exist_ok=True)
@@ -1323,6 +1334,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                          "eligibility_version": ELIGIBILITY_VERSION,
                          "research_target": settings.research_target,
                          "operation_families": FAMILIES if settings.research_target else []}
+    measurement_only = objective_mode == "measurement_only"
+    if measurement_only:  # Research and C7 labs are out of scope, not failed: say so in every summary.
+        effective_mission["research_status"] = NOT_ATTEMPTED_BY_CONTRACT
     summary["effective_mission"] = effective_mission
     from orchestrator.runtime_component_manifest import build_manifest, install_manifest
     from training.laya_ops_checkpoint import VERSION as OPS_RESTART_VERSION
@@ -1629,6 +1643,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         add_service_kit_facts(menu, results, stock)
         if settings.ops_plate_capacity_gate:
             menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
+        if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
+            menu = without_families(menu, FAMILIES)
         compact = compact_status(board)
         catalog = OPS_CATALOG if settings.catalog == Settings().catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)

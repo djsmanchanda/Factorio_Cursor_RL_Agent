@@ -1,5 +1,7 @@
 # Path: tests/test_laya_land_grid.py | Purpose: Protect the grid land model: anchored parcels, corridor lattice, ore/smelt/mall assignment.
 
+import pytest
+
 from training.laya_land_grid import CORRIDOR, PITCH, allocate, grid_plan_options, grid_origin, in_corridor, interior, parcel_of
 from training.laya_site_plan import reservation_reason
 
@@ -70,6 +72,34 @@ def test_wide_survey_merges_chunked_results_and_plans_oil_parcels():
     assert found["-4:-1"]["crude-oil"] == {"tiles": 12, "amount": 3600}
     assert survey_ore_parcels(found, (0, 0)) == {(-4, -1): "crude-oil", (1, 0): "iron-ore"}  # 160 iron tiles
     assert survey_ore_parcels({"9:9": {"iron-ore": {"tiles": 500, "amount": 1}}}, (0, 0)) == {}  # beyond PLAN_RADIUS
+
+
+def test_wide_survey_reads_the_requested_surface():
+    from training.laya_land_grid import survey, survey_lua
+    assert 'game.surfaces["nauvis"]' in survey_lua((0, 0), (0, 0, 256, 256))  # default unchanged
+    calls = []
+    survey(lambda lua: calls.append(lua) or "{}", (0, 0), 128, surface="vulcanus")
+    assert calls and all('game.surfaces["vulcanus"]' in lua and "nauvis" not in lua for lua in calls)
+
+
+@pytest.mark.parametrize("name", ["münchen", 'say "hi"\\dir\n\r\t\x019\x00\x7f'])
+def test_wide_survey_lua_runs_for_any_surface_name(name):
+    """The generated Lua parses and resolves the exact surface, Unicode or hostile; JSON escapes would not."""
+    lupa = pytest.importorskip("lupa")
+    from training.laya_land_grid import survey_lua
+    lua = lupa.LuaRuntime()
+    lua.execute("""
+        printed = nil
+        rcon = {print=function(v) printed = v end}
+        helpers = {table_to_json=function(t) return t end}
+        game = {surfaces={}}
+        function resource_surface()
+          return {find_entities_filtered=function(_filter)
+            return {{name='iron-ore', position={x=1, y=2}, amount=7}} end}
+        end""")
+    lua.globals().game.surfaces[name] = lua.eval("resource_surface()")
+    lua.execute(survey_lua((0, 0), (0, 0, 256, 256), name).removeprefix("/sc "))
+    assert lua.eval("printed['0:0']['iron-ore'].tiles") == 1
 
 
 def test_built_parcels_stay_inside_the_action_area():

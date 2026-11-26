@@ -117,6 +117,7 @@ _LUA_NODE_FRAGMENTS = {
     "test_checkpoint_observer.py::test_neighboring_district",
     "test_checkpoint_observer.py::test_item_production_uses_surface_item_statistics",
     "test_bootstrap_supply.py::test_generated_seed_lua_is_syntactically_valid",
+    "test_laya_land_grid.py::test_wide_survey_lua_runs_for_any_surface_name",
 }
 _LOOPBACK_NODE_FRAGMENTS = {
     "test_observatory_control.py::test_training_control_endpoints",

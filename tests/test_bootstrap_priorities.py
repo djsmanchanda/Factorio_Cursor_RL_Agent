@@ -64,9 +64,12 @@ def test_belt_cell_preps_before_any_plate_extraction(monkeypatch) -> None:
     }]
     assert builder._BELT_CELL_PREP_KEY in prepped
 
-    # Once prepped, the caller's gate skips it entirely.
-    skipped = builder._BELT_CELL_PREP_KEY in prepped and False
-    assert not skipped
+    # Once prepped, a later pass skips it without touching the cell again.
+    assert not builder._prep_the_belt_cell(
+        object(), object(), "nauvis", "player", prepped, {},
+        (3.0, -1.0), lambda _m: None,
+    )
+    assert len(calls) == 1
 
 
 def test_belt_cell_shortage_hands_the_pass_to_the_mall(monkeypatch) -> None:
@@ -189,6 +192,96 @@ def test_proven_electric_furnace_producer_unlocks_cap_after_demand_ends(
     assert builder._electric_furnace_producer_started(
         object(), "nauvis", "player",
     )
+
+
+class _FurnaceLineRcon:
+    """Answers the real ``find_line`` survey only if ``tier`` is requested."""
+
+    def __init__(self, tier: str, working: int, produced: int) -> None:
+        self.tier, self.working, self.produced = tier, working, produced
+        self.queries: list[str] = []
+
+    def command(self, lua: str) -> str:
+        self.queries.append(lua)
+        if f"'{self.tier}'" not in lua.split("local wanted=", 1)[1].split("}", 1)[0]:
+            return "0 0 0|0|0||?"
+        tiers = f"{self.tier}:{self.working}" if self.working else ""
+        return f"1 {self.working} 1.5:2.5 {self.produced}|1|0|{tiers}|?"
+
+
+@pytest.mark.parametrize(("tier", "working", "produced", "started"), [
+    ("assembling-machine-1", 1, 0, True),
+    ("assembling-machine-3", 0, 4, True),
+    ("assembling-machine-1", 0, 0, False),
+])
+def test_electric_furnace_producer_counts_every_assembler_tier(
+    tier, working, produced, started,
+) -> None:
+    """An AM1 or AM3 furnace line is the same producer as an AM2 one; an idle
+    line that never finished a furnace is not."""
+    client = _FurnaceLineRcon(tier, working, produced)
+
+    assert builder._electric_furnace_producer_started(
+        client, "nauvis", "player",
+    ) is started
+    assert len(client.queries) == 1
+    assert all(name in client.queries[0] for name in live_base.ASSEMBLER_TIERS)
+
+
+def _fresh_startup_caps(monkeypatch) -> None:
+    for name, value in (
+        ("_STARTUP_METAL_STARTERS_OBSERVED", False),
+        ("_STARTUP_MALL_LIMITS_RELEASED", False),
+        ("_STARTUP_MALL_LIMITS_RESUME_PROBE", False),
+        ("_STARTUP_MALL_LIMITS_RESUME_UNKNOWN", {}),
+    ):
+        monkeypatch.setattr(builder, name, value)
+    monkeypatch.setattr(builder, "_direct_plate_foundation_ready", lambda *_a: True)
+
+
+def test_resume_probe_releases_caps_when_both_starters_already_retired(
+    monkeypatch,
+) -> None:
+    """A mid-game save loads after both direct stacks retired: this process
+    never saw them, so the one-shot survey releases the caps on first pass."""
+    _fresh_startup_caps(monkeypatch)
+    surveyed: list[str] = []
+
+    def no_starter(_client, _surface, _force, recipe, *_a):
+        surveyed.append(recipe)
+        return None
+
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter", no_starter)
+
+    assert not builder._scarce_metal_startup(
+        SimpleNamespace(command=None), "nauvis", "player",
+    )
+    assert surveyed == ["iron-plate", "copper-plate"]
+    assert builder._STARTUP_MALL_LIMITS_RELEASED is True
+    assert builder._STARTUP_MALL_LIMITS_RESUME_UNKNOWN == {}
+
+
+def test_failed_resume_probe_keeps_caps_and_records_why(monkeypatch) -> None:
+    """A broken survey keeps the safe caps but is typed, not read as
+    'starters still running', and the one-shot probe does not repeat."""
+    _fresh_startup_caps(monkeypatch)
+    surveys: list[str] = []
+
+    def broken(_client, _surface, _force, recipe, *_a):
+        surveys.append(recipe)
+        raise RuntimeError("rcon survey timed out")
+
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter", broken)
+    client = SimpleNamespace(command=None)
+
+    assert builder._scarce_metal_startup(client, "nauvis", "player")
+    assert builder._STARTUP_MALL_LIMITS_RELEASED is False
+    assert builder._STARTUP_MALL_LIMITS_RESUME_UNKNOWN == {
+        "surface": "nauvis", "force": "player",
+        "reason": "RuntimeError: rcon survey timed out",
+    }
+    assert builder._scarce_metal_startup(client, "nauvis", "player")
+    assert surveys == ["iron-plate"]
 
 
 def test_prep_path_cap_deferral_queues_the_furnace_unlock(monkeypatch) -> None:

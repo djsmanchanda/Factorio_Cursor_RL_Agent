@@ -5,6 +5,8 @@ import sys
 
 ELIGIBILITY_VERSION = 'initial-research-eligibility-v1'
 FAMILIES = ['research_select', 'research_labs', 'scale_production']
+# Research/lab status on a measurement_only run: absent by contract, not failed.
+NOT_ATTEMPTED_BY_CONTRACT = 'not_attempted_by_contract'
 MANIFEST = {'version': 1, 'runners': {'tools/run_laya_mixed.py': {
     'objective_modes': ['measurement_only', 'research_completion'],
     'operation_families': FAMILIES, 'actions': 'deterministic'}}}

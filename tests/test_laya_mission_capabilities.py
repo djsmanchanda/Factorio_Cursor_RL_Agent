@@ -78,6 +78,78 @@ def test_runner_rejects_contradictory_mission_before_opening_a_session(tmp_path,
     assert not (tmp_path/'journal.jsonl').exists()
 
 
+MISSION = ('research_select', 'research_labs', 'scale_production')
+
+
+def _mission_injected_run(tmp_path, mode, *, wait_only=False):
+    """Run three ops decisions while a menu builder slips mission-family options in; record every offered menu.
+
+    ``wait_only`` turns every non-wait option into a mission family, so a guarded menu keeps only waits.
+    """
+    from training.laya_guided_policy import GuidedPolicy
+    from training.laya_ops_runner import run
+    from tests.test_laya_ops_runner import FakeSession, FakeWorld
+
+    injected = []
+
+    class Session(FakeSession):
+        def preview_options(self, menu, _economics):
+            if wait_only:
+                for index, option in enumerate(o for o in menu['options'] if o['family'] != 'wait'):
+                    option['family'] = MISSION[index % len(MISSION)]
+                    injected.append(option['option_id'])
+                return menu
+            template = menu['options'][0]
+            for family in MISSION:
+                option_id = f'op.{family}.injected'
+                menu['options'].append({**template, 'option_id': option_id, 'family': family})
+                next(n for n in menu['needs'] if template['option_id'] in n['options'])['options'].append(option_id)
+                injected.append(option_id)
+            return menu
+
+    offered = []
+
+    class Recording(GuidedPolicy):
+        def choose(self, state, menu):
+            offered.append(({o['family'] for o in menu['options']},
+                            {o['option_id'] for o in menu['options']} | {i for n in menu['needs'] for i in n['options']}))
+            return super().choose(state, menu)
+
+    world, session = FakeWorld(), Session()
+    summary = run(world, Recording(1), journal=tmp_path / 'journal.jsonl', decisions=3, measure_ticks=600, seed=1,
+                  run_id='measure', session=session, objective_mode=mode)
+    assert len(offered) == 3 and injected  # the injection really happened on every decision
+    return summary, offered, set(injected), world, session
+
+
+@pytest.mark.parametrize('mode', ['measurement_only', None])
+def test_measurement_only_runner_never_offers_research_or_labs(tmp_path, mode):
+    """A measurement_only run never offers a mission family, even one a builder slips in, and reports research as
+    not attempted by contract; a legacy run (the control) still sees the injected options."""
+    import json
+    from training.laya_mission_capabilities import NOT_ATTEMPTED_BY_CONTRACT
+    summary, offered, injected, _world, _session = _mission_injected_run(tmp_path, mode)
+    if mode is None:
+        assert all(set(MISSION) <= families and injected <= ids for families, ids in offered)
+        assert 'research_status' not in summary['effective_mission']
+        return
+    assert not any(set(MISSION) & families or injected & ids for families, ids in offered)
+    assert summary['effective_mission']['operation_families'] == []
+    assert summary['effective_mission']['research_status'] == NOT_ATTEMPTED_BY_CONTRACT
+    start = next(row for row in map(json.loads, (tmp_path / 'journal.jsonl').read_text().splitlines())
+                 if row['event'] == 'mission_start')
+    assert start['research_status'] == NOT_ATTEMPTED_BY_CONTRACT and start['operation_families'] == []
+
+
+def test_measurement_only_menu_reduced_to_waits_keeps_running(tmp_path):
+    """When the guard leaves only waits, the run still decides every step by waiting: no crash, no operation."""
+    start_tick = 1000
+    summary, offered, injected, world, session = _mission_injected_run(tmp_path, 'measurement_only', wait_only=True)
+    assert all(families == {'wait'} and not injected & ids for families, ids in offered)
+    assert summary['decisions'] == 3 and summary['failures'] == 0 and summary['stop'] == 'decision_budget'
+    assert session.calls == [] and world.tick > start_tick
+
+
 # --- C96d: a research target already complete in the save is refused before any decision ---
 C96D_SAVE = {"source_save": "/cohort/laya-c96d-c0-science3-2x-20261112/inputs/source.zip",
              "source_sha256": "347eba65065014f82261330d84d5ca2fa3e3427cad3ab18dcfdf496dd9c442b0"}
