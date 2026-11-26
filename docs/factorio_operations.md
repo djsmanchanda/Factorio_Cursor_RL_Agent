@@ -18,11 +18,14 @@ Current paths:
 
 Never infer the server or port from a default. Confirm the process, listening game/RCON ports, save, loaded mod version, surface, force, and server-owned `script-output` path.
 
-The current runtime target is **Factorio 2.1.23**, with the executable and all
-bundled mods from that same release. The [2.1.21 handoff](Factorio_2.1.21_Upgrade.md)
-remains historical rollback evidence. Historical 2.1.20/2.1.21 experiments
-retain their runtime identity; do not rewrite their manifests or pool them with
-new-version results.
+The current native runtime is **Factorio 2.1.24 (build 87808)**, with the
+executable and all bundled data from that same release (details under
+[Engine version and rollback](#engine-version-and-rollback)). Some frozen
+2.1.23-era cohorts select it through a private directory still labelled
+`factorio-2.1.23`; that label is not the engine version. The
+[2.1.21 handoff](archive/Factorio_2.1.21_Upgrade.md) remains historical rollback
+evidence. Historical 2.1.20–2.1.23 experiments retain their runtime identity;
+do not rewrite their manifests or pool them with new-version results.
 
 ## Interface choice
 
@@ -49,7 +52,7 @@ Stop repeated retries after the first clear operational failure. Repetition with
 | Changed files | Required action |
 |---|---|
 | Python/controller only | Restart the affected runner/controller |
-| `factorio_mod/*.lua` or `factorio_training_lab/*.lua` | Synchronize both project mods to the GUI and each affected server, then restart the affected Factorio runtime and its Python consumer |
+| `factorio_mod/*.lua` or `factorio_training_lab/*.lua` | Rebuild and synchronize all three enabled mods (`factorio_cursor_rl_agent`, `factorio_laya_agent`, `factorio_training_lab`) to the GUI and each affected server, then restart the affected Factorio runtime and its Python consumer |
 | Documentation/tests only | No runtime restart |
 
 Repository, dedicated-server, GUI-client, and WSL mod copies are distinct. Compare hashes or timestamps when a client reports mismatched mods or the runtime behaves like old code.
@@ -106,8 +109,13 @@ worker-local `script-output`, save, mods, logs, and mode-600 RCON-secret file.
 On a stopped worker's next `start`, the manager refreshes only its managed
 `read-data`/`write-data` paths; other configuration and server settings survive.
 Use explicit `--runtime-root` for a historical-version replay.
-Its default ports are game
-`35000 + index` and RCON `28000 + index`; RCON remains loopback-only.
+It assigns fixed ports: game `35000 + index` and RCON `28000 + index`; RCON
+remains loopback-only. Game ports from 35000 fall inside the host's ephemeral
+range (`/proc/sys/net/ipv4/ip_local_port_range`, 32768–60999 on both hosts), so
+an outgoing socket can hold one; the manager's start check then refuses it.
+Moving these fixed worker ports below 32768 is a pending manager change. Laya
+cohort worlds do not use this manager: their freezes choose game/RCON port
+blocks below the ephemeral range (see [Ports](#ports-for-new-worlds)).
 
 ### Native Linux deterministic server
 
@@ -117,6 +125,9 @@ root at `~/.local/share/factorio-rl/deterministic`, using the private
 save and copies it once to the isolated root; it never writes to
 `~/.factorio/saves`.  The default game/RCON endpoints are loopback-only
 `34199/27017`, and the RCON secret is a mode-600 file under the server root.
+The default game port 34199 lies inside the ephemeral range; pass explicit
+`--game-port`/`--rcon-port` values below 32768 for any new or side-by-side
+server and record them in the host port registry.
 The same path refresh occurs on server start, so a new executable cannot
 silently retain the previous default read-data directory. A dashboard-selected
 runtime is passed through to individual server lifecycle actions and campaigns.
@@ -127,10 +138,13 @@ source is copied; otherwise the current isolated save is copied. This keeps
 the latest reproducible base save available to collaborators without changing
 the normal Factorio profile.
 
-Run `deploy-if-required` only while stopped, then `start`. It compares and, when changed, copies both project mods
-(`factorio_cursor_rl_agent` and `factorio_training_lab`) into the isolated
-server and configured Linux GUI mods directory (default `~/.factorio/mods`),
-enabling both in the GUI `mod-list.json` without disturbing other entries. Lua
+Run `deploy-if-required` only while stopped, then `start`. It compares and, when changed, copies the three
+enabled mods (`factorio_cursor_rl_agent`, `factorio_laya_agent` and
+`factorio_training_lab`) into the isolated server and configured Linux GUI mods
+directory (default `~/.factorio/mods`), enabling them in the GUI
+`mod-list.json` without disturbing other entries. The legacy two-mod staging
+(`--without-laya-mod`) is limited to disposable fleet roots; see the
+[host scheduler](rl/Laya_Host_Scheduler.md). Lua
 changes require this deployment and a deterministic Factorio restart. Restart
 the GUI client before joining this server. Loading the training-lab mod does
 not create a training surface or alter Nauvis; training remains isolated by its
@@ -164,7 +178,7 @@ a bounded Linux command—never PowerShell:
 | Stop Python runner | `manage_linux_deterministic_runner.sh stop` |
 | Stop Factorio server | runner manager `stop`, then server manager `stop` |
 | Stop operations console | Gracefully shut down `tools/dashboard_server.py`; Factorio and the runner are unchanged |
-| Redeploy mod | `manage_linux_deterministic_server.sh deploy` (both project mods to server plus GUI copy) |
+| Redeploy mod | `manage_linux_deterministic_server.sh deploy` (all three enabled mods to server plus GUI copy) |
 | Restart server | `manage_linux_deterministic_server.sh stop`, then `start` |
 | Start new 12h loop | User systemd supervisor; four aspect observers, primary fixer, independent review/tests and scoped commits; see [reliability workflow](deterministic/reliability_workflow.md) |
 | Resume remaining time | Resume the recorded window, episode and pending fix with its original deadline |
@@ -258,10 +272,13 @@ Factorio does not hot-reload Lua scripts. Any changed mod script must be
 synchronized to every runtime that will load it before joining or starting a
 mission:
 
-- Both `factorio_training_lab/` and `factorio_mod/` -> every participating
-  native training worker, the deterministic server, and the matching GUI
-  profile. The Linux managers use `scripts/sync_linux_gui_mods.sh` for the GUI
-  copy while preserving unrelated GUI mods.
+- All three enabled mods -> every participating native training worker, the
+  deterministic server, and the matching GUI profile: `factorio_cursor_rl_agent`
+  and `factorio_laya_agent` (both built from `factorio_mod/` by
+  `tools/build_runtime_mods.py`) and `factorio_training_lab`. The Linux managers
+  use `scripts/sync_linux_gui_mods.sh` for the GUI copy while preserving
+  unrelated GUI mods. WSL copies (Windows-hosted workers only) are a separate
+  set and need their own synchronization.
 
 After synchronizing a script change, restart the affected Factorio server and
 restart the GUI Factorio session before joining. A Python runner restart alone
@@ -286,6 +303,18 @@ freezing future cohorts with the gate-aware batch harness. Active frozen cohorts
 remain separate; legacy admission controllers do not acquire the new shared lock.
 
 Training multiplayer viewing is observational. The Observatory's **View in Factorio** control targets only the active owned training surface and spectator. Client and server training-mod scripts must match exactly before joining.
+
+## Ports for new worlds
+
+Fixed ports must sit below the host's ephemeral range (`cat
+/proc/sys/net/ipv4/ip_local_port_range`; 32768–60999 on Miniship and Starship),
+or the kernel may hand one to an outgoing connection first. On Miniship, use
+20000–31999 for new cohort, worker or server blocks; 40000–46999 is reserved by
+sysctl only to protect cohorts frozen there earlier. Since `03461efd` a Laya
+cohort freeze rejects any window that overlaps the ephemeral range. Check live
+sockets (`ss -H -lntu`) and record recurring assignments in
+`~/Documents/PORTS.md` on the host that binds them. Side-by-side campaigns need
+separate port bases.
 
 ## Reporting
 

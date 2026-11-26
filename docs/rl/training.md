@@ -505,7 +505,7 @@ Use seeded elitist selection with diversity protection. Preserve champions, muta
 ### Native Linux workers
 
 On native Linux, workers use the private headless runtime at
-`~/.local/share/factorio-rl/runtime/factorio-2.1.22` with its matching
+`~/.local/share/factorio-rl/runtime/factorio-2.1.24` (build 87808) with its matching
 read-data root and isolated writable roots. They do not use `wsl.exe`, Windows
 bridge directories, or a real-base save. Start with one disposable worker and
 one logical slot; increase capacity only after the documented five-minute UPS
@@ -527,6 +527,9 @@ server-owned `script-output` paths. `deploy` requires stopped workers; changes
 to the training Lua mod then require `deploy`, worker restart, and controller
 restart. Use `--runtime-root`, `--factorio-bin`, and `--read-data` only for an
 intentional, separately validated Factorio version.
+
+The rest of this section describes the older Windows/WSL2 setup; it applies only on a
+Windows host, not to the native Linux workers above or to Miniship/Starship cohorts.
 
 Each WSL Factorio process can simulate multiple isolated `training/*` surfaces concurrently. The adaptive local setup uses twenty isolated headless runtimes, each starting with eight active logical slots and capped at sixteen. Each runtime has its own game/RCON endpoint, save, `script-output` directory, worker IDs, surfaces, and forces. This removes the single-server simulation bottleneck while retaining shared policy and evidence storage.
 
@@ -575,8 +578,8 @@ For an unattended overnight curriculum, `scripts/queue_overnight_training.ps1` w
 
 The preferred local worker uses the Linux headless build under WSL2:
 
-The WSL manager defaults to `-FactorioVersion 2.1.21` and its matching headless
-archive. Bootstrap it before starting after an upgrade: versioned runtime
+The WSL manager (Windows hosts only) still defaults to `-FactorioVersion 2.1.21`
+and its matching headless archive; native Linux runs use 2.1.24. Bootstrap it before starting after an upgrade: versioned runtime
 directories preserve the previous executable instead of silently reusing it.
 For an older 2.1 replay, supply both the intended `-FactorioVersion` and matching
 `-Archive`; do not mix the archive and runtime label.

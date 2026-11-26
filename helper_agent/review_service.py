@@ -22,7 +22,7 @@ import jsonschema
 from helper_agent import casebook, config
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_SIDEcar_ROOT = _REPO_ROOT / "Helper_Agent"
+_SIDEcar_ROOT = _REPO_ROOT / "helper_agent_workspace"
 _CASE_PACKET_SCHEMA = json.loads((_SIDEcar_ROOT / "schemas" / "case_packet.schema.json").read_text("utf-8"))
 _REVIEW_REPORT_SCHEMA = json.loads((_SIDEcar_ROOT / "schemas" / "review_report.schema.json").read_text("utf-8"))
 _PROMPT_ROOT = _SIDEcar_ROOT / "config" / "prompts"

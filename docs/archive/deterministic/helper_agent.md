@@ -59,7 +59,7 @@ to the local Freetoken OpenAI-compatible model endpoint. It does not invoke the
 Hermes API server, cron scheduler, recurring loop, or automation blueprints.
 Hermes API sessions retain agent tools, while polling and session-local
 automation do not improve this one-event/one-review lifecycle. A specialized
-`Helper_Agent/AGENTS.md` remains defense in depth for intentional interactive
+`helper_agent_workspace/AGENTS.md` remains defense in depth for intentional interactive
 Hermes use, not the enforcement mechanism for automatic reviews.
 
 ## Goals
@@ -90,7 +90,7 @@ Hermes use, not the enforcement mechanism for automatic reviews.
 The implementation source can live in a repository-local sidecar directory:
 
 ```text
-Helper_Agent/
+helper_agent_workspace/
   AGENTS.md
   README.md
   schemas/

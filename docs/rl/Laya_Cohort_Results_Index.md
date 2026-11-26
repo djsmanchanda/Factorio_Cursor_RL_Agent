@@ -323,11 +323,11 @@ as paths, not as stable links.
 - `F43` — `data/laya-orchestration/c40-20261027/findings/c43-review-codex.md`
 - `T` — `docs/rl/laya_helper_runs/terra-review-20261028/cohorts.md` (helper synthesis; source-check critical claims against cohort reports)
 - `Q` — `data/laya-orchestration/laya-loop/log.md` and `queue.json` (rolling snapshots; time-stamp them)
-- `S08` — `docs/rl/Laya_System_Audit_2026-10-08.md`
-- `S09` — `docs/rl/Laya_Session_Handoff_2026-10-09.md`
-- `W17` — `docs/rl/Laya_Weekly_Reset_Audit_2026-10-17.md`
-- `H` — `docs/rl/Laya_Current_Handoff.md`
+- `S08` — `docs/archive/rl/Laya_System_Audit_2026-10-08.md`
+- `S09` — `docs/archive/rl/Laya_Session_Handoff_2026-10-09.md`
+- `W17` — `docs/archive/rl/Laya_Weekly_Reset_Audit_2026-10-17.md`
+- `H` — `docs/archive/rl/Laya_Handoff_Ledger_2026-10.md` (the October sections of `docs/rl/Laya_Current_Handoff.md`, moved 2026-11-27)
 - `B16` — `docs/rl/laya_helper_runs/combined-batch-20261016-night.md`
 - `B17` — `docs/rl/laya_helper_runs/combined-batch-20261017-day.md`
 - `I24` — `data/laya-orchestration/takeover-20261021/insight_helper_runs/20261024/synthesis.md`
-- `M` — `docs/rl/Laya_Model_Result_2026-10-27.md` and `docs/rl/Laya_Model_Cohort_2026-10-27.md`
+- `M` — `docs/archive/rl/Laya_Model_Result_2026-10-27.md` and `docs/archive/rl/Laya_Model_Cohort_2026-10-27.md`

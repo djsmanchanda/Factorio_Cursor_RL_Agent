@@ -14,8 +14,8 @@ Main retains `c1-v2` and exports historical `c1-v1` on the same samples. C29-C37
 ## Policy decisions
 
 - C29 `5a5ed28` remains the adopted disposable-cohort policy reference; C34 verifies the corrected census as measurement.
-- [C35](Laya_C35_Result_2026-10-26.md): 120/120 complete. Long-handed batches relieve their kit shortage, but strict C6 falls 8→6. No adoption.
-- [C36](Laya_C36_Result_2026-10-26.md): 120/120 complete. Clearance raises strict C6 5→15, but `untyped_stuck` rises 12→36 and final C5 falls 17→7. The stocked-plateau explanation is a fact to investigate, not a retroactive acceptance change. Clearance remains experimental.
+- [C35](../archive/rl/Laya_C35_Result_2026-10-26.md): 120/120 complete. Long-handed batches relieve their kit shortage, but strict C6 falls 8→6. No adoption.
+- [C36](../archive/rl/Laya_C36_Result_2026-10-26.md): 120/120 complete. Clearance raises strict C6 5→15, but `untyped_stuck` rises 12→36 and final C5 falls 17→7. The stocked-plateau explanation is a fact to investigate, not a retroactive acceptance change. Clearance remains experimental.
 - C30 site fallback and C34 output-backpressure intervention remain outside the default, as do C35 LHI batching, C36 clearance and C37 robots. No exception or real-base promotion is taken.
 
 ## Next comparison: C38

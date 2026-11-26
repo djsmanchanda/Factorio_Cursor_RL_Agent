@@ -14,10 +14,10 @@ import jsonschema
 from helper_agent import casebook, config
 
 _REVIEW_SCHEMA = json.loads(
-    (Path(__file__).resolve().parents[1] / "Helper_Agent" / "schemas" / "review_report.schema.json").read_text("utf-8"),
+    (Path(__file__).resolve().parents[1] / "helper_agent_workspace" / "schemas" / "review_report.schema.json").read_text("utf-8"),
 )
 _FEEDBACK_SCHEMA = json.loads(
-    (Path(__file__).resolve().parents[1] / "Helper_Agent" / "schemas" / "feedback.schema.json").read_text("utf-8"),
+    (Path(__file__).resolve().parents[1] / "helper_agent_workspace" / "schemas" / "feedback.schema.json").read_text("utf-8"),
 )
 _NOW = lambda: datetime.now().astimezone().isoformat(timespec="seconds")
 _SLUG = re.compile(r"[^A-Za-z0-9_.-]+")

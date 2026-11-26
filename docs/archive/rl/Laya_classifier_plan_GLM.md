@@ -74,7 +74,7 @@ An **action catalog** with a greedy picker already exists (`core/action_catalog.
 ### 1.5 Existing LLM integrations (precedents)
 
 - Bounded autoresearch: `training/research/controller.py` (`build_research_packet` :52, allowlisted numeric envelopes via `training/research/proposals.py:48`), `training/research/llama_client.py` (loopback OpenAI-compatible client), `tools/run_autoresearch.py`.
-- Helper agent (post-run reviewer): `helper_agent/packet_builder.py` (bounded case packets), Hermes-style evidence-only JSON prompts (`Helper_Agent/config/prompts/review_system_prompt.md`).
+- Helper agent (post-run reviewer): `helper_agent/packet_builder.py` (bounded case packets), Hermes-style evidence-only JSON prompts (`helper_agent_workspace/config/prompts/review_system_prompt.md`).
 - Campaign supervisor prompts with structured decision blocks: `tools/campaign_prompts.py` (`SYNTHESIS:` :17–57, `REVIEW_DECISION` :106, `CAMPAIGN_DECISION` :121–145).
 - Quarantined legacy advisory schemas that already define the "propose, never execute" pattern: `rl_observation.schema.json`, `rl_action_proposal.schema.json` (`requires_authorization: const true`), `rl_feedback.schema.json`.
 
@@ -221,7 +221,7 @@ Sources under `~/.local/share/factorio-rl/deterministic/` and per-run dirs (path
 | Material reservation ledger (`schemas/material_reservation_ledger.schema.json`) | Supply-wait vs build-now labels (loans, reservations, stock vs allocated). |
 | `last-10-runs.md` + `run-journal-notes.json` + `tools/run_context.build_context` (12k-char packet, `tools/run_context.py:97`) | Cross-run trend features (compressed) and the "same failure twice → stop" gate examples. |
 | Campaign decision blocks (`tools/campaign_prompts.py` `SYNTHESIS`/`CAMPAIGN_DECISION`/`REVIEW_DECISION` outputs in `campaign_loop_log`) | **Expert distillation set**: every logged campaign decision has rationale + confidence + evidence — the richest natural-language supervision in the repo. |
-| Helper agent case packets + review reports (`helper_agent/packet_builder.py:335`, `Helper_Agent/config/prompts/review_system_prompt.md`) | Post-hoc diagnosis labels: "what should have been done at pass N" judgments. |
+| Helper agent case packets + review reports (`helper_agent/packet_builder.py:335`, `helper_agent_workspace/config/prompts/review_system_prompt.md`) | Post-hoc diagnosis labels: "what should have been done at pass N" judgments. |
 
 **Important caveat (user-provided context):** the ~100s of deterministic runs are unclassified and nearly all ended in *some* problem; the system improved over time. Therefore:
 - Order runs chronologically (manifests carry `started_at`/`repository_revision`) and **weight later runs higher** (the controller improved; early decisions are worse supervision).

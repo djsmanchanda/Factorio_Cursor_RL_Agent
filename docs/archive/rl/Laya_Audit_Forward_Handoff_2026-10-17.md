@@ -4,7 +4,7 @@
 
 For T3 thread **`fded5a13-9121-40c5-9380-6e32819466a7`**, “Fix Laya Construction and Mall Issues.” Prepared October 17, 2026 after reviewing that thread's user/assistant record, the requested planning thread, all reachable week commits, branches, experiment manifests and key raw traces.
 
-Read the [weekly reset audit](Laya_Weekly_Reset_Audit_2026-10-17.md), [commit ledger](laya_helper_runs/weekly-audit-20261017/commit-ledger.md) and [branch ledger](laya_helper_runs/weekly-audit-20261017/branch-ledger.md). The earlier compact-line audit has been qualified by this broader review.
+Read the [weekly reset audit](Laya_Weekly_Reset_Audit_2026-10-17.md), [commit ledger](../../rl/laya_helper_runs/weekly-audit-20261017/commit-ledger.md) and [branch ledger](../../rl/laya_helper_runs/weekly-audit-20261017/branch-ledger.md). The earlier compact-line audit has been qualified by this broader review.
 
 **Recommendation:** consolidate a single correctness/evidence and fulfillment contract, recover existing implementations selectively, then prove a fresh-start oil-to-plastic path. A wholesale merge of the old queue branch is not supported by its results. Another independent scheduler would duplicate substantial existing work.
 

@@ -4621,7 +4621,7 @@
       "status": "completed",
       "finding": "Mall-first-30 beat the old baseline on proxy C1 19:1, but proxy C2 stayed 0 in every arm; more history alone was 10:6 (p~0.45). No adoption.",
       "sources": [
-        "docs/rl/Laya_System_Audit_2026-10-08.md",
+        "docs/archive/rl/Laya_System_Audit_2026-10-08.md",
         "docs/rl/Laya_Cohort_Results_Index.md"
       ],
       "arms": [
@@ -4831,7 +4831,7 @@
       "status": "completed",
       "finding": "Baseline weights retained: strict C1 25/16 and C2 12/9, while the candidate's proxy C2 looked better (48/58). No improvement.",
       "sources": [
-        "docs/rl/Laya_Session_Handoff_2026-10-09.md",
+        "docs/archive/rl/Laya_Session_Handoff_2026-10-09.md",
         "docs/rl/Laya_Cohort_Results_Index.md"
       ],
       "arms": [
@@ -4913,7 +4913,7 @@
       "status": "completed",
       "finding": "Tiny 4-seed pilot: strict C2 by epsilon 0/5/10/15/20/25% was 2/0/1/1/2/2. No default change.",
       "sources": [
-        "docs/rl/Laya_Weekly_Reset_Audit_2026-10-17.md",
+        "docs/archive/rl/Laya_Weekly_Reset_Audit_2026-10-17.md",
         "docs/rl/Laya_Cohort_Results_Index.md"
       ],
       "arms": [
@@ -5123,7 +5123,7 @@
       "status": "completed",
       "finding": "Strict C2 9/12/13/14 and proxy C2 12/15/17/15, with all C4 zero; no oil breakthrough and no replicated winner.",
       "sources": [
-        "docs/rl/Laya_Weekly_Reset_Audit_2026-10-17.md",
+        "docs/archive/rl/Laya_Weekly_Reset_Audit_2026-10-17.md",
         "docs/rl/Laya_Cohort_Results_Index.md"
       ],
       "arms": [
@@ -5411,7 +5411,7 @@
       "status": "completed",
       "finding": "No challenger beat control (strict C2 18/17/16/15; C3 5/3/5/4) and the coal treatment fired 0/24. No adoption.",
       "sources": [
-        "docs/rl/Laya_Weekly_Reset_Audit_2026-10-17.md",
+        "docs/archive/rl/Laya_Weekly_Reset_Audit_2026-10-17.md",
         "docs/rl/Laya_Cohort_Results_Index.md"
       ],
       "arms": [
@@ -5699,8 +5699,8 @@
       "status": "trial_completed",
       "finding": "Guided retained: strict C6 ever/final 7/5 versus 0/0 for three learned arms; not a clean causal model estimate because every original job is comparison_eligible:false.",
       "sources": [
-        "docs/rl/Laya_Model_Result_2026-10-27.md",
-        "docs/rl/Laya_Model_Cohort_2026-10-27.md",
+        "docs/archive/rl/Laya_Model_Result_2026-10-27.md",
+        "docs/archive/rl/Laya_Model_Cohort_2026-10-27.md",
         "docs/rl/Laya_Cohort_Results_Index.md"
       ],
       "arms": [

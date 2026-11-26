@@ -122,7 +122,7 @@ that the seed is impossible. Do not teach a preferred tier from an unverified
 assumption about feasibility.
 
 The present baseline is `ScriptedPredictor` in
-[`tools/laya_counterfactual_labels.py`](../../tools/laya_counterfactual_labels.py),
+[`tools/laya_counterfactual_labels.py`](../../../tools/laya_counterfactual_labels.py),
 a small hand-written lab rollout. It is not an execution of
 `tools/autonomous_run.py`. None of these results establishes a head-to-head
 win against the full deterministic opening.
@@ -166,7 +166,7 @@ evidence. Stop labelling their cheapest failure as the solution.
 ### B. Level 3 measures separate historical successes
 
 In `advance_multi_requirement_sample()` in
-[`episode_measurement.lua`](../../factorio_training_lab/episode_measurement.lua),
+[`episode_measurement.lua`](../../../factorio_training_lab/episode_measurement.lua),
 each requirement latches `closed` once its own sustain period passes.
 Previously closed requirements need not remain above target while another
 product catches up. This is explicit current behavior.

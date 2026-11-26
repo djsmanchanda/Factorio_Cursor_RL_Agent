@@ -46,7 +46,7 @@ rescore C38, pool it with C37, or compare cross-cohort arms as causal evidence.
 
 Sources: cohort `freeze.json`, `planned-jobs.json`, `job-status.json`,
 `batch-events.jsonl`, journals, engine logs; independent
-[terminal audit](laya_helper_runs/c38-diagnosis-20261026/terminal-audit.md) and
-[outcome review](laya_helper_runs/c38-diagnosis-20261026/c37-outcomes-review.md).
+[terminal audit](../../rl/laya_helper_runs/c38-diagnosis-20261026/terminal-audit.md) and
+[outcome review](../../rl/laya_helper_runs/c38-diagnosis-20261026/c37-outcomes-review.md).
 Lifecycle: historical freezes unchanged. Future Python runners require a new
 committed freeze; the repair alone requires no installed-mod deployment.

@@ -340,7 +340,7 @@ runs; promotion to the shipped pack keeps the human-owned evidence bar.
 
 - Full `apply_remedy` enumeration and the `run()` tail past ~line 13013 need a final read.
 - Campaign-supervisor (`tools/campaign_supervisor.py`, `tools/opencode_campaign_orchestrator.py`) internals and
-  helper-agent packet details (`helper_agent/`, `Helper_Agent/`) were skimmed, not fully inventoried.
+  helper-agent packet details (`helper_agent/`, `helper_agent_workspace/`) were skimmed, not fully inventoried.
 - Per-K temperature formula needs the `laya` package source (PyPI fetch blocked in sandbox).
 - Guideline-pack versioning schema and `rules_table.json` location are proposed, not yet ratified.
 - Rocket-ladder scenario families beyond mining/furnace do not exist yet; each rung needs a scenario generator +

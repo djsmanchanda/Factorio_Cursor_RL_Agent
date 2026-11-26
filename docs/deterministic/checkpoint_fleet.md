@@ -18,20 +18,28 @@ runner per server. RL training workers remain a separate runtime.
 
 ## Default timeline
 
-The ordered registry starts with these versioned predicates:
+The ordered registry (`DEFAULT_MILESTONES`; versions exported as
+`MILESTONE_VERSIONS` and checked against this table by
+`tests/test_milestone_version_docs.py`) holds these versioned predicates:
 
-| ID | Predicate |
-|---|---|
-| `C0` | Canonical tracked base input is verified. |
-| `C1` | Required plate starters are healthy and at least four mall assemblers work, including iron gears and copper cable. |
-| `C2` | Opening iron and copper districts produce and deliver output; their temporary starters are absent. |
-| `C3` | The opening stone-brick district produces and delivers output; its temporary starter is absent. |
-| `C4` | New plastic production and provider delivery are observed. |
-| `C5` | C5-v2: new plastic output reaches two adjacent positive 30-second rates within 80% of each other during its first 120 game seconds; retained episode-start sampler required. Live deterministic replay currently reports unknown (`deterministic_startup_capture_unavailable`) until an attempt-scoped arm protocol exists. |
-| `C6` | Advanced circuits are newly produced, then an owned recipe which consumes them records new output. |
-| `C7` | Chemical science packs are newly produced and labs consume them (force pack statistics; labs present). |
-| `C8` | Production science packs are newly produced and labs consume them. |
-| `C9` | `mining-productivity-4` is complete (in Space Age, level 4 of the repeatable `mining-productivity-3`), and red, green, blue and purple packs were all made and consumed this run. |
+| ID | Version | Predicate |
+|---|---|---|
+| `C0` | `c0-v1` | Canonical tracked base input is verified. |
+| `C1` | `c1-v1` | Required plate starters are healthy and at least four mall assemblers work, including iron gears and copper cable. |
+| `C2` | `c2-v1` | Opening iron and copper districts produce and deliver output; their temporary starters are absent. |
+| `C3` | `c3-v1` | The opening stone-brick district produces and delivers output; its temporary starter is absent. |
+| `C4` | `c4-v1` | New plastic production and provider delivery are observed. |
+| `C5` | `c5-v4` | Plastic made at the planned rate: after the first positive plastic sample and a 30-second settle, a window of at least 30 game seconds measures at least 75% of the runner-declared target. Without a declared target C5 is unknown. See the [evidence contract](checkpoint_evidence_contract.md). |
+| `C6a` | `c6a-v1` | Secondary measure between C5 and C6: a non-chest machine whose recipe takes plastic crafts after the baseline. It is not a primary pass/fail endpoint. |
+| `C6` | `c6-v4` | Advanced circuits are newly produced, and a non-chest machine crafts with them (or a consumer product such as `productivity-module` is newly made). |
+| `C7` | `c7-v1` | Chemical science packs are newly produced and labs consume them (force pack statistics; labs present). |
+| `C8` | `c8-v1` | Production science packs are newly produced and labs consume them. |
+| `C9` | `c9-v1` | `mining-productivity-4` is complete (in Space Age, level 4 of the repeatable `mining-productivity-3`), and red, green, blue and purple packs were all made and consumed this run. |
+
+Versions here describe current source. A frozen run's evidence carries its own
+(`milestone_evidence.inherited_start.predicates[*].version`); read them there.
+Cohorts frozen before 2026-11-17 may carry the dropped `c1-v2` or the
+plastic-startup C5 that an earlier revision of this table described.
 
 C7-C9 read one force-wide science observation. A failed read, a missing baseline or any
 recycler on the surface (an alternate pack consumer) makes them unknown, never failed.

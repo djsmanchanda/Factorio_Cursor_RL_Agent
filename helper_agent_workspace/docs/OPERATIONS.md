@@ -57,8 +57,8 @@ post-run processing. Cron polls on a schedule instead of reacting exactly to
 after operator confirmation. The runner's event-driven queue is cheaper, more
 precise, restart-independent, and already serialized by the processor lock.
 
-`Helper_Agent/AGENTS.md` is defense in depth for an operator who intentionally
-starts Hermes with `Helper_Agent/` as its workdir. It does not grant Hermes a
+`helper_agent_workspace/AGENTS.md` is defense in depth for an operator who intentionally
+starts Hermes with `helper_agent_workspace/` as its workdir. It does not grant Hermes a
 role in the automatic path and must not be used as a substitute for disabling
 tools. Do not create a cron job, loop, or blueprint for Helper Agent without an
 explicit operator request.

@@ -6,11 +6,12 @@ Historical evidence, not current instructions. Read only when history is needed.
 
 | Folder | Contents |
 |---|---|
-| `rl/` | Finished Laya experiment reports, superseded session handoffs, and multi-model plans (classifier, optimization) |
+| `rl/` | Finished Laya experiment reports, October 2026 cohort results/audits/plans and handoff ledger, superseded session handoffs, and multi-model plans ([index](rl/README.md)) |
 | `deterministic/` | Point-in-time deterministic reviews and audits, and the retired Hermes helper contract |
 | `status/` | `CURRENT_STATUS.md` entries by month, older than about two weeks |
 | `handoffs/`, `legacy-canonical/`, `superseded-design/` | Pre-September designs and handoffs |
 | `roadmap_2026-08-10.md` | The learning-first roadmap replaced on 2026-10-09 |
+| `Factorio_2.1.21_Upgrade.md` | The 2.1.21 runtime upgrade handoff (the current runtime is 2.1.24; see `docs/factorio_operations.md`) |
 
 ## Open items noted at archival (2026-10-09)
 
