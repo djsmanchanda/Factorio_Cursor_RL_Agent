@@ -205,9 +205,13 @@ This is a recorded new contract before first admission, not a hot extension.
 ## Default full-cohort size (2026-11-26)
 
 The user-selected default size for future ordinary full cohorts is **150 jobs**
-(50 seeds × 3 arms or 75 seeds × 2 arms), reducing turnaround by ~25% versus
-198–200 jobs while retaining strong paired detection power. Explicit multi-arm
-factorials (such as 4- or 5-arm comparisons) may size above 150 when requested.
+in two stages: an **18-job validation set** first (e.g. 6 seeds × 3 arms or
+9 seeds × 2 arms — one full 18-slot wave) to screen for major regressions or
+unseen bugs, followed by **132 additional jobs** (44 seeds × 3 arms or
+66 seeds × 2 arms, total 150) once the validation wave clears cleanly. Keep
+validation and continuation seeds disjoint; never double-count seeds across
+stages. Explicit multi-arm factorials (such as 4- or 5-arm comparisons) may
+size above 150 when requested.
 
 ## Growth headroom (restored October 26)
 
