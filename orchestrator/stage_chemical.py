@@ -267,6 +267,13 @@ def _split_plan_power(plan: dict) -> tuple[dict, dict]:
     )
 
 
+# Upstream chemical capability packets (oil/plastic/sulfur) must outrank
+# downstream paired_mall_* (priority=100) and conversion_* (priority=95)
+# reservations so e.g. paired_mall_chemical-science-pack cannot hold the last
+# passive-provider-chest while waiting on sulfur (live s95034 deadlock).
+CHEMICAL_PACKET_RESERVATION_PRIORITY = 110
+
+
 def _submit_oil_cell_packets(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     packets: list[tuple[str, dict]], emit: Callable[[str], None], *,
@@ -300,6 +307,7 @@ def _submit_oil_cell_packets(
             landfill["surface"], landfill["force"] = surface, force
             _submit(
                 client, bridge, surface, landfill, f"{name}_foundation", emit,
+                reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
                 stage_coverage=lambda plan=landfill: _ensure_plan_construction_coverage(
                     client, bridge, surface, force, plan, emit,
                     reserved_tiles=reserved,
@@ -325,6 +333,7 @@ def _submit_oil_cell_packets(
         emit(f"  OIL PACKET: releasing {name} ({ghost_count} ghost(s))")
         _submit(
             client, bridge, surface, construction, name, emit,
+            reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
             stage_coverage=lambda plan=construction: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,
                 reserved_tiles=reserved,

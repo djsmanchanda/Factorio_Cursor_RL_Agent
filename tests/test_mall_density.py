@@ -109,6 +109,28 @@ def test_post_plastic_demand_bank_reserves_twelve_separate_slots(
     assert mall_builder.DEMAND_MALL_SLOT_TARGET == 12
 
 
+def test_choose_slot_falls_back_across_banks_only_when_allow_bank_fallback_enabled(monkeypatch):
+    # Live s95034: regular bank (origins[:-6]) filled up while demand bank (origins[-6:])
+    # still had free slots, blocking new science recipes (chemical-science-pack) 37x.
+    reference = (0, 0)
+    origins = mall_builder._cell_origins(reference)
+    regular_origins = origins[:-6]
+    demand_origins = origins[-6:]
+    states = {origin: ("inserter", "inserter", "requester-chest") for origin in regular_origins}
+    for origin in demand_origins:
+        states[origin] = ("-", "-", "-")
+    monkeypatch.setattr(mall_builder, "_district_state", lambda *_args: states)
+    monkeypatch.setattr(mall_builder.live_base, "area_clear", lambda *_a, **_k: True)
+    monkeypatch.setattr(mall_builder.resource_patches, "box_has_reserved_patch", lambda *_a, **_k: False)
+
+    # Pre-AC default preserves the demand bank partition strictly.
+    assert mall_builder._choose_slot(object(), "nauvis", "chemical-science-pack", reference) is None
+    # Post-AC overflow falls back cleanly into open demand-bank cells.
+    assert mall_builder._choose_slot(
+        object(), "nauvis", "chemical-science-pack", reference, allow_bank_fallback=True,
+    ) == (demand_origins[0], "left")
+
+
 def test_pair_preview_checks_the_substation_beyond_the_open_machine_half(monkeypatch):
     reference = (0, 0)
     origins = mall_builder._cell_origins(reference)

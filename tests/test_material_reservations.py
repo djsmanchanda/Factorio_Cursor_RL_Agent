@@ -3086,6 +3086,193 @@ def test_operation_session_skips_dead_on_arrival_spare_only_pipe_loan(monkeypatc
         session_semantics.leave_operation_session()
 
 
+def test_oil_cell_packets_reserve_above_paired_mall_priority(monkeypatch):
+    # Live s95034: chemical_sulfur_machines registered at default priority=50 behind
+    # paired_mall_chemical-science-pack (priority=100), deadlocking on 1 passive-provider-chest.
+    from orchestrator import stage_chemical
+
+    monkeypatch.setattr(stage_chemical.live_base, "transferable_items", lambda *_a: {"passive-provider-chest": 1})
+    monkeypatch.setattr(stage_chemical, "construction_supply_chain_is_scheduled", lambda *_a: True)
+    priorities: list[int] = []
+
+    def fake_submit(_c, _b, _s, _p, _name, _e, *, reservation_priority=50, **_k):
+        priorities.append(reservation_priority)
+
+    monkeypatch.setattr(stage_chemical, "_submit", fake_submit)
+    packet = {"phases": [{"name": "m", "actions": [
+        {"action_type": "place_ghost", "entity": "passive-provider-chest", "position": {"x": 0.5, "y": 0.5}},
+    ]}]}
+    stage_chemical._submit_oil_cell_packets(
+        object(), object(), "nauvis", "player", [("chemical_sulfur_machines", packet)], lambda _m: None,
+    )
+    assert priorities == [stage_chemical.CHEMICAL_PACKET_RESERVATION_PRIORITY]
+    assert stage_chemical.CHEMICAL_PACKET_RESERVATION_PRIORITY > 100
+
+
+def test_restore_bootstrap_loan_preserves_legacy_non_vacatable_self_loan_without_vacating(monkeypatch):
+    # Live s95000/s95001: C6 origin save carried a pre-existing self-loan on advanced-circuit (39.5, 33.5);
+    # _restore_bootstrap_loan must drop the loan tag via restore/acknowledge without vacating its recipe.
+    from orchestrator.mall_bootstrap import MallBootstrapLoan
+
+    loan = MallBootstrapLoan(
+        original_recipe="advanced-circuit", target_item="advanced-circuit",
+        target_count=12, side="right", requester_position=(36.5, 33.5),
+        current_recipe="advanced-circuit",
+    )
+    submitted: list[str] = []
+    monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, _p, name, _e: submitted.append(name))
+    monkeypatch.setattr(builder, "mall_slot_uses_shared_provider", lambda *_a: False)
+    client = SimpleNamespace(command=lambda *_a: "")
+    builder._restore_bootstrap_loan(
+        client, object(), "nauvis", "player", loan, lambda _m: None, reason="finite bill stocked",
+    )
+    assert "vacate_finite_cell_advanced-circuit" not in submitted
+    assert "restore_bootstrap_loan_advanced-circuit" in submitted
+    assert "acknowledge_loan_restore_advanced-circuit" in submitted
+
+
+def test_pipe_permanent_promotion_protects_sole_electronic_circuit_cell(monkeypatch):
+    # Live s95041 D161: PIPE MALL PERMANENT had no host-surplus guard and converted the sole EC cell.
+    from orchestrator.mall_bootstrap import MallBootstrapLoan
+
+    loan = MallBootstrapLoan(
+        original_recipe="electronic-circuit", target_item="pipe", target_count=100,
+        side="right", requester_position=(36.5, 38.5), current_recipe="pipe",
+    )
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_a: True)
+    monkeypatch.setattr(builder, "_bootstrap_loan_stock", lambda *_a: ({"pipe": 100}, {"pipe": 100}))
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_a: {"pipe": 100})
+    monkeypatch.setattr(builder, "_mall_promotion_host_surplus", lambda *_a: (0, 1))
+    restored: list[str] = []
+    monkeypatch.setattr(builder, "_restore_bootstrap_loan", lambda *_a, **k: restored.append(k["reason"]))
+    monkeypatch.setattr(builder, "_submit", lambda *_a, **_k: pytest.fail("must not promote over sole EC cell"))
+
+    result = builder._submit_bootstrap_loan(
+        SimpleNamespace(command=lambda *_a: ""), object(), "nauvis", "player", loan, lambda _m: None,
+    )
+    assert len(restored) == 1
+    assert "restored" in result
+
+
+def test_borrow_free_mall_cell_excludes_active_borrowed_prerequisite_cells_from_standing_count(monkeypatch):
+    # Live s95034 d346: copper-cable@(33.5,33.5) running prereq advanced-circuit inflated find_line
+    # count from 1 to 2, letting requester-chest steal the sole permanent AC cell at (55.5,63.5).
+    from orchestrator.mall_bootstrap import MallBootstrapLoan
+
+    monkeypatch.setitem(builder.LINE_RECIPES, "advanced-circuit", {
+        "machine": "assembling-machine-2",
+        "ingredients": ["electronic-circuit", "plastic-bar", "copper-cable"],
+        "amounts": [2, 2, 4], "craft_time": 6, "product_amount": 1,
+    })
+    monkeypatch.setitem(builder.LINE_RECIPES, "requester-chest", {
+        "machine": "assembling-machine-1",
+        "ingredients": ["steel-chest", "electronic-circuit", "advanced-circuit"],
+        "amounts": [1, 3, 1], "craft_time": 0.5, "product_amount": 1,
+    })
+    borrowed_prereq = MallBootstrapLoan(
+        original_recipe="copper-cable", target_item="passive-provider-chest", target_count=12,
+        side="left", requester_position=(36.5, 33.5), current_recipe="advanced-circuit",
+    )
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: [borrowed_prereq])
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_a: {"advanced-circuit": 50})
+    monkeypatch.setattr(
+        builder.live_base, "find_line",
+        lambda _c, _s, _f, recipe, tier, **_k: (
+            SimpleNamespace(machine_count=2, machine_positions=(borrowed_prereq.machine_position, (55.5, 63.5)))
+            if recipe == "advanced-circuit" and tier == "assembling-machine-2" else None
+        ),
+    )
+    observations: list[dict] = []
+    chosen = builder._borrow_free_mall_cell(
+        object(), "nauvis", "player", "requester-chest", (0.0, 0.0),
+        allowed_original_recipes=frozenset({"advanced-circuit"}),
+        allow_shared_provider=True, require_stocked_original=False,
+        excluded_origins=set(), observations=observations,
+    )
+    assert chosen is None
+    assert any(
+        o["recipe"] == "advanced-circuit" and o["reason"] == "protected_anchor_or_ingredient_producer"
+        for o in observations
+    )
+
+
+def test_release_finished_bootstrap_loans_advances_completed_prerequisite_and_consumer_drained_loans(monkeypatch):
+    # Live s95034: PPC (104/8 AC prereq crafts) stayed pinned because release_finished_bootstrap_loans
+    # skipped any loan whose target stock was below target_count.
+    from orchestrator.mall_bootstrap import MallBootstrapLoan
+
+    prereq_loan = MallBootstrapLoan(
+        original_recipe="copper-cable", target_item="passive-provider-chest", target_count=12,
+        side="left", requester_position=(36.5, 33.5), current_recipe="advanced-circuit",
+        step_recipe="advanced-circuit", step_target_count=8, step_baseline_finished=10,
+        step_required_crafts=8, step_minimum_crafts=8,
+    )
+    drained_loan = MallBootstrapLoan(
+        original_recipe="inserter", target_item="advanced-circuit", target_count=4,
+        side="left", requester_position=(36.5, 45.5), current_recipe="advanced-circuit",
+        step_recipe="advanced-circuit", step_target_count=4, step_baseline_finished=20,
+        step_required_crafts=4, step_minimum_crafts=4,
+    )
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: [prereq_loan, drained_loan])
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_a: {})
+    monkeypatch.setattr(
+        builder, "_bootstrap_loan_products_finished",
+        lambda _c, _s, loan: 20 if loan is prereq_loan else 28,
+    )
+    serviced: list[str] = []
+    monkeypatch.setattr(
+        builder, "_submit_bootstrap_loan",
+        lambda _c, _b, _s, _f, loan, _e, **_k: serviced.append(loan.target_item) or "ok",
+    )
+    builder.release_finished_bootstrap_loans(
+        SimpleNamespace(command=lambda *_a: ""), object(), "nauvis", "player", (0.0, 0.0), lambda _m: None,
+    )
+    assert serviced == ["passive-provider-chest", "advanced-circuit"]
+
+
+def test_configure_target_missing_on_unbuilt_ghost_defers_as_construction_wait(monkeypatch):
+    # Live postac_fast_fixed: 39/44 infrastructure_collision faults were configure_target_missing
+    # racing an unbuilt entity-ghost at the expected tile.
+    from orchestrator import construction_coverage as cc
+    from orchestrator.work_state import WorkStateSignal
+
+    monkeypatch.setattr(cc, "consume_plan_submission", lambda *_a: None)
+    monkeypatch.setattr(cc, "clear_plan_clutter", lambda *_a: None)
+    monkeypatch.setattr(cc, "relocate_obstructing_poles", lambda *_a: None)
+    monkeypatch.setattr(cc, "assert_affordable", lambda *_a: None)
+    monkeypatch.setattr(cc, "active_material_ledger", lambda: None)
+    monkeypatch.setattr(
+        cc.live_base, "entity_at",
+        lambda *_a: {"name": "entity-ghost", "type": "entity-ghost", "ghost_name": "assembling-machine-2"},
+    )
+    monkeypatch.setattr(
+        cc, "load_json",
+        lambda _p: {
+            "ok": False, "failed_placements": 1,
+            "placement_failures": [{"reason": "configure_target_missing", "position": {"x": 55.5, "y": 81.5}}],
+        },
+    )
+    bridge = SimpleNamespace(build_layout=lambda *_a: "report.json")
+    plan = {"surface": "nauvis", "force": "player", "phases": [{"name": "p", "actions": [
+        {"action_type": "configure_entity", "entity": "assembling-machine-2", "position": {"x": 55.5, "y": 81.5}, "recipe": "logistic-science-pack"},
+    ]}]}
+    with pytest.raises(WorkStateSignal) as exc:
+        cc._submit(SimpleNamespace(command=lambda *_a: ""), bridge, "nauvis", plan, "mall_recipe_logistic-science-pack", lambda _m: None)
+    assert exc.value.code == "infrastructure_construction_wait"
+    assert exc.value.classification == "intended_difficulty"
+
+
+def test_find_assembler_lines_parses_single_query_positions():
+    from orchestrator import live_base
+
+    client = SimpleNamespace(command=lambda _lua: "advanced-circuit=55.5:63.5,electronic-circuit=39.5:38.5,advanced-circuit=33.5:33.5")
+    found = live_base.find_assembler_lines(client, "nauvis", "player")
+    assert found == {
+        "advanced-circuit": ((55.5, 63.5), (33.5, 33.5)),
+        "electronic-circuit": ((39.5, 38.5),),
+    }
+
+
 def test_binding_loan_at_bill_yields_to_preempt(monkeypatch) -> None:
     """Once the blocking bill is spendable, spares yield normally."""
     messages = _mock_binding_serve(monkeypatch, transferable=6)
