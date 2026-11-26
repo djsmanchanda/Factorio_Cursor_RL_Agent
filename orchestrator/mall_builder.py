@@ -358,11 +358,13 @@ def preview_mall_allocation(
     required_allocation: tuple[Point, str] | None = None,
     force: str = "player",
     machine_name: str | None = None,
+    allow_bank_fallback: bool = False,
 ) -> tuple[tuple[int, int], str] | None:
     """Expose the allocator's next stable cell half for exact bill pricing."""
     return _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
         required_allocation=required_allocation, force=force, machine_name=machine_name,
+        allow_bank_fallback=allow_bank_fallback,
     )
 
 
@@ -1056,80 +1058,94 @@ def _choose_slot(
     required_allocation: tuple[Point, str] | None = None,
     force: str = "player",
     machine_name: str | None = None,
+    allow_bank_fallback: bool = False,
 ) -> tuple[tuple[int, int], str] | None:
     """Pick a cell half for `recipe`.
 
     Nothing is read back off the shared requester: each half declares only its
     own labelled request group and the executor upserts it, so what the other
     half already asked for neither has to be known here nor merged in.
+
+    Once the independent mall is open (``allow_bank_fallback=True``), a full
+    primary bank falls back to open cells in the companion bank instead of
+    stranding new science-chain recipes behind the 12-slot demand-bank split
+    (live s95034: 2,400 sulfur + engine-unit built, chemical-science-pack
+    rejected 37x while 10+ demand-bank slots remained free).
     """
     all_origins = _cell_origins(reference_point)
-    origins = (
+    primary = (
         all_origins[-_DEMAND_CELL_COUNT:]
         if demand_slot
         else all_origins[:-_DEMAND_CELL_COUNT]
     )
-    if required_allocation is not None:
-        origins = [origin for origin in origins if origin == required_allocation[0]]
-        if not origins:
-            return None
+    banks = (
+        [primary, all_origins[:-_DEMAND_CELL_COUNT] if demand_slot else all_origins[-_DEMAND_CELL_COUNT:]]
+        if allow_bank_fallback
+        else [primary]
+    )
 
     def geometry_clear(candidate):
         plan = _paired_mall_plan(recipe, reference_point, candidate, machine_name=machine_name)
         return _mall_footprints_clear(client, surface, force, plan)
 
-    states = _district_state(client, surface, origins)
-    preferred_open: list[tuple[tuple[int, int], str]] = []
-    related_open: list[tuple[tuple[int, int], str]] = []
-    other_open: list[tuple[tuple[int, int], str]] = []
-    empty_origins: list[tuple[int, int]] = []
-    for origin in origins:
-        left, right, requester_name = states[origin]
-        left_present, right_present = left != "-", right != "-"
-        if left_present != right_present and requester_name == "requester-chest":
-            side = "right" if left_present else "left"
-            if required_allocation is not None and side != required_allocation[1]:
+    for bank_origins in banks:
+        origins = bank_origins
+        if required_allocation is not None:
+            origins = [origin for origin in origins if origin == required_allocation[0]]
+            if not origins:
                 continue
-            if not _side_clear(client, surface, origin, side):
-                continue
-            occupied_recipe = left if left_present else right
-            candidate = (origin, side)
-            if _incompatible_pair(occupied_recipe, recipe):
-                continue
-            if _preferred_pair(occupied_recipe, recipe):
-                preferred_open.append(candidate)
-            elif _related(occupied_recipe, recipe):
-                related_open.append(candidate)
-            else:
-                other_open.append(candidate)
-        elif not left_present and not right_present and requester_name == "requester-chest":
-            candidate = (origin, "left")
-            if (required_allocation in (None, candidate)
-                    and _side_clear(client, surface, origin, "left")
-                    and geometry_clear(candidate)):
+        states = _district_state(client, surface, origins)
+        preferred_open: list[tuple[tuple[int, int], str]] = []
+        related_open: list[tuple[tuple[int, int], str]] = []
+        other_open: list[tuple[tuple[int, int], str]] = []
+        empty_origins: list[tuple[int, int]] = []
+        for origin in origins:
+            left, right, requester_name = states[origin]
+            left_present, right_present = left != "-", right != "-"
+            if left_present != right_present and requester_name == "requester-chest":
+                side = "right" if left_present else "left"
+                if required_allocation is not None and side != required_allocation[1]:
+                    continue
+                if not _side_clear(client, surface, origin, side):
+                    continue
+                occupied_recipe = left if left_present else right
+                candidate = (origin, side)
+                if _incompatible_pair(occupied_recipe, recipe):
+                    continue
+                if _preferred_pair(occupied_recipe, recipe):
+                    preferred_open.append(candidate)
+                elif _related(occupied_recipe, recipe):
+                    related_open.append(candidate)
+                else:
+                    other_open.append(candidate)
+            elif not left_present and not right_present and requester_name == "requester-chest":
+                candidate = (origin, "left")
+                if (required_allocation in (None, candidate)
+                        and _side_clear(client, surface, origin, "left")
+                        and geometry_clear(candidate)):
+                    return candidate
+            elif not left_present and not right_present and requester_name == "-":
+                if required_allocation in (None, (origin, "left")):
+                    empty_origins.append(origin)
+        for candidate in (*preferred_open, *related_open, *other_open):
+            if geometry_clear(candidate):
                 return candidate
-        elif not left_present and not right_present and requester_name == "-":
-            if required_allocation in (None, (origin, "left")):
-                empty_origins.append(origin)
-    for candidate in (*preferred_open, *related_open, *other_open):
-        if geometry_clear(candidate):
-            return candidate
-    empty_origins = _rank_empty_origins(
-        empty_origins,
-        [origin for origin in origins if states[origin][2] != "-"],
-        reference_point,
-    )
-    for origin in empty_origins:
-        footprint_min = (origin[0] - 2, origin[1])
-        footprint_max = (origin[0] + 12, origin[1] + 7)
-        if (
-            live_base.area_clear(client, surface, footprint_min, footprint_max)
-            and not resource_patches.box_has_reserved_patch(
-                client, surface, footprint_min, footprint_max,
-            )
-            and geometry_clear((origin, "left"))
-        ):
-            return origin, "left"
+        empty_origins = _rank_empty_origins(
+            empty_origins,
+            [origin for origin in origins if states[origin][2] != "-"],
+            reference_point,
+        )
+        for origin in empty_origins:
+            footprint_min = (origin[0] - 2, origin[1])
+            footprint_max = (origin[0] + 12, origin[1] + 7)
+            if (
+                live_base.area_clear(client, surface, footprint_min, footprint_max)
+                and not resource_patches.box_has_reserved_patch(
+                    client, surface, footprint_min, footprint_max,
+                )
+                and geometry_clear((origin, "left"))
+            ):
+                return origin, "left"
     return None
 
 def mall_slot_positions(reference_point: Point) -> list[tuple[tuple[int, int], str, Point]]:
@@ -1397,6 +1413,7 @@ def build_compact_mall_stage(
     required_allocation: tuple[Point, str] | None = None,
     reservation_owner: str | None = None,
     resuming_dispatch: bool = False,
+    allow_bank_fallback: bool = False,
 ) -> Point:
     """Fill one slot in the centralized dense mall, leaving its pair assignable."""
     if quad_mall:
@@ -1425,6 +1442,7 @@ def build_compact_mall_stage(
     allocation = _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
         required_allocation=required_allocation, force=force, machine_name=machine_name,
+        allow_bank_fallback=allow_bank_fallback,
     )
     if allocation is None:
         if required_allocation is not None:

@@ -705,6 +705,14 @@ def _submit(
         cleared_any = False
         blocking = []
         for failure in report.get("placement_failures", []):
+            if failure.get("reason") == "configure_target_missing":
+                pos = failure.get("position")
+                occupant = (
+                    live_base.entity_at(client, surface, (pos["x"], pos["y"]))
+                    if pos and hasattr(client, "command") else None
+                )
+                blocking.append({**failure, **({"occupant": occupant} if occupant is not None else {})})
+                continue
             if failure.get("reason") != "exact_position_occupied_by_different_entity":
                 blocking.append(failure)
                 continue
@@ -723,6 +731,21 @@ def _submit(
                 code="mall_cell_lifecycle_conflict",
                 details={"plan": name, "surface": surface, "force": plan.get("force", "player"),
                          "reasons": sorted({b.get("reason") for b in blocking}), "blockers": blocking[:3]},
+            )
+        if blocking and all(
+            str(b.get("reason", "")) == "configure_target_missing"
+            and (b.get("occupant") or {}).get("type") == "entity-ghost"
+            for b in blocking
+        ):
+            # Configuration raced bot construction: the target is still an
+            # unbuilt ghost at the expected tile, not a real collision.
+            raise WorkStateSignal(
+                f"{name}: configuration target is still an unbuilt ghost -- {blocking[:3]}",
+                code="infrastructure_construction_wait",
+                classification="intended_difficulty",
+                state="constructing",
+                details={"plan": name, "surface": surface, "force": plan.get("force", "player"),
+                         "blocking_count": len(blocking), "blockers": blocking[:3]},
             )
         if blocking:
             raise StuckError(

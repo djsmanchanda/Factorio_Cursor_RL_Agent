@@ -6412,15 +6412,17 @@ def refresh_feedstock_chest_caps(
         _submit_mall_refresh_once(("chest_gate", surface, force, item, machines, cap), apply)
 
 
-# Standing feedstock anchors, core self-sufficiency producers, and advanced-circuit
-# (which unlocks the independent mall and gates the chemical ladder via unborrowed
-# machine positions) must never be tagged into a self-loan that vacates their cell
-# on bill completion or transient ladder handoff (s94924: finite_mall_cell_advanced-circuit
-# tagged permanent cell (61.5, 45.5) at D138 and vacated it at D172).
+# Standing feedstock anchors, core self-sufficiency producers, and foundational
+# mall intermediates (advanced-circuit, electronic-circuit, transport-belt)
+# must never be tagged into a self-loan that vacates their cell on bill
+# completion or transient ladder handoff (s94924 vacated AC; s95041 vacated
+# transport-belt and cannibalized the sole EC cell).
 _NON_VACATABLE_STANDING_CELLS = frozenset({
     *_MALL_RECIPE_ANCHORS,
     *CORE_MALL_PRODUCERS,
     "advanced-circuit",
+    "electronic-circuit",
+    "transport-belt",
 })
 
 
@@ -6566,7 +6568,31 @@ def release_finished_bootstrap_loans(
         return
     stock = live_base.transferable_items(client, surface, force)
     for loan in loans:
-        if not loan.releasing and int(stock.get(loan.target_item, 0)) < loan.target_count:
+        stocked = int(stock.get(loan.target_item, 0)) >= loan.target_count
+        step_ready = False
+        if (
+            not stocked
+            and not loan.releasing
+            and loan.step_recipe is not None
+            and loan.step_baseline_finished is not None
+            and loan.step_required_crafts is not None
+        ):
+            finished = _bootstrap_loan_products_finished(client, surface, loan)
+            if finished is not None:
+                crafts_done = finished - loan.step_baseline_finished
+                if loan.step_recipe != loan.target_item:
+                    # Completed prerequisite (e.g. PPC/RC finished crafting AC
+                    # prereq at 104/8 or 87/1 in s95034): advance immediately
+                    # instead of staying pinned waiting on target stock.
+                    step_ready = crafts_done >= loan.step_required_crafts
+                else:
+                    # Consumer-drained final step: release/promote once crafts
+                    # physically prove output went to live consumers.
+                    step_ready = crafts_done >= max(
+                        loan.step_required_crafts * 2,
+                        loan.step_required_crafts + 2,
+                    )
+        if not loan.releasing and not stocked and not step_ready:
             continue
         _submit_bootstrap_loan(
             client, bridge, surface, force, loan, emit,
@@ -6743,7 +6769,7 @@ def _is_post_ac_finite_batch_item(
         and _rationed_batch_item(item)
         and item not in _MALL_RECIPE_ANCHORS
         and item not in PERSISTENT_INTERMEDIATES
-        and item != "pipe"
+        and item not in {"pipe", "electronic-circuit", "transport-belt"}
         and _independent_mall_ready(client, surface, force)
     )
 
@@ -7067,7 +7093,7 @@ def _restore_bootstrap_loan(
                 details={"item": loan.target_item, "requester": list(loan.requester_position),
                          "provider": list(loan.provider_position)},
             ) from error
-    if loan.original_recipe == loan.target_item:
+    if loan.original_recipe == loan.target_item and loan.target_item not in _NON_VACATABLE_STANDING_CELLS:
         acknowledgement = release_bootstrap_loan_plan(loan, acknowledge=True)
         acknowledgement["surface"], acknowledgement["force"] = surface, force
         _submit(client, bridge, surface, acknowledgement, f"vacate_finite_cell_{loan.target_item}", emit)
@@ -7695,6 +7721,27 @@ def _submit_bootstrap_loan(
             and loan.original_recipe in _PIPE_PERMANENT_DONORS
             and not _pipe_is_temporary_batch(client, surface, force)
         ):
+            host_count, baseline_needed = _mall_promotion_host_surplus(
+                client, surface, force, loan,
+            )
+            protected_min = max(
+                baseline_needed,
+                1 if loan.original_recipe in _NON_VACATABLE_STANDING_CELLS else 0,
+            )
+            if protected_min > 0 and host_count <= protected_min:
+                _restore_bootstrap_loan(
+                    client, bridge, surface, force, loan, emit,
+                    reference_point=reference_point,
+                    reason=(
+                        f"pipe fulfilled its required {loan.target_count}; "
+                        f"preserving {loan.original_recipe} standing producer "
+                        f"({host_count}/{protected_min})"
+                    ),
+                )
+                return (
+                    f"restored borrowed {loan.original_recipe} producer to protect "
+                    "its standing quota"
+                )
             plan = promote_bootstrap_loan_plan(
                 loan,
                 stock_target=_canonical_mall_provider_limit(
@@ -8121,6 +8168,23 @@ def _borrow_free_mall_cell(
     product into that chest and make safe restoration ambiguous.
     """
     stock = live_base.available_items(client, surface, force)
+    active_loan_positions: set[tuple[float, float]] = set()
+    try:
+        active_loan_positions = {
+            (float(loan.machine_position[0]), float(loan.machine_position[1]))
+            for loan in active_bootstrap_loans(client, surface, force)
+        }
+    except Exception:
+        active_loan_positions = set()
+    batched_assemblers: dict[str, tuple[Point, ...]] | None = None
+    if (
+        hasattr(client, "command")
+        and live_base.find_line is live_base._DEFAULT_FIND_LINE
+    ):
+        try:
+            batched_assemblers = live_base.find_assembler_lines(client, surface, force)
+        except Exception:
+            batched_assemblers = None
     recipes = [
         recipe for recipe, spec in LINE_RECIPES.items()
         if recipe != target_item
@@ -8153,23 +8217,32 @@ def _borrow_free_mall_cell(
         spec = LINE_RECIPES.get(original_recipe)
         if spec is None:
             continue
-        # A mall cell may be placed on a capability-aware tier that differs
-        # from the catalog's preferred tier (for example electronic-circuit
-        # can be built on AM1 before AM2 production exists).  Borrowing must
-        # discover the real line across every live assembler tier or it will
-        # report an empty pool even though a complete cell is available.
-        line = None
-        for machine_tier in live_base.ASSEMBLER_TIERS:
-            line = live_base.find_line(
-                client, surface, force, original_recipe, str(machine_tier),
-                # Anchor protection counts real producers only: an unbuilt
-                # ghost is not capacity that remains after borrowing the cell.
-                include_ghosts=False,
-            )
-            if line is not None:
-                break
-        if line is None:
-            continue
+        if batched_assemblers is not None:
+            raw_positions = batched_assemblers.get(original_recipe)
+            if not raw_positions:
+                continue
+            machine_positions = raw_positions
+            machine_count = len(raw_positions)
+        else:
+            # A mall cell may be placed on a capability-aware tier that differs
+            # from the catalog's preferred tier (for example electronic-circuit
+            # can be built on AM1 before AM2 production exists).  Borrowing must
+            # discover the real line across every live assembler tier or it will
+            # report an empty pool even though a complete cell is available.
+            line = None
+            for machine_tier in live_base.ASSEMBLER_TIERS:
+                line = live_base.find_line(
+                    client, surface, force, original_recipe, str(machine_tier),
+                    # Anchor protection counts real producers only: an unbuilt
+                    # ghost is not capacity that remains after borrowing the cell.
+                    include_ghosts=False,
+                )
+                if line is not None:
+                    break
+            if line is None:
+                continue
+            machine_positions = tuple(line.machine_positions)
+            machine_count = line.machine_count
         if require_stocked_original and stock.get(original_recipe, 0) < 1:
             note(original_recipe, 'original_stock_missing')
             continue
@@ -8180,21 +8253,32 @@ def _borrow_free_mall_cell(
         anchor_minimum = _MALL_RECIPE_ANCHORS.get(original_recipe, 0)
         if (
             original_recipe in _recipe_ingredient_closure(target_item)
-            or (_POST_AC_FINITE_BATCH_ENABLED and original_recipe == "advanced-circuit")
+            or original_recipe in {"advanced-circuit", "electronic-circuit"}
         ):
             # A loan cannot consume the only producer of its own inputs, nor
-            # (when post-AC finite batching is armed) the sole advanced-circuit
-            # cell that holds C6 and keeps the chemical ladder open.
+            # the sole advanced-circuit or electronic-circuit standing cell
+            # that holds C6 and feeds every downstream mall cell (live s95034).
             anchor_minimum = max(1, anchor_minimum)
-        if line.machine_count <= anchor_minimum and not stocked_lender:
+        # Borrowed cells temporarily running a prerequisite step (e.g. a
+        # copper-cable cell crafting AC for PPC) are NOT standing producers:
+        # counting them inflated AC count from 1 to 2 and let requester-chest
+        # borrow away the sole permanent AC cell (live s95034 d346).
+        standing_positions = tuple(
+            pos for pos in machine_positions
+            if (float(pos[0]), float(pos[1])) not in active_loan_positions
+        )
+        standing_count = (
+            len(standing_positions) if machine_positions else machine_count
+        )
+        if standing_count <= anchor_minimum and not stocked_lender:
             # Gear and cable are the bootstrap mall's feedstock anchors. A
             # recipe loan may use a duplicate, never the last producer.
-            # Counts are real machines only: borrowing the sole working cell
-            # while an unbuilt ghost poses as its duplicate strands the
-            # recipe (2026-09-04 cable collapse).
+            # Counts are real unloaned machines only: borrowing the sole working
+            # cell while a ghost or borrowed prerequisite poses as its duplicate
+            # strands the recipe.
             note(original_recipe, 'protected_anchor_or_ingredient_producer')
             continue
-        for machine_position in reversed(line.machine_positions):
+        for machine_position in reversed(standing_positions or machine_positions):
             located = locate_mall_cell(machine_position, reference_point)
             if located is None:
                 note(original_recipe, 'outside_owned_mall', machine_position)
@@ -9000,8 +9084,14 @@ def _reserve_compact_mall_project(
             claim for claim in active_claims if claim.quad == quad_mall and not claim.dispatch_started
         ), None)
         preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
-        options = ({"include_unconfigured": True} if quad_mall else
-                   {"demand_slot": True} if demand_slot else {})
+        allow_fallback = not quad_mall and _independent_mall_ready(client, surface, force)
+        options = (
+            {"include_unconfigured": True}
+            if quad_mall else {
+                **({"demand_slot": True} if demand_slot else {}),
+                **({"allow_bank_fallback": True} if allow_fallback else {}),
+            }
+        )
         if previous is not None and previous.quad == quad_mall:
             retry_options = {} if quad_mall and pending_dispatch is not None else options
             allocation = preview(client, surface, item, reference_point,
@@ -9650,6 +9740,10 @@ def _build_assembled_stage(
             machine_name=spec["machine"],
             demand_slot=getattr(plan, "demand_slot", False),
             quad_mall=compact_claim.quad if compact_claim is not None else quad_enabled,
+            **({"allow_bank_fallback": True}
+               if not (compact_claim.quad if compact_claim is not None else quad_enabled)
+               and _independent_mall_ready(client, surface, force)
+               else {}),
             **({
                 "required_allocation": compact_claim.allocation,
                 "reservation_owner": compact_project.project_id,
@@ -10745,6 +10839,7 @@ def _bootstrap_demand_cell_affordable(
             client, surface, item, reference_point,
             demand_slot=False if strict_unreserved else independent_mall,
             force=force, machine_name=cell_machine,
+            **({"allow_bank_fallback": True} if independent_mall else {}),
         )
     )
     if allocation is None:
@@ -10986,17 +11081,36 @@ def _rationed_mall_batch(
     if stock.get(item, 0) >= done_at and not force_temporary:
         return False
     ladder_block = _unfunded_ladder_ingredient(client, surface, force, item, target)
+    active: Sequence[MallBootstrapLoan] | None = None
     if ladder_block is not None:
-        # The bill's advanced ingredients cannot exist yet; borrowing a cell
-        # for it just churns against whoever holds one. Park on the rung
-        # like a chemical handoff so the pass stays cheap while oil builds.
-        raise ProductionPrerequisiteDeferred(
-            f"chemical ladder is establishing {ladder_block} before {item}",
-            code="chemical_capability_handoff",
-            state="supply_wait",
-            details={"target": item, "rung": ladder_block},
-        )
-    active = active_bootstrap_loans(client, surface, force)
+        # An existing loan already crafting its own prerequisite (e.g. PPC/RC
+        # finishing an AC prerequisite step) must still advance instead of
+        # freezing behind chemical_capability_handoff (live s95034).
+        if hasattr(client, "command"):
+            active = active_bootstrap_loans(client, surface, force)
+            mid_prereq_loan = next(
+                (
+                    loan for loan in active
+                    if loan.target_item == item
+                    and loan.step_recipe is not None
+                    and loan.step_recipe != item
+                ),
+                None,
+            )
+        else:
+            mid_prereq_loan = None
+        if mid_prereq_loan is None:
+            # The bill's advanced ingredients cannot exist yet; borrowing a cell
+            # for it just churns against whoever holds one. Park on the rung
+            # like a chemical handoff so the pass stays cheap while oil builds.
+            raise ProductionPrerequisiteDeferred(
+                f"chemical ladder is establishing {ladder_block} before {item}",
+                code="chemical_capability_handoff",
+                state="supply_wait",
+                details={"target": item, "rung": ladder_block},
+            )
+    if active is None:
+        active = active_bootstrap_loans(client, surface, force)
     own_loan = next((loan for loan in active if loan.target_item == item), None)
     if (
         own_loan is None

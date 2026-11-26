@@ -237,6 +237,43 @@ def find_line(
     )
 
 
+_DEFAULT_FIND_LINE = find_line
+
+
+def find_assembler_lines(
+    client: RconClient, surface: str, force: str,
+) -> dict[str, tuple[Point, ...]]:
+    """Return every live (non-ghost) assembler position grouped by active recipe in one RCON call.
+
+    Replaces O(|recipes| * |tiers|) repeated ``find_line`` scans in the mall
+    borrow allocator (live s95034: 15-24s per loan start, 25% of wall time).
+    """
+    names = "{" + ",".join(f"'{name}'" for name in ASSEMBLER_TIERS) + "}"
+    lua = (
+        "local s=game.surfaces[" + json.dumps(surface) + "];"
+        "local f=game.forces[" + json.dumps(force) + "];"
+        "local out={};"
+        "for _,name in pairs(" + names + ") do "
+        "for _,e in pairs(s.find_entities_filtered{name=name,force=f}) do "
+        "local ok,r=pcall(function() return e.get_recipe() end);"
+        "if ok and r then out[#out+1]=r.name..'='..e.position.x..':'..e.position.y end "
+        "end end;"
+        "rcon.print(table.concat(out,','))"
+    )
+    raw = client.command("/sc " + lua).strip()
+    by_recipe: dict[str, list[Point]] = {}
+    for entry in raw.split(","):
+        if "=" not in entry or ":" not in entry:
+            continue
+        recipe_name, coords = entry.split("=", 1)
+        x_str, y_str = coords.split(":", 1)
+        try:
+            by_recipe.setdefault(recipe_name, []).append((float(x_str), float(y_str)))
+        except ValueError:
+            continue
+    return {name: tuple(positions) for name, positions in by_recipe.items()}
+
+
 def plan_entity_health(client: RconClient, surface: str, force: str, plan: dict) -> dict:
     """One read-only, tick-bound survey of exact planned identities, not ownership proof.
 
