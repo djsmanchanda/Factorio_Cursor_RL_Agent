@@ -72,6 +72,8 @@ What a variant may change:
   Targets the `laya-c7-scaleup-200c-20261125` and `laya-c7-threads-pilot-12-20261126`
   finding that `op.produce.chemical-plant` succeeded 0/20 times because
   `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
+  `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
+  on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
 
 Windows:
 
@@ -89,6 +91,9 @@ replaced so simultaneous episode startup cannot read a partial file.
 
 Matched cohorts run under `tools/run_laya_batch.py` with a fixed worker pool
 and the shared host admission gate described in [the scheduler runbook](../Laya_Host_Scheduler.md).
+The user-selected default budget for future ordinary full cohorts is **150 jobs**
+(e.g. 50 seeds × 3 arms or 75 seeds × 2 arms; multi-arm factorials may exceed
+150 when explicitly requested).
 Arms rotate within successive seeds. Every planned job remains in status and
 `report.json`, including interrupted, failed and unstarted jobs. `until` is the
 hard cohort deadline: the harness stops admitting a job unless its wall window
