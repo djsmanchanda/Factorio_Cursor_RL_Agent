@@ -27,6 +27,8 @@ Options:
   --nice N              Lower this server's CPU priority by N (0..19).
   --fleet-mode          Headless lane mode; never sync GUI mods or snapshot
                         a lane save into the repository saves directory.
+  --without-laya-mod    Fleet mode only: stage and enable just the deterministic
+                        and training mods (legacy two-mod factories).
 
 bootstrap copies --source-save only when the dedicated save does not already
 exist. It never modifies the source save or the normal ~/.factorio profile.
@@ -56,7 +58,9 @@ if [[ "$ACTION" == "-h" || "$ACTION" == "--help" ]]; then
 fi
 shift || true
 
-STATE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/factorio-rl/deterministic"
+CANONICAL_STATE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/factorio-rl/deterministic"
+STATE_ROOT="$CANONICAL_STATE_ROOT"
+ROOT_EXPLICIT=0
 RUNTIME_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/factorio-rl/runtime/factorio-2.1.24"
 FACTORIO_BIN=""
 READ_DATA=""
@@ -71,10 +75,11 @@ UPDATE_THREADS=""
 CPU_AFFINITY=""
 NICE_LEVEL=0
 FLEET_MODE=0
+WITHOUT_LAYA_MOD=0
 
 while (($#)); do
   case "$1" in
-    --root) STATE_ROOT="${2:?missing --root value}"; shift 2 ;;
+    --root) STATE_ROOT="${2:?missing --root value}"; ROOT_EXPLICIT=1; shift 2 ;;
     --runtime-root) RUNTIME_ROOT="${2:?missing --runtime-root value}"; shift 2 ;;
     --factorio-bin) FACTORIO_BIN="${2:?missing --factorio-bin value}"; shift 2 ;;
     --read-data) READ_DATA="${2:?missing --read-data value}"; shift 2 ;;
@@ -89,6 +94,7 @@ while (($#)); do
     --cpu-affinity) CPU_AFFINITY="${2:?missing --cpu-affinity value}"; shift 2 ;;
     --nice) NICE_LEVEL="${2:?missing --nice value}"; shift 2 ;;
     --fleet-mode) FLEET_MODE=1; shift ;;
+    --without-laya-mod) WITHOUT_LAYA_MOD=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -115,6 +121,19 @@ if [[ -n "$CPU_AFFINITY" ]]; then
 fi
 [[ "$NICE_LEVEL" =~ ^[0-9]+$ ]] && (( 10#$NICE_LEVEL <= 19 )) \
   || die "nice must be an integer between 0 and 19"
+if (( WITHOUT_LAYA_MOD )); then
+  # Legacy two-mod worlds are disposable saved-world lanes only: never the real
+  # deterministic root (compared canonically, so symlinks and ../ cannot alias
+  # it), and only the lifecycle the saved-world manager drives.
+  (( FLEET_MODE )) || die "--without-laya-mod requires --fleet-mode"
+  (( ROOT_EXPLICIT )) || die "--without-laya-mod requires an explicit disposable --root"
+  [[ "$(realpath -m -- "$STATE_ROOT")" != "$(realpath -m -- "$CANONICAL_STATE_ROOT")" ]] \
+    || die "--without-laya-mod refuses the canonical deterministic root: $STATE_ROOT"
+  case "$ACTION" in
+    bootstrap|start|stop|status) ;;
+    *) die "--without-laya-mod supports only bootstrap, start, stop and status, not $ACTION" ;;
+  esac
+fi
 
 FACTORIO_BIN="${FACTORIO_BIN:-$RUNTIME_ROOT/bin/x64/factorio}"
 READ_DATA="${READ_DATA:-$RUNTIME_ROOT/data}"
@@ -132,6 +151,13 @@ CONFIG_PATH="$DATA_ROOT/config.ini"
 SERVER_SETTINGS="$DATA_ROOT/server-settings.json"
 EPISODE_DIR="$DATA_ROOT/episode"
 EPISODE_MANIFEST="$EPISODE_DIR/current.json"
+if (( WITHOUT_LAYA_MOD )); then
+  # Two-mod mode deletes the Laya mod from MODS_PATH: a mods/ symlink must not
+  # carry that into another server's mods (such as the canonical root's).
+  disposable_root_real="$(realpath -m -- "$DATA_ROOT")"
+  [[ "$(realpath -m -- "$MODS_PATH")" == "$disposable_root_real"/* ]] \
+    || die "--without-laya-mod refuses a mods directory outside the disposable root: $MODS_PATH -> $(realpath -m -- "$MODS_PATH")"
+fi
 
 sha256_file() {
   sha256sum "$1" | awk '{print $1}'
@@ -195,7 +221,10 @@ ${autosave_line}  "auto_pause_when_players_connect": false
 }
 EOF
   fi
-  cat > "$MODS_PATH/mod-list.json" <<'EOF'
+  # A legacy two-mod world lists no Laya entry at all (it has no mod to enable).
+  local laya_entry=$'  {"name":"factorio_laya_agent","enabled":true},\n'
+  if (( WITHOUT_LAYA_MOD )); then laya_entry=''; fi
+  cat > "$MODS_PATH/mod-list.json" <<EOF
 {"mods":[
   {"name":"base","enabled":true},
   {"name":"elevated-rails","enabled":true},
@@ -203,8 +232,7 @@ EOF
   {"name":"recycler","enabled":true},
   {"name":"space-age","enabled":true},
   {"name":"factorio_cursor_rl_agent","enabled":true},
-  {"name":"factorio_laya_agent","enabled":true},
-  {"name":"factorio_training_lab","enabled":true}
+${laya_entry}  {"name":"factorio_training_lab","enabled":true}
 ]}
 EOF
   local threads_json="null" affinity_json="null"
@@ -225,12 +253,16 @@ sync_mod() {
   [[ -f "$REPO_ROOT/factorio_mod/info.json" ]] || die "deterministic mod metadata is missing"
   [[ -f "$REPO_ROOT/factorio_training_lab/control.lua" ]] || die "training mod is missing"
   [[ -f "$REPO_ROOT/factorio_training_lab/info.json" ]] || die "training mod metadata is missing"
-  resolve_laya_mod_source
+  (( WITHOUT_LAYA_MOD )) || resolve_laya_mod_source
   [[ "$(realpath -m "$GUI_MODS_PATH")" != "$(realpath -m "$MODS_PATH")" ]] \
     || die "GUI mods directory must not be the isolated server mods directory"
   sync_mod_copy "$MODS_PATH" factorio_cursor_rl_agent factorio_mod
   sync_mod_copy "$MODS_PATH" factorio_training_lab factorio_training_lab
-  sync_mod_copy_abs "$MODS_PATH" factorio_laya_agent "$LAYA_MOD_SOURCE"
+  if (( WITHOUT_LAYA_MOD )); then
+    rm -rf "$MODS_PATH/factorio_laya_agent"
+  else
+    sync_mod_copy_abs "$MODS_PATH" factorio_laya_agent "$LAYA_MOD_SOURCE"
+  fi
   if (( ! FLEET_MODE )); then
     "$REPO_ROOT/scripts/sync_linux_gui_mods.sh" --mods-dir "$GUI_MODS_PATH" \
       --build-dir "$DATA_ROOT/build/runtime_mods"

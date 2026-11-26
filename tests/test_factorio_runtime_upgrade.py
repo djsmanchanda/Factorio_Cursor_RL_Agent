@@ -162,6 +162,7 @@ def test_saved_world_freezes_a_self_contained_manager(monkeypatch, tmp_path):
         directory = mods / name
         directory.mkdir(parents=True)
         (directory / "control.lua").write_text("-- test mod\n")
+        (directory / "info.json").write_text("{}\n")  # prepare refuses a mod without its metadata
     root = tmp_path / "disposable-host"
     monkeypatch.setattr(run_laya_saved_world, "owned_root", lambda _: root)
 

@@ -653,6 +653,8 @@ def choose(
 
 
 ADMISSION_STALL_SECONDS = 600.0
+#: An early, report-only port diagnostic; the 10-minute stall alert stays the escalation.
+ADMISSION_PORT_BLOCKED_SECONDS = 60.0
 
 
 def _process_start_epoch(pid: int) -> float | None:
@@ -688,25 +690,72 @@ def _port_holders(game: int, rcon: int) -> list[str]:
     lines = []
     for flag, port in (("-uanpH", game), ("-tanpH", rcon)):
         try:
-            out = subprocess.run(["ss", flag, f"sport = :{port}"], capture_output=True, text=True, timeout=5).stdout
+            out = subprocess.run(["ss", flag, f"sport = :{port}"], capture_output=True, text=True,
+                                 errors="replace", timeout=5).stdout
         except (OSError, subprocess.SubprocessError):
             continue
         lines += [" ".join(line.split()) for line in out.splitlines() if line.strip()]
     return lines
 
 
-def admission_stalls(registry: Path, now: float, *, threshold: float = ADMISSION_STALL_SECONDS,
-                     ports_free=None, process_start=None, holders=None) -> list[dict[str, Any]]:
-    """Cohorts whose live coordinator has admitted nothing for ``threshold`` seconds because the
-    first queued job's ports are taken.
+SS_USERS = re.compile(r'\("((?:[^"\\]|\\.)*)",pid=(\d+),fd=(\d+)\)')
 
-    A frozen coordinator always tries the first queued job and silently returns ``ports_unavailable``
-    while its ports are held (2026-11-25: cloudflared held UDP 44048 and ackit-198 idled ~2.5 h).
-    """
-    ports_free = ports_free or _ports_free
-    process_start = process_start or _process_start_epoch
-    holders = holders or _port_holders
-    stalls = []
+
+def _ss_sockets(protocol: str, port: int, *, run=subprocess.run) -> list[dict[str, Any]] | None:
+    """Sockets bound to local ``port`` from `ss` (all states, not just listening: a connected QUIC
+    socket holds a UDP port too). Process names need same-user sockets or root. None when `ss` fails."""
+    try:
+        out = run(["ss", "-H", "-n", "-p", "-a", "-u" if protocol == "udp" else "-t", f"sport = :{port}"],
+                  capture_output=True, text=True, errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if getattr(out, "returncode", 0) != 0:
+        return None
+    sockets = []
+    for line in (out.stdout or "").splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        sockets.append({"protocol": protocol, "port": port, "state": fields[0], "local": fields[3], "peer": fields[4],
+                        "processes": [{"name": name, "pid": int(pid), "fd": int(fd)}
+                                      for name, pid, fd in SS_USERS.findall(" ".join(fields[5:]))],
+                        "source": "ss"})
+    return sockets
+
+
+def _proc_net_sockets(protocol: str, port: int, *, proc: Path = Path("/proc/net")) -> list[dict[str, Any]]:
+    """Fallback without `ss`: the kernel socket tables name the owning uid and inode, not the process."""
+    sockets = []
+    for table in (protocol, protocol + "6"):
+        try:
+            lines = (proc / table).read_text(encoding="utf-8", errors="replace").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            try:
+                if len(fields) < 10 or int(fields[1].rsplit(":", 1)[1], 16) != port:
+                    continue
+                sockets.append({"protocol": protocol, "port": port, "state": fields[3], "local": fields[1],
+                                "peer": fields[2], "uid": int(fields[7]), "inode": int(fields[9]),
+                                "processes": [], "source": f"/proc/net/{table}"})
+            except (IndexError, ValueError):
+                continue
+    return sockets
+
+
+def _port_socket_holders(game: int, rcon: int) -> list[dict[str, Any]]:
+    """Bounded, read-only: who holds the UDP game port and TCP RCON port (`ss`, else /proc/net)."""
+    holders = []
+    for protocol, port in (("udp", game), ("tcp", rcon)):
+        found = _ss_sockets(protocol, port)
+        holders += _proc_net_sockets(protocol, port) if found is None else found
+    return holders
+
+
+def _blocked_head_jobs(registry: Path, now: float, threshold: float, ports_free, process_start):
+    """Yield (cohort, jobs, index, game, rcon, idle_seconds) for live cohorts whose first queued job's
+    ports are not bindable and which have admitted nothing for more than ``threshold`` seconds."""
     for spec_path in sorted(registry.glob("*/regression.json")):
         cohort = spec_path.parent
         if cohort.name.startswith("_host-scheduler"):
@@ -741,16 +790,54 @@ def admission_stalls(registry: Path, now: float, *, threshold: float = ADMISSION
             game, rcon = int(spec["game_port_base"]) + index, int(spec["rcon_port_base"]) + index
         except (KeyError, TypeError, ValueError):
             continue
-        since = max(float(status.get("last_admit") or 0.0), started)
+        try:
+            last_admit = float(status.get("last_admit") or 0.0)
+        except (TypeError, ValueError):
+            last_admit = 0.0  # A malformed stamp falls back to the coordinator's start.
+        since = max(last_admit if math.isfinite(last_admit) else 0.0, started)
         if now - since <= threshold or ports_free(game, rcon):
             continue
-        stalls.append({
-            "cohort": cohort.name, "job": jobs[index].get("id"), "job_index": index,
-            "game_port_udp": game, "rcon_port_tcp": rcon, "idle_seconds": round(now - since),
-            "queued": sum(1 for job in jobs if isinstance(job, dict) and job.get("status") == "queued"),
-            "holders": holders(game, rcon),
-        })
-    return stalls
+        yield cohort, jobs, index, game, rcon, now - since
+
+
+def admission_stalls(registry: Path, now: float, *, threshold: float = ADMISSION_STALL_SECONDS,
+                     ports_free=None, process_start=None, holders=None) -> list[dict[str, Any]]:
+    """Cohorts whose live coordinator has admitted nothing for ``threshold`` seconds because the
+    first queued job's ports are taken.
+
+    A frozen coordinator always tries the first queued job and silently returns ``ports_unavailable``
+    while its ports are held (2026-11-25: cloudflared held UDP 44048 and ackit-198 idled ~2.5 h).
+    """
+    holders = holders or _port_holders
+    return [{
+        "cohort": cohort.name, "job": jobs[index].get("id"), "job_index": index,
+        "game_port_udp": game, "rcon_port_tcp": rcon, "idle_seconds": round(idle),
+        "queued": sum(1 for job in jobs if isinstance(job, dict) and job.get("status") == "queued"),
+        "holders": holders(game, rcon),
+    } for cohort, jobs, index, game, rcon, idle in _blocked_head_jobs(
+        registry, now, threshold, ports_free or _ports_free, process_start or _process_start_epoch)]
+
+
+def admission_port_blocked(registry: Path, now: float, *, threshold: float = ADMISSION_PORT_BLOCKED_SECONDS,
+                           ports_free=None, process_start=None, holders=None) -> list[dict[str, Any]]:
+    """Early, read-only report of a head queued job whose game/RCON port a foreign socket holds.
+
+    Fires after ``threshold`` seconds (default 60), long before the 10-minute ``admission_stalls``
+    alert, and names each holding socket and process so an operator can act. It never skips, reorders
+    or releases the job: the coordinator keeps retrying the same head job until its ports free up.
+    """
+    holders = holders or _port_socket_holders
+    blocked = []
+    for cohort, jobs, index, game, rcon, idle in _blocked_head_jobs(
+            registry, now, threshold, ports_free or _ports_free, process_start or _process_start_epoch):
+        entry = {"kind": "admission_port_blocked", "cohort": cohort.name, "job": jobs[index].get("id"),
+                 "job_index": index, "game_port_udp": game, "rcon_port_tcp": rcon, "blocked_seconds": round(idle)}
+        try:
+            entry["holders"] = holders(game, rcon)
+        except Exception as error:  # noqa: BLE001 -- a failed probe must not hide the blocked job
+            entry.update(holders=[], holders_error=f"{type(error).__name__}: {error}")
+        blocked.append(entry)
+    return blocked
 
 
 def write_gate(registry: Path, target: int, now: float) -> None:
@@ -831,6 +918,15 @@ def cycle(
         observed.append("memory")
     if metrics.get("unstable"):
         observed.append("runner_unstable")
+    # The early port diagnostic is advisory: its failure must neither stop target
+    # publication nor touch the independent 10-minute stall alert below.
+    diagnostic_error = None
+    try:
+        blocked = admission_port_blocked(registry, now)
+    except Exception as error:  # noqa: BLE001
+        blocked, diagnostic_error = [], f"{type(error).__name__}: {error}"
+    if blocked:
+        observed.append("admission_port_blocked")
     stalls = admission_stalls(registry, now)
     if stalls:
         observed.append("admission_stall")
@@ -850,6 +946,8 @@ def cycle(
         "metrics": {key: value for key, value in metrics.items() if key != "unstable"},
         "unstable": metrics["unstable"],
         "admission_stalls": stalls,
+        "admission_port_blocked": blocked,
+        **({"admission_port_blocked_error": diagnostic_error} if diagnostic_error else {}),
         "sweet_spot": state.get("sweet_spot"),
         "growth_ups_p95": float(config["min_ups_p95"]) + float(config["growth_margin_ups"]),
         "manual_target": config.get("manual_target"),
@@ -1065,7 +1163,9 @@ def _main(argv: list[str] | None = None) -> int:
             print(json.dumps({"target": report["target_slots"], "reason": report["reason"],
                               "active": report["active_slots"], "queued": report["queued"],
                               "mode": report["mode"], "temp_c": report["metrics"].get("temp_c"),
-                              **({"admission_stalls": report["admission_stalls"]} if report["admission_stalls"] else {})},
+                              **({"admission_stalls": report["admission_stalls"]} if report["admission_stalls"] else {}),
+                              **({"admission_port_blocked": report["admission_port_blocked"]}
+                                 if report["admission_port_blocked"] else {})},
                              sort_keys=True),
                   flush=True)
         except Exception as error:  # A transient cohort/log read must not kill the host budget.

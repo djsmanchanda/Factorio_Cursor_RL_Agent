@@ -827,6 +827,204 @@ def test_cohort_port_windows_default_to_below_the_ephemeral_range(monkeypatch):
     scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198, reject_ephemeral=False)
 
 
+def test_new_freezes_stay_below_the_ephemeral_range_even_inside_reserved_ports(monkeypatch):
+    # ip_local_reserved_ports protects cohorts frozen there before the guard; new cohorts stay below 32768.
+    assert scheduler.parse_reserved_ports('40000-46999,50000\n') == [(40000, 46999), (50000, 50000)]
+    assert scheduler.parse_reserved_ports('') == [] and scheduler.parse_reserved_ports('x,9-1,70000') == []
+    monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (32768, 60999))
+    monkeypatch.setattr(scheduler, 'reserved_local_ports', lambda: [(40000, 46999)])
+    with pytest.raises(ValueError, match=r'ephemeral outgoing ports 32768-60999 \(/proc/sys/net/ipv4/ip_local_port_range\): '
+                                         r'game_port_base, rcon_port_base; pick bases below 32768'):
+        scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198)
+    # Frozen-cohort replay keeps its window and reports the host facts the freeze records.
+    facts = scheduler.validate_port_ranges({'game_port_base': 44000, 'rcon_port_base': 44300}, 198, reject_ephemeral=False)
+    assert facts == {'ephemeral_range_at_freeze': [32768, 60999], 'reserved_ports_at_freeze': [[40000, 46999]]}
+    # The message follows the host's range rather than a fixed window.
+    monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (30000, 60999))
+    with pytest.raises(ValueError, match=r'30000-60999 .*rcon_port_base; pick bases below 30000'):
+        scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 29900}, 198)
+    # An unreadable reservation file is recorded as unknown.
+    monkeypatch.setattr(scheduler, 'reserved_local_ports', lambda: None)
+    assert scheduler.validate_port_ranges({'game_port_base': 21000, 'rcon_port_base': 21300}, 4) == {
+        'ephemeral_range_at_freeze': [30000, 60999], 'reserved_ports_at_freeze': None}
+
+
+def test_freeze_records_host_ports_and_the_arm_scaled_size_rule(tmp_path, monkeypatch):
+    assert scheduler.COHORT_SIZE_BY_ARMS == {2: 120, 3: 150, 4: 180, 5: 200}
+    rule = scheduler.cohort_size_rule(3, 18)
+    assert (rule['total_jobs'], rule['validation_jobs'], rule['continuation_jobs'], rule['seeds_per_arm'],
+            rule['planned_stage']) == (150, 18, 132, 50, 'validation')
+    assert [scheduler.cohort_size_rule(arms)['validation_jobs'] for arms in (2, 3, 4, 5)] == [18, 18, 20, 20]
+    assert scheduler.cohort_size_rule(3, 132)['planned_stage'] == 'continuation'
+    assert scheduler.cohort_size_rule(5, 200)['planned_stage'] == 'full'
+    assert scheduler.cohort_size_rule(1, 4)['total_jobs'] is None and scheduler.cohort_size_rule(1, 4)['planned_stage'] == 'no_rule'
+    monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (32768, 60999))
+    monkeypatch.setattr(scheduler, 'reserved_local_ports', lambda: [(40000, 46999)])
+    root, _ = frozen_suite(tmp_path)
+    freeze = scheduler.read(root/'freeze.json')
+    assert freeze['ephemeral_range_at_freeze'] == [32768, 60999]
+    assert freeze['reserved_ports_at_freeze'] == [[40000, 46999]]
+    # A 2-arm, 4-job smoke freeze stays legal and is labelled against the 120-job rule.
+    assert freeze['cohort_size_rule'] == {**scheduler.cohort_size_rule(2), 'planned_jobs': 4, 'planned_stage': 'off_rule'}
+    assert freeze['cohort_size_rule']['total_jobs'] == 120
+
+
+@pytest.mark.parametrize('name', ['C7', 'c9', 'C47', 'c0'])
+def test_bare_milestone_cohort_names_are_refused_before_freeze(tmp_path, name):
+    with pytest.raises(ValueError, match='collides with milestone ids'):
+        frozen_suite(tmp_path, spec_updates={'name': name})
+    assert not (tmp_path/'registry').exists()
+
+
+@pytest.mark.parametrize('name', ['laya-c7-factorial-e82c-val-20-20261126', 'main-postac-3arm-150-20261127', 'C7a', 'c7-pilot'])
+def test_descriptive_cohort_names_pass_the_lint(name):
+    scheduler.validate_cohort_name(name)
+
+
+# A saved-world wrapper as the clean/mixed runners are: it calls the helper and forwards --mod-set.
+WRAPPER_PARSE = ('import argparse\np = argparse.ArgumentParser()\np.add_argument("--mod-set")\nargs = p.parse_args()\n'
+                 'def saved_world(action, *extra):\n    return ["tools/run_laya_saved_world.py", action, *extra]\n'
+                 'extra = []\nif args.mod_set:\n    extra += ["--mod-set", args.mod_set]\n')
+WRAPPER = WRAPPER_PARSE + 'saved_world("prepare", "--root", "world", *extra)\n'
+# Registers and even builds the forward, then drops it on the helper call.
+DROPPING_WRAPPER = WRAPPER_PARSE + 'saved_world("prepare", "--root", "world")\n'
+# The same wrapper before --mod-set existed (b7a7638a and earlier).
+OLD_WRAPPER = 'HELPER = "tools/run_laya_saved_world.py"\n'
+
+DECLARED_HELPER = """# fixture helper
+import argparse
+RUNTIME_MOD_SETS = {
+    "three-mod-v1": (("factorio_cursor_rl_agent", "factorio_mod"),
+                     ("factorio_laya_agent", "factorio_laya_agent"),
+                     ("factorio_training_lab", "factorio_training_lab")),
+    "legacy-two-mod-v1": (("factorio_cursor_rl_agent", "factorio_mod"),
+                          ("factorio_training_lab", "factorio_training_lab")),
+}
+DEFAULT_MOD_SET = "three-mod-v1"
+REQUIRED_MOD_FILES = ("info.json", "control.lua")
+argparse.ArgumentParser().add_argument("--mod-set")
+"""
+
+
+def _arm_files(helper=DECLARED_HELPER, runner=WRAPPER):
+    return {'tools/run_laya_clean.py': runner, **({'tools/run_laya_saved_world.py': helper} if helper else {})}
+
+
+def _mods(tmp_path, *names, empty=()):
+    mods = tmp_path/'snapshot-mods'
+    for name in names:
+        (mods/name).mkdir(parents=True)
+        if name not in empty:
+            (mods/name/'info.json').write_text('{}')
+            (mods/name/'control.lua').write_text('-- fixture\n')
+    return {'mods_source': str(mods)}
+
+
+def test_three_mod_arm_against_a_two_mod_snapshot_fails_at_freeze(tmp_path):
+    # 2026-11-26 09:24 IST: laya-c7-factorial-val-20 froze a 2-mod C6 snapshot and lost all 5 arms in prepare.
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_training_lab')
+    with pytest.raises(ValueError, match=r'missing_runtime_mod: arm candidate \(mod set three-mod-v1\) stages '
+                                         r'factorio_laya_agent \(absent\).*snapshot has factorio_cursor_rl_agent, '
+                                         r'factorio_training_lab'):
+        frozen_suite(tmp_path, spec_updates=spec, files=_arm_files())
+    freeze = scheduler.read(tmp_path/'registry/regression-test/freeze.json')
+    assert freeze['state'] == 'incompatible' and 'missing_runtime_mod' in freeze['error']
+    assert {j['status'] for j in scheduler.read(tmp_path/'registry/regression-test/job-status.json')['jobs']} == {'incompatible'}
+
+
+def test_an_empty_mod_directory_fails_at_freeze_naming_the_missing_files(tmp_path):
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_laya_agent', 'factorio_training_lab',
+                 empty=('factorio_training_lab',))
+    with pytest.raises(ValueError, match=r'missing_runtime_mod: arm candidate \(mod set three-mod-v1\) stages '
+                                         r'factorio_training_lab \(missing info.json, control.lua\)'):
+        frozen_suite(tmp_path, spec_updates=spec, files=_arm_files())
+
+
+def test_arm_runner_without_declared_sets_is_judged_by_what_it_stages(tmp_path):
+    # Arms frozen before the declaration (b7a7638a and earlier) stage the Laya mod unconditionally.
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_training_lab')
+    old_helper = 'for name in ("factorio_cursor_rl_agent", "factorio_laya_agent", "factorio_training_lab"): pass\n'
+    with pytest.raises(ValueError, match='missing_runtime_mod: arm candidate \\(mod set implicit\\)'):
+        frozen_suite(tmp_path, spec_updates=spec, files=_arm_files(old_helper, OLD_WRAPPER))
+    (tmp_path/'legacy').mkdir()
+    with pytest.raises(ValueError, match='unsupported_mod_set: runner tools/run_laya_clean.py does not forward --mod-set'):
+        frozen_suite(tmp_path/'legacy', spec_updates={**spec, 'runtime_mod_set': 'legacy-two-mod-v1'},
+                     files=_arm_files(old_helper, OLD_WRAPPER))
+
+
+@pytest.mark.parametrize('case', ['wrapper_lacks_mod_set', 'helper_missing', 'runner_stages_no_world'])
+def test_the_selected_runner_must_ship_the_helper_and_forward_an_explicit_mod_set(tmp_path, case):
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_training_lab')
+    files, extra, message = {
+        'wrapper_lacks_mod_set': (_arm_files(runner=OLD_WRAPPER), {'runtime_mod_set': 'legacy-two-mod-v1'},
+                                  'unsupported_mod_set: runner tools/run_laya_clean.py does not forward --mod-set'),
+        'helper_missing': (_arm_files(helper=None), {},
+                           'missing_saved_world_helper: runner tools/run_laya_clean.py wraps tools/run_laya_saved_world.py'),
+        'runner_stages_no_world': (_arm_files(runner='# fixture source\n'), {'runtime_mod_set': 'legacy-two-mod-v1'},
+                                   'unsupported_mod_set: runner tools/run_laya_clean.py stages no saved world'),
+    }[case]
+    with pytest.raises(ValueError, match=message):
+        frozen_suite(tmp_path, spec_updates={**spec, **extra}, files=files)
+
+
+def test_a_wrapper_that_parses_but_drops_mod_set_is_refused(tmp_path):
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_training_lab')
+    with pytest.raises(ValueError, match='unsupported_mod_set: runner tools/run_laya_clean.py does not forward '
+                                         '--mod-set to its saved-world prepare call'):
+        frozen_suite(tmp_path, spec_updates={**spec, 'runtime_mod_set': 'legacy-two-mod-v1'},
+                     files=_arm_files(runner=DROPPING_WRAPPER))
+    # The default mod set needs no forwarding, so the same wrapper still freezes without one.
+    (tmp_path/'default').mkdir()
+    spec = _mods(tmp_path/'default', 'factorio_cursor_rl_agent', 'factorio_laya_agent', 'factorio_training_lab')
+    root, _ = frozen_suite(tmp_path/'default', spec_updates=spec, files=_arm_files(runner=DROPPING_WRAPPER))
+    assert scheduler.read(root/'freeze.json')['state'] == 'ready'
+
+
+def test_the_freeze_checks_each_arms_selected_runner_not_the_default(tmp_path):
+    # The candidate runs the mixed runner without --mod-set; the default clean runner would accept it.
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_training_lab')
+    arms = {'candidate': {'revision': 'HEAD', 'runner': 'tools/run_laya_mixed.py'}, 'reference': {'revision': 'HEAD'}}
+    with pytest.raises(ValueError, match='unsupported_mod_set: runner tools/run_laya_mixed.py does not forward --mod-set'):
+        frozen_suite(tmp_path, spec_updates={**spec, 'arms': arms, 'runtime_mod_set': 'legacy-two-mod-v1'},
+                     files={**_arm_files(), 'tools/run_laya_mixed.py': OLD_WRAPPER})
+
+
+def test_valid_three_mod_freeze_records_the_snapshot_and_each_arm_mod_set(tmp_path):
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_laya_agent', 'factorio_training_lab')
+    root, _ = frozen_suite(tmp_path, spec_updates=spec, files=_arm_files())
+    freeze = scheduler.read(root/'freeze.json')
+    assert freeze['state'] == 'ready'
+    assert freeze['mod_snapshot'] == ['factorio_cursor_rl_agent', 'factorio_laya_agent', 'factorio_training_lab']
+    assert {a['id']: a['runtime_mods'] for a in freeze['arms']} == {arm: {'mod_set': 'three-mod-v1', 'mods': [
+        'factorio_cursor_rl_agent', 'factorio_laya_agent', 'factorio_training_lab']} for arm in ('candidate', 'reference')}
+
+
+def test_explicit_legacy_two_mod_freeze_is_staged_as_two_mods(tmp_path, monkeypatch):
+    spec = _mods(tmp_path, 'factorio_cursor_rl_agent', 'factorio_training_lab')
+    root, registry = frozen_suite(tmp_path, spec_updates={**spec, 'runtime_mod_set': 'legacy-two-mod-v1'},
+                                  files=_arm_files())
+    freeze = scheduler.read(root/'freeze.json')
+    assert freeze['state'] == 'ready'
+    assert {a['runtime_mods']['mod_set'] for a in freeze['arms']} == {'legacy-two-mod-v1'}
+    atomic_json(registry/'predecessor/job-status.json', {'jobs': [{'status': 'completed'}]})
+    monkeypatch.setattr(scheduler, 'may_admit', lambda *a, **k: True)
+    monkeypatch.setattr(scheduler, 'ports_free', lambda *a: True)
+    monkeypatch.setattr(scheduler, 'verify_engine', lambda *a: None)
+    monkeypatch.setattr(scheduler, 'scoped_stop', lambda *a, **k: None)
+    seen = []
+    def fake_exec(cmd, **kwargs):
+        seen.append(cmd)
+        return type('Done', (), {'returncode': 0})()
+    assert scheduler.run_one(root, executor=fake_exec) == 'completed'
+    prepare = seen[0]
+    assert prepare[prepare.index('--mod-set') + 1] == 'legacy-two-mod-v1'
+    assert '--mod-set' not in seen[1]
+    # An undeclared set is refused at freeze, not at prepare.
+    (tmp_path/'bad').mkdir()
+    with pytest.raises(ValueError, match='unsupported_mod_set: four-mod is not declared'):
+        frozen_suite(tmp_path/'bad', spec_updates={**spec, 'runtime_mod_set': 'four-mod'}, files=_arm_files())
+
+
 def test_may_admit_caches_unchanged_status_files_and_invalidates_on_change(tmp_path, monkeypatch):
     registry = tmp_path / 'registry'
     now = time.time()

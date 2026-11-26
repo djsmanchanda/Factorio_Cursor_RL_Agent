@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from tools.laya_host_scheduler import (
     Cohort,
@@ -511,6 +512,119 @@ def test_cycle_publishes_admission_stalls_for_the_supervisor(tmp_path, monkeypat
                         root=tmp_path / "host", now=now)
     assert report["admission_stalls"][0]["job"] == "head" and "admission_stall" in report["observed_constraints"]
     assert json.loads((tmp_path / "host" / "target.json").read_text())["admission_stalls"] == report["admission_stalls"]
+
+
+def test_admission_port_blocked_names_the_foreign_holder_after_a_minute_without_skipping(tmp_path):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    cohort = _stalled_cohort(registry, now=now, last_admit=now - 90)
+    before = (cohort / "job-status.json").read_text()
+    holder = [{"protocol": "udp", "port": 21002, "state": "UNCONN", "local": "0.0.0.0:21002", "peer": "0.0.0.0:*",
+               "processes": [{"name": "cloudflared", "pid": 6906, "fd": 9}], "source": "ss"}]
+    blocked = host.admission_port_blocked(registry, now, ports_free=lambda game, rcon: False,
+                                          process_start=lambda pid: now - 3600, holders=lambda game, rcon: holder)
+    assert blocked == [{"kind": "admission_port_blocked", "cohort": "laya-stalled", "job": "head", "job_index": 2,
+                        "game_port_udp": 21002, "rcon_port_tcp": 21302, "blocked_seconds": 90, "holders": holder}]
+    # Report-only: the head job is neither skipped nor rewritten, and the 10-minute alert is not raised yet.
+    assert (cohort / "job-status.json").read_text() == before
+    assert host.admission_stalls(registry, now, ports_free=lambda game, rcon: False,
+                                 process_start=lambda pid: now - 3600, holders=lambda game, rcon: []) == []
+    for quiet in ({"ports_free": lambda game, rcon: True, "process_start": lambda pid: now - 3600},
+                  {"ports_free": lambda game, rcon: False, "process_start": lambda pid: now - 30}):
+        assert host.admission_port_blocked(registry, now, holders=lambda game, rcon: holder, **quiet) == []
+
+
+def test_port_socket_holders_parse_ss_and_fall_back_to_proc_net(tmp_path, monkeypatch):
+    seen = []
+    def fake_ss(argv, **_kwargs):
+        seen.append(argv)
+        stdout = ('UNCONN 0      0      0.0.0.0:21002 0.0.0.0:* users:(("cloudflared",pid=6906,fd=9),("docker-proxy",pid=7,fd=3))\n'
+                  if "-u" in argv else "")
+        return SimpleNamespace(returncode=0, stdout=stdout)
+    sockets = host._ss_sockets("udp", 21002, run=fake_ss)
+    assert seen[0] == ["ss", "-H", "-n", "-p", "-a", "-u", "sport = :21002"]
+    assert sockets == [{"protocol": "udp", "port": 21002, "state": "UNCONN", "local": "0.0.0.0:21002",
+                        "peer": "0.0.0.0:*", "source": "ss", "processes": [
+                            {"name": "cloudflared", "pid": 6906, "fd": 9}, {"name": "docker-proxy", "pid": 7, "fd": 3}]}]
+    assert host._ss_sockets("tcp", 21302, run=fake_ss) == []
+    def missing(*_a, **_k):
+        raise FileNotFoundError("ss")
+    assert host._ss_sockets("udp", 21002, run=missing) is None
+    # Without ss, the kernel tables still name the socket's uid and inode (21002 = 0x520A).
+    (tmp_path / "udp").write_text("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+                                  "  1: 00000000:520A 00000000:0000 07 00000000:00000000 00:00000000 00000000   967        0 16738 2\n"
+                                  "  2: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 41280 2\n")
+    assert host._proc_net_sockets("udp", 21002, proc=tmp_path) == [
+        {"protocol": "udp", "port": 21002, "state": "07", "local": "00000000:520A", "peer": "00000000:0000",
+         "uid": 967, "inode": 16738, "processes": [], "source": "/proc/net/udp"}]
+    monkeypatch.setattr(host, "_ss_sockets", lambda protocol, port: None)
+    monkeypatch.setattr(host, "_proc_net_sockets", lambda protocol, port: [{"protocol": protocol, "port": port}])
+    assert host._port_socket_holders(21002, 21302) == [{"protocol": "udp", "port": 21002}, {"protocol": "tcp", "port": 21302}]
+
+
+@pytest.mark.parametrize("last_admit", ["soon", {"tick": 1}, [1], "nan"])
+def test_malformed_last_admit_falls_back_to_the_coordinator_start(tmp_path, last_admit):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    cohort = _stalled_cohort(registry, now=now, last_admit=0)
+    status = json.loads((cohort / "job-status.json").read_text())
+    (cohort / "job-status.json").write_text(json.dumps({**status, "last_admit": last_admit}))
+    probe = dict(ports_free=lambda game, rcon: False, process_start=lambda pid: now - 700)
+    assert [e["blocked_seconds"] for e in host.admission_port_blocked(registry, now, holders=lambda g, r: [], **probe)] == [700]
+    assert [e["idle_seconds"] for e in host.admission_stalls(registry, now, holders=lambda g, r: [], **probe)] == [700]
+
+
+NON_UTF8_SS = ('import sys; sys.stdout.buffer.write(b"UNCONN 0 0 0.0.0.0:21002 0.0.0.0:* '
+               'users:((\\"caf\\xe9\\xff\\",pid=5,fd=3))\\n")')
+
+
+def test_ss_readers_decode_undecodable_bytes_without_raising(monkeypatch):
+    import subprocess
+    import sys
+    real_run = subprocess.run
+    def fake_ss(argv, **kwargs):  # the real decoding path, fed bytes that are not UTF-8
+        return real_run([sys.executable, "-c", NON_UTF8_SS], **kwargs)
+    [socket_row] = host._ss_sockets("udp", 21002, run=fake_ss)
+    assert socket_row["processes"] == [{"name": "caf��", "pid": 5, "fd": 3}]
+    monkeypatch.setattr(host.subprocess, "run", fake_ss)
+    assert host._port_holders(21002, 21302)[0].startswith("UNCONN 0 0 0.0.0.0:21002")
+
+
+def test_a_failing_port_diagnostic_cannot_block_publication_or_the_stall_alert(tmp_path, monkeypatch):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - 900)
+    monkeypatch.setattr(host, "_process_start_epoch", lambda pid: now - 3600)
+    monkeypatch.setattr(host, "_ports_free", lambda game, rcon: False)
+    monkeypatch.setattr(host, "_port_holders", lambda game, rcon: ["udp *:21002"])
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("probe exploded")
+    monkeypatch.setattr(host, "admission_port_blocked", broken)
+    report = host.cycle(_config(), {"target": 4, "mode": "performance"}, registry=registry,
+                        root=tmp_path / "host", now=now)
+    assert report["admission_port_blocked"] == [] and report["admission_port_blocked_error"] == "RuntimeError: probe exploded"
+    assert report["admission_stalls"][0]["job"] == "head" and "admission_stall" in report["observed_constraints"]
+    assert json.loads((tmp_path / "host" / "target.json").read_text())["target_slots"] == report["target_slots"]
+    # A failing holder probe still reports the blocked job, with the probe error.
+    monkeypatch.undo()
+    blocked = host.admission_port_blocked(registry, now, ports_free=lambda game, rcon: False,
+                                          process_start=lambda pid: now - 3600, holders=broken)
+    assert blocked[0]["job"] == "head" and blocked[0]["holders"] == []
+    assert blocked[0]["holders_error"] == "RuntimeError: probe exploded"
+
+
+def test_cycle_publishes_port_blocks_before_the_stall_alert(tmp_path, monkeypatch):
+    now = 1_800_000_000.0
+    registry = tmp_path / "experiments"
+    _stalled_cohort(registry, now=now, last_admit=now - 120)
+    monkeypatch.setattr(host, "_process_start_epoch", lambda pid: now - 3600)
+    monkeypatch.setattr(host, "_ports_free", lambda game, rcon: False)
+    monkeypatch.setattr(host, "_port_socket_holders", lambda game, rcon: [{"protocol": "udp", "port": game}])
+    report = host.cycle(_config(), {"target": 4, "mode": "performance"}, registry=registry,
+                        root=tmp_path / "host", now=now)
+    assert report["admission_port_blocked"][0]["job"] == "head" and report["admission_stalls"] == []
+    assert "admission_port_blocked" in report["observed_constraints"]
+    assert "admission_stall" not in report["observed_constraints"]
 
 
 def test_total_ups_scales_with_active_slots_and_prefers_higher_aggregate_ups(tmp_path):

@@ -53,6 +53,158 @@ STRICT_CURRENT_KEEP = 20
 DEFAULT_GAME_SPEED = 2.0
 LEGACY_GAME_SPEED = 1.0
 ACTION_PATH = 'deterministic'
+#: Full-cohort size by arm count, validation set included (user directive
+#: 2026-11-26, restated 2026-11-27): the single source for cohort sizing. Every
+#: freeze records its rule; smaller smoke, pilot and stage freezes stay legal.
+COHORT_SIZE_BY_ARMS = {2: 120, 3: 150, 4: 180, 5: 200}
+#: The validation stage is about one 18-slot host wave, rounded up to whole
+#: seeds per arm (3 arms: 18 validation + 132 continuation).
+VALIDATION_WAVE_JOBS = 18
+#: Bare milestone ids (C0-C9, C47 ...) are not cohort names.
+BARE_MILESTONE_NAME = re.compile(r'C\d+', re.IGNORECASE)
+#: Each frozen arm declares the runtime mods it stages here (RUNTIME_MOD_SETS).
+SAVED_WORLD_RUNNER = 'tools/run_laya_saved_world.py'
+
+
+def cohort_size_rule(arms, planned_jobs=None):
+    """Arm-scaled cohort size and its validation/continuation split; None fields when no rule covers ``arms``."""
+    total = COHORT_SIZE_BY_ARMS.get(arms)
+    validation = -(-VALIDATION_WAVE_JOBS // arms) * arms if total else None
+    rule = {'version': 1, 'source': 'user directive 2026-11-27', 'arms': arms, 'total_jobs': total,
+            'validation_jobs': validation, 'continuation_jobs': total - validation if total else None,
+            'seeds_per_arm': total // arms if total else None}
+    if planned_jobs is not None:
+        stages = {total: 'full', validation: 'validation', rule['continuation_jobs']: 'continuation'} if total else {}
+        rule.update(planned_jobs=planned_jobs, planned_stage=stages.get(planned_jobs, 'off_rule' if total else 'no_rule'))
+    return rule
+
+
+def validate_cohort_name(name):
+    if not isinstance(name, str) or not name or Path(name).name != name or name.startswith(('.', '_')):
+        raise ValueError('Invalid suite name')
+    if BARE_MILESTONE_NAME.fullmatch(name):
+        raise ValueError(f'Cohort name {name!r} collides with milestone ids; use a descriptive name '
+                         f'such as laya-{name.lower()}-<design>-<jobs>-<YYYYMMDD>')
+
+
+def _mod_set(spec, arm):
+    """Explicit runtime mod set for an arm (arm overrides cohort); None keeps the runner default."""
+    return ((spec.get('arms') or {}).get(arm) or {}).get('runtime_mod_set') or spec.get('runtime_mod_set')
+
+
+#: What the server manager requires in each staged mod, for arms that predate REQUIRED_MOD_FILES.
+LEGACY_REQUIRED_MOD_FILES = ('info.json', 'control.lua')
+DEFAULT_RUNNER = 'tools/run_laya_clean.py'
+
+
+def _module_literals(text, names):
+    """Top-level literal assignments from Python source, without importing it."""
+    import ast
+    values = {}
+    for node in ast.parse(text).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id in names and node.value:
+                values[target.id] = ast.literal_eval(node.value)
+    return values
+
+
+def _declares_option(text, option):
+    """True when the source registers ``option`` with an argparse add_argument call."""
+    import ast
+    return any(isinstance(node, ast.Call) and getattr(node.func, 'attr', None) == 'add_argument'
+               and any(isinstance(arg, ast.Constant) and arg.value == option for arg in node.args)
+               for node in ast.walk(ast.parse(text)))
+
+
+def _forwards_mod_set(text):
+    """True when a wrapper registers --mod-set and its saved-world ``prepare`` call carries it.
+
+    The contract, read statically: a list pairing "--mod-set" with ``<args>.mod_set`` reaches a
+    call whose arguments include "prepare", inline or through a variable the call unpacks, as
+    tools/run_laya_clean.py and tools/run_laya_mixed.py do. Parsing the flag and then dropping it fails.
+    """
+    import ast
+    if not _declares_option(text, '--mod-set'):
+        return False
+    tree = ast.parse(text)
+    def forwards(node):
+        return any(isinstance(item, (ast.List, ast.Tuple)) and any(
+            isinstance(a, ast.Constant) and a.value == '--mod-set'
+            and isinstance(b, ast.Attribute) and b.attr == 'mod_set' for a, b in zip(item.elts, item.elts[1:]))
+            for item in ast.walk(node))
+    carriers = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AugAssign)) and forwards(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            carriers.update(t.id for t in targets if isinstance(t, ast.Name))
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and any(isinstance(a, ast.Constant) and a.value == 'prepare' for a in node.args)):
+            continue
+        if any(forwards(arg) or (isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name)
+                                 and arg.value.id in carriers) for arg in node.args):
+            return True
+    return False
+
+
+def arm_runtime_mods(code, mod_set=None, runner=DEFAULT_RUNNER):
+    """(mod set, mod names, required files) the arm's selected runner stages, read by AST without importing.
+
+    A runner that wraps the saved-world helper must ship it in the frozen arm; an explicit mod set
+    also requires the runner to forward --mod-set. A runner that stages no saved world needs no mods.
+    """
+    code = Path(code)
+    runner_path = code / runner
+    runner_text = runner_path.read_text(encoding='utf-8') if runner_path.is_file() else ''
+    if Path(SAVED_WORLD_RUNNER).name not in runner_text:
+        if mod_set:
+            raise ValueError(f'unsupported_mod_set: runner {runner} stages no saved world, so it cannot select {mod_set}')
+        return None, [], ()
+    path = code / SAVED_WORLD_RUNNER
+    if not path.is_file():
+        raise ValueError(f'missing_saved_world_helper: runner {runner} wraps {SAVED_WORLD_RUNNER}, '
+                         'which the frozen arm does not contain')
+    if mod_set and not _forwards_mod_set(runner_text):
+        raise ValueError(f'unsupported_mod_set: runner {runner} does not forward --mod-set to its saved-world prepare '
+                         f'call, so it cannot select {mod_set}')
+    text = path.read_text(encoding='utf-8')
+    values = _module_literals(text, {'RUNTIME_MOD_SETS', 'DEFAULT_MOD_SET', 'REQUIRED_MOD_FILES'})
+    files = tuple(values.get('REQUIRED_MOD_FILES', LEGACY_REQUIRED_MOD_FILES))
+    declared = values.get('RUNTIME_MOD_SETS')
+    if declared is None:
+        # Arms frozen before mod sets were declared stage a fixed list: three mods once the Laya mod exists.
+        if mod_set:
+            raise ValueError(f'unsupported_mod_set: {SAVED_WORLD_RUNNER} predates declared mod sets; cannot select {mod_set}')
+        names = ['factorio_cursor_rl_agent', 'factorio_training_lab']
+        if 'factorio_laya_agent' in text:
+            names.insert(1, 'factorio_laya_agent')
+        return 'implicit', names, files
+    if mod_set and not _declares_option(text, '--mod-set'):
+        raise ValueError(f'unsupported_mod_set: {SAVED_WORLD_RUNNER} does not accept --mod-set')
+    selected = mod_set or values.get('DEFAULT_MOD_SET')
+    if selected not in declared:
+        raise ValueError(f'unsupported_mod_set: {selected} is not declared by the arm ({", ".join(sorted(declared))})')
+    return selected, [name for name, _folder in declared[selected]], files
+
+
+def validate_mod_snapshot(mods_dir, required, *, files=LEGACY_REQUIRED_MOD_FILES, arm=None, mod_set=None):
+    """Fail the freeze when the frozen mod snapshot lacks a runtime mod the arm stages, or a file it needs."""
+    mods_dir = Path(mods_dir)
+    available = sorted(p.name for p in mods_dir.iterdir() if p.is_dir()) if mods_dir.is_dir() else []
+    gaps = []
+    for name in required:
+        if name not in available:
+            gaps.append(f'{name} (absent)')
+            continue
+        missing = [file for file in files if not (mods_dir / name / file).is_file()]
+        if missing:
+            gaps.append(f'{name} (missing {", ".join(missing)})')
+    if gaps:
+        raise ValueError(f'missing_runtime_mod: arm {arm} (mod set {mod_set}) stages {"; ".join(gaps)} '
+                         f'from {mods_dir}; snapshot has {", ".join(available) or "no mods"}. '
+                         'Freeze a snapshot with every runtime mod, or declare runtime_mod_set legacy-two-mod-v1 '
+                         'for a factory captured before the Laya mod')
+    return available
 
 
 def sha(path):
@@ -240,10 +392,11 @@ def enqueue(repo, registry, spec):
     if 'experiment_contract' in spec:
         laya_experiment_contract.validate(spec['experiment_contract'], spec, action_path=ACTION_PATH)
     name = spec['name']
-    if not name or Path(name).name != name or name.startswith(('.', '_')):
-        raise ValueError('Invalid suite name')
+    validate_cohort_name(name)
     for arm in spec.get('arms', {}):
         mission_settings(spec, arm, new=True)
+        if _mod_set(spec, arm) is not None and not isinstance(_mod_set(spec, arm), str):
+            raise ValueError('runtime_mod_set must be a mod set name')
     setup = spec.get('purpose') == 'disposable_source_setup'
     mixed = spec.get('design') == 'mixed-start-v1'
     full_strict_target = spec.get('full_strict_target')
@@ -351,14 +504,15 @@ def enqueue(repo, registry, spec):
         jobs = assign(jobs, spec['arms'], assignment, mixed=mixed)
     checks = {arm: laya_manipulation_check.validate(raw, sum(job['arm'] == arm for job in jobs))
               for arm, raw in laya_manipulation_check.declarations(spec).items()}
-    validate_port_ranges(spec, len(jobs), registry)
+    port_facts = validate_port_ranges(spec, len(jobs), registry)
     root = registry / name
     root.mkdir(parents=True, exist_ok=False)
     status = {'name': name, 'updated': time.time(), 'jobs': jobs}
     atomic_json(root/'job-status.json', status)
     freeze = {'state': 'preparing', 'planned_jobs': len(jobs), 'arms': [],
               'engine': spec.get('factorio_version', '2.1.23'), 'until': spec['until'],
-              'kind': 'laya-mixed-start-v1' if mixed else 'laya-source-setup-v1', 'full_run_acceptance_gate': 'not_evaluated'}
+              'kind': 'laya-mixed-start-v1' if mixed else 'laya-source-setup-v1', 'full_run_acceptance_gate': 'not_evaluated',
+              'cohort_size_rule': cohort_size_rule(len(spec['arms']), len(jobs)), **port_facts}
     atomic_json(root/'freeze.json', freeze)
     atomic_json(root/'regression.json', spec)
     atomic_json(root/'planned-jobs.json', {'version':1, 'jobs':jobs})
@@ -403,6 +557,10 @@ def enqueue(repo, registry, spec):
             required = ['training/laya_restart_checkpoint.py', 'training/laya_restart_state.py']
             if not all((code/p).is_file() for p in required):
                 raise ValueError('Every frozen arm requires the restart benchmark interface')
+            runner = config.get('runner') or spec.get('runner', DEFAULT_RUNNER)
+            mod_set, runtime_mods, mod_files = arm_runtime_mods(code, _mod_set(spec, arm), runner)
+            freeze['mod_snapshot'] = validate_mod_snapshot(inputs_root/'mods', runtime_mods, files=mod_files,
+                                                           arm=arm, mod_set=mod_set)
             current = sha(code/'orchestrator/checkpoint_milestones.py')
             if predicate is not None and predicate != current:
                 raise ValueError('Strict predicate source differs between arms')
@@ -427,11 +585,11 @@ def enqueue(repo, registry, spec):
                     raise ValueError('Variant must be tracked inside the frozen arm')
             if arm in checks:
                 laya_manipulation_check.validate_against_code(checks[arm], code)
-            runner = config.get('runner') or spec.get('runner', 'tools/run_laya_clean.py')
             mission = mission_settings(spec, arm)
             capability = frozen_capability(code, runner, spec['python']) if mission['objective_mode'] != 'legacy_unspecified' else None
             mission = mission_settings(spec, arm, capability=capability)
             freeze['arms'].append({'id': arm, 'revision': revision, 'runner': runner,
+                                   'runtime_mods': {'mod_set': mod_set, 'mods': runtime_mods},
                                    'mission_capability_version': 1 if capability else None,
                                    'mission_capability': capability, 'effective_mission': mission, 'code_sha256': tracked_hash(code),
                                    'predicate_sha256': current, 'common_interface':interface})
@@ -453,16 +611,48 @@ def enqueue(repo, registry, spec):
     return root
 
 
+EPHEMERAL_RANGE_PATH = Path('/proc/sys/net/ipv4/ip_local_port_range')
+RESERVED_PORTS_PATH = Path('/proc/sys/net/ipv4/ip_local_reserved_ports')
+
+
 def ephemeral_port_range() -> tuple[int, int] | None:
     """Read Linux's outgoing ephemeral port range so cohorts can avoid random collisions."""
     try:
-        parts = Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split()
+        parts = EPHEMERAL_RANGE_PATH.read_text().split()
         low, high = int(parts[0]), int(parts[1])
         if 1 <= low <= high <= 65535:
             return (low, high)
     except (OSError, ValueError, IndexError):
         pass
     return None
+
+
+def parse_reserved_ports(text) -> list[tuple[int, int]]:
+    """Parse ip_local_reserved_ports ('40000-46999,50000'); malformed entries are ignored."""
+    windows = []
+    for item in text.replace(',', ' ').split():
+        low, _, high = item.partition('-')
+        try:
+            low, high = int(low), int(high or low)
+        except ValueError:
+            continue
+        if 1 <= low <= high <= 65535:
+            windows.append((low, high))
+    return sorted(windows)
+
+
+def reserved_local_ports() -> list[tuple[int, int]] | None:
+    """Port windows the kernel never hands out as ephemeral ports (explicit binds still work).
+
+    A host-level safeguard for cohorts frozen inside the ephemeral range before the
+    freeze guard (Miniship reserves 40000-46999, /etc/sysctl.d/90-laya-reserved-ports.conf,
+    2026-11-25). New freezes still stay below ip_local_port_range; this is recorded only.
+    Returns None when unreadable and [] when nothing is reserved.
+    """
+    try:
+        return parse_reserved_ports(RESERVED_PORTS_PATH.read_text())
+    except OSError:
+        return None
 
 
 def ephemeral_port_overlap(spec, planned_jobs, ephemeral=None) -> list[str]:
@@ -485,6 +675,7 @@ def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=
     Factorio game ports are UDP and RCON is TCP: equal port numbers across
     those protocols do not collide. Same-protocol reuse needs an explicit
     predecessor gate, or proof the old jobs have released their worlds.
+    Returns the host port facts the check used, recorded in freeze.json.
     """
     ranges = {}
     for field in ('game_port_base', 'rcon_port_base'):
@@ -492,17 +683,22 @@ def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=
         if type(base) is not int or not 1 <= base <= base + planned_jobs - 1 <= 65535:
             raise ValueError(f'{field} range must fit in 1..65535 for {planned_jobs} jobs')
         ranges[field] = (base, base + planned_jobs - 1)
+    eph, reserved = ephemeral_port_range(), reserved_local_ports()
+    facts = {'ephemeral_range_at_freeze': list(eph) if eph else None,
+             'reserved_ports_at_freeze': None if reserved is None else [list(window) for window in reserved]}
     if reject_ephemeral:
-        eph = ephemeral_port_range()
+        # The whole ephemeral range is refused, reserved windows included: those protect
+        # cohorts frozen there earlier; new cohorts stay below the lower bound.
         eph_overlaps = ephemeral_port_overlap(spec, planned_jobs, ephemeral=eph)
         if eph_overlaps:
             raise ValueError(
-                f'Port range overlaps ephemeral outgoing ports {eph}: {", ".join(eph_overlaps)}; '
-                'pick bases below the ephemeral range (e.g. 20000..31999); random outgoing sockets '
-                'otherwise take cohort ports (2026-11-25: cloudflared held UDP 44048 and stalled ackit-198)'
+                f'Port range overlaps ephemeral outgoing ports {eph[0]}-{eph[1]} ({EPHEMERAL_RANGE_PATH}): '
+                f'{", ".join(eph_overlaps)}; pick bases below {eph[0]} for new cohorts '
+                f'({RESERVED_PORTS_PATH.name} only safeguards cohorts already frozen there); random outgoing '
+                'sockets otherwise take cohort ports (2026-11-25: cloudflared held UDP 44048 and stalled ackit-198)'
             )
     if registry is None:
-        return
+        return facts
     predecessors = set()
     pending = list(spec.get('after', []))
     while pending:
@@ -532,6 +728,7 @@ def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=
                or (j.get('world') and not j.get('cleanup_completed')) for j in jobs):
             raise ValueError(f'Port range overlaps {path.parent.name}: {", ".join(overlaps)}; '
                              'use distinct ranges or an explicit predecessor gate')
+    return facts
 
 
 def ports_free(game, rcon):
@@ -1034,8 +1231,10 @@ def _execute_job(root, executor, spec, freeze, job):
                 prepare_runtime += ['--cpu-affinity', str(runtime_cfg['cpu_affinity'])]
             if int(runtime_cfg.get('nice') or 0) > 0:
                 prepare_runtime += ['--nice', str(runtime_cfg['nice'])]
+            mod_set = _mod_set(spec, job['arm'])
             execute(['prepare',*common,'--game-port',str(job['game_port']), '--rcon-port',str(job['rcon_port']),
-                     '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],*prepare_runtime,*restart])
+                     '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],
+                     *(['--mod-set', mod_set] if mod_set else []),*prepare_runtime,*restart])
             verify_engine(world, freeze['engine_sha256'])
             _update_job(root, job['id'], {'status':'running','started':time.time()})
             run = ['run',*common,'--no-helper','--seed',str(job['seed']),
