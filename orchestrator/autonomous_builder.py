@@ -3857,8 +3857,6 @@ _GENERATION_CHECK_INTERVAL_TICKS = 1800  # 30s of game time between grid checks
 # the independent mall completely.
 _PRE_ADVANCED_CIRCUIT_MALL_SLOT_TARGET = 8
 _DENSE_MALL_EXPANSION_TRIGGER_SLOTS = 4
-_LEGACY_DRY_MALL_SLOT_TARGET = 8
-_PRE_PLASTIC_MALL_SLOT_TARGET = DEMAND_MALL_SLOT_TARGET
 _POST_STARTER_FULL_STACK_BATCH_ITEMS = frozenset({
     *BULK_CONSTRUCTION_ITEMS,
     "electronic-circuit",
@@ -6041,7 +6039,12 @@ _GOAL_CRITICAL_MALL_ITEMS = frozenset(_CORE_MALL_RECIPE_ITEMS)
 # components before the belt-fed metal systems take over.
 _STARTUP_METAL_STARTERS_OBSERVED = False
 _STARTUP_MALL_LIMITS_RELEASED = False
-_STARTUP_MALL_LIMITS_FALLBACK_PROBED = False
+# One-shot resume probe: a mid-game save may load after both starters already
+# retired, so this process never observes them and must survey once instead.
+_STARTUP_MALL_LIMITS_RESUME_PROBE = False
+# Why that probe could not decide ({surface, force, reason}); empty otherwise.
+# A broken survey keeps the caps but must not read as "starters still running".
+_STARTUP_MALL_LIMITS_RESUME_UNKNOWN: dict[str, str] = {}
 _STARTUP_MALL_ITEM_CAPS = {
     "electronic-circuit": 5,
     "splitter": 2,
@@ -12928,6 +12931,10 @@ def _electric_furnace_producer_started(
     an assembling-machine line. Demand is intermittent, so requiring the
     machine to be working at the exact survey tick made a proven producer look
     unstarted; monotonic ``products_finished`` is the durable evidence.
+
+    An assembler-tier request to ``find_line`` (without ``exact_machine``)
+    surveys every native tier in one call, so an AM1 or AM3 producer counts
+    exactly like AM2.
     """
     line = live_base.find_line(
         client, surface, force, "electric-furnace", "assembling-machine-2",
@@ -13470,7 +13477,9 @@ def _prep_the_belt_cell(
     bootstrapping. The compact cell itself costs no belts (requester-fed), so
     this cannot recurse into the shortage it prevents.
 
-    Returns whether the pass was spent."""
+    Returns whether the pass was spent; once prepped it never runs again."""
+    if _BELT_CELL_PREP_KEY in prepped:
+        return False
     emit(
         "--- production prep: transport-belt cell before any mine spends "
         "the belt reserve ---"
@@ -14543,14 +14552,14 @@ def _metal_starter_transition_complete(
     client: RconClient, surface: str, force: str,
 ) -> bool:
     """Whether direct iron/copper stacks have yielded to full refineries."""
-    global _STARTUP_MALL_LIMITS_RELEASED, _STARTUP_MALL_LIMITS_FALLBACK_PROBED
+    global _STARTUP_MALL_LIMITS_RELEASED, _STARTUP_MALL_LIMITS_RESUME_PROBE
     if _STARTUP_MALL_LIMITS_RELEASED:
         return True
     if _STARTUP_METAL_STARTERS_OBSERVED:
         return False
-    if _STARTUP_MALL_LIMITS_FALLBACK_PROBED:
+    if _STARTUP_MALL_LIMITS_RESUME_PROBE:
         return False
-    _STARTUP_MALL_LIMITS_FALLBACK_PROBED = True
+    _STARTUP_MALL_LIMITS_RESUME_PROBE = True
     try:
         completed = all(
             _direct_plate_foundation_ready(client, surface, force, recipe)
@@ -14560,7 +14569,12 @@ def _metal_starter_transition_complete(
             ) is None
             for recipe in ("iron-plate", "copper-plate")
         )
-    except Exception:
+    except Exception as error:
+        _STARTUP_MALL_LIMITS_RESUME_UNKNOWN.clear()
+        _STARTUP_MALL_LIMITS_RESUME_UNKNOWN.update(
+            surface=surface, force=force,
+            reason=f"{type(error).__name__}: {error}",
+        )
         return False
     _STARTUP_MALL_LIMITS_RELEASED = completed
     return completed
@@ -15128,7 +15142,7 @@ def initialize_operation_runtime(
     Validate the target after loading recipes the live force may know.
     """
     global _STARTUP_METAL_STARTERS_OBSERVED, _STARTUP_MALL_LIMITS_RELEASED
-    global _STARTUP_MALL_LIMITS_FALLBACK_PROBED
+    global _STARTUP_MALL_LIMITS_RESUME_PROBE
     global _BOOTSTRAP_LOAN_PROGRESS_REVISION
     global _POST_STARTER_TRANSITION_ANNOUNCED
     global _AC_BOOTSTRAP_SEED_DELIVERED, _AC_LOAN_UNLOCKS_MALL_SLOTS
@@ -15152,7 +15166,8 @@ def initialize_operation_runtime(
     _STARTER_PROVIDER_LAST_NOTE.clear()
     _STARTUP_METAL_STARTERS_OBSERVED = False
     _STARTUP_MALL_LIMITS_RELEASED = False
-    _STARTUP_MALL_LIMITS_FALLBACK_PROBED = False
+    _STARTUP_MALL_LIMITS_RESUME_PROBE = False
+    _STARTUP_MALL_LIMITS_RESUME_UNKNOWN.clear()
     _BOOTSTRAP_LOAN_PROGRESS_REVISION = 0
     _CRAFT_PROOF_CONSUMED.clear()
     _POST_STARTER_TRANSITION_ANNOUNCED = False
@@ -15725,7 +15740,7 @@ def run(
                 continue
             # Once both metal foundations exist, stand up the belt producer
             # before demand-driven extraction spends the remaining reserve.
-            if _BELT_CELL_PREP_KEY not in prepped and _prep_the_belt_cell(
+            if _prep_the_belt_cell(
                 client, bridge, surface, force, prepped, mall_targets,
                 reference_point, emit,
             ):

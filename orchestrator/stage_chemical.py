@@ -267,10 +267,12 @@ def _split_plan_power(plan: dict) -> tuple[dict, dict]:
     )
 
 
-# Upstream chemical capability packets (oil/plastic/sulfur) must outrank
-# downstream paired_mall_* (priority=100) and conversion_* (priority=95)
-# reservations so e.g. paired_mall_chemical-science-pack cannot hold the last
-# passive-provider-chest while waiting on sulfur (live s95034 deadlock).
+# Upstream chemical capability packets (oil/plastic/sulfur, 110) must outrank
+# every downstream reservation: paired_mall_* and the steel starter
+# (conversion_steel-plate) at 100, retrofit_shared_mall_* at 95, and the
+# ledger default 50 (generic conversion_*, research_labs_*). Otherwise e.g.
+# paired_mall_chemical-science-pack can hold the last passive-provider-chest
+# while waiting on sulfur (live s95034 deadlock).
 CHEMICAL_PACKET_RESERVATION_PRIORITY = 110
 
 
