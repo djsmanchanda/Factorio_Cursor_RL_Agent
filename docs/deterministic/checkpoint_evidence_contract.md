@@ -2,6 +2,24 @@
 
 # Checkpoint evidence and sampling
 
+Current predicate versions (`MILESTONE_VERSIONS` in `orchestrator/checkpoint_milestones.py`; predicate text in the [checkpoint fleet table](checkpoint_fleet.md#default-timeline)):
+
+| ID | Version | Role |
+|---|---|---|
+| `C0` | `c0-v1` | Primary |
+| `C1` | `c1-v1` | Primary |
+| `C2` | `c2-v1` | Primary |
+| `C3` | `c3-v1` | Primary |
+| `C4` | `c4-v1` | Primary |
+| `C5` | `c5-v4` | Primary |
+| `C6a` | `c6a-v1` | Secondary measure, not a primary pass/fail endpoint |
+| `C6` | `c6-v4` | Primary |
+| `C7` | `c7-v1` | Primary |
+| `C8` | `c8-v1` | Primary |
+| `C9` | `c9-v1` | Primary (goal) |
+
+Frozen evidence names its own versions (`inherited_start.predicates[*].version`); read them there rather than from this table. The dated paragraphs below record how each version arrived.
+
 `checkpoint-sampling-v2-adjacent-exact-dedup` identifies future rows: exact adjacent equal snapshots collapse to their first object, including equal newly allocated objects; changed same-tick samples remain. Current historical predicate versions are unchanged. Current status, first observed earned transition, inherited baseline and optional explicit proxy phase are distinct. A failed poll makes current status unavailable and establishes a gap; it cannot create an earned transition or consumer delta across that gap. Inherited status is never an earned event. Version 1 restart bundles preserve latches but have unknown origin and gap history; no earned event is inferred from them.
 
 The accumulator retains the first failed-to-passed observed event per checkpoint, first sampled positive consumer delta per unit and observed recipe generation, inherited baseline predicates, last successful status/tick, active consumer identities and counters, generation numbers, failed-poll count, and the latest 100 generation/gap boundaries (with a dropped count). Active identities, first consumer events, and generation identities each have a 256-unit bound; generation identities are evicted in insertion order after that bound, so identity after eviction is unknown. This is not complete episode history. Retarget, disappearance, replacement, counter reset, a regressing or missing tick, absent consumer telemetry and failed polls establish boundaries. A same-unit same-recipe sampled increase does not prove there was no unseen retarget; it is sampled evidence only. Logistics chests and invalid counters are excluded. Generic consumers, exact productivity-module recipe consumption, and research are separate facts.

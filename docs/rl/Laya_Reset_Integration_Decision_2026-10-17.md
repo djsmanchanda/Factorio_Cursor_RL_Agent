@@ -1,7 +1,7 @@
 <!-- Path: docs/rl/Laya_Reset_Integration_Decision_2026-10-17.md | Purpose: The reset integration decision required by the October 17 audit: base, recovered fixes, exclusions, contracts, and the open user decision. -->
 # Laya reset integration decision (2026-10-17)
 
-This responds to [the forward handoff](Laya_Audit_Forward_Handoff_2026-10-17.md) and [the weekly audit](Laya_Weekly_Reset_Audit_2026-10-17.md).
+This responds to [the forward handoff](../archive/rl/Laya_Audit_Forward_Handoff_2026-10-17.md) and [the weekly audit](../archive/rl/Laya_Weekly_Reset_Audit_2026-10-17.md).
 
 ## Branch and references
 

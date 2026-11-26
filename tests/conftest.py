@@ -78,6 +78,7 @@ _FAST_FILES = {
     "test_teardown_storage_room.py", "test_starter_provider_retention.py",
     "test_session_semantics.py",
     "test_test_taxonomy.py", "test_laya_coordinator_health.py", "test_undefined_names.py",
+    "test_milestone_version_docs.py", "test_status_freshness.py", "test_repo_case_hygiene.py",
     "test_training_power.py", "test_training_rewards.py",
     "test_transport_occupancy.py",
 }

@@ -10,7 +10,7 @@ from typing import Mapping
 from helper_agent import config, feedback as feedback_store
 
 _TEMPLATE = (
-    Path(__file__).resolve().parents[1] / "Helper_Agent" / "templates" / "next_edit_brief.md"
+    Path(__file__).resolve().parents[1] / "helper_agent_workspace" / "templates" / "next_edit_brief.md"
 ).read_text("utf-8")
 
 

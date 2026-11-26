@@ -12,13 +12,13 @@ The target is shared C0–C9 checkpoint acceptance: C7 chemical science and C8 p
 
 Every cohort runs frozen code on paired policy seeds from one copied starting save, with explicit game and wall budgets, and counts every planned job. Cohorts C45 onward use Factorio **2.1.24**; C58 onward run at **2x game speed** (about 113–117 UPS per world). Results do not establish performance on unseen terrain.
 
-**Where it stands — 9 November 2026**
+**Where it stands — 27 November 2026**
 
-- **Strict C6 is not yet reached.** Since the corrected c6-v2 predicate (C58), which requires a production consumer of advanced circuits, **1,085 completed runs** across 23 cohorts have produced no valid pass; the single recorded pass (C72) was an accounting artifact. Earlier C6 counts use c6-v1, which mall chests could satisfy, and are not comparable.
-- **C4 (first plastic) is reached in about 63% of control runs** (177 of 283 in C80b–C85). Most runs end on the 18,000-tick no-progress stall rule, not the game-tick horizon.
-- **The binding blocker is the C6 consumer's construction bill**: long-handed inserters are never stocked (shortfall equals the full requirement in every productivity-module mall attempt), and the belt-fed consumer cell still billed requester chests that cannot be built before logistic science. C86c (requester-free cell) and C87 (long-handed inserter stock) test those two causes now.
-- **Adopted bases**: vacancy + foundation (C16), loan credit (C18) and stale-reservation release (C29). Since C44 the **reference line** (`9d9b279` → `ccbecab`) is the behavioural baseline for experiments, because the integrated main-line runtime regressed against it on the same seeds (C39, C44). Main's runtime defaults are unchanged by those results.
-- **Provisional only**: direct requester replenishment (`3345f8b`) led the control on C4 in three cohorts (pooled 33 wins / 20 losses, p = .098). It is not adopted, and further C4-only screens are closed because 50-seed cohorts cannot resolve gains below about 20 percentage points.
+- **Strict C6 is reached** under `c6-v4` (new advanced circuits plus a non-chest machine that crafts with them). In two full-origin trials, district clearance reached strict C6 in 13/24 runs against 5/24 for its control, and in 10/24 against 4/24. Counts from earlier C6 versions (`c6-v1`, `c6-v2`) measure different things and are not comparable.
+- **C7 is the frontier.** Strict C7 (chemical science packs made and consumed by labs) has not been observed. It was 0/66 in every arm of the placed-rung ladder cohort, 0/5 in the 2026-11-22 C0 observations (which all ended with no chemical pack production), and 0/18 in an 18-job validation reloaded from a three-mod C6 checkpoint. The ladder raised sulfur-stage attachment from 0/66 to 25/66. The `3c177de0` fixes target the post-AC mall, sulfur kits, standing producers and prerequisite loans, and they are now under validation (an 18-job set, then 132 jobs). C9 (`mining-productivity-4`) remains the goal.
+- **Runtime:** `main` (`53fce7f3`, 25 November) integrates the Laya runtime and scale-up work. Every run stages three mods (`factorio_cursor_rl_agent`, `factorio_laya_agent`, `factorio_training_lab`) on Factorio **2.1.24** (build 87808). New cohorts scale with their arms: 120 jobs for 2 arms, 150 for 3 (an 18-job validation set, then 132 more), 180 for 4 and 200 for 5.
+- **Adopted bases** are unchanged: vacancy + foundation (C16), loan credit (C18) and stale-reservation release (C29). Opt-in variants (district clearance, the AC batch-and-slots combination, post-AC finite batch, fast loan polling) stay trial levers until the [adoption rule](docs/rl/laya_variants/README.md) admits them.
+- The cohort table below ends at C87 (9 November). Later cohorts are recorded in [current status](CURRENT_STATUS.md) and the [current handoff](docs/rl/Laya_Current_Handoff.md).
 
 ### All cohorts
 
@@ -114,7 +114,7 @@ C5 is `c5-v4` (plastic made at 75% of the runner's declared planned rate over a 
 | RL — `training/`, `factorio_training_lab/` | Train policies, evaluate experiments and compare variants | Disposable training worlds |
 | `experimental/legacy_autonomy/` | Historical reference | Archived workflow |
 
-The runtimes share contracts and geometry while keeping their mutable state, world identity and authority separate. Distinct deterministic and Laya mod namespaces come from one shared Lua source. Read the [system invariants](docs/system_invariants.md) before changing that boundary.
+The runtimes share contracts and geometry while keeping their mutable state, world identity and authority separate. Every server enables three mods: `factorio_cursor_rl_agent` (deterministic namespace, source `factorio_mod/`), `factorio_laya_agent` (the same Lua source rebuilt with a `laya_` namespace by `tools/build_runtime_mods.py`) and `factorio_training_lab` (RL lab fixtures). Read the [system invariants](docs/system_invariants.md) before changing that boundary.
 
 ## Start here
 

@@ -107,7 +107,7 @@ Retirement receipts report `released` only for a structured released lifecycle;
 other normal returns report `retirement_pending` with `ok=false`. They remain
 retryable work, rather than completed retirement or a tool exception.
 History/lifecycle features and error containment do not yet satisfy the
-complete contract. See the [audit](Laya_System_Audit_2026-10-08.md)
+complete contract. See the [audit](../archive/rl/Laya_System_Audit_2026-10-08.md)
 for reproductions; documentation cleanup does not repair these implementation gaps.
 
 On the October 17 reset branch, ops receipts distinguish a `None` production
@@ -230,15 +230,34 @@ C0/C1/C2/C3/C4/C6/S1. They use production counters and a 95% rate threshold;
 the measurement can be shorter than its requested window. Reached phases are
 retained. S1 tests science-pack production, not completed research.
 
-These proxies do not establish `orchestrator/checkpoint_milestones.py` acceptance:
-main uses C1 `c1-v2`, which counts working, output-full or recently crafting mall
-assemblers; it also exports retired `c1-v1` on the same sample for comparison.
-C29–C37 used `c1-v1`; their counts are not direct `c1-v2` results. C2 requires
-healthy productive foundations, delivered output and retired metal starters.
-It also includes C5 and advanced-circuit consumption. Reports must name the
-predicate version, starting state and sustain window, and separate production,
-delivery and consumption. Do not compare proxy flags with deterministic
-checkpoint flags as though they were identical.
+These proxies do not establish `orchestrator/checkpoint_milestones.py` acceptance.
+The strict predicates and their current versions (`MILESTONE_VERSIONS`, checked
+against this table by `tests/test_milestone_version_docs.py`):
+
+| ID | Version | Strict predicate |
+|---|---|---|
+| `C0` | `c0-v1` | Canonical base input is valid. |
+| `C1` | `c1-v1` | Plate starters healthy; at least four working mall assemblers, including iron gears and copper cable. |
+| `C2` | `c2-v1` | Healthy productive iron and copper foundations; their temporary starters are absent. |
+| `C3` | `c3-v1` | Healthy productive stone foundation; its temporary starter is absent. |
+| `C4` | `c4-v1` | New plastic is produced and delivered. |
+| `C5` | `c5-v4` | Plastic is made at at least 75% of the declared planned rate over a settled 30-second window. |
+| `C6a` | `c6a-v1` | Secondary measure: a non-chest machine crafts with plastic after the baseline. Not a primary pass/fail endpoint. |
+| `C6` | `c6-v4` | New advanced circuits, and a non-chest machine crafts with them (or a consumer product such as a productivity module is made). |
+| `C7` | `c7-v1` | Chemical science packs are newly made and labs consume them. |
+| `C8` | `c8-v1` | Production science packs are newly made and labs consume them. |
+| `C9` | `c9-v1` | `mining-productivity-4` is complete and red, green, blue and purple packs were made and consumed this run. |
+
+C1 has been `c1-v1` since `53fce7f3`. Cohorts frozen before 2026-11-17 may
+carry the dropped `c1-v2` (which also counted output-full or recently crafting
+mall assemblers), and C29–C37 used `c1-v1`; never pool counts across the two.
+Always read a run's predicate versions from its frozen evidence
+(`milestone_evidence.inherited_start.predicates[*].version`, or a scheduler
+job result's `milestones.predicate_versions`), not from this table or another
+contract label. Reports must name the predicate version, starting state and
+sustain window, and separate production, delivery and consumption. Do not
+compare proxy flags with deterministic checkpoint flags as though they were
+identical.
 
 Ops experiments can use `--until-accepted C2` to stop when that unchanged
 shared predicate passes. This option is separate from `--until-phase C2`,
@@ -323,7 +342,8 @@ Read terminal evidence before a cached status board or experiment report.
 `tools/laya_helper_agent.py` builds one bounded packet per run with exact
 `run_id`/revision/root identity, the versioned acceptance status vector (per
 checkpoint `predicate_version`, `current`, `latched`, `accepted`, `missing`),
-retired-predicate comparisons such as `c1-v1` beside the active `c1-v2`, and
+any retired-predicate comparisons the frozen evidence carries (older packets
+list `c1-v1` beside the then-active `c1-v2`; current C1 is `c1-v1`), and
 `wall_seconds` separated from `game_seconds`. `accepted` is the monotonic
 predicate pass; it is not a rate proxy and must not be reported as one. The
 prompt states these rules explicitly so the model cannot reinterpret an accepted

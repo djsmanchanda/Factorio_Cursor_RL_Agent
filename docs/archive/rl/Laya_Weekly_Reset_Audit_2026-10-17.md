@@ -24,11 +24,11 @@ This report expands and qualifies [the initial audit](Laya_Structural_Audit_2026
 | Learning artifacts | Located checkpoint/dataset/policy-iteration/counterfactual roots and training-related changes. Most recent located trained checkpoint is October 3 R31, a separate workflow profile. |
 | New verification | 46 focused checks passed on the current checkout. An immutable `e12e04c` export ran 171 selected checks: **170 passed, one failed**, reproduced alone. No gameplay execution or full-suite success is claimed. |
 
-The exhaustive [commit ledger](laya_helper_runs/weekly-audit-20261017/commit-ledger.md), [branch ledger](laya_helper_runs/weekly-audit-20261017/branch-ledger.md) and [evidence index](laya_helper_runs/weekly-audit-20261017/README.md) retain identities and sources. This is a structural and historical inspection, not a claim to have manually reviewed every line of every patch or reproduced every historical result.
+The exhaustive [commit ledger](../../rl/laya_helper_runs/weekly-audit-20261017/commit-ledger.md), [branch ledger](../../rl/laya_helper_runs/weekly-audit-20261017/branch-ledger.md) and [evidence index](../../rl/laya_helper_runs/weekly-audit-20261017/README.md) retain identities and sources. This is a structural and historical inspection, not a claim to have manually reviewed every line of every patch or reproduced every historical result.
 
 **Main-agent source addendum:** subsequently inspected thread `fded5a13-9121-40c5-9380-6e32819466a7`, “Fix Laya Construction and Mall Issues,” indexing 238 user/assistant records (47 user, 191 assistant). Its explicit instructions and relevant status reports confirm the supplied handoff. A [forwardable prioritized work list](Laya_Audit_Forward_Handoff_2026-10-17.md) incorporates this source. Raw conversation is not published in repository evidence.
 
-New Luna delegation was unavailable because T3 `delegate_task` / `task_status` are not exposed. [AGENTS.md](../../AGENTS.md) requires direct reading in that case and prohibits substituting native collaboration. Existing Luna and coordinator reports were used as evidence and checked against raw sources where material.
+New Luna delegation was unavailable because T3 `delegate_task` / `task_status` are not exposed. [AGENTS.md](../../../AGENTS.md) requires direct reading in that case and prohibits substituting native collaboration. Existing Luna and coordinator reports were used as evidence and checked against raw sources where material.
 
 ## Requirements that survive the reset
 

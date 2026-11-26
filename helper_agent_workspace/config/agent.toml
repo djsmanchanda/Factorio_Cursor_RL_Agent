@@ -1,4 +1,4 @@
-# Path: Helper_Agent/config/agent.toml
+# Path: helper_agent_workspace/config/agent.toml
 # Purpose: Local Helper Agent defaults; mutable state stays outside the repository.
 
 [paths]

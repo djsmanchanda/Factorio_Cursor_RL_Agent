@@ -16,7 +16,7 @@ Reviewed architecture, invariants, runner and strategy contracts, authority inve
 
 This is a structural audit across those subsystems, not an exhaustive review of every source line, a new full-factory execution, or a security certification. The active checkout is `4764dfe` with pre-existing changes. The latest experiment control is **`7bbb1d5`**, not that checkout. Findings distinguish both.
 
-New Luna reviewers were requested, but the required T3 `delegate_task` and `task_status` tools were absent. [AGENTS.md](../../AGENTS.md) says: **“If either is unavailable, read the evidence directly and report the fallback.”** No substitute native agents were launched. Existing Luna October 16–17 reports were reviewed, and key claims were checked directly against raw logs and decision records.
+New Luna reviewers were requested, but the required T3 `delegate_task` and `task_status` tools were absent. [AGENTS.md](../../../AGENTS.md) says: **“If either is unavailable, read the evidence directly and report the fallback.”** No substitute native agents were launched. Existing Luna October 16–17 reports were reviewed, and key claims were checked directly against raw logs and decision records.
 
 There was no `logs/latest-context.md` in this checkout. Run-scoped manifests, summaries and terminal evidence supplied the index instead. User-systemd inspection returned `Operation not permitted`; service liveness is unknown. No server, campaign, save, mod, policy or production state was changed.
 
@@ -39,7 +39,7 @@ In the early cohort, control recorded 18/24 strict C2 and 5/24 strict C3; ladder
 
 Only three early-cohort trials opened an oil transaction. One released all pipelines but left crude-source machines unpowered; two stopped short on packet materials. This establishes a narrow frontier worth reproducing, not a working plastic subsystem.
 
-Raw evidence index: [audit counts](laya_helper_runs/structural-audit-20261017/counts.json), [early Luna report](laya_helper_runs/luna-batch-20261017-early/report.md), [day Luna notes](laya_helper_runs/luna-batch-20261017-day/notes.md), and `data/laya-experiments/batch-202610{16-morning,16-night,17-early,17-day}/`.
+Raw evidence index: [audit counts](../../rl/laya_helper_runs/structural-audit-20261017/counts.json), [early Luna report](../../rl/laya_helper_runs/luna-batch-20261017-early/report.md), [day Luna notes](../../rl/laya_helper_runs/luna-batch-20261017-day/notes.md), and `data/laya-experiments/batch-202610{16-morning,16-night,17-early,17-day}/`.
 
 ## Structural findings
 
@@ -160,7 +160,7 @@ This is how campaigns become learning rather than repeated stochastic execution 
 3. **Prove it in frontier replays, then fresh starts.** First use several coherent earned states to expose mechanism failures quickly. Evaluate corrected progress accounting with unchanged scheduling first; then pin that repaired control and evaluate graph-based scheduling as the next factor. Compare each challenger on 24 predeclared paired seeds at identical wall/game limits. Include the actual deterministic incumbent as a separately identified reference. Count every planned job and publish treatment-exposure counts. If an interface migration changes multiple behaviors, separate their experiments rather than attribute a bundled result to one cause.
 4. **Add spatial alternatives and the learned scorer as separate subsequent factors.** Avoid mixing site search, mall cap, batching, exploration and model changes into the first result.
 
-Suggested engineering targets, **not promises or adopted promotion rules**: at least **12/24** strict C4 deliveries and **10/24** strict C5 sustained-plastic passes in the first fresh-start structural cohort, with zero invariant violations. Adoption must also satisfy [the existing rule](laya_variants/README.md): more long-window target completions under matched conditions, no increase in safety/tool failures and no earlier-service regression. A target count alone is insufficient. Full replacement still requires C6 consumption, completed mining-productivity-4 and held-out comparison.
+Suggested engineering targets, **not promises or adopted promotion rules**: at least **12/24** strict C4 deliveries and **10/24** strict C5 sustained-plastic passes in the first fresh-start structural cohort, with zero invariant violations. Adoption must also satisfy [the existing rule](../../rl/laya_variants/README.md): more long-window target completions under matched conditions, no increase in safety/tool failures and no earlier-service regression. A target count alone is insufficient. Full replacement still requires C6 consumption, completed mining-productivity-4 and held-out comparison.
 
 Publish strict milestone counts and time-to-event with non-completers retained; useful-work progress at stop; remaining bill; delivered output; unchanged retries; typed defects; lender utilization; branch/plan changes; and safety outcomes. Keep production, delivery and consumption separate.
 

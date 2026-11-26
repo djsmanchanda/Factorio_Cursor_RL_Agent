@@ -28,4 +28,4 @@ Diagnostic waiting remains unmeasurable from the available counter (zero matchin
 
 Sources: `data/laya-experiments/laya-c11-20261020/{freeze.json,miniship/job-status.json}`, each job's runner journal/log, and `data/laya-orchestration/next-20261018/c9-analysis/{status.py,c11_extras.py}`. The earlier 37-C5-run blocker analysis remains a timestamped sample, not this cohort's final denominator.
 
-Lifecycle: C11 finished unchanged. Its initial 2.1.22 successors were interrupted by the user's fleet-upgrade request and archived. Fresh C12/C13 use 2.1.23 on miniship; their new Laya C6 endpoint is separate from legacy deterministic acceptance. Starship runs are prohibited after 02:30 IST. See [the cohort ledger](Laya_Cohort_Ledger_2026-10-21.md) for complete takeover accounting.
+Lifecycle: C11 finished unchanged. Its initial 2.1.22 successors were interrupted by the user's fleet-upgrade request and archived. Fresh C12/C13 use 2.1.23 on miniship; their new Laya C6 endpoint is separate from legacy deterministic acceptance. Starship runs are prohibited after 02:30 IST. See [the cohort ledger](../../rl/Laya_Cohort_Ledger_2026-10-21.md) for complete takeover accounting.

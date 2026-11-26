@@ -1082,6 +1082,10 @@ DEFAULT_MILESTONES: tuple[MilestoneDefinition, ...] = (
 #: Ordered strict checkpoint IDs; CLI choices and reports derive from this, never from a fixed range.
 MILESTONE_IDS: tuple[str, ...] = tuple(item.checkpoint_id for item in DEFAULT_MILESTONES)
 
+#: Current predicate version per checkpoint, in registry order. Docs and prompts quote this; frozen
+#: evidence carries its own versions (``predicates[*].version``), which this never overrides.
+MILESTONE_VERSIONS: dict[str, str] = {item.checkpoint_id: item.predicate_version for item in DEFAULT_MILESTONES}
+
 #: Milestones added after evidence was already being recorded; older journals, evidence states and
 #: restart bundles may lack them, which means "not measured then", never failed.
 LATER_MILESTONE_IDS: frozenset[str] = frozenset({"C6a"})

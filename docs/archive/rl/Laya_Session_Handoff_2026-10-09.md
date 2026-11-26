@@ -25,7 +25,7 @@ authorize restarting their runtimes.
 Do not switch/reset the main checkout or copy the isolated tree over it. Review
 the scoped commit against the current main code when integrating; preserve
 newer documentation, archived links and other agents' changes. The branch's
-dated verification report is [available in its checkout](../../data/laya-experiments/lifecycle-20261009/code/docs/rl/Laya_Lifecycle_Verification_2026-10-09.md).
+dated verification report is [available in its checkout](../../../data/laya-experiments/lifecycle-20261009/code/docs/rl/Laya_Lifecycle_Verification_2026-10-09.md).
 
 ## What I worked on
 
@@ -87,8 +87,8 @@ a verified ordered C0 → C1 → C2 trajectory.
 There were zero process crashes, five wall timeouts, fifteen game-window
 timeouts and 279 stall stops. Separately, journals contained five `tool_error`
 and 93 `untyped_stuck` outcomes. Crash-free processes do not mean fault-free
-tooling. Full review: [RESULTS_REVIEW.md](../../data/laya-experiments/next-20261008/RESULTS_REVIEW.md),
-with counts and packet references in [final-result.json](../../data/laya-experiments/next-20261008/final-result.json).
+tooling. Full review: [RESULTS_REVIEW.md](../../../data/laya-experiments/next-20261008/RESULTS_REVIEW.md),
+with counts and packet references in [final-result.json](../../../data/laya-experiments/next-20261008/final-result.json).
 
 ## What is verified now
 
@@ -112,9 +112,9 @@ full fresh-start runs**. Exclude them from policy-performance and training
 datasets. They establish recovery and guard behavior, not a measured performance
 gain or map generalization.
 
-Artifacts: [menu-replay.json](../../data/laya-experiments/lifecycle-20261009/menu-replay.json),
-[live-replay.json](../../data/laya-experiments/lifecycle-20261009/live-replay.json),
-[final-runner replay](../../data/laya-experiments/lifecycle-20261009/pending-receipt-live.json).
+Artifacts: [menu-replay.json](../../../data/laya-experiments/lifecycle-20261009/menu-replay.json),
+[live-replay.json](../../../data/laya-experiments/lifecycle-20261009/live-replay.json),
+[final-runner replay](../../../data/laya-experiments/lifecycle-20261009/pending-receipt-live.json).
 Worlds, manifests, packets and logs are under the same experiment directory.
 
 ## Current runtime and remaining gaps
@@ -167,7 +167,7 @@ are also not established by these tests.
    execute → reconcile contracts; keep hard legality separate from soft design.
    Avoid another pile of recipe/coordinate exceptions or longer timers without
    measured useful progress. Broader evidence is in the
-   [deterministic workflow audit](../deterministic/Deterministic_Workflow_Audit_2026-10-08.md)
+   [deterministic workflow audit](../../deterministic/Deterministic_Workflow_Audit_2026-10-08.md)
    and [Laya audit](Laya_System_Audit_2026-10-08.md).
 5. **Then train and test generalization.** Keep proxy, local progress, real
    acceptance and scripted replay labels separate. Fit a compatible policy only

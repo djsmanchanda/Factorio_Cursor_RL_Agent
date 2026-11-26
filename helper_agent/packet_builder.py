@@ -15,7 +15,7 @@ import jsonschema
 
 from tools.run_log_format import parse_timed_run_log_line
 
-_SIDEcar_ROOT = Path(__file__).resolve().parents[1] / "Helper_Agent"
+_SIDEcar_ROOT = Path(__file__).resolve().parents[1] / "helper_agent_workspace"
 CASE_PACKET_SCHEMA = json.loads(
     (_SIDEcar_ROOT / "schemas" / "case_packet.schema.json").read_text("utf-8"),
 )

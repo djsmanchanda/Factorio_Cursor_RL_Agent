@@ -78,7 +78,7 @@ main. No installed mod, real base, source save or historical freeze was changed.
 
 Evidence: [C37 result](Laya_C37_Result_2026-10-26.md),
 [C38 result](Laya_C38_Result_2026-10-26.md), and the
-[outcomes](laya_helper_runs/c38-diagnosis-20261026/c37-outcomes-review.md),
-[mechanisms](laya_helper_runs/c38-diagnosis-20261026/c37-mechanisms-review.md), and
-[terminal](laya_helper_runs/c38-diagnosis-20261026/terminal-audit.md) reviews.
+[outcomes](../../rl/laya_helper_runs/c38-diagnosis-20261026/c37-outcomes-review.md),
+[mechanisms](../../rl/laya_helper_runs/c38-diagnosis-20261026/c37-mechanisms-review.md), and
+[terminal](../../rl/laya_helper_runs/c38-diagnosis-20261026/terminal-audit.md) reviews.
 Operational continuation is `data/laya-orchestration/c39-20261026/state.json`.

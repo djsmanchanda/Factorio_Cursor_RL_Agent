@@ -31,6 +31,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.local_time import local_stamp, run_length, to_local, zone_label
+from orchestrator.checkpoint_milestones import MILESTONE_VERSIONS
 from tools.opencode_helper_agent import _session_id
 
 CONFIG = REPO_ROOT / "docs/rl/laya_helper.json"
@@ -325,6 +326,11 @@ def build_packet(current: dict, previous: dict | None, config: dict, comparators
     ])
 
 
+def _current_versions() -> str:
+    """The source's current predicate versions, e.g. ``C0=c0-v1, C1=c1-v1, ...``."""
+    return ", ".join(f"{checkpoint}={version}" for checkpoint, version in MILESTONE_VERSIONS.items())
+
+
 def prompt(current: dict, previous: dict | None, packet: Path, report: Path, commits: str,
            comparators: Sequence[dict] = ()) -> str:
     comparator_ids = ", ".join(r.get("run_id", "?") for r in comparators) or "none"
@@ -338,8 +344,11 @@ Evidence rules — do not reinterpret:
   it PASSED; never write "no C1 pass" for an accepted checkpoint and never call it a proxy. Current is unknown when no fresh
   per-checkpoint result exists; do not infer current=passed from a latched summary.
 - "PHASE REACHED: Cn" is a rate proxy, not acceptance. Report proxy phases and accepted checkpoints side by side, not merged.
-- c1-v1 and c1-v2 are both evaluated on the same snapshot; c1-v2 is the active predicate and c1-v1 is retired for
-  historical comparison only. Report both counts (e.g. working_mall_count) rather than one.
+- Read every predicate version from this run's frozen evidence (predicate=... in the packet,
+  milestone_evidence.inherited_start.predicates[*].version), never from a contract label. Current source uses
+  {_current_versions()}; C1 has been {MILESTONE_VERSIONS['C1']} since 53fce7f3, and cohorts frozen before 2026-11-17 may
+  carry c1-v2 (a different C1). Never pool counts across versions; when the packet lists retired comparison versions
+  (e.g. c1-v1 beside c1-v2), report each count (e.g. working_mall_count) separately.
 - game_seconds are Factorio ticks/60 (game time); wall_seconds are real clock seconds. Never compare a game-time
   figure to the wall run length, and never report a game duration as minutes of wall time.
 - Compare only to the comparator runs named with their exact run_id/revision/root; do not substitute an archived

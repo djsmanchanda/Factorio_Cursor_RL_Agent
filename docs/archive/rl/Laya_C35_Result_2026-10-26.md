@@ -26,6 +26,6 @@ The mechanism was exercised: 34/60 treatment worlds executed 100 long-handed tem
 
 Caught exceptions and evidence errors are zero. `untyped_stuck` events are 15→12. No safety promotion or real-base action follows from this result. The LHI candidate stays in its experiment/recovery history.
 
-Evidence: the cohort's `batch.json`, `freeze.json`, `job-status.json`, `report.json`, per-run acceptance journals and runner logs; independent raw aggregation of all 120 terminal worlds. Local helper evidence is in `docs/rl/laya_helper_runs/convergence-20261026/{c35-c36-review.md,c35-c36-derived.json,recent-cohorts-review.md}`. These helpers are evidence; the decision above belongs to this tracked result. [Adoption rule](laya_variants/README.md).
+Evidence: the cohort's `batch.json`, `freeze.json`, `job-status.json`, `report.json`, per-run acceptance journals and runner logs; independent raw aggregation of all 120 terminal worlds. Local helper evidence is in `docs/rl/laya_helper_runs/convergence-20261026/{c35-c36-review.md,c35-c36-derived.json,recent-cohorts-review.md}`. These helpers are evidence; the decision above belongs to this tracked result. [Adoption rule](../../rl/laya_variants/README.md).
 
 Evidence level: completed matched experiment on one copied starting save. No terrain generalization, deployed-runtime result or real-base promotion. Lifecycle: no restart or deployment for this result; existing C37 stays untouched.

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SIDEcar_ROOT = REPO_ROOT / "Helper_Agent"
+SIDEcar_ROOT = REPO_ROOT / "helper_agent_workspace"
 
 
 @dataclass(frozen=True)

@@ -218,8 +218,11 @@ saved-world cohorts; `mixed-start-v1` keeps its existing 120–150 job band.
 | 4 | 180 | 20 (5 seeds × 4) | 160 (40 seeds × 4) |
 | 5 | 200 | 20 (4 seeds × 5) | 180 (36 seeds × 5) |
 
-The validation stage is about one 18-slot wave, rounded up to whole seeds per
-arm. It screens for major regressions or unseen bugs; the continuation stage
+The validation stage is about one wave of concurrent worlds, rounded up to
+whole seeds per arm. "Wave" means the roughly 18–20 worlds the host scheduler
+has observed running at once in recent cohorts; it is not the configured
+ceiling (up to 30 worlds in performance mode, above) and changes with mode,
+temperature and UPS. It screens for major regressions or unseen bugs; the continuation stage
 runs only once it clears cleanly. Keep validation and continuation seeds
 disjoint; never double-count seeds across stages. `planned_stage` in the
 recorded rule says whether a freeze matches the validation, continuation or

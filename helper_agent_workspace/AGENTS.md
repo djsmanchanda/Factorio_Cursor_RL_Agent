@@ -1,4 +1,4 @@
-<!-- Path: Helper_Agent/AGENTS.md | Purpose: Bound Hermes when this directory is used as an agent workdir. -->
+<!-- Path: helper_agent_workspace/AGENTS.md | Purpose: Bound Hermes when this directory is used as an agent workdir. -->
 
 # Helper Agent operating contract
 

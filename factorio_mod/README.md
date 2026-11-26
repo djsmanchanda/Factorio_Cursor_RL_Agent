@@ -17,9 +17,9 @@ This directory is the shared Lua source for **two** distinctly named mods:
 
 `namespace.lua` resolves the runtime identity; the build stamps
 `namespace_override.lua`, `settings.lua` and `info.json` for the Laya artifact.
-Every server enables **both** runtime mods (plus `factorio_training_lab`), so
-the client's enabled mod set is identical everywhere and switching servers in
-the GUI never prompts "Sync mods with server". The runtime that drives a world
+Every server enables the same **three** mods (both runtime mods plus
+`factorio_training_lab`, mod set `three-mod-v1`), so the client's enabled mod
+set is identical everywhere and switching servers in the GUI never prompts "Sync mods with server". The runtime that drives a world
 is selected by a runtime-global setting (`<mod_name>_active`), not by swapping
 mod code or checksums; the inactive mod loads but registers no side-effect
 events.
@@ -39,7 +39,7 @@ Python callers select the namespace with `tools/runtime_namespace.py` and pass
 - `data.lua`: Declares the read-only Laya Coach area selection tool.
 
 ## Assumptions / Constraints
-- Targets **Factorio 2.1** (`factorio_version: 2.1`, `base >= 2.1.0`); the current runtime is **2.1.23**. Uses the 2.1 API (`storage`, `helpers.*`, `event.entity`, `minable_flag`).
+- Targets **Factorio 2.1** (`factorio_version: 2.1`, `base >= 2.1.0`); the current native runtime is **2.1.24** (build 87808). Uses the 2.1 API (`storage`, `helpers.*`, `event.entity`, `minable_flag`).
 - Lua remains "dumb" and only exports raw state.
 - All persistent state lives in the engine-provided `storage` table.
 - Snapshot output is written via `helpers.write_file` to Factorio's `script-output` directory.

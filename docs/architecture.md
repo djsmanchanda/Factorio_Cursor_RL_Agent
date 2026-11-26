@@ -1,39 +1,61 @@
-<!-- Path: docs/architecture.md | Purpose: Define the RL-first architecture and the deterministic runtime boundary. -->
+<!-- Path: docs/architecture.md | Purpose: Define the three systems (deterministic runtime, Laya, RL test bed), their runtime mods and authority boundaries. -->
 
 # Architecture
 
-## Adopted direction
+## Three systems
 
-The target controller is the fine-tuned Laya autonomous director defined in
-`docs/rl/Laya_director_final_plan.md`.  Laya owns strategic policy: goal order,
-operation choice, site/scale alternatives, waiting, interruption, and recovery.
-The existing deterministic workflow remains the usable incumbent, including its
-Operations Console, until Laya proves better under matched starting conditions.
-Evaluation freezes a versioned incumbent snapshot; it does not retire the
-working workflow. New Laya strategy belongs in the separate learned runner.
+The repository holds three isolated but interoperable systems (see `AGENTS.md`):
 
-During migration, this document distinguishes the **current runtime** from the
-**target authority split**.  Existing behavior remains active until its
-replacement contract is implemented and verified; adopting the direction does
-not silently grant a model live-base authority.
+1. **Deterministic runtime — current main showcase.** `orchestrator/` and
+   `planners/` observe, plan, validate, fund and execute reusable operations:
+   starters, mine and furnace lines, extensions, mall cells, belts, poles and
+   pipelines. These planners, validators and executors are Laya's action
+   library; fixes and improvements to them benefit both systems. The
+   deterministic workflow, including its Operations Console, keeps its own
+   real-base authority.
+2. **Laya over deterministic tooling — main focus.** A doc-guided decision
+   layer (`training/laya_ops_runner.py`, contract in the
+   [runner contract](rl/Laya_Clean_Runner.md)) chooses which deterministic
+   operation to run and when. It replaces the deterministic *decision* layer
+   (gates, defers, rationing, fixed stage order), not its geometry. Its target
+   is strict C0–C9 acceptance in `orchestrator/checkpoint_milestones.py`; C9 is
+   `mining-productivity-4`. The longer-term fine-tuned director is described in
+   `docs/rl/Laya_director_final_plan.md`.
+3. **RL — test bed.** `training/` and `factorio_training_lab/` run experiments,
+   training and A/B comparisons on disposable worlds.
+
+`experimental/legacy_autonomy/` is an archived historical reference, not a
+fourth runtime. Laya and RL act only on disposable surfaces; real-base authority
+requires explicit promotion, validation and rollback, and no record grants it.
 
 Current factory-runner choices and gaps are in the
-[runner contract](rl/Laya_Clean_Runner.md). Its guided ops prototype still calls
+[runner contract](rl/Laya_Clean_Runner.md). Its ops path still calls builder
 wrappers that choose prerequisites, lenders and geometry; those choices are
 explicit migration debt, not the target ownership split. Separate lab training
-does not establish a learned policy for that ops path.
+does not establish a learned policy for that ops path. Existing behavior remains
+active until its replacement contract is implemented and verified.
 
-## Two cooperating systems
+## Runtime mods
 
-The repository deliberately keeps two runtimes:
+Every server, deterministic or disposable, enables the same three mods so a GUI
+client joins any of them without a mod sync:
 
-1. **Laya learning and decision system — primary focus.** The Laya Guided Runner observes disposable and (after promotion) bounded production tasks, chooses among dynamically compiled operations, receives measured outcomes, and improves the director policy across many attempts.
-2. **Factorio mechanics substrate — current deterministic runtime plus shared tooling.** It currently runs Nauvis through a hand-written cascade. Its target role is observation, feasible-operation compilation, geometry realization, validation, execution, and measurement. The deterministic workflow remains available throughout migration, with frozen snapshots used for reproducible comparisons.
+| Mod | Source | Role |
+|---|---|---|
+| `factorio_cursor_rl_agent` | `factorio_mod/` | Deterministic namespace: unprefixed commands, `factorio_mod/` script output. The Laya runner drives this namespace today. |
+| `factorio_laya_agent` | Built from `factorio_mod/` by `tools/build_runtime_mods.py` | Laya namespace: `laya_` command prefix, its own remote interface and `factorio_laya_mod/` script output; staged at its inactive default. |
+| `factorio_training_lab` | `factorio_training_lab/` | RL lab fixtures and episode measurement. |
 
-The Laya Guided Runner may reuse stable mechanics such as schemas, recipe and
+`tools/runtime_namespace.py` maps a runtime to its namespace, and
+`tools/run_laya_saved_world.py` names the staged set (`three-mod-v1`;
+`legacy-two-mod-v1` only for factories captured before `53fce7f3`). The native
+runtime is Factorio 2.1.24 (build 87808); see
+[operations](factorio_operations.md).
+
+The Laya runner may reuse stable mechanics such as schemas, recipe and
 prototype exports, legality checks, collision surveys, build-plan execution,
 and measurements. Reuse must sit behind explicit interfaces; neither training
-nor the director may call the real-base cascade as a hidden policy.
+nor Laya may call the real-base cascade as a hidden policy.
 
 ## Shared boundary
 

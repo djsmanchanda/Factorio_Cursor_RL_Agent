@@ -25,7 +25,7 @@ collection and stop behavior; it does not isolate a single causal mechanism.
 C6-ever discordances are 13 reference-only, zero integrated-only; exact
 two-sided paired P=0.000244140625. C6-final P=0.0078125. Integrated fails the
 required improvement in long-window completions and earlier-service guards
-under the [adoption rule](laya_variants/README.md).
+under the [adoption rule](../../rl/laya_variants/README.md).
 
 Active C5 predicates are incompatible across all 60 pairs (reference frozen
 v1 without journal version tags; integrated v2). Descriptive reference C5
@@ -47,8 +47,8 @@ into the model comparison.
 
 Evidence:
 
-- [Final paired outcomes and predicate audit](laya_helper_runs/model-launch-20261026/c39-final-outcomes.md), with per-job JSON companion.
-- [Exposure and fault mechanisms](laya_helper_runs/model-launch-20261026/c39-final-mechanisms.md).
+- [Final paired outcomes and predicate audit](../../rl/laya_helper_runs/model-launch-20261026/c39-final-outcomes.md), with per-job JSON companion.
+- [Exposure and fault mechanisms](../../rl/laya_helper_runs/model-launch-20261026/c39-final-mechanisms.md).
 - `data/laya-orchestration/model-launch-20261026/c39-cleanup-proof.json`: unit inactive/success, MainPID 0, no scoped live processes, no active/reserved registry jobs. Retained world evidence and expired C14b/C15b queue metadata are preserved.
 - `data/laya-orchestration/model-launch-20261026/prepared-cohort/base-selected.json`: ready reference-base decision with evidence and deciding parent.
 
