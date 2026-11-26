@@ -91,11 +91,14 @@ replaced so simultaneous episode startup cannot read a partial file.
 
 Matched cohorts run under `tools/run_laya_batch.py` with a fixed worker pool
 and the shared host admission gate described in [the scheduler runbook](../Laya_Host_Scheduler.md).
-The user-selected default budget for future ordinary full cohorts is **150 jobs**
-run as an **18-job validation set** (6 seeds × 3 arms or 9 seeds × 2 arms) to
-catch major regressions or unseen bugs, followed by **132 additional jobs**
-(44 seeds × 3 arms or 66 seeds × 2 arms) once the validation wave clears;
-multi-arm factorials may exceed 150 when explicitly requested.
+Full-cohort size scales with arm count, validation set included (user,
+2026-11-27): **2 arms → 120, 3 → 150, 4 → 180, 5 → 200** jobs. Run an 18–20 job
+validation stage first (3 arms: 18 validation + 132 continuation) to catch
+major regressions or unseen bugs, then the continuation once it clears. The
+table and split live in `COHORT_SIZE_BY_ARMS` / `cohort_size_rule()` in
+`tools/laya_regression_scheduler.py` and are recorded in each `freeze.json`.
+They apply to measurement and saved-world cohorts; `mixed-start-v1` keeps its
+120–150 job band. See [the scheduler runbook](../Laya_Host_Scheduler.md#full-cohort-size-by-arm-count-2026-11-27).
 Arms rotate within successive seeds. Every planned job remains in status and
 `report.json`, including interrupted, failed and unstarted jobs. `until` is the
 hard cohort deadline: the harness stops admitting a job unless its wall window

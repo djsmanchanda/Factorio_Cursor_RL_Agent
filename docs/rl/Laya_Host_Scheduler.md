@@ -202,16 +202,59 @@ and refreshed batch hash, then resume its frozen supervisor with `--resume`
 behind unchanged dependencies. Both matched arms receive the same new budget.
 This is a recorded new contract before first admission, not a hot extension.
 
-## Default full-cohort size (2026-11-26)
+## Full-cohort size by arm count (2026-11-27)
 
-The user-selected default size for future ordinary full cohorts is **150 jobs**
-in two stages: an **18-job validation set** first (e.g. 6 seeds × 3 arms or
-9 seeds × 2 arms — one full 18-slot wave) to screen for major regressions or
-unseen bugs, followed by **132 additional jobs** (44 seeds × 3 arms or
-66 seeds × 2 arms, total 150) once the validation wave clears cleanly. Keep
-validation and continuation seeds disjoint; never double-count seeds across
-stages. Explicit multi-arm factorials (such as 4- or 5-arm comparisons) may
-size above 150 when requested.
+The user-selected full-cohort size scales with arm count, validation set
+included. The single machine-readable source is `COHORT_SIZE_BY_ARMS` in
+`tools/laya_regression_scheduler.py`; `cohort_size_rule()` derives the split
+and every freeze records it as `cohort_size_rule` in `freeze.json`. The table
+and the staged validation/continuation split apply to measurement and
+saved-world cohorts; `mixed-start-v1` keeps its existing 120–150 job band.
+
+| Arms | Total | Validation stage | Continuation stage |
+|---|---|---|---|
+| 2 | 120 | 18 (9 seeds × 2) | 102 (51 seeds × 2) |
+| 3 | 150 | 18 (6 seeds × 3) | 132 (44 seeds × 3) |
+| 4 | 180 | 20 (5 seeds × 4) | 160 (40 seeds × 4) |
+| 5 | 200 | 20 (4 seeds × 5) | 180 (36 seeds × 5) |
+
+The validation stage is about one 18-slot wave, rounded up to whole seeds per
+arm. It screens for major regressions or unseen bugs; the continuation stage
+runs only once it clears cleanly. Keep validation and continuation seeds
+disjoint; never double-count seeds across stages. `planned_stage` in the
+recorded rule says whether a freeze matches the validation, continuation or
+full size; smaller smoke and pilot freezes stay legal and are labelled
+`off_rule`.
+
+## Freeze-time guards (2026-11-27)
+
+- **Cohort names** must be descriptive. A bare milestone id (`C7`, `c9`,
+  `C47`) is refused so cohorts never collide with checkpoints C0–C9.
+- **Runtime mods.** Each arm's `tools/run_laya_saved_world.py` declares the
+  mods it stages (`RUNTIME_MOD_SETS`) and the files each needs
+  (`REQUIRED_MOD_FILES`: `info.json`, `control.lua`). The freeze fails with
+  `missing_runtime_mod` when the mod snapshot lacks a mod or a required file,
+  naming the arm, mod, missing files and available mods (2026-11-26:
+  `laya-c7-factorial-val-20` lost all 5 arms in prepare on a 2-mod C6
+  snapshot). The check follows each arm's selected runner: a saved-world
+  wrapper must ship the helper (`missing_saved_world_helper`). A factory
+  captured before the Laya mod existed may run as
+  `"runtime_mod_set": "legacy-two-mod-v1"` (cohort- or arm-level); it is never
+  inferred, and the freeze refuses it unless the runner forwards `--mod-set`.
+  The server manager's matching `--without-laya-mod` works only with
+  `--fleet-mode`, an explicit disposable `--root` other than the canonical
+  deterministic root, and bootstrap/start/stop/status.
+- **Ports.** New freezes reject any port window that overlaps
+  `/proc/sys/net/ipv4/ip_local_port_range`; pick bases below its lower bound
+  (Miniship: 32768). `ip_local_reserved_ports` (Miniship: 40000–46999) is a
+  host safeguard for cohorts frozen there earlier, not a window for new ones.
+  `freeze.json` records `ephemeral_range_at_freeze` and
+  `reserved_ports_at_freeze`; already frozen cohorts replay their window.
+- **Blocked head job.** The host scheduler reports `admission_port_blocked`
+  once a live cohort's first queued job has waited 60 s on a held game or RCON
+  port, naming the holding socket and process (`ss`, else `/proc/net`). It is
+  report-only and never skips the job. The 10-minute `admission_stall` alert is
+  unchanged.
 
 ## Growth headroom (restored October 26)
 

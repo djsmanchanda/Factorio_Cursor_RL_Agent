@@ -21,15 +21,67 @@ from training.laya_saved_world import (
 )
 from training.laya_starter_kit import verify_starter_kit
 
+#: Runtime mods a disposable world stages, per declared mod set, as
+#: (directory in --mods-source, folder under <root>/frozen). Keep this a plain
+#: literal: the regression scheduler reads it from each frozen arm (AST, no
+#: import) and refuses a freeze whose mod snapshot lacks a required mod.
+RUNTIME_MOD_SETS = {
+    # Every current server enables both runtime mods so the client's mod set is
+    # identical; the Laya runner drives the deterministic namespace, so the
+    # staged Laya mod stays at its inactive default.
+    "three-mod-v1": (("factorio_cursor_rl_agent", "factorio_mod"),
+                     ("factorio_laya_agent", "factorio_laya_agent"),
+                     ("factorio_training_lab", "factorio_training_lab")),
+    # Factories captured on the pre-53fce7f3 scale-up line, before the Laya
+    # runtime mod existed. Explicit opt-in only, so a 3-mod run never silently
+    # degrades to 2 mods.
+    "legacy-two-mod-v1": (("factorio_cursor_rl_agent", "factorio_mod"),
+                          ("factorio_training_lab", "factorio_training_lab")),
+}
+DEFAULT_MOD_SET = "three-mod-v1"
+#: Files the server manager requires in every staged mod (scripts/manage_linux_deterministic_server.sh sync_mod).
+REQUIRED_MOD_FILES = ("info.json", "control.lua")
+
+
+def mod_snapshot_gaps(mods_dir: Path, names, required_files=REQUIRED_MOD_FILES) -> list[str]:
+    """Describe each required mod that is absent or lacks a required file; empty when complete."""
+    gaps = []
+    for name in names:
+        folder = Path(mods_dir) / name
+        if not folder.is_dir():
+            gaps.append(f"{name} (absent)")
+            continue
+        missing = [file for file in required_files if not (folder / file).is_file()]
+        if missing:
+            gaps.append(f"{name} (missing {', '.join(missing)})")
+    return gaps
+
+
+def staged_mods(mods_source: Path, mod_set: str | None = None):
+    """Return the (source, folder) pairs to stage, refusing a snapshot that lacks any of them."""
+    mod_set = mod_set or DEFAULT_MOD_SET
+    if mod_set not in RUNTIME_MOD_SETS:
+        raise SavedWorldError(f"unsupported mod set {mod_set!r}; known: {', '.join(sorted(RUNTIME_MOD_SETS))}")
+    pairs = RUNTIME_MOD_SETS[mod_set]
+    gaps = mod_snapshot_gaps(mods_source, [name for name, _ in pairs])
+    if gaps:
+        available = sorted(p.name for p in Path(mods_source).iterdir() if p.is_dir()) if Path(mods_source).is_dir() else []
+        raise SavedWorldError(f"missing_runtime_mod: {'; '.join(gaps)} in {mods_source} "
+                              f"(mod set {mod_set}; available: {', '.join(available) or 'none'})")
+    return pairs
+
 
 def manager(root, action, extra=()):
     manifest = json.loads((root / "manifest.json").read_text())
+    # Worlds prepared before mod sets were recorded staged all three mods.
+    staged = (manifest.get("runtime_mods") or {}).get("mods") or [name for name, _ in RUNTIME_MOD_SETS[DEFAULT_MOD_SET]]
+    without_laya = [] if "factorio_laya_agent" in staged else ["--without-laya-mod"]
     return subprocess.run([
         "bash", str(root / "frozen/scripts/manage_linux_deterministic_server.sh"), action,
         "--runtime-root", os.environ["LAYA_CHECKPOINT_RUNTIME_ROOT"],
         "--root", str(root / "server"), "--fleet-mode", "--bootstrap-profile", "supplied-v1",
         "--game-port", str(manifest["game_port"]), "--rcon-port", str(manifest["rcon_port"]),
-        "--source-save", str(root / "baseline.zip"), *extra,
+        "--source-save", str(root / "baseline.zip"), *without_laya, *extra,
     ], check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -70,6 +122,10 @@ def prepare(args):
         raise SavedWorldError("prepare requires a fresh root; existing test worlds are preserved")
     if source.is_relative_to(root):
         raise SavedWorldError("source save must be outside the disposable root")
+    # Refuse a mod snapshot that lacks a required runtime mod before admission or any copy
+    # (2026-11-26: laya-c7-factorial-val-20 lost every arm here on a 2-mod snapshot).
+    mod_set = getattr(args, "mod_set", None) or DEFAULT_MOD_SET
+    mod_pairs = staged_mods(args.mods_source, mod_set)
     from tools.laya_admission import wait_for_admission
     wait_for_admission(root, ROOT / "data/laya-saved-world/admission-control.json")
     root.mkdir(parents=True)
@@ -78,18 +134,12 @@ def prepare(args):
     (frozen / "scripts").mkdir(parents=True)
     for script in ("manage_linux_deterministic_server.sh", "factorio_runtime_config.sh"):
         _copy_file(ROOT / "scripts" / script, frozen / "scripts" / script)
-    # Both runtime mods are staged so the Laya server enables the identical mod
-    # set as every deterministic server. The Laya runner drives the deterministic
-    # namespace, so the staged Laya mod stays at its inactive default.
-    for source_name, folder in [
-        ("factorio_cursor_rl_agent", "factorio_mod"),
-        ("factorio_laya_agent", "factorio_laya_agent"),
-        ("factorio_training_lab", "factorio_training_lab"),
-    ]:
+    for source_name, folder in mod_pairs:
         _copy_tree(args.mods_source / source_name, frozen / folder)
     manifest = {"version": PROFILE, "runtime": runtime, "production_authority": False,
                 "comparison_eligible": False, "source_save": str(source), "source_sha256": file_hash(source),
                 "game_port": args.game_port, "rcon_port": args.rcon_port, "mod_hashes": {},
+                "runtime_mods": {"mod_set": mod_set, "mods": [name for name, _ in mod_pairs]},
                 "runtime_settings": {"factorio_update_threads": update_threads,
                                      "cpu_affinity": cpu_affinity, "nice": nice_level}}
     ancestor = getattr(args, "ancestor_source_sha256", None)
@@ -137,6 +187,8 @@ def parser():
     p.add_argument("--root", required=True, type=Path)
     p.add_argument("--source-save", type=Path, default=ROOT / "saves/mod_playground.zip")
     p.add_argument("--mods-source", type=Path, default=Path.home() / ".local/share/factorio-rl/deterministic/mods")
+    p.add_argument("--mod-set", choices=sorted(RUNTIME_MOD_SETS), default=DEFAULT_MOD_SET,
+                   help="Runtime mods to stage; legacy-two-mod-v1 only for factories captured before the Laya mod")
     p.add_argument("--game-port", type=int, default=34198)
     p.add_argument("--rcon-port", type=int, default=27018)
     p.add_argument("--seed", type=int, default=0)
