@@ -2998,6 +2998,94 @@ def test_standing_finite_cell_uses_the_same_durable_loan_and_actual_machine_tier
     assert next(a for a in plans[0]["phases"][0]["actions"] if a.get("recipe"))["entity"] == "assembling-machine-2"
 
 
+@pytest.mark.parametrize("item", ["advanced-circuit", "passive-provider-chest", "requester-chest"])
+def test_standing_capability_and_core_cells_are_never_finite_tagged_for_vacation(monkeypatch, item):
+    # Live s94924: produce_to_demand finite-tagged permanent advanced-circuit cell (61.5, 45.5),
+    # which hid it from _production_started and later vacated its recipe on a transient steel dip.
+    monkeypatch.setitem(builder.LINE_RECIPES, item, {
+        "machine": "assembling-machine-2", "ingredients": ["electronic-circuit"], "amounts": [2],
+        "product_amount": 1, "craft_time": 6,
+    })
+    monkeypatch.setattr(builder.live_base, "find_line", lambda *_a, **_k: pytest.fail("must not scan for finite tag"))
+    monkeypatch.setattr(builder, "_submit", lambda *_a, **_k: pytest.fail("must not submit finite tag"))
+    builder._tag_finite_mall_cells(object(), object(), "nauvis", "player", item, 12, (0, 0), lambda _m: None)
+
+    monkeypatch.setattr(builder, "ensure_produced", lambda *_a, **_k: (4.5, 1.5))
+    called = []
+    monkeypatch.setattr(builder, "_tag_finite_mall_cells", lambda *a: called.append(a[4]))
+    builder.produce_to_demand(
+        SimpleNamespace(command=lambda *_a: ""), object(), "nauvis", "player", item,
+        (0, 0), lambda _m: None, stock_target=12, finite=True,
+    )
+    assert called == []
+
+
+def test_consumer_siphoned_loan_releases_after_double_required_crafts_even_when_spendable_is_zero(monkeypatch):
+    # Live s94924: electric-furnace drained all 148/12 advanced-circuit crafts, keeping spendable=0 < 12
+    # and pinning the loan for 962s until STALLED. 1x crafts still hold (preventing churn), while >= 2x
+    # crafts physically prove active consumer drain and release/promote the cell.
+    from orchestrator.mall_bootstrap import MallBootstrapLoan
+
+    monkeypatch.setitem(builder.LINE_RECIPES, "advanced-circuit", {
+        "machine": "assembling-machine-2",
+        "ingredients": ["electronic-circuit", "plastic-bar", "copper-cable"],
+        "amounts": [2, 2, 4], "craft_time": 6, "product_amount": 1,
+    })
+    loan = MallBootstrapLoan(
+        original_recipe="automation-science-pack", target_item="advanced-circuit",
+        target_count=12, side="left", requester_position=(36.5, 57.5),
+        current_recipe="advanced-circuit", step_recipe="advanced-circuit",
+        step_target_count=12, step_baseline_finished=100, step_required_crafts=12,
+        step_minimum_crafts=12,
+    )
+    monkeypatch.setattr(builder, "_bootstrap_loan_stock", lambda *_a: ({}, {}))
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_a: {})
+    monkeypatch.setattr(builder, "_missing_chemical_ladder_predecessor", lambda *_a: None)
+    monkeypatch.setattr(builder, "_BLOCKING_MALL_ITEMS", set())
+    client = SimpleNamespace(command=lambda *_a: "")
+
+    # At 1x required crafts (12/12) with 0 spendable stock: keep crafting (avoid 1x belt churn).
+    monkeypatch.setattr(builder, "_bootstrap_loan_products_finished", lambda *_a: 112)
+    restored: list[str] = []
+    monkeypatch.setattr(builder, "_restore_bootstrap_loan", lambda *_a, **k: restored.append(k["reason"]))
+    monkeypatch.setattr(builder, "_submit", lambda *_a, **_k: None)
+    monkeypatch.setattr(builder, "_loan_machine_status", lambda *_a: "working")
+    monkeypatch.setattr(builder, "_emit_loan_cell_telemetry", lambda *_a, **_k: None)
+    builder._submit_bootstrap_loan(client, object(), "nauvis", "player", loan, lambda _m: None)
+    assert restored == []
+
+    # At >= 2x required crafts (24/12) with 0 spendable stock: proven live consumer drain -> release.
+    monkeypatch.setattr(builder, "_bootstrap_loan_products_finished", lambda *_a: 124)
+    notes: list[str] = []
+    builder._submit_bootstrap_loan(client, object(), "nauvis", "player", loan, notes.append)
+    assert len(restored) == 1
+    assert any("live consumer drained the batch" in m for m in notes)
+
+
+def test_operation_session_skips_dead_on_arrival_spare_only_pipe_loan(monkeypatch):
+    # Live s94924: pipe had 52 in stock while target=1 and done_at=100; starting a loan with
+    # target_count=1 inside DeterministicSession caused release_finished_bootstrap_loans to
+    # preempt and restore it on the same tick (10x in prior_code, 25x in fast_loan_poll).
+    from orchestrator import session_semantics
+
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_a: False)
+    monkeypatch.setattr(builder, "_pipe_is_temporary_batch", lambda *_a: True)
+    monkeypatch.setattr(builder, "_recipe_depends_on_fast_transport_belt", lambda *_a: False)
+    monkeypatch.setattr(builder, "_transferable_or_available_stock", lambda *_a: {"pipe": 52})
+    monkeypatch.setattr(builder, "_rationed_mall_completion_target", lambda *_a: 100)
+    monkeypatch.setattr(builder, "_unfunded_ladder_ingredient", lambda *_a: None)
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: ())
+    monkeypatch.setattr(builder, "_start_bootstrap_loan", lambda *_a, **_k: pytest.fail("must not start DOA loan"))
+
+    session_semantics.enter_operation_session()
+    try:
+        assert not builder._rationed_mall_batch(
+            object(), object(), "nauvis", "player", "pipe", 1, (0.0, 0.0), lambda _m: None,
+        )
+    finally:
+        session_semantics.leave_operation_session()
+
+
 def test_binding_loan_at_bill_yields_to_preempt(monkeypatch) -> None:
     """Once the blocking bill is spendable, spares yield normally."""
     messages = _mock_binding_serve(monkeypatch, transferable=6)

@@ -6412,6 +6412,18 @@ def refresh_feedstock_chest_caps(
         _submit_mall_refresh_once(("chest_gate", surface, force, item, machines, cap), apply)
 
 
+# Standing feedstock anchors, core self-sufficiency producers, and advanced-circuit
+# (which unlocks the independent mall and gates the chemical ladder via unborrowed
+# machine positions) must never be tagged into a self-loan that vacates their cell
+# on bill completion or transient ladder handoff (s94924: finite_mall_cell_advanced-circuit
+# tagged permanent cell (61.5, 45.5) at D138 and vacated it at D172).
+_NON_VACATABLE_STANDING_CELLS = frozenset({
+    *_MALL_RECIPE_ANCHORS,
+    *CORE_MALL_PRODUCERS,
+    "advanced-circuit",
+})
+
+
 def produce_to_demand(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], *, stock_target: int, finite: bool = True,
@@ -6433,13 +6445,15 @@ def produce_to_demand(
         upgrade_bootstrap=False, stock_target=target,
         stock_gate_target=None if item in _MALL_RECIPE_ANCHORS else target,
     )
-    if output is not None and finite and item not in _MALL_RECIPE_ANCHORS and hasattr(client, "command"):
+    if output is not None and finite and item not in _NON_VACATABLE_STANDING_CELLS and hasattr(client, "command"):
         _tag_finite_mall_cells(client, bridge, surface, force, item, target, reference_point, emit)
     return output
 
 
 def _tag_finite_mall_cells(client, bridge, surface, force, item, target, reference_point, emit) -> None:
     """A standing finite cell is a loan to its own recipe: reuse the same durable completion/recovery path."""
+    if item in _NON_VACATABLE_STANDING_CELLS:
+        return
     spec = LINE_RECIPES.get(item)
     if not spec or spec["machine"] not in live_base.ASSEMBLER_TIERS:
         return
@@ -7513,6 +7527,21 @@ def _submit_bootstrap_loan(
         and loan.step_recipe == step.recipe
         and loan.step_required_crafts == loan.step_minimum_crafts
     )
+    crafts_done = (
+        products_finished - loan.step_baseline_finished
+        if products_finished is not None and loan.step_baseline_finished is not None
+        else 0
+    )
+    # Releasing at 1x crafts while a live consumer slightly dips stock caused
+    # restore/re-borrow churn (2026-09-03). Conversely, never releasing while a
+    # live standing consumer drains 100% of output pinned an AC loan at 148/12
+    # crafts with 0/12 spendable stock for 962s until STALLED (s94924). Reaching
+    # >= 2x required crafts (and at least +2 beyond required) physically proves
+    # output left the machine into active network consumers.
+    consumer_drained = bool(
+        loan.step_required_crafts is not None
+        and crafts_done >= max(loan.step_required_crafts * 2, loan.step_required_crafts + 2)
+    )
     if (
         step is not None
         and not starting_spare_phase
@@ -7521,24 +7550,24 @@ def _submit_bootstrap_loan(
         and loan.step_baseline_finished is not None
         and loan.step_required_crafts is not None
         and products_finished is not None
+        and crafts_done >= loan.step_required_crafts
         and (
-            products_finished - loan.step_baseline_finished
-            >= loan.step_required_crafts
+            target_spendable is None
+            or target_spendable >= loan.target_count
+            or consumer_drained
         )
-        # Releasing the cell on craft evidence alone restores and re-borrows
-        # every pass while a live consumer drains the batch (2026-09-03 belt
-        # churn). Only release when the blocking bill is spendable; otherwise
-        # the recomputed step below keeps producing spares on this same cell
-        # with no reconfiguration. Dry harnesses keep legacy behavior.
-        and (target_spendable is None or target_spendable >= loan.target_count)
     ):
-        # Construction bots may consume the finite batch as quickly as it is
-        # made. The monotonic craft count is durable fulfillment evidence even
-        # when the requested idle stock can never accumulate simultaneously.
+        # Construction bots or live downstream consumers may draw the finite
+        # batch as quickly as it is made. The monotonic craft count is durable
+        # fulfillment evidence even when idle stock cannot accumulate.
+        drain_note = (
+            "live consumer drained the batch"
+            if consumer_drained and target_spendable is not None and target_spendable < loan.target_count
+            else "construction may already have consumed them"
+        )
         emit(
             f"  MALL BOOTSTRAP LOAN FULFILLED: {loan.target_item} produced "
-            f"{products_finished - loan.step_baseline_finished} craft(s); "
-            "construction may already have consumed them"
+            f"{crafts_done} craft(s); {drain_note}"
         )
         step = None
     if (
@@ -10969,6 +10998,18 @@ def _rationed_mall_batch(
         )
     active = active_bootstrap_loans(client, surface, force)
     own_loan = next((loan for loan in active if loan.target_item == item), None)
+    if (
+        own_loan is None
+        and not force_temporary
+        and session_semantics.in_operation_session()
+        and stock.get(item, 0) >= target
+    ):
+        # DeterministicSession sweeps release_finished_bootstrap_loans after every
+        # operation, immediately preempting any loan whose target_count is already
+        # stocked. Borrowing solely for spare headroom (target <= stock < done_at)
+        # starts and restores in the same second with zero crafts (s94924: pipe
+        # thrashed 10x in prior_code and 25x in fast_loan_poll).
+        return False
     # The loan executor owns persisted prerequisite steps and their completion
     # credits. Reconsider the parent's inputs only once its own recipe is live;
     # restoring here would discard an unfinished step before it can be serviced.
