@@ -1135,6 +1135,9 @@ def test_ladder_post_ac_finite_batch_variant_adds_only_that_setting_and_reaches_
     session.apply_lever_settings()
     assert ab._POST_AC_FINITE_BATCH_ENABLED is False
 
+    stacked = apply(load_variant(VARIANTS / "ops-ladder-post-ac-finite-batch-fast-loan.json"))[0]
+    assert stacked == dataclasses.replace(both, ops_fast_loan_poll=True)
+
 
 def test_produce_to_demand_routes_post_ac_chemical_plant_through_finite_batch_before_service_loan(
     consumer_world, monkeypatch,
