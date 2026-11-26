@@ -484,14 +484,20 @@ def test_admission_stall_stays_quiet_without_a_blocked_idle_head_job(tmp_path, c
 
 def test_admission_stall_probe_sees_a_held_udp_game_port(tmp_path):
     import socket
+    # The TCP number is taken from the kernel too: another process may hold the UDP port's number on TCP
+    # (2026-11-27: a local service held TCP 47000 when the kernel handed out UDP 47000).
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.bind(("127.0.0.1", 0))
+    tcp_port = probe.getsockname()[1]
+    probe.close()
     holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     holder.bind(("127.0.0.1", 0))
     try:
         port = holder.getsockname()[1]
-        assert host._ports_free(port, port) is False
+        assert host._ports_free(port, tcp_port) is False
     finally:
         holder.close()
-    assert host._ports_free(port, port) is True
+    assert host._ports_free(port, tcp_port) is True
 
 
 def test_cycle_publishes_admission_stalls_for_the_supervisor(tmp_path, monkeypatch):
