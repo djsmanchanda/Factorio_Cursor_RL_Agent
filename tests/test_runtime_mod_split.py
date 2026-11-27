@@ -22,7 +22,9 @@ from tools.runtime_namespace import (
 )
 
 LUA = shutil.which("lua") or shutil.which("lua5.4") or shutil.which("lua5.1")
-pytestmark = pytest.mark.skipif(LUA is None, reason="Lua interpreter unavailable")
+# Only the interpreter-driven cases need Lua (conftest marks them `lua`); the
+# namespace, bridge, and build-hash contracts run on every host.
+requires_lua = pytest.mark.skipif(LUA is None, reason="Lua interpreter unavailable")
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = ROOT / "factorio_mod"
 
@@ -115,6 +117,7 @@ def _build(tmp_path: Path) -> tuple[Path, dict]:
     return output, manifest
 
 
+@requires_lua
 def test_both_runtime_mods_load_and_register_disjoint_commands(tmp_path: Path) -> None:
     output, _manifest = _build(tmp_path)
 
@@ -134,6 +137,7 @@ def test_both_runtime_mods_load_and_register_disjoint_commands(tmp_path: Path) -
     assert "probe_cmd" not in laya["commands"]
 
 
+@requires_lua
 def test_runtime_mods_route_output_and_remote_interfaces(tmp_path: Path) -> None:
     output, _manifest = _build(tmp_path)
 
@@ -248,6 +252,7 @@ def test_runtime_namespace_api_matches_lua_contract() -> None:
             assert f'command_prefix = "{namespace.command_prefix}"' in override
 
 
+@requires_lua
 def test_activation_writes_runtime_setting_back_to_engine(tmp_path):
     # LuaSettings returns a setting value record; mutating that record alone
     # does not write through to the engine's settings dictionary.
@@ -267,6 +272,7 @@ assert(namespace.is_active())
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.integration
 def test_campaign_builder_accepts_frozen_root_and_includes_training_mod(tmp_path):
     import shutil
     import sys

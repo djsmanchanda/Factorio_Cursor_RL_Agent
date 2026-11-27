@@ -279,29 +279,47 @@ def test_existing_gate_update_is_a_valid_reconfiguration_plan() -> None:
     validate_build_plan(plan)
 
 
-def test_only_a_construction_target_asks_for_a_gate() -> None:
+def test_only_a_construction_target_asks_for_a_gate(monkeypatch) -> None:
     """The mall task path has a real count of finished goods; prep does not."""
-    import inspect
+    requests: list[dict] = []
+    monkeypatch.setattr(
+        builder, "ensure_produced", lambda *_a, **kwargs: requests.append(kwargs),
+    )
+    monkeypatch.setattr(builder, "_rationed_mall_batch", lambda *_a, **_k: False)
+    monkeypatch.setattr(builder, "_is_pre_core_temporary_mall_item", lambda *_a: False)
+    monkeypatch.setattr(builder, "_pipe_is_temporary_batch", lambda *_a: False)
+    monkeypatch.setattr(builder, "_bootstrap_reserve_machine_target", lambda *_a, **_k: 1)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", None)
+    monkeypatch.setattr(
+        builder, "mall_reserve_for", lambda *_a: builder.MallReserve(300, 300, 2),
+    )
 
-    from orchestrator import autonomous_builder as builder
+    assert builder._ensure_mall_item(
+        object(), object(), "nauvis", "player", "transport-belt", 200, {},
+        (0.0, 0.0), lambda _message: None, background=True,
+    ) == (True, None)
+    assert requests[-1]["stock_gate_target"] == 300
 
-    ensured = inspect.getsource(builder._ensure_mall_item)
-    prepped = inspect.getsource(builder._prep_intermediate)
-
-    assert "stock_gate_target=reserve.gate_target" in ensured
-    assert "stock_gate_target" not in prepped
+    monkeypatch.setattr(builder, "baseline_build_order", lambda: ["copper-cable"])
+    monkeypatch.setattr(builder.live_base, "find_line", lambda *_a: None)
+    assert builder._prep_intermediate(
+        object(), object(), "nauvis", "player", set(), {}, (0.0, 0.0),
+        lambda _message: None,
+    )
+    assert requests[-1].get("stock_gate_target") is None
 
 
 def test_a_smelted_recipe_is_refused_a_mall_cell() -> None:
     """It could never be counted again, so it would be rebuilt every pass."""
-    import inspect
-
     from orchestrator.mall_builder import build_compact_mall_stage
+    from planners.recipe_data import LINE_RECIPES
 
-    source = inspect.getsource(build_compact_mall_stage)
-
-    assert 'spec.get("set_recipe", True)' in source
-    assert "needs a smelting stage" in source
+    assert LINE_RECIPES["steel-plate"].get("set_recipe", True) is False
+    with pytest.raises(builder.StuckError, match="needs a smelting stage"):
+        build_compact_mall_stage(
+            object(), object(), "nauvis", "player", "steel-plate", {},
+            (0.0, 0.0), lambda *_a, **_k: None, lambda _message: None,
+        )
 
 
 def test_a_full_chest_target_clears_the_bar_rather_than_setting_one() -> None:

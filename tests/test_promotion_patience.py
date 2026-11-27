@@ -3,11 +3,10 @@
 
 from __future__ import annotations
 
-import inspect
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-from orchestrator import autonomous_builder as builder  # noqa: E402
 from orchestrator.intermediate_scaling import (  # noqa: E402
     MALL_INTERMEDIATE_RATE_LIMIT,
     PROMOTED_LINE_MIN_MACHINES,
@@ -16,6 +15,7 @@ from orchestrator.intermediate_scaling import (  # noqa: E402
     output_per_machine,
     promoted_line_machine_count,
 )
+from tests.support.line_plan import plan_line  # noqa: E402
 
 
 def _promote(outstanding: int, machines: int, demand: float = 0.0):
@@ -70,20 +70,34 @@ def test_more_machines_clear_a_backlog_faster() -> None:
     )
 
 
-def test_the_survey_measures_the_backlog_from_live_stock() -> None:
-    source = inspect.getsource(builder._plan_line)
+def test_the_survey_measures_the_backlog_from_live_stock(monkeypatch) -> None:
+    """The reported fault replayed through the survey: a 200 nominal reserve
+    with 42 in stock is nearly done, so the busy cell stays a cell."""
+    nearly_done, _ = plan_line(monkeypatch, available=42, stock_target=200)
+    assert nearly_done.saturated and nearly_done.promote_to_line is False
 
-    assert "backlog_seconds(" in source
-    assert "max(stock_target, mall_storage_limit) -" in source, (
-        "outstanding includes queued mall demand, not only the nominal reserve"
+    # Outstanding includes queued mall demand, not only the nominal reserve.
+    queued, _ = plan_line(
+        monkeypatch, available=42, stock_target=200, storage_limit=100_000,
     )
+    assert queued.promote_to_line is True
+
+    # Live stock that already covers the queued bill leaves no backlog.
+    stocked, _ = plan_line(
+        monkeypatch, available=100_000, stock_target=200, storage_limit=100_000,
+    )
+    assert stocked.promote_to_line is False
 
 
-def test_the_promotion_log_says_how_much_is_outstanding() -> None:
+def test_the_promotion_log_says_how_much_is_outstanding(monkeypatch) -> None:
     """'all 1 machine(s) running flat out' gave no way to see the decision was
     wrong; the backlog is the number that justifies it."""
-    source = inspect.getsource(builder._plan_line)
-    why = source[source.index("why = ("):source.index("INTERMEDIATE PROMOTION")]
+    outstanding = 100_000 - 42
+    _, messages = plan_line(
+        monkeypatch, available=42, stock_target=200, storage_limit=100_000,
+    )
 
-    assert "backlog" in why
-    assert "outstanding" in why
+    promotion = [message for message in messages if "INTERMEDIATE PROMOTION" in message]
+    assert len(promotion) == 1
+    assert f"{outstanding} still to make" in promotion[0]
+    assert re.search(r"\(\d+s of backlog\)", promotion[0])

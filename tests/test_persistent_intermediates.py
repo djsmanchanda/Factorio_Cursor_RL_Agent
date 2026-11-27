@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -228,9 +229,10 @@ def test_steel_stage_records_its_output_as_a_persistent_source(monkeypatch):
         builder, "_ingredient_sources", lambda *_args, **_kwargs: {"iron-plate": (1.5, 2.5)},
     )
     calls = []
+    seed_output = (9.5, 8.5)
     monkeypatch.setattr(
         builder, "_build_compact_steel_seed",
-        lambda *args, **kwargs: calls.append((args, kwargs)) or (9.5, 8.5),
+        lambda *args, **kwargs: calls.append((args, kwargs)) or seed_output,
     )
     plan = SimpleNamespace(
         existing=None, spec={"machine": "electric-furnace"},
@@ -242,7 +244,8 @@ def test_steel_stage_records_its_output_as_a_persistent_source(monkeypatch):
         lambda _message: None, plan, None, upgrade_bootstrap=False,
     )
 
-    assert builder.MANAGED_INTERMEDIATE_SOURCES == {"steel-plate": (9.5, 8.5)}
+    # Whatever output the seed builder planned is the recorded source.
+    assert builder.MANAGED_INTERMEDIATE_SOURCES == {"steel-plate": seed_output}
     assert calls[0][0][4] == (1.5, 2.5)
 
 
@@ -354,6 +357,9 @@ def test_steel_starter_uses_fully_stocked_medium_poles_without_wood() -> None:
 
 def test_steel_starter_submits_as_critical_material_prerequisite(monkeypatch) -> None:
     """Downstream construction cannot reclaim the starter's cyclic pole stock."""
+    ordinary_priority = inspect.signature(builder._submit).parameters[
+        "reservation_priority"
+    ].default
     submitted: list[dict] = []
     monkeypatch.setattr(builder, "_conversion_origin", lambda *_a, **_k: (0, 0))
     monkeypatch.setattr(
@@ -378,7 +384,9 @@ def test_steel_starter_submits_as_critical_material_prerequisite(monkeypatch) ->
         inserter_type="inserter",
     )
 
-    assert submitted[0]["reservation_priority"] == 100
+    priority = submitted[0]["reservation_priority"]
+    assert priority == builder._STEEL_STARTER_RESERVATION_PRIORITY
+    assert priority > ordinary_priority
 
 
 def test_conversion_waits_for_local_poles_before_repairing_support(monkeypatch) -> None:

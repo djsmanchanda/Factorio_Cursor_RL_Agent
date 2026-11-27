@@ -13,7 +13,10 @@ from orchestrator.extraction_capacity import EXTRACTION_DRILL_PHASES  # noqa: E4
 from orchestrator.intermediate_scaling import (  # noqa: E402
     ELECTRONIC_CIRCUIT_MALL_MACHINE_LIMIT,
     MALL_INTERMEDIATE_RATE_LIMIT,
+    PROMOTED_LINE_MIN_MACHINES,
     PROMOTED_LINE_PHASES,
+    PROMOTION_PATIENCE_SECONDS,
+    output_per_machine,
     promoted_companion_machine_count,
     promoted_line_belt_type,
     promoted_line_machine_count,
@@ -25,20 +28,32 @@ GEARS = "iron-gear-wheel"
 
 
 def test_third_circuit_mall_machine_promotes_to_the_six_machine_block() -> None:
-    """Circuits keep two bootstrap cells; higher sustained demand is a line."""
-    assert ELECTRONIC_CIRCUIT_MALL_MACHINE_LIMIT == 2
+    """Circuits keep their bootstrap cells; demand beyond them is a line."""
+    cells = ELECTRONIC_CIRCUIT_MALL_MACHINE_LIMIT
+    capacity = output_per_machine("electronic-circuit") * cells
+
     assert promoted_line_machine_count(
-        "electronic-circuit", 3.01, 2,
-    ) == 6
+        "electronic-circuit", capacity + 0.01, cells,
+    ) == PROMOTED_LINE_MIN_MACHINES
     assert promoted_line_machine_count(
-        "electronic-circuit", 3.0, 2,
+        "electronic-circuit", capacity, cells,
     ) is None
 
 
+@pytest.mark.policy_constant
+def test_circuits_keep_two_bootstrap_mall_cells() -> None:
+    assert ELECTRONIC_CIRCUIT_MALL_MACHINE_LIMIT == 2
+
+
 def test_queued_circuit_work_beyond_two_cells_promotes_without_live_consumers() -> None:
+    cells = ELECTRONIC_CIRCUIT_MALL_MACHINE_LIMIT
+
     assert promoted_line_machine_count(
-        "electronic-circuit", 0.0, 2, backlog=121,
-    ) == 6
+        "electronic-circuit", 0.0, cells, backlog=PROMOTION_PATIENCE_SECONDS + 1,
+    ) == PROMOTED_LINE_MIN_MACHINES
+    assert promoted_line_machine_count(
+        "electronic-circuit", 0.0, cells, backlog=PROMOTION_PATIENCE_SECONDS,
+    ) is None
 
 
 def test_six_circuits_get_the_recipe_derived_nine_cable_companion() -> None:
@@ -98,7 +113,9 @@ def test_a_saturated_cell_promotes_without_measurable_demand() -> None:
     consumers, and the consumers starved of gears are not working -- so a gear
     cell running flat out reported 0.00/s and was never promoted."""
     assert promoted_line_machine_count(GEARS, 0.0, 1) is None
-    assert promoted_line_machine_count(GEARS, 0.0, 1, saturated=True) == 6
+    assert promoted_line_machine_count(
+        GEARS, 0.0, 1, saturated=True,
+    ) == PROMOTED_LINE_MIN_MACHINES
 
 
 def test_saturation_climbs_the_ladder_one_phase_at_a_time() -> None:
@@ -109,7 +126,7 @@ def test_saturation_climbs_the_ladder_one_phase_at_a_time() -> None:
         have = promoted_line_machine_count(GEARS, 0.0, have, saturated=True)
         sizes.append(have)
 
-    assert sizes == [6, 12, 24, 48, 96]
+    assert sizes == list(PROMOTED_LINE_PHASES)
 
 
 def test_the_top_phase_is_a_ceiling_not_a_loop() -> None:
@@ -121,18 +138,41 @@ def test_the_top_phase_is_a_ceiling_not_a_loop() -> None:
 def test_the_ladder_is_the_one_the_mining_system_uses() -> None:
     """Extraction and the assembly it feeds must step up together; a parallel
     copy of the ladder could drift."""
-    assert PROMOTED_LINE_PHASES == EXTRACTION_DRILL_PHASES == (6, 12, 24, 48, 96)
+    assert PROMOTED_LINE_PHASES == EXTRACTION_DRILL_PHASES
+    assert PROMOTED_LINE_MIN_MACHINES == PROMOTED_LINE_PHASES[0]
 
 
-@pytest.mark.parametrize("demand,expected", [(4.0, 6), (20.0, 24), (60.0, 96), (200.0, 96)])
-def test_demand_driven_sizing_also_snaps_to_the_ladder(demand: float, expected: int) -> None:
-    assert promoted_line_machine_count(GEARS, demand, 0) == expected
+@pytest.mark.policy_constant
+def test_the_shared_ladder_phases_are_pinned() -> None:
+    assert EXTRACTION_DRILL_PHASES == (6, 12, 24, 48, 96)
+
+
+def test_demand_driven_sizing_also_snaps_to_the_ladder() -> None:
+    demands = (4.0, 20.0, 60.0, 200.0)
+    sizes = [promoted_line_machine_count(GEARS, demand, 0) for demand in demands]
+
+    assert all(size in PROMOTED_LINE_PHASES for size in sizes)
+    assert sizes == sorted(sizes)
+    # Each chosen phase covers its demand until the top phase caps growth.
+    for demand, size in zip(demands, sizes):
+        assert (
+            size == PROMOTED_LINE_PHASES[-1]
+            or size * output_per_machine(GEARS) >= demand
+        )
+    assert sizes[-1] == PROMOTED_LINE_PHASES[-1]
 
 
 def test_an_idle_cell_under_the_rate_limit_is_left_alone() -> None:
     """Saturation is the new trigger; it must not promote everything."""
+    assert promoted_line_machine_count(GEARS, MALL_INTERMEDIATE_RATE_LIMIT, 1) is None
+    assert promoted_line_machine_count(
+        GEARS, MALL_INTERMEDIATE_RATE_LIMIT + 0.01, 1,
+    ) in PROMOTED_LINE_PHASES
+
+
+@pytest.mark.policy_constant
+def test_mall_intermediate_rate_limit_is_pinned() -> None:
     assert MALL_INTERMEDIATE_RATE_LIMIT == 3.0
-    assert promoted_line_machine_count(GEARS, 1.0, 1) is None
 
 
 def test_post_plastic_demand_above_five_forces_first_six_machine_line(
@@ -166,7 +206,7 @@ def test_post_plastic_demand_above_five_forces_first_six_machine_line(
     )
 
     assert plan.promote_to_line
-    assert plan.promoted_count == 6
+    assert plan.promoted_count == PROMOTED_LINE_MIN_MACHINES
 
 
 def test_cheaper_observed_bots_veto_an_optional_rate_promotion(monkeypatch) -> None:

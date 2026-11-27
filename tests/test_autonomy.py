@@ -1,5 +1,5 @@
 # Path: tests/test_autonomy.py
-# Purpose: Verify deterministic recipe compilation, immutable phases, restart state, and safe live contracts.
+# Purpose: Verify deterministic recipe compilation and immutable phases; restart-state and daemon cases exercise quarantined experimental.legacy_autonomy code and carry the `experimental` marker.
 
 from __future__ import annotations
 import json
@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from core.autonomy_program import compile_autonomy_program
-from experimental.legacy_autonomy.autonomy_state import initial_state, reconcile, transition
 from core.recipe_dag import compile_recipe_dag
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,7 +67,10 @@ def test_program_determinism_and_concrete_gate():
     assert not symbolic["executable"]
     assert symbolic["phases"][2]["requirements"] == ["NamedPlanner"]
 
+@pytest.mark.experimental
 def test_restart_state_transitions_and_reconcile():
+    from experimental.legacy_autonomy.autonomy_state import initial_state, reconcile, transition
+
     program = compile_autonomy_program(goal(), CATALOG, world_spec=WORLD)
     state = initial_state(program, 10)
     first = program["phases"][0]["id"]
@@ -94,7 +96,10 @@ def test_cycle_coproduct_rate_and_recipe_contract_fail_closed():
     next(recipe for recipe in changed["recipes"] if recipe["name"] == "processing-unit")["energy_ticks"] = 601
     assert not compile_autonomy_program(goal(), changed, world_spec=WORLD)["executable"]
 
+@pytest.mark.experimental
 def test_reconcile_requires_exact_phase_identity_and_verified_prefix():
+    from experimental.legacy_autonomy.autonomy_state import initial_state, reconcile
+
     program = compile_autonomy_program(goal(), CATALOG, world_spec=WORLD)
     state = initial_state(program, 0)
     with pytest.raises(ValueError, match="prefix"):
@@ -103,6 +108,7 @@ def test_reconcile_requires_exact_phase_identity_and_verified_prefix():
     with pytest.raises(ValueError, match="identities"):
         reconcile(program, state, set(), snapshot_tick=1)
 
+@pytest.mark.experimental
 def test_daemon_filters_unsupported_actions_before_policy_selection():
     from experimental.legacy_autonomy.expansion_daemon import _is_executable_action
     chain = {"lines": [{"name": "mine", "mining_feed": True}, {"name": "line"}, {"name": "science", "consumers": ["lab_row"]}]}

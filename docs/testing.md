@@ -20,9 +20,32 @@ Primary domains:
 - `ops`: dashboards, runners, shell managers, logging, and retention.
 
 Orthogonal markers are `fast`, `slow`, `exhaustive`, `lua`, `loopback`,
-`integration`, `source_tripwire`, and `live_regression`. Source tripwires prove
-only that an implementation shape remains present. They are never evidence that
-a lifecycle completed or that deployed/live behavior succeeded.
+`integration`, `source_tripwire`, `live_regression`, `deterministic_policy`,
+`policy_constant`, and `experimental`. Source tripwires prove only that an
+implementation shape remains present. They are never evidence that a lifecycle
+completed or that deployed/live behavior succeeded. Prefer a behavioral test
+(a call-order recorder such as `tests/support/run_loop.py`, or a scripted
+survey such as `tests/support/line_plan.py`) over a new source-text assertion.
+
+Policy and quarantine markers never join the fast gate:
+
+- `deterministic_policy`: deterministic-showcase policy and breadth
+  (`test_construction_stock.py` and `test_material_reservations.py` in full,
+  plus marked cases elsewhere). Run it before freezing a campaign and on the
+  scheduled suite. `test_reservation_stock_smoke.py` keeps the highest-value
+  reservation and stock-gate invariants in the fast gate.
+- `policy_constant`: a pin of one tunable value (a machine limit, rate limit,
+  ladder, or fixed order). A failure after a deliberate retune means update the
+  pin in the same change; it is not a safety regression. Express ordering and
+  capacity checks relative to exported constants instead of adding new pins.
+- `experimental`: cases that exercise quarantined
+  `experimental/legacy_autonomy` code. They run only in the complete suite or
+  on request and are never acceptance evidence.
+
+The fast gate has a reviewed size budget in `tests/test_test_taxonomy.py`.
+Repository-wide but cheap breadth (module-integrity checks over `tools/` and
+`helper_agent/`) runs only in the complete suite; `test_undefined_names.py`
+keeps the stronger undefined-name check over the runtime packages fast.
 
 Default discovery is restricted to `tests/`. Frozen experiments and nested
 worktrees under `data/` are evidence copies and must not be collected as the
@@ -46,6 +69,12 @@ python -m pytest -m "ops and not slow and not integration"
 # Environment-specific suites.
 python -m pytest -m lua
 python -m pytest -m loopback
+
+# Deterministic policy breadth and tuned-value pins (pre-freeze, scheduled).
+python -m pytest -m "deterministic_policy or policy_constant"
+
+# Quarantined legacy autonomy (explicit request only; never acceptance evidence).
+python -m pytest -m experimental
 
 # Truthful complete run, including breadth and integration.
 python -m pytest

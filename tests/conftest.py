@@ -6,7 +6,7 @@ import copy
 import importlib
 import inspect
 import textwrap
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 
 import pytest
@@ -52,8 +52,8 @@ _DETERMINISTIC_HINTS = (
 # This list is intentionally small and reviewable. The fast gate protects the
 # highest-value safety/contracts across all domains; breadth remains in the
 # scheduled/manual full suite instead of masquerading as fast validation.
+# `tests/test_test_taxonomy.py` holds the reviewed fast-gate test budget.
 _FAST_FILES = {
-    "test_production_startup_lua.py",
     "test_laya_replay_restart_sidecars.py", "test_laya_pm_replay_review_fixes.py",
     "test_laya_decision_pacing.py", "test_mall_reconciliation.py",
     "test_laya_ops_mall_levers.py", "test_laya_scaleup_perf.py",
@@ -63,16 +63,16 @@ _FAST_FILES = {
     "test_laya_cohort_metrics.py", "test_laya_run_retention.py", "test_laya_host_scheduler.py", "test_laya_research.py", "test_laya_ops_checkpoint.py",
     "test_laya_review_regressions.py", "test_laya_ops_data.py", "test_laya_blocker_unchanged.py",
     "test_action_catalog.py", "test_bootstrap_district.py",
-    "test_campaign_runtime.py", "test_campaign_writable_root.py", "test_capacity_model.py", "test_construction_stock.py",
+    "test_campaign_runtime.py", "test_campaign_writable_root.py", "test_capacity_model.py",
     "test_factory_invariants.py", "test_fluid_routing.py",
     "test_fluid_systems.py", "test_infrastructure.py",
     "test_laya_ops_runner.py", "test_mall_bootstrap.py",
     "test_mall_growth.py",
-    "test_material_reservations.py", "test_mission_state.py",
+    "test_mission_state.py", "test_reservation_stock_smoke.py",
     "test_module_integrity.py", "test_plan_self_collision.py",
     "test_preflight.py", "test_recipe_catalog_contract.py",
     "test_resource_district_state.py", "test_run_loop_bounds.py",
-    "test_runner_log_retention.py", "test_sandbox_contracts.py",
+    "test_runner_log_retention.py", "test_runtime_mod_split.py", "test_sandbox_contracts.py",
     "test_science_recipe_graph.py", "test_standing_stock_cap.py",
     "test_training_isolation.py",
     "test_teardown_storage_room.py", "test_starter_provider_retention.py",
@@ -82,6 +82,20 @@ _FAST_FILES = {
     "test_training_power.py", "test_training_rewards.py",
     "test_transport_occupancy.py",
 }
+# Deterministic-showcase policy breadth: every case still runs in the complete
+# suite and in `-m deterministic_policy` before a freeze. The fast gate keeps
+# the reservation/stock invariants in `test_reservation_stock_smoke.py`.
+_DETERMINISTIC_POLICY_FILES = {
+    "test_construction_stock.py", "test_material_reservations.py",
+}
+# Repository-wide breadth that is not expensive, only wide: the fast gate keeps
+# the core production packages and `test_undefined_names.py` covers tooling.
+_SCHEDULED_BREADTH_NODE_FRAGMENTS = {
+    "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[helper_agent/",
+    "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[tools/",
+}
+# Markers that place a case outside the per-change fast gate by definition.
+_NEVER_FAST_MARKERS = frozenset({"deterministic_policy", "policy_constant", "experimental"})
 _SLOW_FILES = {
     "test_electronics_bundle_preflight.py", "test_electronics_cli.py",
     "test_resource_district_variants.py", "test_training_candidates.py",
@@ -119,6 +133,9 @@ _LUA_NODE_FRAGMENTS = {
     "test_checkpoint_observer.py::test_item_production_uses_surface_item_statistics",
     "test_bootstrap_supply.py::test_generated_seed_lua_is_syntactically_valid",
     "test_laya_land_grid.py::test_wide_survey_lua_runs_for_any_surface_name",
+    "test_runtime_mod_split.py::test_both_runtime_mods_load_and_register_disjoint_commands",
+    "test_runtime_mod_split.py::test_runtime_mods_route_output_and_remote_interfaces",
+    "test_runtime_mod_split.py::test_activation_writes_runtime_setting_back_to_engine",
 }
 _LOOPBACK_NODE_FRAGMENTS = {
     "test_observatory_control.py::test_training_control_endpoints",
@@ -194,6 +211,27 @@ _ISOLATED_MUTABLE_STATE = {
     "orchestrator.stage_chemical": ("_CRUDE_EXPANSION_FAILED_CELLS",),
     "orchestrator.live_base": ("_MALFORMED_STOCK_CHUNKS",),
 }
+
+
+@dataclass(frozen=True)
+class FastGateSummary:
+    """Fast-gate size measured over one session's collection."""
+
+    fast_count: int
+    fast_files: frozenset[str]
+    collected_files: frozenset[str]
+
+
+FAST_GATE_SUMMARY = pytest.StashKey[FastGateSummary]()
+
+
+def _fast_eligible(filename: str, nodeid: str, marker_names: set[str]) -> bool:
+    """Whether a curated fast file's case belongs in the per-change gate."""
+    return (
+        filename in _FAST_FILES
+        and not marker_names & ({"slow", "exhaustive", "integration"} | _NEVER_FAST_MARKERS)
+        and not any(fragment in nodeid for fragment in _SCHEDULED_BREADTH_NODE_FRAGMENTS)
+    )
 
 
 def _primary_domain(filename: str) -> str:
@@ -299,9 +337,10 @@ def isolate_mutable_runtime_state():
         _restore_mutable_value(module, name, snapshot)
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Attach domain, cost, and environment markers from one audited map."""
     module_source_names: dict[Path, frozenset[str]] = {}
+    fast_items: list[pytest.Item] = []
     for item in items:
         path = Path(str(item.path))
         filename = path.name
@@ -339,6 +378,8 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.integration)
         if filename in _LIVE_REGRESSION_FILES:
             item.add_marker(pytest.mark.live_regression)
+        if filename in _DETERMINISTIC_POLICY_FILES:
+            item.add_marker(pytest.mark.deterministic_policy)
 
         if path not in module_source_names:
             module_source_names[path] = _module_source_names(path)
@@ -350,8 +391,25 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         ):
             item.add_marker(pytest.mark.source_tripwire)
 
-        if filename in _FAST_FILES and not (slow or exhaustive or integration):
+        marker_names = {marker.name for marker in item.iter_markers()}
+        if "fast" in marker_names and marker_names & _NEVER_FAST_MARKERS:
+            raise pytest.UsageError(
+                f"{nodeid} is explicitly fast but also "
+                f"{sorted(marker_names & _NEVER_FAST_MARKERS)}"
+            )
+        if _fast_eligible(filename, nodeid, marker_names):
             item.add_marker(pytest.mark.fast)
+            marker_names.add("fast")
+        if "fast" in marker_names:
+            fast_items.append(item)
+
+    # Recorded before `-m` deselection, so a full-suite session (including
+    # `-m fast`) can check the gate budget without a second collection.
+    config.stash[FAST_GATE_SUMMARY] = FastGateSummary(
+        fast_count=len(fast_items),
+        fast_files=frozenset(Path(str(item.path)).name for item in fast_items),
+        collected_files=frozenset(Path(str(item.path)).name for item in items),
+    )
 
 
 @pytest.fixture(scope="session")
