@@ -2768,8 +2768,9 @@ def _retire_standing_bootstrap_cells(
                 pole_side=starter.pole_side,
                 # An operation session follows integrate: the provider chest is
                 # returned with the machinery instead of being retained
-                # (nothing in a session ever reclaims a retained one).
-                retain_provider=not session_semantics.integrate_semantics(),
+                # (nothing in a session ever reclaims a retained one).  Protected
+                # Nov 18 invariant: no main-semantics group or override flips it.
+                retain_provider=session_semantics.uses_main_behavior("starter_provider_retention"),
             )["retained"]
             try:
                 if lifecycle.lifecycle_state == "provisioning":
@@ -6252,7 +6253,7 @@ _RELEASED_REQUEST_MULTIPLIERS = {4: 15}
 def _released_request_multiple(
     client: RconClient, surface: str, force: str, bootstrap: int,
 ) -> int:
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("released_request_multipliers"):
         # Operation-session semantics: integrate requesters keep the standard
         # bootstrap multiple; released rungs are deterministic-loop only.
         return bootstrap
@@ -6352,7 +6353,7 @@ def _emit_oil_kit_cap_if_armed(
 
 def _standing_mall_stock_target(client, surface, force, item, requested=1):
     """Current open bills plus one normal recipe window and opening reserve."""
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("standing_network_gates"):
         # Operation-session semantics: integrate has no standing network gate
         # on non-anchor cells; their batches stop at the requested target.
         return None
@@ -6368,7 +6369,7 @@ def _standing_mall_stock_target(client, surface, force, item, requested=1):
 
 def _refresh_owned_standing_gates(client, bridge, surface, force, emit, *, requested=None):
     """Reconcile only registered, currently built mall recipes; borrowed cells remain owned by their loan."""
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("standing_network_gates"):
         # Operation-session semantics: integrate configures no standing gate.
         return
     if not callable(getattr(client, "command", None)):
@@ -9921,7 +9922,7 @@ def _build_assembled_stage(
         # Retiring first meant a pass that did not finish the line left the
         # recipe with no machine at all, so the next survey rebuilt the very
         # cell just removed -- seen twice in fifteen seconds at cell (35,31).
-        if existing and not session_semantics.integrate_semantics():
+        if existing and session_semantics.uses_main_behavior("promoted_slot_retirement"):
             # Operation-session semantics: integrate leaves the promoted cell's
             # machines and provider standing; slot retirement is
             # deterministic-loop behaviour.
@@ -10813,7 +10814,7 @@ def ensure_produced(
     # both anchors at ~24/~92 and C1's per-second goals never registered (merge smoke 2026-11-17).
     if (stock_gate_target is None and not upgrade_bootstrap and item not in _MALL_RECIPE_ANCHORS
             and str(LINE_RECIPES[item]["machine"]).startswith("assembling-machine")
-            and not session_semantics.integrate_semantics()):
+            and session_semantics.uses_main_behavior("standing_network_gates")):
         stock_gate_target = _standing_mall_stock_target(client, surface, force, item, stock_target)
     stock_gate_target = _effective_mall_stock_gate(
         client, surface, force, item,
@@ -15396,7 +15397,7 @@ def _reserve_plastic_output_chest(
         return
     stock = _transferable_or_available_stock(client, surface, force)
     if (
-        not session_semantics.integrate_semantics()
+        session_semantics.uses_main_behavior("plastic_output_dependency_claim")
         # Operation-session semantics: integrate fences the chest through the
         # project bill only, without a dependency-budget claimant.
         and _PLASTIC_OUTPUT_PACKET not in ledger.dependency_claimants

@@ -76,6 +76,16 @@ What a variant may change:
   `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
   `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
   on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
+- **Merged-main semantics (`ops-main-geometry-safety`, `ops-main-full-semantics`, 2026-11-27):**
+  inside an operation session every merged-`main` builder behaviour in
+  `orchestrator/session_semantics.py` follows `integrate` by default.
+  `settings.ops_main_geometry_safety` re-enables Group 2A (geometric legality
+  and diagnostics); `settings.ops_main_full_semantics` re-enables Groups 2A
+  and 2B (layout, gate, retirement and reservation policy).
+  `settings.main_behavior_overrides` (comma-separated names) re-enables single
+  behaviours for bisection. The protected Nov 18 starter-chest return
+  (`starter_provider_retention`) never flips. Default off; the runner logs the
+  armed settings on its `LEVER:` line.
 
 Windows:
 

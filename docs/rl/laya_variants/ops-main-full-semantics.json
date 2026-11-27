@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-main-full-semantics",
+  "description": "Single factor ops_main_full_semantics: inside the operation session every Group 2A geometry-safety and Group 2B layout/policy merged-main behaviour (orchestrator/session_semantics.py) follows main instead of integrate; the protected Nov 18 starter-chest return (starter_provider_retention) still follows integrate, and the steel seed still iterates the nearest legal sites.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_main_full_semantics": true
+  }
+}

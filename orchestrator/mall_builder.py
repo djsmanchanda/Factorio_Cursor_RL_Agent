@@ -541,7 +541,7 @@ def seed_cell_includes_substation(
 ) -> bool:
     """Fund one reserved substation per paired cell, sharing the two seed cells."""
     from orchestrator import session_semantics
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("mall_cell_substation_funding"):
         # Operation-session semantics: integrate funds the shared seed
         # substation from the first half only.
         start = (round(reference_point[0]) + 32, round(reference_point[1]) + 32)
@@ -580,7 +580,7 @@ def powered_reserved_substation_neighbor(
     if not callable(getattr(client, "command", None)):
         return None
     from orchestrator import session_semantics
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("reserved_substation_shortcut"):
         # Operation-session semantics: integrate has no reserved-substation
         # shortcut; its coverage path always bridges the substation.
         return None
@@ -791,7 +791,7 @@ def mall_grid_reserved_tiles(reference_point: Point) -> set[tuple[int, int]]:
     reservation is cheap to describe on any map seed.
     """
     from orchestrator import session_semantics
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("mall_grid_reserved_tiles"):
         # Operation-session semantics: integrate reserves nothing for future
         # slots; its coverage and power route only around built entities.
         return set()
@@ -922,7 +922,7 @@ def assert_mall_cell_footprint_free(
 ) -> None:
     """Fail clearly when a chosen slot is genuinely occupied."""
     from orchestrator import session_semantics
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("mall_cell_footprint_legality"):
         # Operation-session semantics: integrate places the cell and lets the
         # executor's exact-position identity decide; no footprint survey.
         return

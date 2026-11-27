@@ -904,7 +904,8 @@ def _searched_bridge_hops(
     cardinal = max(2, int(spacing) - 1)
     diagonal = max(1, int((spacing - 1) / 1.415))
     from orchestrator import session_semantics
-    if session_semantics.integrate_semantics():
+    coarse_lattice = session_semantics.integrate_behavior("bridge_hop_lattice")
+    if coarse_lattice:
         # Start with the trial's coarse hop lattice for operation sessions.
         steps = [(cardinal, 0), (-cardinal, 0), (0, cardinal), (0, -cardinal)]
     else:
@@ -912,7 +913,7 @@ def _searched_bridge_hops(
         steps = [(dx, dy) for hop in range(cardinal, 0, -1)
                  for dx, dy in ((hop, 0), (-hop, 0), (0, hop), (0, -hop))]
     if not orthogonal:
-        if session_semantics.integrate_semantics():
+        if coarse_lattice:
             steps.extend([
                 (diagonal, diagonal), (diagonal, -diagonal),
                 (-diagonal, diagonal), (-diagonal, -diagonal),
@@ -930,7 +931,7 @@ def _searched_bridge_hops(
         return start if tile == origin else (tile[0] + 0.5, tile[1] + 0.5)
 
     # The deterministic route prefers fewer poles on equal-length paths.
-    hop_penalty = 0.0 if session_semantics.integrate_semantics() else 0.01
+    hop_penalty = 0.0 if coarse_lattice else 0.01
 
     def search(offsets, first_offsets):
         frontier = [(distance(start, end), origin)]

@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-main-geometry-safety",
+  "description": "Single factor ops_main_geometry_safety: inside the operation session the Group 2A merged-main behaviours (orchestrator/session_semantics.py: mall_grid_reserved_tiles, mall_cell_footprint_legality, bridge_hop_lattice, coal_component_diagnosis) follow main instead of integrate; every Group 2B layout/policy behaviour and the protected Nov 18 starter-chest return keep integrate semantics.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_main_geometry_safety": true
+  }
+}

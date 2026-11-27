@@ -126,7 +126,7 @@ def retire_entities_via_bots(
     matching = _matching_actions(client, surface, force, actions)
     if not matching:
         return 0
-    if not session_semantics.integrate_semantics():
+    if session_semantics.uses_main_behavior("storage_proven_teardown"):
         # Operation-session semantics: integrate orders the teardown without a
         # storage-room proof; the room wait is deterministic-loop behaviour.
         require_teardown_storage_room(client, surface, force, tuple(

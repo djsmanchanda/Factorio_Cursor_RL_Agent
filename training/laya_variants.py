@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from orchestrator.session_semantics import parse_main_behavior_overrides
 from training.laya_clean_runner import MISSION_CATALOG, ROOT, Settings
 
 GENERATED = ROOT / "docs/rl/laya_variants/generated"
@@ -53,6 +54,12 @@ def load_variant(path: Path | str | None) -> dict:
     for name, value in variant.get("settings", {}).items():
         if name.startswith("ops_") and type(value) is not bool:
             raise VariantError(f"{name} must be a boolean")
+    if "main_behavior_overrides" in variant.get("settings", {}):
+        # Fail at load, before apply() materializes a patched catalog.
+        try:
+            parse_main_behavior_overrides(variant["settings"]["main_behavior_overrides"])
+        except (TypeError, ValueError) as error:
+            raise VariantError(f"main_behavior_overrides: {error}") from None
     return variant
 
 

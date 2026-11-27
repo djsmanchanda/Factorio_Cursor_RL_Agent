@@ -57,6 +57,21 @@ def test_bad_variants_fail_closed(tmp_path, bad):
         apply(load_variant(path))
 
 
+def test_main_behavior_overrides_fail_closed_at_load(tmp_path):
+    path = tmp_path / "v.json"
+
+    def load(overrides):
+        path.write_text(json.dumps({"version": "1.0.0", "variant_id": "bisect",
+                                    "settings": {"main_behavior_overrides": overrides}}))
+        return load_variant(path)
+
+    for bad, reason in (("bridge_hop_latice", "unknown"), ("starter_provider_retention", "protected"),
+                        (["bridge_hop_lattice"], "comma-separated string")):
+        with pytest.raises(VariantError, match=reason):
+            load(bad)
+    assert apply(load("bridge_hop_lattice"))[0].main_behavior_overrides == "bridge_hop_lattice"
+
+
 NO_REPEAT = ROOT / "docs/rl/laya_variants/ops-steel-no-repeat.json"
 OPS_CATALOG = "docs/rl/laya_ops_guidelines.json"
 
@@ -89,7 +104,9 @@ def test_no_repeat_variant_lowers_steel_after_two_same_failures():
 
 
 @pytest.mark.parametrize("name, setting", [("ops-no-hidden-extend", "ops_no_hidden_extend_substitution"),
-                                           ("ops-expose-chemical-rungs", "ops_expose_chemical_ladder_rungs")])
+                                           ("ops-expose-chemical-rungs", "ops_expose_chemical_ladder_rungs"),
+                                           ("ops-main-geometry-safety", "ops_main_geometry_safety"),
+                                           ("ops-main-full-semantics", "ops_main_full_semantics")])
 def test_operation_boundary_variants_change_one_default_off_setting(name, setting):
     variant = load_variant(ROOT / f"docs/rl/laya_variants/{name}.json")
     assert variant["variant_id"] == name and set(variant["settings"]) == {setting}

@@ -24,6 +24,7 @@ from training.laya_operation_outcome import normalize, summarize_records
 from training import laya_milestone_report as milestone_report
 
 from orchestrator.operation_observation import economics_observation, item_service_observation
+from orchestrator.session_semantics import parse_main_behavior_overrides
 
 import math
 import time
@@ -1426,6 +1427,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         adapter.root, emit=lambda line: emit(f"  TOOL {line}"),
         logical_episode_id=recovery["session"]["episode_id"] if recovery else None,
         main_session_integrate_semantics=settings.main_session_integrate_semantics,
+        main_geometry_safety=settings.ops_main_geometry_safety,
+        main_full_semantics=settings.ops_main_full_semantics,
+        main_behavior_overrides=parse_main_behavior_overrides(settings.main_behavior_overrides),
     )
     query_operations = getattr(adapter, "query_operations", None)
 
@@ -1450,6 +1454,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
+    session.main_geometry_safety_enabled = settings.ops_main_geometry_safety
+    session.main_full_semantics_enabled = settings.ops_main_full_semantics
+    session.main_behavior_overrides_enabled = parse_main_behavior_overrides(settings.main_behavior_overrides)
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
@@ -1465,6 +1472,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
+            ("ops_main_geometry_safety", settings.ops_main_geometry_safety),
+            ("ops_main_full_semantics", settings.ops_main_full_semantics),
+            (f"main_behavior_overrides={settings.main_behavior_overrides}", settings.main_behavior_overrides),
         ) if on
     )
     if _armed:

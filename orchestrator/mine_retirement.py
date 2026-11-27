@@ -139,7 +139,7 @@ def retire_depleted_mines(
         if not entities:
             continue
         from orchestrator import session_semantics
-        if not session_semantics.integrate_semantics():
+        if session_semantics.uses_main_behavior("storage_proven_teardown"):
             # Chests full of ore would otherwise send every bot to a full
             # storage. Operation-session semantics: integrate orders the
             # teardown without this room proof.

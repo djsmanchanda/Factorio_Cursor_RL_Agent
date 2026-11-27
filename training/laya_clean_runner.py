@@ -102,6 +102,13 @@ class Settings:
     # operation session, restoring the options/batches/construction the decision
     # layer was trained against (laya-main-parity-40-20261118: C4 0/40 vs 30/40).
     main_session_integrate_semantics: bool = True
+    # Merged-main builder behaviours re-enabled inside the session (each follows integrate by default).
+    # ops-main-geometry-safety: Group 2A (geometric legality, diagnostics); ops-main-full-semantics:
+    # Group 2A + 2B (layout, gate, retirement, reservation policy). The protected Nov 18 starter-chest
+    # return never flips. main_behavior_overrides: comma-separated names for single-behaviour bisection.
+    ops_main_geometry_safety: bool = False
+    ops_main_full_semantics: bool = False
+    main_behavior_overrides: str = ""
     # Default-off deterministic levers, armed by the ops runner from
     # docs/rl/laya_variants/ops-ac-loan-unlocks-slots.json (a completed AC
     # bootstrap loan lifts the bootstrap-mall slot cap) and
@@ -134,8 +141,10 @@ class Settings:
     ops_expose_chemical_ladder_rungs: bool = False
 
     def __post_init__(self):
+        from orchestrator.session_semantics import parse_main_behavior_overrides
         from training.laya_decision_pacing import validate
         validate(self)
+        parse_main_behavior_overrides(self.main_behavior_overrides)  # unknown or protected names fail closed
 WAIT_TICKS = (300, 1800)
 MAX_MENU = 20  # laya_state schema: options maxItems
 EXPLORATION_MODEL = {"model_id": "laya-exploration-v1", "model_hash": "sha256:" + "0" * 64}

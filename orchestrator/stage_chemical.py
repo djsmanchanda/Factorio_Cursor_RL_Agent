@@ -596,7 +596,7 @@ def ensure_coal_mine(
                 component_ghost_count = (
                     len(ghost_records) if ghost_records is not None else 1
                 )
-            if session_semantics.integrate_semantics():
+            if session_semantics.integrate_behavior("coal_component_diagnosis"):
                 # Operation-session semantics: integrate types every pending
                 # coal mine as construction in flight; component diagnosis is
                 # deterministic-loop behaviour.
