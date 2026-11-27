@@ -695,3 +695,26 @@ def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files
     assert archived_status not in read_calls
     assert host.admission_stalls(registry, time.time(), process_start=lambda pid: None) == []
     assert archived_status not in read_calls
+
+
+def test_package_temp_supports_intel_package_id_and_skips_unreadable_zones(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        host.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(stdout="coretemp-isa-0000\nPackage id 0:  +74.0°C  (high = +100.0°C)\n"),
+    )
+    assert host._package_temp_c() == 74.0
+
+    # Fallback skips empty/unreadable thermal zones (e.g. iwlwifi_1) instead of returning None.
+    monkeypatch.setattr(host.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout="no package header\n"))
+    z_ok = tmp_path / "thermal_zone7"
+    z_bad = tmp_path / "thermal_zone8"
+    z_ok.mkdir()
+    z_bad.mkdir()
+    (z_ok / "temp").write_text("75000\n", encoding="utf-8")
+    (z_bad / "temp").write_text("", encoding="utf-8")
+    real_path = host.Path
+    monkeypatch.setattr(host, "Path", lambda p: tmp_path if str(p) == "/sys/class/thermal" else real_path(p))
+    assert host._package_temp_c() == 75.0

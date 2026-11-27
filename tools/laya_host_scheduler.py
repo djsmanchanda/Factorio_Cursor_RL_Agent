@@ -138,18 +138,21 @@ def _available_gb() -> float | None:
 def _package_temp_c() -> float | None:
     try:
         result = subprocess.run(["sensors"], capture_output=True, text=True, timeout=3)
-        match = re.search(r"Tctl:\s+\+([0-9.]+)", result.stdout)
-        if match:
-            return float(match.group(1))
+        matches = [
+            float(value)
+            for value in re.findall(r"(?:Tctl|Package id \d+):\s+\+([0-9.]+)", result.stdout)
+        ]
+        if matches:
+            return max(matches)
     except (OSError, subprocess.SubprocessError):
         pass
-    try:
-        zones = sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp"))
-        if zones:
-            return max(int(zone.read_text().strip()) / 1000.0 for zone in zones)
-    except (OSError, ValueError):
-        pass
-    return None
+    readings: list[float] = []
+    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")):
+        try:
+            readings.append(int(zone.read_text().strip()) / 1000.0)
+        except (OSError, ValueError):
+            continue
+    return max(readings) if readings else None
 
 
 def _power_profile() -> str:
