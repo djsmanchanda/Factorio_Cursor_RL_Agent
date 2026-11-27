@@ -199,12 +199,21 @@ def main(argv=None) -> int:
             if not args.stepped:
                 adapter.go_live()
                 log(f"LIVE: game unpaused at speed {speed:g}; decisions are taken while the factory runs")
-            policy = (GuidedPolicy(args.seed, preferences=load_preferences(ROOT / settings.catalog), **policy_options)
-                      if args.policy == "guided" else ExplorationPolicy(args.seed))
+            if args.policy == "guided" and policy_options.get("model_path"):
+                from training.laya_offline_policy import LearnedOptionPolicy
+                model_path = Path(policy_options["model_path"])
+                if not model_path.is_absolute():
+                    model_path = ROOT / model_path
+                learned_opts = {k: v for k, v in policy_options.items() if k != "model_path"}
+                policy = LearnedOptionPolicy(model_path, seed=args.seed, **learned_opts)
+            else:
+                policy = (GuidedPolicy(args.seed, preferences=load_preferences(ROOT / settings.catalog), **policy_options)
+                          if args.policy == "guided" else ExplorationPolicy(args.seed))
             if ops_resume:
                 config = ops_resume["policy"]
                 if config["class"] == "GuidedPolicy":
-                    policy = GuidedPolicy(args.seed, epsilon=config["epsilon"], preferences=config["preferences"])
+                    policy = GuidedPolicy(args.seed, epsilon=config["epsilon"], beta=config.get("beta", 1.0),
+                                          preferences=config["preferences"])
                 elif config["class"] == "ExplorationPolicy":
                     policy = ExplorationPolicy(args.seed)
                 else:

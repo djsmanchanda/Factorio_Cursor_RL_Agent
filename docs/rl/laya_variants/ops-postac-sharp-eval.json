@@ -1,0 +1,16 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-sharp-eval",
+  "description": "Single factor over post-AC finite batch: sharpen GuidedPolicy sampling (beta=2.5, epsilon=0.04) to reduce flat-tie build-order noise during evaluation.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true
+  },
+  "policy": {
+    "beta": 2.5,
+    "epsilon": 0.04
+  }
+}

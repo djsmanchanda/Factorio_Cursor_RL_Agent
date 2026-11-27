@@ -219,8 +219,16 @@ def main(argv=None) -> int:
             if not args.stepped and not restart_meta:
                 adapter.go_live()
                 log(f"LIVE: game unpaused at speed {speed:g}; decisions are taken while the factory runs")
-            policy = (GuidedPolicy(args.seed, preferences=load_preferences(ROOT / settings.catalog), **policy_options)
-                      if args.policy == "guided" else ExplorationPolicy(args.seed))
+            if args.policy == "guided" and policy_options.get("model_path"):
+                from training.laya_offline_policy import LearnedOptionPolicy
+                model_path = Path(policy_options["model_path"])
+                if not model_path.is_absolute():
+                    model_path = ROOT / model_path
+                learned_opts = {k: v for k, v in policy_options.items() if k != "model_path"}
+                policy = LearnedOptionPolicy(model_path, seed=args.seed, **learned_opts)
+            else:
+                policy = (GuidedPolicy(args.seed, preferences=load_preferences(ROOT / settings.catalog), **policy_options)
+                          if args.policy == "guided" else ExplorationPolicy(args.seed))
             if args.actions == "deterministic":
                 from training.laya_ops_runner import lifecycle_receipts, run as run_ops
                 carried = (lifecycle_receipts(paths["journal"].parent / "decision-states.jsonl")

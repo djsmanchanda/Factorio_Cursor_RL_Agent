@@ -175,3 +175,92 @@ def test_final_acceptance_is_fresh_while_reached_stays_latched(monkeypatch):
     session._evidence_state = new_evidence_state()
     seen = [(session.acceptance()["C9"], session.acceptance_fresh["C9"]) for _ in range(3)]
     assert seen == [("passed", "passed"), ("passed", "failed"), ("passed", "unknown")]
+
+
+def test_prereq_balance_facts_and_sharp_eval_variants_break_science_tie(tmp_path):
+    import json
+    from pathlib import Path
+    from training.laya_guided_policy import GuidedPolicy, load_preferences, option_features
+    from training.laya_offline_policy import FEATURE_DIM, MODEL_FORMAT_VERSION, LearnedOptionPolicy, extract_menu_features
+    from training.laya_variants import apply, load_variant
+
+    state = {
+        "guidelines": [
+            {"rule_id": "mission.phase-goals-first"},
+            {"rule_id": "mission.serve-bottleneck"},
+            {"rule_id": "mission.ops-shortage"},
+        ],
+        "observation_digest": {
+            "factory_status": {
+                "needs": [
+                    {"item": "chemical-science-pack", "goal": 0.25, "measured": 0.0},
+                    {"item": "production-science-pack", "goal": 0.25, "measured": 0.0},
+                ],
+                "bottleneck": [],
+            },
+            "research": {"objective": {"previous": {"produced": {
+                "automation-science-pack": 10, "logistic-science-pack": 10,
+                "chemical-science-pack": 5, "production-science-pack": 0,
+            }}}},
+        },
+    }
+    menu = {
+        "needs": [],
+        "options": [
+            {"option_id": "op.produce.chemical-science-pack", "family": "produce",
+             "product": "chemical-science-pack", "need_id": "stock:chemical-science-pack"},
+            {"option_id": "op.produce.production-science-pack", "family": "produce",
+             "product": "production-science-pack", "need_id": "stock:production-science-pack"},
+            {"option_id": "op.produce.sulfur", "family": "produce",
+             "product": "sulfur", "need_id": "stock:sulfur"},
+            {"option_id": "op.produce.electric-furnace", "family": "produce",
+             "product": "electric-furnace", "need_id": "stock:electric-furnace"},
+            {"option_id": "op.produce.rail", "family": "produce",
+             "product": "rail", "need_id": "stock:rail"},
+        ],
+    }
+    feats = option_features(state, menu)
+    assert feats["op.produce.sulfur"]["unmet_prerequisite_of_goal"] is True
+    assert feats["op.produce.sulfur"]["missing_science_pack"] is False  # blue already produced (>0)
+    assert feats["op.produce.electric-furnace"]["unmet_prerequisite_of_goal"] is True
+    assert feats["op.produce.electric-furnace"]["missing_science_pack"] is True  # purple still 0
+    assert feats["op.produce.chemical-science-pack"]["goal_has_unmet_prereq"] is True
+    assert feats["op.produce.production-science-pack"]["goal_has_unmet_prereq"] is True
+
+    for path in (
+        "docs/rl/laya_variants/ops-postac-prereq-balance.json",
+        "docs/rl/laya_variants/ops-postac-sharp-eval.json",
+        "docs/rl/laya_variants/ops-postac-prereq-sharp.json",
+    ):
+        settings, policy_opts, _ = apply(load_variant(path))
+        policy = GuidedPolicy(0, preferences=load_preferences(Path(settings.catalog)), **policy_opts)
+        dist = {r["option_id"]: r["probability"] for r in policy.distribution(state, menu)}
+        assert abs(sum(dist.values()) - 1.0) < 1e-9
+        if "prereq-sharp" in path:
+            # Missing purple prerequisites dominate blocked top-level packs cleanly.
+            assert dist["op.produce.electric-furnace"] > dist["op.produce.sulfur"] > dist["op.produce.chemical-science-pack"]
+            assert dist["op.produce.electric-furnace"] > 5 * dist["op.produce.production-science-pack"]
+
+    matrix, rows = extract_menu_features(state, menu)
+    assert matrix.shape == (5, FEATURE_DIM) and len(rows) == 5
+    hid = 4
+    model_file = tmp_path / "tiny_awr.json"
+    model_file.write_text(json.dumps({
+        "format_version": MODEL_FORMAT_VERSION,
+        "model_id": "test-tiny-awr",
+        "model_hash": "sha256:" + "a" * 64,
+        "feature_dim": FEATURE_DIM,
+        "feature_mean": [0.0] * FEATURE_DIM,
+        "feature_std": [1.0] * FEATURE_DIM,
+        "weights": {
+            "fc1.weight": [[0.0] * FEATURE_DIM for _ in range(hid)], "fc1.bias": [0.0] * hid,
+            "ln1.weight": [1.0] * hid, "ln1.bias": [0.0] * hid,
+            "fc2.weight": [[0.0] * hid for _ in range(hid)], "fc2.bias": [0.0] * hid,
+            "ln2.weight": [1.0] * hid, "ln2.bias": [0.0] * hid,
+            "head.weight": [[0.0] * hid], "head.bias": [0.0],
+        },
+    }))
+    learned = LearnedOptionPolicy(model_file, seed=7, epsilon=0.05, beta=1.5)
+    pick = learned.choose(state, menu)
+    assert pick["option_id"] in {o["option_id"] for o in menu["options"]}
+    assert abs(sum(r["probability"] for r in pick["distribution"]) - 1.0) < 1e-6
