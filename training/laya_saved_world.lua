@@ -207,12 +207,12 @@ for _,name in ipairs(recipe_names) do
     facts.production[name]=stats.get_input_count(name); facts.consumption[name]=stats.get_output_count(name)
   end
 end
+local bounds = request.bounds
 -- Survey generated terrain only. No fixture, resource or item creation.
 if request.survey_terrain == false then
   facts.resources = nil
   facts.observation_scope = "deterministic_operations"
 else
-  local bounds=request.bounds
   for x=bounds.x_min+2.5,bounds.x_max_exclusive-2,4 do
     for y=bounds.y_min+2.5,bounds.y_max_exclusive-2,4 do
       local resources=surface.find_entities_filtered{type="resource",area={{x-1.4,y-1.4},{x+1.4,y+1.4}}}
