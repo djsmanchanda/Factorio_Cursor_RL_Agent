@@ -6,10 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from training import laya_saved_world
 from training.laya_input_profile import input_profile, require_input_profile
 from training.laya_saved_world import (
-    PROFILE, SavedWorldAdapter, SavedWorldError, bounded_menu, compile_candidates,
-    decision_state, measured_outcome, owned_root,
+    BOUNDS, PROFILE, SavedWorldAdapter, SavedWorldError, bounded_menu, compile_candidates,
+    decision_state, ghost, measured_outcome, owned_root,
     submission_plan, configuration_actions,
 )
 
@@ -168,6 +169,122 @@ def test_quad_chest_inventory_settings_are_deferred_until_bot_construction():
     assert any(a.get("recipe") for a in configs)
     assert all(a["action_type"] == "configure_entity" for a in configs)
     assert original == candidate["plan"]
+
+
+@pytest.fixture
+def saved_world_lua(monkeypatch, tmp_path):
+    lupa = pytest.importorskip("lupa")
+    lua = lupa.LuaRuntime()
+    lua.execute("""
+local force = {recipes={}, technologies={}, get_item_production_statistics=function()
+  return {get_input_count=function() return 9 end, get_output_count=function() return 2 end}
+end}
+local network = {network_id=1, all_construction_robots=2, available_construction_robots=1, all_logistic_robots=1}
+local port = {name='roboport', type='roboport', logistic_network=network, energy=100,
+  position={x=120,y=0}, prototype={construction_radius=55,logistic_radius=25}}
+local provider = {position={x=119.5,y=0.5}, prototype={logistic_mode='passive-provider'},
+  get_inventory=function() return {get_contents=function() return {['transport-belt']=3,inserter=1} end} end}
+local belt = {type='transport-belt', items_to_place_this={{name='transport-belt',count=1}}}
+local pending = {position={x=119.5,y=2.5}, ghost_prototype=belt}
+terrain_queries = 0
+local surface = {
+  find_entities_filtered=function(filter)
+    if filter.type=='resource' then
+      terrain_queries = terrain_queries + 1
+      return {}
+    end
+    assert(filter.force == force)
+    if filter.position then return {} end
+    if filter.type=='logistic-container' then return {provider} end
+    if filter.type=='entity-ghost' then return {pending} end
+    return {port}
+  end,
+  find_logistic_network_by_position=function() return network end,
+  find_logistic_networks_by_construction_area=function() return {network} end,
+  can_place_entity=function(spec) return spec.position.x ~= 120.5 end,
+}
+game = {tick=100, tick_paused=true, ticks_to_run=0, players={}, surfaces={nauvis=surface}, forces={player=force}}
+defines = {entity_status={}, inventory={chest=1}, direction={north=0}}
+script = {active_mods={}}
+prototypes = {item={}, entity={['transport-belt']=belt,
+  inserter={type='inserter', items_to_place_this={{name='inserter',count=1}}}}}
+rcon = {print=function(value) reply=value end}
+""")
+
+    def from_lua(value):
+        if lupa.lua_type(value) != "table":
+            return value
+        if 1 in value:
+            return [from_lua(value[i]) for i in range(1, len(value) + 1)]
+        return {key: from_lua(item) for key, item in value.items()}
+
+    def write_file(name, content, append):
+        assert not append
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    lua.globals().helpers = lua.table(
+        json_to_table=lambda raw: lua.table_from(json.loads(raw), recursive=True),
+        table_to_json=lambda value: json.dumps(from_lua(value)),
+        write_file=write_file,
+    )
+
+    class LuaBridge:
+        script_output = tmp_path
+
+        def command(self, text):
+            assert text.startswith("/sc ")
+            lua.execute(text.removeprefix("/sc "))
+            return lua.globals().reply
+
+    adapter = object.__new__(SavedWorldAdapter)
+    adapter.root = tmp_path
+    adapter.manifest = {}
+    adapter.lua_source = Path(laya_saved_world.__file__).with_suffix(".lua").read_text()
+    adapter.bridge = LuaBridge()
+    monkeypatch.setattr(laya_saved_world, "verify_instance", lambda *args, **kwargs: adapter.manifest)
+    return adapter, lua.globals()
+
+
+@pytest.mark.lua
+def test_candidate_query_checks_scope_collision_and_exact_unreserved_stock(saved_world_lua):
+    adapter, state = saved_world_lua
+    right_edge = BOUNDS["x_max_exclusive"] - 2
+
+    def candidate(option_id, *actions):
+        return {"option_id": option_id, "network": "1", "plan": {"phases": [{"actions": actions}]}}
+
+    edge_belt = ghost("transport-belt", right_edge - .5, .5)
+    second_belt = ghost("transport-belt", 121.5, .5)
+    result = adapter.query(candidates=[
+        candidate("funded", edge_belt, second_belt, ghost("inserter", 122.5, .5)),
+        candidate("outside", ghost("transport-belt", right_edge, .5)),
+        candidate("blocked", ghost("transport-belt", 120.5, .5)),
+        candidate("reserved", edge_belt, second_belt, ghost("transport-belt", 123.5, .5)),
+    ])
+
+    assert result == {"tick": 100, "validations": {
+        "funded": {"bill": {"transport-belt": 2, "inserter": 1}},
+        "outside": {"reason": "scope"},
+        "blocked": {"reason": "collision"},
+        "reserved": {"reason": "item_shortfall:transport-belt"},
+    }}
+    assert state.terrain_queries > 0
+
+
+@pytest.mark.lua
+def test_operations_query_reports_factory_facts_without_surveying_terrain(saved_world_lua):
+    adapter, state = saved_world_lua
+    result = adapter.query_operations()
+
+    assert result["observation_scope"] == "deterministic_operations"
+    assert "resources" not in result
+    assert "quad_centers" not in result
+    assert state.terrain_queries == 0
+    assert result["pending_ghosts"] == 1
+    assert result["networks"]["1"]["reserved"] == {"transport-belt": 1}
+    assert result["production"]["iron-ore"] == 9
 
 
 @pytest.mark.lua
