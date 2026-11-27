@@ -344,12 +344,42 @@ def test_iron_stick_is_in_the_rotating_bootstrap_batch() -> None:
     assert "iron-stick" in builder.RATIONED_MALL_BATCH_ITEMS
 
 
-def test_gate_task_itself_is_served_not_repromoted() -> None:
+class _RecordingPriorities:
+    """Priority list whose every method use by the run loop is recorded."""
+
+    def __init__(self, items: dict) -> None:
+        self.items = items
+        self.used: list[str] = []
+
+    def __getattr__(self, name: str):
+        self.used.append(name)
+        return lambda *_a, **_k: None
+
+
+@pytest.mark.parametrize("ready_item", ["electric-furnace", "inserter"])
+def test_gate_task_itself_is_served_not_repromoted(monkeypatch, ready_item: str) -> None:
     """Live runs of 2026-08-24 07:25 and 07:47: a main-loop gate preemption
     first captured the electric-furnace task itself (promote-and-continue
     forever), then captured higher-rated ready tasks the same way. The run
     loop must contain no gate preemption at all: ready work is served, and
-    the promoted gate outranks only deferred tasks via normal ranking."""
-    import inspect
+    the promoted gate outranks only deferred tasks via normal ranking.
 
-    assert "priorities.promote" not in inspect.getsource(builder.run)
+    Both incidents replay with the electric-furnace gate promoted and still
+    unbuilt: the surveyed ready task is the gate itself (07:25) or a
+    higher-rated ready task ranked above it (07:47)."""
+    from tests.support.run_loop import run_passes
+
+    items = {"electric-furnace": SimpleNamespace(status="promoted", reason="gate")}
+    if ready_item != "electric-furnace":
+        items[ready_item] = SimpleNamespace(status="ready", reason="")
+    priorities = _RecordingPriorities(items)
+    task = SimpleNamespace(item=ready_item, progress_percent=0)
+
+    record = run_passes(
+        monkeypatch, passes=3, task=task,
+        _open_the_run=lambda *_a, **_k: ({}, {}, priorities),
+    )
+
+    served = [args[4] for _pass, name, args in record.calls if name == "_serve_ready_pass"]
+    assert served == [task, task, task]
+    assert not [name for name in priorities.used if "promote" in name]

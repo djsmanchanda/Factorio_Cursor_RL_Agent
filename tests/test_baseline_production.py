@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+from core.recipe_dag import compile_recipe_dag  # noqa: E402
 from orchestrator.baseline_production import (  # noqa: E402
     BASELINE_MACHINES,
     BASELINE_PLATES,
@@ -37,6 +39,7 @@ def _output_rate(recipe: str, machines: int) -> float:
     )
 
 
+@pytest.mark.policy_constant
 def test_the_prep_set_is_the_agreed_one() -> None:
     assert BASELINE_MACHINES == {
         "iron-gear-wheel": 1,
@@ -47,6 +50,7 @@ def test_the_prep_set_is_the_agreed_one() -> None:
     assert sum(BASELINE_MACHINES.values()) == 4
 
 
+@pytest.mark.policy_constant
 def test_direct_plate_foundation_precedes_capacity_expansion() -> None:
     assert PLATE_FOUNDATION_BUILD_ORDER == (
         "iron-plate", "copper-plate", "stone-brick",
@@ -81,6 +85,7 @@ def test_cable_capacity_covers_the_circuit_machine_it_feeds() -> None:
     assert made >= needed
 
 
+@pytest.mark.deterministic_policy
 def test_plate_draw_counts_every_direct_consumer() -> None:
     """Cable machines draw copper whoever ends up using the cable."""
     draw = baseline_plate_draw()
@@ -112,6 +117,7 @@ def test_mall_burst_has_a_bounded_influence_on_standing_draw() -> None:
     assert adjusted["iron-plate"] > baseline["iron-plate"]
     assert adjusted["copper-plate"] == baseline["copper-plate"]
 
+@pytest.mark.policy_constant
 def test_iron_needs_the_next_phase_up_from_a_starting_row() -> None:
     """The reduced one-anchor baseline stays on the smaller iron phase."""
     assert baseline_drill_phase("iron-plate") == 12
@@ -122,11 +128,55 @@ def test_copper_is_already_covered_by_the_opening_row() -> None:
     assert baseline_drill_phase("copper-plate") == EXTRACTION_DRILL_PHASES[0]
 
 
+@pytest.mark.policy_constant
 def test_steel_baseline_preserves_shared_iron_capacity() -> None:
     assert STEEL_BASELINE_FURNACES == 1
     assert STEEL_IRON_CAPACITY_FLOOR == 1
 
 
+def _nauvis_player_catalog() -> dict:
+    catalog = json.loads(
+        (REPO_ROOT / "tests" / "fixtures" / "player_recipe_catalog.json").read_text(),
+    )
+    # The player export lists Vulcanus sulfuric acid as extractable; on the
+    # Nauvis ladder it is a chemical-plant product.
+    catalog["raw_resources"] = [
+        name for name in catalog["raw_resources"] if name != "sulfuric-acid"
+    ]
+    return catalog
+
+
+def _ladder_prerequisites(rung: str, catalog: dict) -> set[str]:
+    """Ladder rungs `rung` consumes as an ingredient or needs as a machine."""
+    graph = compile_recipe_dag({
+        "version": "1.0.0", "target": rung,
+        "delta": {"rate": 1, "unit": "per_second"},
+        "preferences": {"recipes": {"petroleum-gas": "basic-oil-processing"}},
+    }, catalog)
+    recipes = set(graph["topological_order"])
+    machines = {
+        LINE_RECIPES[recipe]["machine"]
+        for recipe in recipes
+        if LINE_RECIPES.get(recipe, {}).get("machine")
+    }
+    return (recipes | machines) & set(CHEMICAL_BOOTSTRAP_LADDER) - {rung}
+
+
+def test_chemical_ladder_never_opens_a_rung_before_its_prerequisites() -> None:
+    """Each rung must reach output before the next consumes scarce machines,
+    so no rung may need an ingredient or machine from a later rung."""
+    catalog = _nauvis_player_catalog()
+    dependencies = 0
+    for index, rung in enumerate(CHEMICAL_BOOTSTRAP_LADDER):
+        needs = _ladder_prerequisites(rung, catalog)
+        later = needs - set(CHEMICAL_BOOTSTRAP_LADDER[:index])
+        assert not later, f"{rung} needs later rung(s) {sorted(later)}"
+        dependencies += len(needs)
+    assert dependencies, "the recipe graph found no ladder dependencies at all"
+    assert len(set(CHEMICAL_BOOTSTRAP_LADDER)) == len(CHEMICAL_BOOTSTRAP_LADDER)
+
+
+@pytest.mark.policy_constant
 def test_reduced_supply_chemical_capabilities_have_one_explicit_order() -> None:
     assert CHEMICAL_BOOTSTRAP_LADDER == (
         "pipe", "steel-plate", "chemical-plant", "oil-refinery",
@@ -156,7 +206,15 @@ def test_smelters_cover_the_draw_they_are_sized_for(plate: str) -> None:
 def test_build_order_puts_a_feeder_before_what_it_feeds() -> None:
     order = baseline_build_order()
 
-    assert order == (
+    assert set(order) == set(BASELINE_MACHINES)
+    for index, recipe in enumerate(order):
+        later_feeders = set(LINE_RECIPES[recipe]["ingredients"]) & set(order[index:])
+        assert not later_feeders, f"{recipe} is built before {sorted(later_feeders)}"
+
+
+@pytest.mark.policy_constant
+def test_build_order_is_pinned() -> None:
+    assert baseline_build_order() == (
         "iron-gear-wheel", "copper-cable", "electronic-circuit",
         "transport-belt",
     )
@@ -191,6 +249,7 @@ def test_every_prep_recipe_is_actually_buildable() -> None:
         assert spec["machine"] in MACHINE_SPEEDS, f"{recipe} has no measured machine speed"
 
 
+@pytest.mark.deterministic_policy
 def test_coherent_drill_cap_matches_live_ratios() -> None:
     """2026-09-04: 12 iron drills behind 6 furnaces (needs 6+row), 6 stone
     drills behind 6 furnaces (needs 12+row). One rule gives both."""
@@ -203,6 +262,7 @@ def test_coherent_drill_cap_matches_live_ratios() -> None:
     assert coherent_drill_cap("iron-plate", 12, 0.30) == 18
 
 
+@pytest.mark.deterministic_policy
 def test_coherent_drill_cap_credits_productivity() -> None:
     """Fresh bases (no bonus) size conservatively; researched bases slim."""
     from orchestrator.baseline_production import coherent_drill_cap

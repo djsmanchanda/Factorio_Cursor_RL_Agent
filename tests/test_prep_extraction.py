@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-import inspect
+from types import SimpleNamespace
+
 import pytest
 from pathlib import Path
 
@@ -13,15 +14,44 @@ from orchestrator.baseline_production import (  # noqa: E402
     BASELINE_PLATES, BOOTSTRAP_FURNACE_CAPS,
     baseline_drill_phase,
     baseline_smelter_count,
+    smelter_count_for_draw,
 )
-
-_SOURCE = inspect.getsource(autonomous_builder)
-_PREP = inspect.getsource(autonomous_builder._prep_plate_extraction)
-_LOOP = inspect.getsource(autonomous_builder.run)
+from orchestrator.parts_mall import MaterialShortage  # noqa: E402
+from tests.support.run_loop import run_passes  # noqa: E402
 
 
-def test_metal_foundations_precede_the_belt_cell() -> None:
-    assert _LOOP.index("_prep_plate_foundation(") < _LOOP.index("_prep_the_belt_cell(")
+def _plate_line_short_of(monkeypatch, plate: str, draw: float, have: int) -> list[str]:
+    """Stub the survey so `plate` declares `draw` against `have` furnaces;
+    return the plates build_mining_stage is asked to grow."""
+    line = SimpleNamespace(machine_count=have, machine_positions=())
+    monkeypatch.setattr(autonomous_builder.live_base, "available_items", lambda *_a: {})
+    monkeypatch.setattr(autonomous_builder.live_base, "find_line", lambda *_a: line)
+    monkeypatch.setattr(
+        autonomous_builder, "demand_adjusted_plate_draw", lambda *_a: {plate: draw},
+    )
+    # A working electric-furnace producer lifts the bootstrap furnace cap.
+    monkeypatch.setattr(
+        autonomous_builder, "_electric_furnace_producer_started", lambda *_a: True,
+    )
+    monkeypatch.setattr(autonomous_builder, "_bootstrap_state", lambda *_a: None)
+    builds: list[str] = []
+    monkeypatch.setattr(
+        autonomous_builder, "build_mining_stage",
+        lambda *args, **_kwargs: builds.append(args[4]),
+    )
+    return builds
+
+
+def test_metal_foundations_precede_the_belt_cell(monkeypatch) -> None:
+    unready = run_passes(
+        monkeypatch, _direct_plate_foundation_ready=False, _prep_plate_foundation=True,
+    )
+    assert "_prep_plate_foundation" in unready.steps(1)
+    assert "_prep_the_belt_cell" not in unready.steps(1)
+
+    ready = run_passes(monkeypatch).steps(1)
+    assert "_prep_plate_foundation" not in ready
+    assert ready.index("_prep_the_belt_cell") < ready.index("_prep_plate_extraction")
 
 
 def test_plate_starter_retries_a_pending_roboport_coverage_wave(monkeypatch) -> None:
@@ -54,12 +84,34 @@ def test_plate_starter_retries_a_pending_roboport_coverage_wave(monkeypatch) -> 
     assert any("PLATE STARTER COVERAGE WAIT" in message for message in messages)
 
 
-def test_blocked_intermediate_hands_the_pass_to_the_mall() -> None:
+@pytest.mark.parametrize("existing_machines", [0, 1])
+def test_blocked_intermediate_hands_the_pass_to_the_mall(
+    monkeypatch, existing_machines: int,
+) -> None:
     """An intermediate shortage cannot stage a coherent mine/refinery plan."""
-    source = inspect.getsource(autonomous_builder._prep_intermediate)
-    clause = source[source.index("except MaterialShortage"):]
+    line = SimpleNamespace(machine_count=existing_machines) if existing_machines else None
+    monkeypatch.setattr(
+        autonomous_builder, "baseline_build_order", lambda: ["electronic-circuit"],
+    )
+    monkeypatch.setattr(autonomous_builder.live_base, "find_line", lambda *_a: line)
 
-    assert "return False" in clause
+    def short_of_cable(*_args, **_kwargs):
+        raise MaterialShortage("electronic-circuit", {"copper-cable": 6}, {})
+
+    monkeypatch.setattr(autonomous_builder, "ensure_produced", short_of_cable)
+    prepped: set[str] = set()
+    mall_targets: dict[str, int] = {}
+    messages: list[str] = []
+
+    spent = autonomous_builder._prep_intermediate(
+        object(), object(), "nauvis", "player", prepped, mall_targets,
+        (0.0, 0.0), messages.append,
+    )
+
+    assert spent is False
+    assert prepped == set()
+    assert mall_targets == {"copper-cable": 6}
+    assert any("PREP BLOCKED" in message for message in messages)
 
 
 def test_intermediate_prep_uses_only_inputs_already_producing(monkeypatch) -> None:
@@ -126,9 +178,29 @@ def test_existing_intermediate_reobserves_a_new_rotating_loan(monkeypatch) -> No
     ]
 
 
-def test_extraction_is_grown_to_the_declared_furnace_count() -> None:
-    assert "smelter_count_for_draw(short_plate, declared_draw)" in _PREP
-    assert "build_mining_stage(" in _PREP
+@pytest.mark.parametrize("shortfall", [1, 0])
+def test_extraction_is_grown_to_the_declared_furnace_count(
+    monkeypatch, shortfall: int,
+) -> None:
+    draw = 7.5
+    wanted = smelter_count_for_draw("copper-plate", draw)
+    builds = _plate_line_short_of(monkeypatch, "copper-plate", draw, wanted - shortfall)
+    prepped: set[str] = set()
+    messages: list[str] = []
+
+    spent = autonomous_builder._prep_plate_extraction(
+        object(), object(), "nauvis", "player", "copper-plate", prepped, {},
+        {}, (0.0, 0.0), messages.append,
+    )
+
+    assert spent is True
+    if shortfall:
+        assert builds == ["copper-plate"]
+        assert any(f"to {wanted} furnace(s)" in message for message in messages)
+        assert "copper-plate" not in prepped
+    else:
+        assert builds == []
+        assert "copper-plate" in prepped
 
 
 def test_requester_bootstrap_never_counts_as_the_first_direct_refinery(
@@ -489,11 +561,42 @@ def test_stone_foundation_has_a_declared_rate_without_plate_draw(monkeypatch) ->
     autonomous_builder.MANAGED_INTERMEDIATE_SOURCES.clear()
 
 
-def test_a_blocked_corridor_defers_instead_of_ending_the_run() -> None:
+@pytest.mark.parametrize("blocked", [
+    autonomous_builder.StuckError("reserved drill corridor is blocked"),
+    ValueError("no legal drill site"),
+])
+def test_a_blocked_corridor_defers_instead_of_ending_the_run(
+    monkeypatch, blocked: Exception,
+) -> None:
     """Reserved drill sites have been blocked for days of runs; that should
     cost a pass, not the run -- the ladder still climbs on demand."""
-    assert "except (StuckError, ValueError)" in _PREP
-    assert "PREP DEFERRED" in _PREP
+    draw = 7.5
+    wanted = smelter_count_for_draw("iron-plate", draw)
+    _plate_line_short_of(monkeypatch, "iron-plate", draw, 1)
+
+    def blocked_corridor(*_args, **_kwargs):
+        raise blocked
+
+    monkeypatch.setattr(autonomous_builder, "build_mining_stage", blocked_corridor)
+    prepped: set[str] = set()
+    deferred: dict[str, int] = {}
+    messages: list[str] = []
+    args = (
+        object(), object(), "nauvis", "player", "iron-plate", prepped, deferred,
+        {}, (0.0, 0.0), messages.append,
+    )
+
+    assert autonomous_builder._prep_plate_extraction(*args) is True
+    assert deferred == {"iron-plate": wanted}
+    assert "iron-plate" in prepped
+    assert any("PREP DEFERRED" in message for message in messages)
+    # The same demand does not retry the corridor every pass ...
+    assert autonomous_builder._prep_plate_extraction(*args) is False
+    # ... but rising demand reopens it.
+    _plate_line_short_of(monkeypatch, "iron-plate", draw * 2, 1)
+    monkeypatch.setattr(autonomous_builder, "build_mining_stage", blocked_corridor)
+    assert autonomous_builder._prep_plate_extraction(*args) is True
+    assert deferred["iron-plate"] > wanted
 
 
 @pytest.mark.parametrize("queued", [False, True])
@@ -757,17 +860,31 @@ def test_submitted_foundation_coverage_wave_holds_startup(monkeypatch) -> None:
     assert any("(63.0, -110.0); holding startup" in message for message in messages)
 
 
-def test_plate_shortage_stops_later_plate_from_spending_belts() -> None:
+def test_plate_shortage_stops_later_plate_from_spending_belts(monkeypatch) -> None:
     """The first blocked plate must not let the other baseline plate submit."""
-    assert "plate in pending_plate_materials" in _LOOP
-    assert "plate_spent = False" in _LOOP
-    assert "if plate_spent:" in _LOOP
+    first = BASELINE_PLATES[0]
+
+    def first_plate_short_on_belts(*args):
+        plate, pending = args[4], args[11]
+        if plate == first:
+            pending[plate] = {"transport-belt": 120}
+        return False
+
+    record = run_passes(monkeypatch, _prep_plate_extraction=first_plate_short_on_belts)
+
+    assert record.plates(1) == [first]
+    steps = record.steps(1)
+    # The same pass falls through to the mall that builds the missing belts.
+    assert steps.index("_prep_plate_extraction") < steps.index("_serve_ready_pass")
 
 
-def test_plate_foundation_gate_runs_before_demand_driven_extraction() -> None:
-    foundation = _LOOP.index("_prep_plate_foundation(")
-    expansion = _LOOP.index("Extraction second")
-    assert foundation < expansion
+def test_plate_foundation_gate_runs_before_demand_driven_extraction(monkeypatch) -> None:
+    record = run_passes(monkeypatch, passes=2, _direct_plate_foundation_ready=False)
+
+    for pass_number in (1, 2):
+        steps = record.steps(pass_number)
+        assert steps.index("_prep_plate_foundation") < steps.index("_serve_ready_pass")
+        assert "_prep_plate_extraction" not in steps
 
 
 def test_material_blocked_plate_earmarks_before_its_supply_chain_exists(

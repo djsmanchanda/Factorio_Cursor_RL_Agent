@@ -6,6 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 from orchestrator import mall_builder  # noqa: E402
 from orchestrator.mall_builder import _CELL_PITCH  # noqa: E402
@@ -14,36 +16,49 @@ from planners.plan_validation import validate_no_collisions  # noqa: E402
 from planners.recipe_data import LINE_RECIPES  # noqa: E402
 
 
+def _cell_plan(index: int, origin, side: str) -> tuple[str, dict]:
+    recipes = ("copper-cable", "iron-gear-wheel", "electronic-circuit")
+    recipe = recipes[index % len(recipes)]
+    spec = LINE_RECIPES[recipe]
+    return f"cell-{index}", generate_paired_mall_layout(
+        recipe, spec["machine"], spec["ingredients"], spec["amounts"], origin,
+        side, stock_target=6, product_amount=spec.get("product_amount", 1),
+        craft_time=spec["craft_time"], set_recipe=spec.get("set_recipe", True),
+    )
+
+
+@pytest.mark.policy_constant
+def test_dense_mall_geometry_constants_are_pinned() -> None:
+    assert _CELL_PITCH == (11, 6)
+    assert len(mall_builder._cell_origins((0.0, 0.0))) == 30
+    assert mall_builder.DEMAND_MALL_SLOT_TARGET == 12
+
+
+@pytest.mark.parametrize("parity", [0, 1])
+def test_every_district_origin_is_collision_free(parity: int) -> None:
+    """The allocator's real origins, including the staggered seed pair, never
+    overlap a neighbouring cell's machines or substations."""
+    origins = mall_builder._cell_origins((3.0, -1.0))
+
+    assert len(set(origins)) == len(origins)
+    validate_no_collisions([
+        _cell_plan(index, origin, ("left", "right")[(index + parity) % 2])
+        for index, origin in enumerate(origins)
+    ])
+
+
 def test_dense_mall_pitch_keeps_adjacent_cells_clear() -> None:
     """The tighter 3x3 district must not overlap machines or substations.
 
     Each cell is tested with a different side assignment so this covers the
     allocator's normal left/right alternation, not just one symmetric layout.
     """
-    assert _CELL_PITCH == (11, 6)
-    recipes = ("copper-cable", "iron-gear-wheel", "electronic-circuit")
     sides = ("left", "right", "right", "left", "left", "right", "right", "left", "right")
     plans = []
     for index, side in enumerate(sides):
         row, column = divmod(index, 3)
         origin = (column * _CELL_PITCH[0], row * _CELL_PITCH[1])
-        recipe = recipes[index % len(recipes)]
-        spec = LINE_RECIPES[recipe]
-        plans.append((
-            f"cell-{index}",
-            generate_paired_mall_layout(
-                recipe,
-                spec["machine"],
-                spec["ingredients"],
-                spec["amounts"],
-                origin,
-                side,
-                stock_target=6,
-                product_amount=spec.get("product_amount", 1),
-                craft_time=spec["craft_time"],
-                set_recipe=spec.get("set_recipe", True),
-            ),
-        ))
+        plans.append(_cell_plan(index, origin, side))
 
     validate_no_collisions(plans)
 
@@ -83,7 +98,7 @@ def test_post_plastic_demand_bank_reserves_twelve_separate_slots(
 ) -> None:
     reference = (3.0, -1.0)
     origins = mall_builder._cell_origins(reference)
-    demand_origins = origins[-6:]
+    demand_origins = origins[-mall_builder._DEMAND_CELL_COUNT:]
     states = {origin: ("-", "-", "-") for origin in origins}
     monkeypatch.setattr(mall_builder, "_district_state", lambda *_args: states)
     monkeypatch.setattr(
@@ -103,10 +118,12 @@ def test_post_plastic_demand_bank_reserves_twelve_separate_slots(
         demand_slot=True,
     )
 
-    assert len(origins) == 30
     assert permanent == (origins[0], "left")
     assert demand == (demand_origins[0], "left")
-    assert mall_builder.DEMAND_MALL_SLOT_TARGET == 12
+    # Two halves per cell: the reserved bank holds the whole demand target,
+    # and no reserved cell is also offered to permanent recipes.
+    assert 2 * len(demand_origins) >= mall_builder.DEMAND_MALL_SLOT_TARGET
+    assert not set(demand_origins) & set(origins[:-len(demand_origins)])
 
 
 def test_choose_slot_falls_back_across_banks_only_when_allow_bank_fallback_enabled(monkeypatch):
@@ -114,8 +131,8 @@ def test_choose_slot_falls_back_across_banks_only_when_allow_bank_fallback_enabl
     # still had free slots, blocking new science recipes (chemical-science-pack) 37x.
     reference = (0, 0)
     origins = mall_builder._cell_origins(reference)
-    regular_origins = origins[:-6]
-    demand_origins = origins[-6:]
+    regular_origins = origins[:-mall_builder._DEMAND_CELL_COUNT]
+    demand_origins = origins[-mall_builder._DEMAND_CELL_COUNT:]
     states = {origin: ("inserter", "inserter", "requester-chest") for origin in regular_origins}
     for origin in demand_origins:
         states[origin] = ("-", "-", "-")

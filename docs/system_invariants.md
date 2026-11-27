@@ -28,6 +28,8 @@ Disposable training/sandbox setup is a separate isolated lifecycle.
 ## 3. Evidence and lifecycle truth
 
 - A unit test proves only the tested behavior.
+- Tests marked `experimental` exercise quarantined `experimental/legacy_autonomy` code. Passing them is never acceptance evidence for the deterministic runtime, Laya, or RL.
+- Tests marked `source_tripwire` prove only that an implementation shape is present; `policy_constant` pins prove only that a tuned value is unchanged.
 - A repository change is not deployed code.
 - A deployed mod is not active until the correct runtime reloads it.
 - A running episode is not successful until its measured outcome is recorded.

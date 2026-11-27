@@ -126,9 +126,10 @@ def test_steel_seed_adoption_renames_legacy_project_when_fence_is_absent(tmp_pat
         episode_id="episode-steel-legacy-only", surface="nauvis", force="player",
     )
     stock = {"medium-electric-pole": 2}
+    legacy_priority = 50
     ledger.declare(
         "compact_steel_seed", {"medium-electric-pole": 2}, stock,
-        target_item="steel-plate", priority=50,
+        target_item="steel-plate", priority=legacy_priority,
     )
 
     builder._adopt_legacy_steel_seed_reservation(ledger, stock, lambda _m: None)
@@ -137,7 +138,9 @@ def test_steel_seed_adoption_renames_legacy_project_when_fence_is_absent(tmp_pat
     assert ledger.projects["compact_steel_seed"].state == "completed"
     project = ledger.projects["conversion_steel-plate"]
     assert project.reserved == {"medium-electric-pole": 2}
-    assert project.priority == 100
+    # Adoption lifts the legacy ordinary-priority bill to the starter fence.
+    assert project.priority == builder._STEEL_STARTER_RESERVATION_PRIORITY
+    assert project.priority > legacy_priority
 
 
 @pytest.mark.parametrize("constructing", [False, True])
