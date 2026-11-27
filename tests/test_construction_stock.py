@@ -5044,25 +5044,32 @@ def test_dispatch_readback_reapplies_the_recipe_on_an_installed_unconfigured_cel
     from orchestrator import autonomous_builder as builder
     from orchestrator.material_reservations import CompactCellClaim
 
-    positions = [(33.5, 33.5)]
+    # Alternate C6 seed 95303: AM1 was installed before AM2 became available.
     client = _ReadbackClient(
-        {"33.5": "assembling-machine-1 assembling-machine-1 player -"},
-        {str((33.5, 33.5)): "assembling-machine-1"},
+        {"81.5": "assembling-machine-1 assembling-machine player -"},
+        "1=assembling-machine-1",
     )
     configured = []
     from orchestrator import mall_builder
-    monkeypatch.setattr(mall_builder, "_configure_built_mall_recipes",
-                        lambda *a, **k: configured.append((a[5], a[6])))
-    claim = CompactCellClaim(((32, 32), "left"), False, dispatch_started=True)
-    plan = SimpleNamespace(spec={"machine": "assembling-machine-1"}, existing=None)
+    monkeypatch.setattr(mall_builder, "_submit",
+                        lambda _client, _bridge, _surface, plan, _label, _emit: configured.append(plan))
+    claim = CompactCellClaim(((32, 80), "left"), False, dispatch_started=True)
     messages = []
     resume = builder._compact_dispatch_readback(
-        client, object(), "nauvis", "player", "iron-gear-wheel", plan, 4, claim,
+        client, object(), "nauvis", "player", "engine-unit", 2, claim,
         messages.append,
     )
     assert resume["resume"] == "recipe_reapplied"
-    assert resume["readback"] == {"(33.5, 33.5)": "installed_unconfigured"}
-    assert configured == [("assembling-machine-1", positions)]
+    assert resume["readback"] == {"(33.5, 81.5)": "installed_unconfigured"}
+    packet, = configured
+    assert packet["surface"] == "nauvis" and packet["force"] == "player"
+    assert packet["phases"][0]["actions"] == [{
+        "action_type": "configure_entity",
+        "entity": "assembling-machine-1",
+        "position": {"x": 33.5, "y": 81.5},
+        "recipe": "engine-unit",
+        "logistic_condition": {"comparator": "<", "constant": 2, "signal": "engine-unit"},
+    }]
     assert any("COMPACT DISPATCH RESUME" in message for message in messages)
 
 
@@ -5075,13 +5082,12 @@ def test_dispatch_readback_names_coverage_for_ghosts_and_keeps_the_hold(monkeypa
         {},
     )
     claim = CompactCellClaim(((32, 32), "left"), False, dispatch_started=True)
-    plan = SimpleNamespace(spec={"machine": "assembling-machine-1"}, existing=None)
     configured = []
     from orchestrator import mall_builder
     monkeypatch.setattr(mall_builder, "_configure_built_mall_recipes",
                         lambda *a, **k: configured.append(a))
     resume = builder._compact_dispatch_readback(
-        client, object(), "nauvis", "player", "iron-gear-wheel", plan, 4, claim,
+        client, object(), "nauvis", "player", "iron-gear-wheel", 4, claim,
         lambda *_: None,
     )
     assert resume["readback"] == {"(33.5, 33.5)": "ghost"}
@@ -5094,9 +5100,27 @@ def test_dispatch_readback_without_a_live_client_keeps_the_bare_wait():
     from orchestrator.material_reservations import CompactCellClaim
 
     claim = CompactCellClaim(((32, 32), "left"), False, dispatch_started=True)
-    plan = SimpleNamespace(spec={"machine": "assembling-machine-1"}, existing=None)
     resume = builder._compact_dispatch_readback(
-        object(), object(), "nauvis", "player", "iron-gear-wheel", plan, 4, claim,
+        object(), object(), "nauvis", "player", "iron-gear-wheel", 4, claim,
         lambda *_: None,
     )
     assert resume == {"readback": "unavailable_without_live_client"}
+
+
+def test_dispatch_readback_waits_when_the_unconfigured_machine_changes(monkeypatch):
+    from orchestrator import mall_builder
+    from orchestrator.material_reservations import CompactCellClaim
+
+    client = _ReadbackClient(
+        {"81.5": "assembling-machine-1 assembling-machine other-force -"},
+        "1=assembling-machine-1",
+    )
+    monkeypatch.setattr(mall_builder, "_submit", lambda *_a: pytest.fail("stale survey submitted"))
+    claim = CompactCellClaim(((32, 80), "left"), False, dispatch_started=True)
+    resume = builder._compact_dispatch_readback(
+        client, object(), "nauvis", "player", "engine-unit", 2, claim, lambda *_a: None,
+    )
+    assert resume == {
+        "readback": {"(33.5, 81.5)": "changed_during_readback"},
+        "next_action": "wait_for_readback",
+    }
