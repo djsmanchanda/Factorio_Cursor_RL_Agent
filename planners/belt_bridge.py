@@ -1153,7 +1153,12 @@ def bridge_chest_to_chest(
          "position": {"x": dest_inserter[0], "y": dest_inserter[1]}, "direction": entry_direction},
     ]
 
-    route = choose_clear_l_route(belt_start, belt_end, belt_spacing, 1.0, blocked_tiles)
+    # The new inserters are absent from the world survey but still occupy
+    # surface tiles that the belt must route around or tunnel under.
+    blocked = (blocked_tiles or set()) | {
+        _tile(position) for position in (source_position, source_inserter, dest_position, dest_inserter)
+    }
+    route = choose_clear_l_route(belt_start, belt_end, belt_spacing, 1.0, blocked)
     route_tiles = len(_route_points(route))
     if max_route_tiles is not None and route_tiles > max_route_tiles:
         raise ValueError(
@@ -1163,7 +1168,7 @@ def bridge_chest_to_chest(
         )
     actions.extend(
         _route_or_detour(
-            route, belt_type, blocked_tiles or set(),
+            route, belt_type, blocked,
             final_direction=entry_direction,
         )[0]
     )
