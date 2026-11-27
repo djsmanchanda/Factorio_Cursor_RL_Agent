@@ -61,7 +61,7 @@ from orchestrator.controller_budget import (
 from orchestrator.mine_retirement import retire_depleted_mines
 from orchestrator.mine_output_tap import legacy_output_tap_plan
 from orchestrator.mall_builder import (
-    build_compact_mall_stage, compact_mall_project_bill,
+    build_compact_mall_stage, compact_mall_first_craft, compact_mall_project_bill,
     DEMAND_MALL_SLOT_TARGET,
     locate_mall_cell,
     mall_slot_positions,
@@ -81,6 +81,7 @@ from orchestrator.mall_builder import (
     quad_mall_project_bill,
     preview_mall_allocation,
     refresh_paired_mall_requests,
+    paired_mall_cell_plan,
     rebuild_incomplete_mall_cell,
     reset_owned_overflow_cells,
     seed_cell_includes_substation,
@@ -267,6 +268,10 @@ _EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
 _POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED = False
 _STEEL_DEMAND_UNLOCKS_PROMOTION_ENABLED = False
 _EXPANDABLE_MALL_GRID_ENABLED = False
+# Reservation lifecycle levers (OperationSessionConfig docs); module fallbacks stay off for run().
+_RELEASE_PLACED_MALL_BILL_ENABLED = False
+_DEPENDENCY_DEPTH_RESERVATIONS_ENABLED = False
+_PER_PACKET_OIL_PRECHECK_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
 #: Module fallback for each operation-session lever (``OperationSessionConfig``
 #: field -> attribute).  Inside a ``DeterministicSession`` scope the session's
@@ -288,6 +293,9 @@ _SESSION_LEVER_GLOBALS = {
     "power_shortfall_unlocks_power_district": "_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED",
     "steel_demand_unlocks_promotion": "_STEEL_DEMAND_UNLOCKS_PROMOTION_ENABLED",
     "expandable_mall_grid": "_EXPANDABLE_MALL_GRID_ENABLED",
+    "release_placed_mall_bill": "_RELEASE_PLACED_MALL_BILL_ENABLED",
+    "dependency_depth_reservations": "_DEPENDENCY_DEPTH_RESERVATIONS_ENABLED",
+    "per_packet_oil_precheck": "_PER_PACKET_OIL_PRECHECK_ENABLED",
 }
 
 
@@ -9540,6 +9548,9 @@ def _reserve_compact_mall_project(
             project_id, bill, stock, target_item=item,
             source_producers=sources, expected_rates=rates,
             priority=100, hold_until_producing=True, compact_cell=claim,
+            # release_placed_mall_bill: name the first-craft reserve a placed paired half keeps.
+            **({"first_craft": compact_mall_first_craft(item)}
+               if not quad_mall and _session_lever("release_placed_mall_bill") else {}),
         )
     except MaterialReservationError as error:
         raise ProductionPrerequisiteDeferred(
@@ -9654,8 +9665,45 @@ def _complete_material_producer(item: str, *, client=None, surface=None, line=No
                 ledger.complete(project.project_id)
 
 
+def _release_placed_mall_hardware(
+    client: RconClient, surface: str, force: str, ledger: MaterialReservationLedger,
+    project: MaterialProject, reference_point: Point | None, emit: Callable[[str], None],
+) -> None:
+    """release_placed_mall_bill: hand a placed paired half's installed hardware back to the pool.
+
+    The held cell keeps only its first-craft reserve and any still-ghosted or unplaced hardware
+    until its producer runs. Both are read back from the cell's own placements; unreadable
+    telemetry releases nothing (M6.3: placed cells held their passive-provider chest for hours).
+    """
+    claim = project.compact_cell
+    item = project.target_item
+    if (reference_point is None or claim is None or claim.quad or not claim.dispatch_started
+            or not project.first_craft or item not in LINE_RECIPES or not hasattr(client, "command")
+            # Already trimmed to the first-craft reserve: nothing left to read back.
+            or all(count <= project.first_craft.get(name, 0) for name, count in project.required.items())):
+        return
+    try:
+        status = live_base.plan_construction_status(
+            client, surface, force, paired_mall_cell_plan(item, reference_point, claim.allocation),
+        )
+    except live_base.TelemetryError:
+        return
+    released = ledger.release_placed_hardware(
+        project.project_id, status["installed"], status["remaining"],
+        live_base.transferable_items(client, surface, force),
+    )
+    if released:
+        emit(
+            f"  MATERIAL PROJECT HARDWARE RELEASED: {project.project_id} placed "
+            + ",".join(f"{name}:{count}" for name, count in sorted(released.items()))
+            + "; first-craft reserve held: "
+            + ",".join(f"{name}:{count}" for name, count in sorted(project.first_craft.items()))
+        )
+
+
 def complete_producing_material_projects(
     client: RconClient, surface: str, force: str, emit: Callable[[str], None],
+    *, reference_point: Point | None = None,
 ) -> None:
     """Close submitted mall-cell projects whose producer has since run.
 
@@ -9664,6 +9712,8 @@ def complete_producing_material_projects(
     (the repair path) and never re-served kept its whole bill reserved:
     2026-10-24, C25 never-C2 runs held passive-provider chests for producing
     electronic-circuit and belt cells while the iron foundation waited on one.
+    With ``release_placed_mall_bill`` a placed cell that has not run yet
+    releases its installed hardware and holds only its first-craft reserve.
     """
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None:
@@ -9687,6 +9737,8 @@ def complete_producing_material_projects(
         if producing:
             ledger.complete(project.project_id)
             emit(f"  MATERIAL PROJECT CLOSED: {project.project_id} producer has run")
+        elif _session_lever("release_placed_mall_bill"):
+            _release_placed_mall_hardware(client, surface, force, ledger, project, reference_point, emit)
 
 
 def _ingredient_sources(

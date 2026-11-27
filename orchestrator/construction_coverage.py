@@ -7,6 +7,7 @@ import copy
 import heapq
 import math
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Callable
@@ -14,7 +15,7 @@ from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLi
 from orchestrator.controller_budget import consume_plan_submission, consume_wait
 from orchestrator import extraction_state, live_base, resource_patches
 from orchestrator.game_bridge import GameBridge, load_json
-from orchestrator.material_reservations import active_material_ledger
+from orchestrator.material_reservations import active_material_ledger, plan_recipe_products
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
@@ -340,6 +341,17 @@ def _reservation_supply_estimates(
     return sources, rates
 
 
+def reservation_metadata(plan: Mapping) -> dict:
+    """Opt-in project metadata a submission records with its bill (default: none).
+
+    dependency_depth_reservations: the products of the recipes this plan's machines run are the
+    producer target that orders it ahead of projects consuming that output.
+    """
+    from orchestrator.autonomous_builder import _session_lever
+
+    return {"produces": plan_recipe_products(plan)} if _session_lever("dependency_depth_reservations") else {}
+
+
 def assert_affordable(
     client: RconClient, surface: str, force: str, plan: dict, name: str,
     emit: Callable[[str], None], reserve_project: bool = False,
@@ -395,8 +407,12 @@ def assert_affordable(
         project = ledger.projects.get(name)
         if project is not None and not ledger.project_is_active(name):
             project = None
+        # release_placed_mall_bill: a cell carrying a first-craft reserve owes this survey's
+        # hardware plus that reserve. The reserve stays held but never gates placing hardware.
+        craft = dict(project.first_craft) if project is not None else {}
+        held = dict(sorted((Counter(required) + Counter(craft)).items())) if craft else required
         if reserve_project and (
-            project is None or dict(project.required) != required
+            project is None or dict(project.required) != held
         ):
             sources, rates = _reservation_supply_estimates(
                 client, surface, force, required, stock,
@@ -404,6 +420,7 @@ def assert_affordable(
             project = ledger.declare(
                 name, required, uncommitted, source_producers=sources,
                 expected_rates=rates, priority=reservation_priority,
+                **reservation_metadata(plan), **({"owed_hardware": True} if craft else {}),
             )
         claimant_names = set(reservation_claimants)
         if project is not None:
@@ -411,6 +428,10 @@ def assert_affordable(
         available = ledger.allocatable_stock(uncommitted, claimants=claimant_names)
         if project is not None:
             short_targets = ledger.shortage_targets(name, uncommitted)
+            if craft:
+                reserved = ledger.projects[name].reserved
+                short_targets = {item: target for item, target in short_targets.items()
+                                 if reserved.get(item, 0) < required.get(item, 0)}
         else:
             short_targets = {
                 item: uncommitted.get(item, 0) + count - available.get(item, 0)

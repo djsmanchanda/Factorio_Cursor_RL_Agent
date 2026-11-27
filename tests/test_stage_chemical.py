@@ -527,10 +527,11 @@ def test_oil_cell_uses_local_belt_coal_and_no_requester(monkeypatch) -> None:
     monkeypatch.setattr(stage_chemical, "preflight_ingredient_transport", preflight)
 
     def submit(
-        _client, _bridge, _surface, _force, packets, _emit, *, after_packet,
+        _client, _bridge, _surface, _force, packets, _emit, *, after_packet, spine,
     ):
         submitted["packets"] = packets
         submitted["after_packet"] = after_packet
+        submitted["spine"] = spine
 
     monkeypatch.setattr(stage_chemical, "_submit_oil_cell_packets", submit)
     monkeypatch.setattr(stage_chemical, "_connect_oil_cell_power", lambda *_a: None)
@@ -562,6 +563,8 @@ def test_oil_cell_uses_local_belt_coal_and_no_requester(monkeypatch) -> None:
         "chemical_crude_pipeline",
         "chemical_plastic_petroleum_pipeline",
     ]
+    # Without sulfur the whole opening cell is the per_packet_oil_precheck spine.
+    assert submitted["spine"] == [name for name, _plan in packets]
     machine_plan = dict(packets)["chemical_refinery_and_plastic_machines"]
     assert machine_plan.get("reserved_tiles"), (
         "opening refinery must reserve its compact mirrored growth footprint"

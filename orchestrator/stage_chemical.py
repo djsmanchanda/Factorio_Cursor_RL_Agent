@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 from orchestrator import chemical_survey, extraction_state, live_base, resource_patches
 from orchestrator import session_semantics
 from orchestrator.oil_transaction import OilTransactionStore
+from orchestrator.construction_coverage import reservation_metadata
 from orchestrator.game_bridge import GameBridge
+from orchestrator.material_reservations import active_material_ledger
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.extraction_transport import (
     planned_footprint_tiles, preflight_ingredient_transport,
@@ -274,75 +276,263 @@ def _split_plan_power(plan: dict) -> tuple[dict, dict]:
 # paired_mall_chemical-science-pack can hold the last passive-provider-chest
 # while waiting on sulfur (live s95034 deadlock).
 CHEMICAL_PACKET_RESERVATION_PRIORITY = 110
+#: Sulfur packets extend the opening oil cell. Its other packets (coal belt, power backbone,
+#: crude/water sources, refinery, plastic and their crude/petroleum pipelines) are the spine
+#: that per_packet_oil_precheck admits only as a whole.
+_OPENING_DOWNSTREAM_PACKET_PREFIX = "chemical_sulfur_"
+
+
+class OilPacketBlocked(MaterialShortage):
+    """per_packet_oil_precheck: ready packets were submitted; these short packets were skipped.
+
+    Still a ``material_shortage`` for every consumer of the stage's demand; each skipped packet
+    is a typed ``packet_blocked`` entry in ``details["packet_blocked"]`` naming its missing items.
+    """
+
+    def __init__(
+        self, blocked: list[dict], required: dict[str, int], available: dict[str, int],
+        submitted: list[str],
+    ) -> None:
+        super().__init__("chemical_oil_cell_packets", required, available)
+        self.blocked = blocked
+        self.details["packet_blocked"] = blocked
+        self.details["submitted_packets"] = submitted
+
+
+def _placement_key(action: dict) -> tuple | None:
+    kind = action.get("action_type")
+    if kind not in {"place_entity", "place_ghost", "place_tile_ghost"}:
+        return None
+    tile = kind == "place_tile_ghost"
+    return tile, action["tile" if tile else "entity"], action["position"]["x"], action["position"]["y"]
+
+
+def _packet_remaining(
+    client: RconClient, surface: str, force: str, plan: dict, charged: set[tuple],
+) -> dict[str, int]:
+    """Items a packet still owes, each shared placement charged to the first packet holding it."""
+    own = {**plan, "phases": [
+        {**phase, "actions": [action for action in phase["actions"] if _placement_key(action) not in charged]}
+        for phase in plan["phases"]
+    ]}
+    return (live_base.plan_construction_status(client, surface, force, own)["remaining"]
+            if hasattr(client, "command") else _ghost_materials(own))
+
+
+def _owned_ghosts(packets: list[tuple[str, dict]]) -> tuple[tuple[str, tuple[float, float]], ...]:
+    """This transaction's exact ghost placements: a replay's own ghosts are never foreign commitments."""
+    return tuple(
+        (str(action["entity"]), (action["position"]["x"], action["position"]["y"]))
+        for _name, plan in packets for phase in plan["phases"] for action in phase["actions"]
+        if action.get("action_type") == "place_ghost"
+    )
+
+
+def _precheck_oil_packets(
+    client: RconClient, surface: str, force: str, packets: list[tuple[str, dict]],
+    spine: set[str],
+) -> tuple[list[dict], dict[str, int], dict[str, int]]:
+    """Spine guard, then each downstream packet against the stock its submission could claim.
+
+    The spine keeps the all-or-nothing raw-stock check (a disconnected opening spine is never
+    half-submitted).  A downstream packet is admitted as the submission path would fund it: stock
+    less foreign ghost commitments (this transaction's exact ghosts keep their credit), less the
+    spine and every packet admitted before it, then the real allocator on a never-saved ledger
+    projection at the packets' reservation priority.  A short item that another reservation holds,
+    or that has no scheduled producer, blocks the packet as a ``packet_blocked`` entry that
+    charges nothing.
+    """
+    available = live_base.transferable_items(client, surface, force)
+    scheduled: dict[str, bool] = {}
+
+    def is_scheduled(item: str) -> bool:
+        if item not in scheduled:
+            scheduled[item] = construction_supply_chain_is_scheduled(client, surface, force, item)
+        return scheduled[item]
+
+    def keys(plans: list[dict]) -> set[tuple]:
+        return {key for plan in plans for phase in plan["phases"]
+                for key in map(_placement_key, phase["actions"]) if key is not None}
+
+    charged: set[tuple] = set()
+    spine_plans = [plan for name, plan in packets if name in spine]
+    spine_bill = _packet_remaining(client, surface, force, _merge(*spine_plans), charged) if spine_plans else {}
+    unscheduled = {item: count for item, count in spine_bill.items()
+                   if available.get(item, 0) < count and not is_scheduled(item)}
+    if unscheduled:
+        # Never half-submit a disconnected opening spine.
+        raise MaterialShortage("chemical_oil_cell_packets", unscheduled, available)
+    charged |= keys(spine_plans)
+    pending = (live_base.pending_construction_items(client, surface, force, exclude=_owned_ghosts(packets))
+               if hasattr(client, "command") else {})
+    spent = Counter(spine_bill)
+    budget = {item: max(0, count - pending.get(item, 0) - spent.get(item, 0)) for item, count in available.items()}
+    ledger = active_material_ledger()
+    projection = ledger.projection() if ledger is not None else None
+    for name in spine if projection is not None else ():
+        projection.complete(name)  # charged to the budget: submitted packets hold nothing more
+    blocked: list[dict] = []
+    wanted: Counter[str] = Counter()
+    held_elsewhere_counts: dict[str, int] = {}
+    for name, plan in packets:
+        if name in spine:
+            continue
+        bill = _packet_remaining(client, surface, force, plan, charged)
+        before = projection.projects.get(name) if projection is not None else None
+        if bill and projection is not None:
+            reserved = projection.declare(
+                name, bill, budget, priority=CHEMICAL_PACKET_RESERVATION_PRIORITY, **reservation_metadata(plan),
+            ).reserved
+            other_reserved: Counter[str] = Counter()
+            for other in projection.projects.values():
+                if other.project_id != name and projection.project_is_active(other.project_id):
+                    other_reserved.update(other.reserved)
+            held_elsewhere = {item for item, count in other_reserved.items() if count > 0}
+        else:
+            reserved = {item: min(count, budget.get(item, 0)) for item, count in bill.items()}
+            other_reserved = Counter()
+            held_elsewhere = set()
+        unfunded = {item: count for item, count in bill.items()
+                    if reserved.get(item, 0) < count and (item in held_elsewhere or not is_scheduled(item))}
+        if unfunded:
+            blocked.append({"code": "packet_blocked", "packet": name, "missing": {
+                item: count - reserved.get(item, 0) for item, count in sorted(unfunded.items())}})
+            wanted.update(unfunded)
+            for item in unfunded:
+                held_elsewhere_counts[item] = max(held_elsewhere_counts.get(item, 0), other_reserved.get(item, 0))
+            if projection is not None:  # not submitted this pass: its ledger record stays as it was
+                if before is None:
+                    projection.projects.pop(name, None)
+                else:
+                    projection.projects[name] = before
+            continue
+        charged |= keys([plan])
+        spent.update(bill)
+        budget = {item: max(0, count - bill.get(item, 0)) for item, count in budget.items()}
+        if projection is not None:
+            projection.complete(name)
+    required = {
+        item: spent.get(item, 0) + pending.get(item, 0) + held_elsewhere_counts.get(item, 0) + count
+        for item, count in sorted(wanted.items())
+    }
+    return blocked, required, available
+
+
+def _submit_oil_packet(
+    client: RconClient, bridge: GameBridge, surface: str, force: str, name: str, packet: dict,
+    emit: Callable[[str], None], reserved: set,
+) -> bool:
+    """Submit one packet (landfill first); False when it has no construction to place."""
+    landfill, construction = _separate_landfill_ghosts(packet)
+    if landfill is not None:
+        landfill["surface"], landfill["force"] = surface, force
+        _submit(
+            client, bridge, surface, landfill, f"{name}_foundation", emit,
+            reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
+            stage_coverage=lambda plan=landfill: _ensure_plan_construction_coverage(
+                client, bridge, surface, force, plan, emit,
+                reserved_tiles=reserved,
+            ),
+        )
+        remaining = _wait_for_ghosts(
+            client, surface, force, _area(landfill),
+            include_entity_ghosts=False,
+        )
+        if remaining:
+            raise StuckError(
+                f"{name} landfill foundation has {remaining} ghost(s) "
+                "remaining; refusing to place pipes on water"
+            )
+    if not construction["phases"]:
+        return False
+    construction["surface"], construction["force"] = surface, force
+    ghost_count = sum(
+        1 for phase in construction["phases"]
+        for action in phase["actions"]
+        if action.get("action_type") == "place_ghost"
+    )
+    emit(f"  OIL PACKET: releasing {name} ({ghost_count} ghost(s))")
+    _submit(
+        client, bridge, surface, construction, name, emit,
+        reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
+        stage_coverage=lambda plan=construction: _ensure_plan_construction_coverage(
+            client, bridge, surface, force, plan, emit,
+            reserved_tiles=reserved,
+        ),
+    )
+    return True
 
 
 def _submit_oil_cell_packets(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     packets: list[tuple[str, dict]], emit: Callable[[str], None], *,
     after_packet: Callable[[str], None] | None = None,
+    spine: Collection[str] | None = None,
 ) -> None:
-    """Ghost independent oil packets as soon as each material chain is ready."""
+    """Ghost independent oil packets as soon as each material chain is ready.
+
+    ``spine`` names the packets per_packet_oil_precheck admits only together; None (every
+    caller but the opening cell) keeps all packets one all-or-nothing precheck.
+    """
+    from orchestrator.autonomous_builder import _session_lever
+
     future = _merge(*(plan for _name, plan in packets))
     reserved = planned_footprint_tiles(future) | {
         tuple(tile) for tile in future.get("reserved_tiles", ())
     }
-    required = (live_base.plan_construction_status(client, surface, force, future)["remaining"]
-                if hasattr(client, "command") else _ghost_materials(future))
-    available = live_base.transferable_items(client, surface, force)
-    unscheduled = {
-        item: count for item, count in required.items()
-        if available.get(item, 0) < count
-        and not construction_supply_chain_is_scheduled(
-            client, surface, force, item,
-        )
-    }
-    if unscheduled:
-        # Do not leave a remote district half-submitted. Once every missing
-        # item has a complete production chain, individual packets may be
-        # ghosted immediately and construction can overlap production.
-        raise MaterialShortage(
-            "chemical_oil_cell_packets", unscheduled, available,
-        )
+    blocked: list[dict] = []
+    downstream: set[str] = set()
+    if _session_lever("per_packet_oil_precheck"):
+        names = {name for name, _plan in packets}
+        spine_names = names if spine is None else names & set(spine)
+        downstream = names - spine_names
+        blocked, blocked_required, available = _precheck_oil_packets(client, surface, force, packets, spine_names)
+        for entry in blocked:
+            emit(f"  OIL PACKET BLOCKED: {entry['packet']} short "
+                 + ", ".join(f"{item}={count}" for item, count in entry["missing"].items())
+                 + "; ready packets continue")
+    else:
+        required = (live_base.plan_construction_status(client, surface, force, future)["remaining"]
+                    if hasattr(client, "command") else _ghost_materials(future))
+        available = live_base.transferable_items(client, surface, force)
+        unscheduled = {
+            item: count for item, count in required.items()
+            if available.get(item, 0) < count
+            and not construction_supply_chain_is_scheduled(
+                client, surface, force, item,
+            )
+        }
+        if unscheduled:
+            # Do not leave a remote district half-submitted. Once every missing
+            # item has a complete production chain, individual packets may be
+            # ghosted immediately and construction can overlap production.
+            raise MaterialShortage(
+                "chemical_oil_cell_packets", unscheduled, available,
+            )
+    skipped = {entry["packet"] for entry in blocked}
+    submitted: list[str] = []
     for name, packet in packets:
-        landfill, construction = _separate_landfill_ghosts(packet)
-        if landfill is not None:
-            landfill["surface"], landfill["force"] = surface, force
-            _submit(
-                client, bridge, surface, landfill, f"{name}_foundation", emit,
-                reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
-                stage_coverage=lambda plan=landfill: _ensure_plan_construction_coverage(
-                    client, bridge, surface, force, plan, emit,
-                    reserved_tiles=reserved,
-                ),
-            )
-            remaining = _wait_for_ghosts(
-                client, surface, force, _area(landfill),
-                include_entity_ghosts=False,
-            )
-            if remaining:
-                raise StuckError(
-                    f"{name} landfill foundation has {remaining} ghost(s) "
-                    "remaining; refusing to place pipes on water"
-                )
-        if not construction["phases"]:
+        if name in skipped:
             continue
-        construction["surface"], construction["force"] = surface, force
-        ghost_count = sum(
-            1 for phase in construction["phases"]
-            for action in phase["actions"]
-            if action.get("action_type") == "place_ghost"
-        )
-        emit(f"  OIL PACKET: releasing {name} ({ghost_count} ghost(s))")
-        _submit(
-            client, bridge, surface, construction, name, emit,
-            reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
-            stage_coverage=lambda plan=construction: _ensure_plan_construction_coverage(
-                client, bridge, surface, force, plan, emit,
-                reserved_tiles=reserved,
-            ),
-        )
-        if after_packet is not None:
+        try:
+            built = _submit_oil_packet(client, bridge, surface, force, name, packet, emit, reserved)
+        except MaterialShortage as shortage:
+            if name not in downstream:
+                raise
+            # The submission path refused an admitted downstream packet: report it like a
+            # precheck block and keep the remaining ready packets moving.
+            missing = {item: count - shortage.available.get(item, 0) for item, count in shortage.required.items()
+                       if count > shortage.available.get(item, 0)} or dict(shortage.required)
+            blocked.append({"code": "packet_blocked", "packet": name, "missing": dict(sorted(missing.items()))})
+            for item, count in shortage.required.items():
+                blocked_required[item] = max(blocked_required.get(item, 0), count)
+            emit(f"  OIL PACKET BLOCKED: {name} refused at submission ({shortage}); ready packets continue")
+            continue
+        submitted.append(name)
+        if built and after_packet is not None:
             after_packet(name)
+    if blocked:
+        raise OilPacketBlocked(blocked, dict(sorted(blocked_required.items())), available, submitted)
 
 
 def _link_corridor_tiles(links: list[tuple[str, dict]]) -> set[tuple[int, int]]:
@@ -1792,6 +1982,7 @@ def _execute_opening_oil_cell(
             )
             if name == "chemical_power_backbone" else None
         ),
+        spine=[name for name, _plan in packets if not name.startswith(_OPENING_DOWNSTREAM_PACKET_PREFIX)],
     )
 
     service_plans = [

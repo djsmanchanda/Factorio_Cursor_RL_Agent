@@ -159,13 +159,19 @@ def compact_mall_project_bill(
         # the requester and substation.
         bill["requester-chest"] -= 1
         bill["substation"] -= 1
-    for ingredient, amount in zip(
-        spec["ingredients"], spec["amounts"], strict=True,
-    ):
-        bill[ingredient] += math.ceil(amount)
+    bill.update(compact_mall_first_craft(recipe))
     return dict(sorted(
         (item, count) for item, count in bill.items() if count > 0
     ))
+
+
+def compact_mall_first_craft(recipe: str) -> dict[str, int]:
+    """The one craft of ingredients a compact cell's bill carries beside its hardware."""
+    spec = LINE_RECIPES[recipe]
+    first: Counter[str] = Counter()
+    for ingredient, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
+        first[ingredient] += math.ceil(amount)
+    return dict(sorted(first.items()))
 
 
 def mall_slot_count(
@@ -1521,6 +1527,11 @@ def _paired_mall_plan(
         fill_chest=fill_chest or recipe in {"iron-gear-wheel", "copper-cable"},
         shared_provider=False, **layout_options,
     )
+
+
+def paired_mall_cell_plan(recipe: str, reference_point: Point, allocation: tuple[Point, str]) -> dict:
+    """The placement geometry of one claimed paired half, for readback of what is installed."""
+    return _paired_mall_plan(recipe, reference_point, allocation)
 
 
 def _quad_mall_plan(

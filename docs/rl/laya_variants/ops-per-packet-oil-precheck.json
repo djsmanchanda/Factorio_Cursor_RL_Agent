@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-per-packet-oil-precheck",
+  "description": "Single factor ops_per_packet_oil_precheck: the opening oil cell's spine (coal belt, power backbone, crude/water sources, refinery, plastic and their crude/petroleum pipelines) still passes one all-or-nothing material precheck; each downstream sulfur packet is then admitted alone against the stock its submission could claim (stock less foreign pending ghosts, the spine and earlier admitted packets, then the real allocator on a never-saved ledger projection at packet priority), so funded or scheduled-and-unheld packets submit while any other short packet, or one the submission gate still refuses, is skipped and reported as a typed packet_blocked entry (packet and missing items) on the stage's material_shortage. Other oil callers keep one all-or-nothing precheck. Targets M6.2 (one short downstream item blocked every ready oil packet).",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_per_packet_oil_precheck": true
+  }
+}

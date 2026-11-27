@@ -291,6 +291,8 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert session.expose_chemical_ladder_rungs_enabled is False
     assert (session.power_shortfall_unlocks_power_district_enabled, session.steel_demand_unlocks_promotion_enabled,
             session.expandable_mall_grid_enabled) == (False, False, False)
+    assert (session.release_placed_mall_bill_enabled, session.dependency_depth_reservations_enabled,
+            session.per_packet_oil_precheck_enabled) == (False, False, False)
     assert (session.main_geometry_safety_enabled, session.main_full_semantics_enabled,
             session.main_behavior_overrides_enabled) == (False, False, ())
 
@@ -388,6 +390,22 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert any(
         "levers armed: ops_power_shortfall_unlocks_power_district, ops_steel_demand_unlocks_promotion, "
         "ops_expandable_mall_grid" in line for line in gate_messages
+    )
+
+    reservations = _LeverSession()
+    reservation_messages: list[str] = []
+    _run_with_settings(
+        tmp_path,
+        Settings(max_game_ticks=540000, max_wall_seconds=6000, ops_release_placed_mall_bill=True,
+                 ops_dependency_depth_reservations=True, ops_per_packet_oil_precheck=True),
+        reservation_messages.append, reservations,
+    )
+    assert (reservations.release_placed_mall_bill_enabled, reservations.dependency_depth_reservations_enabled,
+            reservations.per_packet_oil_precheck_enabled, reservations.expandable_mall_grid_enabled) == (
+        True, True, True, False)
+    assert any(
+        "levers armed: ops_release_placed_mall_bill, ops_dependency_depth_reservations, "
+        "ops_per_packet_oil_precheck" in line for line in reservation_messages
     )
 
 

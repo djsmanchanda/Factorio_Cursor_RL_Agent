@@ -146,6 +146,14 @@ class Settings:
     ops_power_shortfall_unlocks_power_district: bool = False
     ops_steel_demand_unlocks_promotion: bool = False
     ops_expandable_mall_grid: bool = False
+    # Reservation lifecycle levers (docs/rl/laya_variants/README.md), each one factor:
+    # ops-release-placed-mall-bill hands a placed paired-mall half's installed hardware back and
+    # holds only its first-craft reserve; ops-dependency-depth-reservations funds upstream
+    # producers before their consumers; ops-per-packet-oil-precheck admits ready oil packets
+    # behind the opening spine and reports a short one as packet_blocked.
+    ops_release_placed_mall_bill: bool = False
+    ops_dependency_depth_reservations: bool = False
+    ops_per_packet_oil_precheck: bool = False
 
     def __post_init__(self):
         from orchestrator.session_semantics import parse_main_behavior_overrides
