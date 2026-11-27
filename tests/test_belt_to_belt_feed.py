@@ -189,6 +189,21 @@ def test_the_chest_shaped_bridges_do_need_them() -> None:
     )["inserter"] == 2
 
 
+def test_chest_bridge_does_not_run_over_its_destination_inserter() -> None:
+    from planners.plan_validation import validate_no_collisions
+
+    # Copper-plate feed at tick 865772: the north approach crossed its own
+    # unloading inserter before reaching the last belt tile.
+    actions = bridge_chest_to_chest(
+        (95.5, 22.5), (-33.5, -38.5),
+        exit_direction="west", entry_direction="north", belt_type="transport-belt",
+    )
+
+    validate_no_collisions([("chest bridge", {"phases": [{"actions": actions}]})])
+    assert any(action["entity"] == "transport-belt"
+               and action["position"] == {"x": -33.5, "y": -40.5} for action in actions)
+
+
 def test_chest_to_inline_belt_has_only_the_source_inserter() -> None:
     actions = bridge_chest_to_belt(
         (0.5, 0.5), (20.5, 0.5),
