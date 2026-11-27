@@ -289,6 +289,8 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert session.loan_input_recovery_enabled is False
     assert session.no_hidden_extend_substitution_enabled is False
     assert session.expose_chemical_ladder_rungs_enabled is False
+    assert (session.power_shortfall_unlocks_power_district_enabled, session.steel_demand_unlocks_promotion_enabled,
+            session.expandable_mall_grid_enabled) == (False, False, False)
     assert (session.main_geometry_safety_enabled, session.main_full_semantics_enabled,
             session.main_behavior_overrides_enabled) == (False, False, ())
 
@@ -371,6 +373,21 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert any(
         "levers armed: ops_main_full_semantics, main_behavior_overrides=bridge_hop_lattice" in line
         for line in semantics_messages
+    )
+
+    gates = _LeverSession()
+    gate_messages: list[str] = []
+    _run_with_settings(
+        tmp_path,
+        Settings(max_game_ticks=540000, max_wall_seconds=6000, ops_power_shortfall_unlocks_power_district=True,
+                 ops_steel_demand_unlocks_promotion=True, ops_expandable_mall_grid=True),
+        gate_messages.append, gates,
+    )
+    assert (gates.power_shortfall_unlocks_power_district_enabled, gates.steel_demand_unlocks_promotion_enabled,
+            gates.expandable_mall_grid_enabled, gates.no_hidden_extend_substitution_enabled) == (True, True, True, False)
+    assert any(
+        "levers armed: ops_power_shortfall_unlocks_power_district, ops_steel_demand_unlocks_promotion, "
+        "ops_expandable_mall_grid" in line for line in gate_messages
     )
 
 

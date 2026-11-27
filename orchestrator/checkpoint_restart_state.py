@@ -71,6 +71,7 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
     logs = Path(script_output).parent / "logs"
     material = logs / "deterministic-material-reservations" / f"{episode_id}.json"
     return {"material_reservations": material,
+            "mall_overflow": material.with_suffix(".mall-overflow.json"),
             "steel_seed": material.with_suffix(".steel-seed.json"),
             "steel_district": material.with_suffix(".steel-district.json"),
             "research_labs": material.with_suffix(".research-labs.json"),
@@ -139,6 +140,21 @@ def _validate_research_labs(data: bytes) -> None:
             raise ValueError("Owned research lab count exceeds controller limit")
 
 
+def _validate_mall_overflow(data: bytes, episode_id: str) -> None:
+    record = json.loads(data)
+    if not isinstance(record, dict) or set(record) != {"version", "episode_id", "surface", "force", "cells"}:
+        raise ValueError("Invalid owned mall overflow record")
+    if (type(record["version"]) is not int or record["version"] != 1
+            or record["episode_id"] != episode_id
+            or record["surface"] != SURFACE or record["force"] != FORCE):
+        raise ValueError("Invalid owned mall overflow scope")
+    cells = record["cells"]
+    if (not isinstance(cells, list) or len(cells) > 256
+            or any(not isinstance(cell, list) or len(cell) != 2 or type(cell[0]) is not int or type(cell[1]) is not int
+                   for cell in cells)):
+        raise ValueError("Invalid owned mall overflow cells")
+
+
 def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> None:
     if role == "operation_invocations":
         decode_record(data, name, episode_id)
@@ -146,6 +162,8 @@ def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> Non
         decode_gate_retries(data, episode_id)
     elif role == "research_labs":
         _validate_research_labs(data)
+    elif role == "mall_overflow":
+        _validate_mall_overflow(data, episode_id)
     else:
         json.loads(data)
 
@@ -171,6 +189,8 @@ def _read_sidecars(registry: dict[str, Path], episode_id: str) -> dict:
                 raise ValueError(f"Invalid {role} sidecar: {entry}: {error}") from error
             entries[entry.name] = {"sha256": hashlib.sha256(data).hexdigest(),
                                    "base64": base64.b64encode(data).decode("ascii")}
+        if role == "mall_overflow" and not entries:
+            continue
         result[role] = entries
     return result
 
@@ -330,14 +350,15 @@ def plan_sidecars(bundle: dict, script_output: Path, *, episode_id: str) -> list
         raise ValueError("Restart version or scope mismatch")
     registry = sidecar_registry(script_output, episode_id)
     sidecars = bundle.get("sidecars")
-    expected_roles = set(registry)
+    required_roles = set(registry) - {"mall_overflow"}
     if bundle['version'] < 5:
-        expected_roles.remove('research_labs')
+        required_roles.remove('research_labs')
     if bundle['version'] < 4:
-        expected_roles.remove('loan_gate_retries')
+        required_roles.remove('loan_gate_retries')
     if bundle['version'] < 3:
-        expected_roles.remove('operation_invocations')
-    if not isinstance(sidecars, dict) or set(sidecars) != expected_roles:
+        required_roles.remove('operation_invocations')
+    allowed_roles = required_roles | ({"mall_overflow"} if bundle["version"] >= 5 else set())
+    if not isinstance(sidecars, dict) or not (required_roles <= set(sidecars) <= allowed_roles):
         raise ValueError("Incomplete sidecar registry")
     pending = []
     total = 0

@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-expandable-mall-grid",
+  "description": "Single factor ops_expandable_mall_grid: after advanced circuits, once neither fixed paired-mall bank (3 columns x 10 rows) has a legal half, the allocator takes empty sites in bounded overflow rows (up to 10 rows past the fixed grid's last row) at the same cell pitch and geometry, each with its own substation and the same footprint, collision, reserved-patch and reserved-district checks. Each placed overflow cell is recorded beside the run's material ledger; only owned cells join counts, lookup, borrowing, upgrades and substation discovery. Targets C7-C9 recipe breadth.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_expandable_mall_grid": true
+  }
+}

@@ -47,6 +47,14 @@ class OperationSessionConfig:
     # Clean operation boundary: a missing chemical-ladder rung is a typed ``chemical_rung_required``
     # deferral Laya can choose to produce, not a hidden predecessor loan or ``ensure_produced`` recursion.
     expose_chemical_ladder_rungs: bool = False
+    # AC-phase gate levers: each keys one gate that waits for advanced-circuit production to a
+    # measured fact.  A measured generation shortfall admits power construction before AC.
+    power_shortfall_unlocks_power_district: bool = False
+    # Requested steel above the compact seed's capacity admits district promotion before AC. The
+    # iron line must still have capacity for the district's draw.
+    steel_demand_unlocks_promotion: bool = False
+    # A full fixed 3x10 paired-mall grid grows bounded overflow rows at the same pitch (post-AC).
+    expandable_mall_grid: bool = False
     # Read by the session itself (bridge district ledger), never by the builder.
     district_clearance: bool = False
     # Merged-main builder behaviours (session_semantics.BEHAVIORS), each following integrate by

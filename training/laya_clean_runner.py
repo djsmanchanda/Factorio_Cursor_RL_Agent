@@ -139,6 +139,13 @@ class Settings:
     # ops-expose-chemical-rungs: a missing chemical-ladder rung is a typed chemical_rung_required
     # deferral, offered as an explicit produce option instead of a hidden rung loan or recursion.
     ops_expose_chemical_ladder_rungs: bool = False
+    # AC-phase gate levers (docs/rl/laya_variants/README.md), each one factor:
+    # ops-power-shortfall-gate builds generation before advanced circuits on a measured shortfall;
+    # ops-steel-demand-promotion promotes the steel district when requested steel exceeds the seed
+    # and iron covers the district; ops-expandable-mall-grid adds bounded overflow mall rows post-AC.
+    ops_power_shortfall_unlocks_power_district: bool = False
+    ops_steel_demand_unlocks_promotion: bool = False
+    ops_expandable_mall_grid: bool = False
 
     def __post_init__(self):
         from orchestrator.session_semantics import parse_main_behavior_overrides

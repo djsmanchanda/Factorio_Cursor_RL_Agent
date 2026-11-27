@@ -1041,11 +1041,57 @@ def declare_plastic_target(session: Any, board: Mapping | None, declared: dict) 
         pass
 
 
+# A promotion refusal that only new demand can change; any other failed attempt is still under way (resume).
+STEEL_PROMOTION_TERMINAL = frozenset({"steel_promotion_within_seed", "steel_promotion_no_seed"})
+
+
+def steel_promotion_option(results: list[dict], last_code: str, stock: Mapping[str, int] | None,
+                           short: Mapping[str, int], levels: Mapping[str, int], transactions: Mapping | None,
+                           prerequisites: Mapping[str, dict]) -> dict | None:
+    """ops_steel_demand_unlocks_promotion: once the seed stands, offer its promotion to the six-furnace district.
+
+    Offered for real unmet steel demand (a bill's shortfall, a selected transaction's missing steel, a named
+    prerequisite) or to resume a promotion whose last attempt is still under way, until one succeeds. The
+    tooling weighs the target against the seed's capacity and the iron line and refuses typed
+    (``needs_extend`` names iron-plate), so the menu carries the demand, never the decision.
+    """
+    steel = [r for r in results if r["operation"] == "steel"]
+    if not any(r.get("ok") for r in steel) or any(r.get("ok") and (r.get("params") or {}).get("promote")
+                                                  for r in steel):
+        return None
+    have = int((stock or {}).get("steel-plate", 0))
+    missing = int(short.get("steel-plate", 0))
+    target = int(levels.get("steel-plate", have + missing)) if missing > 0 else 0
+    for transaction in (transactions or {}).values():
+        lack = 0 if transaction.get("error") or transaction.get("complete") else int(
+            (transaction.get("missing") or {}).get("steel-plate", 0))
+        if lack > 0:
+            missing = max(missing, lack)
+            target = max(target, int((transaction.get("stock_levels") or {}).get("steel-plate", have + lack)))
+    named = prerequisites.get("steel-plate")
+    if named and int(named["target"]) > have:
+        missing = max(missing, int(named["target"]) - have)
+        target = max(target, int(named["target"]))
+    last = steel[-1]
+    attempt = last.get("params") or {}
+    resuming = bool(attempt.get("promote")) and not last.get("ok") and last.get("code") not in STEEL_PROMOTION_TERMINAL
+    if missing <= 0 and not resuming:
+        return None
+    if resuming:
+        target = max(target, int(attempt.get("stock_target") or 0))
+    return {"option_id": "op.steel.promote", "family": "steel", "product": "steel-plate",
+            "need_id": "stock:steel-plate",
+            "summary": f"promote the steel seed to the six-furnace district for {target} steel",
+            "params": {"stock_target": max(1, target), "promote": True},
+            "features": {"goal_need": missing > 0, "last_code": last_code, "waiting": in_progress(last_code),
+                         "steel_missing": missing, "resuming": resuming}}
+
+
 def compile_options(board: Mapping, results: list[dict], tick: int | None = None, recipes: Mapping | None = None,
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
-                    *, filter_fluid_shortages: bool = False) -> dict:
+                    *, filter_fluid_shortages: bool = False, steel_promotion: bool = False) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1158,6 +1204,11 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         "need_id": "stock:steel-plate", "summary": "build the compact steel seed", "params": {},
                         "features": {"goal_need": True, "last_code": codes.get(("steel", None), "new"),
                                      "waiting": in_progress(codes.get(("steel", None)))}})
+    if steel_promotion:
+        promotion = steel_promotion_option(results, codes.get(("steel", None), "new"), stock, short,
+                                           shortage_levels(current_materials), transactions, prerequisites)
+        if promotion is not None:
+            options.append(promotion)
     # Standing bootstrap-mall slots (gear, cable, circuit, belt): which first is Laya's choice. Legal once the
     # starters for every plate in the item's chain exist; while a goal plate is short of materials they serve it.
     from orchestrator.baseline_production import baseline_build_order
@@ -1454,6 +1505,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
+    session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
+    session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
+    session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
     session.main_geometry_safety_enabled = settings.ops_main_geometry_safety
     session.main_full_semantics_enabled = settings.ops_main_full_semantics
     session.main_behavior_overrides_enabled = parse_main_behavior_overrides(settings.main_behavior_overrides)
@@ -1472,6 +1526,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
+            ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
+            ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
+            ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
             ("ops_main_geometry_safety", settings.ops_main_geometry_safety),
             ("ops_main_full_semantics", settings.ops_main_full_semantics),
             (f"main_behavior_overrides={settings.main_behavior_overrides}", settings.main_behavior_overrides),
@@ -1708,7 +1765,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               transactions=(economics or {}).get("transactions"),
                                               foundations=getattr(session, "foundation_facts", None),
                                               filter_fluid_shortages=(settings.ops_solid_fluid_filter or
-                                                  getattr(session, "filter_fluid_shortages_enabled", False))),
+                                                  getattr(session, "filter_fluid_shortages_enabled", False)),
+                                              steel_promotion=settings.ops_steel_demand_unlocks_promotion),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
         if settings.production_service:
             menu = add_c6_consumer_options(menu, phase, facts)

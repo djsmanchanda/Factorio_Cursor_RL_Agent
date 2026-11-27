@@ -106,7 +106,10 @@ def test_no_repeat_variant_lowers_steel_after_two_same_failures():
 @pytest.mark.parametrize("name, setting", [("ops-no-hidden-extend", "ops_no_hidden_extend_substitution"),
                                            ("ops-expose-chemical-rungs", "ops_expose_chemical_ladder_rungs"),
                                            ("ops-main-geometry-safety", "ops_main_geometry_safety"),
-                                           ("ops-main-full-semantics", "ops_main_full_semantics")])
+                                           ("ops-main-full-semantics", "ops_main_full_semantics"),
+                                           ("ops-power-shortfall-gate", "ops_power_shortfall_unlocks_power_district"),
+                                           ("ops-steel-demand-promotion", "ops_steel_demand_unlocks_promotion"),
+                                           ("ops-expandable-mall-grid", "ops_expandable_mall_grid")])
 def test_operation_boundary_variants_change_one_default_off_setting(name, setting):
     variant = load_variant(ROOT / f"docs/rl/laya_variants/{name}.json")
     assert variant["variant_id"] == name and set(variant["settings"]) == {setting}

@@ -86,6 +86,42 @@ What a variant may change:
   behaviours for bisection. The protected Nov 18 starter-chest return
   (`starter_provider_retention`) never flips. Default off; the runner logs the
   armed settings on its `LEVER:` line.
+- **AC-phase gate levers (2026-11-27):** three single-factor arms. Each
+  removes one September gate's wait for advanced-circuit production and uses a
+  measured fact instead. All are default off; each logs its gate line and
+  appears on the runner's `LEVER:` line.
+  - `settings.ops_power_shortfall_unlocks_power_district`
+    (`ops-power-shortfall-gate`): before AC, power-district construction
+    proceeds only on a strict measured shortfall: load > 0 and
+    1.25 × load > firm + 0.7 × solar, with the measured one-minute load and no
+    load floor or tolerance. Firm generation includes any steam bridge. Zero
+    load, equality, healthy headroom, and missing or malformed telemetry keep
+    `POWER DISTRICT DEFERRED`. The arm logs `POWER SHORTFALL GATE`.
+  - `settings.ops_steel_demand_unlocks_promotion`
+    (`ops-steel-demand-promotion`): before AC, the compact steel seed is
+    promoted to the six-furnace district when unmet steel demand exceeds five
+    minutes of seed output. Unmet demand is requested stock above live steel
+    plus open, unreserved steel bills. The built iron line must also cover the
+    district's draw: 6 furnaces and 8 drills. After the seed succeeds, the ops
+    menu offers `op.steel.promote` (`steel` with `promote` and the real steel
+    target from bills, transactions or named prerequisites), and keeps it
+    offered to resume an unfinished promotion until one succeeds. An explicit
+    request is refused with a type, never answered with the seed's output:
+    `needs_extend` names iron-plate when iron is short, and
+    `steel_promotion_within_seed` means demand is within the seed's capacity.
+    The arm logs `STEEL DEMAND GATE`.
+  - `settings.ops_expandable_mall_grid` (`ops-expandable-mall-grid`): after
+    AC, once neither fixed paired-mall bank (3 × 10 grid) has a legal half,
+    the allocator takes empty sites in up to 10 overflow rows past the fixed
+    grid's last row. Overflow cells use the same pitch, layout and an own
+    substation, and pass the same footprint, collision, reserved-patch and
+    reserved-district checks. The run records each overflow cell it places in
+    `<ledger>.mall-overflow.json`, beside the run's material ledger and scoped
+    to its episode, surface and force. Only those owned cells join counts,
+    lookup, borrowing, upgrade areas and substation discovery. Hardware on an
+    unclaimed overflow site is never paired with or counted. Without the run's
+    ledger, no overflow is offered. The demand bank and pre-AC caps are
+    unchanged.
 
 Windows:
 

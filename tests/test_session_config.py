@@ -11,11 +11,12 @@ from orchestrator.session_config import OperationSessionConfig, active_session_c
 from training.laya_clean_runner import Settings
 
 # Every lever wired from Settings.ops_<name> into the session (HEAD ff337f12 plus the Wave 2B
-# clean-boundary levers), all default-off.
+# clean-boundary levers and the Wave 3A AC-phase gate levers), all default-off.
 HEAD_LEVERS = (
     "ac_loan_unlocks_slots", "oil_kit_caps", "kit_loan_promotion", "ac_consumer_batch", "engine_batch",
     "ladder_placed_rungs", "ac_kit_promotion", "fast_loan_poll", "post_ac_finite_batch",
     "loan_input_recovery", "no_hidden_extend_substitution", "expose_chemical_ladder_rungs",
+    "power_shortfall_unlocks_power_district", "steel_demand_unlocks_promotion", "expandable_mall_grid",
     "district_clearance",
 )
 # Wave 2C merged-main selection (session_semantics): by default every behaviour follows integrate.
