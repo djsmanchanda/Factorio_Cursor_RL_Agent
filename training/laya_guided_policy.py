@@ -125,30 +125,31 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
     any_science_produced = any(
         int(produced_science.get(pack) or 0) > 0 or pack in made for pack in _SCIENCE_PACK_PREREQS
     )
+    _SUPPLY_FAMILIES = ("produce", "production_service")
     menu_produce_items = {
-        o.get("product") for o in menu["options"] if o.get("family") == "produce" and o.get("product")
+        o.get("product") for o in menu["options"] if o.get("family") in _SUPPLY_FAMILIES and o.get("product")
     }
     goal_prereq_map: dict[str, set[str]] = {}
     prereq_to_goals: dict[str, set[str]] = {}
     for option in menu["options"]:
-        if option.get("family") != "produce":
+        if option.get("family") not in _SUPPLY_FAMILIES:
             continue
         prod = option.get("product")
         if not prod:
             continue
-        if prod in goal_items:
+        if prod in goal_items and prod in _SCIENCE_PACK_PREREQS:
             unmet_deps = {dep for dep in _transitive_prereqs(prod) if dep in menu_produce_items and dep not in made}
             if unmet_deps:
                 goal_prereq_map.setdefault(prod, set()).update(unmet_deps)
                 for dep in unmet_deps:
                     prereq_to_goals.setdefault(dep, set()).add(prod)
         for parent in (option.get("features") or {}).get("prerequisite_for") or ():
-            if parent in goal_items and prod not in made:
+            if parent in goal_items and parent in _SCIENCE_PACK_PREREQS and prod not in made:
                 goal_prereq_map.setdefault(parent, set()).add(prod)
                 prereq_to_goals.setdefault(prod, set()).add(parent)
 
     def _is_missing_science(product: str | None, family: str) -> bool:
-        if not any_science_produced or family != "produce" or not product:
+        if not any_science_produced or family not in _SUPPLY_FAMILIES or not product:
             return False
         if product in _SCIENCE_PACK_PREREQS:
             return int(produced_science.get(product) or 0) == 0 and product not in made
@@ -160,7 +161,7 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
         need = option.get("need_id", "wait")
         item = need.split(":", 1)[1] if ":" in need else None
         product = option.get("product")
-        is_produce = option["family"] == "produce"
+        is_produce = option["family"] in _SUPPLY_FAMILIES
         features[option["option_id"]] = {
             "need": need, "family": option["family"], "power": option.get("power"), "product": product,
             "condition": conditions.get(need), "phase": phase, "in_bottleneck": item in in_chain,
