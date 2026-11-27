@@ -201,7 +201,7 @@ def main(argv=None) -> int:
                 log(f"LIVE: game unpaused at speed {speed:g}; decisions are taken while the factory runs")
             if args.policy == "guided" and policy_options.get("model_path"):
                 from training.laya_offline_policy import LearnedOptionPolicy
-                model_path = Path(policy_options["model_path"])
+                model_path = Path(policy_options["model_path"]).expanduser()
                 if not model_path.is_absolute():
                     model_path = ROOT / model_path
                 learned_opts = {k: v for k, v in policy_options.items() if k != "model_path"}
