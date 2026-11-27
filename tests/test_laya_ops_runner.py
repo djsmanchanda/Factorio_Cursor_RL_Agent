@@ -103,6 +103,92 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     assert all(r["outcome"]["timing"]["observation_wall_seconds"] >= 0 for r in rows)
 
 
+def test_decision_loop_timing_accounts_for_writes_waits_and_early_exit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from orchestrator import research_operations
+    from training import laya_clean_runner, laya_ops_runner
+
+    wall = cpu = 0
+
+    def charge(seconds, cpu_seconds=0):
+        nonlocal wall, cpu
+        wall += seconds
+        cpu += cpu_seconds
+
+    monkeypatch.setattr(laya_ops_runner, "time", SimpleNamespace(monotonic=lambda: wall, thread_time=lambda: cpu))
+
+    def charge_call(module, name, seconds, cpu_seconds=0):
+        original = getattr(module, name)
+
+        def measured(*args, **kwargs):
+            charge(seconds, cpu_seconds)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, measured)
+
+    charge_call(laya_ops_runner, "_append", 7, 1)
+    charge_call(laya_clean_runner, "_append", 11, 2)
+    charge_call(laya_ops_runner, "compile_options", 3, 3)
+    charge_call(FakeWorld, "query", 2)
+    charge_call(FakeWorld, "advance", 20)
+    charge_call(FakeSession, "run", 5, 2)
+
+    def research_reports(*args, **kwargs):
+        charge(4, 1)
+        return {"error": "synthetic unavailable reports"}
+
+    monkeypatch.setattr(research_operations, "collect_research_reports", research_reports)
+
+    class FixedPolicy(GuidedPolicy):
+        choices = iter(("op.reserve_steel_seed", "wait.300"))
+
+        def choose(self, state, menu):
+            charge(6, 3)
+            selected = next(self.choices)
+            return super().choose(state, {**menu, "options": [o for o in menu["options"] if o["option_id"] == selected]})
+
+    session = FakeSession()
+    session.bridge = object()
+    journal = tmp_path / "journal.jsonl"
+    result = run(FakeWorld(), FixedPolicy(3), journal=journal, decisions=3, measure_ticks=600,
+                 seed=3, run_id="timing", session=session, emit=lambda _: charge(1, 1),
+                 settings=laya_clean_runner.Settings(research_target="mining-productivity-4", max_game_ticks=1))
+    assert result["stop"] == "window_timeout"
+    timing = result["decision_loop_timing"]
+    assert timing["attempts"] == 3 and timing["completed_decisions"] == 2 and timing["early_exits"] == 1
+    assert timing["spans"] == {
+        "research_reads": {"wall_seconds": 12, "calls": 3},
+        "observation": {"wall_seconds": 10, "calls": 5},
+        "menu": {"wall_seconds": 6, "calls": 2},
+        "policy": {"wall_seconds": 12, "calls": 2},
+        "operation": {"wall_seconds": 5, "calls": 1},
+        "selected_wait": {"wall_seconds": 20, "calls": 1},
+        "journal": {"wall_seconds": 43, "calls": 5},
+    }
+    assert timing["other_wall_seconds"] == 6
+    assert timing["wall_seconds"] == 114
+    assert timing["runner_thread_cpu_seconds"] == 30
+    assert result["decision_timing"]["wall_seconds"] == 122
+    assert result["decision_timing"]["decisions_per_wall_second"] == 2 / 122
+    assert result["decision_timing"]["decisions_per_game_second"] == 2 * 60 / 300
+    assert json.loads(journal.read_text().splitlines()[-1])["decision_loop_timing"] == timing
+    rows = [json.loads(line) for line in journal.with_name("decision-states.jsonl").read_text().splitlines()]
+    assert [r["outcome"]["timing"] for r in rows] == [
+        {"policy_wall_seconds": 6, "operation_wall_seconds": seconds, "observation_wall_seconds": 4,
+         "model_client_seconds": None}
+        for seconds in (5, 20)
+    ]
+
+    skipped = run(FakeWorld(), FixedPolicy(3), journal=tmp_path / "skipped" / "journal.jsonl",
+                  decisions=3, measure_ticks=600, seed=3, run_id="skipped", session=FakeSession(),
+                  should_stop=lambda: True)
+    assert skipped["stop"] == "stopped"
+    assert skipped["decision_loop_timing"]["attempts"] == 0
+    assert skipped["decision_loop_timing"]["wall_seconds"] == 0
+    assert all(span["calls"] == 0 for span in skipped["decision_loop_timing"]["spans"].values())
+
+
 def test_mall_slots_wait_for_their_plates_and_borrowing_for_slots():
     recipes = {"iron-plate": {"ingredients": [{"name": "iron-ore", "amount": 1}]},
                "copper-plate": {"ingredients": [{"name": "copper-ore", "amount": 1}]},

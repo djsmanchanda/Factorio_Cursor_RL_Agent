@@ -1484,6 +1484,60 @@ def lifecycle_receipts(records: Path) -> list[dict]:
     return carried
 
 
+class _DecisionLoopTiming:
+    """Measure admitted iterations through the decision-state write or an early exit."""
+
+    SPANS = ("research_reads", "observation", "menu", "policy", "operation", "selected_wait", "journal")
+
+    def __init__(self):
+        self.started: float | None = None
+        self.cpu_started = 0.0
+        self.attempts = self.completed = 0
+        self.wall_seconds = self.cpu_seconds = 0.0
+        self.seconds = dict.fromkeys(self.SPANS, 0.0)
+        self.calls: Counter[str] = Counter()
+
+    def begin(self) -> None:
+        self.started = time.monotonic()
+        self.cpu_started = time.thread_time()
+
+    def record(self, span: str, started: float) -> float:
+        seconds = time.monotonic() - started
+        self.seconds[span] += seconds
+        self.calls[span] += 1
+        return seconds
+
+    def measure(self, span: str, call: Callable, *args, **kwargs) -> tuple[Any, float]:
+        started = time.monotonic() if self.started is not None else None
+        try:
+            result = call(*args, **kwargs)
+        finally:
+            seconds = self.record(span, started) if started is not None else 0.0
+        return result, seconds
+
+    def finish(self, *, completed: bool) -> None:
+        if self.started is None:
+            return
+        self.cpu_seconds += time.thread_time() - self.cpu_started
+        self.wall_seconds += time.monotonic() - self.started
+        self.attempts += 1
+        self.completed += int(completed)
+        self.started = None
+
+    def summary(self) -> dict:
+        return {
+            "scope": "runner_segment_through_decision_record",
+            "attempts": self.attempts,
+            "completed_decisions": self.completed,
+            "early_exits": self.attempts - self.completed,
+            "wall_seconds": self.wall_seconds,
+            "runner_thread_cpu_seconds": self.cpu_seconds,
+            "spans": {name: {"wall_seconds": self.seconds[name], "calls": self.calls[name]}
+                      for name in self.SPANS},
+            "other_wall_seconds": max(0.0, self.wall_seconds - math.fsum(self.seconds.values())),
+        }
+
+
 def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, measure_ticks: int, seed: int,
         run_id: str, emit: Callable[[str], None] = lambda _: None, should_stop: Callable[[], bool] = lambda: False,
         status_path: Path | None = None, settings: Settings = Settings(), session: Any = None,
@@ -1651,12 +1705,16 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         objective.state["initial_eligibility"] = {"state": "unknown", "target": settings.research_target}
     research = {}
     summary["laya_acceptance"] = {"C6": c6.snapshot()}
+    loop_timing = _DecisionLoopTiming()
+
+    def append_journal(path: Path, row: dict) -> None:
+        loop_timing.measure("journal", _append, path, row)
 
     def record_c6() -> None:
         evidence = c6.snapshot()
         if evidence != summary["laya_acceptance"]["C6"]:
             summary["laya_acceptance"]["C6"] = evidence
-            _append(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **evidence})
+            append_journal(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **evidence})
 
     from training.laya_segment_evidence import current_predicates, stop_classification
     import os
@@ -1683,10 +1741,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         fresh = getattr(session, "acceptance_fresh", None)
         summary["accepted_final"] = (None if "error" in statuses or fresh is None
                                      else sorted(c for c, status in fresh.items() if status == "passed"))
-        _append(journal, {"run_id": run_id, "event": "acceptance", "at": event, "statuses": statuses,
-                          "fresh": fresh, "checks": getattr(session, "acceptance_checks", None),
-                          "production_service": summary.get("production_service"),
-                          "foundations": getattr(session, "foundation_observations", None)})
+        append_journal(journal, {"run_id": run_id, "event": "acceptance", "at": event, "statuses": statuses,
+                                "fresh": fresh, "checks": getattr(session, "acceptance_checks", None),
+                                "production_service": summary.get("production_service"),
+                                "foundations": getattr(session, "foundation_observations", None)})
         tick = session._history[-1].tick if getattr(session, '_history', None) else None
         proxy = {"version": "laya-runner-phase-v1", "reached": list(reached)}
         current, evidence = (current_predicates(session, proxy_phase=proxy)
@@ -1699,7 +1757,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         summary['strict_current_at_end'] = current
         # Earned / holds-now / inherited from the evidence contract; ``phases_reached`` is only the goal-ladder proxy.
         summary['milestones'] = milestone_report.from_contract(evidence.get('_contract'), summary.get('loaded_tick'))
-        _append(journal,row)
+        append_journal(journal, row)
         if checkpoint_callback is not None and 'error' not in statuses:
             summary['_checkpoint_boundary'] = {'pid':os.getpid(), 'run_id':run_id,
                                                'operation_active':False, 'decisions':summary['decisions']}
@@ -1772,19 +1830,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if settings.max_wall_seconds and elapsed_before + time.monotonic() - active_started >= settings.max_wall_seconds:
             summary["stop"] = "wall_budget"
             break
+        loop_timing.begin()
         economics = session.economics() if hasattr(session, "economics") else None
         adapter.extra_recipes = recipe_demand(results, economics)
         reports = None
         if objective:
-            reports = collect_research_reports(session.bridge, surface="nauvis", force="player", requested=settings.research_target)
+            reports, _ = loop_timing.measure("research_reads", collect_research_reports, session.bridge,
+                                             surface="nauvis", force="player", requested=settings.research_target)
             packs = ((reports.get("research") or {}).get("technology") or {}).get("science_packs", {})
             adapter.extra_recipes = (*adapter.extra_recipes, *packs, "lab")
-        observation_started = time.monotonic()
-        facts = query()
-        observation_seconds = time.monotonic() - observation_started
+        facts, observation_seconds = loop_timing.measure("observation", query)
         if hasattr(session, "observe_invocations"):
             for operation_id, observation in session.observe_invocations():
-                _append(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
+                append_journal(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
                         "operation_id": operation_id, "tick": facts["tick"], "outcome": observation})
         if objective:
             research = research_observation(reports, tick=facts["tick"], surface="nauvis", force="player", requested=settings.research_target)
@@ -1795,8 +1853,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 objective, research, facts, target=settings.research_target, service_ok=service_ok,
                 clean=not results or results[-1].get("classification") not in {"bug", "safety"})
             if first:
-                _append(journal, {"run_id": run_id, "event": "mission_start", **summary["effective_mission"],
-                                  "initial_eligibility": eligibility})
+                append_journal(journal, {"run_id": run_id, "event": "mission_start", **summary["effective_mission"],
+                                        "initial_eligibility": eligibility})
             summary["effective_mission"]["initial_eligibility"] = eligibility
             summary["research_acceptance"] = evidence
             if first and eligibility["state"] == "inherited":
@@ -1808,8 +1866,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                     manifest = {}
                 message = refusal_message(settings.research_target, manifest, tick=facts["tick"],
                                           evidence="first live research observation")
-                _append(journal, {"run_id": run_id, "event": "mission_refused",
-                                  "reason": "research_target_already_complete", "message": message})
+                append_journal(journal, {"run_id": run_id, "event": "mission_refused",
+                                        "reason": "research_target_already_complete", "message": message})
                 emit("MISSION REFUSED: " + message)
                 summary["stop"] = "research_target_already_complete"
                 summary["refusal"] = message
@@ -1818,9 +1876,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 if "R1" not in reached:
                     reached.append("R1")
                     summary.setdefault("phase_ticks", {})["R1"] = facts["tick"] - samples[0][0]
-                    _append(journal, {"run_id": run_id, "event": "phase_reached", "phase": "R1",
-                                      "tick": facts["tick"], "acceptance_version": evidence["version"]})
-                _append(journal, {"run_id": run_id, "event": "research_acceptance", **evidence})
+                    append_journal(journal, {"run_id": run_id, "event": "phase_reached", "phase": "R1",
+                                            "tick": facts["tick"], "acceptance_version": evidence["version"]})
+                append_journal(journal, {"run_id": run_id, "event": "research_acceptance", **evidence})
                 emit(f"RESEARCH COMPLETE: {settings.research_target} at tick {facts['tick']}")
                 summary["stop"] = "research_complete"
                 break
@@ -1840,8 +1898,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         while phase and phase["phase_id"] != "R1" and ops_phase_reached(phase, board, c6.snapshot()):
             reached.append(phase["phase_id"])
             summary.setdefault("phase_ticks", {})[phase["phase_id"]] = facts["tick"] - samples[0][0]
-            _append(journal, {"run_id": run_id, "event": "phase_reached", "phase": phase["phase_id"], "tick": facts["tick"],
-                              **({"acceptance_version": c6.snapshot()["version"]} if phase["phase_id"] == "C6" else {})})
+            append_journal(journal, {"run_id": run_id, "event": "phase_reached", "phase": phase["phase_id"],
+                                    "tick": facts["tick"],
+                                    **({"acceptance_version": c6.snapshot()["version"]} if phase["phase_id"] == "C6" else {})})
             emit(f"PHASE REACHED: {phase['phase_id']} {phase['name']} at tick {facts['tick']} ({'Laya choice/output' if phase['phase_id'] == 'C6' else 'rate proxy'})")
             check_acceptance(f"proxy {phase['phase_id']}")
             emit(f"ACCEPTANCE: {summary.get('acceptance')}")
@@ -1859,6 +1918,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             summary["stop"] = "window_reached"
             break
         declare_plastic_target(session, board, declared_plastic)
+        menu_started = time.monotonic()
         stock: dict[str, int] = {}
         for network in (facts.get("networks") or {}).values():
             for name, count in (network.get("items") or {}).items():
@@ -1933,9 +1993,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 "minimum_wait_ticks": settings.decision_wait_min_ticks}
         if settings.ops_chain_economics:
             state["observation_digest"]["committed_chain"] = committed_chain_facts(economics)
-        policy_started = time.monotonic()
-        choice = policy.choose(state, menu)
-        policy_seconds = time.monotonic() - policy_started
+        loop_timing.record("menu", menu_started)
+        choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
         chosen = next(o for o in menu["options"] if o["option_id"] == choice["option_id"])
         emit(f"DECISION {index} phase={phase['phase_id']} tick={facts['tick']} need={chosen['need_id']} "
              f"p={choice['probability']:.3f} rules={','.join(sorted(set(choice['rules'])))}: {chosen['summary']}")
@@ -1945,19 +2004,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                   "phase": phase["phase_id"], "choice": {k: choice[k] for k in ("option_id", "need_id", "probability")},
                   "summary": chosen["summary"], "operation_preview": chosen.get("operation_preview"),
                   "extension_search": chosen.get("extension_search")}
-        _append(journal, record)
+        append_journal(journal, record)
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
             if c6.explicit_choice(chosen):
-                observation_started = time.monotonic()
-                choice_facts = query()
-                observation_seconds += time.monotonic() - observation_started
+                choice_facts, choice_observation_seconds = loop_timing.measure("observation", query)
+                observation_seconds += choice_observation_seconds
             else:
                 choice_facts = facts
         except Exception:  # Extra instrumentation failure must not prevent the selected operation.
             choice_facts = {}
         c6.choose(chosen, choice_facts, index=index)
         record_c6()
+        operation_span = "selected_wait" if chosen["family"] == "wait" else "operation"
         operation_started = time.monotonic()
         if chosen["family"] == "wait":
             adapter.advance(chosen["wait_ticks"])
@@ -1976,7 +2035,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 if getattr(session, "last_operation_id", None):
                     result["operation_id"] = session.last_operation_id
                 summary["failures"] += 1
-        operation_seconds = time.monotonic() - operation_started
+        operation_seconds = loop_timing.record(operation_span, operation_started)
         result["tick"] = facts["tick"]
         result["need_id"] = chosen["need_id"]  # per-need no-progress facts
         if result.get("code") == "material_shortage":  # What was in stock when it failed, to see change later.
@@ -1985,9 +2044,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             # The blocker's signature: stock of the items the refusal names, to see later whether it changed.
             result["blocker_stock"] = {item: int(stock.get(item, 0)) for item in blocker_items(result)}
         results.append(result)
-        observation_started = time.monotonic()
-        after = query()
-        observation_seconds += time.monotonic() - observation_started
+        after, after_observation_seconds = loop_timing.measure("observation", query)
+        observation_seconds += after_observation_seconds
         if c6.explicit_choice(chosen):
             c6.outcome(result)
         c6.observe(after)
@@ -2002,7 +2060,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         # not duplicated inside choice (~26 KB/decision saved with zero data loss).
         choice_distribution = choice.get("distribution")
         choice_record = {k: v for k, v in choice.items() if k != "distribution"}
-        _training_record(records, run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
+        # Report journal timing in the summary after the decision record has been written.
+        loop_timing.measure("journal", _training_record, records,
+                         run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
                          state=state, options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
                                                                       "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill")} for o in menu["options"]],
@@ -2024,6 +2084,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              "operation_wall_seconds": operation_seconds,
                                              "observation_wall_seconds": observation_seconds,
                                              "model_client_seconds": choice.get("client_latency_s")}})
+        loop_timing.finish(completed=True)
         summary["decisions"] = index + 1
         wall_elapsed = elapsed_before + time.monotonic() - active_started
         game_elapsed = after["tick"] - samples[0][0]
@@ -2117,6 +2178,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             break
         # Receipt, progress guard and acceptance state belong to one generation.
         save_checkpoint(after["tick"])
+    loop_timing.finish(completed=False)
+    summary["decision_loop_timing"] = loop_timing.summary()
     check_acceptance("end")
     summary['stop_classification'] = stop_classification(summary['stop'])
     if checkpoint_dir is not None and samples:
