@@ -183,6 +183,7 @@ def test_restore_preserves_shared_coverage_progress_identity():
 @pytest.mark.fast
 @pytest.mark.parametrize('kind', ['uncertain', 'returned', 'empty', 'legacy'])
 def test_ops_capture_restores_invocation_fence_to_real_constructor(tmp_path, monkeypatch, kind):
+    from orchestrator.checkpoint_restart_state import sidecar_registry
     from orchestrator.operation_invocations import Invocations
     from orchestrator.operation_session import DeterministicSession
     from tests.test_laya_async_invocations import PLAN
@@ -195,6 +196,9 @@ def test_ops_capture_restores_invocation_fence_to_real_constructor(tmp_path, mon
             inv.submit(record, lambda *args: (_ for _ in ()).throw(KeyboardInterrupt()), {}, PLAN)
     elif kind == 'returned':
         inv.submit(record, lambda *args: 'receipt', {}, PLAN)
+        scale = sidecar_registry(adapter.root / "server/script-output", "logical")["scale_oil"]
+        scale.parent.mkdir(parents=True, exist_ok=True)
+        scale.write_text('{"version":1,"rows":[]}')
     elif kind == 'legacy':
         (inv.directory / 'legacy-unknown.json').write_text('{"provenance":"unknown"}')
     foreign = Invocations(adapter.root / 'server/script-output', 'foreign')
@@ -210,6 +214,9 @@ def test_ops_capture_restores_invocation_fence_to_real_constructor(tmp_path, mon
     monkeypatch.setattr(checkpoint, 'owned_root', lambda path: Path(path))
     checkpoint.load_bundle(bundle)
     checkpoint.restore_context(bundle, target)
+    if kind == "returned":
+        restored_scale = sidecar_registry(target / "server/script-output", "logical")["scale_oil"]
+        assert restored_scale.read_bytes() == scale.read_bytes()
     calls = []
     monkeypatch.setattr('orchestrator.operation_session.RconClient', lambda *args: object())
     monkeypatch.setattr('orchestrator.operation_session.GameBridge', lambda **kwargs: SimpleNamespace())

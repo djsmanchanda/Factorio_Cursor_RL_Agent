@@ -165,6 +165,33 @@ What a variant may change:
     items. The arm logs `OIL PACKET BLOCKED`. Other oil callers keep one
     all-or-nothing precheck.
 
+- **C7–C9 scaling levers (2026-11-27)** are four default-off single-factor arms.
+  - [`ops-scale-oil`](ops-scale-oil.json) offers `op.scale_oil` when the
+    opening district stands and planned petroleum demand exceeds 36/s. The
+    opening standard is four refineries, two plastic plants and an 80 crude/s
+    target. Expansion uses the reserved growth corridor, validates both fluid
+    links, and records the selected packets for replay. When local crude
+    capacity is short, scaling surveys beyond the standard 120-tile radius
+    (240 by default) and adds one patch at a time.
+  - [`ops-unbounded-plate-extraction`](ops-unbounded-plate-extraction.json)
+    advances copper and stone past the 96-drill phase once the post-plastic
+    factory is independently supplied. A bounded second-collector refusal
+    reports `search_exhausted`, `attempts`, `row_limit` (8) and
+    `site_probe_limit` (300).
+  - [`ops-measured-belt-furnace-gates`](ops-measured-belt-furnace-gates.json)
+    uses measured iron-plate throughput for fast belts after electric-furnace
+    production starts. It sizes stock-funded furnace headroom from measured
+    draw. Missing, idle or non-finite telemetry uses the nominal 24 furnaces
+    and 24 drills or the bootstrap caps of 12 iron, six copper, six stone
+    and six steel furnaces, with the stock exception. The default steel
+    seed cap is one furnace.
+  - [`ops-hard-filter-dead-extensions`](ops-hard-filter-dead-extensions.json)
+    withholds an extension with an unchanged terminal blocker while another
+    non-wait option is available. Calling the ops runner with
+    `force_extend=True` keeps those extensions eligible. Every arm also gets
+    `no_progress_band` alongside the original capped `no_progress` count
+    (`none` at 0, `repeat` at 1–4, `severe` at 5 and above).
+
 Windows:
 
 - **Local:** `--until-phase C0` or `C1` with a tick cap; fast, many seeds.

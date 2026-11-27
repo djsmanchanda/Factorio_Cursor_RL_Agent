@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-hard-filter-dead-extensions",
+  "description": "Withhold an extension with an unchanged terminal blocker while another non-wait option is available. An explicit force_extend parameter keeps an extension eligible.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_hard_filter_terminal_extension_block": true
+  }
+}

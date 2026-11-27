@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-scale-oil",
+  "description": "Offer scale_oil when planned petroleum demand exceeds the standing opening district's 36/s nominal capacity. Add basic refineries along the reserved growth corridor and expand crude supply to match.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_scale_oil": true
+  }
+}

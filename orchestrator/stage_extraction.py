@@ -708,11 +708,15 @@ def _second_collector(
         }
         return origin, drill_count, plan, owned.haul_head, origin[1] + 0.5
     cause = "link_unroutable" if any(r["stage"] == "link" for r in refusals) else "no_second_site"
+    from orchestrator.autonomous_builder import _session_lever
+
     raise unbuildable(
         cause, f"bounded second-collector search exhausted (row limit {SECOND_COLLECTOR_MAX_ROWS}); "
         "overlapping rows and layouts beyond the site survey limit may remain unexplored",
         row_limit=SECOND_COLLECTOR_MAX_ROWS, site_probe_limit=NEW_MINE_MAX_CANDIDATES,
         attempts=refusals,
+        # unbounded_post_plastic_extraction: say outright that the bounded search, not the patch, ended.
+        **({"search_exhausted": True} if _session_lever("unbounded_post_plastic_extraction") else {}),
     )
 
 

@@ -28,6 +28,10 @@ class OilTransactionStore:
         token = hashlib.sha256(_encoded(self.identity).encode()).hexdigest()
         self.path = Path(script_output).parent / "logs" / "oil-transactions" / f"{token}.json"
 
+    @property
+    def scale_path(self) -> Path:
+        return self.path.with_suffix(".scale-oil.json")
+
     @classmethod
     def for_bridge(cls, bridge, surface: str, force: str):
         episode_id = getattr(bridge, "episode_id", None)

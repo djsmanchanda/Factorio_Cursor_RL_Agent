@@ -11,14 +11,15 @@ from orchestrator.session_config import OperationSessionConfig, active_session_c
 from training.laya_clean_runner import Settings
 
 # Every lever wired from Settings.ops_<name> into the session (HEAD ff337f12 plus the Wave 2B
-# clean-boundary levers, the Wave 3A AC-phase gate levers and the Wave 3B reservation lifecycle
-# levers), all default-off.
+# clean-boundary, AC-phase gate, reservation lifecycle and C7–C9 scaling levers), all default-off.
 HEAD_LEVERS = (
     "ac_loan_unlocks_slots", "oil_kit_caps", "kit_loan_promotion", "ac_consumer_batch", "engine_batch",
     "ladder_placed_rungs", "ac_kit_promotion", "fast_loan_poll", "post_ac_finite_batch",
     "loan_input_recovery", "no_hidden_extend_substitution", "expose_chemical_ladder_rungs",
     "power_shortfall_unlocks_power_district", "steel_demand_unlocks_promotion", "expandable_mall_grid",
     "release_placed_mall_bill", "dependency_depth_reservations", "per_packet_oil_precheck",
+    "scale_oil", "unbounded_post_plastic_extraction", "measured_belt_furnace_gates",
+    "hard_filter_terminal_extension_block",
     "district_clearance",
 )
 # Wave 2C merged-main selection (session_semantics): by default every behaviour follows integrate.
@@ -50,8 +51,9 @@ def test_defaults_match_head_and_every_builder_lever_has_a_module_fallback():
     assert config.main_behaviors() == frozenset()
     assert DeterministicSession.__new__(DeterministicSession).config == config
     assert all(getattr(Settings(), f"ops_{lever}") is False for lever in HEAD_LEVERS)
-    # district_clearance is read by the session (bridge ledger), never by the builder.
-    assert set(ab._SESSION_LEVER_GLOBALS) == set(HEAD_LEVERS) - {"district_clearance"}
+    assert set(ab._SESSION_LEVER_GLOBALS) == set(HEAD_LEVERS) - {
+        "district_clearance", "scale_oil", "hard_filter_terminal_extension_block",
+    }
     assert set(_builder_globals().values()) == {False}
     assert (ab._BOOTSTRAP_LOAN_POLL_SECONDS, ab._FAST_BOOTSTRAP_LOAN_POLL_SECONDS) == (5.0, 0.75)
     assert ab._bootstrap_loan_poll_seconds() == 5.0

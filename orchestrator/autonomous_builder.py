@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
+from weakref import WeakKeyDictionary
 
 from orchestrator import extraction_state, live_base, operation_facts, resource_patches, stage_extraction
 from orchestrator import session_semantics
@@ -226,11 +227,18 @@ from planners.smelter_block import (
     generate_managed_refinery_plan, refinery_interfaces, scheduled_refinery_target,
     split_managed_refinery_extension_plan,
 )
-from tools.rcon_client import RconClient
+from tools.rcon_client import RconClient, RconError
 
 Point = tuple[float, float]
 _DEFAULT_MACHINE_COUNT = 2
 _FAST_BELT_IRON_CAPACITY = 24
+#: Plates that follow iron past the 96-drill phase under unbounded_post_plastic_extraction.
+_UNBOUNDED_POST_PLASTIC_PLATES = frozenset({"copper-plate", "stone-brick"})
+#: Production-statistics baselines and rates expire with their client's world connection.
+_ITEM_RATE_SAMPLES: WeakKeyDictionary[RconClient, dict[tuple[str, str, str, bool],
+                                                     tuple[int, float, float | None]]] = WeakKeyDictionary()
+#: Two readings closer than this are too noisy for a rate; the last measured rate stands.
+_ITEM_RATE_WINDOW_TICKS = 600
 
 
 class ProductionPrerequisiteDeferred(WorkStateSignal):
@@ -272,6 +280,9 @@ _EXPANDABLE_MALL_GRID_ENABLED = False
 _RELEASE_PLACED_MALL_BILL_ENABLED = False
 _DEPENDENCY_DEPTH_RESERVATIONS_ENABLED = False
 _PER_PACKET_OIL_PRECHECK_ENABLED = False
+# C7-C9 scaling levers (OperationSessionConfig docs); module fallbacks stay off for run().
+_UNBOUNDED_POST_PLASTIC_EXTRACTION_ENABLED = False
+_MEASURED_BELT_FURNACE_GATES_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
 #: Module fallback for each operation-session lever (``OperationSessionConfig``
 #: field -> attribute).  Inside a ``DeterministicSession`` scope the session's
@@ -296,6 +307,8 @@ _SESSION_LEVER_GLOBALS = {
     "release_placed_mall_bill": "_RELEASE_PLACED_MALL_BILL_ENABLED",
     "dependency_depth_reservations": "_DEPENDENCY_DEPTH_RESERVATIONS_ENABLED",
     "per_packet_oil_precheck": "_PER_PACKET_OIL_PRECHECK_ENABLED",
+    "unbounded_post_plastic_extraction": "_UNBOUNDED_POST_PLASTIC_EXTRACTION_ENABLED",
+    "measured_belt_furnace_gates": "_MEASURED_BELT_FURNACE_GATES_ENABLED",
 }
 
 
@@ -2380,6 +2393,13 @@ def _complete_six_furnace_candidates(
     return tuple(dict.fromkeys(candidates))
 
 
+def _post_plastic_extraction_growth(client: RconClient, surface: str, force: str, recipe: str) -> bool:
+    scalable = recipe == "iron-plate" or (
+        recipe in _UNBOUNDED_POST_PLASTIC_PLATES and _session_lever("unbounded_post_plastic_extraction")
+    )
+    return scalable and _independent_mall_ready(client, surface, force)
+
+
 def _cohesive_smelter_target(
     client: RconClient, surface: str, force: str, recipe: str,
     extraction, expand: bool, emit: Callable[[str], None],
@@ -2448,9 +2468,7 @@ def _cohesive_smelter_target(
         recipe, total_drills, extraction.mining_productivity_bonus,
     )
     generation: int | None = 1
-    if recipe == "iron-plate" and _independent_mall_ready(
-        client, surface, force,
-    ):
+    if _post_plastic_extraction_growth(client, surface, force, recipe):
         generation = next(
             (
                 index
@@ -3268,10 +3286,8 @@ def build_mining_stage(
     # built and healthy. Removing the only live source before prerequisite
     # machines are available can strand the entire supply chain.
     try:
-        post_plastic_iron = bool(
-            recipe == "iron-plate"
-            and _independent_mall_ready(client, surface, force)
-        )
+        post_plastic_growth = _post_plastic_extraction_growth(client, surface, force, recipe)
+        post_plastic_iron = recipe == "iron-plate" and post_plastic_growth
         if expand and post_plastic_iron:
             _upgrade_owned_plate_transport(
                 client, bridge, surface, force, recipe, emit,
@@ -3285,7 +3301,7 @@ def build_mining_stage(
         ):
             belt_type = "fast-transport-belt"
         refinery_reserve_furnaces = REFINERY_CAPACITY_SCHEDULES[0][-1]
-        if post_plastic_iron:
+        if post_plastic_growth:
             existing_line = live_base.find_line(
                 client, surface, force, recipe,
                 LINE_RECIPES[recipe]["machine"],
@@ -3368,7 +3384,7 @@ def build_mining_stage(
             owned_smelter_origin=owned_smelter_origin,
             owned_smelter_vertical_mirror=owned_smelter_vertical_mirror,
             defer_pending_owned_refinery=expand,
-            unbounded_growth=post_plastic_iron,
+            unbounded_growth=post_plastic_growth,
             refinery_reserve_furnaces=refinery_reserve_furnaces,
             route_preflight=(
                 live_route_preflight(client, surface, force, belt_type=belt_type)
@@ -3552,27 +3568,28 @@ def build_mining_stage(
             recipe == "iron-plate"
             and _independent_mall_ready(client, surface, force)
         )
-        and not _stocked_furnaces_cover_growth(
-            client, surface, force, recipe, planned_furnaces,
+    ):
+        headroom = _bootstrap_furnace_headroom(
+            client, surface, force, recipe, bootstrap_cap, planned_furnaces,
             existing_smelter.furnace_count if existing_smelter is not None else 0,
         )
-    ):
-        emit(
-            f"BOOTSTRAP FURNACE CAP: deferring {recipe} expansion at "
-            f"{bootstrap_cap} furnace(s) until electric-furnace production is working "
-            f"(cohesive target {planned_furnaces})"
-        )
-        raise ProductionPrerequisiteDeferred(
-            f"{recipe} expansion waits for electric-furnace production after "
-            f"the {bootstrap_cap}-furnace bootstrap cap",
-            code="electric_furnace_supply_wait",
-            state="supply_wait",
-            details={
-                "recipe": recipe,
-                "bootstrap_cap": bootstrap_cap,
-                "planned_furnaces": planned_furnaces,
-            },
-        )
+        if planned_furnaces > headroom:
+            emit(
+                f"BOOTSTRAP FURNACE CAP: deferring {recipe} expansion at "
+                f"{headroom} furnace(s) until electric-furnace production is working "
+                f"(cohesive target {planned_furnaces})"
+            )
+            raise ProductionPrerequisiteDeferred(
+                f"{recipe} expansion waits for electric-furnace production after "
+                f"the {headroom}-furnace bootstrap cap",
+                code="electric_furnace_supply_wait",
+                state="supply_wait",
+                details={
+                    "recipe": recipe,
+                    "bootstrap_cap": bootstrap_cap,
+                    "planned_furnaces": planned_furnaces,
+                },
+            )
     foundation = None
     if cohesive_target is not None:
         try:
@@ -7194,7 +7211,85 @@ def _fast_transport_belt_gate_open(
     iron_furnaces, iron_drills = _iron_capacity_for_fast_belts(
         client, surface, force,
     )
+    return _fast_belt_iron_capacity_met(client, surface, force, iron_furnaces, iron_drills)
+
+
+def _measured_item_rate(
+    client: RconClient, surface: str, force: str, item: str, *, consumed: bool = False,
+) -> float | None:
+    """Items/s the force produced (or ``consumed``), from two cumulative statistics readings.
+
+    The readings must be at least ``_ITEM_RATE_WINDOW_TICKS`` apart; until then the last measured
+    rate stands.  None means unmeasured (first reading, unreadable, or a counter reset), and every
+    gate keeps its nominal rule on None.
+    """
+    if not hasattr(client, "command"):
+        return None
+    counter = "get_output_count" if consumed else "get_input_count"
+    lua = (
+        "local ok,r=pcall(function() local f=game.forces[" + json.dumps(force) + "];"
+        "local s=game.surfaces[" + json.dumps(surface) + "];"
+        "return game.tick..','..f.get_item_production_statistics(s)." + counter
+        + "(" + json.dumps(item) + ") end);rcon.print(ok and r or 'NONE')"
+    )
+    try:
+        tick_text, count_text = live_base.run_silent_command(client, lua).strip().split(",", 1)
+        tick, count = int(tick_text), float(count_text)
+        if tick < 0 or not math.isfinite(count) or count < 0:
+            return None
+    except (ValueError, AttributeError, OSError, RconError):
+        return None
+    samples = _ITEM_RATE_SAMPLES.setdefault(client, {})
+    key = (surface, force, item, consumed)
+    previous = samples.get(key)
+    if previous is None or tick < previous[0] or count < previous[1]:
+        samples[key] = (tick, count, None)
+        return None
+    if tick - previous[0] < _ITEM_RATE_WINDOW_TICKS:
+        return previous[2]
+    rate = (count - previous[1]) * _GAME_TICKS_PER_SECOND / (tick - previous[0])
+    samples[key] = (tick, count, rate)
+    return rate
+
+
+def _fast_belt_iron_draw_margin() -> float:
+    """Iron-plate/s the nominal 24-furnace gate stands for: 24 stone furnaces (speed 1), 7.5/s."""
+    spec = LINE_RECIPES["iron-plate"]
+    return _FAST_BELT_IRON_CAPACITY * spec.get("product_amount", 1) / spec["craft_time"]
+
+
+def _fast_belt_iron_capacity_met(
+    client: RconClient, surface: str, force: str, iron_furnaces: int, iron_drills: int,
+) -> bool:
+    """Nominal 24 iron furnaces and drills; or (measured_belt_furnace_gates) measured throughput.
+
+    The lever accepts live iron-plate production at the draw margin a 24-furnace line delivers,
+    even below the nominal machine counts.  Unmeasured throughput keeps the nominal rule.
+    """
+    if _session_lever("measured_belt_furnace_gates"):
+        rate = _measured_item_rate(client, surface, force, "iron-plate")
+        if rate is not None and math.isfinite(rate) and rate > 0:
+            return rate >= _fast_belt_iron_draw_margin()
     return min(iron_furnaces, iron_drills) >= _FAST_BELT_IRON_CAPACITY
+
+
+def _bootstrap_furnace_headroom(
+    client: RconClient, surface: str, force: str, recipe: str,
+    cap: int, wanted: int, existing: int,
+) -> int:
+    """Bootstrap headroom with the existing exception for unreserved furnace stock."""
+    growth_target = wanted
+    if _session_lever("measured_belt_furnace_gates"):
+        draw = _measured_item_rate(client, surface, force, recipe, consumed=True)
+        if draw is not None and math.isfinite(draw) and draw > 0:
+            growth_target = min(wanted, smelter_count_for_draw(recipe, draw))
+        elif recipe == "steel-plate":
+            cap = FURNACES_PER_MODULE
+        if growth_target <= cap:
+            return cap
+    if _stocked_furnaces_cover_growth(client, surface, force, recipe, growth_target, existing):
+        return max(cap, growth_target)
+    return cap
 
 
 def _bootstrap_loan_stock(
@@ -10862,7 +10957,7 @@ def ensure_produced(
         iron_furnaces, iron_drills = _iron_capacity_for_fast_belts(
             client, surface, force,
         )
-        if min(iron_furnaces, iron_drills) < _FAST_BELT_IRON_CAPACITY:
+        if not _fast_belt_iron_capacity_met(client, surface, force, iron_furnaces, iron_drills):
             emit(
                 f"  FAST BELT GATE: waiting for iron capacity {iron_furnaces}/"
                 f"{_FAST_BELT_IRON_CAPACITY} furnaces and {iron_drills}/"
@@ -13598,19 +13693,19 @@ def _prep_plate_extraction(
             short_plate == "iron-plate"
             and _independent_mall_ready(client, surface, force)
         )
-        and not _stocked_furnaces_cover_growth(
-            client, surface, force, short_plate, wanted_furnaces,
-            plate_line.machine_count if plate_line is not None else 0,
-        )
     ):
         cap = BOOTSTRAP_FURNACE_CAPS[short_plate]
-        if wanted_furnaces > cap:
+        headroom = _bootstrap_furnace_headroom(
+            client, surface, force, short_plate, cap, wanted_furnaces,
+            plate_line.machine_count if plate_line is not None else 0,
+        )
+        if wanted_furnaces > headroom:
             emit(
-                f"  BOOTSTRAP FURNACE CAP: holding {short_plate} at {cap} "
+                f"  BOOTSTRAP FURNACE CAP: holding {short_plate} at {headroom} "
                 f"furnaces until electric-furnace production is working "
                 f"(demand calculated {wanted_furnaces})"
             )
-            wanted_furnaces = cap
+            wanted_furnaces = headroom
     deferred_target = deferred_targets.get(short_plate)
     if deferred_target is not None and wanted_furnaces <= deferred_target:
         return False
