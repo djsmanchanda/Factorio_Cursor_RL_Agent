@@ -53,7 +53,7 @@ The `ops-slots-others-1` patch changes the generic factor to ×1. It consequentl
 
 Smallest correction for the next experiment: make product groups mutually exclusive, or preserve the current effective core multiplier while changing only non-core slots. Record the effective per-option weights, rather than naming only one factor. Preserve the running experiment as evidence of its actual intervention.
 
-Sources: `training/laya_guided_policy.py:distribution`, `docs/rl/laya_ops_guidelines.json`, `docs/rl/laya_variants/ops-slots-others-1.json` and `ops-no-idle-loans-others-1.json`.
+Sources: `training/laya_guided_policy.py:distribution`, `docs/rl/laya_ops_guidelines.json`, `docs/rl/laya_variants/archive/ops-slots-others-1.json` and `docs/rl/laya_variants/archive/ops-no-idle-loans-others-1.json`.
 
 ### 2. A second C2 blocker is a persisted steel/power dependency cycle
 

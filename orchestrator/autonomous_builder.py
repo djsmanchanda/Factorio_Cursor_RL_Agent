@@ -119,6 +119,7 @@ from orchestrator.transport_energy import (
 from orchestrator.extraction_route import live_collector_link, live_route_preflight
 from orchestrator.priority_list import PriorityList
 from orchestrator.power_district import ensure_power_capacity, load_reserved_tiles
+from orchestrator.session_config import active_session_config
 from orchestrator.recoverable_retirement import (
     RecoverableRetirementError, RecoverableRetirementPending,
     RecoverableRetirementStorageWait, retire_entities_via_bots,
@@ -257,6 +258,49 @@ _FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
 _FAST_LOAN_POLL_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
+#: Module fallback for each operation-session lever (``OperationSessionConfig``
+#: field -> attribute).  Inside a ``DeterministicSession`` scope the session's
+#: frozen config decides; outside one (the deterministic ``run()`` loop, direct
+#: unit tests) the attribute does, so its default-off value and monkeypatches hold.
+_SESSION_LEVER_GLOBALS = {
+    "ac_loan_unlocks_slots": "_AC_LOAN_UNLOCKS_MALL_SLOTS",
+    "oil_kit_caps": "_OIL_KIT_MALL_CAPS_ENABLED",
+    "kit_loan_promotion": "_KIT_LOAN_PROMOTION_ENABLED",
+    "ac_consumer_batch": "_AC_CONSUMER_BATCH_ENABLED",
+    "engine_batch": "_ENGINE_BATCH_ENABLED",
+    "ladder_placed_rungs": "_LADDER_PLACED_RUNGS_ENABLED",
+    "ac_kit_promotion": "_AC_KIT_PROMOTION_ENABLED",
+    "fast_loan_poll": "_FAST_LOAN_POLL_ENABLED",
+    "post_ac_finite_batch": "_POST_AC_FINITE_BATCH_ENABLED",
+    "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
+}
+
+
+def _session_lever(name: str) -> bool:
+    """One default-off lever: the open session's frozen config, else this module's attribute."""
+    attribute = _SESSION_LEVER_GLOBALS[name]
+    config = active_session_config()
+    return globals()[attribute] if config is None else getattr(config, name)
+
+
+def _disarm_lever_fallbacks() -> None:
+    """Open a deterministic ``run()`` default-off by clearing every module lever fallback.
+
+    Only the deterministic opener calls this.  Operation sessions scope their own
+    frozen ``OperationSessionConfig`` and never write or reset these attributes,
+    so constructing one leaves an out-of-session override in place.
+    """
+    for attribute in _SESSION_LEVER_GLOBALS.values():
+        globals()[attribute] = False
+
+
+def _bootstrap_loan_poll_seconds() -> float:
+    """Wall-clock wait between loan progress polls (lever ``fast_loan_poll`` shortens it)."""
+    return (
+        _FAST_BOOTSTRAP_LOAN_POLL_SECONDS
+        if _session_lever("fast_loan_poll")
+        else _BOOTSTRAP_LOAN_POLL_SECONDS
+    )
 _MAX_PRIORITY_SLEEP_SECONDS = 30.0
 
 
@@ -3906,41 +3950,80 @@ def _completed_ac_bootstrap_loan(
     )
 
 
-def _bootstrap_mall_slot_limit(
-    client: RconClient, surface: str, force: str,
-) -> int | None:
-    """Return the pre-advanced-circuit cap; post-transition is unlimited."""
+@dataclass(frozen=True)
+class MallSlotBudget:
+    """One observation of the bootstrap mall's slot budget.
+
+    ``independent``: advanced circuits released the per-item demand mall
+    (None: the survey failed).  ``unlimited``: no bootstrap slot cap applies
+    (None: unknown, only from an unknown-preserving read).  ``cap``: the slot
+    cap, or None when slots are unlimited or unknown.
+    """
+
+    independent: bool | None
+    unlimited: bool | None
+    cap: int | None
+
+
+def observe_mall_slot_budget(
+    client: RconClient, surface: str, force: str, *, conservative: bool = True,
+) -> MallSlotBudget:
+    """The pre-advanced-circuit slot cap; post-transition slots are unlimited.
+
+    Operation admission and the economics observation share this one decision
+    order and differ only on failed telemetry.  ``conservative`` (admission)
+    reads a failed transition survey as "not yet", so the pre-AC cap stays in
+    force.  ``conservative=False`` (economics) stops at the first failed survey
+    and reports the budget unknown rather than fabricating a cap.
+    """
     try:
-        if _independent_mall_ready(client, surface, force):
-            return None
+        independent = bool(_independent_mall_ready(client, surface, force))
     except Exception:
-        pass
+        if not conservative:
+            return MallSlotBudget(independent=None, unlimited=None, cap=None)
+        independent = None
+    if independent:
+        return MallSlotBudget(independent=True, unlimited=True, cap=None)
+    unknown = MallSlotBudget(independent=independent, unlimited=None, cap=None)
     try:
         advanced_started = _production_started(
             client, surface, force, "advanced-circuit",
         )
     except Exception:
+        if not conservative:
+            return unknown
         advanced_started = False
-    if advanced_started:
-        return None
-    if (
-        _AC_LOAN_UNLOCKS_MALL_SLOTS
-        and _completed_ac_bootstrap_loan(client, surface, force)
-    ):
+    try:
         # Lever A: a delivered AC seed proves the bootstrap mall has passed
         # through advanced circuits, so the pre-AC slot budget no longer
-        # applies.  This branch is the ONLY decision the completed loan may
+        # applies.  This is the ONLY decision the completed loan may
         # influence; capability predicates are untouched.
-        return None
-    # The reserved dense modules may join the opening bank only once every
-    # plate's initial six-drill mine is verified and measured demand asks for
-    # the capacity: the reduced-seed path reaches twelve slots without
-    # demanding the six requesters required by six ordinary pairs.
-    if _dense_bootstrap_mall_enabled(client, surface, force):
-        return DEMAND_MALL_SLOT_TARGET
+        lifted = bool(advanced_started) or bool(
+            _session_lever("ac_loan_unlocks_slots")
+            and _completed_ac_bootstrap_loan(client, surface, force)
+        )
+        # The reserved dense modules may join the opening bank only once every
+        # plate's initial six-drill mine is verified and measured demand asks
+        # for the capacity: the reduced-seed path reaches twelve slots without
+        # demanding the six requesters required by six ordinary pairs.
+        dense = not lifted and _dense_bootstrap_mall_enabled(client, surface, force)
+    except Exception:
+        if conservative:
+            raise
+        return unknown
+    if lifted:
+        return MallSlotBudget(independent=independent, unlimited=True, cap=None)
     # Both live and dry callers may grow the rotating pool to eight slots;
     # demand, rather than baseline prep, decides when those extra slots exist.
-    return _PRE_ADVANCED_CIRCUIT_MALL_SLOT_TARGET
+    cap = DEMAND_MALL_SLOT_TARGET if dense else _PRE_ADVANCED_CIRCUIT_MALL_SLOT_TARGET
+    return MallSlotBudget(independent=independent, unlimited=False, cap=cap)
+
+
+def _bootstrap_mall_slot_limit(
+    client: RconClient, surface: str, force: str,
+) -> int | None:
+    """Operation admission's slot cap (None: unlimited); failed telemetry keeps the cap."""
+    return observe_mall_slot_budget(client, surface, force).cap
 
 
 #: Plates (and their ore) whose initial six-drill mine guards mall growth.
@@ -6174,7 +6257,7 @@ def _startup_mall_item_cap(
             return None
         return _STARTUP_MALL_ITEM_CAPS[item]
     if (
-        _OIL_KIT_MALL_CAPS_ENABLED
+        _session_lever("oil_kit_caps")
         and item in _OIL_KIT_MALL_ITEM_CAPS
         and not _independent_mall_ready(client, surface, force)
     ):
@@ -6638,8 +6721,8 @@ def _rationed_batch_item(item: str) -> bool:
     """Whether ``item`` may be made as a finite borrowed-cell batch."""
     return (
         item in RATIONED_MALL_BATCH_ITEMS
-        or (_AC_CONSUMER_BATCH_ENABLED and item in _AC_CONSUMER_BATCH_ITEMS)
-        or (_ENGINE_BATCH_ENABLED and item == "engine-unit")
+        or (_session_lever("ac_consumer_batch") and item in _AC_CONSUMER_BATCH_ITEMS)
+        or (_session_lever("engine_batch") and item == "engine-unit")
     )
 
 
@@ -6768,7 +6851,7 @@ def _is_post_ac_finite_batch_item(
 ) -> bool:
     """Whether ``item`` may fall back to a borrowed mall batch after AC unlocks the mall."""
     return bool(
-        _POST_AC_FINITE_BATCH_ENABLED
+        _session_lever("post_ac_finite_batch")
         and _rationed_batch_item(item)
         and item not in _MALL_RECIPE_ANCHORS
         and item not in PERSISTENT_INTERMEDIATES
@@ -7499,7 +7582,7 @@ def _submit_bootstrap_loan(
     if (
         loan.target_item == "advanced-circuit"
         and minimum_fulfilled
-        and _AC_LOAN_UNLOCKS_MALL_SLOTS
+        and _session_lever("ac_loan_unlocks_slots")
     ):
         # Lever A action line (runner log: grep "AC BOOTSTRAP SEED DELIVERED").
         emit(
@@ -7622,7 +7705,7 @@ def _submit_bootstrap_loan(
                 loan.target_item, planning_target, spent_usable, spent_actual,
             )
     if step is not None:
-        if _LOAN_INPUT_RECOVERY_ENABLED and step.recipe == loan.target_item and spendable is not None:
+        if _session_lever("loan_input_recovery") and step.recipe == loan.target_item and spendable is not None:
             replenishment = _replenish_depleted_loan_inputs(
                 client, surface, force, loan, actual, usable, products_finished, spendable, planning_target, emit,
             )
@@ -7772,11 +7855,11 @@ def _submit_bootstrap_loan(
             )
         kit_borrows = _KIT_LOAN_BORROWS.get(loan.target_item, 0)
         kit_promotable = (
-            _KIT_LOAN_PROMOTION_ENABLED
+            _session_lever("kit_loan_promotion")
             and loan.target_item in _KIT_PROMOTION_ITEMS
             and kit_borrows >= _KIT_PROMOTION_THRESHOLD
         ) or (
-            _AC_KIT_PROMOTION_ENABLED
+            _session_lever("ac_kit_promotion")
             and loan.target_item == "advanced-circuit"
             and kit_borrows >= _AC_KIT_PROMOTION_THRESHOLD
         )
@@ -7817,7 +7900,7 @@ def _submit_bootstrap_loan(
                 _BOOTSTRAP_SHARED_PROVIDER_ITEMS.discard(loan.target_item)
                 lever, threshold = (
                     ("ops_ac_kit_promotion", _AC_KIT_PROMOTION_THRESHOLD)
-                    if loan.target_item == "advanced-circuit" and _AC_KIT_PROMOTION_ENABLED
+                    if loan.target_item == "advanced-circuit" and _session_lever("ac_kit_promotion")
                     else ("ops_kit_loan_promotion", _KIT_PROMOTION_THRESHOLD)
                 )
                 emit(
@@ -7921,11 +8004,7 @@ def _submit_bootstrap_loan(
         except Exception:
             before_tick = None
         consume_wait(f"bootstrap_loan_{loan.target_item}")
-        time.sleep(
-            _FAST_BOOTSTRAP_LOAN_POLL_SECONDS
-            if _FAST_LOAN_POLL_ENABLED
-            else _BOOTSTRAP_LOAN_POLL_SECONDS
-        )
+        time.sleep(_bootstrap_loan_poll_seconds())
         after = _bootstrap_loan_products_finished(client, surface, loan)
         try:
             after_tick = live_base.game_tick(client)
@@ -9831,7 +9910,7 @@ def _chemical_capability_started(
     # One-shot kit rungs (plants, refinery, pumps) are built once; after the
     # independent mall a crafted mall producer is one way to hold them, not the
     # only one. Pipe is consumed continuously and keeps its producer rule.
-    held = (_LADDER_PLACED_RUNGS_ENABLED and not rotating
+    held = (_session_lever("ladder_placed_rungs") and not rotating
             and item in _CHEMICAL_BATCH_TARGETS and item != "pipe")
     if rotating or held:
         # The rung exists to supply the oil cell, which reserves its stock and
@@ -10386,7 +10465,7 @@ def ensure_produced(
         upgrade_bootstrap = False
         temporary_mall = True
     if (
-        _AC_CONSUMER_BATCH_ENABLED
+        _session_lever("ac_consumer_batch")
         and upgrade_bootstrap
         and item in _AC_CONSUMER_BATCH_ITEMS
         and not _independent_mall_ready(client, surface, force)
@@ -15145,12 +15224,7 @@ def initialize_operation_runtime(
     global _STARTUP_MALL_LIMITS_RESUME_PROBE
     global _BOOTSTRAP_LOAN_PROGRESS_REVISION
     global _POST_STARTER_TRANSITION_ANNOUNCED
-    global _AC_BOOTSTRAP_SEED_DELIVERED, _AC_LOAN_UNLOCKS_MALL_SLOTS
-    global _OIL_KIT_MALL_CAPS_ENABLED
-    global _KIT_LOAN_PROMOTION_ENABLED, _AC_KIT_PROMOTION_ENABLED
-    global _AC_CONSUMER_BATCH_ENABLED, _ENGINE_BATCH_ENABLED, _LADDER_PLACED_RUNGS_ENABLED
-    global _POST_AC_FINITE_BATCH_ENABLED
-    global _FAST_LOAN_POLL_ENABLED, _LOAN_INPUT_RECOVERY_ENABLED
+    global _AC_BOOTSTRAP_SEED_DELIVERED
     UNBACKED_DRAWS.clear()   # module state must not leak between runs
     resource_patches.clear_patch_cache()
     stage_extraction.clear_new_mine_cache()
@@ -15171,22 +15245,13 @@ def initialize_operation_runtime(
     _BOOTSTRAP_LOAN_PROGRESS_REVISION = 0
     _CRAFT_PROOF_CONSUMED.clear()
     _POST_STARTER_TRANSITION_ANNOUNCED = False
-    # Lever state starts disarmed and undelivered; the ops runner re-arms the
-    # levers from Settings after the session is built, so a deterministic
-    # ``run()`` in the same process keeps default behavior.
+    # Per-run lever evidence starts empty: the AC seed undelivered, no
+    # announcements, no kit borrows.  The lever switches themselves are not
+    # touched here: sessions read their scoped config, and only the
+    # deterministic opener disarms the module fallbacks (_disarm_lever_fallbacks).
     _AC_BOOTSTRAP_SEED_DELIVERED = False
-    _AC_LOAN_UNLOCKS_MALL_SLOTS = False
-    _OIL_KIT_MALL_CAPS_ENABLED = False
     _OIL_KIT_CAP_ANNOUNCED.clear()
-    _KIT_LOAN_PROMOTION_ENABLED = False
-    _AC_KIT_PROMOTION_ENABLED = False
-    _AC_CONSUMER_BATCH_ENABLED = False
     _AC_CONSUMER_BATCH_ANNOUNCED.clear()
-    _ENGINE_BATCH_ENABLED = False
-    _LADDER_PLACED_RUNGS_ENABLED = False
-    _POST_AC_FINITE_BATCH_ENABLED = False
-    _FAST_LOAN_POLL_ENABLED = False
-    _LOAN_INPUT_RECOVERY_ENABLED = False
     _KIT_LOAN_BORROWS.clear()
     catalog = load_json(bridge.export_recipe_catalog(force=force))
     learned = install_catalog_line_recipes(catalog)
@@ -15212,6 +15277,7 @@ def _open_the_run(
     reference_point: Point,
 ) -> tuple[dict[str, int], dict[str, int], PriorityList]:
     """Initialize mechanics, then apply the deterministic mission's policy."""
+    _disarm_lever_fallbacks()  # the deterministic run is default-off, as before sessions were scoped
     initialize_operation_runtime(bridge, surface, force, goal_item, emit)
     profile = bootstrap_profile(bootstrap_profile_name)
     ledger = _MATERIAL_RESERVATION_LEDGER

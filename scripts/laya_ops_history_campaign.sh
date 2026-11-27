@@ -16,7 +16,7 @@ PARALLEL="${PARALLEL:-12}"  # GAME_BASE/RCON_BASE move the port range so two cam
 SEEDS="${SEEDS:-4}"
 ROUND_SECONDS="${ROUND_SECONDS:-4500}"  # a round's worst case: two waves under the per-run timeout
 # ARMS overrides the variant list (space-separated paths); the baseline always runs too.
-read -r -a VARIANTS <<< "${ARMS:-docs/rl/laya_variants/ops-mf30-no-repeat.json docs/rl/laya_variants/ops-mf30-follow.json docs/rl/laya_variants/ops-mf30-unstick.json docs/rl/laya_variants/ops-mf30-history.json}"
+read -r -a VARIANTS <<< "${ARMS:-docs/rl/laya_variants/archive/ops-mf30-no-repeat.json docs/rl/laya_variants/archive/ops-mf30-follow.json docs/rl/laya_variants/archive/ops-mf30-unstick.json docs/rl/laya_variants/archive/ops-mf30-history.json}"
 
 cd "$FROZEN"
 log() { echo "$(date --iso-8601=seconds) $*"; }
