@@ -9467,7 +9467,7 @@ def _ghost_owed_shortage_targets(
 
 def _compact_dispatch_readback(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
-    item: str, plan, stock_gate_target: int | None,
+    item: str, stock_gate_target: int | None,
     claim, emit: Callable[[str], None],
 ) -> dict:
     """Verify a pending compact-mall dispatch against its own hardware.
@@ -9486,31 +9486,36 @@ def _compact_dispatch_readback(
         return {"readback": "unavailable_without_live_client"}
     from orchestrator.mall_builder import _configure_built_mall_recipes
     positions = compact_cell_machine_positions(claim.allocation)
-    machine_name = (getattr(plan, "spec", None) or {}).get("machine") or LINE_RECIPES.get(item, {}).get("machine")
     installed_unset = live_base.unset_assemblers_at(client, surface, force, positions)
     states = {}
+    targets = {}
     for position in positions:
         entity = live_base.entity_at(client, surface, position)
+        installed_name = installed_unset.get(position)
         if entity is None:
             states[str(position)] = "absent"
         elif entity.get("type") == "entity-ghost":
             states[str(position)] = "ghost"
-        elif position in installed_unset:
-            states[str(position)] = "installed_unconfigured"
+        elif installed_name is not None:
+            if entity.get("name") != installed_name or entity.get("force") != force:
+                states[str(position)] = "changed_during_readback"
+            else:
+                states[str(position)] = "installed_unconfigured"
+                targets.setdefault(installed_name, []).append(position)
         else:
             states[str(position)] = "installed"
-    targets = [position for position in positions
-               if states[str(position)] == "installed_unconfigured"]
-    if targets:
+    # A dispatched cell can predate the next available assembler tier.
+    for installed_name, machine_positions in targets.items():
         _configure_built_mall_recipes(
-            client, bridge, surface, force, item, machine_name, targets,
+            client, bridge, surface, force, item, installed_name, machine_positions,
             stock_gate_target, emit,
         )
         emit(
             f"  COMPACT DISPATCH RESUME: {item} cell {claim.allocation} was "
             f"installed without a recipe; re-applied the configuration pass to "
-            f"{targets}"
+            f"{machine_positions}"
         )
+    if targets:
         return {"readback": states, "resume": "recipe_reapplied"}
     if any(state == "ghost" for state in states.values()):
         return {"readback": states, "next_action": "complete_coverage_and_wait_for_bot_revival"}
@@ -9568,7 +9573,7 @@ def _reserve_compact_mall_project(
                                  required_allocation=previous.allocation, **placement, **retry_options)
         if allocation is None and pending_dispatch is not None:
             resume = _compact_dispatch_readback(
-                client, bridge, surface, force, item, plan, stock_gate_target,
+                client, bridge, surface, force, item, stock_gate_target,
                 pending_dispatch, emit,
             )
             raise ProductionPrerequisiteDeferred(
