@@ -222,7 +222,7 @@ def engines_ready(client, surface: str, force: str, plan: dict, pole: Point) -> 
     positions = [position for entity, position in _core_placements(plan) if entity == 'steam-engine']
     encoded = '{' + ','.join('{x=' + str(x) + ',y=' + str(y) + '}' for x, y in positions) + '}'
     query = (
-        '/sc local ok,result=pcall(function() '
+        'local ok,result=pcall(function() '
         f'local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];'
         f'local p=s.find_entities_filtered{{type="electric-pole",force=f,position={{{pole[0]},{pole[1]}}},radius=0.1}}[1];'
         'if not p or not p.electric_network_id then return false end;'
@@ -233,7 +233,7 @@ def engines_ready(client, surface: str, force: str, plan: dict, pole: Point) -> 
         'or steam.temperature<100 then return false end end;return true end);'
         'rcon.print(ok and result and "READY" or "WAIT")'
     )
-    return len(positions) == 2 and client.command(query).strip() == 'READY'
+    return len(positions) == 2 and live_base.run_silent_command(client, query).strip() == 'READY'
 
 
 def measured_steam_need(firm_generation_kw: float, peak_load_kw: float) -> SteamNeed:
@@ -258,7 +258,7 @@ def recent_consumption_kw(client, surface: str, force: str, near: Point) -> floa
     consumption, output is generation, and storage is a separate energy total.
     """
     query = (
-        "/sc local ok,result=pcall(function() "
+        "local ok,result=pcall(function() "
         f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
         f"local x,y={float(near[0])},{float(near[1])};local best,dist=nil,math.huge;"
         "for _,p in pairs(s.find_entities_filtered{type='electric-pole',force=f}) do "
@@ -269,7 +269,7 @@ def recent_consumption_kw(client, surface: str, force: str, near: Point) -> floa
         "precision_index=defines.flow_precision_index.one_minute} end end;return total*60/1000 end);"
         "rcon.print(ok and result and tostring(result) or 'NONE')"
     )
-    raw = client.command(query).strip()
+    raw = live_base.run_silent_command(client, query).strip()
     if raw == 'NONE':
         return None
     try:

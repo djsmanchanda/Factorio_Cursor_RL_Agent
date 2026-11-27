@@ -68,7 +68,7 @@ def test_wide_survey_merges_chunked_results_and_plans_oil_parcels():
         return json.dumps({"-4:-1": {"crude-oil": {"tiles": 3, "amount": 900}},
                            "1:0": {"iron-ore": {"tiles": 40, "amount": 4000}}})
     found = survey(command, (-29, -33), 256)
-    assert len(calls) == 4 and "find_entities_filtered" in calls[0]
+    assert len(calls) == 4 and calls[0].startswith("/sc ") and "find_entities_filtered" in calls[0]
     assert found["-4:-1"]["crude-oil"] == {"tiles": 12, "amount": 3600}
     assert survey_ore_parcels(found, (0, 0)) == {(-4, -1): "crude-oil", (1, 0): "iron-ore"}  # 160 iron tiles
     assert survey_ore_parcels({"9:9": {"iron-ore": {"tiles": 500, "amount": 1}}}, (0, 0)) == {}  # beyond PLAN_RADIUS
@@ -98,7 +98,7 @@ def test_wide_survey_lua_runs_for_any_surface_name(name):
             return {{name='iron-ore', position={x=1, y=2}, amount=7}} end}
         end""")
     lua.globals().game.surfaces[name] = lua.eval("resource_surface()")
-    lua.execute(survey_lua((0, 0), (0, 0, 256, 256), name).removeprefix("/sc "))
+    lua.execute(survey_lua((0, 0), (0, 0, 256, 256), name))
     assert lua.eval("printed['0:0']['iron-ore'].tiles") == 1
 
 

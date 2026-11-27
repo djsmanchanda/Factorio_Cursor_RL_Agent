@@ -231,7 +231,7 @@ def _quad_mall_state(
         "local c=s.find_entities_filtered{position={" + str(center[0]) + "," + str(center[1]) + "},radius=0.4,limit=1}[1];"
         "out[#out+1]=(c and c.name or '-');rcon.print(table.concat(out,','))"
     )
-    raw = client.command("/sc " + lua).strip().split(",")
+    raw = live_base.run_silent_command(client, lua).strip().split(",")
     values = (raw + ["-", "-", "-", "-", "-"])[:5]
     # The opening paired seed reuses the quad module's west/east positions.
     # Do not mistake those horizontal machines for a committed top/bottom
@@ -345,7 +345,7 @@ def mall_entity_positions(
         "if not e.to_be_upgraded() then out[#out+1]=e.position.x..':'..e.position.y end end;"
         "table.sort(out);rcon.print(table.concat(out,','))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     return tuple(
         (float(pair.split(":", 1)[0]), float(pair.split(":", 1)[1]))
         for pair in raw.split(",") if pair
@@ -1024,7 +1024,7 @@ def _district_state(
         "out[#out+1]=i..','..state(at(x+1.5,y+1.5))..','..state(at(x+7.5,y+1.5))"
         "..','..name(at(x+4.5,y+1.5)) end;rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     state = {}
     for record in raw.split(";"):
         if record:

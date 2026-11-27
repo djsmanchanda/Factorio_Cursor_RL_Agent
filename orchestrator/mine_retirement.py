@@ -14,6 +14,7 @@ from orchestrator.recoverable_retirement import (
     RecoverableRetirementStorageWait, require_teardown_storage_room,
 )
 from orchestrator.resource_patches import RETIRE_ACTIVE_PATCH_RESOURCE, nearest_patch
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
@@ -88,7 +89,7 @@ def _managed_entities(
         "out[#out+1]=name..','..e.position.x..','..e.position.y end end end;"
         "rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     if not raw:
         return []
     entities = []

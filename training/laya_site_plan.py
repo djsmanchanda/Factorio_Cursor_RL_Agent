@@ -447,7 +447,7 @@ def save_plan(path: Path, plan: Mapping) -> None:
     tmp.replace(path)
 
 
-def draw_command(plan: Mapping) -> str:
+def draw_lua(plan: Mapping) -> str:
     """Lua that outlines every zone on the ground for spectators (rendering only, no game state)."""
     colours = {"oil": "{r=0.3,g=0.3,b=0.3}", "ore": "{r=0.9,g=0.6,b=0.1}", "smelt": "{r=0.9,g=0.2,b=0.2}", "mall": "{r=0.2,g=0.6,b=1}",
                "corridor": "{r=0.6,g=0.6,b=0.6}"}
@@ -461,4 +461,4 @@ def draw_command(plan: Mapping) -> str:
                      f'left_top={{{x1},{y1}}},right_bottom={{{x2},{y2}}},surface="nauvis",draw_on_ground=true}}.id)')
         parts.append(f'table.insert(storage.laya_zone_ids, rendering.draw_text{{text="{zone["purpose"]}",color={colour},'
                      f'target={{{x1 + 0.5},{y1 + 0.5}}},surface="nauvis",scale=2}}.id)')
-    return "/sc " + "; ".join(parts) + '; rcon.print("zones-drawn")'
+    return "; ".join(parts) + '; rcon.print("zones-drawn")'

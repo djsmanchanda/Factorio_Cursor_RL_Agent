@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from orchestrator import live_base
+
 
 def read_sample(client, *, surface: str, force: str, target: str, output_position) -> dict:
     # JSON quoted strings are valid Lua literals for these controlled identifiers.
@@ -26,7 +28,7 @@ def read_sample(client, *, surface: str, force: str, target: str, output_positio
         f'if r and r.name=={item} then out.machines[tostring(e.unit_number)]=e.products_finished end end;'
         'rcon.print(helpers.table_to_json(out))'
     )
-    return json.loads(client.command('/sc ' + lua).strip())
+    return json.loads(live_base.run_silent_command(client, lua).strip())
 
 
 def evaluate(samples: list[dict], *, seconds: int, sample_seconds: int = 10) -> bool:

@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from orchestrator.game_bridge import load_json
 from orchestrator.science_diagnosis import diagnose_science_status, report_identity
 from orchestrator.work_state import WorkStateSignal
+from orchestrator import live_base
 
 MAX_REPORT_AGE = 300
 OBSERVATION_VERSION = "research-observation-v1"
@@ -71,7 +72,7 @@ def collect_research_reports(bridge, *, surface: str, force: str, requested: str
                + "];rcon.print(helpers.table_to_json{tick=game.tick,force=f.name,canonical=t.name,"
                "unit_energy=t.research_unit_energy,lab_speed=prototypes.entity.lab.get_researching_speed('normal'),"
                "speed_bonus=f.laboratory_speed_modifier})")
-        reports["capacity"] = json.loads(bridge.command("/sc " + lua).strip())
+        reports["capacity"] = json.loads(live_base.run_silent_command(bridge, lua).strip())
         return reports
     except Exception as error:
         return {"error": f"{type(error).__name__}: {error}"[:240]}
@@ -172,7 +173,6 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     from pathlib import Path
     from planners.research_labs import logistic_lab_row
     from orchestrator import autonomous_builder as ab
-    from orchestrator import live_base
     from orchestrator.construction_coverage import _await_bot_built_infrastructure
     from orchestrator.work_state import WorkStateSignal
     from orchestrator.extraction_transport import planned_footprint_tiles

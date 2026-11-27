@@ -13,6 +13,7 @@ from typing import Mapping
 from jsonschema import Draft7Validator
 from referencing import Registry, Resource
 
+from orchestrator import live_base
 from planners.plan_validation import actions, validate_build_plan
 from tools.rcon_client import RconClient
 from training.contracts import validate_scenario
@@ -228,8 +229,8 @@ class FactorioTrainingBridge:
         """
         if ticks <= 0:
             return int(self.tick())
-        response = self._rcon.command(
-            "/sc "
+        response = live_base.run_silent_command(
+            self._rcon,
             "if not game.tick_paused then error('stepped bridge requires game.tick_paused') end "
             f"local target = game.tick + {int(ticks)} "
             f"game.ticks_to_run = {int(ticks)} "
@@ -248,7 +249,7 @@ class FactorioTrainingBridge:
 
     def tick(self) -> int:
         """Read the instance's current game tick without advancing it."""
-        response = self._rcon.command("/sc rcon.print(game.tick)")
+        response = live_base.run_silent_command(self._rcon, "rcon.print(game.tick)")
         if "error" in response.lower():
             raise TrainingBridgeError(response.strip())
         return int(response.strip())

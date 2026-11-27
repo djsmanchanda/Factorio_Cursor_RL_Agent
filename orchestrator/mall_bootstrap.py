@@ -7,6 +7,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import Mapping
 
+from orchestrator import live_base
 from planners.mall_layout import (
     generate_mall_provider_limit_update,
     recipe_group_name,
@@ -373,7 +374,7 @@ def active_bootstrap_loans(
         "end end end end;"
         "rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     loans: list[MallBootstrapLoan] = []
     for record in raw.split(";"):
         if not record:

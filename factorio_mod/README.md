@@ -59,6 +59,21 @@ discovered mods on next launch.
 
 For a dedicated server, send `/snapshot` over RCON and read that server's own `script-output`, not a client-side directory. A snapshot is read-only, but raw `/sc` Lua and many other registered commands can mutate state.
 
+## Mod commands versus raw Lua probes
+
+Bulk exports (snapshots, recipe catalogs, reports) and every authorized mutation
+live in this versioned mod, so they change only through a deploy and keep their
+wire contract. Raw `/sc` Lua is kept as the deploy-free read channel for small
+probes and test-world clock control, but Python never spells the console prefix
+itself: callers in `orchestrator/`, `training/` and the Laya runner tools
+(`tools/run_laya_saved_world.py`, `tools/run_laya_workflow_batch.py`) pass a bare
+Lua chunk to `orchestrator.live_base.run_silent_command(client, lua)` (or
+`live_base.silent_command(lua)` for a command callable), the single gateway that
+adds the prefix and rejects pre-prefixed text. `tests/test_source_boundaries.py`
+fails on any raw `/sc`, `/silent-command`, `/c` or `/command` string expression
+in that scope outside the gateway; the rest of `tools/` is not migrated yet.
+Interpolate names with `live_base.lua_string`.
+
 ## Laya Coach area tool
 
 The **Laya Coach** window (top-left button) has **Select area**, which puts the
@@ -81,6 +96,8 @@ remain available for structural planning without becoming executable. The export
 also records acquisition leaves from resource, plant, tree, and fish entities plus
 the dedicated asteroid-chunk prototype collection. It is read-only and writes under
 `script-output/factorio_mod/recipe_catalogs/`.
+`tools/check_recipe_catalog_drift.py --catalog PATH --game-version X.Y.Z` compares such an export with
+`planners/recipe_data.py` and its `RUNTIME_GAME_VERSION`, read-only.
 
 ## GhostPlan sandbox rendering
 

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from orchestrator import operation_facts, resource_patches
 from planners.transport_occupancy import Occupant, OccupantIdentity, RouteOccupancy
@@ -26,8 +28,49 @@ ASSEMBLER_TIERS = (
 _SAFE_TO_CLEAR_TYPES = {"tree", "simple-entity"}
 
 
-def _sc(client: RconClient, lua: str) -> str:
-    return client.command("/sc " + lua).strip()
+# Raw-Lua RCON gateway. Bulk exports and authorized mutations live in the
+# versioned mod (factorio_mod/); deploy-free read probes and test-world clock
+# control stay raw Lua, but every one is sent through these helpers so the
+# console prefix is added in exactly one place (tests/test_source_boundaries.py).
+SILENT_COMMAND_PREFIX = "/sc "
+_LOG = logging.getLogger(__name__)
+
+
+class CommandClient(Protocol):
+    """Anything that sends one console command and returns the printed reply."""
+
+    def command(self, text: str) -> str: ...
+
+
+def silent_command(lua: str) -> str:
+    """Console text that runs one bare Lua chunk silently over RCON."""
+    if not isinstance(lua, str) or not lua.strip():
+        raise ValueError("silent command needs a non-empty Lua chunk")
+    if lua.lstrip().startswith("/"):
+        raise ValueError("pass a bare Lua chunk; the gateway adds the console prefix")
+    _LOG.debug("rcon silent command (%d chars): %.80s", len(lua), lua)
+    return SILENT_COMMAND_PREFIX + lua
+
+
+def run_silent_command(client: CommandClient, lua: str) -> str:
+    """Run one bare Lua chunk and return the reply exactly as the client gave it."""
+    return client.command(silent_command(lua))
+
+
+def _sc(client: CommandClient, lua: str) -> str:
+    return run_silent_command(client, lua).strip()
+
+
+_LUA_NAMED_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def lua_string(value: str) -> str:
+    """A double-quoted Lua 5.2 literal: UTF-8 passes through; quotes, backslashes and control bytes are escaped.
+
+    JSON is not Lua: ``json.dumps`` emits ``\\u00fc``, which Factorio's Lua rejects.
+    """
+    return '"' + "".join(_LUA_NAMED_ESCAPES.get(c) or (f"\\{ord(c):03d}" if ord(c) < 0x20 or ord(c) == 0x7F else c)
+                         for c in value) + '"'
 
 
 def game_tick(client: RconClient) -> int:
@@ -260,7 +303,7 @@ def find_assembler_lines(
         "end end;"
         "rcon.print(table.concat(out,','))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = _sc(client, lua)
     by_recipe: dict[str, list[Point]] = {}
     for entry in raw.split(","):
         if "=" not in entry or ":" not in entry:

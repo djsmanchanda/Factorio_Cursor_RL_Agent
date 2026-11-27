@@ -33,11 +33,12 @@ from orchestrator.laya_knowledge import load_guideline_context
 from core.local_time import local_stamp
 from orchestrator.laya_operations import sha256_hash
 from orchestrator.laya_state import validate_state
+from orchestrator import live_base
 from training.laya_factory_status import apply_to_state, compact_status, compile_status
 from training.laya_mission import MISSION_ID, current_phase, phase_reached
 from training.laya_guided_policy import load_preferences, matches, option_features
 from training.laya_power import POLES, power_variants, world_obstacles
-from training.laya_site_plan import (base_zones, draw_command, load_plan, plan_options, reservation_reason,
+from training.laya_site_plan import (base_zones, draw_lua, load_plan, plan_options, reservation_reason,
                                     ring_expand_candidates, save_plan)
 from training.laya_lines import line_candidates
 from training.laya_starters import STARTER_ORE, starter_bill, starter_candidates
@@ -219,7 +220,7 @@ class LiveWorld(SavedWorldAdapter):
         blocked_path.write_text(json.dumps(blocked) + "\n")
 
     def tick(self) -> int:
-        return int(json.loads(self.bridge.command("/sc rcon.print(game.tick)")))
+        return int(json.loads(live_base.run_silent_command(self.bridge, "rcon.print(game.tick)")))
 
     def survey(self, origin: tuple[int, int], radius: int) -> dict:
         """Resources per land-grid parcel over a wide square (read-only, a few chunked commands)."""
@@ -227,7 +228,7 @@ class LiveWorld(SavedWorldAdapter):
         return survey(self.bridge.command, origin, radius)
 
     def go_live(self) -> None:
-        self.bridge.command(f'/sc game.tick_paused=false; game.ticks_to_run=0; game.speed={self.speed}; rcon.print("live")')
+        live_base.run_silent_command(self.bridge, f'game.tick_paused=false; game.ticks_to_run=0; game.speed={self.speed}; rcon.print("live")')
 
     def advance(self, ticks: int) -> None:
         if not isinstance(ticks, int) or not 1 <= ticks <= 18000:
@@ -777,7 +778,7 @@ def _draw_zones(adapter: Any, plan: Mapping, emit: Callable[[str], None]) -> Non
     if bridge is None:
         return
     try:
-        bridge.command(draw_command(plan))
+        live_base.run_silent_command(bridge, draw_lua(plan))
     except Exception as error:  # Rendering is cosmetic.
         emit(f"  ZONES NOT DRAWN: {type(error).__name__}: {str(error)[:160]}")
 

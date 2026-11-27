@@ -6,6 +6,7 @@ import time
 from zipfile import is_zipfile
 
 from core.local_time import local_stamp
+from orchestrator import live_base
 from training.laya_saved_world import file_hash, verify_instance
 
 
@@ -30,7 +31,7 @@ def export_bundle(adapter, path, summary):
     path=Path(path).resolve()
     experiments=Path(__file__).resolve().parents[1]/'data/laya-experiments'
     if not path.is_relative_to(experiments) or path.exists():raise ValueError('fresh experiment checkpoint path required')
-    adapter.bridge.command('/sc game.tick_paused=true;game.ticks_to_run=0;rcon.print("checkpoint-paused")')
+    live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true;game.ticks_to_run=0;rcon.print("checkpoint-paused")')
     facts=adapter.query()
     save=adapter.root/'server/saves/earned-checkpoint.zip'
     adapter.bridge.command('/server-save earned-checkpoint')

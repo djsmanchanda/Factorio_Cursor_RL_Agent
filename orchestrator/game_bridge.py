@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 from tools.runtime_namespace import DETERMINISTIC_RUNTIME, resolve as resolve_runtime
 
@@ -86,14 +87,14 @@ class GameBridge:
         return self._rcon.command(text)
 
     def game_tick(self) -> int:
-        reply = self.command("/sc rcon.print(game.tick)").strip()
+        reply = live_base.run_silent_command(self, "rcon.print(game.tick)").strip()
         try:
             return int(reply)
         except ValueError as error:
             raise BridgeError(f"game tick read failed: {reply!r}") from error
 
     def game_speed(self) -> float:
-        reply = self.command("/sc rcon.print(game.speed)").strip()
+        reply = live_base.run_silent_command(self, "rcon.print(game.speed)").strip()
         try:
             return float(reply)
         except ValueError as error:
@@ -102,7 +103,7 @@ class GameBridge:
     def set_game_speed(self, speed: float) -> float:
         """Set game.speed, read it back, and fail unless the server kept it."""
         requested = float(speed)
-        self.command(f"/sc game.speed={requested!r}")
+        live_base.run_silent_command(self, f"game.speed={requested!r}")
         observed = self.game_speed()
         if abs(observed - requested) > 1e-9:
             raise BridgeError(
