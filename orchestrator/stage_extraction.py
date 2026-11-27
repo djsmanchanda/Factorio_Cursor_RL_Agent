@@ -1290,7 +1290,7 @@ def plan_local_extraction(
                 parallel_source, requested, (patch_min[0], patch_min[1]),
                 (patch_max[0], patch_max[1]),
             ) if extraction_capacity.parallel_band_merge_reachable(belt_type) else ()
-            if session_semantics.integrate_semantics():
+            if session_semantics.integrate_behavior("mirrored_collector_bands"):
                 # Operation-session semantics: integrate tries only the single
                 # historical nearest band; the mirrored band is a
                 # deterministic-loop behaviour.
@@ -1392,7 +1392,7 @@ def plan_local_extraction(
         default_bounds.max_x - default_bounds.min_x,
         default_bounds.max_y - default_bounds.min_y,
     )
-    if session_semantics.integrate_semantics():
+    if session_semantics.integrate_behavior("demand_sited_refineries"):
         # Operation-session semantics: integrate sits refineries by the
         # transport bill around the reference point; no live demand read.
         demand = reference_point
@@ -1515,7 +1515,7 @@ def plan_local_extraction(
             f"No off-ore {recipe} site is available {route_description}; "
             f"last route rejection: {last_route_failure or 'no candidate was surveyed'}"
         )
-    if observe is not None and not session_semantics.integrate_semantics():
+    if observe is not None and session_semantics.uses_main_behavior("demand_sited_refineries"):
         sited_output = (
             smelter_origin[0] + geometries[smelter_vertical_mirror][2][0],
             smelter_origin[1] + geometries[smelter_vertical_mirror][2][1],

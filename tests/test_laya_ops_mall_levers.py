@@ -289,6 +289,8 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert session.loan_input_recovery_enabled is False
     assert session.no_hidden_extend_substitution_enabled is False
     assert session.expose_chemical_ladder_rungs_enabled is False
+    assert (session.main_geometry_safety_enabled, session.main_full_semantics_enabled,
+            session.main_behavior_overrides_enabled) == (False, False, ())
 
     armed = _LeverSession()
     messages: list[str] = []
@@ -354,6 +356,21 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert any(
         "levers armed: ops_no_hidden_extend_substitution, ops_expose_chemical_ladder_rungs" in line
         for line in boundary_messages
+    )
+
+    semantics = _LeverSession()
+    semantics_messages: list[str] = []
+    _run_with_settings(
+        tmp_path,
+        Settings(max_game_ticks=540000, max_wall_seconds=6000, ops_main_full_semantics=True,
+                 main_behavior_overrides="bridge_hop_lattice"),
+        semantics_messages.append, semantics,
+    )
+    assert (semantics.main_geometry_safety_enabled, semantics.main_full_semantics_enabled,
+            semantics.main_behavior_overrides_enabled) == (False, True, ("bridge_hop_lattice",))
+    assert any(
+        "levers armed: ops_main_full_semantics, main_behavior_overrides=bridge_hop_lattice" in line
+        for line in semantics_messages
     )
 
 

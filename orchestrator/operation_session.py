@@ -140,10 +140,14 @@ def _receipt_result(result: object) -> object:
 
 
 def _scoped(method):
-    """Run a session method with the session's frozen levers in scope; builder globals stay untouched."""
+    """Run a session method with the session's frozen levers and main-behaviour selection in scope.
+
+    Builder globals stay untouched; both scopes restore when the method returns or raises.
+    """
     @functools.wraps(method)
     def scoped(self, *args, **kwargs):
-        with use_session_config(self.config):
+        config = self.config
+        with use_session_config(config), session_semantics.use_integrate_semantics(config.main_behaviors()):
             return method(self, *args, **kwargs)
     return scoped
 
@@ -174,16 +178,25 @@ class DeterministicSession:
     loan_input_recovery_enabled = False
     no_hidden_extend_substitution_enabled = False
     expose_chemical_ladder_rungs_enabled = False
+    # Merged-main builder behaviours re-enabled inside this session (session_semantics); all
+    # follow integrate by default.  Set from Settings.ops_main_* (constructor and runner).
+    main_geometry_safety_enabled = False
+    main_full_semantics_enabled = False
+    main_behavior_overrides_enabled: tuple[str, ...] = ()
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
                  logical_episode_id: str | None = None, origin_episode_id: str | None = None,
                  capture_capability_facts: bool = False,
-                 main_session_integrate_semantics: bool = True) -> None:
+                 main_session_integrate_semantics: bool = True,
+                 main_geometry_safety: bool = False, main_full_semantics: bool = False,
+                 main_behavior_overrides: Sequence[str] = ()) -> None:
         import json
         if origin_episode_id is not None:  # reject an unsafe restored identity before any session I/O
             from orchestrator.checkpoint_restart_state import validate_episode_id
             validate_episode_id(origin_episode_id)
+        # Fail closed on an unknown or protected main-behaviour name before any session I/O.
+        main_behavior_overrides = session_semantics.validate_main_behavior_overrides(main_behavior_overrides)
         manifest = json.loads((root / "manifest.json").read_text())
         server = root / "server"
         password = (server / "rcon-password").read_text().strip()
@@ -193,6 +206,9 @@ class DeterministicSession:
         self.reference_point = reference_point
         self.emit = emit
         self.capture_capability_facts = capture_capability_facts
+        self.main_geometry_safety_enabled = bool(main_geometry_safety)
+        self.main_full_semantics_enabled = bool(main_full_semantics)
+        self.main_behavior_overrides_enabled = main_behavior_overrides
         self.stock_networks = lambda: None
         ab._BOOTSTRAP_DISTRICT_LEDGER = BootstrapDistrictLedger(
             self.script_output, episode_id=self.episode_id, surface=SURFACE, force=FORCE, bootstrap_profile=PROFILE)
@@ -214,15 +230,17 @@ class DeterministicSession:
         # One seam for the merged-main-only builder behaviours: inside this
         # operation session they follow integrate's semantics (default on, so
         # the decision layer sees the options, batches and construction it was
-        # trained against). The deterministic run() loop never enters here.
+        # trained against), except those the session's main_* settings re-enable.
+        # The deterministic run() loop never enters here.
         session_semantics.enter_operation_session(
             main_session_integrate_semantics=main_session_integrate_semantics,
         )
-        ab.initialize_operation_runtime(self.bridge, SURFACE, FORCE, goal_item, emit)
-        ab._restore_bootstrap_reservations()
-        ab._reconcile_bootstrap_work(self.client, SURFACE, FORCE)
-        # The mission's C4-C6 need plastic: fence its one output chest before mall cells spend the kit's.
-        ab._reserve_plastic_output_chest(self.client, SURFACE, FORCE, {"plastic-bar": 1}, emit)
+        with session_semantics.use_integrate_semantics(self.config.main_behaviors()):
+            ab.initialize_operation_runtime(self.bridge, SURFACE, FORCE, goal_item, emit)
+            ab._restore_bootstrap_reservations()
+            ab._reconcile_bootstrap_work(self.client, SURFACE, FORCE)
+            # The mission's C4-C6 need plastic: fence its one output chest before mall cells spend the kit's.
+            ab._reserve_plastic_output_chest(self.client, SURFACE, FORCE, {"plastic-bar": 1}, emit)
 
     def _operations(self) -> dict[str, Callable[..., object]]:
         from orchestrator.research_operations import build_labs, select_research, scale_production
@@ -325,8 +343,9 @@ class DeterministicSession:
     @property
     def config(self) -> OperationSessionConfig:
         """The ``<field>_enabled`` settings as one frozen value, re-read at each scoped call."""
-        return OperationSessionConfig(**{field.name: bool(getattr(self, f"{field.name}_enabled"))
-                                         for field in fields(OperationSessionConfig)})
+        return OperationSessionConfig(**{
+            field.name: (tuple if isinstance(field.default, tuple) else bool)(getattr(self, f"{field.name}_enabled"))
+            for field in fields(OperationSessionConfig)})
 
     @_scoped
     def run(self, operation: str, **params) -> dict:

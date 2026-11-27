@@ -1,6 +1,9 @@
-# Path: tests/test_session_semantics.py | Purpose: The main_session_integrate_semantics switch (G5) and the steel-seed site iteration that unblocks the merged-main C3-C4 loss.
+# Path: tests/test_session_semantics.py | Purpose: Named per-behaviour main/integrate semantics in operation sessions (G5, Wave 2C opt-in groups), the protected Nov 18 starter-chest return, and the steel-seed site iteration.
 
 from __future__ import annotations
+
+import ast
+from pathlib import Path
 
 import pytest
 
@@ -9,7 +12,18 @@ from orchestrator import construction_coverage, live_base, mall_builder
 from orchestrator import session_semantics
 from orchestrator import demand_siting, stage_extraction
 from orchestrator.construction_coverage import StuckError
+from orchestrator.operation_session import DeterministicSession
+from orchestrator.session_config import OperationSessionConfig
+from orchestrator.session_semantics import (
+    BEHAVIORS, MAIN_GEOMETRY_SAFETY_BEHAVIORS, MAIN_LAYOUT_POLICY_BEHAVIORS, PROTECTED_INTEGRATE_BEHAVIORS,
+    use_integrate_semantics,
+)
+from training.laya_clean_runner import Settings
 from tests.test_extraction_separation import _patch_and_rates
+from tests.test_session_config import _session
+
+ROOT = Path(__file__).resolve().parents[1]
+FULL = MAIN_GEOMETRY_SAFETY_BEHAVIORS | MAIN_LAYOUT_POLICY_BEHAVIORS
 
 
 @pytest.fixture(autouse=True)
@@ -53,6 +67,158 @@ def test_integrate_semantics_is_off_outside_and_a_session_setting_inside() -> No
     session_semantics.set_main_session_integrate_semantics(True)
     session_semantics.leave_operation_session()
     assert session_semantics.integrate_semantics() is False
+
+
+def _main_now() -> set[str]:
+    return {name for name in BEHAVIORS if session_semantics.uses_main_behavior(name)}
+
+
+def test_every_registered_behavior_gates_named_orchestrator_branches() -> None:
+    gated: dict[str, set[str]] = {}
+    raw: list[str] = []
+    for path in sorted((ROOT / "orchestrator").rglob("*.py")):
+        if path.name == "session_semantics.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", getattr(node.func, "id", None))
+            if name in {"integrate_behavior", "uses_main_behavior"}:
+                (argument,) = node.args
+                assert isinstance(argument, ast.Constant) and isinstance(argument.value, str), path
+                gated.setdefault(argument.value, set()).add(path.name)
+            elif name == "integrate_semantics":
+                raw.append(f"{path.name}:{node.lineno}")
+    assert raw == []
+    assert set(gated) == set(BEHAVIORS)
+    assert MAIN_GEOMETRY_SAFETY_BEHAVIORS == {
+        "mall_grid_reserved_tiles", "mall_cell_footprint_legality", "bridge_hop_lattice", "coal_component_diagnosis",
+    }
+    assert MAIN_LAYOUT_POLICY_BEHAVIORS == {
+        "demand_sited_refineries", "mirrored_collector_bands", "mall_cell_substation_funding",
+        "reserved_substation_shortcut", "standing_network_gates", "released_request_multipliers",
+        "storage_proven_teardown", "promoted_slot_retirement", "plastic_output_dependency_claim",
+    }
+    assert PROTECTED_INTEGRATE_BEHAVIORS == {"starter_provider_retention"}
+    assert gated["starter_provider_retention"] == {"autonomous_builder.py"}
+    assert FULL | PROTECTED_INTEGRATE_BEHAVIORS == set(BEHAVIORS) and not FULL & PROTECTED_INTEGRATE_BEHAVIORS
+
+
+def test_unknown_and_protected_behavior_names_fail_closed(tmp_path) -> None:
+    with pytest.raises(ValueError, match="unknown main-only behaviour"):
+        session_semantics.integrate_behavior("bridge_hop_latice")
+    with pytest.raises(ValueError, match="unknown"):
+        session_semantics.uses_main_behavior("typo")
+    with pytest.raises(ValueError, match="unknown"):
+        OperationSessionConfig(main_behavior_overrides=("typo",))
+    with pytest.raises(TypeError):
+        OperationSessionConfig(main_behavior_overrides="bridge_hop_lattice")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="protected"):
+        OperationSessionConfig(main_behavior_overrides=("starter_provider_retention",))
+    with pytest.raises(ValueError, match="protected"):
+        with use_integrate_semantics({"starter_provider_retention"}):
+            pass
+    with pytest.raises(ValueError, match="unknown"):
+        Settings(main_behavior_overrides="bridge_hop_lattice,typo")
+    assert session_semantics.parse_main_behavior_overrides(" bridge_hop_lattice , ") == ("bridge_hop_lattice",)
+    # The constructor refuses before reading the (absent) world.
+    with pytest.raises(ValueError, match="protected"):
+        DeterministicSession(tmp_path / "absent", main_behavior_overrides=("starter_provider_retention",))
+
+
+@pytest.mark.parametrize("enabled, expected", [
+    ({}, set()),
+    ({"main_geometry_safety": True}, MAIN_GEOMETRY_SAFETY_BEHAVIORS),
+    ({"main_full_semantics": True}, FULL),
+    ({"main_behavior_overrides": ("bridge_hop_lattice",)}, {"bridge_hop_lattice"}),
+], ids=["default", "geometry-safety", "full-semantics", "override"])
+def test_session_settings_select_exactly_their_main_behaviors(tmp_path, enabled, expected) -> None:
+    seen: list[set[str]] = []
+    session = _session(tmp_path, "probe", lambda: seen.append(_main_now()), **enabled)
+    session_semantics.enter_operation_session()
+
+    assert session.run("probe")["ok"] is True
+
+    assert seen == [set(expected)]
+    assert _main_now() == set() and session_semantics.integrate_semantics() is True  # scope restored
+
+
+def test_geometry_safety_enables_mall_legality_and_keeps_policy_on_integrate(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a, **_k: True)
+    monkeypatch.setattr(mall_builder, "mall_cell_footprint_conflicts", lambda *_a, **_k: ((32, 33),))
+    seen: list[tuple[bool, bool, int]] = []
+
+    def probe():
+        try:
+            mall_builder.assert_mall_cell_footprint_free(
+                object(), "nauvis", {"phases": []}, "inserter", (32, 32), "left",
+            )
+            refused = False
+        except StuckError:
+            refused = True
+        seen.append((bool(mall_builder.mall_grid_reserved_tiles((0.0, 0.0))), refused,
+                     ab._released_request_multiple(None, "nauvis", "player", 4)))
+
+    session_semantics.enter_operation_session()
+    for name, enabled in (("default", {}), ("safety", {"main_geometry_safety": True}),
+                          ("full", {"main_full_semantics": True})):
+        _session(tmp_path, name, probe, **enabled).run("probe")
+
+    assert seen == [(False, False, 4), (True, True, 4), (True, True, 15)]
+
+
+def test_full_semantics_still_returns_the_starter_chest_and_iterates_steel_sites(tmp_path, monkeypatch) -> None:
+    from tests import test_starter_provider_retention as starter
+
+    ledger, world = starter._reconcile_world(tmp_path, monkeypatch, session=True)
+    world.chest_full = False  # bots can take the chest with the machinery
+    world.build_layout = lambda *_a, **_k: None
+    session = _session(tmp_path, "full", None, main_full_semantics=True)
+    session.client, session.bridge, session.emit = starter._Client(), world, lambda _m: None
+    policy_on: list[bool] = []
+
+    def retire(recipe):
+        policy_on.append(session_semantics.uses_main_behavior("storage_proven_teardown"))
+        return session._retire_starter(recipe)
+
+    session._operations = lambda: {"retire_starter": retire}
+    session_semantics.enter_operation_session()
+
+    outcome = session.run("retire_starter", recipe="iron-plate")
+
+    assert outcome["ok"] is True and policy_on == [True]
+    assert ledger.load("iron-plate").retained_providers == ()
+    assert any(starter.CHEST in order for order in world.ordered)
+    assert starter._starter_chest() not in world.entities
+    # The mined steel seed still routes around a blocked first site under full main semantics.
+    client = _CannedRcon([("can_place_entity", _SITES_REPLY), ("collision_mask='water_tile'", "23,1")])
+    with use_integrate_semantics(FULL):
+        plan = ab._mined_steel_seed_candidate(client, "nauvis", "player", (0.0, 0.0))
+    drill = next(a for a in plan["phases"][0]["actions"] if a["entity"] == "electric-mining-drill")
+    assert (drill["position"]["x"], drill["position"]["y"]) == (18.5, 4.5)
+
+
+def test_override_bisects_one_behavior_and_scopes_restore_across_nesting_and_errors(monkeypatch) -> None:
+    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_a, **_k: True)
+    session_semantics.enter_operation_session()
+    assert _main_now() == set()
+
+    with use_integrate_semantics(("released_request_multipliers",)):
+        assert _main_now() == {"released_request_multipliers"}
+        assert ab._released_request_multiple(None, "nauvis", "player", 4) == 15
+        assert ab._standing_mall_stock_target(None, "nauvis", "player", "transport-belt", 3) is None
+        assert session_semantics.integrate_semantics() is False
+        with pytest.raises(RuntimeError):
+            with use_integrate_semantics(FULL):
+                assert _main_now() == FULL
+                raise RuntimeError("operation failed")
+        assert _main_now() == {"released_request_multipliers"}
+    assert _main_now() == set() and session_semantics.integrate_semantics() is True
+
+    # The legacy kill switch is the only path back to every merged-main behaviour, protected included.
+    session_semantics.set_main_session_integrate_semantics(False)
+    with use_integrate_semantics(()):
+        assert _main_now() == set(BEHAVIORS)
 
 
 # ------------------------------------------------- #1 demand-sited siting

@@ -757,6 +757,18 @@ dependency budget, and bridge hops search the coarse lattice. The
 deterministic `run()` loop keeps every one of those behaviours unchanged.
 The steel-seed site iteration above is shared by both runtimes.
 
+Each builder branch names the behaviour it gates
+(`session_semantics.BEHAVIORS`), grouped as Group 2A geometry safety
+(mall-grid reservation, mall footprint legality, bridge-hop lattice, coal
+component diagnosis), Group 2B layout policy (demand siting, collector bands,
+per-cell substation funding, reserved-substation shortcut, standing gates,
+released multiples, storage-proven teardown, promoted-slot retirement,
+plastic dependency claim) and the protected Nov 18 starter-chest return
+(retired starters return their provider chest in a session). A session
+re-enables Group 2A (`ops_main_geometry_safety`), Groups 2A and 2B
+(`ops_main_full_semantics`) or named behaviours (`main_behavior_overrides`)
+only by opt-in variant; the protected return never flips.
+
 ## Deterministic power districts
 
 Solar expansion uses fixed rectangular templates rather than opportunistic

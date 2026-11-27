@@ -11,7 +11,10 @@ the deterministic ``run()`` loop and direct unit tests keep their defaults and
 monkeypatches.  Nothing here writes builder globals.
 
 Every field defaults off: adoption needs a matched cohort
-(``docs/rl/laya_variants/README.md``).
+(``docs/rl/laya_variants/README.md``).  The ``main_*`` fields re-enable
+merged-``main`` builder behaviours inside the session
+(``orchestrator/session_semantics.py``); the session scopes that selection
+alongside this config.
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+
+from orchestrator import session_semantics
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,22 @@ class OperationSessionConfig:
     expose_chemical_ladder_rungs: bool = False
     # Read by the session itself (bridge district ledger), never by the builder.
     district_clearance: bool = False
+    # Merged-main builder behaviours (session_semantics.BEHAVIORS), each following integrate by
+    # default: Group 2A geometry safety, Group 2A+2B full semantics, or named behaviours for
+    # bisection.  The protected Nov 18 starter-chest return never flips.
+    main_geometry_safety: bool = False
+    main_full_semantics: bool = False
+    main_behavior_overrides: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "main_behavior_overrides",
+                           session_semantics.validate_main_behavior_overrides(self.main_behavior_overrides))
+
+    def main_behaviors(self) -> frozenset[str]:
+        """The merged-main behaviours this session re-enables (empty by default)."""
+        return session_semantics.selected_main_behaviors(
+            geometry_safety=self.main_geometry_safety, full_semantics=self.main_full_semantics,
+            overrides=self.main_behavior_overrides)
 
 
 _ACTIVE: ContextVar[OperationSessionConfig | None] = ContextVar("operation_session_config", default=None)

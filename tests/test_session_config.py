@@ -18,6 +18,8 @@ HEAD_LEVERS = (
     "loan_input_recovery", "no_hidden_extend_substitution", "expose_chemical_ladder_rungs",
     "district_clearance",
 )
+# Wave 2C merged-main selection (session_semantics): by default every behaviour follows integrate.
+MAIN_SEMANTICS_DEFAULTS = {"main_geometry_safety": False, "main_full_semantics": False, "main_behavior_overrides": ()}
 
 
 def _builder_globals() -> dict:
@@ -41,7 +43,8 @@ def _session(tmp_path, name: str, operation=None, **enabled) -> DeterministicSes
 
 def test_defaults_match_head_and_every_builder_lever_has_a_module_fallback():
     config = OperationSessionConfig()
-    assert dataclasses.asdict(config) == dict.fromkeys(HEAD_LEVERS, False)
+    assert dataclasses.asdict(config) == {**dict.fromkeys(HEAD_LEVERS, False), **MAIN_SEMANTICS_DEFAULTS}
+    assert config.main_behaviors() == frozenset()
     assert DeterministicSession.__new__(DeterministicSession).config == config
     assert all(getattr(Settings(), f"ops_{lever}") is False for lever in HEAD_LEVERS)
     # district_clearance is read by the session (bridge ledger), never by the builder.
