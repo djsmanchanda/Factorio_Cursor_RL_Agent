@@ -7,7 +7,9 @@ import json
 import hashlib
 import math
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -257,6 +259,9 @@ _BOOTSTRAP_LOAN_POLL_SECONDS = 5.0
 _FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
 _FAST_LOAN_POLL_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
+# Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
+_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
+_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
 #: Module fallback for each operation-session lever (``OperationSessionConfig``
 #: field -> attribute).  Inside a ``DeterministicSession`` scope the session's
@@ -273,6 +278,8 @@ _SESSION_LEVER_GLOBALS = {
     "fast_loan_poll": "_FAST_LOAN_POLL_ENABLED",
     "post_ac_finite_batch": "_POST_AC_FINITE_BATCH_ENABLED",
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
+    "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
+    "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
 }
 
 
@@ -301,6 +308,58 @@ def _bootstrap_loan_poll_seconds() -> float:
         if _session_lever("fast_loan_poll")
         else _BOOTSTRAP_LOAN_POLL_SECONDS
     )
+
+
+# Extraction builds a capacity gate ran in place of the requested operation, for
+# the one recorder an operation session opens (None elsewhere: run() records nothing).
+_SUBSTITUTED_OPERATIONS: ContextVar[list[dict] | None] = ContextVar(
+    "substituted_operations", default=None,
+)
+
+
+@contextmanager
+def recording_substituted_operations() -> Iterator[list[dict]]:
+    """Collect every hidden extraction build made inside the scope, in order."""
+    recorded: list[dict] = []
+    token = _SUBSTITUTED_OPERATIONS.set(recorded)
+    try:
+        yield recorded
+    finally:
+        _SUBSTITUTED_OPERATIONS.reset(token)
+
+
+def _extraction_gate_substitution(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    reference_point: Point, emit: Callable[[str], None], *, gate: str,
+    extraction: str, target_item: str, measured: object, required: object,
+    expand: bool = True, **facts: object,
+) -> None:
+    """A capacity gate's extraction remedy: build it in place (default) or refuse typed.
+
+    By default the gate still runs ``build_mining_stage`` for the requested
+    item's operation, and the swap is recorded so receipts and credit
+    assignment see it.  With ``no_hidden_extend_substitution`` nothing is
+    placed: a ``needs_extend`` deferral names the gate and the extraction
+    operation the caller may choose instead.
+    """
+    family = "extend" if expand else "foundation"
+    if _session_lever("no_hidden_extend_substitution"):
+        emit(f"  NEEDS EXTEND ({gate}): {target_item} waits for {family} {extraction}; no hidden build")
+        raise ProductionPrerequisiteDeferred(
+            f"{target_item} needs {family} {extraction} first "
+            f"({gate}: measured {measured}, required {required})",
+            code="needs_extend", state="supply_wait",
+            details={"gate": gate, "extraction": extraction, "target_item": target_item,
+                     "measured": measured, "required": required, "family": family, **facts},
+        )
+    recorder = _SUBSTITUTED_OPERATIONS.get()
+    if recorder is not None:
+        recorder.append({"family": family, "target": extraction, "gate": gate, "target_item": target_item})
+    build_mining_stage(
+        client, bridge, surface, force, extraction, reference_point, emit, expand=expand,
+    )
+
+
 _MAX_PRIORITY_SLEEP_SECONDS = 30.0
 
 
@@ -6846,18 +6905,99 @@ def _is_pre_core_temporary_mall_item(
     )
 
 
+#: Fallback exclusions when the standing-producer census is unobservable (offline
+#: clients): the foundational intermediates whose standing cells s95041 lost.
+_POST_AC_FINITE_BATCH_EXCLUDED_ITEMS = frozenset({"pipe", "electronic-circuit", "transport-belt"})
+
+
+class _StandingProducerCensus:
+    """One attempt's standing-producer census (3c177de0), read lazily and reused per item.
+
+    Loans and live assembler lines are each read once per attempt; a census
+    must not outlive a loan restore or other reconfiguration.  Ghosts never
+    count (live entities only), and a loan cell running a recipe -- for its own
+    batch or a prerequisite step -- is temporary capacity, not a standing
+    producer.  ``count`` is None when the census is unobservable (offline
+    client or a failed read), for the rest of the attempt.
+    """
+
+    def __init__(self, client: RconClient, surface: str, force: str) -> None:
+        self.client, self.surface, self.force = client, surface, force
+        self._observable = hasattr(client, "command")
+        self._loaned: set[Point] | None = None
+        self._lines: Mapping[str, Sequence[Point]] | None = None
+        self._counts: dict[str, int] = {}
+
+    def count(self, item: str) -> int | None:
+        if not self._observable:
+            return None
+        if item not in self._counts:
+            try:
+                self._counts[item] = self._read(item)
+            except Exception:  # noqa: BLE001 -- an unreadable census keeps the static fallback
+                self._observable = False
+                return None
+        return self._counts[item]
+
+    def _read(self, item: str) -> int:
+        if self._loaned is None:
+            self._loaned = {
+                (float(loan.machine_position[0]), float(loan.machine_position[1]))
+                for loan in active_bootstrap_loans(self.client, self.surface, self.force)
+            }
+        unpositioned = 0
+        if live_base.find_line is live_base._DEFAULT_FIND_LINE:
+            if self._lines is None:
+                self._lines = live_base.find_assembler_lines(self.client, self.surface, self.force)
+            positions = tuple(self._lines.get(item, ()))
+        else:
+            positions = ()
+            for tier in live_base.ASSEMBLER_TIERS:
+                line = live_base.find_line(
+                    self.client, self.surface, self.force, item, str(tier), include_ghosts=False,
+                )
+                if line is None:
+                    continue
+                line_positions = tuple(getattr(line, "machine_positions", ()) or ())
+                positions += line_positions
+                if not line_positions:
+                    unpositioned += int(getattr(line, "machine_count", 0) or 0)
+        return unpositioned + sum(
+            1 for position in positions
+            if (float(position[0]), float(position[1])) not in self._loaned
+        )
+
+
+def _standing_producer_count(
+    client: RconClient, surface: str, force: str, item: str,
+    census: _StandingProducerCensus | None = None,
+) -> int | None:
+    """Built, unborrowed assemblers running ``item``; None when unobservable."""
+    return (census or _StandingProducerCensus(client, surface, force)).count(item)
+
+
 def _is_post_ac_finite_batch_item(
     client: RconClient, surface: str, force: str, item: str,
+    *, census: _StandingProducerCensus | None = None,
 ) -> bool:
-    """Whether ``item`` may fall back to a borrowed mall batch after AC unlocks the mall."""
-    return bool(
+    """Whether ``item`` may fall back to a borrowed mall batch after AC unlocks the mall.
+
+    A standing producer already makes the item, so a finite loan would be
+    redundant (and could borrow or vacate that sole cell): the live census
+    decides for every item.  Without a census the static exclusions hold.
+    """
+    if not (
         _session_lever("post_ac_finite_batch")
         and _rationed_batch_item(item)
         and item not in _MALL_RECIPE_ANCHORS
         and item not in PERSISTENT_INTERMEDIATES
-        and item not in {"pipe", "electronic-circuit", "transport-belt"}
         and _independent_mall_ready(client, surface, force)
-    )
+    ):
+        return False
+    standing = _standing_producer_count(client, surface, force, item, census)
+    if standing is None:
+        return item not in _POST_AC_FINITE_BATCH_EXCLUDED_ITEMS
+    return standing == 0
 
 
 def _pipe_is_temporary_batch(
@@ -9642,9 +9782,11 @@ def _build_assembled_stage(
                 f"iron line at {STEEL_IRON_CAPACITY_FLOOR} furnaces and drills "
                 f"(have {iron_furnaces}/{iron_drills}); expanding iron first"
             )
-            build_mining_stage(
-                client, bridge, surface, force, "iron-plate", reference_point,
-                emit, expand=iron_furnaces > 0,
+            _extraction_gate_substitution(
+                client, bridge, surface, force, reference_point, emit,
+                gate="steel_capacity", extraction="iron-plate", target_item=item,
+                measured=min(iron_furnaces, iron_drills), required=STEEL_IRON_CAPACITY_FLOOR,
+                expand=iron_furnaces > 0, furnaces=iron_furnaces, drills=iron_drills,
             )
             raise ProductionPrerequisiteDeferred(
                 f"steel-plate waits for the {STEEL_IRON_CAPACITY_FLOOR}-furnace/"
@@ -9718,9 +9860,11 @@ def _build_assembled_stage(
                 "downstream machines"
             )
             try:
-                build_mining_stage(
-                    client, bridge, surface, force, extraction,
-                    reference_point, emit, expand=True,
+                _extraction_gate_substitution(
+                    client, bridge, surface, force, reference_point, emit,
+                    gate="promotion_upstream", extraction=extraction, target_item=item,
+                    measured=round(available_rate, 3), required=round(required_rate, 3),
+                    unit="items_per_second", machines=promoted_count,
                 )
             except (
                 stage_extraction.PendingSystemDeferred,
@@ -9891,6 +10035,26 @@ def _chemical_uses_rotating_batch(
     )
 
 
+def _chemical_rung_credit_mode(
+    client: RconClient, surface: str, force: str, item: str,
+) -> str | None:
+    """How a ladder rung's capability is credited: by what the world holds, or by a producer that ran.
+
+    "rotating": a borrowed-cell batch rung, credited by stock, placed and loaned
+    units.  "held": a one-shot kit rung (plants, refinery, pumps) is built once;
+    after the independent mall a crafted mall producer is one way to hold it, not
+    the only one (lever ``ladder_placed_rungs``).  None: a producer must have run
+    (pipe is consumed continuously and keeps its producer rule).
+    """
+    if item not in _CHEMICAL_BATCH_TARGETS:
+        return None
+    if _chemical_uses_rotating_batch(client, surface, force, item):
+        return "rotating"
+    if _session_lever("ladder_placed_rungs") and item != "pipe":
+        return "held"
+    return None
+
+
 def _chemical_capability_started(
     client: RconClient, surface: str, force: str, item: str,
 ) -> bool:
@@ -9904,14 +10068,8 @@ def _chemical_capability_started(
         operation_facts.record("chemical_capability", item=item, result=result,
                                basis="sulfuric_acid_line", surface=surface, force=force)
         return result
-    rotating = item in _CHEMICAL_BATCH_TARGETS and _chemical_uses_rotating_batch(
-        client, surface, force, item,
-    )
-    # One-shot kit rungs (plants, refinery, pumps) are built once; after the
-    # independent mall a crafted mall producer is one way to hold them, not the
-    # only one. Pipe is consumed continuously and keeps its producer rule.
-    held = (_session_lever("ladder_placed_rungs") and not rotating
-            and item in _CHEMICAL_BATCH_TARGETS and item != "pipe")
+    mode = _chemical_rung_credit_mode(client, surface, force, item)
+    rotating, held = mode == "rotating", mode == "held"
     if rotating or held:
         # The rung exists to supply the oil cell, which reserves its stock and
         # then places it. Count what the world holds -- physical stock with
@@ -10230,11 +10388,70 @@ def _defer_steel_blocked_loan(
     return False
 
 
+def _chemical_rung_facts(
+    client: RconClient, surface: str, force: str, item: str, rung: str,
+    predecessors: Sequence[str], *, credit: Mapping[str, int] | None = None,
+) -> dict:
+    """Read-only prerequisite facts for the missing rung that blocks ``item``.
+
+    ``completion`` says what closes the rung: "stock" when held or batch units
+    count (the batch target is then a stock cutoff), "capability" when only a
+    producer that has run counts, so stock at the target does not close it.
+    """
+    mode = _chemical_rung_credit_mode(client, surface, force, rung)
+    return {
+        "target_item": item, "rung": rung,
+        "ladder_index": CHEMICAL_BOOTSTRAP_LADDER.index(rung),
+        "rungs_required": len(predecessors),
+        "ladder_length": len(CHEMICAL_BOOTSTRAP_LADDER),
+        "batch_target": _CHEMICAL_BATCH_TARGETS.get(rung),
+        "rotating_batch": mode == "rotating",
+        "completion": "capability" if mode is None else "stock",
+        "credit": dict(credit) if credit else None,
+    }
+
+
+def preview_chemical_ladder_next(
+    client: RconClient, surface: str, force: str, target_item: str,
+) -> dict:
+    """The next missing chemical-ladder rung before ``target_item``, with its prerequisite facts.
+
+    Pure: it reads the world only -- no placement, loan, reservation or
+    recursion -- and leaves the rung-credit caches as it found them, so the
+    deterministic ladder step that may follow reports its own credit.
+    ``rung`` is None when nothing on the ladder blocks the item.
+    """
+    credit_before, errors_before = dict(_LADDER_CREDIT), dict(_LADDER_CREDIT_ERRORS)
+    try:
+        predecessors = () if target_item == "steel-plate" else _chemical_ladder_predecessors(target_item)
+        rung = (
+            _missing_chemical_ladder_predecessor(client, surface, force, target_item)
+            if predecessors else None
+        )
+        facts: dict = {"target_item": target_item, "rung": rung, "predecessors": list(predecessors)}
+        if rung is not None:
+            facts.update(_chemical_rung_facts(
+                client, surface, force, target_item, rung, predecessors,
+                credit=_LADDER_CREDIT.get(rung),
+            ))
+        return facts
+    finally:
+        _LADDER_CREDIT.clear()
+        _LADDER_CREDIT.update(credit_before)
+        _LADDER_CREDIT_ERRORS.clear()
+        _LADDER_CREDIT_ERRORS.update(errors_before)
+
+
 def _ensure_chemical_ladder_predecessor(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, reference_point: Point, emit: Callable[[str], None],
 ) -> None:
-    """Advance at most one missing rung before constructing `item`."""
+    """Advance at most one missing rung before constructing `item`.
+
+    With ``expose_chemical_ladder_rungs`` the rung is not advanced here: a
+    typed ``chemical_rung_required`` deferral names it, so the caller chooses
+    whether to produce it instead of this step starting a loan or recursing.
+    """
     if item == "steel-plate":
         _defer_steel_blocked_loan(client, bridge, surface, force, reference_point, emit)
         return
@@ -10258,6 +10475,24 @@ def _ensure_chemical_ladder_predecessor(
                + " + ".join(f"{k} {v}" for k, v in credit.items()) if credit and target else "")
             + (f"; loan cell unreadable: {error}" if error else "")
         )
+        if _session_lever("expose_chemical_ladder_rungs"):
+            emit(
+                f"  CHEMICAL RUNG REQUIRED: {item} needs {predecessor} established "
+                "first; no hidden rung loan or recursion"
+            )
+            raise ProductionPrerequisiteDeferred(
+                f"chemical ladder rung {predecessor} is required before {item}",
+                code="chemical_rung_required",
+                state="supply_wait",
+                details={
+                    "target": item,
+                    **_chemical_rung_facts(
+                        client, surface, force, item, predecessor, predecessors,
+                        credit=credit,
+                    ),
+                    "required": target,
+                },
+            )
         if target is not None and _chemical_uses_rotating_batch(
             client, surface, force, predecessor,
         ):
@@ -10425,9 +10660,11 @@ def ensure_produced(
                 f"{_FAST_BELT_IRON_CAPACITY} furnaces and {iron_drills}/"
                 f"{_FAST_BELT_IRON_CAPACITY} drills before producing fast belts"
             )
-            build_mining_stage(
-                client, bridge, surface, force, "iron-plate", reference_point,
-                emit, expand=True,
+            _extraction_gate_substitution(
+                client, bridge, surface, force, reference_point, emit,
+                gate="fast_belt_capacity", extraction="iron-plate", target_item=item,
+                measured=min(iron_furnaces, iron_drills), required=_FAST_BELT_IRON_CAPACITY,
+                furnaces=iron_furnaces, drills=iron_drills,
             )
             raise ProductionPrerequisiteDeferred(
                 "fast-transport-belt is gated until iron reaches 24 furnaces and drills"
@@ -10485,15 +10722,16 @@ def ensure_produced(
         temporary_precore = _is_pre_core_temporary_mall_item(
             client, surface, force, item,
         )
+        census = _StandingProducerCensus(client, surface, force)
         post_ac_finite = (
             not temporary_precore
-            and _is_post_ac_finite_batch_item(client, surface, force, item)
+            and _is_post_ac_finite_batch_item(client, surface, force, item, census=census)
         )
         if temporary_mall or temporary_precore or post_ac_finite:
             if _rationed_mall_batch(
                 client, bridge, surface, force, item, max(1, stock_target),
                 reference_point, emit, force_temporary=temporary_mall,
-                **({"post_ac_fallback": True} if post_ac_finite else {}),
+                **({"post_ac_fallback": True, "census": census} if post_ac_finite else {}),
             ):
                 raise ProductionPrerequisiteDeferred(
                     f"{item} is being made as a temporary bootstrap mall batch",
@@ -11128,7 +11366,7 @@ def _rationed_mall_batch(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, target: int, reference_point: Point,
     emit: Callable[[str], None], *, force_temporary: bool = False, reuse_only: bool = False,
-    post_ac_fallback: bool = False,
+    post_ac_fallback: bool = False, census: _StandingProducerCensus | None = None,
 ) -> bool:
     """Make a finite construction batch in a borrowed cell when necessary.
 
@@ -11221,6 +11459,28 @@ def _rationed_mall_batch(
                 raise MaterialShortage(
                     f'finite_batch_{item}', {prerequisite: required}, credited_usable,
                 )
+            # Post-AC, the prerequisite gets its own finite batch only when it is
+            # eligible itself (judged before any restore, on this attempt's census).
+            prerequisite_post_ac = False
+            if post_ac_fallback:
+                census = census or _StandingProducerCensus(client, surface, force)
+                prerequisite_post_ac = _is_post_ac_finite_batch_item(
+                    client, surface, force, prerequisite, census=census,
+                )
+                standing = None if prerequisite_post_ac else census.count(prerequisite)
+                if standing:
+                    # Its standing producer supplies the input: keep the loan's cell
+                    # instead of restoring it for a batch that would be redundant.
+                    raise ProductionPrerequisiteDeferred(
+                        f"{item} loan waits for {prerequisite}={required} from its "
+                        f"{standing} standing producer(s)",
+                        code="rotating_mall_prerequisite_wait",
+                        state="supply_wait",
+                        details={
+                            "target": item, "prerequisite": prerequisite,
+                            "required": required, "standing_producers": standing,
+                        },
+                    )
             _restore_bootstrap_loan(
                 client, bridge, surface, force, own_loan, emit,
                 reference_point=reference_point,
@@ -11231,8 +11491,7 @@ def _rationed_mall_batch(
             )
             _rationed_mall_batch(
                 client, bridge, surface, force, prerequisite, required,
-                reference_point, emit,
-                post_ac_fallback=post_ac_fallback and prerequisite != "pipe",
+                reference_point, emit, post_ac_fallback=prerequisite_post_ac,
             )
             raise ProductionPrerequisiteDeferred(
                 f"rotating mall restored {item} before producing "

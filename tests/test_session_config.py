@@ -10,11 +10,13 @@ from orchestrator.operation_session import DeterministicSession
 from orchestrator.session_config import OperationSessionConfig, active_session_config, use_session_config
 from training.laya_clean_runner import Settings
 
-# Every lever HEAD ff337f12 wired from Settings.ops_<name> into the session, all default-off.
+# Every lever wired from Settings.ops_<name> into the session (HEAD ff337f12 plus the Wave 2B
+# clean-boundary levers), all default-off.
 HEAD_LEVERS = (
     "ac_loan_unlocks_slots", "oil_kit_caps", "kit_loan_promotion", "ac_consumer_batch", "engine_batch",
     "ladder_placed_rungs", "ac_kit_promotion", "fast_loan_poll", "post_ac_finite_batch",
-    "loan_input_recovery", "district_clearance",
+    "loan_input_recovery", "no_hidden_extend_substitution", "expose_chemical_ladder_rungs",
+    "district_clearance",
 )
 
 

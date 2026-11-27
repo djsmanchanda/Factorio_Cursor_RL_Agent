@@ -126,6 +126,12 @@ class Settings:
     ops_post_ac_finite_batch: bool = False
     ops_district_clearance: bool = False
     ops_loan_input_recovery: bool = False
+    # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
+    # building the extraction stage in place of the chosen operation.
+    ops_no_hidden_extend_substitution: bool = False
+    # ops-expose-chemical-rungs: a missing chemical-ladder rung is a typed chemical_rung_required
+    # deferral, offered as an explicit produce option instead of a hidden rung loan or recursion.
+    ops_expose_chemical_ladder_rungs: bool = False
 
     def __post_init__(self):
         from training.laya_decision_pacing import validate

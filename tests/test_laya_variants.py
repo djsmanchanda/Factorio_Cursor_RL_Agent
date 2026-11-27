@@ -1,5 +1,6 @@
 # Path: tests/test_laya_variants.py | Purpose: Protect Laya variants: patched catalogs still verify against the docs, settings are checked, the baseline is the default.
 
+import dataclasses
 import json
 
 import pytest
@@ -85,3 +86,13 @@ def test_no_repeat_variant_lowers_steel_after_two_same_failures():
     assert baseline["features"]["repeat_fails"] == 2
     assert "mission.ops-history-no-repeat" not in baseline["rules"] and "mission.ops-history-no-repeat" in variant["rules"]
     assert variant["probability"] < baseline["probability"]
+
+
+@pytest.mark.parametrize("name, setting", [("ops-no-hidden-extend", "ops_no_hidden_extend_substitution"),
+                                           ("ops-expose-chemical-rungs", "ops_expose_chemical_ladder_rungs")])
+def test_operation_boundary_variants_change_one_default_off_setting(name, setting):
+    variant = load_variant(ROOT / f"docs/rl/laya_variants/{name}.json")
+    assert variant["variant_id"] == name and set(variant["settings"]) == {setting}
+    settings, policy, runtime = apply(variant)
+    assert not policy and not runtime and getattr(Settings(), setting) is False
+    assert settings == dataclasses.replace(Settings(), catalog=OPS_CATALOG, **{setting: True})
