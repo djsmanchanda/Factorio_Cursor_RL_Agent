@@ -936,46 +936,52 @@ def test_partial_oil_cell_defers_instead_of_killing_the_run(monkeypatch) -> None
         stage_chemical._existing_outputs(object(), "nauvis", "player")
 
 
-def test_incomplete_mall_cell_rebuilds_in_place_not_on_a_fresh_slot() -> None:
-    """Live run 32 (2026-08-22): an advanced-circuit cell existed as assembler
-    only; strict line repair refused the geometry and killed the run. The
-    rebuild must regenerate the cell's OWN plan at its own (origin, side)."""
-    from orchestrator.mall_builder import (
-        _slot_position,
-        locate_mall_cell,
-        rebuild_incomplete_mall_cell,
-    )
+@pytest.mark.parametrize(("observed_tier", "observed_recipe"), [
+    ("assembling-machine-1", "assembling-machine-2"),
+    ("assembling-machine-2", "assembling-machine-2"),
+    ("assembling-machine-1", "inserter"),
+    (None, None),
+])
+def test_incomplete_mall_cell_rebuilds_at_the_observed_tier(monkeypatch, observed_tier, observed_recipe):
+    from orchestrator import mall_builder
 
-    origin, side = (67, 53), "right"
-    machine = _slot_position(origin, side)
-    located = locate_mall_cell(machine, (35.0, 21.0))
-    assert located == (origin, side)
-    # A machine outside every declared half is not a mall cell.
-    assert locate_mall_cell((machine[0] + 0.3, machine[1]), (35.0, 21.0)) is None
+    # The live s95305 cell made AM2 items on a physical AM1.
+    recipe = "assembling-machine-2"
+    origin, side = (38, 37), "right"
+    machine = mall_builder._slot_position(origin, side)
+    monkeypatch.setitem(mall_builder.LINE_RECIPES, recipe, {
+        "machine": "assembling-machine-2", "ingredients": ["iron-gear-wheel"],
+        "amounts": [5], "craft_time": 0.5,
+    })
+    monkeypatch.setattr(mall_builder, "locate_mall_cell", lambda *_: (origin, side))
 
-    submitted: list[tuple[str, dict]] = []
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(
-        "orchestrator.mall_builder._submit",
-        lambda _c, _b, _s, plan, name, _e, **_k:
-            submitted.append((name, plan)) or {"ok": True},
+    def health(_client, surface, force, plan):
+        assert (surface, force) == ("nauvis", "player")
+        actions = [action for phase in plan["phases"] for action in phase["actions"]]
+        assert {a["entity"] for a in actions} == set(live_base.ASSEMBLER_TIERS)
+        assert all((a["position"]["x"], a["position"]["y"]) == machine for a in actions)
+        return {"entities": [
+            {"found": a["entity"] == observed_tier, "name": a["entity"], "recipe": observed_recipe}
+            for a in actions
+        ]}
+
+    monkeypatch.setattr(live_base, "plan_entity_health", health)
+    submitted: list[dict] = []
+    monkeypatch.setattr(mall_builder, "_submit",
+                        lambda _c, _b, _s, plan, _name, _e: submitted.append(plan))
+    repaired = mall_builder.rebuild_incomplete_mall_cell(
+        object(), object(), "nauvis", "player", recipe, machine, (0, 0), lambda _: None,
     )
-    try:
-        assert rebuild_incomplete_mall_cell(
-            object(), object(), "nauvis", "player",
-            "advanced-circuit", machine, (35.0, 21.0), lambda _m: None,
-        )
-    finally:
-        monkey.undo()
-    name, plan = submitted[0]
-    assert name == "repaired_mall_advanced-circuit"
-    actions = [a for phase in plan["phases"] for a in phase["actions"]]
-    placed_machines = [
-        a for a in actions
-        if a["entity"] == "assembling-machine-2"
-        and (a["position"]["x"], a["position"]["y"]) == machine
-    ]
-    assert placed_machines, "the rebuilt plan must target the existing machine tile"
+    assert repaired is (observed_recipe == recipe)
+    if not repaired:
+        assert not submitted
+        return
+    plan, = submitted
+    actions = [a for p in plan["phases"] for a in p["actions"]]
+    assembler, = [a for a in actions if a["entity"] in live_base.ASSEMBLER_TIERS]
+    assert assembler["entity"] == observed_tier
+    assert (assembler["position"]["x"], assembler["position"]["y"]) == machine
+    assert any(a["entity"] == "requester-chest" for a in actions)
 
 
 def test_present_empty_feed_chest_waits_instead_of_structural_rebuild(monkeypatch) -> None:
