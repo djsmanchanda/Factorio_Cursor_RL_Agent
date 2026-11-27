@@ -35,6 +35,7 @@ _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z", re.ASCII)
 _INVOCATION_FILE = re.compile(r"[0-9a-f]{32}\.json\Z", re.ASCII)
 _DISTRICT_FILE = re.compile(r"[0-9a-f]{16}\.json\Z", re.ASCII)
 _DIRECTORY_ROLES = {'bootstrap_district', 'operation_invocations'}
+_OPTIONAL_V5_ROLES = {"mall_overflow", "scale_oil"}
 #: Snapshot fields added after bundles were already captured: absent means "not observed" (None).
 #: Export omits them while None so a restored older bundle re-exports byte-identically.
 #: ``c5_ledger`` is not an observation: C5's state over history trimmed before the first sample.
@@ -70,6 +71,7 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
     validate_episode_id(episode_id)
     logs = Path(script_output).parent / "logs"
     material = logs / "deterministic-material-reservations" / f"{episode_id}.json"
+    oil = OilTransactionStore(Path(script_output), episode_id, SURFACE, FORCE)
     return {"material_reservations": material,
             "mall_overflow": material.with_suffix(".mall-overflow.json"),
             "steel_seed": material.with_suffix(".steel-seed.json"),
@@ -79,7 +81,8 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
             "bootstrap_district": logs / "deterministic-bootstrap-districts" / episode_id,
             "loan_gate_retries": retry_path(script_output, episode_id),
             "operation_invocations": Path(script_output) / ("operation-invocations-" + hashlib.sha256(episode_id.encode()).hexdigest()[:20]),
-            "oil_transaction": OilTransactionStore(Path(script_output), episode_id, SURFACE, FORCE).path}
+            "oil_transaction": oil.path,
+            "scale_oil": oil.scale_path}
 
 
 def _no_symlinks(path: Path) -> None:
@@ -164,6 +167,10 @@ def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> Non
         _validate_research_labs(data)
     elif role == "mall_overflow":
         _validate_mall_overflow(data, episode_id)
+    elif role == "scale_oil":
+        from orchestrator.stage_chemical import decode_scale_oil_record
+
+        decode_scale_oil_record(data)
     else:
         json.loads(data)
 
@@ -189,7 +196,7 @@ def _read_sidecars(registry: dict[str, Path], episode_id: str) -> dict:
                 raise ValueError(f"Invalid {role} sidecar: {entry}: {error}") from error
             entries[entry.name] = {"sha256": hashlib.sha256(data).hexdigest(),
                                    "base64": base64.b64encode(data).decode("ascii")}
-        if role == "mall_overflow" and not entries:
+        if role in _OPTIONAL_V5_ROLES and not entries:
             continue
         result[role] = entries
     return result
@@ -350,14 +357,14 @@ def plan_sidecars(bundle: dict, script_output: Path, *, episode_id: str) -> list
         raise ValueError("Restart version or scope mismatch")
     registry = sidecar_registry(script_output, episode_id)
     sidecars = bundle.get("sidecars")
-    required_roles = set(registry) - {"mall_overflow"}
+    required_roles = set(registry) - _OPTIONAL_V5_ROLES
     if bundle['version'] < 5:
         required_roles.remove('research_labs')
     if bundle['version'] < 4:
         required_roles.remove('loan_gate_retries')
     if bundle['version'] < 3:
         required_roles.remove('operation_invocations')
-    allowed_roles = required_roles | ({"mall_overflow"} if bundle["version"] >= 5 else set())
+    allowed_roles = required_roles | (_OPTIONAL_V5_ROLES if bundle["version"] >= 5 else set())
     if not isinstance(sidecars, dict) or not (required_roles <= set(sidecars) <= allowed_roles):
         raise ValueError("Incomplete sidecar registry")
     pending = []

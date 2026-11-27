@@ -13,8 +13,26 @@ Point = tuple[float, float]
 REFINERY_CRUDE_DRAW_PER_SECOND = 20.0
 ESTIMATED_CRUDE_PER_PUMPJACK = 8.0
 MAX_OPENING_PUMPJACKS = 4
+#: Opening oil sizing shared by the district planner and its operation menu (2026-09-04).
+#: Four basic refineries make 36 petroleum/s against the two plastic plants' 40/s draw.
+OPENING_REFINERY_COUNT = 4
+OPENING_PLASTIC_COUNT = 2
+#: Petroleum gas/s of one basic-oil-processing refinery (45 gas per 5 s craft at speed 1).
+BASIC_PETROLEUM_PER_REFINERY = 9.0
 _DIRECTIONS = ("north", "east", "south", "west")
 _VECTORS = ((0, -1), (1, 0), (0, 1), (-1, 0))
+
+
+def scale_oil_added_refineries(
+    required_petroleum_per_second: float, existing_refineries: int, max_refineries: int,
+) -> int:
+    """Basic refineries to add so ceil(required / 9) stand, never past ``max_refineries`` in all."""
+    if existing_refineries < 0 or max_refineries < 0:
+        raise ValueError("refinery counts must be non-negative")
+    required = max(0.0, float(required_petroleum_per_second))
+    # The tolerance keeps float noise (27.000000000000004/9) from asking for a whole refinery.
+    wanted = math.ceil(required / BASIC_PETROLEUM_PER_REFINERY - 1e-9)
+    return max(0, min(wanted, max_refineries) - existing_refineries)
 
 
 def _footprint(position: Point) -> set[tuple[int, int]]:

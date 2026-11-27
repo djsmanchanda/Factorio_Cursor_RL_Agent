@@ -57,7 +57,7 @@ _FAST_FILES = {
     "test_laya_replay_restart_sidecars.py", "test_laya_pm_replay_review_fixes.py",
     "test_laya_decision_pacing.py", "test_mall_reconciliation.py",
     "test_laya_ops_mall_levers.py", "test_laya_scaleup_perf.py", "test_ac_phase_gate_levers.py",
-    "test_reservation_modernization_levers.py",
+    "test_reservation_modernization_levers.py", "test_c7_c9_scaling_levers.py",
     "test_checkpoint_observer.py",
     "test_laya_ops_initialization.py", "test_mall_cell_release_lua.py",
     "test_laya_batch.py",

@@ -64,6 +64,19 @@ class OperationSessionConfig:
     # Oil packets pass the material precheck one by one behind an all-or-nothing opening spine;
     # a short downstream packet is skipped as a typed packet_blocked diagnostic.
     per_packet_oil_precheck: bool = False
+    # C7-C9 scaling levers.  Copper and stone extraction follows iron past the fixed 96-drill phase
+    # once the post-plastic factory is independent; an exhausted bounded second-collector search
+    # says so (search_exhausted with its row and site-probe limits).
+    unbounded_post_plastic_extraction: bool = False
+    # Fast belts open on measured iron-plate throughput once electric furnaces produce, and the
+    # bootstrap furnace cap grows to the plate's measured draw when stock funds that growth.
+    measured_belt_furnace_gates: bool = False
+    # Read by the session itself, never by the builder: registers the additive scale_oil operation
+    # (more basic refineries in the opening row's reserved growth corridor, crude to match).
+    scale_oil: bool = False
+    # Read by the ops runner's menu, never by the builder: an extend option refused terminally with
+    # its blocker unchanged is withheld unless that would leave the menu wait-only.
+    hard_filter_terminal_extension_block: bool = False
     # Read by the session itself (bridge district ledger), never by the builder.
     district_clearance: bool = False
     # Merged-main builder behaviours (session_semantics.BEHAVIORS), each following integrate by

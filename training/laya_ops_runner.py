@@ -423,6 +423,11 @@ def mall_capacity(economics: Mapping | None, results: list[dict]) -> dict:
     return fact
 
 
+def no_progress_band(count: int) -> str:
+    """A blocked-attempt streak as a band: "none" (0), "repeat" (1-4), "severe" (NO_PROGRESS_CAP and over)."""
+    return "none" if count <= 0 else "severe" if count >= NO_PROGRESS_CAP else "repeat"
+
+
 def no_progress(attempts: list[dict]) -> int:
     """Trailing attempts that ended blocked with the latest one's unchanged outcome (nothing ok or built)."""
     count = 0
@@ -839,6 +844,32 @@ def without_families(menu: dict, families) -> dict:
                       for need in menu.get("needs") or ()]}
 
 
+def apply_terminal_extension_filter(menu: dict, *, enabled: bool = False,
+                                    emit: Callable[[str], None] = lambda _line: None) -> dict:
+    """Withhold terminally refused extensions until the blocker changes."""
+    if not enabled:
+        return menu
+    dropped = {
+        option["option_id"] for option in menu["options"]
+        if option["family"] == "extend"
+        and option["features"].get("terminal_extension_block")
+        and option["features"].get("blocker_unchanged")
+        and (option.get("params") or {}).get("force_extend") is not True
+    }
+    if not dropped:
+        return menu
+    kept = [option for option in menu["options"] if option["option_id"] not in dropped]
+    if all(option["family"] == "wait" for option in kept):
+        return menu
+    needs = []
+    for need in menu["needs"]:
+        remaining = [option_id for option_id in need["options"] if option_id not in dropped]
+        if remaining:
+            needs.append({**need, "options": remaining})
+    emit("TERMINAL EXTENSION FILTER: withheld " + ", ".join(sorted(dropped)))
+    return {**menu, "options": kept, "needs": needs}
+
+
 def apply_plate_capacity_gate(menu: dict, board: Mapping | None, recipes: Mapping | None, *,
                               enabled: bool = False,
                               emit: Callable[[str], None] = lambda _line: None) -> dict:
@@ -1025,6 +1056,35 @@ def planned_plastic_rate(board: Mapping | None) -> float | None:
     return round(float(rate), 4) if isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate > 0 else None
 
 
+def scale_oil_option(board: Mapping, machines: list[Mapping] | None, last: Mapping | None) -> dict | None:
+    """Offer additive oil growth for planned petroleum demand past the standing opening."""
+    from planners.pumpjack_siting import BASIC_PETROLEUM_PER_REFINERY, OPENING_PLASTIC_COUNT, OPENING_REFINERY_COUNT
+
+    need = next((need for need in board["needs"] if need["item"] == "petroleum-gas"), {})
+    required = need.get("required_per_s") or 0
+    opening_capacity = OPENING_REFINERY_COUNT * BASIC_PETROLEUM_PER_REFINERY
+    if required <= opening_capacity:
+        return None
+    observed = machines or ()
+    refineries = sum(machine.get("name") == "oil-refinery" and machine.get("recipe") == "basic-oil-processing"
+                     for machine in observed)
+    plastic = [machine for machine in observed if machine.get("recipe") == "plastic-bar"
+               and machine.get("name") == "chemical-plant"]
+    if (refineries < OPENING_REFINERY_COUNT or len(plastic) < OPENING_PLASTIC_COUNT
+            or not any(machine.get("status") in STATUS_BUCKETS["working"] or (machine.get("products_finished") or 0) > 0
+                       for machine in plastic)):
+        return None
+    if last and last.get("code") in {"scale_oil_capacity_sufficient", "scale_oil_corridor_full"}:
+        if (last.get("params") or {}).get("required_petroleum_per_s") == required:
+            return None
+    return {"option_id": "op.scale_oil", "family": "scale_oil", "product": "petroleum-gas",
+            "need_id": "fluid:petroleum-gas", "summary": f"scale oil toward {required:g}/s petroleum gas",
+            "params": {"required_petroleum_per_s": required},
+            "features": {"goal_need": (need.get("goal_required_per_s") or 0) > 0,
+                         "required_petroleum_per_s": required, "opening_petroleum_capacity_per_s": opening_capacity,
+                         "observed_refineries": refineries}}
+
+
 def declare_plastic_target(session: Any, board: Mapping | None, declared: dict) -> None:
     """Record the planned plastic rate in the game for strict C5 (c5-v2 and later); measurement only, never fatal.
 
@@ -1091,7 +1151,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
-                    *, filter_fluid_shortages: bool = False, steel_promotion: bool = False) -> dict:
+                    *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
+                    scale_oil: bool = False, force_extend: bool = False) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1189,9 +1250,12 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             if last_op is not None and not last_op.get("ok") and last_op.get("code") == "district_expansion_unbuildable":
                 # Typed and terminal for this district: re-picking it cannot change the outcome.
                 features["unbuildable_cause"] = (last_op.get("details") or {}).get("cause") or "untyped"
+            params = {"recipe": plate}
+            if operation == "extend" and force_extend:
+                params["force_extend"] = True
             options.append({
                 "option_id": f"op.{operation}.{plate}", "family": operation, "product": plate,
-                "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": {"recipe": plate},
+                "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": params,
                 "features": features})
     # Steel: the poles every foundation and power bridge needs are made from it. Fence the seed's poles first,
     # then build the seed once the iron foundation stands (the tooling's own order).
@@ -1209,6 +1273,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                                            shortage_levels(current_materials), transactions, prerequisites)
         if promotion is not None:
             options.append(promotion)
+    if scale_oil:
+        oil = scale_oil_option(board, machines, last_all_by_key.get(("scale_oil", None)))
+        if oil is not None:
+            options.append(oil)
     # Standing bootstrap-mall slots (gear, cable, circuit, belt): which first is Laya's choice. Legal once the
     # starters for every plate in the item's chain exist; while a goal plate is short of materials they serve it.
     from orchestrator.baseline_production import baseline_build_order
@@ -1352,6 +1420,13 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         if option["family"] == "extend" and mine:
             latest = mine[-1]
             details = latest.get("details") or {}
+            if details.get("search_exhausted") is True:
+                option["features"]["search_exhausted"] = True
+                option["extension_search"] = {
+                    "state": "last_attempt_unrevalidated", "tick": latest.get("tick"),
+                    **{key: copy.deepcopy(details[key])
+                       for key in ("search_exhausted", "attempts", "row_limit", "site_probe_limit") if key in details},
+                }
             coverage = details.get("search_coverage")
             is_conflict = (not latest.get("ok")
                            and (details.get("refusal_code") == "managed_extension_infrastructure_conflict"
@@ -1372,7 +1447,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             option["features"]["terminal_extension_block"] = True
         served = by_need.get(option["need_id"]) or ()
         # Capped like repeat_fails so catalog rules can match exact values; the brief shows the full count.
-        option["features"].update(no_progress=min(no_progress(mine), NO_PROGRESS_CAP) if mine else 0,
+        # no_progress_band is additive: rules matching the exact capped value are unchanged.
+        streak = no_progress(mine) if mine else 0
+        option["features"].update(no_progress=min(streak, NO_PROGRESS_CAP),
+                                  no_progress_band=no_progress_band(streak),
                                   need_no_progress=min(no_progress(served), NO_PROGRESS_CAP) if served else 0)
     for ticks in WAIT_TICKS:
         options.append({"option_id": f"wait.{ticks}", "family": "wait", "need_id": "wait", "wait_ticks": ticks,
@@ -1411,11 +1489,13 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         status_path: Path | None = None, settings: Settings = Settings(), session: Any = None,
         carried: list[dict] = (), recovery: dict | None = None,
         checkpoint_dir: Path | None = None, checkpoint_ticks: int = 54000,
-        recovery_wall_seconds: float = 0, initial_reached=(), strict_target=None, checkpoint_callback=None, loaded_tick=None, objective_mode=None) -> dict:
+        recovery_wall_seconds: float = 0, initial_reached=(), strict_target=None, checkpoint_callback=None,
+        loaded_tick=None, objective_mode=None, force_extend: bool | None = None) -> dict:
     """Observe -> board -> operations -> choose -> run one -> record, until the mission ends or stalls.
 
     ``carried`` seeds the history with an earlier segment's lifecycle receipts when a fresh controller is
     restarted on the same world; everything else starts fresh.
+    Set ``force_extend=True`` to keep terminally refused extensions available for policy selection.
     """
     from training.laya_mission_capabilities import (ELIGIBILITY_VERSION, FAMILIES, NOT_ATTEMPTED_BY_CONTRACT,
                                                     observe_start_and_research, refusal_message, validate_mode)
@@ -1434,9 +1514,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     if checkpoint_dir is not None and (not settings.max_game_ticks or not settings.max_wall_seconds
                                      or settings.max_wall_seconds <= 0):
         raise ValueError("ops checkpoint requires finite cumulative game/wall budgets")
-    if recovery and (recovery["settings"] != dataclasses.asdict(settings) or recovery["run_id"] != run_id
-                     or recovery["decision_limit"] != decisions):
-        raise ValueError("ops recovery settings/logical run mismatch")
+    if recovery:
+        try:
+            saved_settings = dataclasses.asdict(Settings(**recovery["settings"]))
+        except TypeError as exc:
+            raise ValueError("ops recovery settings/logical run mismatch") from exc
+        if (saved_settings != dataclasses.asdict(settings) or recovery["run_id"] != run_id
+                or recovery["decision_limit"] != decisions):
+            raise ValueError("ops recovery settings/logical run mismatch")
+    if recovery:
+        saved_force_extend = recovery.get("force_extend", False)
+        if force_extend is not None and force_extend != saved_force_extend:
+            raise ValueError("ops recovery force_extend differs")
+        force_extend = saved_force_extend
     records = journal.parent / "decision-states.jsonl"
     reached: list[str] = list(initial_reached)
     results: list[dict] = list(carried)
@@ -1511,6 +1601,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.release_placed_mall_bill_enabled = settings.ops_release_placed_mall_bill
     session.dependency_depth_reservations_enabled = settings.ops_dependency_depth_reservations
     session.per_packet_oil_precheck_enabled = settings.ops_per_packet_oil_precheck
+    session.unbounded_post_plastic_extraction_enabled = settings.ops_unbounded_post_plastic_extraction
+    session.measured_belt_furnace_gates_enabled = settings.ops_measured_belt_furnace_gates
+    session.scale_oil_enabled = settings.ops_scale_oil
+    session.hard_filter_terminal_extension_block_enabled = settings.ops_hard_filter_terminal_extension_block
     session.main_geometry_safety_enabled = settings.ops_main_geometry_safety
     session.main_full_semantics_enabled = settings.ops_main_full_semantics
     session.main_behavior_overrides_enabled = parse_main_behavior_overrides(settings.main_behavior_overrides)
@@ -1535,6 +1629,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),
             ("ops_dependency_depth_reservations", settings.ops_dependency_depth_reservations),
             ("ops_per_packet_oil_precheck", settings.ops_per_packet_oil_precheck),
+            ("ops_unbounded_post_plastic_extraction", settings.ops_unbounded_post_plastic_extraction),
+            ("ops_measured_belt_furnace_gates", settings.ops_measured_belt_furnace_gates),
+            ("ops_scale_oil", settings.ops_scale_oil),
+            ("ops_hard_filter_terminal_extension_block", settings.ops_hard_filter_terminal_extension_block),
             ("ops_main_geometry_safety", settings.ops_main_geometry_safety),
             ("ops_main_full_semantics", settings.ops_main_full_semantics),
             (f"main_behavior_overrides={settings.main_behavior_overrides}", settings.main_behavior_overrides),
@@ -1650,6 +1748,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                       "research": objective.snapshot() if objective else None,
                       "elapsed_wall": elapsed_before + time.monotonic() - active_started,
                       "checkpoint_tick": tick, "extra_recipes": tuple(adapter.extra_recipes)}
+        if force_extend is True:
+            controller["force_extend"] = True
         destination = Path(checkpoint_dir) / f"tick-{tick}-decision-{summary['decisions']}"
         if destination.exists():
             return
@@ -1772,7 +1872,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               foundations=getattr(session, "foundation_facts", None),
                                               filter_fluid_shortages=(settings.ops_solid_fluid_filter or
                                                   getattr(session, "filter_fluid_shortages_enabled", False)),
-                                              steel_promotion=settings.ops_steel_demand_unlocks_promotion),
+                                              steel_promotion=settings.ops_steel_demand_unlocks_promotion,
+                                              scale_oil=settings.ops_scale_oil, force_extend=force_extend is True),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
         if settings.production_service:
             menu = add_c6_consumer_options(menu, phase, facts)
@@ -1797,6 +1898,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
+        if settings.ops_hard_filter_terminal_extension_block:
+            menu = apply_terminal_extension_filter(menu, enabled=True, emit=emit)
         compact = compact_status(board)
         catalog = OPS_CATALOG if settings.catalog == Settings().catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)

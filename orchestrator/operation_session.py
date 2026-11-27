@@ -73,7 +73,7 @@ def _journal_scalar(value: object) -> bool:
 
 def receipt(operation: str, params: dict, result: object) -> dict:
     """A normal return as a typed receipt: ``ok`` only when the operation's own postcondition holds."""
-    if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite"}:
+    if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
         submitted = isinstance(result, dict) and result.get("submitted") is True
@@ -184,6 +184,12 @@ class DeterministicSession:
     release_placed_mall_bill_enabled = False
     dependency_depth_reservations_enabled = False
     per_packet_oil_precheck_enabled = False
+    unbounded_post_plastic_extraction_enabled = False
+    measured_belt_furnace_gates_enabled = False
+    # Session-read levers: scale_oil registers its operation here; the hard extension filter is
+    # the ops runner's menu (both Settings.ops_<name>).
+    scale_oil_enabled = False
+    hard_filter_terminal_extension_block_enabled = False
     # Merged-main builder behaviours re-enabled inside this session (session_semantics); all
     # follow integrate by default.  Set from Settings.ops_main_* (constructor and runner).
     main_geometry_safety_enabled = False
@@ -253,6 +259,7 @@ class DeterministicSession:
         from orchestrator.mall_reconciliation import reconcile
         from orchestrator.mall_construction import resume
         from orchestrator.finite_mall import execute as finite_batch
+        from orchestrator.stage_chemical import scale_oil
         c, b, ref, emit = self.client, self.bridge, self.reference_point, self.emit
         return {
             "research_select": lambda **params: select_research(b, force=FORCE, **params),
@@ -270,8 +277,8 @@ class DeterministicSession:
             "foundation": lambda recipe: ab.build_mining_stage(c, b, SURFACE, FORCE, recipe, ref, emit, expand=False,
                                                                earmark_unfunded=True),
             # One more six-furnace module with its mine growth, in place.
-            "extend": lambda recipe: ab.build_mining_stage(c, b, SURFACE, FORCE, recipe, ref, emit, expand=True,
-                                                           earmark_unfunded=True),
+            "extend": lambda recipe, force_extend=False: ab.build_mining_stage(
+                c, b, SURFACE, FORCE, recipe, ref, emit, expand=True, earmark_unfunded=True),
             # Build one missing stage toward stocking ``item`` (deepest unmet ingredient first). Before the
             # independent mall, pre-core items are rotational mall batches (upgrade_bootstrap=False), not lines.
             # stock_target is the network level wanted; the cell is capped there, so it stops when the need is met.
@@ -307,6 +314,13 @@ class DeterministicSession:
             # Roboport chain toward a position (construction or logistic reach).
             "coverage": lambda x, y, purpose="construction": construction_coverage.extend_roboport_coverage(
                 c, b, SURFACE, FORCE, (x, y), emit, purpose=purpose),
+            # scale_oil lever: more basic refineries in the standing opening row's reserved growth
+            # corridor, sized from petroleum demand, with crude to match (absent unless armed).
+            **({"scale_oil": lambda required_petroleum_per_s, jack_radius=None: scale_oil(
+                c, b, SURFACE, FORCE, ab.bring_stage_up, emit,
+                required_petroleum_per_second=float(required_petroleum_per_s),
+                jack_radius=None if jack_radius is None else float(jack_radius))}
+               if self.scale_oil_enabled else {}),
         }
 
     def _reserve_steel_seed(self) -> dict:

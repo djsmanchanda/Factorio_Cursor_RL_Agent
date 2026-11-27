@@ -154,6 +154,16 @@ class Settings:
     ops_release_placed_mall_bill: bool = False
     ops_dependency_depth_reservations: bool = False
     ops_per_packet_oil_precheck: bool = False
+    # C7-C9 scaling levers (docs/rl/laya_variants/README.md), each one factor:
+    # ops-scale-oil offers op.scale_oil (more basic refineries in the opening row's reserved growth
+    # corridor, crude to match); ops-unbounded-plate-extraction lets copper and stone pass 96 drills
+    # post-plastic; ops-measured-belt-furnace-gates opens fast belts and furnace headroom on measured
+    # rates; ops-hard-filter-dead-extensions withholds a terminally refused extend whose blocker is
+    # unchanged (never leaving a wait-only menu).
+    ops_scale_oil: bool = False
+    ops_unbounded_post_plastic_extraction: bool = False
+    ops_measured_belt_furnace_gates: bool = False
+    ops_hard_filter_terminal_extension_block: bool = False
 
     def __post_init__(self):
         from orchestrator.session_semantics import parse_main_behavior_overrides

@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-measured-belt-furnace-gates",
+  "description": "Use measured iron-plate throughput for the fast-belt gate after electric-furnace production starts. Size stock-funded bootstrap furnace headroom from measured plate consumption. Unavailable rates use the 24/24 belt gate and 12/6/6/6 bootstrap furnace caps with the stock exception.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_measured_belt_furnace_gates": true
+  }
+}

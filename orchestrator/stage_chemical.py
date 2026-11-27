@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import json
 import math
+import tempfile
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
+from pathlib import Path
 
 from orchestrator import chemical_survey, extraction_state, live_base, resource_patches
 from orchestrator import session_semantics
@@ -14,6 +17,7 @@ from orchestrator.construction_coverage import reservation_metadata
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.parts_mall import MaterialShortage
+from orchestrator.work_state import WorkStateSignal
 from orchestrator.extraction_transport import (
     planned_footprint_tiles, preflight_ingredient_transport,
 )
@@ -47,14 +51,17 @@ from planners.fluid_routing import (
 )
 from planners.infrastructure import strip_local_power
 from planners.infrastructure_geometry import footprint_tile_indices
-from planners.plan_validation import ENTITY_FOOTPRINTS, occupied_tile_indices
+from planners.plan_validation import (
+    ENTITY_FOOTPRINTS, actions, occupied_tile_indices, validate_build_plan, validate_no_collisions,
+)
 from planners.resource_layouts import (
     generate_offshore_pump_source, generate_pumpjack_source,
     verified_offshore_pump_output_tile,
 )
 from planners.pumpjack_siting import (
-    ESTIMATED_CRUDE_PER_PUMPJACK, REFINERY_CRUDE_DRAW_PER_SECOND,
-    extra_pumpjack_spots, pumpjack_sites_for_patch,
+    BASIC_PETROLEUM_PER_REFINERY, ESTIMATED_CRUDE_PER_PUMPJACK, OPENING_PLASTIC_COUNT,
+    OPENING_REFINERY_COUNT, REFINERY_CRUDE_DRAW_PER_SECOND,
+    extra_pumpjack_spots, pumpjack_sites_for_patch, scale_oil_added_refineries,
 )
 from tools.rcon_client import RconClient
 
@@ -100,10 +107,6 @@ def _merge(*plans: dict) -> dict:
     return merged
 
 
-#: Opening refinery row: four basic refineries make ~36 petroleum/s, matching
-#: the two plastic plants' 40/s draw (user standard 2026-09-04). Advanced
-#: processing arrives through the existing ladder, not by overbuilding basic.
-OPENING_REFINERY_COUNT = 4
 #: Crude/s the opening district must be able to deliver (four refineries).
 OPENING_CRUDE_TARGET_PER_SECOND = (
     OPENING_REFINERY_COUNT * REFINERY_CRUDE_DRAW_PER_SECOND
@@ -114,6 +117,19 @@ _CRUDE_EXPANSION_FAILED_CELLS: set[tuple[int, int]] = set()
 #: Radius around the plastic chest inside which pumpjacks count as district
 #: supply. Remote patches join through their own pipelines.
 DISTRICT_JACK_RADIUS = 120.0
+#: scale_oil: the opening row's reserved paired-growth corridor holds this many
+#: refineries in all (the opening row plus as many again).
+SCALE_OIL_MAX_REFINERIES = 2 * OPENING_REFINERY_COUNT
+#: scale_oil widens pumpjack discovery to this radius when crude within
+#: DISTRICT_JACK_RADIUS is short of the scaled refinery draw.
+SCALE_OIL_JACK_RADIUS = 2 * DISTRICT_JACK_RADIUS
+#: Outward steps (tiles) from the corridor centroid that scale_oil tries for its row.
+SCALE_OIL_CORRIDOR_SHIFTS = (0, 2, 4, 6, 8, 10, 12)
+#: Each attempt specifies its margin, whether it may dive under blockers, and whether it may cross water.
+_OIL_FLUID_ROUTE_ATTEMPTS = (
+    (48, False, False), (48, True, False),
+    (96, True, False), (96, True, True),
+)
 
 
 def _crude_patch_tiles(
@@ -992,27 +1008,116 @@ def _recover_fluid_row_layout(
         )
 
 
+def _scale_oil_record_path(bridge: GameBridge, surface: str, force: str) -> Path | None:
+    """scale_oil's row record beside the opening oil transaction; None without an episode identity."""
+    if (not isinstance(getattr(bridge, "episode_id", None), str)
+            or not isinstance(getattr(bridge, "script_output", None), (str, Path))):
+        return None
+    store = OilTransactionStore.for_bridge(bridge, surface, force)
+    return None if store is None else store.scale_path
+
+
+def _load_scale_oil_record(path: Path | None) -> dict:
+    """The rows scale_oil planned (``{"version": 1, "rows": [...]}``); empty when none was."""
+    if path is None or not path.exists():
+        return {"version": 1, "rows": []}
+    try:
+        return decode_scale_oil_record(path.read_bytes())
+    except (OSError, ValueError) as error:
+        # Never guess which refineries are the opening row's.
+        raise StuckError(f"Unreadable scale_oil record {path}: {error}") from error
+
+
+def _save_scale_oil_record(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write((json.dumps(record, sort_keys=True, allow_nan=False) + "\n").encode())
+            handle.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def decode_scale_oil_record(raw: bytes) -> dict:
+    """Validate episode-owned additive refinery geometry before replay or transfer."""
+    record = json.loads(raw)
+    if not isinstance(record, dict) or record.get("version") != 1 or not isinstance(record.get("rows"), list):
+        raise ValueError("Invalid scale_oil record")
+    claimed: set[Point] = set()
+    rows = record["rows"]
+    for generation, row in enumerate(rows, start=1):
+        if (not isinstance(row, dict) or row.get("generation") != generation
+                or row.get("recipe") != "basic-oil-processing"
+                or type(row.get("complete")) is not bool
+                or (generation < len(rows) and not row["complete"])):
+            raise ValueError("Invalid scale_oil generation")
+        prefix = f"chemical_scale_oil_{generation}"
+        names = [f"{prefix}_{suffix}" for suffix in ("power", "machines", "crude_pipeline", "petroleum_pipeline")]
+        packets = row.get("packets")
+        if (not isinstance(packets, list) or len(packets) != len(names)
+                or any(not isinstance(packet, list) or len(packet) != 2 or packet[0] != name
+                       or not isinstance(packet[1], dict) for name, packet in zip(names, packets))):
+            raise ValueError("Invalid scale_oil packets")
+        for name, packet in packets:
+            validate_build_plan(packet)
+            if any(action["action_type"] not in {"place_entity", "place_ghost", "place_tile_ghost"}
+                   for action in actions(packet)):
+                raise ValueError(f"Invalid scale_oil placement in {name}")
+        positions = _positions(packets[1][1], "oil-refinery")
+        if not positions or row.get("refineries") != [list(point) for point in positions] or claimed.intersection(positions):
+            raise ValueError("Invalid scale_oil refinery positions")
+        claimed.update(positions)
+    if len(claimed) > SCALE_OIL_MAX_REFINERIES - OPENING_REFINERY_COUNT:
+        raise ValueError("Too many owned scale_oil refineries")
+    return record
+
+
+def _tile_key(point: Point) -> tuple[float, float]:
+    return round(float(point[0]), 1), round(float(point[1]), 1)
+
+
+def _opening_refinery_positions(
+    line, bridge: GameBridge, surface: str, force: str,
+) -> tuple[Point, ...]:
+    """A refinery line's machines less any scale_oil added (no record: every machine)."""
+    if line is None or not line.machine_positions:
+        return ()
+    positions = tuple(line.machine_positions)
+    rows = _load_scale_oil_record(_scale_oil_record_path(bridge, surface, force))["rows"]
+    scaled = {_tile_key(point) for row in rows for point in row["refineries"]}
+    return tuple(point for point in positions if _tile_key(point) not in scaled) if scaled else positions
+
+
+def _opening_refinery_line(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    *, fallback_if_empty: bool = True,
+) -> tuple[str, tuple[Point, ...]]:
+    """The opening refinery row's recipe and machines, basic first; scale_oil rows never belong to it."""
+    for recipe in ("basic-oil-processing", "advanced-oil-processing"):
+        line = live_base.find_line(client, surface, force, recipe, "oil-refinery")
+        positions = _opening_refinery_positions(line, bridge, surface, force)
+        if positions or (line is not None and not fallback_if_empty):
+            return recipe, positions
+    return "basic-oil-processing", ()
+
+
 def _extend_sulfur_stage(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     service_stage: ServiceStage, emit: Callable[[str], None],
     existing: dict[str, Point],
 ) -> dict[str, Point] | None:
     """Attach sulfur to the already-producing plastic oil district."""
-    refinery_recipe = "basic-oil-processing"
-    refinery_line = live_base.find_line(
-        client, surface, force, refinery_recipe, "oil-refinery",
+    refinery_recipe, opening_positions = _opening_refinery_line(
+        client, bridge, surface, force, fallback_if_empty=False,
     )
-    if refinery_line is None:
-        refinery_recipe = "advanced-oil-processing"
-        refinery_line = live_base.find_line(
-            client, surface, force, refinery_recipe, "oil-refinery",
-        )
-    if refinery_line is None or not refinery_line.machine_positions:
+    if not opening_positions:
         raise StuckError(
             "plastic is producing but its planner-owned oil refinery cannot be recovered"
         )
     (ox, oy), refinery_direction, refinery_mirror = _recover_fluid_row_layout(
-        client, surface, refinery_recipe, refinery_line.machine_positions,
+        client, surface, refinery_recipe, opening_positions,
     )
     water = live_base.nearest_entity_site(
         client, surface, force, "offshore-pump", (ox + 21.0, oy + 17.0),
@@ -1028,7 +1133,7 @@ def _extend_sulfur_stage(
 
     petroleum_from = oriented_header_attachment(
         refinery_recipe, "petroleum-gas",
-        max(1, len(refinery_line.machine_positions)), (ox, oy),
+        max(1, len(opening_positions)), (ox, oy),
         direction=refinery_direction, mirror=refinery_mirror,
     )["attach"]
     refinery_foreign = [
@@ -1038,7 +1143,7 @@ def _extend_sulfur_stage(
         # straight through crude (2026-09-05: petroleum-gas merged into the
         # crude header it could not see).
         *oriented_fluid_network_segments(
-            refinery_recipe, max(1, len(refinery_line.machine_positions)),
+            refinery_recipe, max(1, len(opening_positions)),
             (ox, oy), direction=refinery_direction, mirror=refinery_mirror,
         ),
     ]
@@ -1250,10 +1355,7 @@ def _route_oil_fluid_link(
     failures = []
     # Expand the search only after the inexpensive land/dive attempts fail.
     # Water remains last; no placement occurs until a complete route validates.
-    for margin, allow_dives, allow_water_crossing in (
-        (48, False, False), (48, True, False),
-        (96, True, False), (96, True, True),
-    ):
+    for margin, allow_dives, allow_water_crossing in _OIL_FLUID_ROUTE_ATTEMPTS:
         try:
             link, segments = plan_shortest_fluid_chain_link(
                 source, targets, fluid, foreign=foreign, hard_tiles=hard,
@@ -1269,26 +1371,30 @@ def _route_oil_fluid_link(
 
 
 def _district_pumpjacks(
-    client: RconClient, surface: str, anchor: Point,
+    client: RconClient, surface: str, anchor: Point, radius: float | None = None, *,
+    force: str | None = None,
 ) -> tuple[list[Point], int]:
     """Live pumpjack positions near `anchor`, plus unbuilt pumpjack ghosts.
 
-    One survey answers both capacity (real jacks) and in-flight work
-    (ghosts mean a previous expansion is still constructing: wait, don't
-    duplicate it).
+    One survey answers both capacity (real jacks within ``radius``, default
+    DISTRICT_JACK_RADIUS) and in-flight work (ghosts mean a previous expansion
+    is still constructing: wait, don't duplicate it).
     """
+    radius = DISTRICT_JACK_RADIUS if radius is None else radius
+    force_filter = "" if force is None else ",force=" + json.dumps(force)
+    ghost_radius = 400.0 if force is None else radius
     lua = (
         "local s=game.surfaces['" + surface + "'];"
         "local ax,ay=" + str(anchor[0]) + "," + str(anchor[1]) + ";"
         "local real={};local ghosts=0;"
-        "for _,e in pairs(s.find_entities_filtered{name='pumpjack'}) do "
+        "for _,e in pairs(s.find_entities_filtered{name='pumpjack'" + force_filter + "}) do "
         "local dx,dy=e.position.x-ax,e.position.y-ay;"
-        "if dx*dx+dy*dy<=" + str(DISTRICT_JACK_RADIUS ** 2) + " then "
+        "if dx*dx+dy*dy<=" + str(radius ** 2) + " then "
         "real[#real+1]=e.position.x..','..e.position.y end end;"
-        "for _,e in pairs(s.find_entities_filtered{type='entity-ghost'}) do "
+        "for _,e in pairs(s.find_entities_filtered{type='entity-ghost'" + force_filter + "}) do "
         "if e.ghost_name=='pumpjack' then "
         "local dx,dy=e.position.x-ax,e.position.y-ay;"
-        "if dx*dx+dy*dy<=" + str(400.0 ** 2) + " then ghosts=ghosts+1 end end end;"
+        "if dx*dx+dy*dy<=" + str(ghost_radius ** 2) + " then ghosts=ghosts+1 end end end;"
         "rcon.print(table.concat(real,';')..'|'..ghosts)"
     )
     raw = live_base.run_silent_command(client, lua).strip()
@@ -1368,57 +1474,62 @@ def _pick_remote_crude_cell(
 def _expand_remote_crude_if_starved(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     service_stage: ServiceStage, emit: Callable[[str], None],
-    plastic_chest: Point,
-) -> None:
+    plastic_chest: Point, *, crude_target: float | None = None,
+    district_jacks: tuple[list[Point], int] | None = None, jack_radius: float | None = None,
+    crude_to: Point | None = None, foreign_networks: Sequence[dict] = (),
+) -> bool:
     """Add one remote patch of pumpjacks when plastic idles for lack of crude.
 
     Best-effort and never fatal: surveys are gated behind idle plants, one
     patch builds at a time (ghosts in flight defer), failures are remembered
     per cell, and material shortages ride the normal queue. Each expansion
-    that lands raises district capacity toward the refinery draw.
+    that lands raises district capacity toward the refinery draw.  True only
+    when an expansion was submitted.
+
+    scale_oil passes its own ``crude_target`` (20 crude/s per standing
+    refinery), its opening-row ``crude_to``, and its own pumpjack survey.
     """
+    target = OPENING_CRUDE_TARGET_PER_SECOND if crude_target is None else float(crude_target)
     try:
-        plastic_line = live_base.find_line(
-            client, surface, force, "plastic-bar", "chemical-plant",
-        )
-        if plastic_line is None or plastic_line.working_count > 0:
-            return
-        jacks, ghosts = _district_pumpjacks(client, surface, plastic_chest)
+        if district_jacks is None:
+            plastic_line = live_base.find_line(
+                client, surface, force, "plastic-bar", "chemical-plant",
+            )
+            if plastic_line is None or plastic_line.working_count > 0:
+                return False
+            jacks, ghosts = _district_pumpjacks(client, surface, plastic_chest)
+        else:
+            jacks, ghosts = district_jacks
         if ghosts > 0:
             emit("  OIL EXPANSION WAIT: pumpjack ghosts still constructing")
-            return
+            return False
         capacity = len(jacks) * ESTIMATED_CRUDE_PER_PUMPJACK
-        if capacity >= OPENING_CRUDE_TARGET_PER_SECOND:
-            return
-        refinery_pos: Point | None = None
-        refinery_positions: tuple[Point, ...] = ()
-        refinery_recipe = "basic-oil-processing"
-        for recipe in ("basic-oil-processing", "advanced-oil-processing"):
-            line = live_base.find_line(client, surface, force, recipe, "oil-refinery")
-            if line is not None and line.machine_positions:
-                refinery_pos = line.machine_positions[0]
-                refinery_positions = tuple(line.machine_positions)
-                refinery_recipe = recipe
-                break
-        if refinery_pos is None:
-            return
-        origin, refinery_direction, refinery_mirror = _recover_fluid_row_layout(
-            client, surface, refinery_recipe, refinery_positions,
-        )
-        crude_to = oriented_header_attachment(
-            refinery_recipe, "crude-oil", len(refinery_positions), origin,
-            direction=refinery_direction, mirror=refinery_mirror,
-        )["attach"]
-        grid = _crude_patch_grid(client, surface, plastic_chest)
+        if capacity >= target:
+            return False
+        if crude_to is None:
+            refinery_recipe, refinery_positions = _opening_refinery_line(client, bridge, surface, force)
+            if not refinery_positions:
+                return False
+            origin, refinery_direction, refinery_mirror = _recover_fluid_row_layout(
+                client, surface, refinery_recipe, refinery_positions,
+            )
+            crude_to = oriented_header_attachment(
+                refinery_recipe, "crude-oil", len(refinery_positions), origin,
+                direction=refinery_direction, mirror=refinery_mirror,
+            )["attach"]
+        grid = (_crude_patch_grid(client, surface, plastic_chest) if jack_radius is None
+                else _crude_patch_grid(client, surface, plastic_chest, radius=jack_radius))
         used = {
             (math.floor(x / 50), math.floor(y / 50)) for x, y in jacks
         }
         cell = _pick_remote_crude_cell(grid, plastic_chest, used)
         if cell is None:
             emit("  OIL EXPANSION WAIT: no unused crude patch in survey range")
-            return
+            return False
         cell_centre = (cell[0] * 50.0 + 25.0, cell[1] * 50.0 + 25.0)
         tiles = _crude_patch_tiles(client, surface, cell_centre, radius=60.0)
+        if jack_radius is not None:
+            tiles = [tile for tile in tiles if math.dist(tile, plastic_chest) <= jack_radius]
         try:
             placement_blocked = live_base.occupied_tiles(
                 client, surface,
@@ -1430,9 +1541,7 @@ def _expand_remote_crude_if_starved(
             placement_blocked = set()
         spots = extra_pumpjack_spots(
             tiles, None, crude_to,
-            draw_per_second=max(
-                1.0, OPENING_CRUDE_TARGET_PER_SECOND - capacity,
-            ),
+            draw_per_second=max(1.0, target - capacity),
             max_jacks=6,
             blocked_tiles=placement_blocked,
         )
@@ -1441,26 +1550,32 @@ def _expand_remote_crude_if_starved(
             emit(
                 f"  OIL EXPANSION WAIT: patch {cell} holds no pumpjack spot"
             )
-            return
+            return False
         outputs = [site["output"] for site in spots]
         source = generate_pumpjack_source(spots, outputs)
         links: list[tuple[str, dict]] = []
-        foreign: list[dict] = []
-        lo = (
-            min(x for x, _ in [crude_to, *outputs]) - 24,
-            min(y for _, y in [crude_to, *outputs]) - 24,
-        )
-        hi = (
-            max(x for x, _ in [crude_to, *outputs]) + 24,
-            max(y for _, y in [crude_to, *outputs]) + 24,
-        )
+        foreign = list(foreign_networks)
+        endpoints = [crude_to, *outputs]
+        margin = 24
+        upper_padding = margin
+        if district_jacks is not None:
+            margin = max(attempt[0] for attempt in _OIL_FLUID_ROUTE_ATTEMPTS)
+            # The router includes its outermost grid tile. The survey needs its far edge.
+            upper_padding = margin + 1
+        lo = (min(x for x, _ in endpoints) - margin, min(y for _, y in endpoints) - margin)
+        hi = (max(x for x, _ in endpoints) + upper_padding, max(y for _, y in endpoints) + upper_padding)
         try:
             hard = live_base.occupied_tiles(
                 client, surface, lo, hi, include_water=False,
             )
             terrain_water = live_base.water_tiles(client, surface, lo, hi)
         except Exception:
+            if district_jacks is not None:
+                raise
             hard, terrain_water = set(), set()
+        if district_jacks is not None:
+            hard |= _planned_hard_tiles(source)
+            hard -= {(math.floor(x), math.floor(y)) for x, y in endpoints}
         try:
             for index, output in enumerate(outputs):
                 link, segments, _crossed = _route_oil_fluid_link(
@@ -1473,7 +1588,7 @@ def _expand_remote_crude_if_starved(
         except ValueError as error:
             _CRUDE_EXPANSION_FAILED_CELLS.add(cell)
             emit(f"  OIL EXPANSION WAIT: crude unroutable from {cell}: {error}")
-            return
+            return False
         _submit_oil_cell_packets(
             client, bridge, surface, force,
             [(name, link) for name, link in links]
@@ -1501,10 +1616,14 @@ def _expand_remote_crude_if_starved(
         )
         emit(
             f"  OIL EXPANSION: {len(spots)} pumpjack(s) on patch {cell} "
-            f"toward {OPENING_CRUDE_TARGET_PER_SECOND:.0f}/s crude"
+            f"toward {target:.0f}/s crude"
         )
+        return True
     except Exception as error:
+        if district_jacks is not None:
+            raise
         emit(f"  OIL EXPANSION WAIT: {type(error).__name__}: {error}")
+        return False
 
 
 def ensure_oil_cell(
@@ -1630,7 +1749,7 @@ def _plan_opening_oil_cell(
         f"{cell_centre} and local coal belt {coal}"
     )
     refinery_recipe = oil_processing_recipe(0)
-    plastic = generate_fluid_machine_row("plastic-bar", 2, px, py)
+    plastic = generate_fluid_machine_row("plastic-bar", OPENING_PLASTIC_COUNT, px, py)
     plastic_gas = header_attachment(
         "plastic-bar", "petroleum-gas", 2, px, py,
     )["attach"]
@@ -1717,7 +1836,7 @@ def _plan_opening_oil_cell(
             tuple(site["position"]), ENTITY_FOOTPRINTS["pumpjack"],
         )
     plastic_candidates = oriented_fluid_row_candidates(
-        "plastic-bar", 2, plastic_center,
+        "plastic-bar", OPENING_PLASTIC_COUNT, plastic_center,
         {"petroleum-gas": [petroleum_from]},
         blocked_tiles=plastic_blocked,
     )
@@ -1806,7 +1925,7 @@ def _plan_opening_oil_cell(
             direction=refinery_direction, mirror=refinery_mirror,
         )
         + oriented_fluid_network_segments(
-            "plastic-bar", 2, plastic_choice.origin,
+            "plastic-bar", OPENING_PLASTIC_COUNT, plastic_choice.origin,
             direction=plastic_choice.direction, mirror=plastic_choice.mirror,
         )
         + (
@@ -2268,3 +2387,274 @@ def ensure_battery_cell(
     return _attach_battery_to_acid(
         client, bridge, surface, force, acid_position, service_stage, emit,
     )
+
+
+# scale_oil (OperationSessionConfig.scale_oil): additive refinery growth for C7-C9.  The opening
+# row (OPENING_REFINERY_COUNT basic refineries feeding two plastic plants) is never replanned; its
+# planner reserved a paired-growth corridor for as many refineries again, and scale_oil spends it.
+
+
+def scale_oil_corridor_centres(
+    recipe: str, opening_positions: Sequence[Point], origin: Point, *,
+    direction: str, mirror: str | None,
+) -> list[Point]:
+    """Row centres to try in the opening row's reserved growth corridor, nearest first.
+
+    The corridor holds the machines the compact paired block of twice the opening row adds beside
+    it.  That block shares one seam with the opening row; a standalone added row carries its own
+    inward header, so the centres step outward from the corridor's centroid, away from the opening
+    row.  A recipe without a compact paired block has no corridor (empty list).
+    """
+    try:
+        growth = oriented_compact_paired_fluid_block(
+            recipe, 2 * len(opening_positions), origin, direction=direction, mirror=mirror,
+        )
+    except ValueError:
+        return []
+    opening = {_tile_key(point) for point in opening_positions}
+    corridor = [point for point in _positions(growth.plan, "oil-refinery") if _tile_key(point) not in opening]
+    if not corridor:
+        return []
+    cx, cy = sum(x for x, _ in corridor) / len(corridor), sum(y for _, y in corridor) / len(corridor)
+    ox = sum(x for x, _ in opening_positions) / len(opening_positions)
+    oy = sum(y for _, y in opening_positions) / len(opening_positions)
+    step = ((1 if cx > ox else -1), 0) if abs(cx - ox) > abs(cy - oy) else (0, (1 if cy > oy else -1))
+    return [(cx + step[0] * shift, cy + step[1] * shift) for shift in SCALE_OIL_CORRIDOR_SHIFTS]
+
+
+def _oil_pipeline_networks(packets: Sequence[Sequence]) -> list[dict]:
+    """Keep the recorded pipes of earlier chemical packets visible to the routing validator."""
+    segments = []
+    for name, plan in packets:
+        fluid = next((fluid for token, fluid in (("crude", "crude-oil"), ("petroleum", "petroleum-gas"),
+                                                ("water", "water")) if f"{token}_pipeline" in name), None)
+        if fluid:
+            tiles = [tuple(map(math.floor, point)) for entity in ("pipe", "pipe-to-ground")
+                     for point in _positions(plan, entity)]
+            if tiles:
+                segments.append({"fluid": fluid, "tiles": tiles, "separated_by_pump": False})
+    return segments
+
+
+def plan_scale_oil_row(
+    recipe: str, added: int, opening_positions: Sequence[Point], origin: Point, *,
+    direction: str, mirror: str | None,
+    occupied: set[tuple[int, int]], terrain_water: set[tuple[int, int]],
+    foreign_networks: Sequence[dict] = (),
+) -> tuple[dict, list[tuple[str, dict]]]:
+    """One legal row of ``added`` refineries in the reserved corridor, with its crude and petroleum links.
+
+    Pure over the caller's survey (``occupied`` live hard tiles, ``terrain_water``).  Each corridor
+    centre runs the validated D4 row search; a candidate wins only when crude routes from the
+    opening row's crude header and petroleum back to its petroleum header under the fluid-purity
+    validator, with both rows' fluid segments as foreign networks.  StuckError when none does.
+    """
+    opening_count = len(opening_positions)
+    if added < 1 or opening_count < 1:
+        raise ValueError("scale_oil plans at least one refinery beside a standing opening row")
+    header = {
+        fluid: oriented_header_attachment(
+            recipe, fluid, opening_count, origin, direction=direction, mirror=mirror,
+        )["attach"]
+        for fluid in ("crude-oil", "petroleum-gas")
+    }
+    centres = scale_oil_corridor_centres(recipe, opening_positions, origin, direction=direction, mirror=mirror)
+    if not centres:
+        raise StuckError(f"the {recipe} opening row has no reserved paired-growth corridor")
+    terminals = {(math.floor(x), math.floor(y)) for x, y in header.values()}
+    blocked = (set(occupied) | set(terrain_water)) - terminals
+    opening_segments = [
+        *foreign_networks,
+        *oriented_fluid_network_segments(recipe, opening_count, origin, direction=direction, mirror=mirror),
+    ]
+    last_error = "no legal rotated or mirrored refinery row fits the corridor"
+    for centre in centres:
+        for candidate in oriented_fluid_row_candidates(
+            recipe, added, centre, {fluid: [tile] for fluid, tile in header.items()},
+            blocked_tiles=blocked,
+        ):
+            row = strip_local_power(candidate.plan, remove_substations=False)
+            ends = terminals | {(math.floor(x), math.floor(y)) for x, y in candidate.attachments.values()}
+            hard = (set(occupied) | _planned_hard_tiles(row)) - ends
+            water = set(terrain_water) - hard - ends
+            foreign = [*opening_segments, *oriented_fluid_network_segments(
+                recipe, added, candidate.origin, direction=candidate.direction, mirror=candidate.mirror,
+            )]
+            links: list[tuple[str, dict]] = []
+            try:
+                for name, fluid in (("crude_pipeline", "crude-oil"), ("petroleum_pipeline", "petroleum-gas")):
+                    link, segments, _crossed = _route_oil_fluid_link(
+                        header[fluid], [candidate.attachments[fluid]], fluid, foreign=foreign,
+                        hard=hard, terrain_water=water, existing_tiles=[],
+                    )
+                    links.append((name, link))
+                    foreign.extend(segments)
+                validate_no_collisions([("scale_oil_refineries", row), *links])
+            except ValueError as error:
+                last_error = f"row at {candidate.origin} {candidate.direction}: {error}"
+                continue
+            return row, links
+    raise StuckError(f"no legal {added}-refinery row in the reserved growth corridor: {last_error}")
+
+
+def _plan_scale_oil_generation(
+    client: RconClient, surface: str, recipe: str, added: int,
+    opening: Sequence[Point], layout: tuple[Point, str, str | None],
+    record: dict, path: Path, emit: Callable[[str], None], foreign_networks: Sequence[dict],
+) -> dict:
+    """Survey, plan and persist one scale_oil row before any of its ghosts exist."""
+    origin, direction, mirror = layout
+    points = [*opening, *scale_oil_corridor_centres(recipe, opening, origin, direction=direction, mirror=mirror)]
+    margin = 112
+    lo = (min(x for x, _ in points) - margin, min(y for _, y in points) - margin)
+    hi = (max(x for x, _ in points) + margin, max(y for _, y in points) + margin)
+    row, links = plan_scale_oil_row(
+        recipe, added, opening, origin, direction=direction, mirror=mirror,
+        occupied=live_base.occupied_tiles(client, surface, lo, hi, include_water=False),
+        terrain_water=live_base.water_tiles(client, surface, lo, hi),
+        foreign_networks=foreign_networks,
+    )
+    generation = len(record["rows"]) + 1
+    prefix = f"chemical_scale_oil_{generation}"
+    power, machines = _split_plan_power(row)
+    entry = {
+        "generation": generation, "recipe": recipe, "complete": False,
+        "refineries": [list(point) for point in _positions(row, "oil-refinery")],
+        "packets": [[f"{prefix}_power", power], [f"{prefix}_machines", machines],
+                    *([f"{prefix}_{name}", link] for name, link in links)],
+    }
+    # Persist first: find_line counts ghosts, so the opening row must never absorb these refineries.
+    record["rows"].append(entry)
+    _save_scale_oil_record(path, record)
+    emit(f"  SCALE OIL: generation {generation} plans {added} {recipe} refinery(ies) along the reserved growth corridor")
+    return entry
+
+
+def _submit_scale_oil_row(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    service_stage: ServiceStage, emit: Callable[[str], None], entry: dict,
+) -> None:
+    """Release a recorded row's exact packets through the oil precheck, power, then service."""
+    packets = [(name, plan) for name, plan in entry["packets"]]
+    power_name = packets[0][0]
+    row = _merge(*(plan for name, plan in packets if not name.endswith("_pipeline")))
+    links = [(name, plan) for name, plan in packets if name.endswith("_pipeline")]
+    _submit_oil_cell_packets(
+        client, bridge, surface, force, packets, emit,
+        after_packet=lambda name: (
+            _connect_oil_cell_power(
+                client, bridge, surface, force, [row], emit,
+                reserved_tiles=_oil_cell_power_reserve_tiles([row], links),
+            )
+            if name == power_name else None
+        ),
+    )
+    positions = _positions(row, "oil-refinery")
+    service_stage(
+        client, bridge, surface, force, f"scale oil refineries (generation {entry['generation']})",
+        positions[0], _area(row), _substation(row), positions, emit,
+    )
+
+
+def scale_oil(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    service_stage: ServiceStage, emit: Callable[[str], None], *,
+    required_petroleum_per_second: float, jack_radius: float | None = None,
+) -> dict:
+    """Grow the standing opening oil district toward ``required_petroleum_per_second``.
+
+    Adds ``ceil(required / 9) - standing`` basic refineries, at most SCALE_OIL_MAX_REFINERIES in
+    all, as one recorded row in the reserved corridor (a recorded row that has not finished
+    replays exactly), then one remote crude patch toward 20 crude/s per standing refinery, with
+    pumpjack discovery widened to ``jack_radius`` (default SCALE_OIL_JACK_RADIUS) only when local
+    crude is short.  Typed refusals: ``scale_oil_capacity_sufficient``, ``scale_oil_corridor_full``.
+    """
+    from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+
+    required = float(required_petroleum_per_second)
+    radius = SCALE_OIL_JACK_RADIUS if jack_radius is None else float(jack_radius)
+    if not math.isfinite(required) or required <= 0 or not math.isfinite(radius) or radius < DISTRICT_JACK_RADIUS:
+        raise ValueError("scale_oil needs positive finite petroleum demand and a finite jack radius of at least 120")
+    path = _scale_oil_record_path(bridge, surface, force)
+    if path is None:
+        raise WorkStateSignal(
+            "scale_oil records its rows beside the episode's oil transaction; this bridge has no "
+            "episode identity", code="scale_oil_unrecorded", classification="bug", state="failed",
+        )
+    plastic = live_base.find_line(client, surface, force, "plastic-bar", "chemical-plant", include_ghosts=False)
+    plastic_chest = None
+    if (plastic is not None and len(plastic.machine_positions) >= OPENING_PLASTIC_COUNT
+            and (plastic.working_count > 0 or plastic.produced_count > 0)):
+        plastic_chest = live_base.nearest_container(
+            client, surface, force, plastic.machine_positions[-1], names=("passive-provider-chest",),
+        )
+    if plastic_chest is None:
+        raise ProductionPrerequisiteDeferred(
+            "scale_oil grows a standing opening oil district; plastic is not producing yet",
+            code="scale_oil_needs_opening_district",
+        )
+    record = _load_scale_oil_record(path)
+    recipe = "basic-oil-processing"
+    line = live_base.find_line(client, surface, force, recipe, "oil-refinery", include_ghosts=False)
+    opening = _opening_refinery_positions(line, bridge, surface, force)
+    if len(opening) != OPENING_REFINERY_COUNT:
+        raise ProductionPrerequisiteDeferred(
+            "scale_oil needs the standing four-refinery basic oil opening",
+            code="scale_oil_needs_opening_district",
+        )
+    layout = _recover_fluid_row_layout(client, surface, recipe, opening)
+    origin, direction, mirror = layout
+    crude_to = oriented_header_attachment(
+        recipe, "crude-oil", len(opening), origin, direction=direction, mirror=mirror,
+    )["attach"]
+    store = OilTransactionStore.for_bridge(bridge, surface, force)
+    transaction = store.load()
+    foreign = _oil_pipeline_networks(transaction["intent"]["links"]) if transaction else []
+    for row in record["rows"]:
+        foreign.extend(_oil_pipeline_networks(row["packets"]))
+    standing = len(opening) + sum(len(row["refineries"]) for row in record["rows"])
+    entry = next((row for row in record["rows"] if not row.get("complete")), None)
+    if entry is None:
+        added = scale_oil_added_refineries(required, standing, SCALE_OIL_MAX_REFINERIES)
+        if added:
+            entry = _plan_scale_oil_generation(
+                client, surface, recipe, added, opening, layout, record, path, emit, foreign,
+            )
+            standing += added
+            foreign.extend(_oil_pipeline_networks(entry["packets"]))
+    if entry is not None:
+        _submit_scale_oil_row(client, bridge, surface, force, service_stage, emit, entry)
+        entry["complete"] = True
+        _save_scale_oil_record(path, record)
+    crude_target = standing * REFINERY_CRUDE_DRAW_PER_SECOND
+    survey = _district_pumpjacks(client, surface, plastic_chest, force=force)
+    if len(survey[0]) * ESTIMATED_CRUDE_PER_PUMPJACK < crude_target and radius > DISTRICT_JACK_RADIUS:
+        survey = _district_pumpjacks(client, surface, plastic_chest, radius, force=force)
+    crude_capacity = len(survey[0]) * ESTIMATED_CRUDE_PER_PUMPJACK
+    foreign.extend(oriented_fluid_network_segments(recipe, len(opening), origin, direction=direction, mirror=mirror))
+    expanded = _expand_remote_crude_if_starved(
+        client, bridge, surface, force, service_stage, emit, plastic_chest,
+        crude_target=crude_target, jack_radius=radius, district_jacks=survey,
+        crude_to=crude_to, foreign_networks=foreign,
+    )
+    capacity = standing * BASIC_PETROLEUM_PER_REFINERY
+    facts = {
+        "refineries": standing, "added_refineries": 0 if entry is None else len(entry["refineries"]),
+        "required_petroleum_per_s": round(required, 3), "petroleum_capacity_per_s": capacity,
+        "crude_target_per_s": crude_target, "estimated_crude_capacity_per_s": crude_capacity,
+        "crude_expansion": expanded,
+    }
+    if entry is None and not expanded:
+        if crude_capacity < crude_target:
+            raise ProductionPrerequisiteDeferred(
+                f"scale_oil waits for crude capacity ({crude_capacity:g}/{crude_target:g}/s estimated)",
+                code="scale_oil_crude_wait", state="supply_wait", details=facts,
+            )
+        full = standing >= SCALE_OIL_MAX_REFINERIES and required > capacity
+        raise WorkStateSignal(
+            f"scale_oil: {standing} refineries make {capacity:g}/s petroleum of {required:g}/s required; "
+            + ("the reserved growth corridor is full" if full else "nothing to add and crude covers them"),
+            code="scale_oil_corridor_full" if full else "scale_oil_capacity_sufficient",
+            classification="intended_difficulty", state="failed" if full else "producing", details=facts,
+        )
+    return {"ok": True, "code": "submitted", **facts}

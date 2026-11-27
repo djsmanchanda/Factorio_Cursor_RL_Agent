@@ -293,6 +293,9 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
             session.expandable_mall_grid_enabled) == (False, False, False)
     assert (session.release_placed_mall_bill_enabled, session.dependency_depth_reservations_enabled,
             session.per_packet_oil_precheck_enabled) == (False, False, False)
+    scaling_fields = ("scale_oil", "unbounded_post_plastic_extraction", "measured_belt_furnace_gates",
+                      "hard_filter_terminal_extension_block")
+    assert all(not getattr(session, f"{field}_enabled") for field in scaling_fields)
     assert (session.main_geometry_safety_enabled, session.main_full_semantics_enabled,
             session.main_behavior_overrides_enabled) == (False, False, ())
 
@@ -407,6 +410,16 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
         "levers armed: ops_release_placed_mall_bill, ops_dependency_depth_reservations, "
         "ops_per_packet_oil_precheck" in line for line in reservation_messages
     )
+
+    for field in scaling_fields:
+        scaling = _LeverSession()
+        messages = []
+        _run_with_settings(
+            tmp_path, Settings(max_game_ticks=540000, max_wall_seconds=6000, **{f"ops_{field}": True}),
+            messages.append, scaling,
+        )
+        assert [name for name in scaling_fields if getattr(scaling, f"{name}_enabled")] == [field]
+        assert any(line.endswith(f"levers armed: ops_{field}") for line in messages)
 
 
 def test_session_scopes_armed_levers_into_the_deterministic_runtime():

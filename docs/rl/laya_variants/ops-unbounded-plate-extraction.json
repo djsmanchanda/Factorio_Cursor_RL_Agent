@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-unbounded-plate-extraction",
+  "description": "After post-plastic independence, let copper-plate and stone-brick follow iron-plate past the 96-drill phase. A bounded second-collector refusal reports its search limits and attempts.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_unbounded_post_plastic_extraction": true
+  }
+}
