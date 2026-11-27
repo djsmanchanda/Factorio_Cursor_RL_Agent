@@ -28,6 +28,35 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "docs/rl/laya_mission_guidelines.json"
 GUIDED_MODEL = {"model_id": "laya-guided-prior-v1", "model_hash": "sha256:" + "0" * 64}
 
+# Exact Factorio 2.1 science-pack crafting prerequisites (supplementing live
+# prerequisite_for facts before a top-level pack fails on material_shortage).
+_SCIENCE_PACK_PREREQS: dict[str, tuple[str, ...]] = {
+    "automation-science-pack": ("iron-gear-wheel",),
+    "logistic-science-pack": ("inserter", "transport-belt"),
+    "chemical-science-pack": ("advanced-circuit", "engine-unit", "sulfur"),
+    "production-science-pack": ("electric-furnace", "productivity-module", "rail"),
+}
+_INTERMEDIATE_PREREQS: dict[str, tuple[str, ...]] = {
+    "engine-unit": ("pipe", "iron-gear-wheel", "steel-plate"),
+    "electric-furnace": ("advanced-circuit", "steel-plate", "stone-brick"),
+    "productivity-module": ("advanced-circuit", "electronic-circuit"),
+    "rail": ("iron-stick", "steel-plate"),
+    "inserter": ("electronic-circuit", "iron-gear-wheel"),
+    "transport-belt": ("iron-gear-wheel",),
+}
+
+
+def _transitive_prereqs(item: str) -> set[str]:
+    found: set[str] = set()
+    stack = list(_SCIENCE_PACK_PREREQS.get(item, ())) + list(_INTERMEDIATE_PREREQS.get(item, ()))
+    while stack:
+        dep = stack.pop()
+        if dep in found:
+            continue
+        found.add(dep)
+        stack.extend(_INTERMEDIATE_PREREQS.get(dep, ()))
+    return found
+
 
 def load_preferences(path: Path = CATALOG) -> dict[str, list[dict]]:
     catalog = json.loads(path.read_text())
@@ -87,16 +116,59 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
 
     # Items being made now (measured > 0); an input neither made nor stocked would leave a requester waiting.
     made = {row["item"] for row in status.get("needs") or [] if (row.get("measured") or 0) > 0}
+    # Science-pack production counts (when research telemetry is present) and
+    # menu-level prerequisite relationships so rules can prefer unmet leaf
+    # prerequisites over top-level science packs and balance missing packs.
+    research_prev = ((((state.get("observation_digest") or {}).get("research") or {}).get("objective") or {})
+                     .get("previous") or {})
+    produced_science = research_prev.get("produced") or {}
+    any_science_produced = any(
+        int(produced_science.get(pack) or 0) > 0 or pack in made for pack in _SCIENCE_PACK_PREREQS
+    )
+    menu_produce_items = {
+        o.get("product") for o in menu["options"] if o.get("family") == "produce" and o.get("product")
+    }
+    goal_prereq_map: dict[str, set[str]] = {}
+    prereq_to_goals: dict[str, set[str]] = {}
+    for option in menu["options"]:
+        if option.get("family") != "produce":
+            continue
+        prod = option.get("product")
+        if not prod:
+            continue
+        if prod in goal_items:
+            unmet_deps = {dep for dep in _transitive_prereqs(prod) if dep in menu_produce_items and dep not in made}
+            if unmet_deps:
+                goal_prereq_map.setdefault(prod, set()).update(unmet_deps)
+                for dep in unmet_deps:
+                    prereq_to_goals.setdefault(dep, set()).add(prod)
+        for parent in (option.get("features") or {}).get("prerequisite_for") or ():
+            if parent in goal_items and prod not in made:
+                goal_prereq_map.setdefault(parent, set()).add(prod)
+                prereq_to_goals.setdefault(prod, set()).add(parent)
+
+    def _is_missing_science(product: str | None, family: str) -> bool:
+        if not any_science_produced or family != "produce" or not product:
+            return False
+        if product in _SCIENCE_PACK_PREREQS:
+            return int(produced_science.get(product) or 0) == 0 and product not in made
+        served_packs = prereq_to_goals.get(product, set()) & set(_SCIENCE_PACK_PREREQS)
+        return any(int(produced_science.get(pack) or 0) == 0 and pack not in made for pack in served_packs)
 
     features = {}
     for option in menu["options"]:
         need = option.get("need_id", "wait")
         item = need.split(":", 1)[1] if ":" in need else None
+        product = option.get("product")
+        is_produce = option["family"] == "produce"
         features[option["option_id"]] = {
-            "need": need, "family": option["family"], "power": option.get("power"), "product": option.get("product"),
+            "need": need, "family": option["family"], "power": option.get("power"), "product": product,
             "condition": conditions.get(need), "phase": phase, "in_bottleneck": item in in_chain,
             "deepest_bottleneck": item in deepest, "others_available": others,
             "goal_need": item in goal_items, "goal_options_available": goal_options,
+            "unmet_prerequisite_of_goal": bool(is_produce and product and product in prereq_to_goals),
+            "goal_has_unmet_prereq": bool(is_produce and product and product in goal_prereq_map),
+            "missing_science_pack": _is_missing_science(product, option["family"]),
             "owned_goal_supply": option["family"] == "produce" and option.get("product") in owned_goal_supply,
             "starves_goal": starves_goal(option),
             # Retargets of an existing mall slot (training/laya_mall_slots.py): what giving the slot away costs.
@@ -155,11 +227,20 @@ class GuidedPolicy:
     authority = "guided_exploration"
     model_ref = GUIDED_MODEL
 
-    def __init__(self, seed: int, epsilon: float = 0.15, preferences: Mapping[str, list] | None = None) -> None:
+    def __init__(
+        self,
+        seed: int,
+        epsilon: float = 0.15,
+        preferences: Mapping[str, list] | None = None,
+        beta: float = 1.0,
+    ) -> None:
         if not 0 <= epsilon <= 1:
             raise ValueError("epsilon must be in [0, 1]")
+        if isinstance(beta, bool) or not isinstance(beta, (int, float)) or beta <= 0:
+            raise ValueError("beta must be > 0")
         self.rng = random.Random(seed)
         self.epsilon = epsilon
+        self.beta = float(beta)
         self.preferences = dict(preferences) if preferences is not None else load_preferences()
 
     def distribution(self, state: Mapping, menu: Mapping) -> list[dict]:
@@ -177,9 +258,10 @@ class GuidedPolicy:
                         hits.append(rule)
             rows.append({"option_id": option["option_id"], "need_id": f["need"], "weight": weight,
                          "rules": hits, "features": f})
-        total = sum(r["weight"] for r in rows)
-        for row in rows:
-            row["probability"] = (1 - self.epsilon) * row["weight"] / total + self.epsilon / len(rows)
+        scaled = [r["weight"] ** self.beta for r in rows] if self.beta != 1.0 else [r["weight"] for r in rows]
+        total = sum(scaled)
+        for row, eff in zip(rows, scaled):
+            row["probability"] = (1 - self.epsilon) * eff / total + self.epsilon / len(rows)
         return rows
 
     def choose(self, state: Mapping, menu: Mapping) -> dict:

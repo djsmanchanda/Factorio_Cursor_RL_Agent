@@ -225,9 +225,12 @@ def capture(adapter, policy, session, destination, controller):
         staging.mkdir(parents=True)
         shutil.copy2(saved["save"], staging / "source.zip")
         (staging / "engine-state.json").write_text(json.dumps(saved["facts"], sort_keys=True))
+        policy_meta = {"class": type(policy).__name__, "epsilon": getattr(policy, "epsilon", None),
+                       "preferences": getattr(policy, "preferences", None)}
+        if getattr(policy, "beta", 1.0) != 1.0:
+            policy_meta["beta"] = float(policy.beta)
         controller = {**controller, "session": session_state(session), "rng": policy.rng.getstate(),
-                      "policy": {"class": type(policy).__name__, "epsilon": getattr(policy, "epsilon", None),
-                                 "preferences": getattr(policy, "preferences", None)}}
+                      "policy": policy_meta}
         for path in _sidecars(adapter.root, session.episode_id):
             target = staging / "context" / path.relative_to(adapter.root)
             target.parent.mkdir(parents=True, exist_ok=True)

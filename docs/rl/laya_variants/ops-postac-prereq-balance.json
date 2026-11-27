@@ -1,0 +1,30 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-prereq-balance",
+  "description": "Single factor over post-AC finite batch: treat unmet goal prerequisites as goal-unblocking, suppress top-level science packs that still have unmet prerequisites on the menu, and prioritize zero-count science packs once a sibling pack is produced.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "catalog_patch": {
+    "mission.phase-goals-first": {
+      "prefer": [
+        {"when": {"goal_need": true, "goal_has_unmet_prereq": false}, "weight": 3.0},
+        {"when": {"unmet_prerequisite_of_goal": true}, "weight": 3.0},
+        {"when": {"goal_need": false, "unmet_prerequisite_of_goal": false, "goal_options_available": true}, "weight": 0.2}
+      ]
+    },
+    "mission.serve-bottleneck": {
+      "prefer": [
+        {"when": {"in_bottleneck": true}, "weight": 2.0},
+        {"when": {"deepest_bottleneck": true}, "weight": 2.0},
+        {"when": {"family": ["mine", "smelt", "assemble"], "deepest_bottleneck": true}, "weight": 2.0},
+        {"when": {"missing_science_pack": true, "goal_has_unmet_prereq": false}, "weight": 2.5},
+        {"when": {"goal_has_unmet_prereq": true}, "weight": 0.25}
+      ]
+    }
+  },
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true
+  }
+}
