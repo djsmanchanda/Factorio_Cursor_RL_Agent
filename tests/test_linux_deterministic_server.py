@@ -170,3 +170,56 @@ def test_fleet_mode_disables_autosaves_and_log_rotation_without_affecting_standa
     standalone_settings = json.loads((standalone_root / "server-settings.json").read_text())
     assert "autosave_interval" not in standalone_settings
     assert '--no-log-rotation' in MANAGER.read_text(encoding="utf-8")
+
+
+def test_fleet_mode_dynamic_ports_parse_bound_log_and_reject_standalone_zero(tmp_path: Path) -> None:
+    source = tmp_path / "source.zip"
+    source.write_bytes(b"immutable-source")
+    runtime = tmp_path / "runtime"
+    (runtime / "bin/x64").mkdir(parents=True)
+    (runtime / "data/base").mkdir(parents=True)
+    fake_bin = runtime / "bin/x64/factorio"
+    fake_bin.write_text(
+        "#!/usr/bin/env python3\n"
+        "import pathlib, re, signal, sys, time\n"
+        "signal.signal(signal.SIGINT, lambda *_: sys.exit(0))\n"
+        "cfg = sys.argv[sys.argv.index('--config') + 1]\n"
+        "wd = re.search(r'^write-data=(.*)$', pathlib.Path(cfg).read_text(), re.M).group(1)\n"
+        "with (pathlib.Path(wd) / 'factorio-current.log').open('a') as f:\n"
+        "    f.write('0.883 Hosting game at IP ADDR:({127.0.0.1:41234})\\n')\n"
+        "    f.write('0.884 Info RemoteCommandProcessor.cpp:119: Starting RCON interface at IP ADDR:({127.0.0.1:45678})\\n')\n"
+        "while True: time.sleep(1)\n"
+    )
+    fake_bin.chmod(0o755)
+
+    # Non-fleet mode must still reject port 0.
+    rejected = subprocess.run([
+        "bash", str(MANAGER), "status",
+        "--root", str(tmp_path / "standalone"), "--game-port", "0", "--rcon-port", "27017",
+    ], capture_output=True, text=True)
+    assert rejected.returncode != 0
+
+    fleet_root = tmp_path / "fleet"
+    subprocess.run([
+        "bash", str(MANAGER), "bootstrap", "--fleet-mode",
+        "--root", str(fleet_root), "--runtime-root", str(runtime),
+        "--source-save", str(source), "--game-port", "0", "--rcon-port", "0",
+    ], check=True, capture_output=True, text=True)
+    try:
+        started = subprocess.run([
+            "bash", str(MANAGER), "start", "--fleet-mode",
+            "--root", str(fleet_root), "--runtime-root", str(runtime),
+            "--game-port", "0", "--rcon-port", "0",
+        ], check=True, capture_output=True, text=True)
+        assert "game=127.0.0.1:41234 rcon=127.0.0.1:45678" in started.stdout
+        bound = json.loads((fleet_root / "bound-ports.json").read_text())
+        assert bound == {
+            "game_port": 41234, "rcon_port": 45678,
+            "requested_game_port": 0, "requested_rcon_port": 0,
+            "dynamic_game_port": True, "dynamic_rcon_port": True,
+        }
+    finally:
+        subprocess.run([
+            "bash", str(MANAGER), "stop", "--fleet-mode",
+            "--root", str(fleet_root), "--game-port", "0", "--rcon-port", "0",
+        ], check=False, capture_output=True, text=True)

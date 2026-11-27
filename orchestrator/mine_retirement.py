@@ -112,6 +112,121 @@ def _managed_entities(
     return entities
 
 
+def _depleted_drills(
+    client: RconClient, surface: str, force: str,
+) -> list[dict]:
+    """Built electric mining drills with no remaining ore in their 5x5 mining area.
+
+    Checks ``d.mining_target == nil`` plus an empty 5x5 resource query rather
+    than ``d.status == no_minable_resources`` alone, because Factorio gives
+    ``no_power`` precedence over ``no_minable_resources`` on unpowered empty drills.
+    """
+    lua = (
+        "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
+        "local out={};"
+        "for _,d in pairs(s.find_entities_filtered{name='electric-mining-drill',force=f}) do "
+        "if d.valid and not d.to_be_deconstructed() and d.mining_target==nil then "
+        "local p=d.position;"
+        "if #s.find_entities_filtered{type='resource',"
+        "area={{p.x-2.5,p.y-2.5},{p.x+2.5,p.y+2.5}},limit=1}==0 then "
+        "out[#out+1]=p.x..','..p.y end end end;"
+        "rcon.print(table.concat(out,';'))"
+    )
+    raw = live_base.run_silent_command(client, lua).strip()
+    if not raw:
+        return []
+    drills: list[dict] = []
+    for record in raw.split(";"):
+        fields = record.strip().split(",")
+        if len(fields) != 2:
+            raise RuntimeError(
+                "depleted drill survey returned malformed RCON data: "
+                + record.strip()[:120]
+            )
+        try:
+            x, y = float(fields[0]), float(fields[1])
+        except ValueError as error:
+            raise RuntimeError(
+                "depleted drill survey returned invalid coordinates: "
+                + record.strip()[:120]
+            ) from error
+        drills.append({"name": "electric-mining-drill", "position": {"x": x, "y": y}})
+    return drills
+
+
+def reclaim_depleted_drills(
+    client: RconClient,
+    bridge: GameBridge,
+    surface: str,
+    force: str,
+    emit: Callable[[str], None],
+    *,
+    wait: bool = False,
+    timeout: float = 60.0,
+) -> int:
+    """Order bot reclamation of individual ore-empty drills without touching shared belts or poles.
+
+    Targets only built ``electric-mining-drill`` entities reporting
+    ``no_minable_resources`` with no resource tiles in their 5x5 mining area
+    (excluding drills already marked for deconstruction).  Because planners
+    reject ore-empty drill tiles, reclaiming edge drills or empty-mine drills
+    cannot oscillate with rebuilds and returns drills to logistic storage.
+    """
+    entities = _depleted_drills(client, surface, force)
+    if not entities:
+        return 0
+    from orchestrator import session_semantics
+    if session_semantics.uses_main_behavior("storage_proven_teardown"):
+        try:
+            require_teardown_storage_room(client, surface, force, tuple(
+                (entity["name"], entity["position"]["x"], entity["position"]["y"])
+                for entity in entities
+            ), f"{len(entities)} depleted mining drill(s)")
+        except RecoverableRetirementStorageWait as error:
+            emit(f"DEPLETED DRILL RECLAMATION DEFERRED: {error}")
+            return 0
+    actions = [
+        {"action": "deconstruct_entity", **entity, "block": "depleted_drill"}
+        for entity in entities
+    ]
+    authorization = {
+        "approved_actions": ["apply_deconstruction"],
+        "denied_actions": [],
+        "scope_limits": {
+            "max_count": len(actions),
+            "block_filter": ["depleted_drill"],
+        },
+        "authorization_timestamp": datetime.now(timezone.utc).isoformat(),
+        "authorization_source": "policy",
+    }
+    report = load_json(bridge.execute_deconstruction(
+        authorization, {"actions": actions}, surface=surface, force=force,
+    ))
+    failed = [
+        action for action in report.get("actions", [])
+        if action.get("status") != "success"
+    ]
+    if failed:
+        raise RuntimeError(f"Depleted drill reclamation rejected {len(failed)} drill(s)")
+    emit(
+        f"DEPLETED DRILL RECLAMATION: ordered bot deconstruction of {len(actions)} "
+        f"ore-empty electric-mining-drill(s)"
+    )
+    if wait:
+        deadline = time.monotonic() + timeout
+        targets = {(e["position"]["x"], e["position"]["y"]) for e in entities}
+        while True:
+            sigs = live_base.entity_signatures_at(client, surface, force, sorted(targets))
+            if not any(sigs.get(p, {}).get("name") == "electric-mining-drill" for p in targets):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"Timed out waiting for construction bots to reclaim {len(targets)} depleted drill(s)"
+                )
+            time.sleep(2.0)
+    return len(actions)
+
+
 def retire_depleted_mines(
     client: RconClient,
     bridge: GameBridge,
@@ -188,4 +303,5 @@ def retire_depleted_mines(
                 )
             time.sleep(2.0)
         retired += 1
+    reclaim_depleted_drills(client, bridge, surface, force, emit)
     return retired
