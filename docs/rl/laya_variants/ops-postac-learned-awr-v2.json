@@ -1,0 +1,17 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-learned-awr-v2",
+  "description": "Offline GPU-trained AWR MLP option-scoring policy (awr-mlp-v2-sharp-20261128, awr_temp=0.35, 584 runs / 227,715 decisions, sha256:7b19241df2d6) with beta=2.0, epsilon=0.04 over post-AC finite batch.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true
+  },
+  "policy": {
+    "model_path": "~/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-training/models/awr-mlp-v2-sharp-20261128/policy_model.json",
+    "beta": 2.0,
+    "epsilon": 0.04
+  }
+}
