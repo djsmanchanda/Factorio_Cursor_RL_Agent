@@ -6223,7 +6223,6 @@ def _repair_stalled_line(
         ) and rebuild_incomplete_mall_cell(
             client, bridge, surface, force, item,
             existing.machine_positions[0], reference_point, emit,
-            machine_name=plan.spec["machine"],
         ):
             return None
         # Paired mall cells intentionally use a six-tile machine spacing and
@@ -6267,7 +6266,6 @@ def _repair_stalled_line(
             if rebuild_incomplete_mall_cell(
                 client, bridge, surface, force, item,
                 existing.machine_positions[0], reference_point, emit,
-                machine_name=plan.spec["machine"],
             ):
                 return None
             raise

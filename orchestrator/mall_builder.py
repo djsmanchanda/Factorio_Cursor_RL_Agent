@@ -31,7 +31,7 @@ from planners.plan_validation import (
 )
 from planners.recipe_data import LINE_RECIPES
 from planners.stock_gating import stock_gate
-from tools.rcon_client import RconClient
+from tools.rcon_client import RconClient, RconError
 
 Point = tuple[float, float]
 # Keep two tiles between adjacent machine footprints while removing the old
@@ -1422,7 +1422,6 @@ def rebuild_incomplete_mall_cell(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, machine_position: Point, reference_point: Point,
     emit: Callable[[str], None], *, stock_target: int = 1,
-    machine_name: str | None = None,
 ) -> bool:
     """Regenerate a half-built paired cell's declared plan IN PLACE.
 
@@ -1431,16 +1430,28 @@ def rebuild_incomplete_mall_cell(
     refused that geometry and killed the run. The paired-cell plan is
     deterministic from (origin, side) and the executor is idempotent, so
     resubmitting it at the cell's own origin places only what is missing
-    instead of duplicating the cell on a fresh slot. Returns False when the
-    machine does not belong to any declared mall cell.
+    instead of duplicating the cell on a fresh slot. Bind repair to the actual
+    recipe machine, since an existing cell can outlive a tier preference change.
     """
     located = locate_mall_cell(machine_position, reference_point)
     if located is None:
         return False
     origin, side = located
+    position = {"x": machine_position[0], "y": machine_position[1]}
+    targets = {"phases": [{"actions": [
+        {"action_type": "place_ghost", "entity": tier, "position": position}
+        for tier in live_base.ASSEMBLER_TIERS
+    ]}]}
+    try:
+        health = live_base.plan_entity_health(client, surface, force, targets)
+    except (RconError, ValueError):
+        return False
+    installed = [row for row in health["entities"] if row["found"]]
+    if len(installed) != 1 or installed[0].get("recipe") != recipe:
+        return False
     spec = LINE_RECIPES[recipe]
     plan = generate_paired_mall_layout(
-        recipe, machine_name or spec["machine"], spec["ingredients"], spec["amounts"], origin,
+        recipe, installed[0]["name"], spec["ingredients"], spec["amounts"], origin,
         side, stock_target=stock_target,
         product_amount=spec.get("product_amount", 1),
         # Blueprints carry the machine footprint only.  The recipe is applied
