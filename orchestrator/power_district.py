@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
+from orchestrator import live_base
 from planners.infrastructure_geometry import boxes_overlap, footprint_tile_indices
 from planners.plan_validation import ENTITY_FOOTPRINTS
 from orchestrator.live_base import TelemetryError
@@ -577,7 +578,7 @@ def network_peak_consumption_kw(
         "total=total+kw end end end end;"
         "rcon.print('OK|'..tostring(total))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     if raw == "NONE":
         if emit:
             emit("  POWER DISTRICT skipped: no electric-pole network was available")
@@ -611,7 +612,6 @@ def ensure_power_capacity(
     include_storage: bool = True,
 ) -> bool:
     """Build at most one validated template unit per call; stop when sizing converges."""
-    from orchestrator import live_base
 
     try:
         firm = live_base.network_firm_generation_kw(client, surface, force, near)
@@ -808,4 +808,4 @@ def _has_built(
         "local n=s.count_entities_filtered{name='" + entity + "',force='"
         + force + "'};rcon.print(tostring(n>0))"
     )
-    return client.command("/sc " + lua).strip().lower() == "true"
+    return live_base.run_silent_command(client, lua).strip().lower() == "true"

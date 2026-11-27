@@ -13,6 +13,7 @@ import subprocess
 import uuid
 
 from orchestrator.checkpoint_milestones import evaluate_milestone
+from orchestrator import live_base
 from tools import milestone_checkpoint as checkpoints
 from tools.checkpoint_catalog import atomic_json
 
@@ -30,7 +31,7 @@ def mod_scope(manifest):
 
 def _clock(adapter):
     try:
-        value = json.loads(adapter.bridge.command('/sc rcon.print(helpers.table_to_json({tick=game.tick,paused=game.tick_paused}))'))
+        value = json.loads(live_base.run_silent_command(adapter.bridge, 'rcon.print(helpers.table_to_json({tick=game.tick,paused=game.tick_paused}))'))
         if type(value['tick']) is not int or value['tick'] < 0 or value['paused'] is not True:
             raise ValueError('clock is not paused')
         return value['tick']
@@ -79,7 +80,7 @@ def paused_candidates(adapter, session, summary, run_id):
     """Refresh eligibility while paused and keep the same world through capture."""
     if not _boundary(summary, run_id):
         raise ValueError('Synchronous checkpoint boundary required')
-    adapter.bridge.command('/sc game.tick_paused=true; game.ticks_to_run=0')
+    live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true; game.ticks_to_run=0')
     try:
         tick = _clock(adapter)
         statuses = session.acceptance()
@@ -91,7 +92,7 @@ def paused_candidates(adapter, session, summary, run_id):
         if _clock(adapter) != tick:
             raise ValueError('Checkpoint clock moved while paused')
     finally:
-        adapter.bridge.command('/sc game.tick_paused=false')
+        live_base.run_silent_command(adapter.bridge, 'game.tick_paused=false')
 
 
 def persist_rebalanced_material(session):
@@ -249,7 +250,7 @@ def capture(adapter, session, checkpoint, summary, results, *, run_id, already_p
         raise ValueError(f'Ownership completeness must be established by the source: {reason}')
     engine = _engine(adapter)
     if not already_paused:
-        adapter.bridge.command('/sc game.tick_paused=true; game.ticks_to_run=0')
+        live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true; game.ticks_to_run=0')
     try:
         tick = _clock(adapter)
         statuses = session.acceptance()
@@ -302,7 +303,7 @@ def capture(adapter, session, checkpoint, summary, results, *, run_id, already_p
         return bundle
     finally:
         if not already_paused:
-            adapter.bridge.command('/sc game.tick_paused=false')
+            live_base.run_silent_command(adapter.bridge, 'game.tick_paused=false')
 
 
 def _predicate_version(checkpoint_id):

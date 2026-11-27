@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 
+from orchestrator import live_base
 from planners.infrastructure_geometry import footprint_tile_indices
 from planners.plan_validation import ENTITY_FOOTPRINTS
 from tools.rcon_client import RconClient
@@ -49,7 +50,7 @@ def clear_plan_clutter(
         "b.left_top.x..','..b.left_top.y..','..b.right_bottom.x..','..b.right_bottom.y "
         "end end;rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     cleared = 0
     for record in raw.split(";"):
         if not record:
@@ -68,7 +69,7 @@ def clear_plan_clutter(
             "position={" + x + "," + y + "},radius=0.1,force='neutral',limit=1}[1];"
             "if e then e.destroy();rcon.print('OK') else rcon.print('NONE') end"
         )
-        if client.command("/sc " + remove).strip() == "OK":
+        if live_base.run_silent_command(client, remove).strip() == "OK":
             emit(f"  clearing {name} at ({float(x)}, {float(y)}) (map clutter)")
             cleared += 1
     return cleared

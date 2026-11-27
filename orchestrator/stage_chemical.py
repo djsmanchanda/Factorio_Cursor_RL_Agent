@@ -128,7 +128,7 @@ def _crude_patch_tiles(
         "out[#out+1]=e.position.x..','..e.position.y end;"
         "rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     tiles = []
     for record in raw.split(";"):
         if not record:
@@ -1101,7 +1101,7 @@ def _district_pumpjacks(
         "if dx*dx+dy*dy<=" + str(400.0 ** 2) + " then ghosts=ghosts+1 end end end;"
         "rcon.print(table.concat(real,';')..'|'..ghosts)"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     positions: list[Point] = []
     ghost_count = 0
     head, _, tail = raw.partition("|")
@@ -1136,7 +1136,7 @@ def _crude_patch_grid(
         "rcon.print(table.concat(out,'|'))"
     )
     grid: dict[tuple[int, int], int] = {}
-    for record in client.command("/sc " + lua).strip().split("|"):
+    for record in live_base.run_silent_command(client, lua).strip().split("|"):
         if not record or ":" not in record:
             continue
         try:

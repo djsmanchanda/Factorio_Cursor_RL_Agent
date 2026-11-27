@@ -4,6 +4,12 @@
 from __future__ import annotations
 
 from typing import Dict, Mapping
+
+# The Factorio release these recipe constants must match: the deployed native
+# runtime recorded in docs/factorio_operations.md. A recipe catalog exported
+# from any other release is stale; tools/check_recipe_catalog_drift.py reports it.
+RUNTIME_GAME_VERSION = "2.1.24"
+
 LINE_RECIPES: Dict[str, dict] = {
     "iron-gear-wheel": {
         "machine": "assembling-machine-2", "ingredients": ["iron-plate"],

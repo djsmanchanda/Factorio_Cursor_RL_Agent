@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from orchestrator import live_base
 from training.laya_input_profile import require_input_profile
 from training.laya_saved_world import (
     PROFILE, SavedWorldAdapter, SavedWorldError, decision_state, file_hash, owned_root,
@@ -170,7 +171,7 @@ def prepare(args):
         return {"root": str(root), "status": "mall_host_prepared"}
     adapter = SavedWorldAdapter(root)
     try:
-        adapter.bridge.command('/sc game.tick_paused=true; game.ticks_to_run=0; rcon.print("saved-world-paused")')
+        live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true; game.ticks_to_run=0; rcon.print("saved-world-paused")')
         facts = adapter.query()
         (root / "initial-state.json").write_text(json.dumps(facts, indent=2) + "\n")
         (root / "starter-kit-check.json").write_text(json.dumps(verify_starter_kit(facts), indent=2) + "\n")

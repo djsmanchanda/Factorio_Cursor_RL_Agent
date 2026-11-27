@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
@@ -17,7 +18,7 @@ RESERVED_PAIR_COLUMNS = 10
 _PENDING_SMELTER_RADIUS = 96
 
 def _sc(client: RconClient, lua: str) -> str:
-    return client.command("/sc " + lua).strip()
+    return live_base.run_silent_command(client, lua).strip()
 
 
 @dataclass(frozen=True)

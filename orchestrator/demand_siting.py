@@ -10,6 +10,7 @@ siting exactly as it was before demand was read live.
 
 from __future__ import annotations
 
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
@@ -38,7 +39,7 @@ def demand_point(
     global last_error
     last_error = None
     try:
-        raw = client.command("/sc " + lua).strip()
+        raw = live_base.run_silent_command(client, lua).strip()
         if not raw or raw == "NONE":
             return fallback
         total = sum_x = sum_y = 0.0

@@ -174,13 +174,13 @@ def _wait_for_ghosts(client: RconClient, surface: str, force: str, area: tuple[P
         + entity_count + "+" + tile_count + ")"
     )
     deadline = time.monotonic() + timeout_seconds
-    remaining = int(client.command("/sc " + lua).strip())
+    remaining = int(live_base.run_silent_command(client, lua).strip())
     consume_wait("ghost_construction")
     started = time.monotonic()
     last_change = time.monotonic()
     while remaining and time.monotonic() < deadline:
         time.sleep(poll_seconds)
-        current = int(client.command("/sc " + lua).strip())
+        current = int(live_base.run_silent_command(client, lua).strip())
         if current != remaining:
             remaining, last_change = current, time.monotonic()
         elif (

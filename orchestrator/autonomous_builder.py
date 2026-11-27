@@ -4856,7 +4856,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
             "if iron then out[#out+1]={b.position.x,b.position.y} end end;"
             "rcon.print(helpers.table_to_json(out))"
         )
-        sources = [tuple(p) for p in json.loads(client.command("/sc " + lua).strip())]
+        sources = [tuple(p) for p in json.loads(live_base.run_silent_command(client, lua).strip())]
         sources.sort(key=lambda p: math.dist(p, reference_point))
         occupied = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
         # Reserve the complete future refinery, not only today's live bodies.

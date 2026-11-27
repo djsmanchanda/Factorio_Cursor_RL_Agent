@@ -12,6 +12,7 @@ import time
 import uuid
 from jsonschema import Draft7Validator
 from pathlib import Path
+from orchestrator import live_base
 from training.laya_saved_world import ROOT, file_hash, owned_root, verify_instance
 
 VERSION = "laya-ops-checkpoint-v1"
@@ -212,7 +213,7 @@ def capture(adapter, policy, session, destination, controller):
         raise ValueError("checkpoint requires a new repository data path")
     staging = destination.with_name("." + destination.name + ".pending-" + uuid.uuid4().hex)
     started = time.monotonic()
-    adapter.bridge.command('/sc game.tick_paused=true;game.ticks_to_run=0;rcon.print("ops-checkpoint-paused")')
+    live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true;game.ticks_to_run=0;rcon.print("ops-checkpoint-paused")')
     try:
         saved = adapter.checkpoint()  # unique save name, completion barrier and post-save equality
         staging.mkdir(parents=True)
@@ -352,7 +353,7 @@ def verify_restored(adapter, bundle):
     for name, digest in meta["files"].items():
         if name.startswith("context/") and file_hash(adapter.root / name.removeprefix("context/")) != digest:
             raise ValueError("restored controller sidecar changed before recovery")
-    adapter.bridge.command('/sc game.tick_paused=true;game.ticks_to_run=0;rcon.print("verify-ops-restore")')
+    live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true;game.ticks_to_run=0;rcon.print("verify-ops-restore")')
     expected = json.loads((Path(bundle) / "engine-state.json").read_text())
     adapter.extra_recipes = tuple(state.get("extra_recipes", ()))
     actual = adapter.query()

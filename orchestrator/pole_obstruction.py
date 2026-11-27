@@ -104,7 +104,7 @@ def _survey_poles(client: RconClient, surface: str, force: str,
         "rcon.print(table.concat(out,'\\n'))"
     )
     poles = []
-    for line in client.command("/sc " + lua).strip().splitlines():
+    for line in live_base.run_silent_command(client, lua).strip().splitlines():
         name, ghost, x, y, box, links = line.split("|")
         left, top, right, bottom = (float(value) for value in box.split(","))
         tiles = frozenset((tx, ty) for tx in range(math.floor(left), math.ceil(right))
@@ -128,7 +128,7 @@ def _survey_consumers(client: RconClient, surface: str, force: str, pole: Pole) 
         "out[#out+1]=b.left_top.x..','..b.left_top.y..','..b.right_bottom.x..','..b.right_bottom.y end end;"
         "rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     return [tuple(float(v) for v in record.split(",")) for record in raw.split(";") if record]
 
 
@@ -145,7 +145,7 @@ def _connect(client: RconClient, surface: str, force: str, site: Point,
         "for _,t in pairs({" + targets + "}) do local n=pole(t[1],t[2]);if n then "
         "pcall(function() rc.connect_to(n.get_wire_connector(defines.wire_connector_id.pole_copper,true),false) end) end end"
     )
-    client.command("/sc " + lua)
+    live_base.run_silent_command(client, lua)
 
 
 def relocate_obstructing_poles(

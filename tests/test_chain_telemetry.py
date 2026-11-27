@@ -107,14 +107,14 @@ def test_measure_line_without_machine_rate_omits_theoretical_capacity():
 def test_measure_line_query_stays_under_1500_chars_single_round_trip():
     query = _build_line_query(SCIENCE_LINE)
     assert len(query) < 1500
-    assert query.startswith("/sc ")
+    assert not query.startswith("/")  # bare Lua; the live_base gateway adds the prefix
     assert query.count("force=f") >= 3
 
     bridge = FakeBridge(["machines=4 input_belt_start=0 input_belt_end=0 output_belt=0 produced=-1 collectors_full=1"])
     measure_line(bridge, SCIENCE_LINE)
     # Exactly one RCON round trip per line.
     assert len(bridge.sent) == 1
-    assert len(bridge.sent[0]) < 1500
+    assert bridge.sent[0] == "/sc " + query
 
 
 def test_measure_line_lab_row_defaults_machine_name_to_lab():

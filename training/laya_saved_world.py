@@ -16,6 +16,7 @@ from jsonschema import Draft7Validator
 from orchestrator.game_bridge import GameBridge, load_json
 from orchestrator.laya_operations import sha256_hash
 from orchestrator.laya_state import validate_state
+from orchestrator import live_base
 from planners.plan_validation import actions, validate_build_plan
 from planners.sandbox_infrastructure import build_layout_authorization
 from planners.laya_quad_cell import generate_quad_slot, quad_centers_from_plan, quad_reservation_reason
@@ -386,8 +387,8 @@ class SavedWorldAdapter:
         # Strip comments before joining lines; Lua comments otherwise swallow
         # the rest of the RCON command, including the protected call's closure.
         body = " ".join(line.split("--", 1)[0] for line in body.splitlines())
-        cmd = f'/sc local ok,value=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and value or nil,error=not ok and tostring(value) or nil}}),false); rcon.print("saved-world-report")'
-        self.bridge.command(cmd)
+        lua = f'local ok,value=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and value or nil,error=not ok and tostring(value) or nil}}),false); rcon.print("saved-world-report")'
+        live_base.run_silent_command(self.bridge, lua)
         report_path = self.bridge.script_output / name
         try:
             result = load_json(report_path)
@@ -451,10 +452,10 @@ class SavedWorldAdapter:
             raise SavedWorldError("step must be 1..18000 ticks")
         verify_instance(self.root, runtime=self.runtime)
         start = self.query()["tick"]
-        self.bridge.command(f"/sc game.tick_paused=true; game.speed=16; game.ticks_to_run={ticks}")
+        live_base.run_silent_command(self.bridge, f"game.tick_paused=true; game.speed=16; game.ticks_to_run={ticks}")
         deadline = time.monotonic() + max(30, ticks / 60)
         while time.monotonic() < deadline:
-            response = self.bridge.command('/sc rcon.print(helpers.table_to_json({tick=game.tick,paused=game.tick_paused,remaining=game.ticks_to_run}))')
+            response = live_base.run_silent_command(self.bridge, 'rcon.print(helpers.table_to_json({tick=game.tick,paused=game.tick_paused,remaining=game.ticks_to_run}))')
             state = json.loads(response)
             if state["remaining"] == 0 and state["paused"]:
                 if state["tick"] != start + ticks:

@@ -17,6 +17,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable, Mapping
 
+from orchestrator.live_base import lua_string, silent_command
 from training.laya_site_plan import (MALL_EXTENT, MALL_SITE_OFFSETS, SMELTED, VERSION, _base, survey_patches,
                                      usable_patches)
 
@@ -194,23 +195,11 @@ PLAN_RADIUS = 6  # parcels from the base that get planned zones; farther survey 
 SURVEY_MIN_TILES = 64  # resource tiles a parcel needs to be an ore parcel (a crude well counts as one)
 
 
-_LUA_NAMED_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
-
-
-def lua_string(value: str) -> str:
-    """A double-quoted Lua 5.2 literal: UTF-8 passes through; quotes, backslashes and control bytes are escaped.
-
-    JSON is not Lua: ``json.dumps`` emits ``\\u00fc``, which Factorio's Lua rejects.
-    """
-    return '"' + "".join(_LUA_NAMED_ESCAPES.get(c) or (f"\\{ord(c):03d}" if ord(c) < 0x20 or ord(c) == 0x7F else c)
-                         for c in value) + '"'
-
-
 def survey_lua(origin: tuple[int, int], box: tuple[int, int, int, int], surface: str = "nauvis") -> str:
     """Lua that sums resource tiles and amounts per parcel inside ``box`` on ``surface`` and prints JSON."""
     ox, oy = origin
     x1, y1, x2, y2 = box
-    return (f"/sc local s=game.surfaces[{lua_string(surface)}]; local out={{}}; "
+    return (f"local s=game.surfaces[{lua_string(surface)}]; local out={{}}; "
             f"for _,e in pairs(s.find_entities_filtered{{type='resource', area={{{{{x1},{y1}}},{{{x2},{y2}}}}}}}) do "
             f"local p=math.floor((e.position.x-({ox}))/{PITCH})..':'..math.floor((e.position.y-({oy}))/{PITCH}); "
             "local r=out[p] or {}; out[p]=r; local t=r[e.name] or {tiles=0, amount=0}; r[e.name]=t; "
@@ -227,7 +216,7 @@ def survey(command, origin: tuple[int, int], radius: int, surface: str = "nauvis
     cx, cy = origin[0] + PITCH // 2, origin[1] + PITCH // 2
     for x in range(cx - radius, cx + radius, SURVEY_BOX):
         for y in range(cy - radius, cy + radius, SURVEY_BOX):
-            part = json.loads(command(survey_lua(origin, (x, y, x + SURVEY_BOX, y + SURVEY_BOX), surface)) or "{}")
+            part = json.loads(command(silent_command(survey_lua(origin, (x, y, x + SURVEY_BOX, y + SURVEY_BOX), surface))) or "{}")
             for parcel, resources in (part if isinstance(part, dict) else {}).items():
                 for name, totals in resources.items():
                     into = merged.setdefault(parcel, {}).setdefault(name, {"tiles": 0, "amount": 0})

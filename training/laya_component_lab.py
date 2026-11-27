@@ -7,6 +7,7 @@ import json
 import uuid
 from jsonschema import Draft7Validator
 from orchestrator.game_bridge import load_json
+from orchestrator import live_base
 from planners.local_layout_planner import LocalLayoutPlanner
 from planners.mall_layout import generate_paired_mall_layout
 from planners.recipe_data import LINE_RECIPES
@@ -154,7 +155,7 @@ class ComponentWorld(SavedWorldAdapter):
         req=json.dumps({'surface':self.surface,'force':self.force,'bounds':{'x_min':-64,'y_min':-64,'x_max_exclusive':128,'y_max_exclusive':96},'candidates':candidates,'inspect':inspect})
         source='local request=helpers.json_to_table([=['+req+']=]); '+self._base
         source=' '.join(l.split('--',1)[0] for l in source.splitlines())
-        self.bridge.command(f'/sc local ok,v=pcall(function() {source} end);helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and v or nil,error=not ok and tostring(v)}}),false)')
+        live_base.run_silent_command(self.bridge, f'local ok,v=pcall(function() {source} end);helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and v or nil,error=not ok and tostring(v)}}),false)')
         report=load_json(self.bridge.script_output/name)
         if not report['ok']:raise RuntimeError(report['error'])
         value=report['value']

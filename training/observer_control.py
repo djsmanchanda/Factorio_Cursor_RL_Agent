@@ -9,14 +9,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
 
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 from training.scheduler import WorkerSpec, load_worker_specs
 
 _COMMAND_VERSION = "1.1.0"
 _FOCUS_TOKEN = "FOCUS_TRAINING_OBSERVER"
 _CLEANUP_TOKEN = "RECYCLE_STALE_TRAINING_SURFACES"
-_CONNECTED_PLAYERS_COMMAND = (
-    "/sc local ok,result=pcall(function() local names={} "
+_CONNECTED_PLAYERS_LUA = (
+    "local ok,result=pcall(function() local names={} "
     "for _,player in pairs(game.connected_players) do names[#names+1]=player.name end "
     "table.sort(names) return names end) "
     "if ok then rcon.print(helpers.table_to_json(result)) "
@@ -67,7 +68,7 @@ class TrainingSurfaceViewer:
 
     @staticmethod
     def _connected_player_names(client: RconConnection) -> list[str]:
-        response = client.command(_CONNECTED_PLAYERS_COMMAND)
+        response = live_base.run_silent_command(client, _CONNECTED_PLAYERS_LUA)
         try:
             result = json.loads(response)
         except json.JSONDecodeError as exc:

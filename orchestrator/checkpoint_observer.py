@@ -312,7 +312,7 @@ class LiveCheckpointObservationAdapter:
             for _, machine, x, y in sites
         )
         lua = (
-            "/sc local s=game.surfaces['" + surface + "'];"
+            "local s=game.surfaces['" + surface + "'];"
             "local f=game.forces['" + force + "'];local names={};"
             "for k,v in pairs(defines.entity_status) do names[v]=k end;local out={};"
             "for i,p in ipairs({" + positions + "}) do local found=nil;"
@@ -329,7 +329,7 @@ class LiveCheckpointObservationAdapter:
             "rcon.print(table.concat(out,';'))"
         )
         try:
-            raw = str(client.command(lua)).strip()
+            raw = str(live_base.run_silent_command(client, lua)).strip()
         except Exception as error:
             raise ObservationUnsupported(
                 f"foundation telemetry request failed: {type(error).__name__}: {error}",
@@ -566,7 +566,7 @@ class LiveCheckpointObservationAdapter:
             "rcon.print(helpers.table_to_json({tick=game.tick,surface=s.index,force=f.index,counts=counts}))"
         )
         try:
-            result = json.loads(client.command("/sc " + lua))
+            result = json.loads(live_base.run_silent_command(client, lua))
             if (not isinstance(result, dict)
                     or any(type(result.get(key)) is not int or result[key] < (0 if key == "tick" else 1)
                            for key in ("tick", "surface", "force"))
@@ -612,7 +612,7 @@ class LiveCheckpointObservationAdapter:
             "rcon.print(helpers.table_to_json(o))"
         )
         try:
-            result = json.loads(client.command("/sc " + lua))
+            result = json.loads(live_base.run_silent_command(client, lua))
         except (ValueError, TypeError, OSError, RconError):
             return None
         return normalize_plastic(result)
@@ -630,7 +630,7 @@ class LiveCheckpointObservationAdapter:
             "end end end;rcon.print(helpers.table_to_json(o))"
         )
         try:
-            result = json.loads(client.command("/sc " + lua))
+            result = json.loads(live_base.run_silent_command(client, lua))
         except (ValueError, TypeError, OSError, RconError):
             return None
         if result == {}:  # Factorio encodes an empty Lua table as {}
@@ -664,7 +664,7 @@ class LiveCheckpointObservationAdapter:
             "o.mining_productivity_completed_level=best;rcon.print(helpers.table_to_json(o))"
         )
         try:
-            result = json.loads(client.command("/sc " + lua))
+            result = json.loads(live_base.run_silent_command(client, lua))
         except (ValueError, TypeError, OSError, RconError) as error:
             return {"unavailable_reason": f"science_read_failed: {type(error).__name__}"}
         if not isinstance(result, Mapping) or not isinstance(result.get("packs"), Mapping):
@@ -713,7 +713,7 @@ def declare_planned_rate(client: Any, item: str, rate: float, source: str) -> Ma
         "rcon.print(helpers.table_to_json(storage.laya_planned_rates[item]))"
     )
     try:
-        result = json.loads(client.command("/sc " + lua))
+        result = json.loads(live_base.run_silent_command(client, lua))
     except (ValueError, TypeError, OSError, RconError):
         return None
     return result if isinstance(result, Mapping) else None

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
@@ -67,7 +68,7 @@ def nearest_patch(
         "best={nearest.x,nearest.y,minx,miny,maxx,maxy,amount} end end end;"
         "if not best then rcon.print('NONE') else rcon.print(table.concat(best,' ')) end"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     if raw == "NONE":
         _PATCH_CACHE[key] = None
         return None
@@ -135,7 +136,7 @@ def resource_tiles(
         "out[#out+1]=math.floor(e.position.x)..','..math.floor(e.position.y) end;"
         "rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     tiles: set[tuple[int, int]] = set()
     for record in raw.split(";"):
         if not record:
@@ -158,7 +159,7 @@ def box_has_reserved_patch(
         "out[#out+1]=e.name..','..e.position.x..','..e.position.y end end;"
         "rcon.print(table.concat(out,';'))"
     )
-    raw = client.command("/sc " + lua).strip()
+    raw = live_base.run_silent_command(client, lua).strip()
     for record in raw.split(";"):
         if not record:
             continue

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+from orchestrator import live_base
+
 # Layering mirrors core/bottleneck_diagnosis.py: this module only talks to the
 # live game (via a GameBridge-shaped object exposing .command(text) -> str)
 # and produces plain dicts. It does not import core.bottleneck_diagnosis and
@@ -50,7 +52,7 @@ _FILL_HELPER = (
 
 
 def _build_line_query(line: dict) -> str:
-    """Compose the single /sc round trip for one line. Kept defensive: every
+    """Compose the single raw-Lua round trip for one line. Kept defensive: every
     entity lookup degrades to 0/absent instead of raising, since machines,
     belts or collectors may not exist yet mid-construction."""
     ox, oy = line["origin"]
@@ -72,7 +74,7 @@ def _build_line_query(line: dict) -> str:
     end_x = ox + 3 * max(count - 1, 0)
 
     parts: List[str] = []
-    parts.append("/sc local s=game.surfaces['" + _lua_str(surface) + "'] ")
+    parts.append("local s=game.surfaces['" + _lua_str(surface) + "'] ")
     parts.append("local f=game.forces['" + _lua_str(line.get("force", FORCE)) + "'] ")
     parts.append("local ox,oy=" + repr(ox) + "," + repr(oy) + " ")
     parts.append(_FILL_HELPER)
@@ -166,7 +168,7 @@ def measure_line(bridge, line: dict) -> dict:
     query = _build_line_query(line)
     assert len(query) < 1500, f"line telemetry query is {len(query)} chars, must stay under 1500"
 
-    raw = bridge.command(query).strip()
+    raw = live_base.run_silent_command(bridge, query).strip()
     fields = _parse_kv(raw)
 
     belt_capacity = float(line.get("belt_capacity_per_tile", DEFAULT_BELT_CAPACITY_PER_TILE))
@@ -205,7 +207,7 @@ def measure_line(bridge, line: dict) -> dict:
 
 
 _GLOBAL_QUERY_TEMPLATE = (
-    "/sc local f=game.forces['{force}'] "
+    "local f=game.forces['{force}'] "
     "local r=f.current_research "
     "local name,prog='none',0 "
     "if r then name=r.name prog=f.research_progress end "
@@ -215,7 +217,7 @@ _GLOBAL_QUERY_TEMPLATE = (
 
 def _measure_global(bridge, force: str = FORCE) -> dict:
     query = _GLOBAL_QUERY_TEMPLATE.format(force=_lua_str(force))
-    raw = bridge.command(query).strip()
+    raw = live_base.run_silent_command(bridge, query).strip()
     fields = _parse_kv(raw)
     return {
         "raw": raw,

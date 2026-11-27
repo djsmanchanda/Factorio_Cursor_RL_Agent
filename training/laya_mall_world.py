@@ -9,6 +9,7 @@ from jsonschema import Draft7Validator
 
 from orchestrator.game_bridge import GameBridge, load_json
 from orchestrator.laya_operations import sha256_hash
+from orchestrator import live_base
 from planners.laya_quad_cell import quad_reservation_reason
 from training.laya_input_profile import MALL_PROFILE
 from training.laya_mall import compile_candidates, bounded_menu, outcome
@@ -81,14 +82,14 @@ class MallWorld(SavedWorldAdapter):
         source=' '.join(line.split('--',1)[0] for line in lua_source.splitlines())
         body=f'local request=helpers.json_to_table([{delim}[{serialized}]{delim}]); '+source
         name=f'laya_mall/{uuid.uuid4().hex}.json'
-        self.bridge.command(f'/sc local ok,v=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and v or nil,error=not ok and tostring(v) or nil,pending_operation=storage.laya_mall and storage.laya_mall.pending_operation}}),false); rcon.print("mall-report")')
+        live_base.run_silent_command(self.bridge, f'local ok,v=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and v or nil,error=not ok and tostring(v) or nil,pending_operation=storage.laya_mall and storage.laya_mall.pending_operation}}),false); rcon.print("mall-report")')
         result=load_json(self.bridge.script_output/name)
         if path:path.write_text(json.dumps({'status':'ambiguous' if result.get('pending_operation') else ('observed' if result['ok'] else 'failed'),'request':request,'result':result})+'\n')
         if not result['ok']: raise SavedWorldError(result['error'])
         return result['value']
 
     def initialize(self):
-        self.bridge.command('/sc game.tick_paused=true; game.ticks_to_run=0; rcon.print("mall-paused")')
+        live_base.run_silent_command(self.bridge, 'game.tick_paused=true; game.ticks_to_run=0; rcon.print("mall-paused")')
         return self.rpc('initialize',initial_ledger=new_supply(0,{}))
 
     def query(self, candidates=None, inspect=None):
@@ -130,10 +131,10 @@ class MallWorld(SavedWorldAdapter):
         for offset in range(0,ticks,60):
             quantum=min(60,ticks-offset)
             start=self.query()
-            self.bridge.command(f'/sc game.tick_paused=true; game.speed={speed}; game.ticks_to_run={quantum}')
+            live_base.run_silent_command(self.bridge, f'game.tick_paused=true; game.speed={speed}; game.ticks_to_run={quantum}')
             deadline=time.monotonic()+30
             while time.monotonic()<deadline:
-                state=json.loads(self.bridge.command('/sc rcon.print(helpers.table_to_json({tick=game.tick,paused=game.tick_paused,remaining=game.ticks_to_run}))'))
+                state=json.loads(live_base.run_silent_command(self.bridge, 'rcon.print(helpers.table_to_json({tick=game.tick,paused=game.tick_paused,remaining=game.ticks_to_run}))'))
                 if state['paused'] and state['remaining']==0:
                     if state['tick']!=start['tick']+quantum:raise SavedWorldError('mall clock drift')
                     break

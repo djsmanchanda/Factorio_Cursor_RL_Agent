@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from orchestrator import live_base
 from tools.rcon_client import RconClient
 from training.factorio_bridge import FactorioTrainingBridge
 from training.laya_exploration import ExplorationDirector, ExplorationGate
@@ -88,7 +89,7 @@ def _generator(family: str):
 def set_game_speed(host: str, port: int, password: str, speed: float) -> str:
     client = RconClient(host, port, password, timeout=15.0)
     try:
-        return client.command(f"/sc game.speed = {float(speed)} rcon.print(game.speed)").strip()
+        return live_base.run_silent_command(client, f"game.speed = {float(speed)} rcon.print(game.speed)").strip()
     finally:
         client.close()
 
@@ -107,11 +108,11 @@ def set_stepped_mode(host: str, port: int, password: str, enabled: bool, speed: 
     client = RconClient(host, port, password, timeout=15.0)
     try:
         if enabled:
-            return client.command(
-                f"/sc game.speed = {float(speed)} game.tick_paused = true rcon.print(game.tick_paused)"
+            return live_base.run_silent_command(
+                client, f"game.speed = {float(speed)} game.tick_paused = true rcon.print(game.tick_paused)"
             ).strip()
-        return client.command(
-            "/sc game.tick_paused = false game.speed = 1 rcon.print(game.tick_paused)"
+        return live_base.run_silent_command(
+            client, "game.tick_paused = false game.speed = 1 rcon.print(game.tick_paused)"
         ).strip()
     finally:
         client.close()

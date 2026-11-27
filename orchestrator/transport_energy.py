@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import json
 import math
 
+from orchestrator import live_base
+
 
 @dataclass(frozen=True)
 class TransportEnergy:
@@ -96,7 +98,7 @@ def observe_transport_energy(
     try:
         items = "{" + ",".join(literal(name) for name in ingredient_rates) + "}"
         query = (
-            "/sc local ok,result=pcall(function() "
+            "local ok,result=pcall(function() "
             f"local s=game.surfaces[{literal(surface)}];local f=game.forces[{literal(force)}];"
             f"local dest={{x={destination[0]},y={destination[1]}}};"
             "if not s or not f then return nil end;"
@@ -120,7 +122,7 @@ def observe_transport_energy(
             "if not best then return nil end;result.distances[item]=best end;return result end);"
             "rcon.print(ok and result and helpers.table_to_json(result) or '{}')"
         )
-        observation = json.loads(client.command(query).strip())
+        observation = json.loads(live_base.run_silent_command(client, query).strip())
     except (ValueError, TypeError, AttributeError):
         return None
     return estimate_transport_energy(
