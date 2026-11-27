@@ -165,7 +165,7 @@ def main(argv=None):
     replay.add_argument('--restore-sidecars', action='store_true',
                         help="install the bundle's deterministic sidecars and run under its episode id, as a cohort restart does")
     replay.add_argument('--engine-binary', type=Path,
-                        default=Path('/home/miniship/.local/share/factorio-rl/runtime/factorio-2.1.24/bin/x64/factorio'))
+                        default=Path('/home/miniship/.local/share/factorio-rl/runtime/factorio-2.1.25/bin/x64/factorio'))
     replay.add_argument('--require-idle-host', action='store_true',
                         help='also require that no Laya cohort unit is active (strict mode)')
     replay.add_argument('--min-available-gb', type=float, default=REPLAY_MIN_AVAILABLE_GB,
