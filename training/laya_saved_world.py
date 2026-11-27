@@ -56,12 +56,23 @@ def verify_instance(root: Path, *, runtime="disposable_saved_world") -> dict:
     server = root / "server"
     pid = int((server / "factorio.pid").read_text())
     argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+    req_rcon = manifest.get("requested_rcon_port", manifest["rcon_port"])
+    req_game = manifest.get("requested_game_port", manifest["game_port"])
     expected = {"--config": str(server / "config.ini"), "--start-server": str(server / "saves/mod_playground.zip"),
-                "--mod-directory": str(server / "mods"), "--rcon-bind": f"127.0.0.1:{manifest['rcon_port']}",
-                "--bind": f"127.0.0.1:{manifest['game_port']}"}
+                "--mod-directory": str(server / "mods"), "--rcon-bind": f"127.0.0.1:{req_rcon}",
+                "--bind": f"127.0.0.1:{req_game}"}
     for flag, value in expected.items():
         if flag not in argv or argv[argv.index(flag) + 1] != value:
             raise SavedWorldError(f"test instance mismatch: {flag}")
+    if req_game == 0 or req_rcon == 0:
+        bound_path = server / "bound-ports.json"
+        if not bound_path.is_file():
+            raise SavedWorldError("test instance missing dynamic bound-ports.json")
+        bound = json.loads(bound_path.read_text())
+        for key in ("game_port", "rcon_port"):
+            port = manifest.get(key)
+            if type(port) is not int or not 1 <= port <= 65535 or bound.get(key) != port:
+                raise SavedWorldError(f"test instance dynamic port mismatch: {key}")
     for rel, digest in manifest["mod_hashes"].items():
         if file_hash(server / "mods" / rel) != digest:
             raise SavedWorldError("test instance mod hash changed")

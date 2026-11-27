@@ -165,6 +165,20 @@ def prepare(args):
                                       subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(manager(root, "start", runtime_args))
+    if manifest["game_port"] == 0 or manifest["rcon_port"] == 0:
+        bound_path = root / "server" / "bound-ports.json"
+        if not bound_path.is_file():
+            raise SavedWorldError("dynamic port start did not record bound-ports.json")
+        bound = json.loads(bound_path.read_text())
+        for key in ("game_port", "rcon_port"):
+            port = bound.get(key)
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise SavedWorldError(f"invalid dynamic bound {key}: {port!r}")
+        manifest["requested_game_port"] = manifest["game_port"]
+        manifest["requested_rcon_port"] = manifest["rcon_port"]
+        manifest["game_port"] = bound["game_port"]
+        manifest["rcon_port"] = bound["rcon_port"]
+        (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     if runtime == "disposable_mall":
         if file_hash(source) != manifest["source_sha256"]:
             raise SavedWorldError("source save changed during preparation")

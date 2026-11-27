@@ -366,6 +366,22 @@ def test_ports_conflict_only_with_same_protocol_or_unreleased_worlds(tmp_path):
     scheduler.validate_port_ranges(spec, 4, registry)
 
 
+def test_dynamic_ports_opt_in_bypasses_static_port_ranges_and_conflicts(tmp_path):
+    registry = tmp_path/'registry'
+    root = registry/'old'
+    atomic_json(root/'regression.json', {'game_port_base': 20000, 'rcon_port_base': 21000})
+    atomic_json(root/'freeze.json', {'planned_jobs': 4})
+    atomic_json(root/'job-status.json', {'jobs': [{'status': 'running'}]})
+    facts = scheduler.validate_port_ranges({'dynamic_ports': True}, 12, registry)
+    assert facts['dynamic_ports'] is True
+    # Another cohort using fixed ports must also coexist cleanly with an active dynamic-port cohort.
+    dyn = registry/'dyn'
+    atomic_json(dyn/'regression.json', {'dynamic_ports': True})
+    atomic_json(dyn/'freeze.json', {'planned_jobs': 6})
+    atomic_json(dyn/'job-status.json', {'jobs': [{'status': 'running'}]})
+    scheduler.validate_port_ranges({'game_port_base': 22000, 'rcon_port_base': 23000}, 4, registry)
+
+
 def test_geometry_status_receipts_are_not_invented_tool_errors(tmp_path):
     evidence = tmp_path/'evidence'
     evidence.mkdir()

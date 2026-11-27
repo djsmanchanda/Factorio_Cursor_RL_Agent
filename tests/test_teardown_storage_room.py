@@ -291,3 +291,37 @@ def test_promoted_mall_ownership_mismatch_preserves_all_entities_and_requesters(
     with pytest.raises(retirement.RecoverableRetirementError, match="expected planner-owned"):
         builder._retire_promoted_mall_slot(
             Client(), bridge, "nauvis", "player", "iron-gear-wheel", (36.5, 32.5), plan, lambda _: None)
+
+
+def test_reclaim_depleted_drills_reclaims_only_empty_drills_and_respects_storage(monkeypatch):
+    monkeypatch.setattr(mine_retirement, "load_json", lambda report: report)
+    # Full storage defers reclamation without issuing any deconstruction order.
+    monkeypatch.setattr(live_base, "teardown_storage_room", lambda *_a: (2, 1))
+    orders: list = []
+    messages: list[str] = []
+    reclaimed = mine_retirement.reclaim_depleted_drills(
+        Client("10.5,20.5;13.5,20.5"), _bridge(orders), "nauvis", "player", messages.append,
+    )
+    assert reclaimed == 0 and orders == []
+    assert any("DEPLETED DRILL RECLAMATION DEFERRED" in m for m in messages)
+
+    # With storage room, only ore-empty electric-mining-drill entities are ordered (no belts/poles).
+    monkeypatch.setattr(live_base, "teardown_storage_room", lambda *_a: (2, 8))
+    messages.clear()
+    reclaimed = mine_retirement.reclaim_depleted_drills(
+        Client("10.5,20.5;13.5,20.5"), _bridge(orders), "nauvis", "player", messages.append,
+    )
+    assert reclaimed == 2 and len(orders) == 1
+    assert orders[0]["actions"] == [
+        {"action": "deconstruct_entity", "name": "electric-mining-drill",
+         "position": {"x": 10.5, "y": 20.5}, "block": "depleted_drill"},
+        {"action": "deconstruct_entity", "name": "electric-mining-drill",
+         "position": {"x": 13.5, "y": 20.5}, "block": "depleted_drill"},
+    ]
+    assert any("DEPLETED DRILL RECLAMATION" in m for m in messages)
+
+    # Empty survey issues nothing.
+    orders.clear()
+    assert mine_retirement.reclaim_depleted_drills(
+        Client(""), _bridge(orders), "nauvis", "player", messages.append,
+    ) == 0 and orders == []

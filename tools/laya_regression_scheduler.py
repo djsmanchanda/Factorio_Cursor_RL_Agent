@@ -677,15 +677,18 @@ def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=
     predecessor gate, or proof the old jobs have released their worlds.
     Returns the host port facts the check used, recorded in freeze.json.
     """
+    eph, reserved = ephemeral_port_range(), reserved_local_ports()
+    facts = {'ephemeral_range_at_freeze': list(eph) if eph else None,
+             'reserved_ports_at_freeze': None if reserved is None else [list(window) for window in reserved]}
+    if spec.get('dynamic_ports') is True:
+        facts['dynamic_ports'] = True
+        return facts
     ranges = {}
     for field in ('game_port_base', 'rcon_port_base'):
         base = spec.get(field)
         if type(base) is not int or not 1 <= base <= base + planned_jobs - 1 <= 65535:
             raise ValueError(f'{field} range must fit in 1..65535 for {planned_jobs} jobs')
         ranges[field] = (base, base + planned_jobs - 1)
-    eph, reserved = ephemeral_port_range(), reserved_local_ports()
-    facts = {'ephemeral_range_at_freeze': list(eph) if eph else None,
-             'reserved_ports_at_freeze': None if reserved is None else [list(window) for window in reserved]}
     if reject_ephemeral:
         # The whole ephemeral range is refused, reserved windows included: those protect
         # cohorts frozen there earlier; new cohorts stay below the lower bound.
@@ -713,6 +716,8 @@ def validate_port_ranges(spec, planned_jobs, registry=None, *, reject_ephemeral=
         if path.parent.name in predecessors:
             continue
         other = read(path)
+        if other.get('dynamic_ports') is True:
+            continue
         status_path = path.parent/'job-status.json'
         if not status_path.exists():
             continue
@@ -1091,9 +1096,12 @@ def _reserve_job(root):
         job = next((j for j in status['jobs'] if j['status'] == 'queued'), None)
         if job is None:
             return 'complete'
-        game, rcon = spec['game_port_base']+status['jobs'].index(job), spec['rcon_port_base']+status['jobs'].index(job)
-        if not (1 <= game <= 65535 and 1 <= rcon <= 65535) or not ports_free(game, rcon):
-            return 'ports_unavailable'
+        if spec.get('dynamic_ports') is True:
+            game, rcon = 0, 0
+        else:
+            game, rcon = spec['game_port_base']+status['jobs'].index(job), spec['rcon_port_base']+status['jobs'].index(job)
+            if not (1 <= game <= 65535 and 1 <= rcon <= 65535) or not ports_free(game, rcon):
+                return 'ports_unavailable'
         if not may_admit(root.parent, time.time()):
             return 'waiting_for_host_budget'
         if time.time()-status.get('last_admit',0) < 10:
@@ -1236,7 +1244,12 @@ def _execute_job(root, executor, spec, freeze, job):
                      '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],
                      *(['--mod-set', mod_set] if mod_set else []),*prepare_runtime,*restart])
             verify_engine(world, freeze['engine_sha256'])
-            _update_job(root, job['id'], {'status':'running','started':time.time()})
+            running_fields = {'status':'running','started':time.time()}
+            if job['game_port'] == 0 or job['rcon_port'] == 0:
+                manifest = read(world/'manifest.json')
+                running_fields['game_port'] = manifest['game_port']
+                running_fields['rcon_port'] = manifest['rcon_port']
+            _update_job(root, job['id'], running_fields)
             run = ['run',*common,'--no-helper','--seed',str(job['seed']),
                    '--max-game-ticks',str(spec['max_game_ticks']),
                    '--speed',f"{float(spec.get('game_speed', LEGACY_GAME_SPEED)):g}",*restart]

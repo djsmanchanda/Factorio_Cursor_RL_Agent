@@ -46,6 +46,9 @@ die() {
 }
 
 require_port() {
+  if (( FLEET_MODE )) && [[ "$2" == "0" ]]; then
+    return 0
+  fi
   [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 && 10#$2 <= 65535 )) \
     || die "$1 must be an integer between 1 and 65535"
 }
@@ -107,7 +110,9 @@ esac
 
 require_port "game port" "$GAME_PORT"
 require_port "RCON port" "$RCON_PORT"
-[[ "$GAME_PORT" != "$RCON_PORT" ]] || die "game port and RCON port must differ"
+if (( 10#$GAME_PORT != 0 || 10#$RCON_PORT != 0 )); then
+  [[ "$GAME_PORT" != "$RCON_PORT" ]] || die "game port and RCON port must differ"
+fi
 [[ "$BOOTSTRAP_PROFILE" == "reduced-v1" || "$BOOTSTRAP_PROFILE" == "supplied-v1" ]] \
   || die "bootstrap profile must be reduced-v1 or supplied-v1"
 if [[ -n "$UPDATE_THREADS" ]]; then
@@ -476,8 +481,12 @@ start_server() {
   # A runtime upgrade must move read-data with the executable, including worlds
   # configured by an older manager. Keep every other server setting intact.
   write_factorio_runtime_config "$CONFIG_PATH" "$READ_DATA" "$DATA_ROOT" "$UPDATE_THREADS"
-  port_available "$GAME_PORT" || die "game port $GAME_PORT is already in use"
-  port_available "$RCON_PORT" || die "RCON port $RCON_PORT is already in use"
+  if (( 10#$GAME_PORT > 0 )); then
+    port_available "$GAME_PORT" || die "game port $GAME_PORT is already in use"
+  fi
+  if (( 10#$RCON_PORT > 0 )); then
+    port_available "$RCON_PORT" || die "RCON port $RCON_PORT is already in use"
+  fi
   if (( ! FLEET_MODE )); then
     snapshot_save_to_repository
   fi
@@ -518,7 +527,31 @@ start_server() {
     stop_stdin_keeper
     die "server did not open RCON within 120 seconds"
   fi
-  echo "started isolated deterministic server PID $(<"$PID_PATH") game=127.0.0.1:$GAME_PORT rcon=127.0.0.1:$RCON_PORT"
+  local bound_game_port="$GAME_PORT" bound_rcon_port="$RCON_PORT"
+  local dynamic_game="false" dynamic_rcon="false"
+  if (( 10#$GAME_PORT == 0 )); then
+    dynamic_game="true"
+    bound_game_port="$(sed -nE 's/.*Hosting game at IP ADDR:\(\{[^:]+:([0-9]+)\}\).*/\1/p' "$DATA_ROOT/factorio-current.log" | head -n 1)"
+    [[ "$bound_game_port" =~ ^[0-9]+$ ]] && (( 10#$bound_game_port >= 1 && 10#$bound_game_port <= 65535 )) \
+      || { stop_server >/dev/null 2>&1 || true; die "could not parse bound game port from $DATA_ROOT/factorio-current.log"; }
+  fi
+  if (( 10#$RCON_PORT == 0 )); then
+    dynamic_rcon="true"
+    bound_rcon_port="$(sed -nE 's/.*Starting RCON interface at IP ADDR:\(\{[^:]+:([0-9]+)\}\).*/\1/p' "$DATA_ROOT/factorio-current.log" | head -n 1)"
+    [[ "$bound_rcon_port" =~ ^[0-9]+$ ]] && (( 10#$bound_rcon_port >= 1 && 10#$bound_rcon_port <= 65535 )) \
+      || { stop_server >/dev/null 2>&1 || true; die "could not parse bound RCON port from $DATA_ROOT/factorio-current.log"; }
+  fi
+  cat > "$DATA_ROOT/bound-ports.json" <<EOF
+{
+  "game_port": $bound_game_port,
+  "rcon_port": $bound_rcon_port,
+  "requested_game_port": $GAME_PORT,
+  "requested_rcon_port": $RCON_PORT,
+  "dynamic_game_port": $dynamic_game,
+  "dynamic_rcon_port": $dynamic_rcon
+}
+EOF
+  echo "started isolated deterministic server PID $(<"$PID_PATH") game=127.0.0.1:$bound_game_port rcon=127.0.0.1:$bound_rcon_port"
 }
 
 stop_server() {

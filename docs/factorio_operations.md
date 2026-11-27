@@ -317,7 +317,10 @@ sysctl only to protect cohorts frozen there earlier. Since `03461efd` a Laya
 cohort freeze rejects any window that overlaps the ephemeral range. Check live
 sockets (`ss -H -lntu`) and record recurring assignments in
 `~/Documents/PORTS.md` on the host that binds them. Side-by-side campaigns need
-separate port bases.
+separate port bases, or on Factorio 2.1.25+ disposable fleet cohorts may opt
+into OS-assigned ports (`"dynamic_ports": true` in `regression.json`, invoking
+`--fleet-mode --game-port 0 --rcon-port 0` and recording the bound ports in
+`server/bound-ports.json` and `manifest.json`).
 
 ## Reporting
 
