@@ -8799,7 +8799,7 @@ def _borrow_free_mall_cell(
                 continue
             # Prefer an actually spare duplicate. Non-anchor recipes may still
             # lend a stocked sole producer; anchor recipes were filtered above.
-            spare_rank = 0 if line.machine_count >= 2 else 1
+            spare_rank = 0 if machine_count >= 2 else 1
             stock_rank = 0 if stock.get(original_recipe, 0) > 0 else 1
             candidates.append((
                 shared_rank, spare_rank, stock_rank, original_recipe,

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from jsonschema import Draft7Validator
@@ -3375,3 +3376,39 @@ def test_producing_mall_cell_releases_its_constructing_reservation(
     # An idle, never-run cell keeps holding its bill until it produces.
     assert ledger.projects["paired_mall_transport-belt"].state == "constructing"
     assert ledger.allocatable_stock(stock, claimant="foundation")["passive-provider-chest"] == 0
+
+
+@pytest.mark.parametrize("batched", [False, True])
+def test_borrow_free_mall_cell_ranks_a_complete_duplicate_in_both_surveys(monkeypatch, batched):
+    machines = {"inserter": ((1.5, 1.5),), "transport-belt": ((11.5, 1.5), (21.5, 1.5))}
+    origins = {(x, y): (int(x - 1.5), 0) for positions in machines.values() for x, y in positions}
+    entities = {}
+    for position, origin in origins.items():
+        entities[position] = "assembling-machine-1"
+        entities[(origin[0] + 4.5, 1.5)] = "requester-chest"
+        entities[(origin[0] + 4.5, 0.5)] = "passive-provider-chest"
+
+    def find_line(_client, _surface, _force, recipe, tier, **_kwargs):
+        positions = machines.get(recipe)
+        if positions and tier == "assembling-machine-1":
+            return SimpleNamespace(machine_positions=positions, machine_count=len(positions))
+        return None
+
+    for recipe in machines:
+        monkeypatch.setitem(builder.LINE_RECIPES, recipe, {"machine": "assembling-machine-1"})
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_: [])
+    monkeypatch.setattr(builder, "locate_mall_cell", lambda position, _: (origins[position], "left"))
+    monkeypatch.setattr(builder.live_base, "entity_at", lambda _c, _s, pos: {"name": entities[pos]})
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_: {"inserter": 10, "transport-belt": 10})
+    survey = Mock(return_value=machines)
+    monkeypatch.setattr(builder.live_base, "find_assembler_lines", survey)
+    if not batched:
+        monkeypatch.setattr(builder.live_base, "find_line", find_line)
+
+    chosen = builder._borrow_free_mall_cell(
+        SimpleNamespace(command=lambda *_: ""), "nauvis", "player", "rail", (0, 0),
+        allowed_original_recipes=frozenset(machines), allow_shared_provider=True,
+        require_stocked_original=True, excluded_origins=set(),
+    )
+    assert chosen == ("transport-belt", (11.5, 1.5), (10, 0), "left", "assembling-machine-1")
+    assert survey.call_count == int(batched)
