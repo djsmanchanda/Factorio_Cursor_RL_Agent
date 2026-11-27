@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-steel-demand-promotion",
+  "description": "Single factor ops_steel_demand_unlocks_promotion: before advanced-circuit production, the compact steel seed is promoted to the six-furnace steel district when unmet steel demand (requested stock above live steel plus open unreserved steel bills) exceeds five minutes of seed output and the built iron line already covers the district's iron draw (6 furnaces, 8 drills). After the seed succeeds the ops menu offers op.steel.promote with the real steel target and resumes an unfinished promotion; an explicit request is refused typed (needs_extend naming iron-plate, steel_promotion_within_seed), never answered with the seed's output.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_steel_demand_unlocks_promotion": true
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-power-shortfall-gate",
+  "description": "Single factor ops_power_shortfall_unlocks_power_district: before advanced-circuit production, power-district construction proceeds only on a strict measured shortfall (measured one-minute load > 0 and 1.25 x load > firm + 0.7 x solar, firm including any steam bridge; no load floor or tolerance); zero load, equality, healthy headroom or missing/malformed telemetry keeps the POWER DISTRICT DEFERRED wait. Targets the Oct 17 shard-07 cycle (AC needed plastic and power while power waited for AC).",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_power_shortfall_unlocks_power_district": true
+  }
+}

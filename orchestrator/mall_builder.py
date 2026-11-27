@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import functools
+import json
 import math
+import os
 from collections import Counter
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from orchestrator import live_base, resource_patches
 from orchestrator.extraction_transport import planned_footprint_tiles
 from orchestrator.game_bridge import GameBridge
-from orchestrator.material_reservations import plan_material_bill
+from orchestrator.material_reservations import active_material_ledger, plan_material_bill
 from orchestrator.stage_services import StuckError, _submit, extend_power
 from planners.infrastructure_geometry import footprint_tile_indices
 from planners.mall_layout import generate_paired_mall_layout, recipe_group_name
@@ -38,6 +41,8 @@ Point = tuple[float, float]
 _CELL_PITCH = (11, 6)
 _CELL_COLUMNS = 3
 _CELL_ROWS = 10
+# Lever ``expandable_mall_grid``: bounded overflow rows past the fixed grid's last row.
+_OVERFLOW_ROWS = 10
 DEMAND_MALL_SLOT_TARGET = 12
 _DEMAND_CELL_COUNT = DEMAND_MALL_SLOT_TARGET // 2
 # The first dense requester is the centre of the opening staggered pair bank.
@@ -167,7 +172,7 @@ def mall_slot_count(
     client: RconClient, surface: str, reference_point: Point,
 ) -> int:
     """Live or ghosted paired-mall assembler slots already committed."""
-    states = _district_state(client, surface, _cell_origins(reference_point))
+    states = _district_state(client, surface, _district_origins(reference_point, surface))
     paired = sum(
         recipe != "-"
         for left, right, _requester in states.values()
@@ -324,27 +329,57 @@ def mall_entity_positions(
     client: RconClient, surface: str, force: str, reference_point: Point,
     entity_name: str,
 ) -> tuple[Point, ...]:
-    """Exact, not-already-upgrading entities inside the compact mall district."""
-    origins = _cell_origins(reference_point)
+    """Exact, not-already-upgrading entities inside the compact mall district.
+
+    The fixed district keeps its original bounding box; any owned overflow cells
+    are queried only by their own exact cell footprints so claiming a distant
+    overflow cell never widens the rectangle across unclaimed sites or gaps.
+    """
+    fixed_origins = _cell_origins(reference_point)
     dense_centers = dense_mall_module_centers(reference_point)
-    min_x = min(origin[0] for origin in origins) - 2
-    min_y = min(origin[1] for origin in origins)
+    min_x = min(origin[0] for origin in fixed_origins) - 2
+    min_y = min(origin[1] for origin in fixed_origins)
     max_x = max(
-        max(origin[0] for origin in origins) + 12,
+        max(origin[0] for origin in fixed_origins) + 12,
         max(center[0] for center in dense_centers) + 8,
     )
     max_y = max(
-        max(origin[1] for origin in origins) + 7,
+        max(origin[1] for origin in fixed_origins) + 7,
         max(center[1] for center in dense_centers) + 8,
     )
-    lua = (
-        "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
-        "local out={};for _,e in pairs(s.find_entities_filtered{name='" + entity_name
-        + "',force=f,area={{" + str(min_x) + "," + str(min_y) + "},{"
-        + str(max_x) + "," + str(max_y) + "}}}) do "
-        "if not e.to_be_upgraded() then out[#out+1]=e.position.x..':'..e.position.y end end;"
-        "table.sort(out);rcon.print(table.concat(out,','))"
-    )
+    overflow = _owned_overflow_origins(reference_point, surface, force)
+    if not overflow:
+        lua = (
+            "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
+            "local out={};for _,e in pairs(s.find_entities_filtered{name='" + entity_name
+            + "',force=f,area={{" + str(min_x) + "," + str(min_y) + "},{"
+            + str(max_x) + "," + str(max_y) + "}}}) do "
+            "if not e.to_be_upgraded() then out[#out+1]=e.position.x..':'..e.position.y end end;"
+            "table.sort(out);rcon.print(table.concat(out,','))"
+        )
+    else:
+        boxes = [((min_x, min_y), (max_x, max_y))]
+        for origin in overflow:
+            tiles = _cell_footprint_tiles(origin)
+            boxes.append((
+                (min(tx for tx, _ty in tiles), min(ty for _tx, ty in tiles)),
+                (max(tx for tx, _ty in tiles) + 1, max(ty for _tx, ty in tiles) + 1),
+            ))
+        boxes_lua = ",".join(
+            "{{" + str(low[0]) + "," + str(low[1]) + "},{" + str(high[0]) + "," + str(high[1]) + "}}"
+            for low, high in boxes
+        )
+        lua = (
+            "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
+            "local boxes={" + boxes_lua + "};local seen={};local out={};"
+            "for _,box in ipairs(boxes) do "
+            "for _,e in pairs(s.find_entities_filtered{name='" + entity_name
+            + "',force=f,area=box}) do "
+            "if not e.to_be_upgraded() then "
+            "local k=e.position.x..':'..e.position.y;"
+            "if not seen[k] then seen[k]=true;out[#out+1]=k end end end end;"
+            "table.sort(out);rcon.print(table.concat(out,','))"
+        )
     raw = live_base.run_silent_command(client, lua).strip()
     return tuple(
         (float(pair.split(":", 1)[0]), float(pair.split(":", 1)[1]))
@@ -501,6 +536,162 @@ def _cell_origins(reference_point: Point) -> list[tuple[int, int]]:
     return seed + rest[: 30 - len(seed)]
 
 
+def _expandable_mall_grid() -> bool:
+    """Lever ``expandable_mall_grid`` (lazy: the builder owns the lever registry and imports this module)."""
+    from orchestrator.autonomous_builder import _session_lever
+    return _session_lever("expandable_mall_grid")
+
+
+@functools.lru_cache(maxsize=8)
+def _overflow_cell_origins(reference_point: Point) -> tuple[tuple[int, int], ...]:
+    """Bounded overflow sites past the fixed district: same pitch and columns, row-major.
+
+    Rows run from the fixed grid's last row (its unused columns) through
+    ``_OVERFLOW_ROWS`` more.  A site is dropped when its cell body or its own
+    substation touches a fixed cell, a fixed or shared substation site, the
+    dense bank or an earlier overflow site.
+    """
+    start = (round(reference_point[0]) + 32, round(reference_point[1]) + 32)
+    fixed = _cell_origins(reference_point)
+    blocked = set(seed_expansion_reserved_tiles(reference_point))
+    blocked |= footprint_tile_indices(seed_shared_substation(reference_point), 2)
+    for origin in fixed:
+        blocked |= _cell_footprint_tiles(origin) | _cell_substation_tiles(reference_point, origin)
+    for site, _cells in shared_substation_sites(reference_point):
+        blocked |= footprint_tile_indices(site, 2)
+    last_row = max((y - start[1]) // _CELL_PITCH[1] for _x, y in fixed)
+    sites: list[tuple[int, int]] = []
+    for row in range(last_row, last_row + _OVERFLOW_ROWS + 1):
+        for column in range(_CELL_COLUMNS):
+            origin = (start[0] + column * _CELL_PITCH[0], start[1] + row * _CELL_PITCH[1])
+            tiles = _cell_footprint_tiles(origin) | footprint_tile_indices(cell_substation(reference_point, origin), 2)
+            if origin in fixed or tiles & blocked:
+                continue
+            sites.append(origin)
+            blocked |= tiles
+    return tuple(sites)
+
+
+# Overflow cells this run actually placed: one durable record beside the run's material
+# ledger, scoped to its episode, surface and force.  Only these owned cells join counts,
+# lookup, borrowing, upgrade areas and substation discovery; unclaimed overflow geometry
+# stays inside the slot allocator.  Cached per record path; a runtime reset clears it.
+_OWNED_OVERFLOW_CACHE: dict[Path, tuple[tuple[int, int], ...]] = {}
+
+
+def reset_owned_overflow_cells() -> None:
+    """Forget cached ownership records; each run re-reads its own from disk."""
+    _OWNED_OVERFLOW_CACHE.clear()
+
+
+def _owned_overflow_ledger(surface: str | None, force: str | None):
+    """The active material ledger when it is this scope's, else None."""
+    ledger = active_material_ledger()
+    if ledger is None or surface not in (None, ledger.surface) or force not in (None, ledger.force):
+        return None
+    return ledger
+
+
+def owned_overflow_cells(
+    surface: str | None = None, force: str | None = None,
+) -> tuple[tuple[int, int], ...]:
+    """Overflow cell origins this run placed, in placement order (none without the run's ledger)."""
+    ledger = _owned_overflow_ledger(surface, force)
+    if ledger is None:
+        return ()
+    path = ledger.path.with_suffix(".mall-overflow.json")
+    if path in _OWNED_OVERFLOW_CACHE:
+        return _OWNED_OVERFLOW_CACHE[path]
+    if not path.exists():
+        return ()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        scope = (payload["version"], payload["episode_id"], payload["surface"], payload["force"])
+        cells = tuple((int(x), int(y)) for x, y in payload["cells"])
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(f"mall overflow record {path} is unreadable; refusing to guess ownership") from error
+    if scope != (1, ledger.episode_id, ledger.surface, ledger.force):
+        raise RuntimeError(f"mall overflow record {path} belongs to another run scope")
+    _OWNED_OVERFLOW_CACHE[path] = cells
+    return cells
+
+
+def _record_owned_overflow_cell(surface: str, force: str, origin: tuple[int, int]) -> None:
+    """Persist ownership before an overflow cell places anything; without the run's ledger, refuse."""
+    ledger = _owned_overflow_ledger(surface, force)
+    if ledger is None:
+        raise StuckError(
+            f"overflow mall cell {origin} needs this run's material ledger to record ownership",
+            code="mall_overflow_ownership_unrecorded", state="planned",
+        )
+    cells = owned_overflow_cells(surface, force)
+    if origin in cells:
+        return
+    cells = (*cells, (int(origin[0]), int(origin[1])))
+    path = ledger.path.with_suffix(".mall-overflow.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps({
+        "version": 1, "episode_id": ledger.episode_id, "surface": ledger.surface, "force": ledger.force,
+        "cells": [list(cell) for cell in cells],
+    }, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(path)
+    _OWNED_OVERFLOW_CACHE[path] = cells
+
+
+def _owned_overflow_origins(
+    reference_point: Point, surface: str | None = None, force: str | None = None,
+) -> list[tuple[int, int]]:
+    """Overflow sites this run placed, while ``expandable_mall_grid`` is armed (otherwise none)."""
+    if not _expandable_mall_grid():
+        return []
+    candidates = set(_overflow_cell_origins(reference_point))
+    return [origin for origin in owned_overflow_cells(surface, force) if origin in candidates]
+
+
+def _district_origins(
+    reference_point: Point, surface: str | None = None, force: str | None = None,
+) -> list[tuple[int, int]]:
+    """The fixed district, then the overflow cells this run owns."""
+    return [*_cell_origins(reference_point), *_owned_overflow_origins(reference_point, surface, force)]
+
+
+def _reserved_district_tiles(surface: str, force: str) -> set[tuple[int, int]]:
+    """Committed bootstrap-district placements and refinery sites the builder holds for this run."""
+    from orchestrator import autonomous_builder as ab
+    tiles: set[tuple[int, int]] = set()
+    ledger = ab._BOOTSTRAP_DISTRICT_LEDGER
+    if ledger is not None and (ledger.surface, ledger.force) == (surface, force):
+        for claim in ledger.planned_placement_tiles().values():
+            tiles |= set(claim)
+    for (reserved_surface, reserved_force, _recipe), (low, high) in ab._REFINERY_SITE_RESERVATIONS.items():
+        if (reserved_surface, reserved_force) == (surface, force):
+            tiles.update(
+                (x, y)
+                for x in range(math.floor(low[0]), math.ceil(high[0]))
+                for y in range(math.floor(low[1]), math.ceil(high[1]))
+            )
+    return tiles
+
+
+def _legal_overflow_origins(
+    surface: str, force: str, reference_point: Point,
+) -> list[tuple[int, int]]:
+    """Overflow sites clear of every reserved district; without this run's ledger (ownership) or a
+    readable district reservation, none."""
+    if _owned_overflow_ledger(surface, force) is None:
+        return []
+    try:
+        reserved = _reserved_district_tiles(surface, force)
+    except Exception:  # noqa: BLE001 -- unknown reservations fail closed
+        return []
+    return [
+        origin for origin in _overflow_cell_origins(reference_point)
+        if not (_cell_footprint_tiles(origin)
+                | footprint_tile_indices(cell_substation(reference_point, origin), 2)) & reserved
+    ]
+
+
 def seed_shared_substation(reference_point: Point) -> Point:
     """Power anchor shared by the two opening paired cells."""
     start = (round(reference_point[0]) + 32, round(reference_point[1]) + 32)
@@ -553,11 +744,17 @@ def seed_cell_includes_substation(
 _SUBSTATION_WIRE_DISTANCE = 18.0
 
 
-def _reserved_mall_substation_positions(reference_point: Point) -> set[Point]:
+def _reserved_mall_substation_positions(
+    reference_point: Point, surface: str | None = None, force: str | None = None,
+) -> set[Point]:
     positions = {seed_shared_substation(reference_point)}
     positions.update(
         reserved_substation_position(reference_point, origin)
         for origin in _cell_origins(reference_point)
+    )
+    positions.update(
+        cell_substation(reference_point, origin)
+        for origin in _owned_overflow_origins(reference_point, surface, force)
     )
     positions.update(
         (center[0] + 3.5, center[1] + 2.5)
@@ -586,7 +783,7 @@ def powered_reserved_substation_neighbor(
         return None
     candidates = sorted(
         (
-            position for position in _reserved_mall_substation_positions(reference_point)
+            position for position in _reserved_mall_substation_positions(reference_point, surface, force)
             if position != target and _chebyshev(position, target) <= _SUBSTATION_WIRE_DISTANCE
         ),
         key=lambda position: _chebyshev(position, target),
@@ -1083,6 +1280,15 @@ def _choose_slot(
         if allow_bank_fallback
         else [primary]
     )
+    unowned: set[tuple[int, int]] = set()
+    if allow_bank_fallback and _expandable_mall_grid():
+        # Lever ``expandable_mall_grid``: only once both fixed banks have no
+        # legal half do bounded overflow rows take a cell.  An unowned site is
+        # only ever new, empty land: hardware there is never paired with.
+        overflow = _legal_overflow_origins(surface, force, reference_point)
+        if overflow:
+            banks.append(overflow)
+            unowned = set(overflow) - set(owned_overflow_cells(surface, force))
 
     def geometry_clear(candidate):
         plan = _paired_mall_plan(recipe, reference_point, candidate, machine_name=machine_name)
@@ -1101,6 +1307,8 @@ def _choose_slot(
         empty_origins: list[tuple[int, int]] = []
         for origin in origins:
             left, right, requester_name = states[origin]
+            if origin in unowned and (left, right, requester_name) != ("-", "-", "-"):
+                continue
             left_present, right_present = left != "-", right != "-"
             if left_present != right_present and requester_name == "requester-chest":
                 side = "right" if left_present else "left"
@@ -1132,7 +1340,7 @@ def _choose_slot(
                 return candidate
         empty_origins = _rank_empty_origins(
             empty_origins,
-            [origin for origin in origins if states[origin][2] != "-"],
+            [origin for origin in origins if states[origin][2] != "-" and origin not in unowned],
             reference_point,
         )
         for origin in empty_origins:
@@ -1151,7 +1359,7 @@ def _choose_slot(
 def mall_slot_positions(reference_point: Point) -> list[tuple[tuple[int, int], str, Point]]:
     """Every declared cell half as (origin, side, machine position), in allocation order."""
     return [(origin, side, _slot_position(origin, side))
-            for origin in _cell_origins(reference_point) for side in ("left", "right")]
+            for origin in _district_origins(reference_point) for side in ("left", "right")]
 
 
 def locate_mall_cell(
@@ -1163,7 +1371,7 @@ def locate_mall_cell(
     pitch), so a machine either sits on exactly one declared slot or outside
     the mall entirely."""
     target = (float(machine_position[0]), float(machine_position[1]))
-    for origin in _cell_origins(reference_point):
+    for origin in _district_origins(reference_point):
         for side in ("left", "right"):
             if _slot_position(origin, side) == target:
                 return origin, side
@@ -1508,6 +1716,8 @@ def build_compact_mall_stage(
             )
     if not _mall_footprints_clear(client, surface, force, plan):
         _defer_compact_allocation(recipe, allocation)
+    if origin not in _cell_origins(reference_point):
+        _record_owned_overflow_cell(surface, force, origin)  # expandable_mall_grid ownership
     _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit,
             **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
     chests = [

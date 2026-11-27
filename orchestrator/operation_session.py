@@ -178,6 +178,9 @@ class DeterministicSession:
     loan_input_recovery_enabled = False
     no_hidden_extend_substitution_enabled = False
     expose_chemical_ladder_rungs_enabled = False
+    power_shortfall_unlocks_power_district_enabled = False
+    steel_demand_unlocks_promotion_enabled = False
+    expandable_mall_grid_enabled = False
     # Merged-main builder behaviours re-enabled inside this session (session_semantics); all
     # follow integrate by default.  Set from Settings.ops_main_* (constructor and runner).
     main_geometry_safety_enabled = False
@@ -290,8 +293,11 @@ class DeterministicSession:
             # (poles need steel: without the fence the foundation/steel cycle cannot start).
             "reserve_steel_seed": self._reserve_steel_seed,
             # The compact steel seed beside the iron line (gated by the tooling on the iron foundation).
-            "steel": lambda stock_target=10: ab.ensure_produced(c, b, SURFACE, FORCE, "steel-plate", ref, emit,
-                                                                stock_target=max(1, int(stock_target))),
+            # promote=True (steel_demand_unlocks_promotion): Laya asks the seed to become the six-furnace
+            # district for this unmet steel target; a refusal is typed (needs_extend on short iron).
+            "steel": lambda stock_target=10, promote=False: ab.ensure_produced(
+                c, b, SURFACE, FORCE, "steel-plate", ref, emit, stock_target=max(1, int(stock_target)),
+                promote_steel=bool(promote)),
             # Finish a submitted refinery and retire its plate's starter once the refinery delivers.
             "retire_starter": self._retire_starter,
             "raise_stock_gate": self._raise_stock_gate,

@@ -38,7 +38,7 @@ from orchestrator.bootstrap_profiles import bootstrap_profile
 from orchestrator.bootstrap_supply import (
     BootstrapSupplyError, ensure_bootstrap_supply,
 )
-from orchestrator.bootstrap_steam_power import maybe_ensure_bootstrap_steam_power
+from orchestrator.bootstrap_steam_power import maybe_ensure_bootstrap_steam_power, recent_consumption_kw
 from orchestrator.construction_stock import (
     BULK_CONSTRUCTION_ITEMS, FALLBACK_STACK_SIZE, MallReserve, mall_reserve,
 )
@@ -82,6 +82,7 @@ from orchestrator.mall_builder import (
     preview_mall_allocation,
     refresh_paired_mall_requests,
     rebuild_incomplete_mall_cell,
+    reset_owned_overflow_cells,
     seed_cell_includes_substation,
 )
 from orchestrator import mall_growth
@@ -120,7 +121,7 @@ from orchestrator.transport_energy import (
 )
 from orchestrator.extraction_route import live_collector_link, live_route_preflight
 from orchestrator.priority_list import PriorityList
-from orchestrator.power_district import ensure_power_capacity, load_reserved_tiles
+from orchestrator.power_district import ensure_power_capacity, load_reserved_tiles, usable_metrics
 from orchestrator.session_config import active_session_config
 from orchestrator.recoverable_retirement import (
     RecoverableRetirementError, RecoverableRetirementPending,
@@ -262,6 +263,10 @@ _LOAN_INPUT_RECOVERY_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
 _EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
+# AC-phase gate levers (OperationSessionConfig docs); module fallbacks stay off for run().
+_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED = False
+_STEEL_DEMAND_UNLOCKS_PROMOTION_ENABLED = False
+_EXPANDABLE_MALL_GRID_ENABLED = False
 _GAME_TICKS_PER_SECOND = 60.0
 #: Module fallback for each operation-session lever (``OperationSessionConfig``
 #: field -> attribute).  Inside a ``DeterministicSession`` scope the session's
@@ -280,6 +285,9 @@ _SESSION_LEVER_GLOBALS = {
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
+    "power_shortfall_unlocks_power_district": "_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED",
+    "steel_demand_unlocks_promotion": "_STEEL_DEMAND_UNLOCKS_PROMOTION_ENABLED",
+    "expandable_mall_grid": "_EXPANDABLE_MALL_GRID_ENABLED",
 }
 
 
@@ -4256,6 +4264,51 @@ def _mall_pool_text(committed: int | None, limit: int | None) -> str:
     return f"{max(0, limit - int(committed))}/{limit}"
 
 
+def _power_shortfall_unlocks_district(
+    client: RconClient, surface: str, force: str, near: Point,
+    emit: Callable[[str], None],
+) -> bool:
+    """Lever ``power_shortfall_unlocks_power_district``: a measured shortfall admits pre-AC power.
+
+    Oct 17 reset-chest shard-07: advanced circuits needed plastic and power
+    while power construction waited for advanced circuits.  This gate keys the
+    one decision to the grid itself, exactly: a positive measured one-minute
+    load with ``1.25 * load > firm + 0.7 * solar`` (firm includes any steam
+    bridge; the generation-only sizing ``ensure_power_capacity`` applies before
+    accumulators), with no load floor or tolerance.  Zero load, equality,
+    healthy headroom and missing or malformed telemetry keep the deferral, so
+    an early base does not overbuild power.
+    """
+    if not _session_lever("power_shortfall_unlocks_power_district"):
+        return False
+    try:
+        firm = live_base.network_firm_generation_kw(client, surface, force, near)
+        total = live_base.network_generation_kw(client, surface, force, near)
+        load = recent_consumption_kw(client, surface, force, near)
+    except live_base.TelemetryError as error:
+        emit(f"  POWER SHORTFALL GATE: invalid power telemetry ({error}); keeping the deferral")
+        return False
+    readings = (firm, total, load)
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool)
+               and math.isfinite(value) and value >= 0 for value in readings) or total < firm:
+        emit(f"  POWER SHORTFALL GATE: missing or malformed telemetry {readings}; keeping the deferral")
+        return False
+    metrics = usable_metrics(firm, total - firm, 0.0, load)
+    usable, target = metrics["usable_generation_kw"], metrics["generation_target_kw"]
+    if not (load > 0 and target > usable):
+        emit(
+            f"  POWER SHORTFALL GATE: no shortfall (usable={usable:.0f}kW, "
+            f"target={target:.0f}kW from measured load={load:.0f}kW); keeping the deferral"
+        )
+        return False
+    emit(
+        "POWER SHORTFALL GATE (ops_power_shortfall_unlocks_power_district): measured "
+        f"load={load:.0f}kW needs {target:.0f}kW but usable generation is {usable:.0f}kW; "
+        "building generation before advanced circuits"
+    )
+    return True
+
+
 def _top_up_solar_generation(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     near: Point, emit: Callable[[str], None], *,
@@ -4296,7 +4349,9 @@ def _top_up_solar_generation(
     except ProductionPrerequisiteDeferred as deferred:
         emit(f"BOOTSTRAP STEAM CONSTRUCTION WAIT: {deferred}; yielding to production")
         return False
-    if not _power_generation_capability_started(client, surface, force):
+    if not _power_generation_capability_started(client, surface, force) and not (
+        _power_shortfall_unlocks_district(client, surface, force, capacity_near, emit)
+    ):
         emit(
             "POWER DISTRICT DEFERRED: generation construction waits until "
             "advanced-circuit production is proven"
@@ -5135,12 +5190,13 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
             for radius in (16, 32, 48):
                 for sx, sy in ((1,0),(-1,0),(0,1),(0,-1)):
                     ox, oy = round(reference_point[0]+sx*radius), round(reference_point[1]+sy*radius)
-                    plan = generate_managed_refinery_plan("steel-plate", 6, origin_x=ox, origin_y=oy, variant="basic")
+                    plan = generate_managed_refinery_plan(
+                        "steel-plate", _STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
                     footprint = planned_footprint_tiles(plan) | planned_footprint_tiles(split_plan)
                     area = _plan_area({"phases": plan["phases"]+split_plan["phases"]}, padding=2)
                     if footprint & live_base.occupied_tiles(client, surface, *area):
                         continue
-                    interface = refinery_interfaces(6, origin_x=ox, origin_y=oy, variant="basic")
+                    interface = refinery_interfaces(_STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
                     try:
                         route, _, _ = _plan_belt_transport(
                             client, surface, force, "iron-plate", branch, interface.ore_inputs[0],
@@ -5252,6 +5308,93 @@ def _oil_ladder_waits_on_steel_seed(client, surface, force) -> bool:
     return True
 
 
+# Lever ``steel_demand_unlocks_promotion``: requested steel is weighed against
+# five minutes of the compact seed (~37 plates from one furnace), and the
+# promoted district's full iron draw against the built iron line.
+_STEEL_SEED_DEMAND_HORIZON_SECONDS = 300.0
+_STEEL_DISTRICT_FURNACES = 6  # _promote_compact_steel's managed refinery
+
+
+def _steel_demand_unlocks_promotion(
+    client: RconClient, surface: str, force: str, requested: int,
+    emit: Callable[[str], None], *, refuse_typed: bool = False,
+) -> bool:
+    """Lever ``steel_demand_unlocks_promotion``: measured steel demand admits pre-AC promotion.
+
+    2026-09-11 and Oct 17: the six-furnace promotion waited on advanced
+    circuits, which wait on plastic and oil, which consume steel.  Unmet demand is
+    the requested stock above live steel plus every active bill's unreserved
+    steel.  It must exceed what the seed furnaces deliver over the horizon, and
+    the built iron line must already cover the district's full iron draw.  A
+    starved iron line keeps the seed.  A committed district record resumes.
+
+    ``refuse_typed`` (Laya's explicit promotion request) turns each refusal into
+    a typed deferral instead of a silent fall-back to the seed's output: an
+    iron line short of the district is ``needs_extend`` naming iron-plate.
+    """
+    if not _session_lever("steel_demand_unlocks_promotion"):
+        return False
+
+    def refuse(message: str, code: str, **details: object) -> bool:
+        emit(f"  STEEL DEMAND GATE: {message}; keeping the seed")
+        if refuse_typed:
+            raise ProductionPrerequisiteDeferred(
+                f"steel district promotion refused: {message}", code=code,
+                state="supply_wait" if code == "needs_extend" else "planned", details=details)
+        return False
+
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None or not ledger.path.with_suffix(".steel-seed.json").exists():
+        # Before the seed exists this is the seed's own build path: only an explicit request hears why.
+        return refuse_typed and refuse("no compact steel seed is recorded", "steel_promotion_no_seed")
+    if ledger.path.with_suffix(".steel-district.json").exists():
+        return True  # A reserved, submitted promotion is finished, never abandoned.
+    spec = LINE_RECIPES["steel-plate"]
+    furnace_rate = MACHINE_SPEEDS[spec["machine"]] / spec["craft_time"]
+    seed_capacity = (
+        STEEL_BASELINE_FURNACES * furnace_rate * spec.get("product_amount", 1)
+        * _STEEL_SEED_DEMAND_HORIZON_SECONDS
+    )
+    try:
+        stock = int(_transferable_or_available_stock(client, surface, force).get("steel-plate", 0))
+        open_bills = sum(
+            max(0, int(project.required.get("steel-plate", 0)) - int(project.reserved.get("steel-plate", 0)))
+            for project_id, project in ledger.projects.items()
+            if ledger.project_is_active(project_id)
+        )
+        iron_furnaces, iron_drills = _iron_capacity_for_fast_belts(client, surface, force)
+    except Exception as error:  # noqa: BLE001 -- unknown demand or capacity keeps the gate closed
+        return refuse(f"survey failed ({type(error).__name__}: {error})", "steel_promotion_survey_unavailable")
+    demand = max(0, int(requested) - stock) + open_bills
+    if demand <= seed_capacity:
+        return refuse(
+            f"steel demand {demand} is within the seed's {seed_capacity:.0f} per "
+            f"{_STEEL_SEED_DEMAND_HORIZON_SECONDS:.0f}s", "steel_promotion_within_seed",
+            requested=int(requested), stock=stock, open_bills=open_bills, demand=demand,
+            seed_capacity=seed_capacity)
+    iron_draw = (
+        _STEEL_DISTRICT_FURNACES * furnace_rate
+        * dict(zip(spec["ingredients"], spec["amounts"], strict=True))["iron-plate"]
+    )
+    furnaces_needed = smelter_count_for_draw("iron-plate", iron_draw)
+    drills_needed = math.ceil(iron_draw / stage_extraction.ELECTRIC_DRILL_ITEMS_PER_SECOND - 1e-9)
+    if iron_furnaces < furnaces_needed or iron_drills < drills_needed:
+        return refuse(
+            f"steel demand {demand} exceeds the seed's {seed_capacity:.0f}, but iron has "
+            f"{iron_furnaces}/{furnaces_needed} furnaces and {iron_drills}/{drills_needed} drills "
+            f"for the district's {iron_draw:.2f}/s", "needs_extend",
+            gate="steel_demand_promotion", extraction="iron-plate", target_item="steel-plate", family="extend",
+            measured={"furnaces": iron_furnaces, "drills": iron_drills},
+            required={"furnaces": furnaces_needed, "drills": drills_needed}, demand=demand)
+    emit(
+        "STEEL DEMAND GATE (ops_steel_demand_unlocks_promotion): steel demand "
+        f"{demand} exceeds the seed's {seed_capacity:.0f} per {_STEEL_SEED_DEMAND_HORIZON_SECONDS:.0f}s "
+        f"and iron covers the district ({iron_furnaces} furnaces, {iron_drills} drills); "
+        "promoting before advanced circuits"
+    )
+    return True
+
+
 def _prep_steel_district(client, bridge, surface, force, reference_point, mall_targets, emit):
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None or not ledger.path.with_suffix(".steel-seed.json").exists():
@@ -5260,12 +5403,15 @@ def _prep_steel_district(client, bridge, surface, force, reference_point, mall_t
     if path.exists() and json.loads(path.read_text()).get("complete"):
         return False
     if not _power_generation_capability_started(client, surface, force):
-        if not _oil_ladder_waits_on_steel_seed(client, surface, force):
+        if _oil_ladder_waits_on_steel_seed(client, surface, force):
+            emit(
+                "STEEL DISTRICT LADDER: oil ladder underway on seed steel; "
+                "promoting before advanced circuits"
+            )
+        elif not _steel_demand_unlocks_promotion(
+            client, surface, force, int(mall_targets.get("steel-plate", 0)), emit,
+        ):
             return False
-        emit(
-            "STEEL DISTRICT LADDER: oil ladder underway on seed steel; "
-            "promoting before advanced circuits"
-        )
     try:
         output = _promote_compact_steel(client, bridge, surface, force, reference_point, emit)
     except MaterialShortage as shortage:
@@ -10614,17 +10760,26 @@ def ensure_produced(
     stock_gate_target: int | None = None, storage_limit: int | None = None,
     fill_provider: bool = False, blocking_stock_target: int | None = None,
     temporary_mall: bool = False, zero_provider: bool = False,
-    machine_cap: int | None = None,
+    machine_cap: int | None = None, promote_steel: bool = False,
 ) -> Point | None:
     """Returns the item's real output chest position if it's already producing;
     otherwise builds exactly ONE missing stage (the deepest unmet ingredient
     first) and returns None so the caller re-surveys and calls again."""
     from orchestrator.mall_construction import resume_for_item
     resume_for_item(client, bridge, surface, force, item, reference_point, emit)
-    if item == "steel-plate" and hasattr(client, "command") and _power_generation_capability_started(client, surface, force):
+    # Laya's explicit promotion request (steel_demand_unlocks_promotion only) never falls back silently.
+    promote_typed = promote_steel and item == "steel-plate" and _session_lever("steel_demand_unlocks_promotion")
+    if item == "steel-plate" and hasattr(client, "command") and (
+        _power_generation_capability_started(client, surface, force)
+        or _steel_demand_unlocks_promotion(client, surface, force, stock_target, emit, refuse_typed=promote_typed)
+    ):
         promoted = _promote_compact_steel(client, bridge, surface, force, reference_point, emit)
         if promoted is not None:
             MANAGED_INTERMEDIATE_SOURCES[item] = promoted
+        elif promote_typed:
+            raise ProductionPrerequisiteDeferred(
+                "steel district promotion has no compact seed record to promote",
+                code="steel_promotion_no_seed", state="planned")
     if item in MANAGED_INTERMEDIATE_SOURCES:
         if not upgrade_bootstrap:
             _refresh_owned_standing_gates(client, bridge, surface, force, emit, requested={item: stock_target})
@@ -15496,6 +15651,7 @@ def initialize_operation_runtime(
     _RAISED_STOCK_GATE_FLOORS.clear()
     _MALL_ITEM_PROVIDER_LIMITS.clear()
     _REFINERY_SITE_RESERVATIONS.clear()
+    reset_owned_overflow_cells()  # each run re-reads its own durable overflow record
     _STARTER_PROVIDER_RECLAIM_ORDERED.clear()
     _STARTER_PROVIDER_LAST_NOTE.clear()
     _STARTUP_METAL_STARTERS_OBSERVED = False
