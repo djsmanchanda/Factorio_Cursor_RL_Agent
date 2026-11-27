@@ -69,10 +69,21 @@ STALL_TICKS = 18000  # five game minutes without measurable progress (loan batch
 PHASE_BUDGET_TICKS: int | None = None
 # Outcomes of the deterministic ladder step: their "rung" is the first missing predecessor, so its ladder
 # index is the number of rungs already established.
-LADDER_WAIT_CODES = {"chemical_capability_batch", "chemical_capability_wait", "chemical_ladder_borrow_deferred"}
+LADDER_WAIT_CODES = {"chemical_capability_batch", "chemical_capability_wait", "chemical_ladder_borrow_deferred",
+                     "chemical_rung_required"}
+# Typed refusals whose details name an item to establish first (ops_expose_chemical_ladder_rungs adds
+# chemical_rung_required: the ladder step named its rung instead of building it; ops_post_ac_finite_batch
+# adds rotating_mall_prerequisite_wait: a loan kept its cell while a standing producer makes its input).
+PREREQUISITE_HANDOFF_CODES = {"chemical_capability_handoff", "rotating_mall_prerequisite_handoff",
+                              "chemical_rung_required", "rotating_mall_prerequisite_wait"}
+# A plate's next lifecycle step by its stage: the remedy a typed needs_extend can actually be served by.
+NEXT_PLATE_STEP = {"none": "starter", "starter": "foundation", "foundation": "extend"}
 WAIT_EXPIRY = 1800  # ticks after which a "waiting" operation is worth retrying  # the tooling is already making it: wait, and count it as progress
 
 
+# Receipt facts about the operation boundary: a hidden extraction build, a blocking ladder rung, a named operation.
+BOUNDARY_FACT_FIELDS = ("substituted_operation", "substituted_operations", "blocking_rung", "blocked_item",
+                        "required_operation")
 # The tooling made the item by lending another mall cell, not by standing a slot (the lent cell stops its own item).
 BORROW_CODES = {"temporary_mall_batch", "rationed_mall_borrow_deferred"}
 
@@ -225,7 +236,7 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
     latest = {_key(r): r for r in results}
     demands: dict[str, dict] = {}
     for key, r in latest.items():
-        if r.get("ok") or r.get("code") not in {"chemical_capability_handoff", "rotating_mall_prerequisite_handoff"}:
+        if r.get("ok") or r.get("code") not in PREREQUISITE_HANDOFF_CODES:
             continue
         details = r.get("details") or {}
         item = details.get("rung") or details.get("prerequisite")
@@ -235,9 +246,63 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
         target = int(quantity) if isinstance(quantity, (int, float)) and quantity > 0 else None
         demand = demands.setdefault(item, {"target": 1, "capability": False, "parents": []})
         demand["target"] = max(demand["target"], target or 1)
-        demand["capability"] |= target is None
+        # A capability rung (a producer must have run) is not closed by stock at its batch target.
+        demand["capability"] |= target is None or details.get("completion") == "capability"
         demand["parents"].append(f"{key[0]}:{key[1]}")
+        if r.get("code") == "chemical_rung_required" and isinstance(details.get("ladder_index"), int):
+            demand["ladder_index"] = details["ladder_index"]
     return demands
+
+
+def extend_requests(results: list[dict]) -> dict[str, list[str]]:
+    """Plate -> items whose latest outcome was a typed needs_extend naming that plate's extraction.
+
+    Only ops_no_hidden_extend_substitution produces the code: the gate refused instead of building the
+    extraction stage, so the plate's own lifecycle is what unblocks those items. A request retires
+    once its named remedy succeeds so the consumer can retry (and re-issue needs_extend if still short),
+    while staying active through any prerequisite starter or foundation steps needed to reach it.
+    """
+    latest: dict[tuple[str, str], tuple[int, dict]] = {}
+    latest_remedy_ok: dict[tuple[str, str], int] = {}
+    for idx, r in enumerate(results):
+        key = _key(r)
+        latest[key] = (idx, r)
+        if r.get("ok"):
+            latest_remedy_ok[key] = idx
+    requests: dict[str, set[str]] = {}
+    for key, (idx, r) in latest.items():
+        if r.get("ok") or r.get("code") != "needs_extend":
+            continue
+        details = r.get("details") or {}
+        extraction, blocked = details.get("extraction"), details.get("target_item") or key[1]
+        remedy_family = details.get("family") if isinstance(details.get("family"), str) and details.get("family") else "extend"
+        if isinstance(extraction, str) and isinstance(blocked, str):
+            if latest_remedy_ok.get((remedy_family, extraction), -1) > idx:
+                continue
+            requests.setdefault(extraction, set()).add(blocked)
+    return {plate: sorted(items) for plate, items in requests.items()}
+
+
+def extend_remedies(requests: Mapping[str, list[str]], stages: Mapping[str, str],
+                    starters_done: bool) -> dict[tuple[str, str], list[str]]:
+    """(operation, plate) -> the needs_extend consumers that lifecycle step serves.
+
+    The named extend is the remedy once the plate's foundation stands; before that the plate's next
+    legal step is (a foundation waits for every plate's starter, so a missing starter comes first).
+    """
+    remedies: dict[tuple[str, str], set[str]] = {}
+    for plate, items in requests.items():
+        if plate not in PLATES:
+            continue
+        stage = stages.get(plate, "none")
+        if stage == "starter" and not starters_done:
+            steps = [("starter", other) for other in ("iron-plate", "copper-plate")
+                     if stages.get(other, "none") == "none"]
+        else:
+            steps = [(NEXT_PLATE_STEP[stage], plate)]
+        for step in steps:
+            remedies.setdefault(step, set()).update(items)
+    return {step: sorted(items) for step, items in remedies.items()}
 
 
 def recipe_demand(results: list[dict], economics: Mapping | None = None) -> tuple[str, ...]:
@@ -997,6 +1062,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     prerequisites = named_prerequisites(results)
     for item, demand in prerequisites.items():
         sources.setdefault(item, set()).update(parent.split(":", 1)[1] for parent in demand["parents"])
+    extend_needs = extend_requests(results)
     for tx in (transactions or {}).values():
         if not tx.get("error") and tx.get("target_item"):
             for item in tx.get("missing", {}):
@@ -1052,6 +1118,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     stuck_now = since_build_count >= STUCK_DECISIONS
 
     starters_done = {"iron-plate", "copper-plate"} <= {p for p, s in stages.items() if s != "none"}
+    remedies = extend_remedies(extend_needs, stages, starters_done)
     for plate in PLATES:
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
@@ -1059,14 +1126,18 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                  "foundation": ("extend",) + (() if plate in retired_plates else ("retire_starter",))}[stages.get(plate, "none")]
         if plate not in unmet and PLATES[plate] not in unmet:
             # Retiring a starter is lifecycle cleanup, not production, so it outlives the plate's goal (live
-            # 2026-10-15: once C4's board held only plastic, the iron starter was never retired).
-            legal = tuple(operation for operation in legal if operation == "retire_starter")
+            # 2026-10-15: once C4's board held only plastic, the iron starter was never retired). A step a
+            # typed needs_extend names stays too: its consumer's demand is not on the board.
+            legal = tuple(operation for operation in legal
+                          if operation == "retire_starter" or (operation, plate) in remedies)
         for operation in legal:
             features = {"plate_stage": stages.get(plate, "none"), "last_code": codes.get((operation, plate), "new"),
                         "goal_need": plate in goal,
                         # The tooling said it waits on bots or coverage: retry after a wait, not at once.
                         "waiting": in_progress(codes.get((operation, plate))),
                         "unchanged_failure": (operation, plate) in stuck}
+            if (operation, plate) in remedies:
+                features["needs_extend_for"] = remedies[(operation, plate)]
             last_op = last_all_by_key.get((operation, plate))
             if last_op is not None and not last_op.get("ok") and last_op.get("code") == "district_expansion_unbuildable":
                 # Typed and terminal for this district: re-picking it cannot change the outcome.
@@ -1131,6 +1202,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         existing = demands.setdefault(item, {**demand, "missing": 0})
         existing.update(target=max(existing["target"], demand["target"]),
                         capability=demand["capability"], parents=demand["parents"])
+        if "ladder_index" in demand:
+            existing["ladder_index"] = demand["ladder_index"]
     # A persisted selected bill supplies current demand before another operation has to fail.
     # Every missing bill item is a choice; neither proxy phase nor larger unrelated shortages hide it.
     for tid, transaction in (transactions or {}).items():
@@ -1181,6 +1254,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "waiting": in_progress(codes.get(("produce", item))),
                          "unchanged_failure": ("produce", item) in stuck, "batch_active": batch_active,
                          "goal_need": item in goal or bool(sources.get(item, set()) & goal),
+                         **({"chemical_ladder_index": demand["ladder_index"]} if "ladder_index" in demand else {}),
                          **({"packets_pending": packets_pending[item]} if item in packets_pending else {})}})
     # A feedstock producer at its limit (live 2026-10-15: one gear AM1 behind every belt, inserter and drill).
     for item, fact in saturated_feedstock(machines or [], recipes or {}, stock or {}, growable).items():
@@ -1374,6 +1448,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.post_ac_finite_batch_enabled = settings.ops_post_ac_finite_batch
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
+    session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
+    session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
@@ -1387,6 +1463,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_post_ac_finite_batch", settings.ops_post_ac_finite_batch),
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
+            ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
+            ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
         ) if on
     )
     if _armed:
@@ -1735,8 +1813,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         c6.observe(after)
         record_c6()
         after_transactions = session.material_transactions() if hasattr(session, "material_transactions") else {}
+        substituted = result.get("substituted_operation") or {}
         emit(f"  OUTCOME: {'ok' if result.get('ok') else result.get('code')}"
-             + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else ""))
+             + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else "")
+             + (f" [hidden {substituted.get('family')} {substituted.get('target')} via {substituted.get('gate')}]"
+                if substituted else ""))
         # Match laya_clean_runner: store the weighted distribution once at top level,
         # not duplicated inside choice (~26 KB/decision saved with zero data loss).
         choice_distribution = choice.get("distribution")
@@ -1748,6 +1829,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                          distribution=choice_distribution, choice=choice_record,
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
+                                  # Boundary facts (orchestrator.operation_session.boundary_facts) only when present.
+                                  **{k: result[k] for k in BOUNDARY_FACT_FIELDS if k in result},
                                   **({'configuration_receipt': {
                                       k: result[k] for k in ('submitted', 'submission_attempted', 'verified',
                                                             'observed', 'error') if k in result}}

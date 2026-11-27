@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-expose-chemical-rungs",
+  "description": "Single factor ops_expose_chemical_ladder_rungs: the chemical-ladder step no longer starts a hidden predecessor loan or recurses into ensure_produced; it refuses with a typed chemical_rung_required naming the blocking rung, and the ops menu offers that rung as an explicit produce option with its ladder facts.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_expose_chemical_ladder_rungs": true
+  }
+}

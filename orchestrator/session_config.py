@@ -36,6 +36,12 @@ class OperationSessionConfig:
     fast_loan_poll: bool = False
     post_ac_finite_batch: bool = False
     loan_input_recovery: bool = False
+    # Clean operation boundary: the steel-capacity, promotion and fast-belt gates refuse with a
+    # typed ``needs_extend`` instead of building the extraction stage in place of the request.
+    no_hidden_extend_substitution: bool = False
+    # Clean operation boundary: a missing chemical-ladder rung is a typed ``chemical_rung_required``
+    # deferral Laya can choose to produce, not a hidden predecessor loan or ``ensure_produced`` recursion.
+    expose_chemical_ladder_rungs: bool = False
     # Read by the session itself (bridge district ledger), never by the builder.
     district_clearance: bool = False
 

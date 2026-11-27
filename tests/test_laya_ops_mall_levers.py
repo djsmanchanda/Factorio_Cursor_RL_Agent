@@ -287,6 +287,8 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     assert session.kit_loan_promotion_enabled is False
     assert session.district_clearance_enabled is False
     assert session.loan_input_recovery_enabled is False
+    assert session.no_hidden_extend_substitution_enabled is False
+    assert session.expose_chemical_ladder_rungs_enabled is False
 
     armed = _LeverSession()
     messages: list[str] = []
@@ -336,6 +338,22 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     )
     assert not any(
         "LEVER: deterministic runtime levers armed" in line for line in plate_messages
+    )
+
+    boundary = _LeverSession()
+    boundary_messages: list[str] = []
+    _run_with_settings(
+        tmp_path,
+        Settings(max_game_ticks=540000, max_wall_seconds=6000,
+                 ops_no_hidden_extend_substitution=True, ops_expose_chemical_ladder_rungs=True),
+        boundary_messages.append, boundary,
+    )
+    assert boundary.no_hidden_extend_substitution_enabled is True
+    assert boundary.expose_chemical_ladder_rungs_enabled is True
+    assert boundary.ac_loan_unlocks_slots_enabled is False
+    assert any(
+        "levers armed: ops_no_hidden_extend_substitution, ops_expose_chemical_ladder_rungs" in line
+        for line in boundary_messages
     )
 
 
@@ -1183,4 +1201,6 @@ def test_produce_to_demand_routes_post_ac_chemical_plant_through_finite_batch_be
             lambda _m: None, stock_target=2, finite=True,
         )
     assert exc.value.code == "temporary_mall_batch"
+    # The attempt's standing-producer census rides along so a recursive prerequisite reuses its reads.
+    assert [isinstance(kwargs.pop("census"), ab._StandingProducerCensus) for kwargs in seen_kwargs] == [True]
     assert seen_kwargs == [{"item": "chemical-plant", "target": 2, "force_temporary": False, "post_ac_fallback": True}]

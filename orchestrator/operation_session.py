@@ -4,9 +4,20 @@
 """Deterministic operations as Laya actions.
 
 The deterministic runtime's *tooling* -- siting, layout, reservations,
-validation and bot-built submission -- is reused unchanged.  Its *decisions*
-(gates, deferrals, rationing, the fixed stage order in ``run()``) are not:
-Laya chooses which operation to run and when (docs/rl/Laya_Clean_Runner.md).
+validation and bot-built submission -- is reused unchanged.  Its fixed stage
+order in ``run()`` is not: Laya chooses which operation to run and when
+(docs/rl/Laya_Clean_Runner.md).  Its other *decisions* are only partly
+separated (migration debt): an operation still runs through the builder's
+gates, deferrals and rationing, and some gates do other work in place of the
+request -- a capacity gate may build an extraction stage, a ladder step may
+start a predecessor loan or recurse into ``ensure_produced``.  The receipt
+records each hidden extraction build (``substituted_operation``) and names a
+blocking ladder rung (``blocking_rung``).  Two default-off
+``OperationSessionConfig`` levers make those boundaries clean: with
+``no_hidden_extend_substitution`` the gates refuse with a typed
+``needs_extend``, and with ``expose_chemical_ladder_rungs`` the ladder step
+refuses with ``chemical_rung_required``; Laya then chooses the named
+operation itself.
 
 A session initializes ledgers, the recipe catalog and cleared caches on a Laya
 world without the deterministic opener's reserves or priority scheduling, then
@@ -24,7 +35,7 @@ from contextlib import nullcontext
 from dataclasses import asdict, fields
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from orchestrator import autonomous_builder as ab
@@ -81,6 +92,42 @@ def receipt(operation: str, params: dict, result: object) -> dict:
             "result": _receipt_result(result)}
 
 
+# Outcomes of the deterministic chemical-ladder step; each names its blocking rung in ``details``.
+LADDER_BLOCK_CODES = frozenset({
+    "chemical_capability_wait", "chemical_capability_handoff", "chemical_capability_batch",
+    "chemical_ladder_borrow_deferred", "chemical_rung_required",
+})
+
+
+def boundary_facts(outcome: Mapping, substitutions: Sequence[Mapping]) -> dict:
+    """Structured facts about the operation boundary that logs would otherwise parse from prose.
+
+    ``substituted_operation``: the first hidden extraction build a gate ran in place of the request
+    (all of them in ``substituted_operations`` when there were several).  ``blocking_rung`` and
+    ``blocked_item``: the ladder rung a chemical outcome waits on.  ``required_operation``: the
+    operation a typed ``needs_extend`` refusal names.
+    """
+    facts: dict = {}
+    if substitutions:
+        facts["substituted_operation"] = dict(substitutions[0])
+        if len(substitutions) > 1:
+            facts["substituted_operations"] = [dict(entry) for entry in substitutions]
+    details = outcome.get("details")
+    details = details if isinstance(details, Mapping) else {}
+    code = outcome.get("code")
+    if code in LADDER_BLOCK_CODES:
+        rung = details.get("rung") or details.get("predecessor")
+        if isinstance(rung, str) and rung:
+            facts["blocking_rung"] = rung
+            blocked = details.get("target_item") or details.get("target") or details.get("item")
+            if isinstance(blocked, str) and blocked:
+                facts["blocked_item"] = blocked
+    elif code == "needs_extend" and isinstance(details.get("extraction"), str):
+        facts["required_operation"] = {"family": details.get("family") or "extend",
+                                       "params": {"recipe": details["extraction"]}}
+    return facts
+
+
 def _receipt_result(result: object) -> object:
     """Small JSON dicts stay readable (the runner reads ``lifecycle``); anything else is a short string."""
     if isinstance(result, dict):
@@ -125,6 +172,8 @@ class DeterministicSession:
     post_ac_finite_batch_enabled = False
     district_clearance_enabled = False
     loan_input_recovery_enabled = False
+    no_hidden_extend_substitution_enabled = False
+    expose_chemical_ladder_rungs_enabled = False
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
@@ -301,7 +350,8 @@ class DeterministicSession:
             self.invocations.save(record)
         try:
             try:
-                with (operation_facts.capture(retain_fact) if self.capture_capability_facts else nullcontext()):
+                with (ab.recording_substituted_operations() as substitutions,
+                      operation_facts.capture(retain_fact) if self.capture_capability_facts else nullcontext()):
                     result = self._operations()[operation](**params)
             except WorkStateSignal as signal:
                 outcome = {"ok": False, "operation": operation, "params": params, "code": getattr(signal, "code", None),
@@ -310,6 +360,7 @@ class DeterministicSession:
                            "message": str(signal)[:500]}
             else:
                 outcome = receipt(operation, params, result)
+            outcome.update(boundary_facts(outcome, substitutions))
             record["finished"] = True
             record["outcome"] = outcome
             self.invocations.save(record)
@@ -328,6 +379,11 @@ class DeterministicSession:
     def observe_invocations(self):
         """Reopen recorded selected plans without issuing any build."""
         return self.invocations.observe(self.client)
+
+    @_scoped
+    def chemical_ladder_preview(self, target_item: str) -> dict:
+        """The next missing chemical-ladder rung before ``target_item``; reads only, never builds or loans."""
+        return ab.preview_chemical_ladder_next(self.client, SURFACE, FORCE, target_item)
 
     @_scoped
     def finite_batch_facts(self, item, stock_target):

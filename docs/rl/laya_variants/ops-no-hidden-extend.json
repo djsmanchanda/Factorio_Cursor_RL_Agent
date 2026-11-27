@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-no-hidden-extend",
+  "description": "Single factor ops_no_hidden_extend_substitution: the steel-capacity, promotion-upstream and fast-belt capacity gates no longer build an extraction stage in place of the chosen operation; they refuse with a typed needs_extend naming the gate, extraction, measured and required capacity, and Laya chooses the extend/foundation option itself.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_no_hidden_extend_substitution": true
+  }
+}
