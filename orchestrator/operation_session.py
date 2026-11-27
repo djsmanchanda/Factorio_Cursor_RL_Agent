@@ -19,8 +19,9 @@ become observations instead of crashing the run.  The world must be live
 from __future__ import annotations
 
 import copy
+import functools
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, fields
 import json
 import time
 from collections.abc import Callable
@@ -38,6 +39,7 @@ from orchestrator.parts_mall import MaterialShortage
 from orchestrator.work_state import WorkStateSignal
 from orchestrator.operation_invocations import Invocations, ReadbackRequired
 from orchestrator import session_semantics
+from orchestrator.session_config import OperationSessionConfig, active_session_config, use_session_config
 from tools.rcon_client import RconClient
 
 SURFACE, FORCE = "nauvis", "player"
@@ -90,6 +92,15 @@ def _receipt_result(result: object) -> object:
     return None if result is None else str(result)[:200]
 
 
+def _scoped(method):
+    """Run a session method with the session's frozen levers in scope; builder globals stay untouched."""
+    @functools.wraps(method)
+    def scoped(self, *args, **kwargs):
+        with use_session_config(self.config):
+            return method(self, *args, **kwargs)
+    return scoped
+
+
 class DeterministicSession:
     """One Laya world with the deterministic runtime's per-run state."""
 
@@ -99,10 +110,10 @@ class DeterministicSession:
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
     capture_capability_facts = False  # Optional diagnostic I/O; never an operation eligibility fact.
-    # Default-off deterministic levers (2026-11-18); the runner sets them from
-    # Settings.ops_ac_loan_unlocks_slots / Settings.ops_oil_kit_caps.  apply_lever_settings
-    # pushes them into the builder module state before every operation, because the
-    # training layer may not import orchestrator.autonomous_builder directly.
+    # Default-off deterministic levers (2026-11-18); the runner sets each from
+    # Settings.ops_<name> (the training layer may not import the builder).  ``config``
+    # freezes them into an OperationSessionConfig that every operation and observation
+    # scopes (``_scoped``); the builder reads it there and never sees module writes.
     ac_loan_unlocks_slots_enabled = False
     oil_kit_caps_enabled = False
     kit_loan_promotion_enabled = False
@@ -262,30 +273,23 @@ class DeterministicSession:
                                                       retirement_selected=True)
         return {"lifecycle": ab._bootstrap_state(recipe).lifecycle_state, "submitted": True}
 
-    def apply_lever_settings(self) -> None:
-        """Push the ops-set lever flags into the deterministic runtime (default off)."""
-        ab._AC_LOAN_UNLOCKS_MALL_SLOTS = self.ac_loan_unlocks_slots_enabled
-        ab._OIL_KIT_MALL_CAPS_ENABLED = self.oil_kit_caps_enabled
-        ab._KIT_LOAN_PROMOTION_ENABLED = self.kit_loan_promotion_enabled
-        ab._AC_CONSUMER_BATCH_ENABLED = self.ac_consumer_batch_enabled
-        ab._ENGINE_BATCH_ENABLED = self.engine_batch_enabled
-        ab._LADDER_PLACED_RUNGS_ENABLED = self.ladder_placed_rungs_enabled
-        ab._AC_KIT_PROMOTION_ENABLED = self.ac_kit_promotion_enabled
-        ab._FAST_LOAN_POLL_ENABLED = self.fast_loan_poll_enabled
-        ab._POST_AC_FINITE_BATCH_ENABLED = self.post_ac_finite_batch_enabled
-        ab._LOAN_INPUT_RECOVERY_ENABLED = self.loan_input_recovery_enabled
+    @property
+    def config(self) -> OperationSessionConfig:
+        """The ``<field>_enabled`` settings as one frozen value, re-read at each scoped call."""
+        return OperationSessionConfig(**{field.name: bool(getattr(self, f"{field.name}_enabled"))
+                                         for field in fields(OperationSessionConfig)})
 
+    @_scoped
     def run(self, operation: str, **params) -> dict:
         """Run one operation; the tooling's own signals become a typed result."""
         self.last_operation_id = None
-        self.apply_lever_settings()
         try:
             self.invocations.require_clear()
         except ReadbackRequired as error:
             return {"ok": False, "operation": operation, "params": params, "code": "readback_required",
                     "state": "unknown", "message": str(error)}
         self.bridge.bootstrap_districts = (
-            ab._BOOTSTRAP_DISTRICT_LEDGER if self.district_clearance_enabled else None
+            ab._BOOTSTRAP_DISTRICT_LEDGER if active_session_config().district_clearance else None
         )
         record = self.invocations.begin(operation, params)
         self.last_operation_id = record["operation_id"]
@@ -320,10 +324,12 @@ class DeterministicSession:
                 self._last_run_read_only = False
         return outcome
 
+    @_scoped
     def observe_invocations(self):
         """Reopen recorded selected plans without issuing any build."""
         return self.invocations.observe(self.client)
 
+    @_scoped
     def finite_batch_facts(self, item, stock_target):
         """Read existing finite-loan feasibility; unknown never means a free slot."""
         from orchestrator.finite_mall import observe
@@ -363,6 +369,7 @@ class DeterministicSession:
             except WorkStateSignal as signal:  # Not this operation's outcome; retried after the next one.
                 self.emit(f"  {name} FAILED: {signal}")
 
+    @_scoped
     def active_batch_crafts(self, *, bounded: bool = False) -> dict[tuple, int]:
         """Craft counters of the tooling's active finite batches that still owe their bill (a rising one is progress)."""
         try:
@@ -370,6 +377,7 @@ class DeterministicSession:
         except Exception:  # noqa: BLE001 -- an unreadable survey is no evidence of progress
             return {}
 
+    @_scoped
     def built_network(self) -> int | None:
         """Built poles and roboports surface-wide (a rising count is construction progress), or None."""
         from orchestrator.live_base import built_network_count
@@ -387,9 +395,9 @@ class DeterministicSession:
                 option["operation_preview"] = preview
         return menu
 
+    @_scoped
     def economics(self) -> dict:
         """Read-only mall facts; failed components stay null, independently of other surveys."""
-        self.apply_lever_settings()
         ledger = ab._MATERIAL_RESERVATION_LEDGER
         projects = None if ledger is None else {}
         if ledger is not None:
@@ -400,26 +408,13 @@ class DeterministicSession:
                     projects[project.project_id] = {"state": project.state, "reserved": dict(project.reserved),
                                                   "missing": missing, "target_item": project.target_item,
                                                   "required": dict(project.required), "active": True}
-        slots = {"capacity": None, "unlimited": None, "occupied": None, "free": None,
-                 "scope": None, "includes_ghosts": True}
-        independent = None
-        try:
-            independent = ab._independent_mall_ready(self.client, SURFACE, FORCE)
-            slots["scope"] = "demand" if independent else "bootstrap"
-            # The operational cap helper catches telemetry errors and defaults to eight.
-            # Observe its admission facts strictly here, so failure cannot become capacity.
-            # Lever A (ops_ac_loan_unlocks_slots) lifts the bootstrap cap once the finite
-            # AC seed has delivered its bill, exactly as the builder's own admission does.
-            advanced = independent or ab._production_started(self.client, SURFACE, FORCE, "advanced-circuit") or (
-                ab._AC_LOAN_UNLOCKS_MALL_SLOTS
-                and ab._completed_ac_bootstrap_loan(self.client, SURFACE, FORCE)
-            )
-            slots["capacity"] = (None if advanced else ab.DEMAND_MALL_SLOT_TARGET
-                                 if ab._dense_bootstrap_mall_enabled(self.client, SURFACE, FORCE)
-                                 else ab._PRE_ADVANCED_CIRCUIT_MALL_SLOT_TARGET)
-            slots["unlimited"] = bool(advanced)
-        except Exception:
-            pass
+        # Admission's own budget read, with failed telemetry kept unknown: admission
+        # falls back to the pre-AC cap, an observation must not report that as capacity.
+        budget = ab.observe_mall_slot_budget(self.client, SURFACE, FORCE, conservative=False)
+        independent = budget.independent
+        slots = {"capacity": budget.cap, "unlimited": budget.unlimited, "occupied": None, "free": None,
+                 "scope": None if independent is None else "demand" if independent else "bootstrap",
+                 "includes_ghosts": True}
         try:
             if independent is not None:
                 survey = ab.mall_demand_slot_count if independent else ab.mall_slot_count
@@ -507,6 +502,7 @@ class DeterministicSession:
         from orchestrator.operation_observation import economics_observation
         return economics_observation(self.economics(), self.stock_networks())
 
+    @_scoped
     def material_transactions(self) -> dict:
         """Current material delivery facts for selected immutable transactions; unknown stays explicit."""
         from orchestrator.oil_transaction import OilTransactionStore
@@ -537,6 +533,7 @@ class DeterministicSession:
         except Exception:  # noqa: BLE001 -- an unreadable survey is no evidence
             return None
 
+    @_scoped
     def acceptance(self) -> dict:
         """The deterministic runtime's own milestone predicates (orchestrator/checkpoint_milestones.py) on the
         live world: passed / failed / unknown per C0..C6, monotonic once passed. The runner's C phases are rate

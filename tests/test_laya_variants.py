@@ -17,7 +17,7 @@ def test_baseline_is_the_current_workflow():
 
 
 def test_catalog_patch_changes_only_weights_and_still_verifies():
-    variant = load_variant(ROOT / "docs/rl/laya_variants/goal-weight-10.json")
+    variant = load_variant(ROOT / "docs/rl/laya_variants/archive/goal-weight-10.json")
     settings, _, _ = apply(variant)
     prefs = load_preferences(ROOT / settings.catalog)
     assert prefs["mission.phase-goals-first"][0]["weight"] == 10.0

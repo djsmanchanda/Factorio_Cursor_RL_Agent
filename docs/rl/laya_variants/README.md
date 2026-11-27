@@ -4,6 +4,7 @@
 A variant is one small, recorded tweak to what Laya reads or how it runs,
 tested against the current workflow (the baseline) on the same seeds.
 Format and fields: `training/laya_variants.py`. Runner: `tools/laya_experiment.py`.
+Adopted, null and superseded variants live in [`archive/`](archive/README.md) with their verdicts.
 
 Declare its action path (`geometry` or `deterministic`) and predicate/window.
 Matching policy RNG seeds on one copied save is not unseen-terrain evaluation.
@@ -55,8 +56,9 @@ What a variant may change:
   option 215 times and built none (`material_shortage` on the standing cell's
   kit, mainly passive-provider-chest). `ops-ac-consumer-batch-slots` combines
   it with `ops-ac-loan-unlocks-slots`.
-  `ops-plate-gate-ac-consumer-slots` adds `ops-plate-capacity-gate` to that
-  combo (replication arm of laya-c6-rep-90-20261120).
+  `ops-plate-capacity-gate` (plate-gate repeat: C6a 10/40 against 13/40, C6
+  0/80) and its stack on that combo (`ops-plate-gate-ac-consumer-slots`) are
+  [archived](archive/README.md).
 - **`ops-service-kit-stock` (2026-11-20):** applies a 0.05 weight to a
   permanent service when the network counts of the components short in its
   last matching construction refusal are unchanged. This patch leaves the
@@ -136,8 +138,9 @@ reported data before retrying.
 
 Before comparing, inspect effective option weights: every matching preference
 multiplies, including overlapping entries in one rule. Change only the intended
-factor, or declare all affected groups. Current other-slots-1 arms also reduce
-gear/cable/circuit factors from 180 to 30; they do not isolate other slots.
+factor, or declare all affected groups. The archived all-slot x1 arms
+(`archive/ops-slots-others-1.json`, `archive/ops-no-idle-loans-others-1.json`) also
+reduce gear/cable/circuit factors from 180 to 30; `ops-other-slots-1` isolates other slots.
 
 Default adoption requires more long-window target completions on matched
 conditions, no increase in safety/tool failures, and no earlier-service
@@ -157,7 +160,7 @@ an exception: Laya C1 improved, C2 remained zero. This cleanup preserves its
 weights; it grants no additional variant adoption or production promotion.
 
 Record experiment, report, decision and predicate version in `CURRENT_STATUS.md`,
-then archive the variant. Generated catalogs (`generated/`) are disposable and
+then move the variant to [`archive/`](archive/README.md) with a one-line verdict. Generated catalogs (`generated/`) are disposable and
 must be regenerated from synchronized sources for new runs.
 
 ### Declared contracts

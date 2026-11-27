@@ -15,6 +15,7 @@ from orchestrator import stage_chemical
 from orchestrator.game_bridge import GameBridge
 from orchestrator.operation_invocations import Invocations
 from orchestrator.operation_session import DeterministicSession
+from orchestrator.session_config import use_session_config
 from training.laya_chain_facts import ConsumerObservation
 from training.laya_clean_runner import LiveWorld, Settings
 from training.laya_guided_policy import matches
@@ -352,8 +353,9 @@ def test_fast_loan_poll_lever_and_no_dead_retries_variant(tmp_path: Path) -> Non
 
     session = DeterministicSession.__new__(DeterministicSession)
     session.fast_loan_poll_enabled = True
-    session.apply_lever_settings()
-    assert ab._FAST_LOAN_POLL_ENABLED is True
+    with use_session_config(session.config):
+        assert ab._bootstrap_loan_poll_seconds() == ab._FAST_BOOTSTRAP_LOAN_POLL_SECONDS
+    assert ab._FAST_LOAN_POLL_ENABLED is False  # the session never writes the builder default
 
     no_dead = load_variant("docs/rl/laya_variants/ops-no-dead-retries.json")
     prefer = no_dead["catalog_patch"]["mission.ops-history-no-repeat"]["prefer"]

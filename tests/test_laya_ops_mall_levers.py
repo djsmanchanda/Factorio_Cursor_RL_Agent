@@ -8,6 +8,7 @@ import pytest
 from orchestrator import autonomous_builder as ab
 from orchestrator import mall_bootstrap as bootstrap
 from orchestrator.construction_stock import MallReserve
+from orchestrator.session_config import use_session_config
 from training.laya_clean_runner import Settings
 from training.laya_variants import VariantError, apply, load_variant
 
@@ -221,7 +222,7 @@ def test_levers_default_off_and_variants_isolate_one_factor_each():
     assert promo.ops_kit_loan_promotion is True
     assert promo.ops_ac_loan_unlocks_slots is False and promo.ops_oil_kit_caps is False
 
-    plate = apply(load_variant(VARIANTS / "ops-plate-capacity-gate.json"))[0]
+    plate = apply(load_variant(VARIANTS / "archive" / "ops-plate-capacity-gate.json"))[0]
     assert plate.ops_plate_capacity_gate is True
     assert plate.ops_ac_loan_unlocks_slots is False and plate.ops_oil_kit_caps is False
     assert plate.ops_kit_loan_promotion is False
@@ -338,30 +339,30 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     )
 
 
-def test_session_pushes_armed_levers_into_the_deterministic_runtime():
+def test_session_scopes_armed_levers_into_the_deterministic_runtime():
     from orchestrator.operation_session import DeterministicSession
 
-    # No live world needed: the push is pure module-state configuration.
+    # No live world needed: the session's frozen config is the builder's lever source in scope.
     session = DeterministicSession.__new__(DeterministicSession)
     session.ac_loan_unlocks_slots_enabled = True
-    session.oil_kit_caps_enabled = False
-    session.kit_loan_promotion_enabled = False
-    session.apply_lever_settings()
-    assert ab._AC_LOAN_UNLOCKS_MALL_SLOTS is True
-    assert ab._OIL_KIT_MALL_CAPS_ENABLED is False
-    assert ab._KIT_LOAN_PROMOTION_ENABLED is False
+    with use_session_config(session.config):
+        assert ab._session_lever("ac_loan_unlocks_slots") is True
+        assert ab._session_lever("oil_kit_caps") is False
+        assert ab._session_lever("kit_loan_promotion") is False
 
     session.ac_loan_unlocks_slots_enabled = False
     session.oil_kit_caps_enabled = True
-    session.apply_lever_settings()
-    assert ab._AC_LOAN_UNLOCKS_MALL_SLOTS is False
-    assert ab._OIL_KIT_MALL_CAPS_ENABLED is True
+    with use_session_config(session.config):
+        assert ab._session_lever("ac_loan_unlocks_slots") is False
+        assert ab._session_lever("oil_kit_caps") is True
 
     session.oil_kit_caps_enabled = False
     session.kit_loan_promotion_enabled = True
-    session.apply_lever_settings()
-    assert ab._OIL_KIT_MALL_CAPS_ENABLED is False
-    assert ab._KIT_LOAN_PROMOTION_ENABLED is True
+    with use_session_config(session.config):
+        assert ab._session_lever("oil_kit_caps") is False
+        assert ab._session_lever("kit_loan_promotion") is True
+    # The builder's module defaults are never written.
+    assert ab._KIT_LOAN_PROMOTION_ENABLED is False and ab._OIL_KIT_MALL_CAPS_ENABLED is False
 
 
 def test_economics_slots_report_the_lifted_cap_once_the_lever_delivers(monkeypatch):
@@ -895,23 +896,21 @@ def test_ac_consumer_variants_isolate_the_lever_and_the_combo_adds_only_the_cap_
 
 
 def test_plate_gate_ac_consumer_combo_sets_exactly_its_three_levers():
-    combo = apply(load_variant(VARIANTS / "ops-plate-gate-ac-consumer-slots.json"))[0]
+    combo = apply(load_variant(VARIANTS / "archive" / "ops-plate-gate-ac-consumer-slots.json"))[0]
     assert combo.ops_plate_capacity_gate and combo.ops_ac_loan_unlocks_slots and combo.ops_ac_consumer_batch
     assert combo.ops_oil_kit_caps is False and combo.ops_kit_loan_promotion is False
 
 
-def test_session_pushes_the_consumer_batch_flag_into_the_builder():
+def test_session_scopes_the_consumer_batch_flag_into_the_builder():
     from orchestrator.operation_session import DeterministicSession
 
     session = DeterministicSession.__new__(DeterministicSession)
-    session.ac_loan_unlocks_slots_enabled = False
-    session.oil_kit_caps_enabled = False
-    session.kit_loan_promotion_enabled = False
     session.ac_consumer_batch_enabled = True
-    session.apply_lever_settings()
-    assert ab._AC_CONSUMER_BATCH_ENABLED is True
+    with use_session_config(session.config):
+        assert ab._rationed_batch_item("productivity-module")
     session.ac_consumer_batch_enabled = False
-    session.apply_lever_settings()
+    with use_session_config(session.config):
+        assert not ab._rationed_batch_item("productivity-module")
     assert ab._AC_CONSUMER_BATCH_ENABLED is False
 
 
@@ -930,18 +929,18 @@ def test_engine_batch_variant_routes_capability_request_through_rationed_mall(co
     assert new == dataclasses.replace(old, ops_engine_batch=True)
     session = DeterministicSession.__new__(DeterministicSession)
     session.engine_batch_enabled = new.ops_engine_batch
-    session.apply_lever_settings()
-    assert not ab._rationed_batch_item("speed-module")
-    with pytest.raises(ab.ProductionPrerequisiteDeferred) as result:
-        _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
-    assert result.value.code == "temporary_mall_batch"
-    assert result.value.details == {"item": "engine-unit", "target": 1}
-    assert consumer_world.calls == [("engine-unit", 1)]
+    with use_session_config(session.config):
+        assert not ab._rationed_batch_item("speed-module")
+        with pytest.raises(ab.ProductionPrerequisiteDeferred) as result:
+            _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
+        assert result.value.code == "temporary_mall_batch"
+        assert result.value.details == {"item": "engine-unit", "target": 1}
+        assert consumer_world.calls == [("engine-unit", 1)]
 
-    monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_: True)
-    with pytest.raises(consumer_world.Stop):
-        _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
-    assert consumer_world.calls == [("engine-unit", 1)]
+        monkeypatch.setattr(ab, "_independent_mall_ready", lambda *_: True)
+        with pytest.raises(consumer_world.Stop):
+            _ensure_consumer("engine-unit", upgrade_bootstrap=False, stock_target=1)
+        assert consumer_world.calls == [("engine-unit", 1)]
 
 
 def test_ladder_placed_rungs_variant_is_one_setting_and_reaches_the_runtime():
@@ -953,8 +952,9 @@ def test_ladder_placed_rungs_variant_is_one_setting_and_reaches_the_runtime():
     assert new == dataclasses.replace(old, ops_ladder_placed_rungs=True)
     session = DeterministicSession.__new__(DeterministicSession)
     session.ladder_placed_rungs_enabled = new.ops_ladder_placed_rungs
-    session.apply_lever_settings()
-    assert ab._LADDER_PLACED_RUNGS_ENABLED is True
+    assert session.config.ladder_placed_rungs is True
+    with use_session_config(session.config):
+        assert ab._session_lever("ladder_placed_rungs") is True
 
 
 def test_ladder_engine_variant_adds_only_engine_batch_to_the_ladder_variant():
@@ -1129,11 +1129,11 @@ def test_ladder_post_ac_finite_batch_variant_adds_only_that_setting_and_reaches_
     assert both == dataclasses.replace(ladder, ops_post_ac_finite_batch=True)
     session = DeterministicSession.__new__(DeterministicSession)
     session.post_ac_finite_batch_enabled = both.ops_post_ac_finite_batch
-    session.apply_lever_settings()
-    assert ab._POST_AC_FINITE_BATCH_ENABLED is True
+    with use_session_config(session.config):
+        assert ab._session_lever("post_ac_finite_batch") is True
     session.post_ac_finite_batch_enabled = False
-    session.apply_lever_settings()
-    assert ab._POST_AC_FINITE_BATCH_ENABLED is False
+    with use_session_config(session.config):
+        assert ab._session_lever("post_ac_finite_batch") is False
 
     stacked = apply(load_variant(VARIANTS / "ops-ladder-post-ac-finite-batch-fast-loan.json"))[0]
     assert stacked == dataclasses.replace(both, ops_fast_loan_poll=True)
