@@ -55,6 +55,15 @@ class OperationSessionConfig:
     steel_demand_unlocks_promotion: bool = False
     # A full fixed 3x10 paired-mall grid grows bounded overflow rows at the same pitch (post-AC).
     expandable_mall_grid: bool = False
+    # Reservation lifecycle levers.  A placed paired-mall half releases its verified-installed
+    # hardware and holds only its first-craft ingredient reserve until its producer runs.
+    release_placed_mall_bill: bool = False
+    # Waiting reservations fund upstream producers before projects consuming their output (recipe
+    # closure plus explicit produces/depends_on); any cycle keeps the scalar priority order.
+    dependency_depth_reservations: bool = False
+    # Oil packets pass the material precheck one by one behind an all-or-nothing opening spine;
+    # a short downstream packet is skipped as a typed packet_blocked diagnostic.
+    per_packet_oil_precheck: bool = False
     # Read by the session itself (bridge district ledger), never by the builder.
     district_clearance: bool = False
     # Merged-main builder behaviours (session_semantics.BEHAVIORS), each following integrate by

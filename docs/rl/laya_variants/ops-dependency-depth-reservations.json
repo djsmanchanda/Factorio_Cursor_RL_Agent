@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-dependency-depth-reservations",
+  "description": "Single factor ops_dependency_depth_reservations: after committed construction is funded in scalar order, every waiting reservation is funded in a stable topological order in which a project producing an item (its target item, the products of the recipes its plan's machines run, or explicit produces) precedes every project whose outputs need that item (recipe closure of its target item and produces, plus explicit depends_on), even at equal scalar priority; unrelated projects keep (-priority, sequence) and any cycle falls back to it. Targets M6.1 (s95034: paired_mall_chemical-science-pack and the sulfur packet contending for the last passive-provider chest after manual priority retuning).",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_dependency_depth_reservations": true
+  }
+}

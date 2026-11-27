@@ -122,6 +122,48 @@ What a variant may change:
     unclaimed overflow site is never paired with or counted. Without the run's
     ledger, no overflow is offered. The demand bank and pre-AC caps are
     unchanged.
+- **Reservation lifecycle levers (2026-11-27):** three single-factor arms on the
+  material reservation ledger. All are default off and appear on the runner's
+  `LEVER:` line. The ledger's added project fields (`first_craft`,
+  `released_hardware`, `produces`, `depends_on`) are written only when an arm
+  sets them, so default ledgers stay byte-stable.
+  - `settings.ops_release_placed_mall_bill` (`ops-release-placed-mall-bill`):
+    a paired-mall half records its first-craft ingredient reserve. Its
+    submission gate re-declares the surveyed still-owed hardware with that
+    reserve on top. The reserve is held but never gates placing hardware.
+    Survey-installed hardware joins the released record. Once the half is
+    `constructing`, the session's post-operation upkeep reads back the cell's
+    own placements. Held hardware above what the cell still owes (ghosted or
+    unplaced parts) returns to the pool, capped by the parts read back
+    installed. Ghosts never count as installed. The first-craft reserve stays
+    held until the producer runs and the project closes. Unreadable telemetry
+    releases nothing. The arm logs `MATERIAL PROJECT HARDWARE RELEASED`.
+  - `settings.ops_dependency_depth_reservations`
+    (`ops-dependency-depth-reservations`): committed construction is funded
+    first in scalar order. Every waiting reservation is then funded in a stable
+    topological order. A project producing an item (its target item, the
+    products of the recipes its plan's machines run, or explicit `produces`)
+    comes before every project whose outputs need that item (the recipe
+    closure of its target item and `produces`, plus explicit `depends_on`),
+    even at equal scalar priority. Unrelated projects keep
+    `(-priority, sequence)`, and any cycle falls back to it.
+    `material_reservations.audit_reservations(ledger)` is a read-only view of
+    each project's priority, state, reserved and missing items, hold, and
+    upstream projects.
+  - `settings.ops_per_packet_oil_precheck` (`ops-per-packet-oil-precheck`):
+    the opening oil cell's spine (coal belt, power backbone, crude and water
+    sources, refinery, plastic, and their crude and petroleum pipelines) still
+    passes one all-or-nothing material precheck. Each downstream sulfur packet
+    is then checked alone against the stock its submission could claim: stock
+    less foreign pending ghosts (the transaction's own exact ghosts keep their
+    credit), less the spine and earlier admitted packets, then the real
+    allocator on a never-saved ledger projection at packet priority. Funded
+    packets submit, and so do packets whose short items are scheduled and held
+    by no other reservation. Any other short packet is skipped. So is a packet
+    the submission gate still refuses. The stage's `material_shortage` carries
+    a typed `packet_blocked` entry naming each skipped packet and its missing
+    items. The arm logs `OIL PACKET BLOCKED`. Other oil callers keep one
+    all-or-nothing precheck.
 
 Windows:
 

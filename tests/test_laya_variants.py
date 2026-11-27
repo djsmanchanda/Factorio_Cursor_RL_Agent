@@ -109,7 +109,11 @@ def test_no_repeat_variant_lowers_steel_after_two_same_failures():
                                            ("ops-main-full-semantics", "ops_main_full_semantics"),
                                            ("ops-power-shortfall-gate", "ops_power_shortfall_unlocks_power_district"),
                                            ("ops-steel-demand-promotion", "ops_steel_demand_unlocks_promotion"),
-                                           ("ops-expandable-mall-grid", "ops_expandable_mall_grid")])
+                                           ("ops-expandable-mall-grid", "ops_expandable_mall_grid"),
+                                           ("ops-release-placed-mall-bill", "ops_release_placed_mall_bill"),
+                                           ("ops-dependency-depth-reservations",
+                                            "ops_dependency_depth_reservations"),
+                                           ("ops-per-packet-oil-precheck", "ops_per_packet_oil_precheck")])
 def test_operation_boundary_variants_change_one_default_off_setting(name, setting):
     variant = load_variant(ROOT / f"docs/rl/laya_variants/{name}.json")
     assert variant["variant_id"] == name and set(variant["settings"]) == {setting}

@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-release-placed-mall-bill",
+  "description": "Single factor ops_release_placed_mall_bill: a paired-mall half records its first-craft ingredient reserve, and its submission gate re-declares the surveyed still-owed hardware with that reserve on top (held, never a gate on placing hardware; survey-installed hardware joins the released record). Once it is constructing, the post-operation upkeep reads back the cell's own placements (never crediting ghosts): held hardware above what the cell still owes (ghosted or unplaced parts) returns to the pool, capped by the verified-installed count, while the first-craft reserve stays held until the producer runs and the project closes. Unreadable telemetry releases nothing. Targets M6.3 (C25 never-C2 runs and the Nov 23 compact_mall_dispatch_wait loop: placed cells held their passive-provider chest indefinitely).",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_release_placed_mall_bill": true
+  }
+}

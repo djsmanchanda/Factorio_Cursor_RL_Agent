@@ -109,6 +109,20 @@
             "demand_slot": { "type": "boolean" },
             "dispatch_started": { "type": "boolean" }
           }
+        },
+        "first_craft": {
+          "allOf": [{ "$ref": "#/definitions/counts" }, { "minProperties": 1 }]
+        },
+        "released_hardware": {
+          "allOf": [{ "$ref": "#/definitions/counts" }, { "minProperties": 1 }]
+        },
+        "produces": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/nonEmptyString" }
+        },
+        "depends_on": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/nonEmptyString" }
         }
       }
     }

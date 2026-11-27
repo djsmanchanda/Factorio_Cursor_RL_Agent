@@ -9,9 +9,11 @@ import json
 import math
 import os
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Collection, Mapping
+from typing import Collection, Mapping, Sequence
+
+from planners.recipe_data import LINE_RECIPES
 
 _ACTIVE_STATES = frozenset({"planned", "supply_wait", "ready"})
 _VALID_STATES = _ACTIVE_STATES | {"constructing", "completed", "failed"}
@@ -29,6 +31,34 @@ def _counts(values: Mapping[str, object], label: str) -> dict[str, int]:
     if any(not item or count <= 0 for item, count in result.items()):
         raise MaterialReservationError(f"{label} counts must be positive")
     return dict(sorted(result.items()))
+
+
+def _names(values: Collection[str], label: str) -> tuple[str, ...]:
+    if isinstance(values, str) or any(not isinstance(value, str) or not value for value in values):
+        raise MaterialReservationError(f"{label} must be non-empty item names")
+    return tuple(dict.fromkeys(values))
+
+
+def _session_lever(name: str) -> bool:
+    """A default-off ``OperationSessionConfig`` lever; the builder owns the module fallbacks."""
+    from orchestrator import autonomous_builder  # lazy: the builder imports this module
+
+    return autonomous_builder._session_lever(name)
+
+
+def plan_recipe_products(plan: Mapping[str, object]) -> tuple[str, ...]:
+    """What the recipes a construction plan sets on its machines produce (fluid recipes by product)."""
+    from planners.fluid_layouts import FLUID_RECIPES  # lazy: only the dependency lever asks
+
+    products: set[str] = set()
+    for phase in plan.get("phases", []):  # type: ignore[union-attr]
+        for action in phase.get("actions", []):
+            recipe = action.get("recipe")
+            if action.get("action_type") not in {"place_entity", "place_ghost"} or not recipe:
+                continue
+            spec = FLUID_RECIPES.get(str(recipe))
+            products.update((*spec["item_products"], *spec["fluid_products"]) if spec else (str(recipe),))
+    return tuple(sorted(products))
 
 
 def plan_material_bill(plan: Mapping[str, object]) -> dict[str, int]:
@@ -87,6 +117,22 @@ class MaterialProject:
     hold_until_producing: bool = False
     revision: int = 1
     compact_cell: CompactCellClaim | None = None
+    # Opt-in metadata, empty by default and serialized only when set, so default ledgers stay
+    # byte-stable.  ``first_craft`` is the ingredient reserve a placed mall cell keeps holding
+    # (release_placed_mall_bill); ``released_hardware`` is the verified-installed construction
+    # hardware already dropped from ``required``.  ``produces``/``depends_on`` are explicit
+    # output/upstream items for dependency ordering (dependency_depth_reservations).
+    first_craft: Mapping[str, int] = field(default_factory=dict)
+    released_hardware: Mapping[str, int] = field(default_factory=dict)
+    produces: tuple[str, ...] = ()
+    depends_on: tuple[str, ...] = ()
+
+    @property
+    def full_bill(self) -> dict[str, int]:
+        """The declared bill: what is still held plus the hardware released after placement."""
+        bill = Counter(self.required)
+        bill.update(self.released_hardware)
+        return dict(sorted(bill.items()))
 
     def __post_init__(self) -> None:
         if not self.project_id:
@@ -118,6 +164,10 @@ class MaterialProject:
         for value in self.eta_seconds.values():
             if value is not None and value < 0:
                 raise MaterialReservationError("Material ETA cannot be negative")
+        _counts(self.first_craft, "first craft")
+        _counts(self.released_hardware, "released hardware")
+        _names(self.produces, "produces")
+        _names(self.depends_on, "depends_on")
 
     def to_dict(self) -> dict:
         return {
@@ -134,6 +184,11 @@ class MaterialProject:
             "hold_until_producing": self.hold_until_producing,
             "revision": self.revision,
             **({"compact_cell": self.compact_cell.to_dict()} if self.compact_cell is not None else {}),
+            **({"first_craft": dict(sorted(self.first_craft.items()))} if self.first_craft else {}),
+            **({"released_hardware": dict(sorted(self.released_hardware.items()))}
+               if self.released_hardware else {}),
+            **({"produces": list(self.produces)} if self.produces else {}),
+            **({"depends_on": list(self.depends_on)} if self.depends_on else {}),
         }
 
     @classmethod
@@ -168,11 +223,72 @@ class MaterialProject:
                 hold_until_producing=bool(payload.get("hold_until_producing", False)),
                 revision=int(payload["revision"]),
                 compact_cell=CompactCellClaim.from_dict(payload["compact_cell"]) if "compact_cell" in payload else None,
+                first_craft=_counts(payload.get("first_craft", {}), "first craft"),  # type: ignore[arg-type]
+                released_hardware=_counts(
+                    payload.get("released_hardware", {}), "released hardware",  # type: ignore[arg-type]
+                ),
+                produces=_names(payload.get("produces", ()), "produces"),  # type: ignore[arg-type]
+                depends_on=_names(payload.get("depends_on", ()), "depends_on"),  # type: ignore[arg-type]
             )
         except MaterialReservationError:
             raise
         except (AttributeError, KeyError, TypeError, ValueError) as error:
             raise MaterialReservationError("Malformed material project") from error
+
+
+def _recipe_inputs(item: str) -> tuple[str, ...]:
+    spec = LINE_RECIPES.get(item) or {}
+    return (*spec.get("ingredients", ()), *spec.get("fluid_ingredients", {}))
+
+
+def _upstream_items(project: MaterialProject) -> frozenset[str]:
+    """Every item the project's outputs transitively need: their recipe closure plus ``depends_on``."""
+    seen: set[str] = set()
+    outputs = (*project.produces, *((project.target_item,) if project.target_item else ()))
+    pending = [*project.depends_on, *(item for output in outputs for item in _recipe_inputs(output))]
+    while pending:
+        item = pending.pop()
+        if item not in seen:
+            seen.add(item)
+            pending.extend(_recipe_inputs(item))
+    return frozenset(seen)
+
+
+def upstream_projects(projects: Sequence[MaterialProject]) -> dict[str, tuple[str, ...]]:
+    """Project ID -> the projects (among ``projects``) producing an item its output depends on."""
+    outputs = {
+        project.project_id: frozenset((*project.produces, *((project.target_item,) if project.target_item else ())))
+        for project in projects
+    }
+    result: dict[str, tuple[str, ...]] = {}
+    for project in projects:
+        needs = _upstream_items(project)
+        result[project.project_id] = tuple(
+            other.project_id for other in projects
+            if other.project_id != project.project_id and outputs[other.project_id] & needs
+        )
+    return result
+
+
+def dependency_order(projects: Sequence[MaterialProject]) -> list[MaterialProject]:
+    """Stable topological order: each upstream producer before every project consuming its output.
+
+    Unrelated projects keep the given (scalar priority) order. Any cycle returns the given order
+    unchanged, so a contradictory graph can never strand a project.
+    """
+    upstream = upstream_projects(projects)
+    remaining, placed, result = list(projects), set(), []
+    while remaining:
+        index = next((
+            position for position, project in enumerate(remaining)
+            if placed.issuperset(upstream[project.project_id])
+        ), None)
+        if index is None:
+            return list(projects)
+        project = remaining.pop(index)
+        placed.add(project.project_id)
+        result.append(project)
+    return result
 
 
 class MaterialReservationLedger:
@@ -374,6 +490,10 @@ class MaterialReservationLedger:
         for project in active:
             if project.state == "constructing":
                 allocations[project.project_id] = self._take(project, pool)
+        if _session_lever("dependency_depth_reservations"):
+            # Committed construction above keeps its scalar order; every waiting claim below
+            # funds upstream producers before the projects consuming their output.
+            active = dependency_order(active)
         # Fund required claimants and complete producers that can replenish a
         # held item. Other complete bills draw only the unheld finite pool.
         for project in active:
@@ -442,7 +562,19 @@ class MaterialReservationLedger:
         priority: int = 50,
         hold_until_producing: bool = False,
         compact_cell: CompactCellClaim | None = None,
+        first_craft: Mapping[str, int] | None = None,
+        produces: Collection[str] | None = None,
+        depends_on: Collection[str] | None = None,
+        owed_hardware: bool = False,
     ) -> MaterialProject:
+        """Declare or refresh a project's bill and rebalance every reservation.
+
+        ``first_craft`` marks ``required`` as a full cell bill (hardware plus that reserve).
+        ``owed_hardware`` marks ``required`` as a placement survey's still-owed hardware: an
+        active project carrying a first-craft reserve then holds that reserve on top and keeps
+        its verified released hardware (release_placed_mall_bill).  Without either, a project
+        never carrying those fields behaves exactly as before.
+        """
         bill = _counts(required, "required")
         sources = source_producers or {}
         rates = expected_rates or {}
@@ -459,6 +591,20 @@ class MaterialReservationLedger:
             max((project.sequence for project in self.projects.values()), default=0) + 1
         )
         revision = (existing.revision + 1) if existing is not None else 1
+        craft = _counts(first_craft, "first craft") if first_craft is not None else (
+            dict(existing.first_craft) if existing is not None and self._active(existing) else {}
+        )
+        owed = bool(owed_hardware and craft and existing is not None and self._active(existing))
+        held = dict(sorted((Counter(bill) + Counter(craft)).items())) if owed else bill
+        released: dict[str, int] = {}
+        if owed:
+            # Recompute released credit directly from the canonical cell hardware bill minus what
+            # the current placement survey still owes, so hardware removed and later replaced is
+            # never released twice or allowed to inflate full_bill.
+            canonical_hardware = +(Counter(existing.full_bill) - Counter(craft))
+            released = dict(sorted((+(canonical_hardware - Counter(bill))).items()))
+        declared = dict(sorted((Counter(held) + Counter(released)).items())) if owed else bill
+        same_bill = existing is not None and existing.full_bill == declared
         keep_constructing = bool(
             existing is not None
             and existing.state == "constructing"
@@ -466,23 +612,34 @@ class MaterialReservationLedger:
             # reused for later builds. Their old consumed bill cannot fund
             # another build; only an explicitly held producer stays active.
             and self._active(existing)
-            and (existing.required == bill or (old_cell is not None and old_cell.dispatch_started))
+            and (same_bill or (old_cell is not None and old_cell.dispatch_started))
         )
+        if (not owed and keep_constructing and existing.released_hardware
+                and (first_craft is not None or same_bill)):
+            # The same committed cell's full bill again: its installed hardware stays released.
+            released = {item: min(count, bill.get(item, 0) - craft.get(item, 0))
+                        for item, count in existing.released_hardware.items()}
+            released = {item: count for item, count in released.items() if count > 0}
+            held = {item: count - released.get(item, 0) for item, count in bill.items()
+                    if count > released.get(item, 0)}
+        reserved = existing.reserved if keep_constructing else {}
+        if owed or released:
+            reserved = {item: min(count, held[item]) for item, count in reserved.items() if item in held}
         project = MaterialProject(
             project_id=project_id,
             target_item=target_item if target_item is not None else (
                 existing.target_item if existing is not None else None
             ),
             state="constructing" if keep_constructing else "planned",
-            required=bill,
-            reserved=existing.reserved if keep_constructing else {},
+            required=held,
+            reserved=reserved,
             source_producers={
                 item: sources.get(item)
-                for item in bill
+                for item in held
             },
             expected_rates={
                 item: rates.get(item)
-                for item in bill
+                for item in held
             },
             eta_seconds={},
             priority=max(priority, existing.priority if existing is not None else 0),
@@ -493,6 +650,14 @@ class MaterialReservationLedger:
             ),
             revision=revision,
             compact_cell=compact_cell or old_cell,
+            first_craft=craft,
+            released_hardware=released,
+            produces=_names(produces, "produces") if produces is not None else (
+                existing.produces if existing is not None else ()
+            ),
+            depends_on=_names(depends_on, "depends_on") if depends_on is not None else (
+                existing.depends_on if existing is not None else ()
+            ),
         )
         previous = self.projects.copy()
         if compact_cell is not None:
@@ -533,6 +698,58 @@ class MaterialReservationLedger:
             self.revision -= 1
             raise
 
+    def release_placed_hardware(
+        self, project_id: str, installed: Mapping[str, int], owed: Mapping[str, int],
+        stock: Mapping[str, int],
+    ) -> dict[str, int]:
+        """Trim a placed cell's held hardware to what its own plan still owes (release_placed_mall_bill).
+
+        Only a committed (``constructing``) hold-until-producing project that recorded its
+        ``first_craft`` reserve qualifies.  ``installed`` counts real entities of the cell's own
+        placements and ``owed`` its ghosted or unplaced ones.  Held hardware above ``owed`` is
+        released, never more than is verified installed, so a ghost or unplaced part always keeps
+        its reservation.  After a release the project holds exactly its owed hardware plus the
+        first-craft reserve until the producer runs and the project closes.  Idempotent; returns
+        the newly released counts.
+        """
+        project = self.projects.get(project_id)
+        if (project is None or project.state != "constructing" or not project.hold_until_producing
+                or not project.first_craft):
+            return {}
+        released: dict[str, int] = {}
+        for item, held in project.required.items():
+            hardware = held - project.first_craft.get(item, 0)
+            count = min(hardware - max(0, int(owed.get(item, 0))), max(0, int(installed.get(item, 0))))
+            if count > 0:
+                released[item] = count
+        if not released:
+            return {}
+        required = {
+            item: max(project.first_craft.get(item, 0), project.required.get(item, 0) - released.get(item, 0))
+            for item in sorted(set(project.required) | set(project.first_craft))
+        }
+        required = {item: count for item, count in required.items() if count > 0}
+        total = Counter(project.released_hardware)
+        total.update(released)
+        previous = self.projects.copy()
+        self.projects[project_id] = replace(
+            project, required=required,
+            reserved={item: min(count, required[item]) for item, count in project.reserved.items() if item in required},
+            source_producers={item: project.source_producers.get(item) for item in required},
+            expected_rates={item: project.expected_rates.get(item) for item in required},
+            eta_seconds={item: value for item, value in project.eta_seconds.items() if item in required},
+            released_hardware=dict(sorted(total.items())), revision=project.revision + 1,
+        )
+        self._rebalance(stock)
+        self.revision += 1
+        try:
+            self._save()
+        except OSError:
+            self.projects = previous
+            self.revision -= 1
+            raise
+        return released
+
     def stock_targets(self) -> dict[str, int]:
         totals: Counter[str] = Counter()
         for project in self.projects.values():
@@ -557,6 +774,13 @@ class MaterialReservationLedger:
             for item, required in project.required.items()
             if project.reserved.get(item, 0) < required
         }
+
+    def projection(self) -> MaterialReservationLedger:
+        """An isolated what-if copy for the real allocator: same projects, never saved."""
+        projected = copy.copy(self)
+        projected.projects = dict(self.projects)
+        projected._save = lambda: None  # type: ignore[method-assign]
+        return projected
 
     def preview_allocatable_stock(self, stock: Mapping[str, int], *, claimant: str | None = None) -> dict[str, int]:
         """Use the execution allocator on an isolated projection without acquiring holds."""
@@ -641,6 +865,37 @@ class MaterialReservationLedger:
         )
         self.revision += 1
         self._save()
+
+
+def audit_reservations(ledger: MaterialReservationLedger) -> list[dict]:
+    """Read-only per-project reservation facts; never rebalances, saves or changes state.
+
+    ``depends_on`` names the active projects producing an item this project's output needs
+    (the dependency_depth_reservations graph), whether or not that lever orders allocation.
+    """
+    projects = sorted(ledger.projects.values(), key=lambda project: project.sequence)
+    active = [project for project in projects if ledger._active(project)]
+    upstream = upstream_projects(active)
+    facts = []
+    for project in projects:
+        held = ledger._active(project)
+        facts.append({
+            "project_id": project.project_id,
+            "target_item": project.target_item,
+            "priority": project.priority,
+            "state": project.state,
+            "active": held,
+            "reserved": dict(sorted(project.reserved.items())),
+            "missing": {
+                item: count - project.reserved.get(item, 0)
+                for item, count in sorted(project.required.items())
+                if held and project.reserved.get(item, 0) < count
+            },
+            "hold_until_producing": project.hold_until_producing,
+            "depends_on": sorted(upstream.get(project.project_id, ())),
+            "released_hardware": dict(sorted(project.released_hardware.items())),
+        })
+    return facts
 
 
 _ACTIVE_LEDGER: MaterialReservationLedger | None = None

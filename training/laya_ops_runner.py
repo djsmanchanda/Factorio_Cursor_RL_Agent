@@ -1508,6 +1508,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
+    session.release_placed_mall_bill_enabled = settings.ops_release_placed_mall_bill
+    session.dependency_depth_reservations_enabled = settings.ops_dependency_depth_reservations
+    session.per_packet_oil_precheck_enabled = settings.ops_per_packet_oil_precheck
     session.main_geometry_safety_enabled = settings.ops_main_geometry_safety
     session.main_full_semantics_enabled = settings.ops_main_full_semantics
     session.main_behavior_overrides_enabled = parse_main_behavior_overrides(settings.main_behavior_overrides)
@@ -1529,6 +1532,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
+            ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),
+            ("ops_dependency_depth_reservations", settings.ops_dependency_depth_reservations),
+            ("ops_per_packet_oil_precheck", settings.ops_per_packet_oil_precheck),
             ("ops_main_geometry_safety", settings.ops_main_geometry_safety),
             ("ops_main_full_semantics", settings.ops_main_full_semantics),
             (f"main_behavior_overrides={settings.main_behavior_overrides}", settings.main_behavior_overrides),

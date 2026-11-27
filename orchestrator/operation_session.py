@@ -181,6 +181,9 @@ class DeterministicSession:
     power_shortfall_unlocks_power_district_enabled = False
     steel_demand_unlocks_promotion_enabled = False
     expandable_mall_grid_enabled = False
+    release_placed_mall_bill_enabled = False
+    dependency_depth_reservations_enabled = False
+    per_packet_oil_precheck_enabled = False
     # Merged-main builder behaviours re-enabled inside this session (session_semantics); all
     # follow integrate by default.  Set from Settings.ops_main_* (constructor and runner).
     main_geometry_safety_enabled = False
@@ -432,8 +435,8 @@ class DeterministicSession:
         read_only = bool(getattr(self, "_last_run_read_only", False))
         self.invocations.require_clear()
         upkeeps: list[tuple[str, Callable[[], None]]] = [
-            ("MATERIAL PROJECT CLOSE", lambda: ab.complete_producing_material_projects(self.client, SURFACE, FORCE,
-                                                                                       self.emit)),
+            ("MATERIAL PROJECT CLOSE", lambda: ab.complete_producing_material_projects(
+                self.client, SURFACE, FORCE, self.emit, reference_point=self.reference_point)),
         ]
         if self._should_refresh_feedstock_caps(read_only=read_only):
             def _refresh_caps() -> None:
