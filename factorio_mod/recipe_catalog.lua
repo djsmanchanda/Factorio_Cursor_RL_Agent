@@ -3,10 +3,29 @@
 
 local shared = require("sandbox_shared")
 
+local function is_probabilistic_part(part)
+  if part.probability and part.probability ~= 1 then
+    return true
+  end
+  -- Factorio 2.1 replaced LuaProduct.probability with independent_probability
+  -- and shared_probability ({min, max}); a deterministic product has both at 1.
+  if part.independent_probability and part.independent_probability ~= 1 then
+    return true
+  end
+  local shared_prob = part.shared_probability
+  if type(shared_prob) == "table" then
+    local span = (shared_prob.max or 1) - (shared_prob.min or 0)
+    if math.abs(span - 1) > 1e-9 then
+      return true
+    end
+  end
+  return false
+end
+
 local function part_contract(part)
   local amount = part.amount
   local unsupported = nil
-  if part.probability and part.probability ~= 1 then
+  if is_probabilistic_part(part) then
     unsupported = "probabilistic product"
   elseif part.amount_min or part.amount_max then
     unsupported = "variable product amount"

@@ -14,6 +14,7 @@ from planners.recipe_data import (
     LINE_RECIPES,
     MACHINE_SPEEDS,
     MALL_ONLY_RECIPES,
+    RUNTIME_GAME_VERSION,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,7 +63,7 @@ def test_recipe_fixture_records_export_provenance() -> None:
 
     assert provenance == {
         "fixture_schema_version": "1.0.0",
-        "game_version": "2.0.77",
+        "game_version": RUNTIME_GAME_VERSION,
         "surface": "nauvis",
         "force": payload["force"],
         "export_command": "/export_recipe_catalog player",
