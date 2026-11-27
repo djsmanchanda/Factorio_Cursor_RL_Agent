@@ -5343,6 +5343,7 @@ _STEEL_DISTRICT_FURNACES = 6  # _promote_compact_steel's managed refinery
 def _steel_demand_unlocks_promotion(
     client: RconClient, surface: str, force: str, requested: int,
     emit: Callable[[str], None], *, refuse_typed: bool = False,
+    seed_blocked: bool = False,
 ) -> bool:
     """Lever ``steel_demand_unlocks_promotion``: measured steel demand admits pre-AC promotion.
 
@@ -5352,6 +5353,9 @@ def _steel_demand_unlocks_promotion(
     steel.  It must exceed what the seed furnaces deliver over the horizon, and
     the built iron line must already cover the district's full iron draw.  A
     starved iron line keeps the seed.  A committed district record resumes.
+    When ``seed_blocked`` is true (the compact seed is exhausted with no legal
+    refeed intake), the seed's effective capacity is zero so promotion unlocks
+    as soon as iron covers the district.
 
     ``refuse_typed`` (Laya's explicit promotion request) turns each refusal into
     a typed deferral instead of a silent fall-back to the seed's output: an
@@ -5377,6 +5381,7 @@ def _steel_demand_unlocks_promotion(
     spec = LINE_RECIPES["steel-plate"]
     furnace_rate = MACHINE_SPEEDS[spec["machine"]] / spec["craft_time"]
     seed_capacity = (
+        0.0 if seed_blocked else
         STEEL_BASELINE_FURNACES * furnace_rate * spec.get("product_amount", 1)
         * _STEEL_SEED_DEMAND_HORIZON_SECONDS
     )
@@ -5391,7 +5396,7 @@ def _steel_demand_unlocks_promotion(
     except Exception as error:  # noqa: BLE001 -- unknown demand or capacity keeps the gate closed
         return refuse(f"survey failed ({type(error).__name__}: {error})", "steel_promotion_survey_unavailable")
     demand = max(0, int(requested) - stock) + open_bills
-    if demand <= seed_capacity:
+    if not seed_blocked and demand <= seed_capacity:
         return refuse(
             f"steel demand {demand} is within the seed's {seed_capacity:.0f} per "
             f"{_STEEL_SEED_DEMAND_HORIZON_SECONDS:.0f}s", "steel_promotion_within_seed",
@@ -5411,12 +5416,19 @@ def _steel_demand_unlocks_promotion(
             gate="steel_demand_promotion", extraction="iron-plate", target_item="steel-plate", family="extend",
             measured={"furnaces": iron_furnaces, "drills": iron_drills},
             required={"furnaces": furnaces_needed, "drills": drills_needed}, demand=demand)
-    emit(
-        "STEEL DEMAND GATE (ops_steel_demand_unlocks_promotion): steel demand "
-        f"{demand} exceeds the seed's {seed_capacity:.0f} per {_STEEL_SEED_DEMAND_HORIZON_SECONDS:.0f}s "
-        f"and iron covers the district ({iron_furnaces} furnaces, {iron_drills} drills); "
-        "promoting before advanced circuits"
-    )
+    if seed_blocked:
+        emit(
+            "STEEL DEMAND GATE (ops_steel_demand_unlocks_promotion): compact steel seed "
+            f"has no legal refeed intake and iron covers the district ({iron_furnaces} furnaces, "
+            f"{iron_drills} drills); promoting before advanced circuits"
+        )
+    else:
+        emit(
+            "STEEL DEMAND GATE (ops_steel_demand_unlocks_promotion): steel demand "
+            f"{demand} exceeds the seed's {seed_capacity:.0f} per {_STEEL_SEED_DEMAND_HORIZON_SECONDS:.0f}s "
+            f"and iron covers the district ({iron_furnaces} furnaces, {iron_drills} drills); "
+            "promoting before advanced circuits"
+        )
     return True
 
 
@@ -10094,9 +10106,25 @@ def _build_assembled_stage(
         if missing == 0:
             return
         line_reference = sources["iron-plate"]
-        output = _build_compact_steel_seed(
-            client, bridge, surface, force, line_reference, reference_point, emit,
-        )
+        try:
+            output = _build_compact_steel_seed(
+                client, bridge, surface, force, line_reference, reference_point, emit,
+            )
+        except ProductionPrerequisiteDeferred as deferred:
+            if (
+                deferred.code == "steel_seed_source_wait"
+                and hasattr(client, "command")
+                and _steel_demand_unlocks_promotion(
+                    client, surface, force, 0, emit, seed_blocked=True,
+                )
+            ):
+                promoted = _promote_compact_steel(
+                    client, bridge, surface, force, reference_point, emit,
+                )
+                if promoted is not None:
+                    MANAGED_INTERMEDIATE_SOURCES[item] = promoted
+                    return
+            raise
         MANAGED_INTERMEDIATE_SOURCES[item] = output
         emit(
             f"  PERSISTENT INTERMEDIATE: steel-plate now has its "
