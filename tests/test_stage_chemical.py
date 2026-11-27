@@ -893,6 +893,13 @@ def test_occupied_tiles_can_leave_water_for_fluid_routing() -> None:
     live_base.occupied_tiles(client, "nauvis", (0, 0), (2, 2), include_water=False)
 
     assert "find_tiles_filtered" not in client.command_text
+    for robot_type in ("logistic-robot", "construction-robot", "combat-robot"):
+        assert f"e.type~='{robot_type}'" in client.command_text
+
+    # occupied_tile_owners must also ignore airborne robots so flying bots never block refinery extensions.
+    live_base.occupied_tile_owners(client, "nauvis", (0, 0), (2, 2))
+    for robot_type in ("logistic-robot", "construction-robot", "combat-robot"):
+        assert f"e.type~='{robot_type}'" in client.command_text
 
 
 def test_selected_entity_tile_survey_includes_live_and_ghost_pipes() -> None:

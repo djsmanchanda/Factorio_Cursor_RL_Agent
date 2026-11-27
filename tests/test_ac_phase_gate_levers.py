@@ -124,6 +124,13 @@ def test_steel_demand_promotes_before_ac_only_with_demand_and_iron_headroom(stee
             steel_world.gate(10, refuse_typed=True)
         assert small.value.code == "steel_promotion_within_seed"
         assert steel_world.prep(400) is True and steel_world.promoted == [True]
+        # When the compact steel seed is exhausted with no legal refeed intake (steel_seed_source_wait),
+        # effective seed capacity is 0 so even a capability check (requested=0) promotes if iron covers the district.
+        assert steel_world.gate(0, seed_blocked=True) is True
+        steel_world.iron = (6, 6)
+        assert steel_world.gate(0, seed_blocked=True) is False
+    # Default-off keeps seed_blocked=True closed too.
+    assert steel_world.gate(0, seed_blocked=True) is False
 
 
 def test_laya_steel_promotion_runs_seed_then_promotion_then_resume(steel_world, monkeypatch, tmp_path):

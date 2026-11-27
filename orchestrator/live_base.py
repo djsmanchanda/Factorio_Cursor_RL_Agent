@@ -1402,6 +1402,7 @@ def occupied_tiles(
         "{" + str(max_point[0]) + "," + str(max_point[1]) + "}};"
         + water_scan + "for _,e in pairs(s.find_entities_filtered{area=area}) do "
         "if " + resource_check + "e.type~='character' and "
+        "e.type~='logistic-robot' and e.type~='construction-robot' and e.type~='combat-robot' and "
         + clutter_check + type_filter + exact_check + "not ignored[e.name] then "
         "local b=e.bounding_box;"
         "for x=math.floor(b.left_top.x),math.ceil(b.right_bottom.x)-1 do "
@@ -2323,6 +2324,7 @@ def occupied_tile_owners(
         "for _,e in pairs(s.find_entities_filtered{area=area}) do "
         "if " + ("" if include_resources else "e.type~='resource' and ")
         + "e.type~='character' and "
+        "e.type~='logistic-robot' and e.type~='construction-robot' and e.type~='combat-robot' and "
         "not (e.force and e.force.name=='neutral' and "
         "(e.type=='tree' or e.type=='simple-entity')) then "
         "local b=e.bounding_box;"
