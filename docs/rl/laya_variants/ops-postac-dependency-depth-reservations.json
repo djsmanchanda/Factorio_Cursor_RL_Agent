@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-dependency-depth-reservations",
+  "description": "Single-factor Wave 3B cohort arm on top of ops-ladder-post-ac-finite-batch: adds ops_dependency_depth_reservations=true.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_dependency_depth_reservations": true
+  }
+}
