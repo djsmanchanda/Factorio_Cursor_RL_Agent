@@ -107,11 +107,15 @@ def cohort_rows(registry: Path) -> list[dict]:
             seconds = [float(_literal(job.get("server_seconds") or job.get("elapsed_s"))) for job in done
                        if _literal(job.get("server_seconds") or job.get("elapsed_s")) not in (None, "", "None")]
             revision = revisions.get(arm)
+            versions = {job['c6_predicate_version'] for job in done
+                        if isinstance(job.get('c6_predicate_version'), str) and job['c6_predicate_version']}
+            if not versions or any(not job.get('c6_predicate_version') for job in done):
+                versions.add(_c6_label(revision))
             rows.append({"cohort": cohort.name, "arm": arm, "revision": (revision or "?")[:7],
                          "origin": _origin(cohort), "speed": spec.get("game_speed"),
                          "planned": len(arm_jobs), "completed": len(done),
                          "ever": {m: ever.get(m, 0) for m in MILESTONES},
-                         "c6": _c6_label(revision), "median_s": round(statistics.median(seconds)) if seconds else None,
+                         "c6": "/".join(sorted(versions)), "median_s": round(statistics.median(seconds)) if seconds else None,
                          "state": state})
     return rows
 
