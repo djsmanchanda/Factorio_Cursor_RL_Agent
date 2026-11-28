@@ -1,0 +1,17 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-science-v3-guided",
+  "description": "Matched post-AC finite-batch control using the science-v3 guided scorer.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true
+  },
+  "policy": {
+    "beta": 2.0,
+    "epsilon": 0.04,
+    "encoder_version": "science-v3"
+  }
+}

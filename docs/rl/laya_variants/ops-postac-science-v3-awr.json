@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-science-v3-awr",
+  "description": "Matched post-AC finite-batch evaluation of the frozen science-v3 AWR scorer.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true
+  },
+  "policy": {
+    "beta": 2.0,
+    "epsilon": 0.04,
+    "model_path": "~/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-training/science-v3-20261128/model/policy_model.json",
+    "model_sha256": "23fcc96e47c2dbfee8fa3338cecadd596f30b174fbd47413bb5c5818e0816346"
+  }
+}

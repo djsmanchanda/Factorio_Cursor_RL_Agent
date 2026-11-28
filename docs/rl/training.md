@@ -41,6 +41,28 @@ first-layer weights for coordinates that were constant in the training data.
 The guided default remains the legacy encoder for existing experiments.
 [Variant and adoption contract](laya_variants/README.md)
 
+### Miniship science-v3 comparison, 2026-11-28
+
+The CPU refit used 212 completed trajectories from six closed cohorts, 92,154
+decisions and 2,133,038 option rows. The split kept 168 runs for fitting, 24 for
+epoch selection and 20 for final evaluation. The holdout covers four paired
+seeds on one independently grown C6 factory. All four C6 layouts in the
+dataset share a C0 starter map. On the 12,159 projected holdout menus, top-choice
+agreement was 18.11% for AWR and 18.56% for guided. Mean negative log likelihood of the
+logged choice was 2.863 and 2.943 respectively. Every historical holdout menu
+lacked some inputs needed for exact replay. Nine of the 31 science-context
+coordinates varied in training. The pack-production and attributable-consumption
+coordinates contributed zero weight to this fit.
+
+The matched guided and AWR variants both use post-AC finite batching,
+`science-v3`, beta 2 and epsilon 0.04. Training used eight epochs, a batch
+size of 128, width 64, AWR temperature 0.35, and fit and split seeds of 42.
+The frozen inference file has SHA-256
+`23fcc96e47c2dbfee8fa3338cecadd596f30b174fbd47413bb5c5818e0816346`.
+[Guided variant](laya_variants/ops-postac-science-v3-guided.json) ·
+[AWR variant](laya_variants/ops-postac-science-v3-awr.json) ·
+[Miniship training report](../../data/laya-training/science-v3-20261128/model/training_report.json)
+
 ## Adopted director migration
 
 The target policy is the Laya autonomous director in
