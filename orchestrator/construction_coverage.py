@@ -205,79 +205,157 @@ def _ghostify_direct_infrastructure(plan: dict) -> tuple[tuple[str, Point], ...]
     return tuple(converted)
 
 
+def _construction_ghost_diagnostics(
+    client: RconClient, surface: str, force: str,
+    pending: Sequence[tuple[str, Point]],
+) -> list[dict[str, object]]:
+    if not pending:
+        return []
+    xs, ys = zip(*(position for _, position in pending), strict=True)
+    area = ((min(xs) - 1.0, min(ys) - 1.0), (max(xs) + 1.0, max(ys) + 1.0))
+    wanted = set(pending)
+    return [
+        record for record in live_base.ghost_blockages(client, surface, force, area, include_assignments=True)
+        if (record.get("entity"), tuple(record.get("position", ()))) in wanted
+    ]
+
+
+def _owner_construction_stock(
+    client: RconClient, surface: str, force: str,
+    placements: Sequence[tuple[str, Point]], owner: str,
+) -> dict[str, int] | None:
+    try:
+        stock = live_base.transferable_items(client, surface, force)
+        foreign = live_base.pending_construction_items(client, surface, force, exclude=placements)
+        uncommitted = {item: max(0, count - foreign.get(item, 0)) for item, count in stock.items()}
+        ledger = active_material_ledger()
+        return ledger.preview_allocatable_stock(uncommitted, claimant=owner) if ledger else uncommitted
+    except (RuntimeError, OSError, ValueError):
+        return None
+
+
 def _await_bot_built_infrastructure(
     client: RconClient, surface: str, force: str,
     placements: Sequence[tuple[str, Point]], emit: Callable[[str], None],
-    *, owner: str,
+    *, owner: str, plan_hash: str | None = None, reservation_owner: str | None = None,
+    submitted_hash: str | None = None,
 ) -> None:
-    """Wait for formerly-direct infrastructure to be built by real bots."""
+    """Wait for exact force-owned placements while construction can advance."""
     if not placements or not hasattr(client, "command"):
         return
-    expected = {position: entity for entity, position in placements}
-    deadline = time.monotonic() + _INFRASTRUCTURE_BUILD_SECONDS
-    last_pending: tuple[tuple[str, Point], ...] | None = None
-    flat_since = time.monotonic()
+    from orchestrator.operation_invocations import plan_sha256
+
+    targets = tuple(dict.fromkeys(placements))
+    if plan_hash is None:
+        plan_hash = plan_sha256({"surface": surface, "force": force, "placements": targets})
+    material_owner = reservation_owner or owner
+    started = time.monotonic()
+    deadline = started + _INFRASTRUCTURE_BUILD_SECONDS
+    last_progress = started
+    next_diagnosis = started + _INFRASTRUCTURE_DIAGNOSIS_SECONDS
+    installed: set[tuple[str, Point]] = set()
     diagnostics: list[dict[str, object]] = []
+    allocatable: dict[str, int] | None = None
     consume_wait("bot_built_infrastructure")
     while True:
-        observed = live_base.entity_names_at(
-            client, surface, tuple(expected),
-        )
-        pending = [
-            (entity, position)
-            for position, entity in expected.items()
-            if observed.get(position) != entity
-        ]
-        if not pending:
+        states = live_base.construction_entity_states(client, surface, force, targets)
+        built = {target for target, state in states.items() if state == "installed"}
+        outstanding = [target for target in targets if target not in built]
+        if not outstanding:
             return
         now = time.monotonic()
-        pending_key = tuple(pending)
-        if pending_key != last_pending:
-            last_pending = pending_key
-            flat_since = now
-        if now - flat_since >= _INFRASTRUCTURE_DIAGNOSIS_SECONDS:
-            min_x = min(position[0] for _entity, position in pending) - 1.0
-            min_y = min(position[1] for _entity, position in pending) - 1.0
-            max_x = max(position[0] for _entity, position in pending) + 1.0
-            max_y = max(position[1] for _entity, position in pending) + 1.0
+        if built - installed:
+            last_progress = now
+            next_diagnosis = now + _INFRASTRUCTURE_DIAGNOSIS_SECONDS
+        if built != installed:
+            diagnostics, allocatable = [], None
+            installed = built
+        pending = [target for target in outstanding if states[target] == "pending"]
+        uncovered: set[tuple[str, Point]] = set()
+        shortages: dict[str, int] = {}
+        available: dict[str, int] = {}
+        if now >= next_diagnosis or now >= deadline:
+            # Observe the owner budget before the confirming survey so a known
+            # coverage dependency can yield without another network round trip.
+            allocatable = _owner_construction_stock(client, surface, force, targets, material_owner)
             try:
-                surveyed = live_base.ghost_blockages(
-                    client, surface, force, ((min_x, min_y), (max_x, max_y)),
-                )
-                wanted = {(entity, position) for entity, position in pending}
-                diagnostics = [
-                    record for record in surveyed
-                    if (
-                        str(record.get("entity")),
-                        tuple(record.get("position", ())),
-                    ) in wanted
-                ]
-            except Exception:
+                diagnostics = _construction_ghost_diagnostics(client, surface, force, pending)
+            except (RuntimeError, OSError, ValueError):
                 diagnostics = []
-            shortages: dict[str, int] = {}
-            available: dict[str, int] = {}
-            for record in diagnostics:
-                reason = str(record.get("reason", ""))
-                if not reason.startswith("missing_material:"):
-                    continue
-                item = str(record.get("item", ""))
-                if not item:
-                    continue
-                try:
-                    supply_scheduled = construction_supply_chain_is_scheduled(
-                        client, surface, force, item,
-                    )
-                except Exception:
-                    # A failed diagnostic must not invent a shortage.
-                    supply_scheduled = True
-                if supply_scheduled:
-                    continue
-                shortages[item] = shortages.get(item, 0) + int(
-                    record.get("required", 1),
-                )
-                available[item] = max(
-                    available.get(item, 0),
-                    int(record.get("network_item_count", 0)),
+            now = time.monotonic()
+            next_diagnosis = now + _INFRASTRUCTURE_DIAGNOSIS_SECONDS
+            uncovered = {
+                (record["entity"], tuple(record["position"])) for record in diagnostics
+                if record.get("construction_covered") is False
+                and record.get("reason") == "out_of_construction_range"
+                and not record.get("assigned_bots")
+            }
+            # Yield a verified coverage dependency only after the whole tail
+            # is blocked. Covered and unresolved targets may still be building.
+            coverage_blocked = uncovered == set(outstanding)
+            if not coverage_blocked:
+                for record in diagnostics:
+                    if not str(record.get("reason", "")).startswith("missing_material:"):
+                        continue
+                    item = record.get("item")
+                    count = record.get("network_item_count", record.get("available"))
+                    robots = record.get("construction_robots")
+                    # A shortage while bots are busy could be carried stock.
+                    if (
+                        not item or count is None or robots is None
+                        or robots != record.get("available_construction_robots")
+                        or record.get("assigned_bots") or record.get("items_in_transit")
+                        or (allocatable is not None and allocatable.get(item, 0) >= record.get("required", 1))
+                    ):
+                        continue
+                    try:
+                        supply_scheduled = construction_supply_chain_is_scheduled(
+                            client, surface, force, item,
+                        )
+                    except (RuntimeError, OSError, ValueError):
+                        supply_scheduled = True
+                    if not supply_scheduled:
+                        shortages[item] = shortages.get(item, 0) + int(record.get("required", 1))
+                        available[item] = max(available.get(item, 0), int(count))
+        else:
+            coverage_blocked = False
+        if coverage_blocked or shortages or now >= deadline:
+            by_target = {(record["entity"], tuple(record["position"])): record for record in diagnostics}
+            entities = []
+            for entity, position in outstanding:
+                record = by_target.get((entity, position), {})
+                item = record.get("item")
+                entities.append({
+                    "entity": entity, "position": list(position), "state": states[entity, position],
+                    "construction_covered": record.get("construction_covered"),
+                    "item": item, "required": record.get("required"),
+                    "network_item_count": record.get("network_item_count"),
+                    "owner_allocatable": allocatable.get(item, 0) if allocatable is not None and item else None,
+                    "construction_robots": record.get("construction_robots"),
+                    "available_construction_robots": record.get("available_construction_robots"),
+                    "assigned_bots": record.get("assigned_bots"),
+                    "items_in_transit": record.get("items_in_transit"),
+                })
+            details = {
+                "owner": owner, "reservation_owner": material_owner, "plan_sha256": plan_hash,
+                "surface": surface, "force": force,
+                "pending": [{"entity": name, "position": list(pos)} for name, pos in outstanding],
+                "entities": entities, "diagnostics": diagnostics,
+                "progress": {
+                    "required": len(targets), "installed": len(built), "pending": len(pending),
+                    "unplaced": len(outstanding) - len(pending),
+                    "wait_seconds": now - started, "seconds_since_install": now - last_progress,
+                },
+            }
+            if submitted_hash is not None:
+                details["submitted_plan_sha256"] = submitted_hash
+            if coverage_blocked:
+                target = min(position for _, position in uncovered)
+                raise StuckError(
+                    f"{owner}: pending construction at {target} needs a covering roboport network",
+                    code="construction_coverage_required", classification="intended_difficulty",
+                    state="coverage_wait",
+                    details={**details, "purpose": "construction", "target": list(target)},
                 )
             if shortages:
                 emit(
@@ -288,23 +366,16 @@ def _await_bot_built_infrastructure(
                     )
                     + "; returning the bill to the mall"
                 )
-                raise MaterialShortage(owner, shortages, available)
-        if now >= deadline:
+                shortage = MaterialShortage(material_owner, shortages, available)
+                shortage.details.update(details)
+                raise shortage
             raise StuckError(
                 "bot-built infrastructure did not finish inside the construction "
                 "window: " + ", ".join(
-                    f"{entity}@{position}" for entity, position in pending[:8]
+                    f"{entity}@{position}" for entity, position in outstanding[:8]
                 ),
-                code="infrastructure_construction_wait",
-                classification="intended_difficulty", state="constructing",
-                details={
-                    "pending": [
-                        {"entity": entity, "position": list(position)}
-                        for entity, position in pending
-                    ],
-                    "owner": owner,
-                    "diagnostics": diagnostics,
-                },
+                code="infrastructure_construction_wait", classification="intended_difficulty",
+                state="constructing", details=details,
             )
         time.sleep(2.0)
 
@@ -591,6 +662,7 @@ def _submit(
     # material attempt may retry the same object later and must be converted
     # again so its synchronous infrastructure contract is not silently lost.
     from planners.fluid_machine_settings import complete_fluid_mirroring_settings
+    selected_plan = plan
     plan = complete_fluid_mirroring_settings(plan)
     forbidden = {"infinity-chest", "infinity-pipe", "electric-energy-interface"}
     for phase in plan.get("phases", []):
@@ -602,11 +674,31 @@ def _submit(
                 )
     direct_actions = [a for phase in plan.get("phases", []) for a in phase.get("actions", [])
                       if a.get("action_type") == "place_entity"]
+    from orchestrator.operation_invocations import plan_sha256
+    selected_hash = plan_sha256(selected_plan) if direct_actions else None
     if direct_actions and hasattr(client, "command"):
-        positions = tuple((a["position"]["x"], a["position"]["y"]) for a in direct_actions)
-        existing = live_base.entity_names_at(client, surface, positions)
-        for action, position in zip(direct_actions, positions):
-            if existing.get(position) == action["entity"]:
+        force = plan.get("force", "player")
+        targets = tuple((a["entity"], (a["position"]["x"], a["position"]["y"])) for a in direct_actions)
+        existing = live_base.construction_entity_states(client, surface, force, targets)
+        pending = tuple(target for target, state in existing.items() if state == "pending")
+        invocations = getattr(bridge, "operation_invocations", None)
+        if pending and invocations is not None and invocations.has_acknowledged_construction_wait(
+            name, selected_hash, surface, force, reservation_owner=material_owner,
+        ):
+            # Already-funded ghosts can have their items in flight. Observe
+            # the same construction before the material gate can rebill it.
+            try:
+                _await_bot_built_infrastructure(
+                    client, surface, force, pending, emit, owner=name,
+                    plan_hash=selected_hash, reservation_owner=material_owner,
+                )
+            except StuckError as error:
+                if error.code == "construction_coverage_required" and stage_coverage is not None:
+                    stage_coverage()
+                raise
+            existing = live_base.construction_entity_states(client, surface, force, targets)
+        for action, target in zip(direct_actions, targets, strict=True):
+            if existing[target] == "installed":
                 action["action_type"] = "configure_entity"
     # Chest inventories/request sections may not exist on ghosts. Apply those
     # settings only after bots build the actual entity; never revive it here.
@@ -737,10 +829,13 @@ def _submit(
                         client, surface, plan.get("force", "player"),
                     ),
                 )
-            _await_bot_built_infrastructure(
-                client, surface, plan.get("force", "player"),
-                converted_infrastructure, emit, owner=name,
-            )
+            if converted_infrastructure:
+                _await_bot_built_infrastructure(
+                    client, surface, plan.get("force", "player"),
+                    converted_infrastructure, emit, owner=name,
+                    plan_hash=selected_hash, reservation_owner=material_owner,
+                    submitted_hash=plan_sha256(plan),
+                )
             if pending_configuration:
                 configuration_plan = {
                     "surface": surface, "force": plan.get("force", "player"),

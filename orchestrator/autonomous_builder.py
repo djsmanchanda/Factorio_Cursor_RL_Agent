@@ -5661,10 +5661,11 @@ def build_conversion_stage(
                 _STEEL_STARTER_RESERVATION_PRIORITY if steel_starter else 50
             ),
         )
-    except StuckError:
-        _recover_partial_conversion_power(
-            client, bridge, surface, force, recipe, substation_position, emit,
-        )
+    except StuckError as error:
+        if error.code != "construction_coverage_required":
+            _recover_partial_conversion_power(
+                client, bridge, surface, force, recipe, substation_position, emit,
+            )
         raise
     _power_and_raise_stage(
         client, bridge, surface, force, recipe, plan, machine_positions,

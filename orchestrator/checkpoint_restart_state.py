@@ -109,6 +109,7 @@ def _files(path: Path, role: str) -> list[Path]:
 
 
 def _validate_research_labs(data: bytes) -> None:
+    from orchestrator.operation_invocations import plan_sha256
     from planners.plan_validation import validate_build_plan
 
     record = json.loads(data)
@@ -119,7 +120,9 @@ def _validate_research_labs(data: bytes) -> None:
         raise ValueError("Invalid owned research lab baseline or packets")
     committed = 0
     for packet in packets:
-        if not isinstance(packet, dict) or set(packet) - {"id", "count", "plan", "complete"}:
+        if not isinstance(packet, dict) or set(packet) - {
+            "id", "count", "plan", "complete", "construction_ack", "coverage_target",
+        }:
             raise ValueError("Invalid owned research lab packet")
         count, plan = packet.get("count"), packet.get("plan")
         if (type(count) is not int or not 1 <= count <= 6
@@ -138,6 +141,15 @@ def _validate_research_labs(data: bytes) -> None:
                 or any(sum(a["entity"] == entity for a in actions) != count
                        for entity in ("lab", "inserter", "requester-chest"))):
             raise ValueError("Invalid owned research lab placements")
+        ack = packet.get("construction_ack")
+        if "construction_ack" in packet and ack != plan_sha256(plan):
+            raise ValueError("Invalid owned research lab acknowledgement")
+        # Previously completed packets can lose coverage during a damage repair.
+        # Legacy completed packets predate the explicit acknowledgement digest.
+        if "coverage_target" in packet and (not (ack or packet.get("complete")) or packet["coverage_target"] not in [
+            [a["position"]["x"], a["position"]["y"]] for a in actions
+        ]):
+            raise ValueError("Invalid owned research lab coverage target")
         committed += count
         if committed > 256:
             raise ValueError("Owned research lab count exceeds controller limit")

@@ -1507,13 +1507,14 @@ def water_tiles(
 
 def ghost_blockages(
     client: RconClient, surface: str, force: str,
-    area: tuple[Point, Point] | None = None,
+    area: tuple[Point, Point] | None = None, *, include_assignments: bool = False,
 ) -> list[dict[str, object]]:
     """Explain why the remaining construction ghosts are not reviving.
 
     This is deliberately read-only.  It mirrors the mod's live ghost probe:
     coverage, construction-bot availability, the first required item, and
-    Factorio's own ghost-revival collision check are observed together.
+    Factorio's own ghost-revival collision check are observed together. Order
+    and cargo evidence is scoped to deployed robots in covering networks.
     """
     area_clause = ""
     if area is not None:
@@ -1522,9 +1523,37 @@ def ghost_blockages(
             ",area={{" + str(min_x) + "," + str(min_y) + "},{"
             + str(max_x) + "," + str(max_y) + "}}"
         )
+    robot_orders = (
+        "local function ghost_key(g) return string.format('%s|%.6f|%.6f',"
+        "g.ghost_name,g.position.x,g.position.y) end;"
+        "local scanned={};local function assignments(network) "
+        "local id=network.network_id or network;if scanned[id]~=nil then return scanned[id] end;"
+        "local ok,result=pcall(function() "
+        "local bots=network.construction_robots;if #bots>256 then return false end;"
+        "local by_target={};for _,robot in ipairs(bots) do "
+        "local seen={};for i,order in ipairs(robot.robot_order_queue) do "
+        "local target=order.target;local key=target and target.valid and target.type=='entity-ghost' and ghost_key(target);"
+        "if key and not seen[key] then seen[key]=true;local row=by_target[key] or {bots=0,cargo=0};"
+        "row.bots=row.bots+1;local item=order.item_to_place;"
+        "if row.cargo and i==1 and item then local inventory=robot.get_inventory(defines.inventory.robot_cargo);"
+        "row.cargo=inventory and row.cargo+math.min(item.count,inventory.get_item_count(item.name));"
+        "else row.cargo=false end;by_target[key]=row end end end;return by_target end);"
+        "scanned[id]=ok and result or false;return scanned[id] end;"
+        if include_assignments else ""
+    )
+    order_evidence = (
+        "local n_assigned,n_cargo=0,0;"
+        "for _,network in ipairs(networks) do local rows=assignments(network);"
+        "if not rows then n_assigned=false;n_cargo=false;break end;"
+        "local row=rows[ghost_key(g)];if row then n_assigned=n_assigned+row.bots;"
+        "n_cargo=n_cargo and row.cargo and n_cargo+row.cargo end end;"
+        "if n_assigned then assigned=tostring(n_assigned) end;"
+        "if n_cargo then cargo=tostring(n_cargo) end;"
+        if include_assignments else ""
+    )
     lua = (
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
-        "local out={};"
+        + robot_orders + "local out={};"
         "for _,g in pairs(s.find_entities_filtered{type='entity-ghost',force=f"
         + area_clause + "}) do "
         "local reason='pending';local netid='-';local bots='-';local free='-';"
@@ -1544,35 +1573,42 @@ def ghost_blockages(
         "end end end;table.sort(names);"
         "if #names>8 then for i=#names,9,-1 do table.remove(names,i) end end;"
         "if #names>0 then overlaps=table.concat(names,'~') end end end;"
-        "local ok,network=pcall(function() return s.find_logistic_network_by_position(g.position,f) end);"
-        "if not ok or not network then reason='out_of_construction_range' else "
-        "netid=tostring(network.network_id or '-');"
-        "local bots_ok,all_bots=pcall(function() return network.all_construction_robots end);"
-        "if bots_ok then bots=tostring(all_bots) end;"
-        "local free_ok,free_bots=pcall(function() return network.available_construction_robots end);"
-        "if free_ok then free=tostring(free_bots) end;"
-        "if not bots_ok or all_bots==0 then reason='no_construction_robots' else "
-        "local proto_ok,proto=pcall(function() return g.ghost_prototype end);"
-        "if proto_ok and proto and proto.items_to_place_this and proto.items_to_place_this[1] then "
-        "local item=proto.items_to_place_this[1];item_name=item.name;"
-        "need=tostring(item.count or 1);"
-        "local have_ok,have=pcall(function() return network.get_item_count(item.name) end);"
-        "if have_ok then stock=tostring(have);if have < (item.count or 1) then "
-        "reason='missing_material:'..item.name..':'..need..':'..stock end end end;"
-        "if reason=='pending' and revive_ok and not revive then "
-        "reason='placement_blocked' end;"
-        "if reason=='pending' and free_ok and free_bots==0 then "
-        "reason='no_available_construction_robots' end end end;"
-        "out[#out+1]=string.format('%.1f|%.1f|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s',"
+        "local proto=g.ghost_prototype;"
+        "local item=proto.items_to_place_this and proto.items_to_place_this[1];"
+        "if item then item_name=item.name;need=tostring(item.count or 1) end;"
+        "local covered='-';local assigned='-';local cargo='-';"
+        "local ok,networks=pcall(function() "
+        "return s.find_logistic_networks_by_construction_area(g.position,f) end);"
+        "if not ok or not networks then reason='construction_coverage_unknown' "
+        "elseif #networks==0 then covered='0';reason='out_of_construction_range' else "
+        "covered='1';if #networks==1 then netid=tostring(networks[1].network_id or '-') end;"
+        "local all_bots,free_bots,most_stock=0,0,0;"
+        "for _,network in pairs(networks) do "
+        "local total_ok,total=pcall(function() return network.all_construction_robots end);"
+        "all_bots=all_bots and total_ok and type(total)=='number' and all_bots+total;"
+        "local free_ok,n=pcall(function() return network.available_construction_robots end);"
+        "free_bots=free_bots and free_ok and type(n)=='number' and free_bots+n;"
+        "if item then local have_ok,have=pcall(function() return network.get_item_count(item.name) end);"
+        "most_stock=most_stock and have_ok and type(have)=='number' and math.max(most_stock,have) end end;"
+        "if all_bots then bots=tostring(all_bots) end;"
+        "if free_bots then free=tostring(free_bots) end;"
+        "if item and most_stock then stock=tostring(most_stock) end;"
+        "if all_bots==0 then reason='no_construction_robots' "
+        "elseif item and most_stock and most_stock < (item.count or 1) then "
+        "reason='missing_material:'..item_name..':'..need..':'..stock "
+        "elseif revive_ok and not revive then reason='placement_blocked' "
+        "elseif free_bots==0 then reason='no_available_construction_robots' end;"
+        + order_evidence + "end;"
+        "out[#out+1]=string.format('%.6f|%.6f|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s',"
         "g.position.x,g.position.y,g.ghost_name,reason,netid,bots,free,item_name,"
-        "need,stock,can_revive,overlaps) end;"
+        "need,stock,can_revive,overlaps,covered,assigned,cargo) end;"
         "rcon.print(table.concat(out,';'))"
     )
     raw = _sc(client, lua)
     records: list[dict[str, object]] = []
     for record in raw.split(";"):
         fields = record.split("|")
-        if len(fields) not in {4, 10, 12}:
+        if len(fields) not in {4, 10, 12, 13, 15}:
             continue
         try:
             position = (float(fields[0]), float(fields[1]))
@@ -1605,6 +1641,12 @@ def ghost_blockages(
                 detail["can_revive"] = fields[10] == "1"
             if fields[11] != "-":
                 detail["overlap_entities"] = fields[11].split("~")
+        if len(fields) >= 13:
+            detail["construction_covered"] = {"0": False, "1": True}.get(fields[12])
+        if len(fields) == 15:
+            for key, value in zip(("assigned_bots", "items_in_transit"), fields[13:], strict=True):
+                if value.isdigit():
+                    detail[key] = int(value)
         if reason.startswith("missing_material:"):
             _, item, required, available = reason.split(":", 3)
             detail.update({
@@ -2426,9 +2468,32 @@ def plan_construction_status(
             name = action["tile" if tile else "entity"]
             x, y = action["position"]["x"], action["position"]["y"]
             placements[(tile, name, x, y)] = {"tile": tile, "name": name, "x": x, "y": y}
+    states = _construction_placement_states(client, surface, force, list(placements.values()))
+    result = {key: {} for key in ("required", "installed", "pending", "unplaced", "remaining")}
+    for action, state in zip(placements.values(), states, strict=True):
+        name = action["name"]
+        for key in ("required", state) + (() if state == "installed" else ("remaining",)):
+            result[key][name] = result[key].get(name, 0) + 1
+    return result
+
+
+def construction_entity_states(
+    client: RconClient, surface: str, force: str,
+    placements: Sequence[tuple[str, Point]],
+) -> dict[tuple[str, Point], str]:
+    """Return exact force-owned ghost or installed state for each placement."""
+    targets = [{"tile": False, "name": name, "x": x, "y": y}
+               for name, (x, y) in placements]
+    states = _construction_placement_states(client, surface, force, targets)
+    return dict(zip(placements, states, strict=True))
+
+
+def _construction_placement_states(
+    client: RconClient, surface: str, force: str, placements: Sequence[dict],
+) -> list[str]:
     if not placements:
-        return {key: {} for key in ("required", "installed", "pending", "unplaced", "remaining")}
-    payload = json.dumps(list(placements.values()), separators=(",", ":"), allow_nan=False)
+        return []
+    payload = json.dumps(placements, separators=(",", ":"), allow_nan=False)
     lua = (
         f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
         "local out={};for _,a in ipairs(helpers.json_to_table(" + json.dumps(payload) + ")) do "
@@ -2439,8 +2504,10 @@ def plan_construction_status(
         "for _,e in pairs(s.find_entities_filtered{name=a.name,position=p,radius=0.05,force=f}) do "
         "if e.type~='entity-ghost' and math.abs(e.position.x-a.x)<0.01 "
         "and math.abs(e.position.y-a.y)<0.01 then state='installed';break end end;"
-        "if state~='installed' and #s.find_entities_filtered{type='entity-ghost',ghost_name=a.name,"
-        "position=p,radius=0.05,force=f}>0 then state='pending' end end;"
+        "if state~='installed' then for _,g in pairs(s.find_entities_filtered{"
+        "type='entity-ghost',ghost_name=a.name,position=p,radius=0.05,force=f}) do "
+        "if math.abs(g.position.x-a.x)<0.01 and math.abs(g.position.y-a.y)<0.01 "
+        "then state='pending';break end end end end;"
         "out[#out+1]=state end;rcon.print(helpers.table_to_json(out))"
     )
     try:
@@ -2450,12 +2517,7 @@ def plan_construction_status(
     if (not isinstance(states, list) or len(states) != len(placements)
             or any(state not in {"installed", "pending", "unplaced"} for state in states)):
         raise TelemetryError("incomplete selected-plan construction survey")
-    result = {key: {} for key in ("required", "installed", "pending", "unplaced", "remaining")}
-    for action, state in zip(placements.values(), states, strict=True):
-        name = action["name"]
-        for key in ("required", state) + (() if state == "installed" else ("remaining",)):
-            result[key][name] = result[key].get(name, 0) + 1
-    return result
+    return states
 
 
 def stock_capped_mall_positions(client: RconClient, surface: str, force: str, recipe: str) -> list[Point]:
