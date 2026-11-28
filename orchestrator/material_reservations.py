@@ -4,14 +4,14 @@
 from __future__ import annotations
 
 import copy
-
 import json
 import math
 import os
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Collection, Mapping, Sequence
+from typing import Collection, Iterator, Mapping, Sequence
 
 from planners.recipe_data import LINE_RECIPES
 
@@ -398,6 +398,22 @@ class MaterialReservationLedger:
         )
         temporary.replace(self.path)
 
+    @contextmanager
+    def _persist_update(self, *, advance_revision: bool = True) -> Iterator[None]:
+        # Projects are replaced, and bootstrap supply records are assigned whole.
+        # A failed write must leave the current runner in the same state as a reload.
+        snapshot = (self.projects.copy(), self.bootstrap_supply.copy(), self.dependency_budget,
+                    self.dependency_claimants, self.revision)
+        try:
+            yield
+            if advance_revision:
+                self.revision += 1
+            self._save()
+        except Exception:
+            (self.projects, self.bootstrap_supply, self.dependency_budget,
+             self.dependency_claimants, self.revision) = snapshot
+            raise
+
     def bootstrap_supply_applied(self, profile: str) -> bool:
         return profile in self.bootstrap_supply
 
@@ -414,12 +430,11 @@ class MaterialReservationLedger:
         }
         if set(normalized_inserted) - set(normalized_targets):
             raise MaterialReservationError("Inserted bootstrap item is outside its targets")
-        self.bootstrap_supply[profile] = {
-            "targets": normalized_targets,
-            "inserted": dict(sorted(normalized_inserted.items())),
-        }
-        self.revision += 1
-        self._save()
+        with self._persist_update():
+            self.bootstrap_supply[profile] = {
+                "targets": normalized_targets,
+                "inserted": dict(sorted(normalized_inserted.items())),
+            }
 
     def set_dependency_budget(
         self, targets: Mapping[str, int], *,
@@ -448,10 +463,9 @@ class MaterialReservationLedger:
             and new_claimants == self.dependency_claimants
         ):
             return
-        self.dependency_budget = new_budget
-        self.dependency_claimants = new_claimants
-        self.revision += 1
-        self._save()
+        with self._persist_update():
+            self.dependency_budget = new_budget
+            self.dependency_claimants = new_claimants
 
     def clear_dependency_budget(self) -> None:
         self.set_dependency_budget({}, claimants=())
@@ -663,25 +677,18 @@ class MaterialReservationLedger:
                 existing.depends_on if existing is not None else ()
             ),
         )
-        previous = self.projects.copy()
-        if compact_cell is not None:
-            for other in self.projects.values():
-                claim = other.compact_cell
-                if (other.project_id != project_id and other.target_item == target_item and self._active(other)
-                        and other.state != "constructing" and claim is not None
-                        and claim.demand_slot == compact_cell.demand_slot and not claim.dispatch_started):
-                    self.projects[other.project_id] = replace(
-                        other, state="failed", reserved={}, eta_seconds={}, revision=other.revision + 1,
-                    )
-        self.projects[project_id] = project
-        self._rebalance(stock)
-        self.revision += 1
-        try:
-            self._save()
-        except OSError:
-            self.projects = previous
-            self.revision -= 1
-            raise
+        with self._persist_update():
+            if compact_cell is not None:
+                for other in self.projects.values():
+                    claim = other.compact_cell
+                    if (other.project_id != project_id and other.target_item == target_item and self._active(other)
+                            and other.state != "constructing" and claim is not None
+                            and claim.demand_slot == compact_cell.demand_slot and not claim.dispatch_started):
+                        self.projects[other.project_id] = replace(
+                            other, state="failed", reserved={}, eta_seconds={}, revision=other.revision + 1,
+                        )
+            self.projects[project_id] = project
+            self._rebalance(stock)
         return self.projects[project_id]
 
     def begin_compact_dispatch(self, project_id: str) -> None:
@@ -690,17 +697,11 @@ class MaterialReservationLedger:
         claim = project.compact_cell if project is not None else None
         if claim is None or claim.dispatch_started or not self._active(project):
             return
-        self.projects[project_id] = replace(
-            project, state="constructing", compact_cell=replace(claim, dispatch_started=True),
-            revision=project.revision + 1,
-        )
-        self.revision += 1
-        try:
-            self._save()
-        except OSError:
-            self.projects[project_id] = project
-            self.revision -= 1
-            raise
+        with self._persist_update():
+            self.projects[project_id] = replace(
+                project, state="constructing", compact_cell=replace(claim, dispatch_started=True),
+                revision=project.revision + 1,
+            )
 
     def release_placed_hardware(
         self, project_id: str, installed: Mapping[str, int], owed: Mapping[str, int],
@@ -736,23 +737,16 @@ class MaterialReservationLedger:
         required = {item: count for item, count in required.items() if count > 0}
         total = Counter(project.released_hardware)
         total.update(released)
-        previous = self.projects.copy()
-        self.projects[project_id] = replace(
-            project, required=required,
-            reserved={item: min(count, required[item]) for item, count in project.reserved.items() if item in required},
-            source_producers={item: project.source_producers.get(item) for item in required},
-            expected_rates={item: project.expected_rates.get(item) for item in required},
-            eta_seconds={item: value for item, value in project.eta_seconds.items() if item in required},
-            released_hardware=dict(sorted(total.items())), revision=project.revision + 1,
-        )
-        self._rebalance(stock)
-        self.revision += 1
-        try:
-            self._save()
-        except OSError:
-            self.projects = previous
-            self.revision -= 1
-            raise
+        with self._persist_update():
+            self.projects[project_id] = replace(
+                project, required=required,
+                reserved={item: min(count, required[item]) for item, count in project.reserved.items() if item in required},
+                source_producers={item: project.source_producers.get(item) for item in required},
+                expected_rates={item: project.expected_rates.get(item) for item in required},
+                eta_seconds={item: value for item, value in project.eta_seconds.items() if item in required},
+                released_hardware=dict(sorted(total.items())), revision=project.revision + 1,
+            )
+            self._rebalance(stock)
         return released
 
     def stock_targets(self) -> dict[str, int]:
@@ -767,13 +761,12 @@ class MaterialReservationLedger:
     ) -> dict[str, int]:
         if project_id not in self.projects:
             raise MaterialReservationError(f"Unknown material project {project_id!r}")
-        self._rebalance(stock)
+        with self._persist_update(advance_revision=False):
+            self._rebalance(stock)
         project = self.projects[project_id]
         if not self._active(project):
-            self._save()
             return {}
         targets = self.stock_targets()
-        self._save()
         return {
             item: targets[item]
             for item, required in project.required.items()
@@ -849,39 +842,31 @@ class MaterialReservationLedger:
         project = self.projects.get(project_id)
         if project is None:
             return
-        self.projects[project_id] = replace(
-            project, state="constructing", revision=project.revision + 1,
-        )
-        self._rebalance(stock)
-        self.revision += 1
-        self._save()
+        with self._persist_update():
+            self.projects[project_id] = replace(
+                project, state="constructing", revision=project.revision + 1,
+            )
+            self._rebalance(stock)
 
     def complete(self, project_id: str) -> None:
         project = self.projects.get(project_id)
         if project is None or project.state == "completed":
             return
-        self.projects[project_id] = replace(
-            project, state="completed", reserved={}, eta_seconds={},
-            revision=project.revision + 1,
-        )
-        self.revision += 1
-        self._save()
+        with self._persist_update():
+            self.projects[project_id] = replace(
+                project, state="completed", reserved={}, eta_seconds={},
+                revision=project.revision + 1,
+            )
 
     def fail(self, project_id: str) -> None:
         project = self.projects.get(project_id)
         if project is None:
             return
-        self.projects[project_id] = replace(
-            project, state="failed", reserved={}, eta_seconds={},
-            revision=project.revision + 1,
-        )
-        self.revision += 1
-        try:
-            self._save()
-        except OSError:
-            self.projects[project_id] = project
-            self.revision -= 1
-            raise
+        with self._persist_update():
+            self.projects[project_id] = replace(
+                project, state="failed", reserved={}, eta_seconds={},
+                revision=project.revision + 1,
+            )
 
 
 def audit_reservations(ledger: MaterialReservationLedger) -> list[dict]:
