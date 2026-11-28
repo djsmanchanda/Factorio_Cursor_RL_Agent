@@ -6,6 +6,7 @@ import pytest
 from planners.steel_bootstrap import steel_seed, VECTORS
 from planners.plan_validation import validate_no_collisions, validate_build_plan
 from orchestrator import autonomous_builder as builder
+from orchestrator import construction_coverage
 from orchestrator.material_reservations import MaterialReservationLedger
 
 
@@ -85,6 +86,64 @@ def test_verified_iron_pioneer_output_breaks_steel_cycle(monkeypatch):
     assert builder._verified_iron_pioneer_output(
         client, "nauvis", (10.5, 10.5),
     ) is True
+
+
+def test_pioneer_seed_admission_protects_foreign_funded_hardware(tmp_path, monkeypatch):
+    stock = {"passive-provider-chest": 1, "medium-electric-pole": 2, "electric-furnace": 2,
+             "inserter": 2, "electric-mining-drill": 1}
+    ledger = MaterialReservationLedger(tmp_path / "script-output", episode_id="pioneer",
+                                       surface="nauvis", force="player")
+    ledger.declare("conversion_steel-plate", {"medium-electric-pole": 2}, stock, priority=100)
+    ledger.declare("funded_refinery", {"passive-provider-chest": 1}, stock)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    monkeypatch.setattr(construction_coverage, "active_material_ledger", lambda: ledger)
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_a: stock)
+    monkeypatch.setattr(construction_coverage, "_reservation_supply_estimates", lambda *_a: ({}, {}))
+    monkeypatch.setattr(builder, "_bootstrap_state", lambda *_a: SimpleNamespace(
+        lifecycle_state="provisioning", replacement_submitted=True, reservations={},
+    ))
+    monkeypatch.setattr(builder, "_verified_iron_pioneer_output", lambda *_a: True)
+    monkeypatch.setattr(builder.live_base, "run_silent_command", lambda *_a: "[]")
+    monkeypatch.setattr(builder.live_base, "occupied_tiles", lambda *_a: set())
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter_sites", lambda *_a, **_k: [
+        SimpleNamespace(drill_position=(12.5, 12.5), output_direction="east"),
+    ])
+    submissions = []
+    monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, _p, name, *_a, **_k: submissions.append(name))
+    monkeypatch.setattr(builder, "bring_stage_up", lambda *_a, **_k: None)
+    monkeypatch.setattr(builder, "_ensure_power_anchor_on_generated_network", lambda *_a, **_k: None)
+    monkeypatch.setattr(builder, "_diagnose_machines", lambda *_a, **_k: None)
+
+    def seed():
+        return builder._build_compact_steel_seed(object(), object(), "nauvis", "player",
+                                                 (0, 0), (0, 0), lambda _m: None)
+
+    before = ledger.projects.copy()
+    with pytest.raises(builder.MaterialShortage) as blocked:
+        seed()
+    assert blocked.value.stage == "compact_steel_seed_preflight"
+    assert blocked.value.details["material_allocation"]["passive-provider-chest"]["allocatable"] == 0
+    assert ledger.projects == before
+    assert not ledger.path.with_suffix(".steel-seed.json").exists()
+    assert not submissions
+
+    stock["passive-provider-chest"] += 1
+    assert seed() == (22.5, 12.5)
+    assert submissions == ["conversion_steel-plate"]
+    assert ledger.projects["funded_refinery"] == before["funded_refinery"]
+    assert ledger.projects["conversion_steel-plate"].reserved == {
+        "electric-furnace": 2, "electric-mining-drill": 1, "inserter": 2,
+        "medium-electric-pole": 2, "passive-provider-chest": 1,
+    }
+
+    # Reopening the exact seed plan does not restore a spent material claim.
+    ledger.complete("conversion_steel-plate")
+    stock["passive-provider-chest"] = 1
+    with pytest.raises(builder.MaterialShortage) as retry:
+        seed()
+    allocation = retry.value.details["material_allocation"]["passive-provider-chest"]
+    assert allocation["foreign_reservations"] == {"funded_refinery": 1}
+    assert submissions == ["conversion_steel-plate"]
 
 
 def test_steel_seed_adopts_legacy_reservation_without_taking_power_bridge_stock(tmp_path):

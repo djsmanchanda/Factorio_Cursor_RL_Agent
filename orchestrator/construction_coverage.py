@@ -404,6 +404,10 @@ def assert_affordable(
     }
     ledger = active_material_ledger()
     if ledger is not None:
+        if reservation_claimants and not reserve_project:
+            # A combined preview can exclude several packets' exact ghosts.
+            # Keep its temporary view of their commitments out of the ledger.
+            ledger = ledger.projection()
         project = ledger.projects.get(name)
         if project is not None and not ledger.project_is_active(name):
             project = None
@@ -439,10 +443,31 @@ def assert_affordable(
                 if available.get(item, 0) < count
             }
         if short_targets:
-            raise MaterialShortage(
+            shortage = MaterialShortage(
                 name, {item: count + pending.get(item, 0)
                        for item, count in short_targets.items()}, stock,
             )
+            if reservation_claimants and project is None:
+                # Combined preflights report a network restock target to the
+                # mall. Keep the actual plan bill and owner allocations too.
+                shortage.details["material_allocation"] = {
+                    item: {
+                        "plan_required": required[item],
+                        "allocatable": available.get(item, 0),
+                        "transferable": stock.get(item, 0),
+                        "foreign_pending": pending.get(item, 0),
+                        "foreign_reservations": {
+                            other.project_id: other.reserved[item]
+                            for other in ledger.projects.values()
+                            if other.project_id not in claimant_names
+                            and ledger.project_is_active(other.project_id)
+                            and other.reserved.get(item, 0) > 0
+                        },
+                    }
+                    for item in short_targets
+                }
+                shortage.details["reservation_claimants"] = sorted(claimant_names)
+            raise shortage
         emit(
             f"  {name}: material reservation ok "
             f"({sum(required.values())} ghost items allocated)"

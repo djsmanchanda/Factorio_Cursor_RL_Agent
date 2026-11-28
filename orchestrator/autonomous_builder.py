@@ -5027,25 +5027,28 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     """Fund and remember a belt-side seed, falling back to direct mining."""
     from planners.steel_bootstrap import steel_seed, VECTORS
     state = _bootstrap_state("iron-plate")
-    if state is None:
-        raise ProductionPrerequisiteDeferred(
-            "compact steel waits for verified iron production and starter retirement",
-            code="steel_iron_retirement_wait", state="retiring",
-        )
-    if state.lifecycle_state != "released":
+    if state is None or state.lifecycle_state != "released":
         # The iron replacement needs medium poles, while the steel seed makes
         # the steel that replenishes those poles. Once the exact replacement
         # has been submitted and its temporary pioneer provider has delivered
         # iron, let the fenced two-pole steel seed break that cycle. Retirement
         # still waits for the replacement's own first-output lifecycle proof.
-        if (
-            state.lifecycle_state == "pioneer"
-            or not getattr(state, "replacement_submitted", False)
-            or not _verified_iron_pioneer_output(client, surface, provider)
-        ):
+        lifecycle = state.lifecycle_state if state is not None else None
+        submitted = lifecycle not in {None, "pioneer"} and getattr(state, "replacement_submitted", False)
+        if not submitted or not _verified_iron_pioneer_output(client, surface, provider):
+            condition = (
+                "verified iron in the pioneer provider" if submitted
+                else "submission of the owned iron replacement"
+            )
             raise ProductionPrerequisiteDeferred(
-                "compact steel waits for verified iron production and starter retirement",
+                f"compact steel waits for {condition} or verified starter retirement",
                 code="steel_iron_retirement_wait", state="retiring",
+                details={
+                    "iron_replacement_owner": "modular_iron-plate_refinery",
+                    "iron_lifecycle": lifecycle,
+                    "replacement_submitted": submitted,
+                    "waiting_for": condition,
+                },
             )
         emit(
             "  STEEL STARTER CYCLE BREAK: using verified iron pioneer output "
@@ -5125,6 +5128,14 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
                              "belt_rejections": rejections, "mined_fallback": fallback},
                 )
         plan.update(surface=surface, force=force)
+    if state.lifecycle_state != "released":
+        # A saved packet identifies the site. Its materials may have changed
+        # owners since the last attempt, so check before reserving on retry too.
+        assert_affordable(
+            client, surface, force, plan, "compact_steel_seed_preflight", emit,
+            reservation_claimants=(steel_project,),
+        )
+    if not reused:
         assert_affordable(client, surface, force, plan, steel_project, emit, reserve_project=True,
                           reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
         path.write_text(json.dumps(plan, sort_keys=True))
