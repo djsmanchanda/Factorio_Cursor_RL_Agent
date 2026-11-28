@@ -2,6 +2,12 @@
 
 # Laya current evidence index
 
+## 2026-11-28 23:36 IST — spectator review and new C0 validations
+
+Starship admitted the native power-centre comparison at `30f2c74e` and `0f65b598` for nine matched seeds, 100100–100108. Miniship admitted the common finite-batch control, vertical mall packing, and conversion input resumption at `7152f26c` for nine matched seeds, 100200–100208. Both treatment switches appeared in their respective runner logs and the Miniship servers verified the guarded chest configuration capability. Starship's admission pause is 23:53 IST and its cleanup is scheduled before 02:00 IST on November 29. The Miniship deadline is 18:00 IST on November 29. [Matched experiments and receipts](../../data/laya-orchestration/weekly-structural-20261128/post-observation/results.md)
+
+The preceding Starship loan validation earned strict C6 on 7/9 control versus 0/9 treatment. Miniship idle-lab validation earned C6 on 6/9 versus 5/9. Each control earned strict C7/C8 on 1/9, and each treatment on 0/9. Miniship C0 control seed 99505 consumed six of each pack and registered 6.6 of 2,000 MP4 units. Both earlier continuations remain held. [Starship results](../../data/laya-orchestration/weekly-structural-20261128/post-observation_helper_runs/starship.md) · [Miniship results](../../data/laya-orchestration/weekly-structural-20261128/post-observation_helper_runs/miniship.md)
+
 ## 2026-11-28 18:23 IST — matched C0 validation on both hosts
 
 Both controllers admitted their first treatment world at revision `13017cd7` on disposable Factorio 2.1.25. Both live servers returned the expected executor capabilities. Each comparison uses the finite-batch control, nine paired validation seeds and a separately frozen 51-pair continuation. The host controller reviews native outcomes and physical cleanup before release.

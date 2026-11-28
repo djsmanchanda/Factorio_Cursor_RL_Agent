@@ -312,3 +312,7 @@ The opt-in continuation offers the remaining feed work on an installed, acknowle
 ## 2026-11-28 23:32 IST — guarded quad mall packing candidate
 
 The opt-in allocator adds funded vertical assemblers around the first two paired requesters and reuses each horizontal provider with item-specific stock gates. Replay reached eight assemblers with two requesters and four providers and rejected a replaced unit before any settings changed. A separate Factorio 2.1.25 fixture verified all eight machines crafting and all four providers receiving output. A future matched comparison needs a fresh Python freeze and the same updated executor in both arms. [Quad mall packing variant](docs/rl/laya_variants/ops-ladder-post-ac-finite-batch-quad-mall-packing.json)
+
+## 2026-11-28 23:36 IST — native grid, mall packing and conversion feed cohorts admitted
+
+Terra's cross-host review and the watched save identified a false substation wait and two unserved steel inputs. The 2.1.25 grid fix found the installed entity on the saved factory. A separate native fixture supported eight working assemblers on two requesters and four providers. The integrated release passed 2,510 fast and policy tests with one skip. Starship admitted both grid arms, and Miniship admitted control and both individual treatments with verified executor capability. Review each of the 45 planned jobs at closure. [Results and campaign handoff](docs/rl/Laya_Current_Handoff.md#2026-11-28-2336-ist--spectator-review-and-new-c0-validations)
