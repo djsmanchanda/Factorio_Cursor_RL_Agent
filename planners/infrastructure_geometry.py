@@ -16,6 +16,13 @@ def native_power_position(name: str, x: float, y: float) -> Point:
     return x, y
 
 
+def native_construction_position(name: str, x: float, y: float) -> Point:
+    """Exact native centre for construction prototypes with a known snap."""
+    if name == "passive-provider-chest":
+        return math.floor(x) + 0.5, math.floor(y) + 0.5
+    return native_power_position(name, x, y)
+
+
 def distance(a: Point, b: Point) -> float:
     return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
 

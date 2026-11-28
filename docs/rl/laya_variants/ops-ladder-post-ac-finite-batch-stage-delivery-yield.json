@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-post-ac-finite-batch-stage-delivery-yield",
+  "description": "Lets a selected operation yield after observing that its funded stage delivery provider is still pending, so other work can proceed before this stage retries the same provider.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_stage_delivery_yield": true
+  }
+}

@@ -1743,6 +1743,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     session.ops_dedicated_science_lines = settings.ops_dedicated_science_lines
     session.conversion_input_resume_enabled = settings.ops_conversion_input_resume
+    session.stage_delivery_yield_enabled = settings.ops_stage_delivery_yield
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
@@ -1778,6 +1779,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
             ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
+            ("ops_stage_delivery_yield", settings.ops_stage_delivery_yield),
             ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),

@@ -49,3 +49,25 @@ def test_historical_power_receipts_keep_their_identity_and_exact_state(monkeypat
     ])
     assert construction_coverage._construction_ghost_diagnostics(None, "nauvis", "player", [placements[3]]) == [
         {"entity": "substation", "position": [4, -7.5], "reason": "pending"}]
+
+
+def test_historical_sulfur_delivery_uses_the_exact_native_chest(monkeypatch):
+    name = "passive-provider-chest"
+    submitted = (name, (-318.5, -44.0))
+    adjacent = (name, (-318.5, -45.0))
+    normalized = (-318.5, -43.5)
+
+    def exact_read(_client, _surface, _force, targets):
+        return ["installed" if (a["x"], a["y"]) == normalized else "unplaced" for a in targets]
+
+    monkeypatch.setattr(live_base, "_construction_placement_states", exact_read)
+    assert live_base.construction_entity_states(None, "nauvis", "player", [submitted, adjacent]) == {
+        submitted: "installed", adjacent: "unplaced",
+    }
+    monkeypatch.setattr(live_base, "ghost_blockages", lambda *a, **kw: [
+        {"entity": name, "position": normalized, "reason": "pending"},
+        {"entity": name, "position": (-318.5, -44.5), "reason": "pending"},
+    ])
+    assert construction_coverage._construction_ghost_diagnostics(None, "nauvis", "player", [submitted]) == [
+        {"entity": name, "position": list(submitted[1]), "reason": "pending"},
+    ]

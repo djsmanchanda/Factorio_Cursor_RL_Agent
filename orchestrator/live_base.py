@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from orchestrator import operation_facts, resource_patches
-from planners.infrastructure_geometry import native_power_position
+from planners.infrastructure_geometry import native_construction_position
 from planners.transport_occupancy import Occupant, OccupantIdentity, RouteOccupancy
 from planners.recipe_data import DRILL_MINING_AREAS, drill_mining_reach
 from tools.rcon_client import RconClient
@@ -2546,7 +2546,7 @@ def pending_construction_items(
     """Remaining entity-ghost bill, optionally excluding an exact retried plan."""
     exclusions = ""
     if exclude:
-        payload = json.dumps([[name, *native_power_position(name, *position)] for name, position in exclude])
+        payload = json.dumps([[name, *native_construction_position(name, *position)] for name, position in exclude])
         exclusions = (
             "local excluded={};local function key(name,p) return name..':'.."
             "string.format('%.6f:%.6f',p.x,p.y) end;"
@@ -2586,7 +2586,7 @@ def plan_construction_status(
             name = action["tile" if tile else "entity"]
             x, y = action["position"]["x"], action["position"]["y"]
             if not tile:
-                x, y = native_power_position(name, x, y)
+                x, y = native_construction_position(name, x, y)
             placements[(tile, name, x, y)] = {"tile": tile, "name": name, "x": x, "y": y}
     states = _construction_placement_states(client, surface, force, list(placements.values()))
     result = {key: {} for key in ("required", "installed", "pending", "unplaced", "remaining")}
@@ -2604,7 +2604,7 @@ def construction_entity_states(
     """Return exact force-owned ghost or installed state for each placement."""
     targets = []
     for name, position in placements:
-        x, y = native_power_position(name, *position)
+        x, y = native_construction_position(name, *position)
         targets.append({"tile": False, "name": name, "x": x, "y": y})
     states = _construction_placement_states(client, surface, force, targets)
     return dict(zip(placements, states, strict=True))

@@ -21,6 +21,8 @@ PACKS = dict.fromkeys(("automation-science-pack", "logistic-science-pack",
 # Run 07, decision 345, layout_525137.json.
 # The archived request was (-36, -32.5). New plans use the native 2x2 centre.
 SUBSTATION = ("substation", (-36, -32))
+# C0 guided_reference s98806, decision 509, layout_680672.json.
+SULFUR_PROVIDER = ("passive-provider-chest", (-318.5, -43.5))
 
 
 class ConstructionReplay:
@@ -304,6 +306,115 @@ def test_substation_through_submission(monkeypatch, tmp_path, build_at, uncovere
     assert set(replay.placements.values()) == {1}
     assert replay.stock["substation"] == 0
     assert services == ["power", "feeds"]
+
+
+@pytest.mark.parametrize("enabled,build_at,delivery_at,alternative_at", [
+    (False, 1570 / 120, 14, 14), (True, 1570 / 120, 14, 10),
+    (True, 26, 26, 10), (True, 274 / 120, 4, 4),
+])
+def test_funded_sulfur_delivery_uses_one_native_provider(
+    monkeypatch, tmp_path, enabled, build_at, delivery_at, alternative_at,
+):
+    from orchestrator.operation_invocations import Invocations
+    from orchestrator.operation_session import DeterministicSession
+
+    replay = ConstructionReplay(monkeypatch)
+    provider, position = SULFUR_PROVIDER
+    replay.stock.update({provider: 1, "pipe": 18})
+    ledger = MaterialReservationLedger(tmp_path, episode_id="s98806", surface="nauvis", force="player")
+    monkeypatch.setattr(material_reservations, "_ACTIVE_LEDGER", ledger)
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.client, session.bridge, session.emit = replay.client, replay.bridge, lambda _: None
+    session.stage_delivery_yield_enabled = enabled
+    session._maintain_mall = lambda: None
+    session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, "s98806")
+    events = []
+    surveys = []
+    stage_name = "sulfur stage"
+
+    def find_site(*_args):
+        surveys.append(replay.clock)
+        # The live planner handed back the off-grid y of the historical receipt.
+        return [(provider, -318.5, -44.0)]
+
+    def build(authorization, plan):
+        report = replay.build(authorization, plan)
+        assert replay.states == {SULFUR_PROVIDER: "pending"}
+        replay.construct_at[SULFUR_PROVIDER] = build_at
+        replay.stock[provider] -= 1  # The assigned robot has taken its reserved item.
+        replay.in_transit.add(SULFUR_PROVIDER)
+        path = tmp_path / "sulfur-layout.json"
+        path.write_text(json.dumps(report))
+        return path
+
+    def transfer(_client, _surface, item, count, destination):
+        assert item == "pipe" and destination == position
+        assert replay.states[SULFUR_PROVIDER] == "installed"
+        events.append(("delivery", replay.clock))
+        return count
+
+    def alternative():
+        events.append(("independent work", replay.clock))
+        replay.advance(2)
+        replay.stock["medium-electric-pole"] += 3
+        return {"ok": True, "code": "ok"}
+
+    replay.bridge.build_layout = build
+    monkeypatch.setattr(cc, "load_json", lambda path: json.loads(path.read_text()))
+    monkeypatch.setattr(live_base, "nearest_container", lambda *_a, **_k: None)
+    monkeypatch.setattr(live_base, "chained_clear_spots", find_site)
+    monkeypatch.setattr(live_base, "network_item_count", lambda *_a: 0)
+    monkeypatch.setattr(live_base, "transferable_item_count", lambda *_a: 16)
+    monkeypatch.setattr(live_base, "logistic_networks_covering", lambda *_a: (1, 1))
+    monkeypatch.setattr(live_base, "transfer_stock", transfer)
+    monkeypatch.setattr(ab, "ensure_logistic_coverage", lambda *_a: None)
+    monkeypatch.setattr(live_base, "ghost_blockages", lambda *_a, **_k: [{
+        "entity": provider, "position": position, "item": provider, "required": 1,
+        "reason": f"missing_material:{provider}:1:0", "construction_covered": True,
+        "network_item_count": 0, "construction_robots": 1, "available_construction_robots": 0,
+        "assigned_bots": 1, "items_in_transit": 1,
+    }])
+
+    def sulfur():
+        return {"ok": ab._apply_remedy(
+            replay.client, replay.bridge, "nauvis", "player", stage_name, "materials:pipe:1",
+            "pipe shortage", (-312.5, -28.5), (-302, -16), [], [], None, session.emit,
+        )}
+
+    session._operations = lambda: {"produce": sulfur, "alternative": alternative}
+    outcome = session.run("produce")
+    if enabled and build_at > 10:
+        assert outcome["code"] == "infrastructure_construction_wait" and not outcome["ok"]
+        receipt = outcome["details"]
+        assert receipt["background_construction"] and receipt["progress"]["wait_seconds"] == 10
+        assert receipt["entities"][0]["items_in_transit"] == 1
+        assert ledger.projects[receipt["owner"]].state == "constructing"
+        assert session.run("alternative")["ok"]
+        assert events == [("independent work", 10)]
+        assert replay.states[SULFUR_PROVIDER] == "pending"
+        # Reopen durable receipts and retry while the original robot still carries the last chest.
+        session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, "s98806")
+        ledger = MaterialReservationLedger(tmp_path, episode_id="s98806", surface="nauvis", force="player")
+        monkeypatch.setattr(material_reservations, "_ACTIVE_LEDGER", ledger)
+        stage_name = "existing sulfur stage"
+        retry = session.run("produce")
+        if build_at > 22:
+            assert retry["code"] == "infrastructure_construction_wait"
+            assert retry["details"]["plan_sha256"] == receipt["plan_sha256"]
+            assert retry["details"]["submitted_plan_sha256"] == receipt["submitted_plan_sha256"]
+            assert replay.clock == 22
+            assert session.run("produce")["ok"]
+        else:
+            assert retry["ok"]
+    else:
+        assert outcome["ok"]
+        assert session.run("alternative")["ok"]
+    assert ("delivery", delivery_at) in events
+    assert ("independent work", alternative_at) in events
+    assert replay.stock["medium-electric-pole"] == 4
+    assert replay.placements == {SULFUR_PROVIDER: 1}
+    assert len(replay.funding_checks) == 1 and surveys == [0]
+    assert list(ledger.projects.values())[0].state == "completed"
 
 
 @pytest.mark.lua

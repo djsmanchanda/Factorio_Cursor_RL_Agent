@@ -136,6 +136,7 @@ class Settings:
     ops_district_clearance: bool = False
     ops_loan_input_recovery: bool = False
     ops_conversion_input_resume: bool = False
+    ops_stage_delivery_yield: bool = False
     ops_research_supply_deficit: bool = False
     ops_dedicated_science_lines: bool = False
     ops_supply_construction_ghosts: bool = False

@@ -326,7 +326,7 @@ def test_mine_material_delivery_stays_outside_its_growth_envelope(monkeypatch) -
     )
 
     position = submitted[0]["phases"][0]["actions"][0]["position"]
-    assert (position["x"], position["y"]) == (32.0, -30.0)
+    assert (position["x"], position["y"]) == (32.5, -29.5)
 
 
 def test_refinery_material_delivery_stays_outside_its_plan_area(monkeypatch) -> None:
@@ -360,7 +360,7 @@ def test_refinery_material_delivery_stays_outside_its_plan_area(monkeypatch) -> 
     )
 
     position = submitted[0]["phases"][0]["actions"][0]["position"]
-    assert (position["x"], position["y"]) == (77.0, -3.0)
+    assert (position["x"], position["y"]) == (77.5, -2.5)
 
 
 def test_material_remedy_does_not_place_an_empty_stage_provider(monkeypatch) -> None:
