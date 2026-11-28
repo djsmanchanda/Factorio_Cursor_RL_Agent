@@ -175,6 +175,9 @@ _SOURCE_TRIPWIRE_NODE_FRAGMENTS = {
 _ISOLATED_MUTABLE_STATE = {
     "planners.recipe_data": ("LINE_RECIPES",),
     "orchestrator.autonomous_builder": (
+        "_BOOTSTRAP_DISTRICT_LEDGER",
+        "_MATERIAL_RESERVATION_LEDGER",
+        "_BOOTSTRAP_WORK_LEDGER",
         "_STAGE_DELIVERY_PROVIDERS",
         "_REFINERY_SITE_RESERVATIONS",
         "_TRANSFERABLE_WAITS",
@@ -215,6 +218,7 @@ _ISOLATED_MUTABLE_STATE = {
     ),
     "orchestrator.resource_patches": ("_PATCH_CACHE",),
     "orchestrator.mall_builder": ("_OWNED_OVERFLOW_CACHE",),
+    "orchestrator.material_reservations": ("_ACTIVE_LEDGER",),
     "orchestrator.session_semantics": ("_operation_session_active", "_main_session_integrate_semantics"),
     "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),
     "orchestrator.construction_coverage": (
