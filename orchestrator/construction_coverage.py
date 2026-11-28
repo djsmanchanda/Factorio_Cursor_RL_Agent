@@ -23,7 +23,7 @@ from orchestrator.power_district import append_plan_reservation
 from orchestrator.roboport_placement import clear_chain_positions
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
-from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route
+from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route, native_power_position
 from planners.plan_validation import ENTITY_FOOTPRINTS
 from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
 from planners.sandbox_infrastructure import build_layout_authorization
@@ -211,13 +211,15 @@ def _construction_ghost_diagnostics(
 ) -> list[dict[str, object]]:
     if not pending:
         return []
-    xs, ys = zip(*(position for _, position in pending), strict=True)
+    requested = {(name, native_power_position(name, *pos)): pos for name, pos in pending}
+    xs, ys = zip(*(pos for _, pos in requested), strict=True)
     area = ((min(xs) - 1.0, min(ys) - 1.0), (max(xs) + 1.0, max(ys) + 1.0))
-    wanted = set(pending)
-    return [
-        record for record in live_base.ghost_blockages(client, surface, force, area, include_assignments=True)
-        if (record.get("entity"), tuple(record.get("position", ()))) in wanted
-    ]
+    diagnostics = []
+    for record in live_base.ghost_blockages(client, surface, force, area, include_assignments=True):
+        key = record.get("entity"), tuple(record.get("position", ()))
+        if key in requested:
+            diagnostics.append({**record, "position": list(requested[key])})
+    return diagnostics
 
 
 def _owner_construction_stock(
@@ -700,6 +702,8 @@ def _submit(
         for action, target in zip(direct_actions, targets, strict=True):
             if existing[target] == "installed":
                 action["action_type"] = "configure_entity"
+                pos = action["position"]
+                pos["x"], pos["y"] = native_power_position(target[0], *target[1])
     # Chest inventories/request sections may not exist on ghosts. Apply those
     # settings only after bots build the actual entity; never revive it here.
     pending_configuration = []

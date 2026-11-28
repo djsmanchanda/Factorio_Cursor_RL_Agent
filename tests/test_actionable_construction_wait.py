@@ -19,7 +19,8 @@ LAB = ("lab", (-17.5, 24.5))
 PACKS = dict.fromkeys(("automation-science-pack", "logistic-science-pack",
                       "chemical-science-pack", "production-science-pack"), 1)
 # Run 07, decision 345, layout_525137.json.
-SUBSTATION = ("substation", (-36.0, -32.5))
+# The archived request was (-36, -32.5). New plans use the native 2x2 centre.
+SUBSTATION = ("substation", (-36, -32))
 
 
 class ConstructionReplay:

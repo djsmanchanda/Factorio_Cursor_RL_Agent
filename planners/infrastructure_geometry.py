@@ -3,9 +3,17 @@
 
 from __future__ import annotations
 
+import math
 from typing import List, Sequence, Tuple
 
 Point = Tuple[float, float]
+
+
+def native_power_position(name: str, x: float, y: float) -> Point:
+    """The exact tile-boundary centre used by Factorio for these 2x2 power entities."""
+    if name in {"substation", "electric-energy-interface"}:
+        return math.floor(x + 0.5), math.floor(y + 0.5)
+    return x, y
 
 
 def distance(a: Point, b: Point) -> float:
