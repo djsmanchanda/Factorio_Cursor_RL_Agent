@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List
 
 from jsonschema import Draft7Validator
+
+from core.schema_validation import load_json, require_no_schema_errors
 
 
 @dataclass(frozen=True)
@@ -41,21 +42,9 @@ def _required_actions_for_missing(missing: List[str]) -> List[str]:
     return actions
 
 
-def _load_schema(schema_path: Path) -> dict:
-    with schema_path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
 def _validate_decision(decision: PlanningDecision, schema_path: Path) -> None:
-    schema = _load_schema(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(decision.to_dict()))
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError("Planning gate validation FAILED:\n" + "\n".join(messages))
+    validator = Draft7Validator(load_json(schema_path))
+    require_no_schema_errors(validator.iter_errors(decision.to_dict()), "Planning gate")
 
 
 def decide_planning(resolution: dict, schema_path: Path | None = None) -> PlanningDecision:

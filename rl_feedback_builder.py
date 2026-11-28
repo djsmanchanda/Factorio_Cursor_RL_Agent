@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from jsonschema import Draft7Validator
+from core.schema_validation import load_json as _load_json
+from core.schema_validation import validate_schema as _validate_schema
 
 
 @dataclass(frozen=True)
@@ -31,23 +32,6 @@ class RLFeedback:
             "attribution_hint": self.attribution_hint,
             "deterministic_timestamp": self.deterministic_timestamp,
         }
-
-
-def _load_json(path: Path) -> dict:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _validate_schema(payload: dict, schema_path: Path, label: str) -> None:
-    schema = _load_json(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(payload))
-    if errors:
-        messages = []
-        for error in errors:
-            loc = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {loc}: {error.message}")
-        raise ValueError(f"{label} validation FAILED:\n" + "\n".join(messages))
 
 
 def _sum_execution_successes(execution_report: Optional[dict]) -> tuple[int, int]:

@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed ceiling for the per-change gate. Raising it is a deliberate review
 # decision; new breadth belongs in `deterministic_policy`, `slow`, or the
 # complete suite instead of silently lengthening every change.
-# The two dedicated science runtime modules each add one automatic module integrity check.
-FAST_GATE_TEST_BUDGET = 2202
+# The dedicated science modules and shared schema validator add one import check each.
+FAST_GATE_TEST_BUDGET = 2203
 
 # Safety, isolation, contract, and smoke files the fast gate must never drop.
 _REQUIRED_FAST_FILES = {

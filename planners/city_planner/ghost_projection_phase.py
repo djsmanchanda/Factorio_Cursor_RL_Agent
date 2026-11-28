@@ -41,15 +41,14 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from jsonschema import Draft7Validator
 from core.block_prototypes import placeholder_prototype
 from core.ghost_slice_planner import derive_ghost_slice, sort_intents_for_slice
 from core.sandbox_zoning import derive_sandbox_zones
+from core.schema_validation import validate_schema as _validate_payload
 from core.zone_fill_tracker import derive_zone_fill
 
 
@@ -63,23 +62,6 @@ class GhostPlan:
         if self.metadata is not None:
             payload["metadata"] = self.metadata
         return payload
-
-
-def _load_schema(schema_path: Path) -> dict:
-    with schema_path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _validate_payload(payload: dict, schema_path: Path, label: str) -> None:
-    schema = _load_schema(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(payload))
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError(f"{label} validation FAILED:\n" + "\n".join(messages))
 
 
 def _placeholder_prototype(block_type: str) -> str:

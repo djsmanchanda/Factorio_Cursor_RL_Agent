@@ -129,6 +129,7 @@ def lua():
     if lupa is None:
         pytest.skip("pip install lupa for behavioural Lua validation")
     runtime = lupa.LuaRuntime(unpack_returned_tuples=True)
+    runtime.execute("package.path = ... .. ';' .. package.path", f"{MODULE.parent.as_posix()}/?.lua")
     runtime.execute(_STUB)
     runtime.execute(f'dofile("{MODULE.as_posix()}")')
     return runtime

@@ -2,7 +2,7 @@
 -- Purpose: Parse, render, observe, and execute authorized ghost plans.
 
 
-
+local command_support = require("command_support")
 local shared = require("sandbox_shared")
 local ensure_storage = shared.ensure_storage
 local get_or_create_sandbox_surface = shared.get_or_create_sandbox_surface
@@ -10,16 +10,11 @@ local get_or_create_planner_force = shared.get_or_create_planner_force
 local find_exact_entity = shared.find_exact_entity
 
 local function parse_ghost_plan(json_text)
-  if not json_text or json_text == "" then
-    return nil, "Missing GhostPlan JSON"
+  local payload, err = command_support.parse_json_payload(json_text, "GhostPlan")
+  if err then
+    return nil, err
   end
 
-  local ok, payload = pcall(function()
-    return helpers.json_to_table(json_text)
-  end)
-  if not ok or type(payload) ~= "table" then
-    return nil, "Invalid GhostPlan JSON"
-  end
   if type(payload.ghosts) ~= "table" then
     return nil, "GhostPlan must include ghosts array"
   end
@@ -27,36 +22,49 @@ local function parse_ghost_plan(json_text)
   return payload, nil
 end
 
+local function zoned_position_from_tags(tags, zone_index)
+  if tags.zone_origin_x == nil or tags.zone_origin_y == nil or tags.zone_stride_x == nil or tags.zone_stride_y == nil then
+    error("Ghost tags must include zone_origin_x, zone_origin_y, zone_stride_x, zone_stride_y")
+  end
+
+  local origin_x = tonumber(tags.zone_origin_x)
+  local origin_y = tonumber(tags.zone_origin_y)
+  local stride_x = tonumber(tags.zone_stride_x)
+  local stride_y = tonumber(tags.zone_stride_y)
+
+  if origin_x == nil or origin_y == nil or stride_x == nil or stride_y == nil then
+    error("Ghost zone values must be numeric")
+  end
+  if stride_x <= 0 or stride_y <= 0 then
+    error("Ghost zone strides must be > 0")
+  end
+
+  local columns = 8
+  local column = zone_index % columns
+  local row = math.floor(zone_index / columns)
+
+  return {
+    x = origin_x + (column * stride_x),
+    y = origin_y + (row * stride_y)
+  }
+end
+
+local function next_zoned_position(tags, zone_counts)
+  local zone_key = tostring(tags.zone_block_id or tags.block or "") .. ":" .. tostring(tags.zone_origin_x) .. ":" .. tostring(tags.zone_origin_y)
+  -- Planner-assigned cell index wins: it accounts for cells already
+  -- occupied by earlier batches. The per-apply counter is only a fallback.
+  local zone_index = tonumber(tags.zone_index)
+  if zone_index == nil then
+    zone_index = zone_counts[zone_key] or 0
+  end
+  local position = zoned_position_from_tags(tags, zone_index)
+  zone_counts[zone_key] = (zone_counts[zone_key] or 0) + 1
+  return position
+end
+
 local function apply_ghost_plan(payload)
   local surface = get_or_create_sandbox_surface()
   local force = get_or_create_planner_force()
-
-  local function zoned_position_from_tags(tags, zone_index)
-    if tags.zone_origin_x == nil or tags.zone_origin_y == nil or tags.zone_stride_x == nil or tags.zone_stride_y == nil then
-      error("Ghost tags must include zone_origin_x, zone_origin_y, zone_stride_x, zone_stride_y")
-    end
-
-    local origin_x = tonumber(tags.zone_origin_x)
-    local origin_y = tonumber(tags.zone_origin_y)
-    local stride_x = tonumber(tags.zone_stride_x)
-    local stride_y = tonumber(tags.zone_stride_y)
-
-    if origin_x == nil or origin_y == nil or stride_x == nil or stride_y == nil then
-      error("Ghost zone values must be numeric")
-    end
-    if stride_x <= 0 or stride_y <= 0 then
-      error("Ghost zone strides must be > 0")
-    end
-
-    local columns = 8
-    local column = zone_index % columns
-    local row = math.floor(zone_index / columns)
-
-    return {
-      x = origin_x + (column * stride_x),
-      y = origin_y + (row * stride_y)
-    }
-  end
 
   local zone_counts = {}
 
@@ -71,15 +79,7 @@ local function apply_ghost_plan(payload)
       error("Ghost tags must be an object")
     end
 
-    local zone_key = tostring(tags.zone_block_id or tags.block or "") .. ":" .. tostring(tags.zone_origin_x) .. ":" .. tostring(tags.zone_origin_y)
-    -- Planner-assigned cell index wins: it accounts for cells already
-    -- occupied by earlier batches. The per-apply counter is only a fallback.
-    local zone_index = tonumber(tags.zone_index)
-    if zone_index == nil then
-      zone_index = zone_counts[zone_key] or 0
-    end
-    local position = zoned_position_from_tags(tags, zone_index)
-    zone_counts[zone_key] = (zone_counts[zone_key] or 0) + 1
+    local position = next_zoned_position(tags, zone_counts)
 
     surface.create_entity({
       name = "entity-ghost",
@@ -155,42 +155,6 @@ local function export_ghost_observation()
   return path
 end
 
-local function parse_execution_payload(json_text)
-  if not json_text or json_text == "" then
-    return nil, "Missing execution payload JSON"
-  end
-
-  local ok, payload = pcall(function()
-    return helpers.json_to_table(json_text)
-  end)
-  if not ok or type(payload) ~= "table" then
-    return nil, "Invalid execution payload JSON"
-  end
-
-  if type(payload.authorization) ~= "table" then
-    return nil, "Execution payload must include authorization"
-  end
-  if type(payload.ghost_plan) ~= "table" then
-    return nil, "Execution payload must include ghost_plan"
-  end
-
-  return payload, nil
-end
-
-local function validate_execution_payload(payload)
-  local authorization = payload.authorization
-  local ghost_plan = payload.ghost_plan
-
-  if type(authorization.approved_actions) ~= "table" then
-    return nil, "Authorization must include approved_actions"
-  end
-  if type(ghost_plan.ghosts) ~= "table" then
-    return nil, "GhostPlan must include ghosts array"
-  end
-
-  return { authorization = authorization, ghost_plan = ghost_plan }, nil
-end
-
 local function execute_ghost_plan(authorization, ghost_plan)
   local approved = {}
   for _, action in ipairs(authorization.approved_actions) do
@@ -212,33 +176,6 @@ local function execute_ghost_plan(authorization, ghost_plan)
 
   local surface = get_or_create_sandbox_surface()
   local force = get_or_create_planner_force()
-  local function zoned_position_from_tags(tags, zone_index)
-    if tags.zone_origin_x == nil or tags.zone_origin_y == nil or tags.zone_stride_x == nil or tags.zone_stride_y == nil then
-      error("Ghost tags must include zone_origin_x, zone_origin_y, zone_stride_x, zone_stride_y")
-    end
-
-    local origin_x = tonumber(tags.zone_origin_x)
-    local origin_y = tonumber(tags.zone_origin_y)
-    local stride_x = tonumber(tags.zone_stride_x)
-    local stride_y = tonumber(tags.zone_stride_y)
-
-    if origin_x == nil or origin_y == nil or stride_x == nil or stride_y == nil then
-      error("Ghost zone values must be numeric")
-    end
-    if stride_x <= 0 or stride_y <= 0 then
-      error("Ghost zone strides must be > 0")
-    end
-
-    local columns = 8
-    local column = zone_index % columns
-    local row = math.floor(zone_index / columns)
-
-    return {
-      x = origin_x + (column * stride_x),
-      y = origin_y + (row * stride_y)
-    }
-  end
-
   local placed = 0
   local zone_counts = {}
   local ghosts = ghost_plan.ghosts
@@ -264,15 +201,7 @@ local function execute_ghost_plan(authorization, ghost_plan)
     end
 
     local prototype = ghost.prototype or "assembling-machine-1"
-    local zone_key = tostring(tags.zone_block_id or tags.block or "") .. ":" .. tostring(tags.zone_origin_x) .. ":" .. tostring(tags.zone_origin_y)
-    -- Planner-assigned cell index wins: it accounts for cells already
-    -- occupied by earlier batches. The per-apply counter is only a fallback.
-    local zone_index = tonumber(tags.zone_index)
-    if zone_index == nil then
-      zone_index = zone_counts[zone_key] or 0
-    end
-    local position = zoned_position_from_tags(tags, zone_index)
-    zone_counts[zone_key] = (zone_counts[zone_key] or 0) + 1
+    local position = next_zoned_position(tags, zone_counts)
 
     local existing = find_exact_entity(surface, force, "entity-ghost", position)
     if existing and existing.ghost_name ~= prototype then
@@ -295,18 +224,10 @@ local function execute_ghost_plan(authorization, ghost_plan)
   return { placed = placed }
 end
 
-
 commands.add_command("apply_ghost_plan", "Render GhostPlan JSON as ghosts in a sandbox surface.", function(command)
   local payload, err = parse_ghost_plan(command.parameter)
   if err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("GhostPlan error: " .. err)
-      end
-    else
-      game.print("GhostPlan error: " .. err)
-    end
+    command_support.feedback(command, "GhostPlan error: " .. err)
     return
   end
 
@@ -315,25 +236,11 @@ commands.add_command("apply_ghost_plan", "Render GhostPlan JSON as ghosts in a s
   end)
   if not ok then
     local message = "GhostPlan error: " .. tostring(apply_err)
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print(message)
-      end
-    else
-      game.print(message)
-    end
+    command_support.feedback(command, message)
     return
   end
 
-  if command.player_index then
-    local player = game.get_player(command.player_index)
-    if player then
-      player.print("GhostPlan applied to planner-sandbox")
-    end
-  else
-    game.print("GhostPlan applied to planner-sandbox")
-  end
+  command_support.feedback(command, "GhostPlan applied to planner-sandbox")
 end)
 
 commands.add_command("export_ghost_observation", "Export GhostPlan observation JSON from planner-sandbox.", function(command)
@@ -343,68 +250,29 @@ commands.add_command("export_ghost_observation", "Export GhostPlan observation J
 
   if not ok then
     local message = "Ghost observation error: " .. tostring(result)
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print(message)
-      end
-    else
-      game.print(message)
-    end
+    command_support.feedback(command, message)
     return
   end
 
-  if command.player_index then
-    local player = game.get_player(command.player_index)
-    if player then
-      player.print("Ghost observation written to script-output/" .. result)
-    end
-  else
-    game.print("Ghost observation written to script-output/" .. result)
-  end
+  command_support.feedback(command, "Ghost observation written to script-output/" .. result)
 end)
 
 commands.add_command("execute_ghost_plan", "Execute authorized ghost placement in planner-sandbox.", function(command)
-  local payload, err = parse_execution_payload(command.parameter)
+  local payload, err = command_support.parse_authorized_payload(
+    command.parameter, "Execution", "ghost_plan", "ghosts", "GhostPlan must include ghosts array"
+  )
   if err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("Execution error: " .. err)
-      end
-    else
-      game.print("Execution error: " .. err)
-    end
-    return
-  end
-
-  local validated, validation_err = validate_execution_payload(payload)
-  if validation_err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("Execution error: " .. validation_err)
-      end
-    else
-      game.print("Execution error: " .. validation_err)
-    end
+    command_support.feedback(command, "Execution error: " .. err)
     return
   end
 
   local ok, result = pcall(function()
-    return execute_ghost_plan(validated.authorization, validated.ghost_plan)
+    return execute_ghost_plan(payload.authorization, payload.ghost_plan)
   end)
 
   if not ok then
     local message = "Execution error: " .. tostring(result)
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print(message)
-      end
-    else
-      game.print(message)
-    end
+    command_support.feedback(command, message)
     return
   end
 
@@ -424,12 +292,5 @@ commands.add_command("execute_ghost_plan", "Execute authorized ghost placement i
   local path = "factorio_mod/execution_reports/execution_report_" .. game.tick .. ".json"
   helpers.write_file(path, json, false)
 
-  if command.player_index then
-    local player = game.get_player(command.player_index)
-    if player then
-      player.print("Execution report written to script-output/" .. path)
-    end
-  else
-    game.print("Execution report written to script-output/" .. path)
-  end
+  command_support.feedback(command, "Execution report written to script-output/" .. path)
 end)

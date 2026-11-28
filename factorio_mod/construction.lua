@@ -2,47 +2,11 @@
 -- Purpose: Validate and begin authorized construction-bot execution.
 
 
-
+local command_support = require("command_support")
 local shared = require("sandbox_shared")
 local ensure_storage = shared.ensure_storage
 local get_or_create_sandbox_surface = shared.get_or_create_sandbox_surface
 local get_or_create_planner_force = shared.get_or_create_planner_force
-
-local function parse_construction_payload(json_text)
-  if not json_text or json_text == "" then
-    return nil, "Missing construction payload JSON"
-  end
-
-  local ok, payload = pcall(function()
-    return helpers.json_to_table(json_text)
-  end)
-  if not ok or type(payload) ~= "table" then
-    return nil, "Invalid construction payload JSON"
-  end
-
-  if type(payload.authorization) ~= "table" then
-    return nil, "Construction payload must include authorization"
-  end
-  if type(payload.execution_report) ~= "table" then
-    return nil, "Construction payload must include execution_report"
-  end
-
-  return payload, nil
-end
-
-local function validate_construction_payload(payload)
-  local authorization = payload.authorization
-  local execution_report = payload.execution_report
-
-  if type(authorization.approved_actions) ~= "table" then
-    return nil, "Authorization must include approved_actions"
-  end
-  if type(execution_report.actions) ~= "table" then
-    return nil, "ExecutionReport must include actions"
-  end
-
-  return { authorization = authorization, execution_report = execution_report }, nil
-end
 
 local function require_construction_network(surface, force, position)
   local probe = position
@@ -178,36 +142,17 @@ local function execute_construction(authorization, execution_report)
   return { started = #eligible, completed = 0 }
 end
 
-
 commands.add_command("execute_construction", "Allow construction bots to build authorized ghosts in planner-sandbox.", function(command)
-  local payload, err = parse_construction_payload(command.parameter)
+  local payload, err = command_support.parse_authorized_payload(
+    command.parameter, "Construction", "execution_report", "actions", "ExecutionReport must include actions"
+  )
   if err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("Construction error: " .. err)
-      end
-    else
-      game.print("Construction error: " .. err)
-    end
-    return
-  end
-
-  local validated, validation_err = validate_construction_payload(payload)
-  if validation_err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("Construction error: " .. validation_err)
-      end
-    else
-      game.print("Construction error: " .. validation_err)
-    end
+    command_support.feedback(command, "Construction error: " .. err)
     return
   end
 
   local ok, result = pcall(function()
-    return execute_construction(validated.authorization, validated.execution_report)
+    return execute_construction(payload.authorization, payload.execution_report)
   end)
 
   local report = {
@@ -232,23 +177,9 @@ commands.add_command("execute_construction", "Allow construction bots to build a
 
   if report.blocked then
     local message = "Construction blocked: " .. report.blocked_reason
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print(message)
-      end
-    else
-      game.print(message)
-    end
+    command_support.feedback(command, message)
     return
   end
 
-  if command.player_index then
-    local player = game.get_player(command.player_index)
-    if player then
-      player.print("Construction report written to script-output/" .. path)
-    end
-  else
-    game.print("Construction report written to script-output/" .. path)
-  end
+  command_support.feedback(command, "Construction report written to script-output/" .. path)
 end)

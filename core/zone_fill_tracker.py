@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List
 
-from jsonschema import Draft7Validator
+from core.schema_validation import validate_schema as _validate_schema
 
 
 ZONE_WIDTH = 64
@@ -32,23 +31,6 @@ class ZoneFill:
             "fill_ratio": float(self.fill_ratio),
             "rationale": self.rationale,
         }
-
-
-def _load_json(path: Path) -> dict:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _validate_schema(payload: dict, schema_path: Path, label: str) -> None:
-    schema = _load_json(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(payload))
-    if errors:
-        messages = []
-        for error in errors:
-            loc = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {loc}: {error.message}")
-        raise ValueError(f"{label} validation FAILED:\n" + "\n".join(messages))
 
 
 def derive_zone_fill(
