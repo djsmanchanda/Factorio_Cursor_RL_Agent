@@ -784,9 +784,16 @@ class MaterialReservationLedger:
 
     def preview_allocatable_stock(self, stock: Mapping[str, int], *, claimant: str | None = None) -> dict[str, int]:
         """Use the execution allocator on an isolated projection without acquiring holds."""
-        projected = copy.copy(self)
-        projected.projects = dict(self.projects)
-        return projected.allocatable_stock(stock, claimant=claimant)
+        return self.projection().allocatable_stock(stock, claimant=claimant)
+
+    def preview_stock_scopes(
+        self, stock: Mapping[str, int], *, claimant: str,
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        """Return the owner's entitlement and the physical floor protected for others."""
+        allocatable = self.preview_allocatable_stock(stock, claimant=claimant)
+        protected = {item: count - allocatable[item] for item, count in stock.items()
+                     if count > allocatable[item]}
+        return allocatable, protected
 
     def allocatable_stock(
         self, stock: Mapping[str, int], *, claimant: str | None = None,

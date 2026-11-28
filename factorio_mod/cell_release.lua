@@ -11,6 +11,10 @@ local function targets(machine, spec)
   end
   local requester,provider=at(spec.requester,"requester-chest"),at(spec.provider,"passive-provider-chest")
   if not requester or not provider then return nil,nil,"release_container_missing" end
+  if (spec.machine_unit and spec.machine_unit~=machine.unit_number)
+    or (spec.requester_unit and spec.requester_unit~=requester.unit_number) then
+    return nil,nil,"release_owner_changed"
+  end
   if requester.unit_number==provider.unit_number then return nil,nil,"release_same_container" end
   for _,e in ipairs({requester,provider}) do
     if math.abs(e.position.x-machine.position.x)>8 or math.abs(e.position.y-machine.position.y)>8 then

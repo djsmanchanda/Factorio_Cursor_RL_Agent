@@ -59,6 +59,8 @@ class MallBootstrapLoan:
     # Chosen by the borrower but never configured on the map: there is no tag, recovery record or recipe change to
     # release, so restoring it must not submit a release (C13: 98 release_owner_missing refusals, all of this kind).
     proposed: bool = field(default=False, compare=False)
+    machine_unit: int | None = field(default=None, compare=False)
+    requester_unit: int | None = field(default=None, compare=False)
 
     @property
     def live_group(self) -> str:
@@ -359,10 +361,12 @@ def active_bootstrap_loans(
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
         "local out={};local prefix='" + _LOAN_PREFIX + "';"
         "local function machine_at(x,y) local e=s.find_entities_filtered{position={x,y},"
-        "radius=0.4,force=f,limit=1}[1];if not e then return '-' end;"
+        "radius=0.01,force=f,type='assembling-machine',limit=1}[1] "
+        "or s.find_entities_filtered{position={x,y},radius=0.4,force=f,limit=1}[1];"
+        "if not e then return '-' end;"
         "local ok,r=pcall(function() return e.get_recipe() end);"
         "local name=e.type=='entity-ghost' and e.ghost_name or e.name;"
-        "return name..','..(ok and r and r.name or '-') end;"
+        "return name..','..(ok and r and r.name or '-')..','..(e.unit_number or '-') end;"
         "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
         "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
         "if ok and sections then for _,section in pairs(sections.sections) do "
@@ -371,6 +375,7 @@ def active_bootstrap_loans(
         "out[#out+1]=g..'|'..c.position.x..'|'..c.position.y..'|'"
         "..machine_at(c.position.x-3,c.position.y)..'|'"
         "..machine_at(c.position.x+3,c.position.y)..'|'..(slot and slot.value and 'active' or 'releasing') "
+        "..'|'..(c.unit_number or '-') "
         "end end end end;"
         "rcon.print(table.concat(out,';'))"
     )
@@ -382,21 +387,22 @@ def active_bootstrap_loans(
         parts = record.split("|")
         group, raw_x, raw_y, left_state, right_state = parts[:5]
         releasing = len(parts) > 5 and parts[5] == "releasing"
-        def _parse_side_state(state: str) -> tuple[str, str]:
+        def _parse_side_state(state: str) -> tuple[str, str, int | None]:
             if "," in state:
-                machine, recipe = state.split(",", 1)
+                machine, recipe, *units = state.split(",", 2)
                 # The pad survey returns whatever entity happens to sit there,
                 # including robots flying over the cell. Only an assembler
                 # tier is a usable machine identity; anything else (a
                 # logistic-robot hovering at survey tick killed the 18:41 run
                 # with configure_target_missing) falls back to tier 1.
-                if machine not in _ASSEMBLER_TIERS:
-                    machine = "assembling-machine-1"
-                return machine, recipe
-            return "assembling-machine-1", state
+                if machine in _ASSEMBLER_TIERS:
+                    unit = int(units[0]) if units and units[0].isdigit() else None
+                    return machine, recipe, unit
+                return "assembling-machine-1", recipe, None
+            return "assembling-machine-1", state, None
 
-        left_machine, left_recipe = _parse_side_state(left_state)
-        right_machine, right_recipe = _parse_side_state(right_state)
+        left_machine, left_recipe, left_unit = _parse_side_state(left_state)
+        right_machine, right_recipe, right_unit = _parse_side_state(right_state)
         parsed = parse_bootstrap_loan_group(group)
         if parsed is None:
             continue
@@ -424,6 +430,8 @@ def active_bootstrap_loans(
             machine_name=left_machine if side == "left" else right_machine,
             releasing=releasing,
             observed_group=group,
+            machine_unit=left_unit if side == "left" else right_unit,
+            requester_unit=int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
         ))
     return tuple(loans)
 
@@ -635,12 +643,16 @@ def bootstrap_loan_plan(
 
 
 def release_bootstrap_loan_plan(loan: MallBootstrapLoan, *, acknowledge: bool = False,
-                                restore_recipe: str | None = None) -> dict:
+                                restore_recipe: str | None = None, guard_identity: bool = False) -> dict:
     """Stop one tagged borrowed cell and recover WIP before its original recipe is restored."""
+    identity = {}
+    if guard_identity and loan.machine_unit and loan.requester_unit:
+        identity = {"machine_unit": loan.machine_unit, "requester_unit": loan.requester_unit}
     return {"phases": [{"name": f"release_bootstrap_loan_{loan.target_item}", "actions": [{
         "action_type": "configure_entity", "entity": loan.machine_name,
         "position": {"x": loan.machine_position[0], "y": loan.machine_position[1]},
         "release_cell": {"group": loan.live_group, "expected_recipe": loan.current_recipe,
+                         **identity,
                          "acknowledge": acknowledge, **({"restore_recipe": restore_recipe} if restore_recipe else {}),
                          "requester": {"x": loan.requester_position[0], "y": loan.requester_position[1]},
                          "provider": {"x": loan.provider_position[0], "y": loan.provider_position[1]}},

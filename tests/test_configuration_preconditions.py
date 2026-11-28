@@ -14,7 +14,6 @@ from orchestrator.configuration_preconditions import (
     supports_configuration_preconditions, supports_unconfigured_recipe_preconditions)
 
 ROOT = Path(__file__).resolve().parents[1]
-pytestmark = pytest.mark.fast
 
 GUARD = {
     'unit_number': 10, 'recipe': 'pipe',
@@ -251,6 +250,42 @@ assert(mutations == 0)
 ''')
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("changed, reason", [
+    ("machine.products_finished=41", "loan_state_changed"),
+    ("machine.crafting_progress=.5", "loan_state_changed"),
+    ("point.targeted_items_deliver={{name='steel-chest',count=1}}", "loan_supply_changed"),
+    ("warehouse=1", "loan_supply_changed"),
+    ("", None),
+])
+def test_loan_retarget_checks_counter_and_supply_before_returning_wip(tmp_path, changed, reason):
+    run_lua(tmp_path, '''
+guard.loan_retarget={products_finished=40,exhausted_item='steel-chest'}
+defines.inventory.crafter_input=2
+defines.entity_status={item_ingredient_shortage=4}
+defines.logistic_member_index={logistic_container=1}
+machine.products_finished=40
+machine.crafting_progress=0
+machine.status=4
+machine.surface=surface
+machine.bounding_box={left_top={x=-1,y=-1},right_bottom={x=1,y=1}}
+local warehouse=0
+local inventory={get_item_count=function() return warehouse end}
+local point={logistic_network={get_item_count=function() return 0 end},targeted_items_deliver={}}
+function machine.get_inventory() return inventory end
+function chest.get_logistic_point() return point end
+function chest.get_inventory() return inventory end
+function surface.find_entities_filtered(q) return type(q.type)=='table' and {chest} or {} end
+action.recipe='steel-chest'
+''' + changed + '\nexecute()\n' + (f'''
+assert(not report.ok and mutations==0 and recipe=='pipe')
+assert(report.placement_failures[1].reason=='configuration_precondition_failed:{reason}')
+''' if reason else '''
+assert(report.ok, report.placement_failures[1] and report.placement_failures[1].reason)
+assert(recipe=='steel-chest')
+'''))
+
+
 def test_legacy_configure_keeps_semantics(tmp_path):
     run_lua(tmp_path, '''
 action.configuration_preconditions=nil
@@ -276,7 +311,7 @@ assert(mutations == 0 and machine.valid)
 def test_capability_command_is_read_only(tmp_path):
     run_lua(tmp_path, '''
 registered.layout_executor_capabilities({})
-assert(printed == '{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1}')
+assert(printed == '{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1}')
 assert(mutations == 0 and report == nil)
 ''')
 

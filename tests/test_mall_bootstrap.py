@@ -508,12 +508,15 @@ def _telemetry_loan(**overrides) -> MallBootstrapLoan:
     return MallBootstrapLoan(**fields)
 
 
-@pytest.mark.parametrize("enabled, supply, crafts, restored", (
-    (False, (0, 0, 0), 0, False), (True, (0, 0, 0), 0, True),
-    (True, (0, 0, 8), 0, False), (True, (0, 8, 0), 0, False),
-    (True, (8, 0, 0), 0, False), (True, None, 0, False), (True, (0, 0, 0), 1, False),
+@pytest.mark.parametrize("enabled, supply, crafts, restored, blocker", (
+    (False, (0, 0, 0), 0, False, None), (True, (0, 0, 0), 0, True, None),
+    (True, (0, 0, 8), 0, False, None), (True, (0, 8, 0), 0, False, "mall_loan_input_unavailable"),
+    (True, (8, 0, 0), 0, False, None), (True, None, 0, False, "mall_loan_scope_unverified"),
+    (True, (0, 0, 0), 1, False, "rotating_mall_prerequisite_wait"),
 ))
-def test_final_pole_loan_replenishes_only_proven_depleted_credits(tmp_path, monkeypatch, enabled, supply, crafts, restored):
+def test_final_pole_loan_replenishes_only_proven_depleted_credits(
+    tmp_path, monkeypatch, enabled, supply, crafts, restored, blocker,
+):
     from orchestrator import autonomous_builder as builder
     from orchestrator.material_reservations import MaterialReservationLedger
 
@@ -547,18 +550,34 @@ def test_final_pole_loan_replenishes_only_proven_depleted_credits(tmp_path, monk
     monkeypatch.setattr(builder.time, "sleep", lambda _: None)
     monkeypatch.setattr(builder.live_base, "game_tick", lambda *_: 500)
     monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_: stock)
-    monkeypatch.setattr(builder.live_base, "loan_cell_input_supply", lambda *_: supply)
+    def observe(_c, _s, _f, cell, _counter, items):
+        if supply is None:
+            return None
+        local, reachable, incoming = supply
+        rows = {item: _scoped_item(requester=stock.get(item, 0)) for item in items}
+        if "iron-stick" in rows:
+            rows["iron-stick"] = _scoped_item(requester=local, reachable=reachable, incoming=incoming)
+        return {**_scoped_observation(loan, **rows), "groups": [cell.group]}
+
+    monkeypatch.setattr(builder.live_base, "observe_loan_cell", observe)
     plans = []
     monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, plan, *_: plans.append(plan))
-    client = SimpleNamespace(command=lambda *_: "")
+    client = SimpleNamespace(command=lambda cmd: (
+        '{"configuration_preconditions":1,"loan_input_recovery":1}' if cmd == "/layout_executor_capabilities" else ""
+    ))
 
-    builder._submit_bootstrap_loan(client, object(), "nauvis", "player", loan, lambda _: None)
+    if blocker:
+        with pytest.raises(builder.ProductionPrerequisiteDeferred) as signal:
+            builder._submit_bootstrap_loan(client, object(), "nauvis", "player", loan, lambda _: None)
+        assert signal.value.code == blocker
+    else:
+        builder._submit_bootstrap_loan(client, object(), "nauvis", "player", loan, lambda _: None)
 
     assert ledger.revision == revision
     if not restored:
         assert not plans
         return
-    requester, machine, _provider = plans[0]["phases"][0]["actions"]
+    machine, requester, _provider = plans[0]["phases"][0]["actions"]
     assert loan.live_group in requester["clear_logistic_groups"]
     assert machine["recipe"] == "iron-stick"
     tag = requester["logistic_sections"][0]["group"]
@@ -610,6 +629,380 @@ def test_loan_input_supply_counts_only_delivery_to_its_requester():
                                   "other-recipe", "iron-stick", 40) is None
     assert loan_cell_input_supply(client, "nauvis", "player", (36.5, 45.5), (39.5, 45.5),
                                   "big-electric-pole", "iron-stick", 39) is None
+
+
+@pytest.fixture
+def scoped_loan_run(monkeypatch):
+    from orchestrator import autonomous_builder as builder
+
+    _install_seed_recipes(monkeypatch)
+    client = SimpleNamespace(command=lambda cmd: (
+        '{"configuration_preconditions":1,"loan_input_recovery":1}' if cmd == "/layout_executor_capabilities" else ""
+    ))
+    current = SimpleNamespace(status="item_ingredient_shortage", counter=40, observation=None,
+                              stock={}, broad={}, moves=[], plans=[], restored=[])
+    for name, fake in {
+        "_bootstrap_loan_stock": lambda *_: (current.broad, current.broad),
+        "_bootstrap_loan_products_finished": lambda *_: current.counter,
+        "_missing_chemical_ladder_predecessor": lambda *_: None,
+        "_emit_loan_cell_telemetry": lambda *_a, **_kw: None,
+        "_deliver_cell_ingredients": lambda *_: None,
+        "_loan_machine_status": lambda *_: current.status,
+        "_submit": lambda _c, _b, _s, plan, *_: current.plans.append(plan),
+        "_restore_bootstrap_loan": lambda *_a, **_kw: current.restored.append(True),
+        "consume_wait": lambda *_: None,
+    }.items():
+        monkeypatch.setattr(builder, name, fake)
+    monkeypatch.setattr(builder, "_LOAN_INPUT_RECOVERY_ENABLED", True)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", None)
+    monkeypatch.setattr(builder.time, "sleep", lambda _: None)
+    monkeypatch.setattr(builder.live_base, "game_tick", lambda *_: 500)
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_: current.stock)
+    monkeypatch.setattr(builder.live_base, "observe_loan_cell", lambda *_: current.observation)
+
+    def deliver(_c, _s, _f, identity, counter, item, amount, limit, protected):
+        current.moves.append((identity, counter, item, amount, limit, protected))
+        return limit
+
+    monkeypatch.setattr(builder.live_base, "deliver_loan_input", deliver)
+    current.run = lambda loan: builder._submit_bootstrap_loan(
+        client, object(), "nauvis", "player", loan, lambda _: None,
+    )
+    current.client = client
+    return current
+
+
+@pytest.mark.integration
+def test_guarded_restore_requires_current_units_and_capable_executor(monkeypatch):
+    from orchestrator import autonomous_builder as builder, mall_construction
+
+    loan = _telemetry_loan(machine_unit=123, requester_unit=456)
+    monkeypatch.setattr(builder, "_LOAN_INPUT_RECOVERY_ENABLED", True)
+    monkeypatch.setattr(builder, "mall_slot_uses_shared_provider", lambda *_: False)
+    client = SimpleNamespace(command=lambda _: '{"configuration_preconditions":1}')
+    submissions = []
+    monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, plan, *_: submissions.append(plan))
+    def restore():
+        builder._restore_bootstrap_loan(client, object(), "nauvis", "player", loan, lambda _: None,
+                                        reason="owned stock delivered")
+    with pytest.raises(builder.ProductionPrerequisiteDeferred, match="executor"):
+        restore()
+    assert not submissions
+    client.command = lambda _: '{"configuration_preconditions":1,"loan_input_recovery":1}'
+    cell = {"unit_number": 124, "recipe": "", "gate": False, "circuit_enabled": False}
+    chest = {"unit_number": 456, "groups": [loan.live_group]}
+    monkeypatch.setattr(mall_construction, "survey_mall_cell", lambda *_a, **_k: (cell, chest))
+    with pytest.raises(builder.ProductionPrerequisiteDeferred, match="changed before donor restoration"):
+        restore()
+    assert len(submissions) == 1
+    cell["unit_number"] = 123
+    restore()
+    first = submissions[-2]["phases"][0]["actions"][0]
+    assert first["configuration_preconditions"]["unit_number"] == 123
+    assert first["configuration_preconditions"]["requester"]["groups"] == [loan.live_group]
+    assert first["recipe"] == loan.original_recipe
+
+
+def _scoped_item(**counts):
+    return {
+        "aggregate": 0, "transferable": 0, "source_free": counts.get("transferable", 0),
+        "requester": 0, "assembler_input": 0, "feeding": 0,
+        "incoming": 0, "reachable": 0, "exclusive_request": True, "provider": 0,
+        "assembler_output": 0, "output_hand": 0, **counts,
+    }
+
+
+def _scoped_observation(loan, **items):
+    return {
+        "tick": 605535, "machine_unit": 123, "requester_unit": 456, "groups": [loan.live_group],
+        "status": "item_ingredient_shortage", "crafting": False, "network_id": 1,
+        "gate": {"signal": loan.step_recipe, "comparator": "<", "constant": loan.step_target_count},
+        "circuit_enabled": False, "items": items,
+    }
+
+
+@pytest.mark.integration
+def test_run05_requester_loan_reopens_only_depleted_steel_and_restores_after_three(
+    scoped_loan_run, monkeypatch,
+):
+    from dataclasses import replace
+    from orchestrator import autonomous_builder as builder
+
+    item = "requester-chest"
+    loan = _telemetry_loan(
+        target_item=item, current_recipe=item, step_recipe=item, target_count=3, spare_target_count=3,
+        step_target_count=3, step_required_crafts=2, step_minimum_crafts=2,
+        completed_step_targets=(("steel-chest", 2),),
+    )
+    run = scoped_loan_run
+    run.stock = {item: 1, "steel-plate": 80, "advanced-circuit": 2, "electronic-circuit": 9}
+    run.broad = run.stock
+    run.observation = _scoped_observation(loan, **{
+        item: _scoped_item(aggregate=1, transferable=1, provider=1),
+        "steel-chest": _scoped_item(), "advanced-circuit": _scoped_item(requester=2),
+        "electronic-circuit": _scoped_item(requester=9),
+    })
+    current = loan
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_: [current])
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: False)
+    monkeypatch.setattr(builder, "_mall_promotion_host_surplus", lambda *_: (2, 2))
+    monkeypatch.setattr(builder, "_unfunded_ladder_ingredient", lambda *_: pytest.fail("loan was already admitted"))
+
+    def service():
+        return builder._rationed_mall_batch(
+            run.client, object(), "nauvis", "player", item, 3, (0, 0), lambda _: None,
+        )
+
+    def reobserve(plan):
+        assert not list(SCHEMA.iter_errors(plan))
+        actions = plan["phases"][0]["actions"]
+        request = next(a for a in actions if a["entity"] == "requester-chest")
+        group = request["logistic_sections"][0]["group"]
+        _, _, _, _, _, recipe, target, baseline, required, minimum, credits = parse_bootstrap_loan_group(group)
+        return replace(loan, current_recipe=recipe, step_recipe=recipe, step_target_count=target,
+                       step_baseline_finished=baseline, step_required_crafts=required,
+                       step_minimum_crafts=minimum, completed_step_targets=credits, observed_group=group)
+
+    assert service()
+    assert len(run.plans) == 1
+    machine = run.plans[0]["phases"][0]["actions"][0]
+    assert machine["configuration_preconditions"]["loan_retarget"] == {
+        "products_finished": 40, "exhausted_item": "steel-chest",
+    }
+    current = reobserve(run.plans[0])
+    assert (current.step_recipe, current.step_required_crafts, current.completed_step_targets) == ("steel-chest", 2, ())
+
+    run.stock["steel-chest"] = 2
+    run.counter = 42
+    assert service()
+    current = reobserve(run.plans[1])
+    assert (current.step_recipe, current.step_required_crafts) == (item, 2)
+
+    run.counter = 44
+    run.stock[item] = 3
+    run.observation = _scoped_observation(current, **{item: _scoped_item(aggregate=3, transferable=3, provider=3)})
+    assert service()
+    assert run.restored == [True] and len(run.plans) == 2
+
+
+@pytest.mark.integration
+def test_run07_partial_loan_reports_foreign_stock_and_can_take_only_released_units(
+    scoped_loan_run, monkeypatch, tmp_path,
+):
+    from orchestrator import autonomous_builder as builder
+    from orchestrator.material_reservations import MaterialReservationLedger
+
+    loan = _telemetry_loan(target_item="advanced-circuit", current_recipe="advanced-circuit",
+                           step_recipe="advanced-circuit", target_count=12, spare_target_count=12,
+                           step_target_count=12, step_required_crafts=12, step_minimum_crafts=12)
+    run = scoped_loan_run
+    run.counter = 51
+    run.stock = {}
+    run.broad = {"electronic-circuit": 35}
+    run.observation = _scoped_observation(loan, **{
+        "advanced-circuit": _scoped_item(),
+        "plastic-bar": _scoped_item(requester=30),
+        "copper-cable": _scoped_item(requester=24),
+        "electronic-circuit": _scoped_item(aggregate=35),
+    })
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_: [loan])
+
+    def service():
+        return builder._service_bootstrap_loan(
+            run.client, object(), "nauvis", "player", loan.target_item, (0, 0), lambda _: None,
+        )
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as inaccessible:
+        service()
+    assert inaccessible.value.details["inputs"]["electronic-circuit"]["reason"] == "stock_outside_owner_scope"
+    assert not run.moves and not run.plans and not run.restored
+
+    run.stock["electronic-circuit"] = 3
+    run.observation["items"]["electronic-circuit"] = _scoped_item(aggregate=35, transferable=3)
+    ledger = MaterialReservationLedger(tmp_path, episode_id="run07", surface="nauvis", force="player")
+    ledger.declare("other-owner", {"electronic-circuit": 3}, run.stock)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refusal:
+        service()
+    assert refusal.value.code == "mall_loan_input_unavailable"
+    assert refusal.value.details["inputs"]["electronic-circuit"]["reason"] == "foreign_reserved"
+    assert refusal.value.details["remaining_crafts"] == 1
+    assert not run.moves and not run.plans and not run.restored
+
+    run.stock["electronic-circuit"] = 4
+    run.observation["items"]["electronic-circuit"]["transferable"] = 4
+    run.observation["items"]["electronic-circuit"]["source_free"] = 4
+    service()
+    [(identity, counter, item, _, limit, protected)] = run.moves
+    assert (identity.group, identity.machine_unit, counter) == (loan.live_group, 123, 51)
+    assert (item, limit, protected, run.counter) == ("electronic-circuit", 1, 3, 51)
+    run.observation["items"][item] = _scoped_item(aggregate=35, requester=1, incoming=1)
+    service()
+    assert len(run.moves) == 1
+    run.counter = 52
+    run.stock["advanced-circuit"] = 12
+    run.observation["items"]["advanced-circuit"] = _scoped_item(aggregate=12, transferable=12, provider=12)
+    service()
+    assert run.restored == [True] and not run.plans
+
+
+@pytest.mark.integration
+def test_run06_completed_refinery_without_output_receipt_preserves_generation(scoped_loan_run, monkeypatch):
+    from orchestrator import autonomous_builder as builder
+
+    item = "oil-refinery"
+    monkeypatch.setitem(LINE_RECIPES, item, {
+        "machine": "assembling-machine-2", "ingredients": ["pipe"], "amounts": [15],
+        "product_amount": 1, "craft_time": 8,
+    })
+    loan = _telemetry_loan(target_item=item, current_recipe=item, step_recipe=item,
+                           target_count=1, spare_target_count=1, step_target_count=1,
+                           step_required_crafts=1, step_minimum_crafts=1)
+    run = scoped_loan_run
+    run.counter = 41
+    run.observation = _scoped_observation(loan, pipe=_scoped_item(), **{item: _scoped_item()})
+    monkeypatch.setattr(builder, "_missing_chemical_ladder_predecessor", lambda *_: "pipe")
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refusal:
+        run.run(loan)
+    assert refusal.value.code == "mall_loan_output_unreconciled"
+    assert refusal.value.details["crafts_done"] == 1
+    assert not run.plans and not run.restored
+
+    run.observation["items"][item]["assembler_output"] = 1
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as held:
+        run.run(loan)
+    assert held.value.code == "mall_loan_output_wait"
+    assert held.value.details["output"]["assembler_output"] == 1
+    run.stock[item] = 1
+    run.observation["items"][item] = _scoped_item(aggregate=1, transferable=1, provider=1)
+    monkeypatch.setattr(builder.live_base, "pending_construction_items", lambda *_: {item: 1})
+    with pytest.raises(builder.ProductionPrerequisiteDeferred):
+        run.run(loan)
+    assert not run.restored
+    monkeypatch.setattr(builder.live_base, "pending_construction_items", lambda *_: {})
+    run.run(loan)
+    assert run.restored == [True]
+
+
+@pytest.mark.integration
+def test_run02_stocked_pipe_cannot_replace_the_sole_belt_donor(scoped_loan_run, monkeypatch):
+    from orchestrator import autonomous_builder as builder
+
+    assert "transport-belt" in builder._PIPE_PERMANENT_DONORS
+    run = scoped_loan_run
+    run.stock = {"pipe": 100, "transport-belt": 100}
+    run.broad = run.stock
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
+    monkeypatch.setattr(builder, "_mall_promotion_host_surplus", lambda *_: (1, 1))
+    monkeypatch.setattr(builder, "_borrow_free_mall_cell", lambda *_a, **_k: (
+        "transport-belt", (45.5, 38.5), (38.0, 37.0), "right", "assembling-machine-1",
+    ))
+    monkeypatch.setattr(builder, "_restore_bootstrap_loan", lambda *_a, **_k: None)
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refusal:
+        builder._start_bootstrap_loan(
+            run.client, object(), "nauvis", "player", "pipe", 100, (0, 0), lambda _: None,
+            allowed_original_recipes=builder._PIPE_PERMANENT_DONORS, require_stocked_original=True,
+        )
+    assert refusal.value.code == "pipe_durable_supply_unavailable"
+    assert refusal.value.details["donor"] == "transport-belt"
+    assert refusal.value.details["stock"] == 100
+    assert not run.plans
+
+
+@pytest.mark.integration
+def test_scoped_lua_loan_transfer_uses_only_unassigned_source_stock_and_current_identity():
+    from orchestrator.live_base import LoanCellIdentity, deliver_loan_input, observe_loan_cell
+
+    lupa = pytest.importorskip("lupa")
+    lua = lupa.LuaRuntime()
+
+    def to_python(value):
+        if lupa.lua_type(value) == "table":
+            items = dict(value.items())
+            if items and all(isinstance(key, int) for key in items):
+                return [to_python(items[key]) for key in sorted(items)]
+            return {key: to_python(item) for key, item in items.items()}
+        return value
+
+    lua.globals().json_report = lambda row: json.dumps(to_python(row))
+    lua.execute("""
+        local player={}; local other={}
+        local function inventory(qty)
+          return {qty=qty, get_item_count=function() return qty end,
+                  get_contents=function() return {{name='electronic-circuit',count=qty}} end,
+                  insert=function(stack) qty=qty+stack.count;return stack.count end,
+                  remove=function(stack)
+                    local got=math.min(qty,stack.count);qty=qty-got;return got
+                  end}
+        end
+        requester_inv=inventory(0);source_inv=inventory(5)
+        local work=inventory(30);local empty=inventory(0)
+        requester_point={targeted_items_deliver={},logistic_network={
+                          network_id=9,get_item_count=function() return 0 end}}
+        source_point={targeted_items_pickup={{name='electronic-circuit',count=1}},
+                      logistic_network={network_id=9}}
+        construction_ghosts={}
+        section={group='loan:generation-1',active=true,filters_count=1,
+                 get_slot=function() return {value={name='electronic-circuit'}} end}
+        local function chest(inv, mode, force, point)
+          return {type='logistic-container',prototype={logistic_mode=mode},force=force,
+                  get_inventory=function() return inv end,logistic_network=point and {},
+                  get_logistic_point=function() return point end}
+        end
+        requester=chest(requester_inv,'requester',player,requester_point)
+        requester.unit_number=456
+        function requester.get_logistic_sections() return {sections={section}} end
+        local provider=chest(empty,'passive-provider',player)
+        local source=chest(source_inv,'passive-provider',player,source_point)
+        machine={unit_number=123,products_finished=51,crafting_progress=0,status=4,
+                 position={x=33.5,y=45.5},get_recipe=function() return {name='advanced-circuit'} end,
+                 get_inventory=function() return empty end,get_output_inventory=function() return empty end,
+                 get_control_behavior=function() return {connect_to_logistic_network=false,circuit_enable_disable=false} end}
+        local entities={['requester-chest']=requester,['passive-provider-chest']=provider,
+                        ['assembling-machine-1']=machine}
+        local surface={find_entities_filtered=function(q)
+            assert(q.force==player)
+            if q.name then return {entities[q.name]} end
+            if type(q.type)=='table' then return {requester,source,provider,chest(work,'buffer',player)} end
+            if q.type=='entity-ghost' then return construction_ghosts end
+            return {}
+        end}
+        game={tick=605535,surfaces={nauvis=surface},forces={player=player,other=other}}
+        defines={inventory={chest=1,crafter_input=2},entity_status={item_ingredient_shortage=4},
+                 logistic_member_index={logistic_container=1}}
+        helpers={table_to_json=json_report}
+        rcon={print=function(value) response=tostring(value) end}
+    """)
+
+    def command(payload):
+        lua.execute(payload.removeprefix("/sc "))
+        return lua.globals().response
+
+    client = SimpleNamespace(command=command)
+    cell = LoanCellIdentity((33.5, 45.5), (36.5, 45.5), (36.5, 44.5),
+                            "assembling-machine-1", "advanced-circuit", "loan:generation-1", 123, 456)
+    item = "electronic-circuit"
+    row = observe_loan_cell(client, "nauvis", "player", cell, 51, [item])["items"][item]
+    assert (row["aggregate"], row["transferable"], row["source_free"], row["reachable"]) == (35, 5, 4, 0)
+    lua.execute("requester_point.targeted_items_deliver={{name='electronic-circuit',count=2}}")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) == 0
+    lua.execute("requester_point.targeted_items_deliver={}; section.group='loan:new-generation'")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) is None
+    lua.execute("section.group='loan:generation-1'; machine.unit_number=124")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) is None
+    lua.execute("machine.unit_number=123")
+    lua.execute("source_point.logistic_network.network_id=2")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) == 0
+    assert observe_loan_cell(client, "nauvis", "player", cell, 51, [item])["items"][item]["source_free"] == 0
+    lua.execute("source_point.logistic_network.network_id=9; construction_ghosts={{ghost_prototype={"
+                "items_to_place_this={{name='electronic-circuit',count=1}}}}}")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) == 0
+    assert lua.eval("source_inv.get_item_count()") == 5
+    lua.execute("construction_ghosts={}")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) == 1
+    assert lua.eval("requester_inv.get_item_count()") == 1
+    assert lua.eval("source_inv.get_item_count()") == 4  # ledger floor plus the committed pickup
 
 
 def test_loan_cell_telemetry_names_missing_ingredient_pool_and_loans(
