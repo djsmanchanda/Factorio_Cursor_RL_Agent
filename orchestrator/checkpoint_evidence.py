@@ -8,6 +8,7 @@ from orchestrator.checkpoint_milestones import (
     C6_LOGISTICS_CHESTS, DEFAULT_MILESTONES, LATER_MILESTONE_IDS, c5_ledger, c5_ledger_or_none, evaluate_milestone,
     _plastic_sample,
 )
+from orchestrator.victory_progress import victory_report
 
 #: Strict history bound shared by the runner session, the sidecar and restart bundles.
 HISTORY_LIMIT = 20
@@ -94,7 +95,9 @@ def project_evidence(baseline, history):
                          "last_tick": samples[-1].tick, "complete_history": False},
             "sampled_plastic": {"version": "sampled-plastic-v1", "intervals": plastic,
                                 "interpretation": "sampled_deltas_only_no_continuity_claim"},
-            "consumer_events": consumers, "research": {"C7": present["C7"], "C8": present["C8"], "C9": present["C9"]}}
+            "consumer_events": consumers, "research": {"C7": present["C7"], "C8": present["C8"], "C9": present["C9"]},
+            # Native victory ladder beside C0-C9, own version; C9 is never victory (orchestrator/victory_progress.py).
+            "victory": victory_report(baseline, samples)}
 
 # The accumulator keeps first events and bounded recent generation boundaries, not snapshots.
 SAMPLING_CONTRACT = "checkpoint-sampling-v2-adjacent-exact-dedup"
@@ -275,4 +278,5 @@ def state_projection(baseline, history, state, proxy_phase=None):
     if not state["current_available"]:
         result["present"] = None
         result["research"] = None
+        result["victory"] = victory_report(baseline, retained_samples(history), current_available=False)
     return result

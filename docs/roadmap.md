@@ -2,15 +2,15 @@
 
 # Roadmap
 
-Updated 2026-11-27. The August roadmap is in the [archive](archive/roadmap_2026-08-10.md).
+Updated 2026-11-29. The August roadmap is in the [archive](archive/roadmap_2026-08-10.md).
 
 ## Main focus: Laya over deterministic tooling
 
-Target: C0–C9 (`orchestrator/checkpoint_milestones.py`; versions in `MILESTONE_VERSIONS`): C7 chemical science, C8 production science, C9 mining-productivity-4. Utility science, rocket, space and planets come later.
+The game objective is a force reaching the solar-system edge and recording a native Space Age victory. The C0–C9 factory checkpoints measure progress through Mining Productivity 4. The runner also measures silo research, rocket launches, platform and planetary technologies, and the scenario's victory record. [Victory evidence contract](deterministic/checkpoint_evidence_contract.md#native-victory-ladder-victory-ladder-v1)
 
-Frontier: strict C6 (`c6-v4`) is reached on disposable worlds; strict C7 is not yet observed. Earlier October priorities (truthful receipts, the foundation/steel cycle at C2, deterministic predicates as acceptance) are in place or superseded; see the [current handoff](rl/Laya_Current_Handoff.md).
+Strict C7 and C8 have been earned on both starter and checkpoint worlds. Seed 98005 on Miniship finished with 16.5 of 2,000 research units. No audited autonomous run completed C9 or the game. [Cohort evidence](rl/Laya_Current_Handoff.md)
 
-1. **C7:** get chemical-science packs made and consumed by labs. The post-AC mall must fund sulfur, chemical-plant and lab kits without starving the standing advanced-circuit cell. `3c177de0` targets this and is under cohort validation.
+1. Supply four working pack lines continuously. In the November 29 dedicated-science pilots, the treatment factories produced coal and one extracted crude, then reached machinery funding blockers before a first pack craft.
 2. **C8–C9:** production science, then the four-pack `mining-productivity-4` research bill, using the research mission and recovery contracts in the [runner contract](rl/Laya_Clean_Runner.md).
 3. Add missing option facts and operations before new rules (see `AGENTS.md`). Test each change as a single-factor arm under the arm-scaled cohort sizes (120/150/180/200 jobs for 2–5 arms).
 4. Faithful replay labels from `decision-states.jsonl`, then compatible policy training.
