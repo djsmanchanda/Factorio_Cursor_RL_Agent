@@ -2,6 +2,15 @@
 
 # Laya current evidence index
 
+## 2026-11-28 18:23 IST — matched C0 validation on both hosts
+
+Both controllers admitted their first treatment world at revision `13017cd7` on disposable Factorio 2.1.25. Both live servers returned the expected executor capabilities. Each comparison uses the finite-batch control, nine paired validation seeds and a separately frozen 51-pair continuation. The host controller reviews native outcomes and physical cleanup before release.
+
+- Starship tests finite mall loan input recovery. First treatment seed 99403 started from the 99400–99408 validation block. The shared ceiling is 20. New admissions pause November 28 at 23:53 IST, with scoped cleanup scheduled November 29 at 01:56 IST ahead of the 02:00 cutoff. [Dispatch and timers](../../data/laya-orchestration/weekly-structural-20261128/starship-mall-loan-recovery/dispatch-receipt.json)
+- Miniship tests science-pack supply options for idle labs. First treatment seed 99508 started from the 99500–99508 validation block. [Dispatch and native check](../../data/laya-orchestration/weekly-structural-20261128/idle-lab-c0/dispatch-receipt.json)
+
+Construction resumption, routing and iron replacement admission are common to both arms. Their events can supply native readbacks when encountered. The paired comparisons estimate the effect of the mall and idle-lab settings individually.
+
 ## Weekly results through 2026-11-28 05:03 IST
 
 - **Published code and frozen runs.** Published `main` reached `5c980070` on

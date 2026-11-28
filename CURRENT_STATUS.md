@@ -300,3 +300,7 @@ All 18 replacement science-v3 validation jobs reached running with the frozen mo
 ## 2026-11-28 18:00 IST — fixes from ten observed Starship C0 runs
 
 Integrated funded construction resumption, owner-scoped finite mall recovery, idle-lab supply choices, bridge funding and stone survey reuse, and iron/steel reservation diagnostics through `3551e6a8`. Run 10’s lab replay reported its coverage dependency after 12 simulated seconds. Run 07’s loan replay completed the twelfth circuit craft after the last input delivery. The full suite passed 6,076 with seven skipped, the fast suite passed 2,199 with one skipped, and all 67 generated or training Lua files parsed. Native throughput and strict milestone effects await matched disposable runs. Use a fresh Python freeze and load the same updated mod in both arms. The science-supply and mall-recovery variants are separate, default-off interventions.
+
+## 2026-11-28 18:23 IST — matched C0 cohorts launched for the ten-run fixes
+
+Starship admitted mall-loan recovery seed 99403 and Miniship admitted idle-lab supply seed 99508 on the same integrated 2.1.25 freeze at `13017cd7`. Both native servers verified the executor protocol. Each host owns 18 validation jobs and a 102-job continuation gated on its own review and cleanup. Starship's shared ceiling is 20 and scoped cleanup is scheduled before 02:00 IST on November 29. [Dispatch receipts](docs/rl/Laya_Current_Handoff.md#2026-11-28-1823-ist--matched-c0-validation-on-both-hosts)
