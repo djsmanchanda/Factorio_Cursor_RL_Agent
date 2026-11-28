@@ -17,7 +17,7 @@ from orchestrator.game_bridge import GameBridge, load_json
 from orchestrator.laya_operations import sha256_hash
 from orchestrator.laya_state import validate_state
 from orchestrator import live_base
-from planners.plan_validation import actions, validate_build_plan
+from planners.plan_validation import actions, build_plan_batch_validator, validate_build_plan
 from planners.sandbox_infrastructure import build_layout_authorization
 from planners.laya_quad_cell import generate_quad_slot, quad_centers_from_plan, quad_reservation_reason
 from planners.quad_mall_layout import DENSE_MALL_MODULE_OFFSETS
@@ -106,12 +106,13 @@ def power_connection(facts, target):
 def compile_candidates(facts: dict, seed: int = 0) -> list[dict]:
     """Compile parameterized alternatives without a build-order preference."""
     candidates = []
+    validate = build_plan_batch_validator()
 
     def add(family, summary, placements, network, product=None):
         plan = {"surface": "nauvis", "force": "player", "atomic": True,
                 "phases": [{"name": f"saved-world-{family}", "actions": placements}]}
         try:
-            validate_build_plan(plan)
+            validate(plan)
         except ValueError:
             return
         anchor = min((p["position"] for p in facts["ports"] if p["network"] == network), key=lambda p: (p["x"], p["y"]))

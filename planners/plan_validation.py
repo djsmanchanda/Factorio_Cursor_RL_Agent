@@ -3,17 +3,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import math
 from pathlib import Path
 from typing import Iterable
 
-from jsonschema import Draft7Validator
+from jsonschema import Draft7Validator, validators
 
 from planners.recipe_data import _reject_fuel_entities
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _PLACEMENTS = {"place_entity", "place_ghost"}
+_MAX_CACHED_ACTION_VALIDATIONS = 8192
 INFINITY_ENTITIES = {"infinity-chest", "infinity-pipe"}
 ENTITY_FOOTPRINTS = {
     "assembling-machine-1": 3,
@@ -106,11 +108,14 @@ def is_verified_offshore_attachment(left: dict, right: dict) -> bool:
     }
 
 
-def validate_build_plan(plan: dict) -> None:
-    schema = json.loads(
+def _build_plan_schema() -> dict:
+    return json.loads(
         (_REPO_ROOT / "schemas" / "build_plan.schema.json").read_text(encoding="utf-8")
     )
-    errors = list(Draft7Validator(schema).iter_errors(plan))
+
+
+def _validate_build_plan(plan: dict, validator: Draft7Validator) -> None:
+    errors = list(validator.iter_errors(plan))
     if errors:
         details = "\n".join(
             f"- {'/'.join(str(part) for part in error.path) or '<root>'}: {error.message}"
@@ -127,6 +132,56 @@ def validate_build_plan(plan: dict) -> None:
     # The live executor cannot catch it either -- its occupancy check matches
     # entities whose CENTRE is identical, which a 2x2 over a 1x1 never is.
     validate_no_collisions([("plan", plan)])
+
+
+def validate_build_plan(plan: dict) -> None:
+    _validate_build_plan(plan, Draft7Validator(_build_plan_schema()))
+
+
+def _action_validation_key(value):
+    # JSON-shaped values only. A typed key distinguishes e.g. True from 1
+    # and lists from tuples, which have different Draft 7 validation results.
+    kind = type(value)
+    if kind is dict and all(type(key) is str for key in value):
+        return (kind, tuple((key, _action_validation_key(part)) for key, part in value.items()))
+    if kind is list:
+        return (kind, tuple(map(_action_validation_key, value)))
+    if kind in (str, int, float, bool, type(None)):
+        return (kind, value)
+    raise TypeError
+
+
+def build_plan_batch_validator() -> Callable[[dict], None]:
+    """Reuse successful action schema checks within one candidate batch."""
+    schema = _build_plan_schema()
+    action_schema = schema["properties"]["phases"]["items"]["properties"]["actions"]["items"]
+    validated = set()
+    draft_items = Draft7Validator.VALIDATORS["items"]
+
+    def items(validator, subschema, instance, parent_schema):
+        if subschema is not action_schema or type(instance) is not list:
+            yield from draft_items(validator, subschema, instance, parent_schema)
+            return
+        for index, action in enumerate(instance):
+            try:
+                key = _action_validation_key(action)
+            except (TypeError, RecursionError):
+                yield from validator.descend(action, subschema, path=index)
+                continue
+            if key in validated:
+                continue
+            errors = list(validator.descend(action, subschema, path=index))
+            if errors:
+                yield from errors
+            elif len(validated) < _MAX_CACHED_ACTION_VALIDATIONS:
+                validated.add(key)
+
+    validator = validators.extend(Draft7Validator, {"items": items})(schema)
+
+    def validate(plan: dict) -> None:
+        _validate_build_plan(plan, validator)
+
+    return validate
 
 
 def validate_no_collisions(named_plans: list[tuple[str, dict]]) -> None:
