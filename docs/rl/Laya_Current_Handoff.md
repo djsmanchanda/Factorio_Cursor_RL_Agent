@@ -2,30 +2,65 @@
 
 # Laya current evidence index
 
-## Current state (2026-11-27 IST)
+## Weekly results through 2026-11-28 05:03 IST
 
-- **`main` is `53fce7f3`** (2026-11-25): the Laya runtime and scale-up work are integrated. Runs stage three runtime mods
-  (`factorio_cursor_rl_agent`, `factorio_laya_agent`, `factorio_training_lab`; mod set `three-mod-v1`) on Factorio
-  2.1.24 (build 87808).
-- **Frontier:** strict C6 is reached on disposable worlds; strict C7 has not yet been observed (0/66 on the placed-rung
-  ladder cohort, 0/5 on the 2026-11-22 C0 observations, 0/18 ever and final in `laya-main-c7-val-18-20261126` from the
-  three-mod `c6-v4` checkpoint `laya-2da8a83598894173821764ae6724ec61`). The goal is C9, `mining-productivity-4`
-  ([milestone table](Laya_Clean_Runner.md#objectives-and-acceptance)).
-- **C6-origin validation (terminal):** `laya-main-c7-val-18-20261126` reloaded C6 checkpoint
-  `laya-2da8a83598894173821764ae6724ec61` (`6724ec61`, captured by `laya-main-c6-capture-8-20261126` with all three mods)
-  for all 18 jobs: three arms on `23a17d58` (ladder control, post-AC finite batch, plus fast loan poll). 18/18 completed,
-  all stalled; strict C7 0/18 ever and 0/18 final.
-- **C7 fixes under validation (as of 2026-11-27 03:54 IST):** `3c177de0` (post-AC mall overflow, sulfur packet priority,
-  standing producer protection, pinned prerequisite loans, batched borrow survey) runs as
-  `laya-main-majorfix-val-18-20261127` from the same C6 checkpoint, three arms against the `23a17d58` post-AC control;
-  it is in progress (13/18 completed, 5 running). The 132-job continuation `laya-main-majorfix-132-20261127` is queued
-  behind stage 1 and its validation gate. No result is recorded yet.
-- **Modernization:** branch `feat/rl-modernization-20261127` holds Wave 0A `b7a7638a`, Wave 0B `82dd7e8e` and Wave 0C
-  (docs and contracts); it is not merged to `main`.
-- **Cohort sizing (user rule, 2026-11-27):** 2 arms → 120 jobs, 3 arms → 150 (18-job validation + 132 continuation),
-  4 arms → 180, 5 arms → 200. See the [host scheduler](Laya_Host_Scheduler.md) and [variant rules](laya_variants/README.md).
-- Before acting, check `systemctl --user list-units 'laya-*'` and each active campaign's deadline. Never edit, redeploy
-  or restart under an active campaign; this section is a snapshot, not a liveness guarantee.
+- **Published code and frozen runs.** Published `main` reached `5c980070` on
+  November 28. The first Miniship Factorio 2.1.25 mall-bill cohort froze both
+  arms at `a5dcdc0f`. The separate prerequisite and offline-policy branch
+  froze at `139c3127`. Read the arm freeze when attributing a result.
+  [Mall-bill freeze](../../data/laya-experiments/laya-main-2125-release-mall-bill-120-20261128/freeze.json)
+- **Strict frontier.** Nine completed runs earned both C7-v1 and C8-v1
+  during the seven-day audit. All nine restored C6, across three factory
+  generations. Six used 2.1.24 and three used 2.1.25. None of the 652
+  completed C0 starts earned the pair, and 69 had an explicit research
+  mission. The highest observed mining-productivity-4 progress was 22 of
+  2,000 units (1.1%). The audit found zero strict C9 completions.
+  [Weekly audit and job identities](../handoffs/2026-11-28-weekly-performance-audit.md)
+- **Purple science.** On the 2.1.24 chestbridge factory, fast polling earned
+  strict C7/C8 on 1/66 seeds and standard polling on 0/66. Ready Loans on
+  that factory retained 60 matched pairs and cut 30 jobs before start.
+  Reference earned C7/C8 on 2/60 and treatment on 1/60. Four selected
+  operations advanced a prerequisite and zero verified a release. The
+  default policy awaits a positive matched adoption result.
+  [Chestbridge decision](../../data/laya-orchestration/c7-alternate-c6-20261127/chest-bridge-132-terminal-decision.json)
+  · [Ready Loans decision](../../data/laya-orchestration/miniship-2125-20261128/ready-loans-2124-terminal-decision.json)
+- **Disposable host and inputs.** Controller A owns future Miniship cohorts.
+  At 05:16 IST it verified one qualified local 2.1.25 build 88022
+  C6-v4 factory, `laya-59c53c0c75f041c987e56e2680c9c205`, at tick
+  528350. Four reloads are evidence for that one factory. Starship is on
+  hold. Check the controller queue, physical predecessor closure and each
+  validation decision before interpreting any continuation as released.
+  [Controller input and queue receipt](../../data/laya-orchestration/miniship-2125-20261128/purple-science-planning-handoff-20261128.md)
+- **Cohort sizing.** A two-arm comparison uses 120 jobs, three arms 150,
+  four arms 180 and five arms 200. The controller freezes validation and
+  continuation separately and accounts for every planned trial.
+  [Host scheduler](Laya_Host_Scheduler.md) · [Variant rules](laya_variants/README.md)
+
+## Miniship experiments armed on 2026-11-28 at 05:53 IST
+
+Controller A verified 240 planned trials in four disposable build 88022 stages.
+At registration both validation coordinators were waiting and both continuation
+units were waiting for review. All rows had zero attempts and reservations.
+
+| Comparison | Common frozen revision | Validation seeds | Continuation seeds |
+| --- | --- | --- | --- |
+| Standard vs guarded pipe transfer | `849c7133` | 98300–98308 (18 jobs) | 98309–98359 (102 jobs) |
+| Science-v3 guided vs AWR, beta 2 / epsilon 0.04 | `59fb17bf` | 98400–98408 (18 jobs) | 98409–98459 (102 jobs) |
+
+Purple validation follows physical closure of the existing AWR v2 continuation.
+Science-v3 validation follows physical closure of purple validation. Each
+continuation requires its own positive native mechanism review, terminal
+validation status hash, frozen continuation spec hash and physical cleanup.
+The deadline is December 8 at 18:00 IST. The native drill identity probe returned
+a negative result on all four builds, so automatic reclamation skips unbound
+drills. [Queue, unit and model receipts](../../data/laya-orchestration/weekly-structural-20261128/purple-and-science-v3-miniship-arm-receipt-20261128.json)
+· [Drill qualification](../../data/laya-orchestration/weekly-structural-20261128/managed-drill-binding-native-12a05ea7-20261128/receipt.json)
+
+Controller A owns both terminal reviews. It will report lab inventory and
+working status by lab ID and tick, with force-wide consumption recorded
+separately. The queue has one qualified C6 factory. A second independent
+capture and exact reload are documented for the next authorized C0 opportunity.
+[Controller follow-up](../../data/laya-orchestration/miniship-2125-20261128/purple-science-planning-handoff-20261128.md#follow-up-for-the-first-different-c6-factory)
 
 ## Where to read
 
