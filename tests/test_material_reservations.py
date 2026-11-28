@@ -3183,3 +3183,39 @@ def test_borrow_free_mall_cell_ranks_a_complete_duplicate_in_both_surveys(monkey
     )
     assert chosen == ("transport-belt", (11.5, 1.5), (10, 0), "left", "assembling-machine-1")
     assert survey.call_count == int(batched)
+
+
+def test_failed_atomic_replace_preserves_the_ledger_and_allows_the_same_retry(tmp_path):
+    from unittest.mock import patch
+
+    def state(instance):
+        return (instance.revision, instance.projects, instance.bootstrap_supply,
+                instance.dependency_budget, instance.dependency_claimants)
+
+    stock = {"inserter": 3}
+    operations = (
+        lambda ledger: ledger.declare("other", {"inserter": 2}, stock),
+        lambda ledger: ledger.set_dependency_budget(stock, claimants=("cell",)),
+        lambda ledger: ledger.record_bootstrap_supply("starter", stock, stock),
+        lambda ledger: ledger.mark_constructing("cell", {}),
+        lambda ledger: ledger.complete("cell"),
+        lambda ledger: ledger.fail("cell"),
+        lambda ledger: ledger.shortage_targets("cell", {}),
+        lambda ledger: ledger.begin_compact_dispatch("cell"),
+        lambda ledger: ledger.release_placed_hardware("cell", stock, {}, stock),
+    )
+    for index, operation in enumerate(operations):
+        path = tmp_path / str(index)
+        ledger = _ledger(path)
+        ledger.declare("cell", stock, stock, hold_until_producing=True,
+                       compact_cell=CompactCellClaim(((2.5, 3.5), "left")), first_craft={"inserter": 1})
+        ledger.mark_constructing("cell", stock)
+        initial = ledger.path.read_bytes()
+        with patch.object(Path, "replace", side_effect=OSError("write failed")):
+            with pytest.raises(OSError, match="write failed"):
+                operation(ledger)
+        assert ledger.path.read_bytes() == initial
+        assert state(ledger) == state(_ledger(path)), index
+        operation(ledger)
+        assert ledger.path.read_bytes() != initial
+        assert state(ledger) == state(_ledger(path)), index
