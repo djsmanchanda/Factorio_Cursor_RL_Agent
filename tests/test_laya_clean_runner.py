@@ -295,6 +295,37 @@ def test_coverage_approaches_only_planned_ore_sites():
     assert _need_key(reach, hop(-30), {"copper-ore"}) == "coverage"
 
 
+def test_geometry_decision_matches_uncached_menu_and_choice_as_coverage_changes(monkeypatch):
+    from planners.plan_validation import validate_build_plan
+    from training import laya_clean_runner as runner, laya_saved_world
+    from training.laya_guided_policy import GuidedPolicy
+
+    world = facts()
+    world["resources"].append({"item": "copper-ore", "position": {"x": 50, "y": 0}})
+    outpost = {**world["ports"][0], "position": {"x": 50, "y": 0}, "energy": 0}
+    world["ports"].append(outpost)
+    current_phase = phase("C1")
+    need_key = runner._need_key
+    for energy in (0, 100, 0):
+        outpost["energy"] = energy
+        world["tick"] += 60
+        board = compile_status(world, current_phase["targets"])
+        for seed in (3, 11):
+            menu = compile_menu(world, board, validator(), seed)
+            with monkeypatch.context() as uncached:
+                uncached.setattr(laya_saved_world, "build_plan_batch_validator", lambda: validate_build_plan)
+                uncached.setattr(runner, "_need_key", lambda f, c, u, **_kw: need_key(f, c, u))
+                expected = compile_menu(world, board, validator(), seed)
+            assert menu == expected
+            coverage_needs = {o["need_id"] for o in menu["options"] if o["family"] == "expand"}
+            assert ("item:copper-ore" in coverage_needs) == (energy == 0)
+            policy = GuidedPolicy(seed)
+            state = build_state(world, menu, board, current_phase, "test", policy.model_ref, [], None)
+            reference = build_state(world, expected, board, current_phase, "test", policy.model_ref, [], None)
+            assert state == reference
+            assert policy.choose(state, menu) == GuidedPolicy(seed).choose(reference, expected)
+
+
 def test_requested_items_count_sections_with_their_multiplier():
     from training.laya_clean_runner import requested_items
     chest = {"entity": "requester-chest", "logistic_sections": [

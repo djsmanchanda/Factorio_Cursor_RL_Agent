@@ -304,7 +304,20 @@ def _in_reach(port: Mapping, position: Mapping, radius: float) -> bool:
     return max(abs(position["x"] - port["x"]), abs(position["y"] - port["y"])) <= radius - 6
 
 
-def newly_reached(facts: Mapping, candidate: Mapping) -> set[str]:
+def _unreachable_sites(facts: Mapping, ports: Sequence[Mapping]) -> list[Mapping]:
+    # An ore is reachable when at least one of its sites has a powered port.
+    reachable = set()
+    for site in facts["resources"]:
+        item = site["item"]
+        if item not in reachable and any(
+            _in_reach(p["position"], site["position"], p["logistic_radius"]) for p in ports
+        ):
+            reachable.add(item)
+    return [site for site in facts["resources"] if site["item"] not in reachable]
+
+
+def newly_reached(facts: Mapping, candidate: Mapping, *,
+                  unreachable_sites: Sequence[Mapping] | None = None) -> set[str]:
     """Resources a coverage option's new roboport brings into logistic reach.
 
     Mines deliver into provider chests, which need logistic (not just
@@ -315,31 +328,29 @@ def newly_reached(facts: Mapping, candidate: Mapping) -> set[str]:
         return set()
     radius = ports[0]["logistic_radius"]
     new = [a["position"] for phase in candidate["plan"]["phases"] for a in phase["actions"] if a["entity"] == "roboport"]
-    # Only resources with no site in reach today: coverage cannot help an ore already reachable.
-    reachable_now = {site["item"] for site in facts["resources"]
-                     if any(_in_reach(p["position"], site["position"], p["logistic_radius"]) for p in ports)}
-    reached = set()
-    for site in facts["resources"]:
-        if site["item"] in reachable_now:
-            continue
-        if any(_in_reach(n, site["position"], radius) for n in new):
-            reached.add(site["item"])
-    return reached
+    if unreachable_sites is None:
+        unreachable_sites = _unreachable_sites(facts, ports)
+    return {site["item"] for site in unreachable_sites
+            if any(_in_reach(n, site["position"], radius) for n in new)}
 
 
 APPROACH_TILES = 16.0  # A hop "approaches" an unreachable ore when it closes at least this much distance.
 
 
-def approaches(facts: Mapping, candidate: Mapping, ores: set[str]) -> set[str]:
+def approaches(facts: Mapping, candidate: Mapping, ores: set[str], *,
+               unreachable_sites: Sequence[Mapping] | None = None) -> set[str]:
     """Unmet ores with no site in logistic reach that this coverage hop moves substantially closer to."""
     ports = [p for p in facts["ports"] if p["energy"] > 0]
     new = [a["position"] for phase in candidate["plan"]["phases"] for a in phase["actions"] if a["entity"] == "roboport"]
     if not ports or not new:
         return set()
+    resources = facts["resources"] if unreachable_sites is None else unreachable_sites
     result = set()
     for ore in ores:
-        sites = [s["position"] for s in facts["resources"] if s["item"] == ore]
-        if not sites or any(_in_reach(p["position"], s, p["logistic_radius"]) for p in ports for s in sites):
+        sites = [s["position"] for s in resources if s["item"] == ore]
+        if not sites or (unreachable_sites is None and any(
+            _in_reach(p["position"], s, p["logistic_radius"]) for p in ports for s in sites
+        )):
             continue
         gap = lambda origin: min(max(abs(s["x"] - origin["x"]), abs(s["y"] - origin["y"])) for s in sites)
         if min(gap(p["position"]) for p in ports) - min(gap(n) for n in new) >= APPROACH_TILES:
@@ -398,11 +409,13 @@ def planned_sites(facts: Mapping, plan: Mapping | None, starters: frozenset | se
     return {**facts, "resources": kept}
 
 
-def _need_key(facts: Mapping, candidate: dict, unmet: set[str]) -> str:
+def _need_key(facts: Mapping, candidate: dict, unmet: set[str], *,
+              unreachable_sites: Sequence[Mapping] | None = None) -> str:
     need = need_of(candidate)
     if need == "coverage":
-        reached = newly_reached(facts, candidate) & unmet
-        approached = approaches(facts, candidate, unmet) if not reached else set()
+        reached = newly_reached(facts, candidate, unreachable_sites=unreachable_sites) & unmet
+        approached = (approaches(facts, candidate, unmet, unreachable_sites=unreachable_sites)
+                      if not reached else set())
         candidate["coverage_reach"] = {"reaches": sorted(reached), "approaches": sorted(approached)}  # Journaled.
         ores = reached or approached
         return f"item:{sorted(ores)[0]}" if ores else "coverage"
@@ -474,13 +487,19 @@ def compile_menu(facts: Mapping, board: Mapping, validate: Validator, seed: int,
         return kept
 
     reach_facts = planned_sites(facts, site_plan, starters)
-    proposed = on_free_land(proposed, lambda c: _need_key(reach_facts, c, unmet))
+    powered_ports = [p for p in reach_facts["ports"] if p["energy"] > 0]
+    unreachable_sites = _unreachable_sites(reach_facts, powered_ports) if powered_ports else []
+
+    def need_key(candidate: dict) -> str:
+        return _need_key(reach_facts, candidate, unmet, unreachable_sites=unreachable_sites)
+
+    proposed = on_free_land(proposed, need_key)
     by_need: dict[str, list] = defaultdict(list)
     for candidate in proposed:
         need = need_of(candidate)
         # A coverage hop that reaches (or closes on) an unmet resource serves it.
         if need == "coverage" or need in unmet:
-            by_need[_need_key(reach_facts, candidate, unmet)].append(candidate)
+            by_need[need_key(candidate)].append(candidate)
 
     rejected: Counter = Counter()
     shortfalls: Counter = Counter()

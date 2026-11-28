@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from planners.plan_validation import build_plan_batch_validator, validate_build_plan
 from training import laya_saved_world
 from training.laya_input_profile import input_profile, require_input_profile
 from training.laya_saved_world import (
@@ -69,6 +70,34 @@ def test_compiler_produces_ghost_intents_with_horizontal_seed_and_long_arm_expan
     assembly = [c for c in candidates if c["family"] == "assemble"]
     assert any(any(a["entity"] == "long-handed-inserter" for a in c["plan"]["phases"][0]["actions"]) for c in assembly)
     assert any(not any(a["entity"] == "long-handed-inserter" for a in c["plan"]["phases"][0]["actions"]) for c in assembly)
+
+
+def test_batch_action_checks_match_draft7_after_input_changes() -> None:
+    requester = {
+        **ghost("requester-chest", 0.5, 0.5),
+        "logistic_requests": [{"name": "iron-plate", "count": 1}],
+    }
+    belt = {**ghost("underground-belt", 2.5, 0.5), "underground_type": "input"}
+    plan = {"phases": [{"name": "feed", "actions": [requester, belt]}]}
+    validate = build_plan_batch_validator()
+    validate(plan)
+    validate(copy.deepcopy(plan))
+
+    for field, replacement in (
+        ("logistic_requests", [{"name": "iron-plate", "count": True}]),
+        ("logistic_requests", ({"name": "iron-plate", "count": 1},)),
+        ("position", {"x": False, "y": 0.5}),
+        ("position", belt["position"]),
+        ("entity", "burner-inserter"),
+    ):
+        modified = copy.deepcopy(plan)
+        modified["phases"][0]["actions"][0][field] = replacement
+        with pytest.raises(ValueError) as original:
+            validate_build_plan(modified)
+        with pytest.raises(ValueError) as batched:
+            validate(modified)
+        assert str(batched.value) == str(original.value)
+        validate(plan)
 
 
 def test_measured_flow_uses_engine_counters_not_inventory_or_elapsed_wall_time():
