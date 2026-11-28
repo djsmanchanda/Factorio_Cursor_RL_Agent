@@ -10,8 +10,7 @@ from orchestrator.operation_session import DeterministicSession
 from orchestrator.session_config import OperationSessionConfig, active_session_config, use_session_config
 from training.laya_clean_runner import Settings
 
-# Every lever wired from Settings.ops_<name> into the session (HEAD ff337f12 plus the Wave 2B
-# clean-boundary, AC-phase gate, reservation lifecycle and C7–C9 scaling levers), all default-off.
+# Every lever wired from Settings.ops_<name> into the session, all default-off.
 HEAD_LEVERS = (
     "ac_loan_unlocks_slots", "oil_kit_caps", "kit_loan_promotion", "ac_consumer_batch", "engine_batch",
     "ladder_placed_rungs", "ac_kit_promotion", "fast_loan_poll", "post_ac_finite_batch",
@@ -19,7 +18,7 @@ HEAD_LEVERS = (
     "power_shortfall_unlocks_power_district", "steel_demand_unlocks_promotion", "expandable_mall_grid",
     "release_placed_mall_bill", "dependency_depth_reservations", "per_packet_oil_precheck",
     "scale_oil", "unbounded_post_plastic_extraction", "measured_belt_furnace_gates",
-    "hard_filter_terminal_extension_block",
+    "hard_filter_terminal_extension_block", "reconcile_superseded_pipe_claim",
     "district_clearance",
 )
 # Wave 2C merged-main selection (session_semantics): by default every behaviour follows integrate.

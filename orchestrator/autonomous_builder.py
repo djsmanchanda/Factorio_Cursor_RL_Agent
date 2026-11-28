@@ -298,6 +298,7 @@ _SESSION_LEVER_GLOBALS = {
     "ac_kit_promotion": "_AC_KIT_PROMOTION_ENABLED",
     "fast_loan_poll": "_FAST_LOAN_POLL_ENABLED",
     "post_ac_finite_batch": "_POST_AC_FINITE_BATCH_ENABLED",
+    "reconcile_superseded_pipe_claim": "_RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED",
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
@@ -6956,6 +6957,7 @@ _LADDER_PLACED_RUNGS_ENABLED = False
 # threads-pilot-12: CP_ok=0/20, PTG_ok=0 because paired_mall_* stacked 18-24
 # chest/AM1 reservations behind earlier cells).
 _POST_AC_FINITE_BATCH_ENABLED = False
+_RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED = False
 
 
 def _rationed_batch_item(item: str) -> bool:
@@ -9557,19 +9559,12 @@ def _reserve_compact_mall_project(
     )
     allocation = None
     if reference_point is not None:
-        active_claims = [
-            project.compact_cell for project in ledger.projects.values()
+        active_projects = [
+            project for project in ledger.projects.values()
             if project.target_item == item and ledger.project_is_active(project.project_id)
             and project.compact_cell is not None and project.compact_cell.demand_slot == demand_slot
         ]
         existing_positions = set(getattr(getattr(plan, "existing", None), "machine_positions", ()))
-        pending_dispatch = next((
-            claim for claim in active_claims
-            if claim.dispatch_started and not set(compact_cell_machine_positions(claim.allocation)) <= existing_positions
-        ), None)
-        previous = pending_dispatch or next((
-            claim for claim in active_claims if claim.quad == quad_mall and not claim.dispatch_started
-        ), None)
         preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
         allow_fallback = not quad_mall and _independent_mall_ready(client, surface, force)
         options = (
@@ -9579,11 +9574,33 @@ def _reserve_compact_mall_project(
                 **({"allow_bank_fallback": True} if allow_fallback else {}),
             }
         )
-        if previous is not None and previous.quad == quad_mall:
-            retry_options = {} if quad_mall and pending_dispatch is not None else options
-            allocation = preview(client, surface, item, reference_point,
-                                 required_allocation=previous.allocation, **placement, **retry_options)
-        if allocation is None and pending_dispatch is not None:
+        while True:
+            pending = next((
+                project for project in active_projects if project.compact_cell.dispatch_started
+                and not set(compact_cell_machine_positions(project.compact_cell.allocation)) <= existing_positions
+            ), None)
+            pending_dispatch = pending.compact_cell if pending is not None else None
+            previous = pending_dispatch or next((
+                project.compact_cell for project in active_projects
+                if project.compact_cell.quad == quad_mall and not project.compact_cell.dispatch_started
+            ), None)
+            if previous is not None and previous.quad == quad_mall:
+                retry_options = {} if quad_mall and pending_dispatch is not None else options
+                allocation = preview(client, surface, item, reference_point,
+                                     required_allocation=previous.allocation, **placement, **retry_options)
+            if allocation is not None or pending is None:
+                break
+            if _session_lever("reconcile_superseded_pipe_claim") and item in _PIPE_PERMANENT_DONORS:
+                from orchestrator.mall_construction import pipe_transfer_readback
+                proof = pipe_transfer_readback(
+                    client, getattr(bridge, "operation_invocations", None), surface, force, pending,
+                )
+                if proof is not None:
+                    ledger.fail(pending.project_id)
+                    active_projects.remove(pending)
+                    emit(f"  COMPACT PIPE TRANSFER VERIFIED: superseded reservation "
+                         f"{pending.project_id} {json.dumps(proof, sort_keys=True)}")
+                    continue
             resume = _compact_dispatch_readback(
                 client, bridge, surface, force, item, stock_gate_target,
                 pending_dispatch, emit,
