@@ -10,8 +10,10 @@ import pytest
 from jsonschema import Draft7Validator
 
 from planners.belt_bridge import (
+    DIRECTION_VECTORS,
     UNDERGROUND_REACH,
     bridge_belt_to_belt,
+    bridge_belt_to_chest,
     bridge_chest_to_chest,
     opposite,
 )
@@ -102,16 +104,55 @@ def test_a_higher_tier_spans_a_wall_a_lower_tier_cannot() -> None:
     assert _tiles(actions, "underground-belt")
 
 
-def test_an_obstacle_that_can_be_walked_around_is_no_longer_fatal() -> None:
+@pytest.mark.parametrize("obstacle_end", [13, 14])
+def test_an_obstacle_that_can_be_walked_around_is_no_longer_fatal(obstacle_end: int) -> None:
     """The run-killer for days: an obstacle run too long to tunnel ended the
     run outright instead of routing around it."""
-    obstacle = {(x, 0) for x in range(4, 13)}
+    obstacle = {(x, 0) for x in range(4, obstacle_end)}
 
     actions = _bridge(blocked_tiles=obstacle)
 
-    belted = _tiles(actions, "transport-belt") | _tiles(actions, "underground-belt")
-    assert belted, "a route was found"
-    assert not (belted & obstacle), "and it does not sit on the obstacle"
+    belts = [action for action in actions if action["entity"] == "fast-transport-belt"]
+    positions = [(belt["position"]["x"], belt["position"]["y"]) for belt in belts]
+    assert positions[0] == (2.5, 0.5)
+    assert positions[-1] == (14.5, 0.5)
+    assert len(positions) == len(set(positions))
+    assert not _tiles(actions, "belt") & (obstacle | {(0, 0), (1, 0), (15, 0), (16, 0)})
+    for belt, (x, y), following in zip(belts, positions, positions[1:]):
+        dx, dy = DIRECTION_VECTORS[belt["direction"]]
+        assert (x + dx, y + dy) == following
+
+
+def test_belt_to_chest_detour_preserves_source_and_final_approach() -> None:
+    obstacle = {(x, 0) for x in range(4, 13)}
+    actions = bridge_belt_to_chest(
+        (0.5, 0.5), (16.5, 0.5),
+        entry_direction="west", exit_direction="east", blocked_tiles=obstacle,
+    )
+
+    facings = {
+        (action["position"]["x"], action["position"]["y"]): action["direction"]
+        for action in actions if action["entity"] == "fast-transport-belt"
+    }
+    assert len(facings) == len(actions) - 1
+    assert facings[(0.5, 0.5)] == "east"
+    assert facings[(13.5, 0.5)] == facings[(14.5, 0.5)] == "east"
+    assert actions[0]["position"] == {"x": 15.5, "y": 0.5}
+    assert actions[0]["direction"] == "west"
+    assert not _tiles(actions, "belt") & (obstacle | {(15, 0), (16, 0)})
+
+
+def test_belt_to_chest_from_behind_builds_the_pickup_tile_once() -> None:
+    actions = bridge_belt_to_chest(
+        (5.5, 0.5), (2.5, 0.5), entry_direction="west", exit_direction="west",
+    )
+
+    positions = [(action["position"]["x"], action["position"]["y"]) for action in actions]
+    assert positions.count((0.5, 0.5)) == 1
+    assert len(positions) == len(set(positions))
+    assert actions[1]["direction"] == "west"
+    assert positions[-1] == (0.5, 0.5)
+    assert actions[-1]["direction"] == "east"
 
 
 def test_a_blocked_endpoint_is_reported_because_a_tunnel_needs_both_sides() -> None:
@@ -175,7 +216,7 @@ def test_opposite_rejects_an_unknown_facing() -> None:
         opposite("sideways")
 
 
-def test_generated_detour_cannot_cross_the_local_mode_route_limit(
+def test_initial_route_cannot_cross_the_local_mode_route_limit(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(
@@ -187,6 +228,22 @@ def test_generated_detour_cannot_cross_the_local_mode_route_limit(
 
     with pytest.raises(ValueError, match="CityPlanner rail handoff"):
         _bridge(dest_position=(296.5, 0.5), max_route_tiles=300)
+
+
+@pytest.mark.parametrize(
+    ("bridge", "dest_x", "obstacle_end"),
+    [(bridge_chest_to_chest, 303.5, 300), (bridge_belt_to_chest, 301.5, 298)],
+)
+def test_chest_detour_cannot_cross_the_local_mode_route_limit(bridge, dest_x, obstacle_end) -> None:
+    options = dict(
+        exit_direction="east", entry_direction="west",
+        blocked_tiles={(x, 0) for x in range(4, obstacle_end)},
+    )
+    with pytest.raises(ValueError, match="302 tiles, beyond the 300-tile local-mode limit"):
+        bridge((0.5, 0.5), (dest_x, 0.5), max_route_tiles=300, **options)
+
+    actions = bridge((0.5, 0.5), (dest_x, 0.5), max_route_tiles=302, **options)
+    assert len(_tiles(actions, "transport-belt")) == 302
 
 
 def test_belt_turn_gets_an_offline_reserve_chest() -> None:
