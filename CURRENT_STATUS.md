@@ -292,3 +292,7 @@ off, no push, controller freezes untouched. Local evidence:
 ## 2026-11-28 12:22 IST — Starship resumed for independent purple validation
 
 Controller B applied a 30-slot adaptive ceiling, independently reloaded the seed-97100 C6-v4 factory and launched 18 matched purple validation jobs at `849c7133`. Four were running and 14 queued at verification. B owns continuation review. Miniship retains its four structural stages. [Factory and launch evidence](docs/rl/Laya_Current_Handoff.md#starship-resumed-on-2026-11-28)
+
+## 2026-11-28 12:47 IST — Starship validation and ready C0 backfill
+
+All 18 replacement science-v3 validation jobs reached running with the frozen model verified on live AWR calls. The guided C0 reference admitted its first jobs from a 30-seed batch. Controller B registered both 102-job continuations with their own native review gates and terminal notifications. [Live queue and original attempt accounting](docs/rl/Laya_Current_Handoff.md#starship-resumed-on-2026-11-28)

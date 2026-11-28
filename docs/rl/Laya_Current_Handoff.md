@@ -76,6 +76,20 @@ nine matched seed pairs, 98501–98509. Controller B owns the terminal
 native review before continuation. Controller A retains the Miniship
 freezes and reviews. [Qualification and launch receipt](../../data/laya-orchestration/weekly-structural-20261128/starship-independent-origin/purple-independent-origin-receipt-20261128.json)
 
+On November 28 at 12:37 IST, every purple validation row had been admitted.
+Controller B added a parallel science-v3 validation on the same qualified
+Starship factory, plus a guided C0 reference to measure full-start MP4 and
+strict C9. The initial science-v3 coordinator omitted the model pin. Its
+13 infrastructure failures and five pre-start cancellations are retained.
+The replacement uses the pinned coordinator and arms at `59fb17bf`, on
+nine matched seeds 98700–98708. B verified the live AWR model argument.
+
+The C0 reference covers seeds 98800–98829 in three identical 10-job
+shards to fit the launcher's single-arm limit. The first admissions reached
+the running state. Purple and science-v3 each have 102 more jobs frozen
+behind their own terminal native review and physical cleanup.
+[Starship queue registry](../../data/starship-sync/laya-orchestration/laya-loop/queue.json)
+
 ## Where to read
 
 - Contracts: [runner contract](Laya_Clean_Runner.md), [strategy rules](Laya_Strategy_Guidelines.md),
