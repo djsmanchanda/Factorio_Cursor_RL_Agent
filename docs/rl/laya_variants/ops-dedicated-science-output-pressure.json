@@ -1,0 +1,43 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-dedicated-science-output-pressure",
+  "description": "When the status board identifies blocked plate output, reduce the weight of expanding its furnace line. All science services and other choices retain their weights.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_dedicated_science_lines": true
+  },
+  "catalog_patch": {
+    "mission.ops-extend": {
+      "prefer": [
+        {
+          "when": {
+            "family": "extend",
+            "plate_stage": "foundation"
+          },
+          "weight": 3.0
+        },
+        {
+          "when": {
+            "family": "extend",
+            "plate_stage": [
+              "none",
+              "starter"
+            ]
+          },
+          "weight": 0.05
+        },
+        {
+          "when": {
+            "family": "extend",
+            "plate_condition": "output_blocked"
+          },
+          "weight": 0.2
+        }
+      ]
+    }
+  }
+}

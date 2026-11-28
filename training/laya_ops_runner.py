@@ -1208,7 +1208,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
     delivering, even if the foundation operation itself last returned a wait.
     """
-    unmet = {n["item"] for n in board["needs"] if n["condition"] != "satisfied"}
+    conditions = {n["item"]: n["condition"] for n in board["needs"]}
+    unmet = {item for item, condition in conditions.items() if condition != "satisfied"}
     goal = {n["item"] for n in board["needs"] if (n.get("goal_required_per_s") or 0) > 0}
     current_materials = material_results(results, transactions)
     stuck = unchanged_failures(current_materials, stock or {})
@@ -1294,6 +1295,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         # The tooling said it waits on bots or coverage: retry after a wait, not at once.
                         "waiting": in_progress(codes.get((operation, plate))),
                         "unchanged_failure": (operation, plate) in stuck}
+            if operation == "extend" and plate in conditions:
+                features["plate_condition"] = conditions[plate]
             if (operation, plate) in remedies:
                 features["needs_extend_for"] = remedies[(operation, plate)]
             last_op = last_all_by_key.get((operation, plate))
