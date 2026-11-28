@@ -296,3 +296,7 @@ Controller B applied a 30-slot adaptive ceiling, independently reloaded the seed
 ## 2026-11-28 12:47 IST — Starship validation and ready C0 backfill
 
 All 18 replacement science-v3 validation jobs reached running with the frozen model verified on live AWR calls. The guided C0 reference admitted its first jobs from a 30-seed batch. Controller B registered both 102-job continuations with their own native review gates and terminal notifications. [Live queue and original attempt accounting](docs/rl/Laya_Current_Handoff.md#starship-resumed-on-2026-11-28)
+
+## 2026-11-28 18:00 IST — fixes from ten observed Starship C0 runs
+
+Integrated funded construction resumption, owner-scoped finite mall recovery, idle-lab supply choices, bridge funding and stone survey reuse, and iron/steel reservation diagnostics through `3551e6a8`. Run 10’s lab replay reported its coverage dependency after 12 simulated seconds. Run 07’s loan replay completed the twelfth circuit craft after the last input delivery. The full suite passed 6,076 with seven skipped, the fast suite passed 2,199 with one skipped, and all 67 generated or training Lua files parsed. Native throughput and strict milestone effects await matched disposable runs. Use a fresh Python freeze and load the same updated mod in both arms. The science-supply and mall-recovery variants are separate, default-off interventions.
