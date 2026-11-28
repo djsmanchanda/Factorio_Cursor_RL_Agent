@@ -136,20 +136,31 @@ def validate_no_collisions(named_plans: list[tuple[str, dict]]) -> None:
         for action in actions(plan)
         if action.get("action_type") in _PLACEMENTS
     ]
-    for index, (left_name, left) in enumerate(placements):
+    occupants: dict[tuple[int, int], list[int]] = {}
+    first: tuple[int, int] | None = None
+    for right_idx, (_, right) in enumerate(placements):
+        for tile in entity_footprint_tiles(right):
+            indices = occupants.setdefault(tile, [])
+            for left_idx in indices:
+                # Later right indices can only improve the earliest left index.
+                if first is not None and left_idx >= first[0]:
+                    break
+                if not is_verified_offshore_attachment(placements[left_idx][1], right):
+                    first = (left_idx, right_idx)
+                    break
+            if first is None:
+                indices.append(right_idx)
+        if first is not None and first[0] == 0:
+            break
+    if first is not None:
+        left_name, left = placements[first[0]]
+        right_name, right = placements[first[1]]
         left_position = (left["position"]["x"], left["position"]["y"])
-        left_tiles = entity_footprint_tiles(left)
-        for right_name, right in placements[index + 1:]:
-            right_position = (right["position"]["x"], right["position"]["y"])
-            if (
-                left_tiles & entity_footprint_tiles(right)
-                and not is_verified_offshore_attachment(left, right)
-            ):
-                raise ValueError(
-                    f"Plan collision: {left_name} {left['entity']} at {left_position} overlaps "
-                    f"{right_name} {right['entity']} at {right_position}"
-                )
-
+        right_position = (right["position"]["x"], right["position"]["y"])
+        raise ValueError(
+            f"Plan collision: {left_name} {left['entity']} at {left_position} overlaps "
+            f"{right_name} {right['entity']} at {right_position}"
+        )
 
 
 def occupied_tile_indices(named_plans: list[tuple[str, dict]]) -> set[tuple[int, int]]:
