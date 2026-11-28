@@ -322,3 +322,7 @@ Terra's cross-host review and the watched save identified a false substation wai
 ## 2026-11-29 02:29 IST — dedicated belt-fed science candidate
 
 The dedicated science variant builds one MP4 pack chain at a time with direct belts for solids and pipes for fluids. An isolated Factorio 2.1.25 test delivered all four crafted packs to two labs with zero chests and advanced research. Separate fixtures verified 13 feedstocks and all 16 assembler recipes. Verification passed 127 focused tests and 2,201 fast tests with one skip. Autonomous factory throughput remains unmeasured. Use a fresh disposable Python runner with the [dedicated variant](docs/rl/laya_variants/ops-dedicated-science-lines.json).
+
+## 2026-11-29 04:52 IST — first autonomous dedicated science C6 comparison
+
+Four disposable worlds ran at `383549c3` from one C6 save and policy seed. Both treatments produced dedicated coal. Miniship also extracted crude while the control crafted 41 green packs by the last native sample. No arm showed pack consumption or MP4 progress. All pilot units and sockets cleared, and both global gates stayed at zero. [Cohort closure](docs/rl/Laya_Current_Handoff.md#2026-11-29-0452-ist--dedicated-science-c6-pilot-closed-on-both-hosts)

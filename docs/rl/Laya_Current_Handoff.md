@@ -2,6 +2,12 @@
 
 # Laya current evidence index
 
+The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
+
+## 2026-11-29 04:52 IST — dedicated science C6 pilot closed on both hosts
+
+Four disposable Factorio 2.1.25 worlds ran from C6-v4 tick 528350 at `383549c3`, with the same inputs and policy seed `101029`. Both treatments selected blue science, recovered from a one-drill shortage, and mined coal onto the dedicated belt. Miniship also extracted crude and reached a one-refinery shortage. Starship reached a one-pumpjack shortage. Only the Miniship control crafted science during the sampled window, with 41 green packs crafted and 12 in labs at tick 582205. No pack consumption, MP4 progress, or strict C7–C9 was observed. Three worlds reached the game-tick limit and the Miniship control hit its wall limit before writing a final summary. All reservations and pilot sockets were released. Both global gates stayed at zero. [Pilot handoff](../handoffs/2026-11-29-dedicated-science-autonomous-pilot.md)
+
 ## 2026-11-29 02:00 IST — Starship three-hour extension
 
 Three grid validation pairs completed before the original deadline. Starship carried the six untouched pairs into a 12-job comparison with identical arms, save, mods and engine. Control seed 100107 started at 01:59:20 IST and its native game and RCON sockets were verified. The host pauses admission at 04:50 IST, ends the cohort at 04:55 and schedules cleanup at 04:56 before the 05:00 cutoff. The mall-loan continuation closed with all 102 jobs unstarted. [Extension receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/extension-receipt.json)
