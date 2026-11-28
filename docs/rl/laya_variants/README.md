@@ -76,6 +76,19 @@ What a variant may change:
   `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
   `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
   on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
+- **`settings.ops_reconcile_superseded_pipe_claim` ([treatment](ops-postac-reconcile-pipe-transfer.json), 2026-11-28)**
+  adds guarded reconciliation to [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
+  When a dispatched paired-mall donor's original slot is unavailable, its
+  construction hold can be retired after the native journal confirms both the
+  donor placement and the permanent pipe transfer at that exact position.
+  Readback must show the original placed hardware installed and a standing
+  pipe recipe and requester group with no loan on that side. The normal
+  allocator then prices the donor's next legal site. In chestbridge seed
+  95459 the standard arm converted its electric-furnace cell to pipe and
+  subsequently blocked nine purple selections on that obsolete claim. The
+  arm logs `COMPACT PIPE TRANSFER VERIFIED` with the retired owner and
+  transfer receipt. Use that event as exposure and require a native donor
+  retry to get past the obsolete claim in validation.
 - **Merged-main semantics (`ops-main-geometry-safety`, `ops-main-full-semantics`, 2026-11-27):**
   inside an operation session every merged-`main` builder behaviour in
   `orchestrator/session_semantics.py` follows `integrate` by default.

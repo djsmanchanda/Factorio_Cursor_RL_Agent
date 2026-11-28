@@ -6,7 +6,9 @@ import copy
 
 from orchestrator import live_base, mall_control
 from orchestrator.configuration_preconditions import supports_unconfigured_recipe_preconditions
-from orchestrator.mall_builder import locate_mall_cell, _configure_built_mall_recipes
+from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
+from orchestrator.mall_builder import compact_cell_machine_positions, locate_mall_cell, _configure_built_mall_recipes
+from planners.mall_layout import recipe_group_name
 from planners.stock_gating import gate_matches
 
 
@@ -19,6 +21,82 @@ def _acknowledged(entry):
     return (isinstance(report, dict) and report.get('ok') is True and type(report.get('tick')) is int
             and all(type(report.get(key)) is int and report[key] == 0
                     for key in ('failed_placements', 'recipe_failures')))
+
+
+def pipe_transfer_readback(client, invocations, surface, force, project):
+    """Prove a dispatched paired cell was permanently transferred to pipe."""
+    claim = project.compact_cell
+    if (invocations is None or (surface, force) != ('nauvis', 'player')
+            or claim is None or claim.quad or not claim.dispatch_started or not project.target_item):
+        return None
+    (position,) = compact_cell_machine_positions(claim.allocation)
+    (x, y), side = claim.allocation
+    requester = (x + 4.5, y + 1.5)
+    group = recipe_group_name('pipe', side)
+    owner_phase = 'paired_mall_' + project.target_item
+    try:
+        placement = transfer = None
+        for entry in invocations.returned_plans():
+            for phase in entry['plan']['phases']:
+                for action in phase['actions']:
+                    if 'position' not in action or _position(action) != position:
+                        continue
+                    kind = action['action_type']
+                    places = kind in {'place_entity', 'place_ghost', 'remove_entity', 'remove_ghost'}
+                    changes_recipe = kind == 'configure_entity' and (
+                        'recipe' in action or 'release_cell' in action)
+                    if not (places or changes_recipe):
+                        continue
+                    if not _acknowledged(entry):
+                        return None
+                    tick = entry['report']['tick']
+                    if places and placement is not None and tick == placement[0]:
+                        return None
+                    if changes_recipe and transfer is not None and tick == transfer[0]:
+                        return None
+                    if places and (placement is None or tick > placement[0]):
+                        placement = tick, phase, action
+                    if changes_recipe and (transfer is None or tick > transfer[0]):
+                        transfer = tick, entry, phase, action
+        if not placement or not transfer or placement[0] >= transfer[0]:
+            return None
+        _, original_phase, original_machine = placement
+        tick, entry, phase, machine = transfer
+        if (original_phase['name'] != owner_phase
+                or original_machine['action_type'] not in {'place_entity', 'place_ghost'}
+                or original_machine['entity'] not in live_base.ASSEMBLER_TIERS
+                or phase['name'] != 'promote_bootstrap_loan_pipe' or machine.get('recipe') != 'pipe'
+                or machine['entity'] != original_machine['entity']):
+            return None
+        if not any(a.get('entity') == 'requester-chest' and _position(a) == requester
+                   and any(s.get('group') == group for s in a.get('logistic_sections', []))
+                   and any((tag := parse_bootstrap_loan_group(g)) is not None
+                           and (tag[0], tag[1], tag[4]) == (project.target_item, 'pipe', side)
+                           for g in a.get('clear_logistic_groups', []))
+                   for a in phase['actions']):
+            return None
+        construction = live_base.plan_construction_status(client, surface, force, {'phases': [original_phase]})
+        if (not construction['required'] or construction['required'] != construction['installed']
+                or construction['pending'] or construction['unplaced']):
+            return None
+        live_cells = live_base.mall_gate_survey(client, surface, force)
+        for cell in live_cells:
+            if (tuple(cell['position']) != position or cell['entity'] != machine['entity']
+                    or cell['surface'] != surface or cell['force'] != force or cell['recipe'] != 'pipe'
+                    or type(cell['unit_number']) is not int or cell['unit_number'] <= 0):
+                continue
+            for chest in cell['requesters']:
+                if (tuple(chest['position']) != requester or chest['force'] != force
+                        or type(chest['unit_number']) is not int or chest['unit_number'] <= 0):
+                    continue
+                loans = [parse_bootstrap_loan_group(g) for g in chest['groups'] if g.startswith('mall-bootstrap:')]
+                if group in chest['groups'] and all(tag is not None and tag[4] != side for tag in loans):
+                    return {'operation_id': entry['operation_id'], 'promotion_tick': tick,
+                            'machine_position': list(position), 'unit_number': cell['unit_number'],
+                            'requester_unit_number': chest['unit_number']}
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+        return None
+    return None
 
 
 def selected_cells(invocations, reference_point):

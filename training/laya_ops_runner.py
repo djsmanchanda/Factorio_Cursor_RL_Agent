@@ -1645,6 +1645,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.ac_kit_promotion_enabled = settings.ops_ac_kit_promotion
     session.fast_loan_poll_enabled = settings.ops_fast_loan_poll
     session.post_ac_finite_batch_enabled = settings.ops_post_ac_finite_batch
+    session.reconcile_superseded_pipe_claim_enabled = settings.ops_reconcile_superseded_pipe_claim
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
@@ -1673,6 +1674,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_ac_kit_promotion", settings.ops_ac_kit_promotion),
             ("ops_fast_loan_poll", settings.ops_fast_loan_poll),
             ("ops_post_ac_finite_batch", settings.ops_post_ac_finite_batch),
+            ("ops_reconcile_superseded_pipe_claim", settings.ops_reconcile_superseded_pipe_claim),
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),

@@ -131,6 +131,7 @@ class Settings:
     ops_ac_kit_promotion: bool = False
     ops_fast_loan_poll: bool = False
     ops_post_ac_finite_batch: bool = False
+    ops_reconcile_superseded_pipe_claim: bool = False
     ops_district_clearance: bool = False
     ops_loan_input_recovery: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of

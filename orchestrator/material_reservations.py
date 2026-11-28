@@ -864,7 +864,12 @@ class MaterialReservationLedger:
             revision=project.revision + 1,
         )
         self.revision += 1
-        self._save()
+        try:
+            self._save()
+        except OSError:
+            self.projects[project_id] = project
+            self.revision -= 1
+            raise
 
 
 def audit_reservations(ledger: MaterialReservationLedger) -> list[dict]:
