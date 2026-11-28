@@ -31,6 +31,15 @@ def _valid_ack(report):
                     for key in ('tick', 'failed_placements', 'recipe_failures')))
 
 
+def acknowledged_layout(report):
+    """An executor acknowledgement of the complete submitted layout."""
+    if not isinstance(report, dict):
+        return False
+    ack = {key: report.get(key) for key in ('ok', 'tick', 'failed_placements', 'recipe_failures')}
+    return (_valid_ack(ack) and ack['ok']
+            and ack['failed_placements'] == 0 and ack['recipe_failures'] == 0)
+
+
 def _strict_json(data):
     def unique(pairs):
         result = {}
@@ -253,6 +262,26 @@ class Invocations:
                     if 'pipe_transfer' in entry:
                         result['pipe_transfer'] = copy.deepcopy(entry['pipe_transfer'])
                     yield result
+
+    def has_acknowledged_construction_wait(self, owner, selected_hash, surface, force, *, reservation_owner):
+        """Recognize hardware waiting under the same submitted owner and plan."""
+        self.require_clear()
+        for path in self.directory.glob('*.json'):
+            record, _uncertain = self._load_cached(path)
+            outcome = record.get('outcome')
+            if (not record['finished'] or not isinstance(outcome, dict)
+                    or outcome.get('code') not in {'infrastructure_construction_wait', 'construction_coverage_required'}
+                    or not isinstance(details := outcome.get('details'), dict)
+                    or record['scope'] != {'surface': surface, 'force': force}
+                    or (details.get('owner'), details.get('plan_sha256')) != (owner, selected_hash)
+                    or details.get('reservation_owner') != reservation_owner):
+                continue
+            submitted_hash = details.get('submitted_plan_sha256')
+            if any(entry['dispatch'] == 'returned'
+                   and acknowledged_layout(entry.get('report') or self._report(entry['receipt']))
+                   and plan_sha256(entry['plan']) == submitted_hash for entry in record['submissions']):
+                return True
+        return False
 
     def observe(self, client):
         for path in sorted(self.directory.glob('*.json')):

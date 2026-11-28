@@ -64,6 +64,11 @@ def rig(tmp_path, monkeypatch):
             for p in positions
             if p == requester or p == mall_builder.cell_substation(ref, origin)
         })
+    installed = {('requester-chest', requester), ('substation', mall_builder.cell_substation(ref, origin))}
+    monkeypatch.setattr(live_base, 'construction_entity_states',
+        lambda _client, _surface, _force, targets: {
+            target: 'installed' if target in installed else 'unplaced' for target in targets
+        })
     monkeypatch.setattr(live_base, 'requester_logistic_groups', lambda *_a: tuple(world.groups))
     monkeypatch.setattr(live_base, 'pole_network_id', lambda *_a: 1)
     monkeypatch.setattr(live_base, 'network_generation_kw', lambda *_a: 1000)

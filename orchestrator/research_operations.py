@@ -169,13 +169,13 @@ def select_research(bridge, *, force: str, technology: str, expected_queue: list
 
 def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     """One funded, persisted lab packet; retries reconcile the same geometry."""
-    import json
-    from pathlib import Path
     from planners.research_labs import logistic_lab_row
     from orchestrator import autonomous_builder as ab
-    from orchestrator.construction_coverage import _await_bot_built_infrastructure
-    from orchestrator.work_state import WorkStateSignal
+    from orchestrator.construction_coverage import (
+        _await_bot_built_infrastructure, _construction_ghost_diagnostics,
+    )
     from orchestrator.extraction_transport import planned_footprint_tiles
+    from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
     if type(count) is not int or not 1 <= count <= 256:
         raise ValueError("explicit lab target must be 1..256")
     c, b, emit = session.client, session.bridge, session.emit
@@ -184,6 +184,13 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     if ledger is None:
         raise ValueError("lab construction requires an owned episode ledger")
     path = ledger.path.with_suffix(".research-labs.json")
+
+    def save():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(record, sort_keys=True))
+        temporary.replace(path)
+
     if path.exists():
         record = json.loads(path.read_text())
     else:
@@ -199,7 +206,8 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         record = {"packets": [], "baseline_labs": baseline_labs}
     committed = sum(p["count"] for p in record["packets"])
     owned_target = max(0, count - record.get("baseline_labs", 0))
-    packet = next((p for p in record["packets"] if not p.get("complete")), None)
+    packet = next((p for p in record["packets"] if not p.get("complete") or p.get("coverage_target")), None)
+    new_packet = None
     if packet is None and committed < owned_target:
         amount = min(6, owned_target - committed)
         area = live_base.find_clear_area(c, surface, session.reference_point, amount * 3 + 2, 7,
@@ -209,11 +217,9 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         origin = (round(area[0]) + 1, round(area[1]) + 1)
         packet = {"count": amount, "id": f"research_labs_{committed}", "plan": logistic_lab_row(amount, packs, origin=origin)}
         packet["plan"].update(surface=surface, force=force)
+        new_packet = packet
         record["packets"].append(packet)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(record, sort_keys=True))
-        temporary.replace(path)
+        save()
     if packet is None:
         # Re-submit owned plans to reconcile damage/configuration, never choose a new site.
         packets = record["packets"]
@@ -221,31 +227,102 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         packets = [packet]
     for packet in packets:
         plan = packet["plan"]
+        owner = packet["id"]
+        plan_hash = plan_sha256(plan)
+        actions = plan["phases"][0]["actions"]
+        placements = [(a["entity"], (a["position"]["x"], a["position"]["y"])) for a in actions]
+        reserved_tiles = planned_footprint_tiles(plan)
+        scope = {"owner": owner, "plan_sha256": plan_hash, "surface": surface, "force": force}
+        recorded_ack = packet.get("construction_ack")
+        if recorded_ack is not None and recorded_ack != plan_hash:
+            raise ValueError("lab acknowledgement does not match its owned plan")
+        invocations = getattr(b, "operation_invocations", None)
+        if recorded_ack is None and invocations is not None and not packet.get("complete") and packet is not new_packet:
+            if any(acknowledged_layout(entry["report"]) and plan_sha256(entry["plan"]) == plan_hash
+                   for entry in invocations.returned_plans()):
+                recorded_ack = packet["construction_ack"] = plan_hash
+                save()
+        missing = actions
+        if hasattr(c, "command") and (recorded_ack or packet.get("complete")):
+            states = live_base.construction_entity_states(c, surface, force, placements)
+            missing = [a for a, key in zip(actions, placements, strict=True) if states[key] == "unplaced"]
+            coverage_target = packet.get("coverage_target")
+            if coverage_target is not None:
+                nearby = [key for key in placements if key[1] == tuple(coverage_target) and states[key] == "pending"]
+                try:
+                    diagnostics = _construction_ghost_diagnostics(c, surface, force, nearby)
+                except (RuntimeError, OSError, ValueError):
+                    diagnostics = []
+                if any(d.get("construction_covered") is False for d in diagnostics):
+                    try:
+                        ab.extend_roboport_coverage(
+                            c, b, surface, force, tuple(coverage_target), emit, reserved_tiles=reserved_tiles,
+                        )
+                    except WorkStateSignal as error:
+                        error.details.update(scope)
+                        raise
+        if missing:
+            delta = {**plan, "phases": [{**plan["phases"][0], "actions": missing}]}
+            report = ab._submit(
+                c, b, surface, delta, owner, emit, reservation_priority=50, require_funded=True,
+                stage_coverage=lambda: ab._ensure_plan_construction_coverage(
+                    c, b, surface, force, delta, emit, reserved_tiles=reserved_tiles),
+            )
+            if acknowledged_layout(report):
+                packet["construction_ack"] = plan_hash
+                save()
+            elif hasattr(c, "command"):
+                raise WorkStateSignal(
+                    "Owned lab placement acknowledgement is unavailable",
+                    code="research_lab_readback_required", state="constructing",
+                    classification="intended_difficulty", details=scope,
+                )
+        try:
+            _await_bot_built_infrastructure(c, surface, force, placements, emit, owner=owner, plan_hash=plan_hash)
+        except WorkStateSignal as error:
+            if error.code == "construction_coverage_required":
+                packet["coverage_target"] = error.details["target"]
+                save()
+            raise
+        ledger.complete(owner)
         # Current live ingredient requirements refresh existing requester configuration.
         template = logistic_lab_row(packet["count"], packs)
         requests = next(a["logistic_sections"] for a in template["phases"][0]["actions"]
                         if a["entity"] == "requester-chest")
-        for a in plan["phases"][0]["actions"]:
-            if a["entity"] == "requester-chest":
-                a["logistic_sections"] = requests
-        ab._submit(c, b, surface, plan, packet["id"], emit, reservation_priority=50, require_funded=True,
-                   stage_coverage=lambda: ab._ensure_plan_construction_coverage(
-                       c, b, surface, force, plan, emit, reserved_tiles=planned_footprint_tiles(plan)))
-        actions = plan["phases"][0]["actions"]
-        points = lambda entity: [(a["position"]["x"], a["position"]["y"]) for a in actions if a["entity"] == entity]
-        _await_bot_built_infrastructure(c, surface, force,
-            [(a["entity"], (a["position"]["x"], a["position"]["y"])) for a in actions], emit, owner=packet["id"])
-        configuration = [{**a, "action_type": "configure_entity"} for a in actions if a["entity"] == "requester-chest"]
+        configuration = [{**a, "action_type": "configure_entity", "logistic_sections": requests}
+                         for a in actions if a["entity"] == "requester-chest"]
         ab._submit(c, b, surface, {"surface": surface, "force": force,
                    "phases": [{"name": "configure_owned_labs", "actions": configuration}]},
-                   packet["id"] + "_requests", emit)
-        for p in points("medium-electric-pole"):
-            ab.extend_power(c, b, surface, force, p, emit)
-        ab.ensure_logistic_coverage(c, b, surface, force, points("requester-chest"), emit)
+                   owner + "_requests", emit)
+        for entity, position in placements:
+            if entity == "medium-electric-pole":
+                ab.extend_power(c, b, surface, force, position, emit)
+        ab.ensure_logistic_coverage(c, b, surface, force,
+                                   [p for name, p in placements if name == "requester-chest"], emit)
+        if hasattr(c, "command"):
+            power_plan = {"phases": [{"actions": [a for a in actions if a["entity"] in {"lab", "inserter"}]}]}
+            health = live_base.plan_entity_health(c, surface, force, power_plan)
+            unpowered = [row["expected"]["position"] for row in health["entities"]
+                         if not row["found"] or row.get("electric_network_id") is None
+                         or (row.get("energy") or 0) <= 0]
+            if unpowered:
+                raise WorkStateSignal(
+                    "Owned lab equipment is waiting for power",
+                    code="research_lab_power_wait", state="power_wait",
+                    classification="intended_difficulty", details={**scope, "pending": unpowered},
+                )
+            requester_positions = [p for name, p in placements if name == "requester-chest"]
+            networks = live_base.logistic_network_ids(c, surface, requester_positions)
+            uncovered = [p for p in requester_positions if networks.get(p) is None]
+            if uncovered:
+                raise WorkStateSignal(
+                    "Owned lab requesters are waiting for logistic coverage",
+                    code="research_lab_logistic_coverage_wait", state="coverage_wait",
+                    classification="intended_difficulty", details={**scope, "pending": uncovered},
+                )
+        packet.pop("coverage_target", None)
         packet["complete"] = True
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(record, sort_keys=True))
-        temporary.replace(path)
+        save()
     return {"ok": True, "code": "research_labs_submitted", "target_count": count,
             "committed": sum(p["count"] for p in record["packets"])}
 

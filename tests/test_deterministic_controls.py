@@ -210,15 +210,15 @@ def test_submit_waits_for_a_formerly_direct_pole_to_be_bot_built(
                      "position": {"x": 10.5, "y": 20.5}}],
     }]}
     observations = iter((
-        {(10.5, 20.5): "entity-ghost"},
-        {(10.5, 20.5): "medium-electric-pole"},
+        {("medium-electric-pole", (10.5, 20.5)): "unplaced"},
+        {("medium-electric-pole", (10.5, 20.5)): "installed"},
     ))
     waits: list[str] = []
     monkeypatch.setattr(construction_coverage, "clear_plan_clutter", lambda *_a: 0)
     monkeypatch.setattr(construction_coverage, "assert_affordable", lambda *_a, **_k: None)
     monkeypatch.setattr(construction_coverage, "load_json", lambda value: value)
     monkeypatch.setattr(
-        construction_coverage.live_base, "entity_names_at", lambda *_a: next(observations),
+        construction_coverage.live_base, "construction_entity_states", lambda *_a: next(observations),
     )
     monkeypatch.setattr(construction_coverage, "consume_wait", waits.append)
     monkeypatch.setattr(construction_coverage.time, "sleep", lambda _seconds: None)
@@ -248,11 +248,11 @@ def test_infrastructure_wait_returns_an_unbacked_pole_bill_to_the_mall(
         lambda seconds: clock.__setitem__(0, clock[0] + seconds),
     )
     monkeypatch.setattr(
-        construction_coverage.live_base, "entity_names_at",
-        lambda *_a: {(57.5, 46.5): "entity-ghost"},
+        construction_coverage.live_base, "construction_entity_states",
+        lambda *_a: {("medium-electric-pole", (57.5, 46.5)): "pending"},
     )
     monkeypatch.setattr(
-        construction_coverage.live_base, "ghost_blockages", lambda *_a: [{
+        construction_coverage.live_base, "ghost_blockages", lambda *_a, **_k: [{
             "position": (57.5, 46.5),
             "entity": "medium-electric-pole",
             "reason": "missing_material:medium-electric-pole:1:0",
@@ -340,11 +340,11 @@ def test_infrastructure_timeout_carries_owner_and_live_ghost_diagnostics(
         lambda seconds: clock.__setitem__(0, clock[0] + seconds),
     )
     monkeypatch.setattr(
-        construction_coverage.live_base, "entity_names_at",
-        lambda *_a: {(4.5, 5.5): "entity-ghost"},
+        construction_coverage.live_base, "construction_entity_states",
+        lambda *_a: {("medium-electric-pole", (4.5, 5.5)): "pending"},
     )
     monkeypatch.setattr(
-        construction_coverage.live_base, "ghost_blockages", lambda *_a: [blockage],
+        construction_coverage.live_base, "ghost_blockages", lambda *_a, **_k: [blockage],
     )
 
     with pytest.raises(StuckError) as caught:
@@ -687,7 +687,8 @@ def test_sandbox_supply_cannot_enter_deterministic_submit():
 def test_existing_direct_chest_is_configuration_without_new_material(monkeypatch):
     from orchestrator import construction_coverage as services
     plan = {"phases": [{"actions": [{"action_type": "place_entity", "entity": "requester-chest", "position": {"x": 1, "y": 2}}]}]}
-    monkeypatch.setattr(services.live_base, 'entity_names_at', lambda *_: {(1, 2): 'requester-chest'})
+    monkeypatch.setattr(services.live_base, 'construction_entity_states',
+                        lambda *_: {('requester-chest', (1, 2)): 'installed'})
     monkeypatch.setattr(services, 'clear_plan_clutter', lambda *_: None)
     bills = []
     monkeypatch.setattr(services, 'assert_affordable', lambda _c, _s, _f, p, *args: bills.append(_ghost_materials(p)))
