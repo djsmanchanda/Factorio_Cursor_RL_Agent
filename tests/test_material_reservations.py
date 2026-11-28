@@ -790,113 +790,51 @@ def test_compact_dispatch_is_fenced_before_native_call_and_closes_at_booked_cell
     assert _ledger(tmp_path).projects[owner].state == "completed"
 
 
-def test_rationed_mall_batches_low_demand_buildings_without_a_new_cell(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "item,target,spares,stock,unfunded,recipe",
+    [
+        pytest.param("oil-refinery", 1, 3, {"steel-plate": 15}, {"assembling-machine-2": 1},
+                     {"ingredients": ["steel-plate"], "amounts": [15], "craft_time": 8.0},
+                     id="unfunded-low-demand-refinery"),
+        # The bursts for the stone foundation and core mall hit the full pool.
+        pytest.param("inserter", 12, 12,
+                     {"inserter": 0, "electronic-circuit": 12, "iron-gear-wheel": 12, "iron-plate": 12},
+                     {}, None, id="inserter-at-slot-cap"),
+        pytest.param("assembling-machine-1", 1, 3, {"assembling-machine-1": 0, "iron-plate": 9},
+                     {}, {"ingredients": ["iron-plate"], "amounts": [9], "craft_time": 0.5},
+                     id="assembler-seed-at-slot-cap"),
+    ],
+)
+def test_pre_core_demand_borrows_when_a_new_slot_is_unavailable(
+    monkeypatch, item, target, spares, stock, unfunded, recipe,
 ) -> None:
-    monkeypatch.setitem(builder.LINE_RECIPES, "oil-refinery", {
-        "machine": "assembling-machine-2", "ingredients": ["steel-plate"],
-        "amounts": [15], "craft_time": 8.0, "product_amount": 1,
-        "set_recipe": True,
-    })
+    if recipe is not None:
+        monkeypatch.setitem(builder.LINE_RECIPES, item, {
+            "machine": "assembling-machine-2", "product_amount": 1, "set_recipe": True,
+            **recipe,
+        })
+    assert item in builder.RATIONED_MALL_BATCH_ITEMS
     monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(
-        builder.live_base, "available_items",
-        lambda *_a: {"steel-plate": 15},
-    )
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_a: stock)
     monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: ())
     monkeypatch.setattr(builder.live_base, "find_line", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable",
-        lambda *_a: (False, {"assembling-machine-2": 1}),
-    )
+    monkeypatch.setattr(builder, "_bootstrap_demand_cell_affordable", lambda *_a: (False, unfunded))
+    monkeypatch.setattr(builder, "_rationed_mall_spare_target", lambda *_a: spares)
     started = []
-    monkeypatch.setattr(
-        builder, "_start_bootstrap_loan",
-        lambda *_a, **_k: started.append((_a[4], _a[5], _k))
-        or "borrowed gear cell",
-    )
-    monkeypatch.setattr(
-        builder, "_rationed_mall_spare_target", lambda *_a: 3,
-    )
+
+    def start(_c, _b, _s, _f, recipe, count, *_args, **kwargs):
+        started.append((recipe, count, kwargs))
+        return "borrowed a cell"
+
+    monkeypatch.setattr(builder, "_start_bootstrap_loan", start)
     messages = []
 
     assert builder._rationed_mall_batch(
-        object(), object(), "nauvis", "player", "oil-refinery", 1,
+        object(), object(), "nauvis", "player", item, target,
         (0.0, 0.0), messages.append,
     )
-    assert started == [(
-        "oil-refinery", 1, {"spare_target_count": 3},
-    )]
-    assert any("mixed provider contents are expected" in line for line in messages)
-
-
-def test_inserter_uses_a_rotating_batch_when_the_bootstrap_pool_is_full(
-    monkeypatch,
-) -> None:
-    """Stone's inserter burst must not escape the hard ten-slot cap."""
-    assert "inserter" in builder.RATIONED_MALL_BATCH_ITEMS
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(
-        builder.live_base, "available_items", lambda *_a: {
-            "inserter": 0, "electronic-circuit": 12,
-            "iron-gear-wheel": 12, "iron-plate": 12,
-        },
-    )
-    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: ())
-    monkeypatch.setattr(builder.live_base, "find_line", lambda *_a, **_k: None)
-    # A false affordability result with no material shortage is the global
-    # slot-cap path.  The item must borrow an existing cell rather than defer
-    # until a non-existent promotion releases one.
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable", lambda *_a: (False, {}),
-    )
-    monkeypatch.setattr(builder, "_rationed_mall_spare_target", lambda *_a: 12)
-    borrowed: list[tuple[str, int]] = []
-    monkeypatch.setattr(
-        builder, "_start_bootstrap_loan",
-        lambda *_a, **_k: borrowed.append((_a[4], _a[5])) or "borrowed splitter cell",
-    )
-
-    assert builder._rationed_mall_batch(
-        object(), object(), "nauvis", "player", "inserter", 12,
-        (0.0, 0.0), lambda _message: None,
-    )
-    assert borrowed == [("inserter", 12)]
-
-
-def test_assembling_machine_one_uses_a_rotating_batch_at_bootstrap_cap(
-    monkeypatch,
-) -> None:
-    """The AM1 needed to build the core mall must not allocate slot eleven."""
-    monkeypatch.setitem(builder.LINE_RECIPES, "assembling-machine-1", {
-        "machine": "assembling-machine-2", "ingredients": ["iron-plate"],
-        "amounts": [9], "craft_time": 0.5, "product_amount": 1,
-        "set_recipe": True,
-    })
-    assert "assembling-machine-1" in builder.RATIONED_MALL_BATCH_ITEMS
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(
-        builder.live_base, "available_items", lambda *_a: {
-            "assembling-machine-1": 0, "iron-plate": 9,
-        },
-    )
-    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: ())
-    monkeypatch.setattr(builder.live_base, "find_line", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable", lambda *_a: (False, {}),
-    )
-    monkeypatch.setattr(builder, "_rationed_mall_spare_target", lambda *_a: 3)
-    borrowed: list[tuple[str, int]] = []
-    monkeypatch.setattr(
-        builder, "_start_bootstrap_loan",
-        lambda *_a, **_k: borrowed.append((_a[4], _a[5])) or "borrowed gear cell",
-    )
-
-    assert builder._rationed_mall_batch(
-        object(), object(), "nauvis", "player", "assembling-machine-1", 1,
-        (0.0, 0.0), lambda _message: None,
-    )
-    assert borrowed == [("assembling-machine-1", 1)]
+    assert started == [(item, target, {"spare_target_count": spares})]
+    assert any("mixed provider contents are expected" in message for message in messages)
 
 
 def test_fast_tier_batch_cannot_bypass_the_fast_belt_capability_gate(
@@ -924,54 +862,26 @@ def test_fast_tier_batch_cannot_bypass_the_fast_belt_capability_gate(
     )
 
 
-def test_pipe_is_a_rotating_batch_until_all_plate_pioneers_release(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "pioneers_released,core_ready,spares",
+    [
+        pytest.param(False, True, 100, id="core-ready-but-plate-pioneers-still-active"),
+        pytest.param(True, False, 42, id="plate-pioneers-released-but-core-still-dependent"),
+    ],
+)
+def test_pipe_rotates_until_both_plate_pioneers_and_core_mall_are_ready(
+    monkeypatch, pioneers_released, core_ready, spares,
 ) -> None:
-    monkeypatch.setattr(builder, "_all_plate_pioneers_released", lambda: False)
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: True)
-    monkeypatch.setattr(
-        builder.live_base, "available_items", lambda *_a: {"iron-plate": 40},
-    )
+    monkeypatch.setattr(builder, "_all_plate_pioneers_released", lambda: pioneers_released)
+    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: core_ready)
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_a: {"iron-plate": 40})
     monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: ())
     monkeypatch.setattr(builder.live_base, "find_line", lambda *_a, **_k: None)
     monkeypatch.setattr(
         builder, "_bootstrap_demand_cell_affordable",
         lambda *_a: (False, {"assembling-machine-2": 1}),
     )
-    started: list[tuple[str, int]] = []
-    monkeypatch.setattr(
-        builder, "_start_bootstrap_loan",
-        lambda *_a, **_k: started.append((_a[4], _a[5])) or "pipe batch",
-    )
-    monkeypatch.setattr(
-        builder, "_rationed_mall_spare_target", lambda *_a: 100,
-    )
-
-    assert builder._rationed_mall_batch(
-        object(), object(), "nauvis", "player", "pipe", 40,
-        (0.0, 0.0), lambda _message: None,
-    )
-    assert started == [("pipe", 40)]
-
-
-def test_pipe_stays_rotating_until_the_core_mall_is_self_sufficient(
-    monkeypatch,
-) -> None:
-    """Released plate pioneers alone must not create a permanent pipe slot."""
-    monkeypatch.setattr(builder, "_all_plate_pioneers_released", lambda: True)
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(
-        builder.live_base, "available_items", lambda *_a: {"iron-plate": 40},
-    )
-    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: ())
-    monkeypatch.setattr(builder.live_base, "find_line", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable",
-        lambda *_a: (False, {"assembling-machine-2": 1}),
-    )
-    monkeypatch.setattr(
-        builder, "_rationed_mall_spare_target", lambda *_a: 42,
-    )
+    monkeypatch.setattr(builder, "_rationed_mall_spare_target", lambda *_a: spares)
     started: list[tuple[str, int]] = []
     monkeypatch.setattr(
         builder, "_start_bootstrap_loan",
@@ -1711,6 +1621,17 @@ def test_completed_prior_loan_is_restored_before_the_new_batch(
     assert any("LOAN RESTORED" in message for message in messages)
 
 
+def _splitter_loan(**overrides) -> builder.MallBootstrapLoan:
+    fields = dict(
+        original_recipe="copper-cable", target_item="splitter",
+        target_count=3, side="left", requester_position=(50.5, 32.5),
+        current_recipe="splitter", step_recipe="splitter",
+        step_baseline_finished=40, step_required_crafts=3,
+    )
+    fields.update(overrides)
+    return builder.MallBootstrapLoan(**fields)
+
+
 def test_consumed_loan_output_is_fulfilled_by_monotonic_craft_count(
     monkeypatch,
 ) -> None:
@@ -1719,12 +1640,7 @@ def test_consumed_loan_output_is_fulfilled_by_monotonic_craft_count(
         "ingredients": ["electronic-circuit", "iron-plate", "transport-belt"],
         "amounts": [5, 5, 4], "product_amount": 1, "craft_time": 1.0,
     })
-    loan = builder.MallBootstrapLoan(
-        original_recipe="copper-cable", target_item="splitter",
-        target_count=3, side="left", requester_position=(50.5, 32.5),
-        current_recipe="splitter", step_recipe="splitter",
-        step_baseline_finished=40, step_required_crafts=3,
-    )
+    loan = _splitter_loan()
     ingredients = {
         item: 100 for item in builder.LINE_RECIPES["splitter"]["ingredients"]
     }
@@ -1761,13 +1677,10 @@ def _belt_loan() -> builder.MallBootstrapLoan:
     )
 
 
-def test_drained_loan_keeps_producing_instead_of_restore_churn(
-    monkeypatch,
-) -> None:
-    """2026-09-03 belt stall: 150 available hit the 147 spare ceiling while
-    transferable sat at 138. The loan restored and re-borrowed every pass
-    until the 12-pass guard tripped. Spendable stock below the bill must keep
-    the cell producing, not release it."""
+@pytest.mark.parametrize("spendable", [False, True], ids=["reserved-output", "spendable-output"])
+def test_belt_loan_releases_only_with_spendable_stock(monkeypatch, spendable) -> None:
+    # 2026-09-03: 150 in containers hit a 147 spare ceiling while consumers
+    # took the transferable output. The cell restored and re-borrowed every pass.
     monkeypatch.setitem(builder.LINE_RECIPES, "transport-belt", {
         "machine": "assembling-machine-2",
         "ingredients": ["iron-gear-wheel", "iron-plate"],
@@ -1776,148 +1689,65 @@ def test_drained_loan_keeps_producing_instead_of_restore_churn(
     stock = {"transport-belt": 150, "iron-gear-wheel": 100, "iron-plate": 100}
     submitted: list[str] = []
     messages: list[str] = []
-    monkeypatch.setattr(
-        builder, "_bootstrap_loan_stock", lambda *_a: (dict(stock), dict(stock)),
-    )
-    monkeypatch.setattr(
-        builder, "_bootstrap_loan_products_finished", lambda *_a: 112,
-    )
-    monkeypatch.setattr(
-        builder.live_base, "transferable_items", lambda *_a: {},
-    )
-    monkeypatch.setattr(
-        builder, "_missing_chemical_ladder_predecessor", lambda *_a: None,
-    )
+    monkeypatch.setattr(builder, "_bootstrap_loan_stock", lambda *_a: (dict(stock), dict(stock)))
+    monkeypatch.setattr(builder, "_bootstrap_loan_products_finished", lambda *_a: 112)
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_a: dict(stock) if spendable else {})
+    monkeypatch.setattr(builder, "_missing_chemical_ladder_predecessor", lambda *_a: None)
     monkeypatch.setattr(builder, "_deliver_cell_ingredients", lambda *_a: False)
     monkeypatch.setattr(builder, "consume_wait", lambda *_a: None)
     monkeypatch.setattr(builder.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(builder.live_base, "entity_status_name", lambda *_a: "working")
     monkeypatch.setattr(
-        builder.live_base, "entity_status_name", lambda *_a: "working",
+        builder, "_submit", lambda _c, _b, _s, _p, name, _e: submitted.append(name),
     )
-    monkeypatch.setattr(
-        builder, "_submit",
-        lambda _c, _b, _s, _p, name, _e: submitted.append(name),
-    )
-    client = SimpleNamespace(command=lambda *_a: "")
 
     result = builder._submit_bootstrap_loan(
-        client, object(), "nauvis", "player", _belt_loan(), messages.append,
+        SimpleNamespace(command=lambda *_a: ""), object(), "nauvis", "player", _belt_loan(),
+        messages.append,
     )
 
-    assert result.startswith("borrowed iron-gear-wheel cell is producing")
-    assert submitted == []
-    assert not any("RESTORED" in message for message in messages)
-    assert not any("LOAN FULFILLED" in message for message in messages)
+    if spendable:
+        assert result == "restored borrowed iron-gear-wheel producer after seed completion"
+        assert submitted == [
+            "release_bootstrap_loan_transport-belt",
+            "restore_bootstrap_loan_transport-belt",
+            "acknowledge_loan_restore_transport-belt",
+        ]
+    else:
+        assert result.startswith("borrowed iron-gear-wheel cell is producing")
+        assert submitted == []
+        assert not any("RESTORED" in message for message in messages)
+        assert not any("LOAN FULFILLED" in message for message in messages)
 
 
-def test_spendable_loan_still_restores_on_true_completion(monkeypatch) -> None:
-    """The churn fix must not pin the cell forever: 150 spendable belts for
-    a 122 bill with a 147 ceiling restores exactly as before."""
-    monkeypatch.setitem(builder.LINE_RECIPES, "transport-belt", {
-        "machine": "assembling-machine-2",
-        "ingredients": ["iron-gear-wheel", "iron-plate"],
-        "amounts": [1, 1], "product_amount": 2, "craft_time": 0.5,
-    })
-    stock = {"transport-belt": 150, "iron-gear-wheel": 100, "iron-plate": 100}
-    submitted: list[str] = []
-    messages: list[str] = []
-    monkeypatch.setattr(
-        builder, "_bootstrap_loan_stock", lambda *_a: (dict(stock), dict(stock)),
-    )
-    monkeypatch.setattr(
-        builder, "_bootstrap_loan_products_finished", lambda *_a: 112,
-    )
-    monkeypatch.setattr(
-        builder.live_base, "transferable_items", lambda *_a: dict(stock),
-    )
-    monkeypatch.setattr(
-        builder, "_submit",
-        lambda _c, _b, _s, _p, name, _e: submitted.append(name),
-    )
-    client = SimpleNamespace(command=lambda *_a: "")
-
-    result = builder._submit_bootstrap_loan(
-        client, object(), "nauvis", "player", _belt_loan(), messages.append,
-    )
-
-    assert result == "restored borrowed iron-gear-wheel producer after seed completion"
-    assert submitted == ["release_bootstrap_loan_transport-belt", "restore_bootstrap_loan_transport-belt",
-                         "acknowledge_loan_restore_transport-belt"]
-
-
-def test_reserved_but_flowing_input_funds_another_mall_cell(monkeypatch) -> None:
-    """2026-09-03: free pool slots sat empty while reserved iron-plate sat in
-    the provider and belts serialized on one AM1. A ledger-reserved input
-    with a scheduled producer and spendable stock funds the cell from flow."""
+@pytest.mark.parametrize(
+    "scheduled,shortage",
+    [
+        # 2026-09-03: the plate reserve left slots idle despite an active producer.
+        pytest.param(True, {}, id="scheduled-iron-flow-funds-cell"),
+        pytest.param(False, {"iron-plate": 2}, id="stagnant-reserve-stays-unspendable"),
+    ],
+)
+def test_mall_cell_can_fund_reserved_inputs_from_scheduled_flow(
+    monkeypatch, scheduled, shortage,
+) -> None:
     monkeypatch.setattr(builder, "mall_slot_count", lambda *_a: 5)
+    monkeypatch.setattr(builder, "preview_mall_allocation", lambda *_a, **_k: ((0.0, 0.0), "left"))
     monkeypatch.setattr(
-        builder, "preview_mall_allocation",
-        lambda *_a, **_k: ((0.0, 0.0), "left"),
+        builder, "compact_mall_project_bill", lambda *_a, **_k: {"iron-plate": 2, "inserter": 2},
     )
-    monkeypatch.setattr(
-        builder, "compact_mall_project_bill",
-        lambda *_a, **_k: {"iron-plate": 2, "inserter": 2},
-    )
-    ledger = SimpleNamespace(
-        allocatable_stock=lambda stock, **_k: {"inserter": 10},
-    )
+    ledger = SimpleNamespace(allocatable_stock=lambda stock, **_k: {"inserter": 10})
     monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
-    monkeypatch.setattr(
-        builder.live_base, "transferable_items",
-        lambda *_a: {"iron-plate": 20, "inserter": 10},
-    )
-    monkeypatch.setattr(
-        builder.live_base, "available_items",
-        lambda *_a: {"iron-plate": 20, "inserter": 10},
-    )
-    monkeypatch.setattr(
-        builder, "construction_supply_chain_is_scheduled", lambda *_a: True,
-    )
-    client = SimpleNamespace(command=lambda *_a: "")
+    stock = {"iron-plate": 20, "inserter": 10}
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_a: stock)
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_a: stock)
+    monkeypatch.setattr(builder, "construction_supply_chain_is_scheduled", lambda *_a: scheduled)
     monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_a: False)
-
-    affordable, shortage = builder._bootstrap_demand_cell_affordable(
-        client, "nauvis", "player", "transport-belt", 122, (0.0, 0.0),
-    )
-
-    assert affordable and shortage == {}
-
-
-def test_stagnant_reserve_still_blocks_another_mall_cell(monkeypatch) -> None:
-    """Flow funding must not spend a stagnant stockpile: with no scheduled
-    producer the reserved shortage still waits."""
-    monkeypatch.setattr(builder, "mall_slot_count", lambda *_a: 5)
-    monkeypatch.setattr(
-        builder, "preview_mall_allocation",
-        lambda *_a, **_k: ((0.0, 0.0), "left"),
-    )
-    monkeypatch.setattr(
-        builder, "compact_mall_project_bill",
-        lambda *_a, **_k: {"iron-plate": 2, "inserter": 2},
-    )
-    ledger = SimpleNamespace(
-        allocatable_stock=lambda stock, **_k: {"inserter": 10},
-    )
-    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
-    monkeypatch.setattr(
-        builder.live_base, "transferable_items",
-        lambda *_a: {"iron-plate": 20, "inserter": 10},
-    )
-    monkeypatch.setattr(
-        builder.live_base, "available_items",
-        lambda *_a: {"iron-plate": 20, "inserter": 10},
-    )
-    monkeypatch.setattr(
-        builder, "construction_supply_chain_is_scheduled", lambda *_a: False,
-    )
     client = SimpleNamespace(command=lambda *_a: "")
-    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_a: False)
 
-    affordable, shortage = builder._bootstrap_demand_cell_affordable(
+    assert builder._bootstrap_demand_cell_affordable(
         client, "nauvis", "player", "transport-belt", 122, (0.0, 0.0),
-    )
-
-    assert not affordable and shortage == {"iron-plate": 2}
+    ) == (scheduled, shortage)
 
 
 def test_large_belt_backlog_earns_a_second_mall_cell(monkeypatch) -> None:
@@ -2295,12 +2125,7 @@ def test_active_loan_polls_once_and_reports_monotonic_progress(monkeypatch) -> N
         "ingredients": ["electronic-circuit", "iron-plate", "transport-belt"],
         "amounts": [5, 5, 4], "product_amount": 1, "craft_time": 1.0,
     })
-    loan = builder.MallBootstrapLoan(
-        original_recipe="copper-cable", target_item="splitter",
-        target_count=3, side="left", requester_position=(50.5, 32.5),
-        current_recipe="splitter", step_recipe="splitter",
-        step_baseline_finished=40, step_required_crafts=3,
-    )
+    loan = _splitter_loan()
     ingredients = {
         item: 100 for item in builder.LINE_RECIPES["splitter"]["ingredients"]
     }
@@ -2338,12 +2163,7 @@ def test_loan_gate_rechecks_stock_after_the_poll(monkeypatch) -> None:
         "machine": "assembling-machine-2", "ingredients": ["iron-plate"],
         "amounts": [1], "product_amount": 1, "craft_time": 1.0,
     })
-    loan = builder.MallBootstrapLoan(
-        original_recipe="copper-cable", target_item="splitter",
-        target_count=3, side="left", requester_position=(50.5, 32.5),
-        current_recipe="splitter", step_recipe="splitter",
-        step_baseline_finished=40, step_required_crafts=3,
-    )
+    loan = _splitter_loan()
     stock_reads = iter((
         ({"iron-plate": 100, "splitter": 0},) * 2,
         ({"iron-plate": 100, "splitter": 3},) * 2,
@@ -2374,13 +2194,7 @@ def test_competing_batch_preempts_optional_spares_after_minimum_crafts(
         "machine": "assembling-machine-2", "ingredients": ["iron-plate"],
         "amounts": [1], "product_amount": 1, "craft_time": 1.0,
     })
-    loan = builder.MallBootstrapLoan(
-        original_recipe="copper-cable", target_item="splitter",
-        target_count=3, spare_target_count=50, side="left",
-        requester_position=(50.5, 32.5), current_recipe="splitter",
-        step_recipe="splitter", step_baseline_finished=40,
-        step_required_crafts=50, step_minimum_crafts=3,
-    )
+    loan = _splitter_loan(spare_target_count=50, step_minimum_crafts=3, step_required_crafts=50)
     stock = {"iron-plate": 100, "splitter": 0}
     submitted: list[str] = []
     messages: list[str] = []
@@ -2415,13 +2229,7 @@ def test_active_batch_keeps_making_spares_without_a_competitor(monkeypatch) -> N
         "machine": "assembling-machine-2", "ingredients": ["iron-plate"],
         "amounts": [1], "product_amount": 1, "craft_time": 1.0,
     })
-    loan = builder.MallBootstrapLoan(
-        original_recipe="copper-cable", target_item="splitter",
-        target_count=3, spare_target_count=50, side="left",
-        requester_position=(50.5, 32.5), current_recipe="splitter",
-        step_recipe="splitter", step_baseline_finished=40,
-        step_required_crafts=50, step_minimum_crafts=3,
-    )
+    loan = _splitter_loan(spare_target_count=50, step_minimum_crafts=3, step_required_crafts=50)
     stock = {"iron-plate": 100, "splitter": 3}
     monkeypatch.setattr(
         builder, "_bootstrap_loan_stock", lambda *_a: (stock, stock),
@@ -2494,13 +2302,7 @@ def test_completed_bill_enters_durable_spare_phase(monkeypatch) -> None:
         "machine": "assembling-machine-2", "ingredients": ["iron-plate"],
         "amounts": [1], "product_amount": 1, "craft_time": 1.0,
     })
-    loan = builder.MallBootstrapLoan(
-        original_recipe="copper-cable", target_item="splitter",
-        target_count=3, spare_target_count=50, side="left",
-        requester_position=(50.5, 32.5), current_recipe="splitter",
-        step_recipe="splitter", step_baseline_finished=40,
-        step_required_crafts=3, step_minimum_crafts=3,
-    )
+    loan = _splitter_loan(spare_target_count=50, step_minimum_crafts=3)
     stock = {"iron-plate": 100, "splitter": 0}
     submitted: list[dict] = []
     monkeypatch.setattr(
@@ -2670,14 +2472,20 @@ def _parallel_loan_world(monkeypatch, free_origin):
     return loan
 
 
-def test_parallel_loan_opens_on_a_free_cell(monkeypatch) -> None:
-    """A new batch borrows a free cell instead of queueing behind a loan."""
-    _parallel_loan_world(monkeypatch, (35, 31))
+@pytest.mark.parametrize(
+    "origin,remedy,target",
+    [
+        pytest.param((35, 31), "parallel started", "electric-mining-drill", id="free-cell-opens-parallel-loan"),
+        pytest.param((46, 31), "handoff served", "splitter", id="owned-cell-falls-back-to-handoff"),
+    ],
+)
+def test_parallel_loan_respects_cell_ownership(monkeypatch, origin, remedy, target) -> None:
+    existing = _parallel_loan_world(monkeypatch, origin)
     submitted: list[builder.MallBootstrapLoan] = []
     messages: list[str] = []
     monkeypatch.setattr(
         builder, "_submit_bootstrap_loan",
-        lambda *_a, **_k: submitted.append(_a[4]) or "parallel started",
+        lambda *_a, **_k: submitted.append(_a[4]) or remedy,
     )
 
     result = builder._start_bootstrap_loan(
@@ -2685,56 +2493,19 @@ def test_parallel_loan_opens_on_a_free_cell(monkeypatch) -> None:
         (0.0, 0.0), messages.append,
     )
 
-    assert result == "parallel started"
-    assert submitted[0].target_item == "electric-mining-drill"
-    assert submitted[0].original_recipe == "iron-gear-wheel"
-    assert any("LOAN PARALLEL" in message for message in messages)
-    assert not any("LOAN HANDOFF" in message for message in messages)
-
-
-def test_loan_on_the_same_cell_falls_back_to_handoff(monkeypatch) -> None:
-    """The active loan's own cell is never borrowed twice."""
-    _parallel_loan_world(monkeypatch, (46, 31))
-    submitted: list[builder.MallBootstrapLoan] = []
-    messages: list[str] = []
-    monkeypatch.setattr(
-        builder, "_submit_bootstrap_loan",
-        lambda *_a, **_k: submitted.append(_a[4]) or "handoff served",
-    )
-
-    result = builder._start_bootstrap_loan(
-        object(), object(), "nauvis", "player", "electric-mining-drill", 6,
-        (0.0, 0.0), messages.append,
-    )
-
-    assert result == "handoff served"
-    assert submitted[0].target_item == "splitter"
-    assert any("LOAN HANDOFF" in message for message in messages)
-
-
-def test_handoff_emits_yield_decision_without_changing_behavior(monkeypatch) -> None:
-    """The handoff names why yield/feeder did not fire; the decision is unchanged."""
-    _parallel_loan_world(monkeypatch, (46, 31))
-    submitted: list[builder.MallBootstrapLoan] = []
-    messages: list[str] = []
-    monkeypatch.setattr(
-        builder, "_submit_bootstrap_loan",
-        lambda *_a, **_k: submitted.append(_a[4]) or "handoff served",
-    )
-
-    result = builder._start_bootstrap_loan(
-        object(), object(), "nauvis", "player", "electric-mining-drill", 6,
-        (0.0, 0.0), messages.append,
-    )
-
-    assert result == "handoff served"
-    assert submitted[0].target_item == "splitter"
-    decision = next(
-        message for message in messages if "LOAN YIELD DECISION" in message
-    )
-    assert "waiter=electric-mining-drill" in decision
-    assert "splitter:splitter" in decision
-    assert "decision=handoff" in decision
+    assert result == remedy
+    [loan] = submitted
+    assert loan.target_item == target
+    if loan is existing:
+        assert any("LOAN HANDOFF" in message for message in messages)
+        decision = next(message for message in messages if "LOAN YIELD DECISION" in message)
+        assert all(part in decision for part in (
+            "waiter=electric-mining-drill", "splitter:splitter", "decision=handoff",
+        ))
+    else:
+        assert loan.original_recipe == "iron-gear-wheel"
+        assert any("LOAN PARALLEL" in message for message in messages)
+        assert not any("LOAN HANDOFF" in message for message in messages)
 
 
 def test_yield_decision_names_borrowed_producer_cells(monkeypatch) -> None:
