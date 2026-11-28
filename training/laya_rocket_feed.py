@@ -25,3 +25,24 @@ def add_rocket_feed_options(menu, observation):
     if options:
         menu["needs"].append({"need_id": need_id, "condition": "available", "options": options})
     return {**observation, "silos": rows}
+
+
+def add_platform_launch_options(menu, observation):
+    """Only offer a native launch with its complete rocket and isolated starter cargo."""
+    need_id = "space:starter-platform"
+    options = []
+    for row in observation["silos"]:
+        if row["code"] != "platform_launch_available":
+            continue
+        silo = row["unit"]
+        option_id = f"op.platform_starter_launch.{silo}"
+        options.append(option_id)
+        menu["options"].append({
+            "option_id": option_id, "family": "platform_starter_launch",
+            "product": "space-platform-starter-pack", "need_id": need_id,
+            "summary": f"launch the loaded starter pack in silo {silo} to found the first platform",
+            "params": {"silo_unit": silo},
+            "features": {"goal_need": True, "rocket_ready": True, "starter_pack_loaded": True},
+        })
+    if options:
+        menu["needs"].append({"need_id": need_id, "condition": "available", "options": options})

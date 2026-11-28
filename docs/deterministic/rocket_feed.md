@@ -63,3 +63,42 @@ production, launch, platform travel and victory were outside the benchmark.
 Enable the variant in a fresh or restarted disposable Python runner. The
 survey is embedded Python-owned Lua, so the current layout executor works
 without a mod deployment or Factorio reload.
+
+## First paid platform launch
+
+The [platform starter launch variant](../rl/laya_variants/ops-platform-starter-launch.json)
+includes the feed option and the separate `platform_starter_launch` operation.
+Use it with `--actions deterministic` on a prepared disposable Space Age
+world. The launch option requires a native `rocket_ready` silo carrying exactly
+one normal starter pack, with space platforms unlocked and no existing platform
+request. The native part counter resets during assembly, so the gate uses the
+engine's ready state. Missing research, incomplete assembly, missing or mixed
+cargo, and an existing destination are typed conditions. The operation orders
+launch to a native platform awaiting its starter pack and verifies the later
+launch count, matching hub over Nauvis, and native `space-platform` research
+trigger. A timeout preserves a pending delivery receipt.
+
+The bounded Factorio 2.1.25 build 88022 benchmark began with researched
+`rocket-silo`, `processing-unit`, `low-density-structure`, and `rocket-fuel`,
+an installed silo, power, roboport, three construction robots, three stocked
+inserters, source assemblers and chests, and a starter-pack assembler with its
+physical cargo feed. Each rocket ingredient chest began with 49 items and its
+assembler had precursors for one more. The starter-pack assembler received
+60 platform foundations, 20 steel plates and 20 processing units. No platform
+or ready rocket existed at setup.
+
+At tick 2,400 the shared layout executor submitted three funded inserter ghosts
+to connect the source chests. Construction robots installed them. Native
+inserters and assemblers carried production forward without fixture changes
+to cargo or recipe inventories after setup. The silo consumed 50 of each rocket
+ingredient, and the paid starter pack occupied the rocket's cargo inventory.
+The launch operation ordered at tick 12,720, `on_rocket_launched` fired at
+13,882, and the hub and 100 foundation tiles were observed at 14,400, 200 game
+seconds after the feed submission. The force recorded one launch and the
+starter-pack cargo was spent. The native fixture exercised both shared actions
+under its bounded tick driver. The Laya menu and dispatch are covered separately.
+
+The platform now needs a delivered and installed asteroid collector to trigger
+`space-science-pack`. Power, asteroid processing, orbital assembly and return
+cargo to a landing pad are still needed for the first delivered space science.
+Activation uses a fresh disposable Python runner with the launch variant.

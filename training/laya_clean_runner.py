@@ -170,8 +170,9 @@ class Settings:
     ops_unbounded_post_plastic_extraction: bool = False
     ops_measured_belt_furnace_gates: bool = False
     ops_hard_filter_terminal_extension_block: bool = False
-
     ops_rocket_feed: bool = False
+    ops_platform_starter_launch: bool = False
+
     def __post_init__(self):
         from orchestrator.session_semantics import parse_main_behavior_overrides
         from training.laya_decision_pacing import validate
