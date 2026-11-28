@@ -334,7 +334,9 @@ def _mining_origin_bounds(
 
 def _mining_row_box(origin: Point, columns: int) -> tuple[Point, Point]:
     x, y = origin
-    return (x - 6, y - 5), (x + columns * 3 + 4, y + 7)
+    # The substation is centred five tiles north of the row origin and spans
+    # two tiles. Survey its northern tile before admitting this collector.
+    return (x - 6, y - 6), (x + columns * 3 + 4, y + 7)
 
 
 def candidate_mining_origins(

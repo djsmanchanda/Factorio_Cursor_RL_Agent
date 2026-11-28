@@ -689,25 +689,29 @@ def drill_siting_conflicts(
         raise ValueError("at least one drill centre is required")
     reach = drill_mining_reach(drill)
     checks = ";".join(
-        "local t=#s.find_entities_filtered{name='" + resource + "',type='resource',"
+        "do local t=#s.find_entities_filtered{name='" + resource + "',type='resource',"
         "area={{" + str(x - 1.5) + "," + str(y - 1.5) + "},{"
         + str(x + 1.5) + "," + str(y + 1.5) + "}}};"
         "local f='';for _,e in pairs(s.find_entities_filtered{type='resource',"
         "area={{" + str(x - reach) + "," + str(y - reach) + "},{"
         + str(x + reach) + "," + str(y + reach) + "}}}) do "
         "if e.name~='" + resource + "' then f=e.name end end;"
-        "out[#out+1]=t..','..f"
+        "out[#out+1]=t..','..f end"
         for x, y in centres
     )
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};" + checks
-        + ";rcon.print(table.concat(out,';'))"
+        + ";rcon.print(table.concat(out,';')..';end')"
     )
     replies = _sc(client, lua).split(";")
+    if len(replies) != len(centres) + 1 or replies[-1] != "end":
+        raise TelemetryError("Incomplete drill siting survey")
     conflicts: list[tuple[Point, str]] = []
-    for centre, reply in zip(centres, replies):
-        target, _, foreign = reply.partition(",")
-        if int(target or 0) <= 0:
+    for centre, reply in zip(centres, replies[:-1], strict=True):
+        target, sep, foreign = reply.partition(",")
+        if not sep or not target.isascii() or not target.isdecimal():
+            raise TelemetryError("Invalid drill siting survey")
+        if int(target) == 0:
             conflicts.append((centre, f"no {resource} under the drill"))
         elif foreign:
             conflicts.append((centre, (
@@ -796,6 +800,111 @@ def mining_site_geometry(
     if result.startswith("mine-site|") and result.endswith("|end"):
         return result
     return None
+
+
+def mining_site_reserves(
+    client: CommandClient, surface: str, resource: str,
+    candidates: Sequence[tuple[Point, int]], row_boxes: Sequence[tuple[Point, Point]],
+    drill_centres: Sequence[Point], machine_count: int,
+) -> list[int | None]:
+    """Survey ordered rows in one tick, up to each site's unreserved width.
+
+    Boxes and paired drill centres are offsets from the candidate origin.
+    Every area uses Factorio's native entity search, and water includes both
+    tile endpoints just as in area_clear. Reuse overlapping tile and drill
+    reads within this command. A full reserve ends the search immediately.
+    """
+    def rows(records):
+        return "{" + ",".join("{" + ",".join(map(str, row)) + "}" for row in records) + "}"
+
+    maximum_reserve = len(row_boxes) - 1
+    column_count = machine_count + maximum_reserve
+    lua = f"""
+        local s=game.surfaces[{lua_string(surface)}]
+        local ore={lua_string(resource)}
+        local reach={drill_mining_reach('electric-mining-drill')}
+        local candidates={rows((*origin, cap) for origin, cap in candidates)}
+        local boxes={rows((*lower, *upper) for lower, upper in row_boxes)}
+        local drills={rows(drill_centres)}
+        local function memoize(check)
+            local cache={{}}
+            return function(x,y)
+                local column=cache[x]
+                if not column then column={{}}; cache[x]=column end
+                local value=column[y]
+                if value==nil then value=check(x,y); column[y]=value end
+                return value
+            end
+        end
+        local land=memoize(function(x,y)
+            local t=s.get_tile(x,y)
+            return t.valid and not t.name:find('water')
+        end)
+        local pure_drill=memoize(function(x,y)
+            if #s.find_entities_filtered{{name=ore,type='resource',
+                area={{{{x-1.5,y-1.5}},{{x+1.5,y+1.5}}}}}}==0 then return false end
+            for _,e in pairs(s.find_entities_filtered{{type='resource',
+                area={{{{x-reach,y-reach}},{{x+reach,y+reach}}}}}}) do
+                if e.name~=ore then return false end
+            end
+            return true
+        end)
+        local function fits(x,y,reserve)
+            local b=boxes[reserve+1]
+            local lx,ly,ux,uy=x+b[1],y+b[2],x+b[3],y+b[4]
+            for _,e in pairs(s.find_entities_filtered{{area={{{{lx,ly}},{{ux,uy}}}}}}) do
+                if e.type~='resource' then return false end
+            end
+            for tx=math.floor(lx),math.ceil(ux) do
+                for ty=math.floor(ly),math.ceil(uy) do
+                    if not land(tx,ty) then return false end
+                end
+            end
+            for i=1,{machine_count}+reserve do
+                local upper,lower=drills[i],drills[i+{column_count}]
+                if not pure_drill(x+upper[1],y+upper[2])
+                    or not pure_drill(x+lower[1],y+lower[2]) then return false end
+            end
+            return true
+        end
+        local out={{}}
+        for i,c in ipairs(candidates) do
+            local x,y,cap=c[1],c[2],c[3]
+            local best=-1
+            if fits(x,y,0) then
+                best=0
+                local low,high=1,cap
+                while low<=high do
+                    local mid=math.floor((low+high)/2)
+                    if fits(x,y,mid) then best=mid; low=mid+1 else high=mid-1 end
+                end
+            end
+            out[i]=best
+            if best=={maximum_reserve} then break end
+        end
+        rcon.print('mining-sites|'..table.concat(out,',')..'|end')
+    """
+    reply = _sc(client, " ".join(line.strip() for line in lua.splitlines()))
+    prefix, sep, payload = reply.partition("|")
+    values, _, suffix = payload.partition("|")
+    codes = values.split(",")
+    if (prefix != "mining-sites" or not sep or suffix != "end"
+            or len(codes) > len(candidates)):
+        raise TelemetryError("Incomplete mining site survey")
+    reserves: list[int | None] = []
+    for i, code in enumerate(codes):
+        if code == "-1":
+            reserves.append(None)
+        elif (code.isascii() and code.isdecimal() and len(code) <= len(str(maximum_reserve))
+              and int(code) <= candidates[i][1]):
+            reserves.append(int(code))
+        else:
+            raise TelemetryError("Invalid mining site reserve")
+    if maximum_reserve in reserves[:-1] or (
+        len(reserves) < len(candidates) and reserves[-1] != maximum_reserve
+    ):
+        raise TelemetryError("Incomplete mining site survey")
+    return reserves
 
 
 def find_clear_area(
