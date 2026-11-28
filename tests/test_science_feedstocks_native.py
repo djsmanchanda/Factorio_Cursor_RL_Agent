@@ -55,6 +55,10 @@ def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monk
     sources._foreign_ports(capture('ports', '[]'), (-10,-15), (12,10), (2.5,-2.5))
     sources._solid_raw_site(capture('raw-site', '[-36.5,-13.5,"east"]'), 'stone', (-36.5,-13.5), {})
     sources._placeable(capture('legal-site', 'clear'), sources._cell('stone',(-36.5,-13.5),'east')[0])
+    sources._solid_raw_site(capture('occupied-mine', '[-36.5,10.5,"east"]'),
+                            'iron-ore', (-29.5, 10.5), {})
+    sources._placeable(capture('occupied-drill', 'blocked'),
+                       sources._cell('iron-ore', (-29.5, 10.5), 'west')[0])
     write = tmp_path/'write'
     write.mkdir()
     package = tmp_path/'mods'/'physical-test_1.0.0'
@@ -96,6 +100,7 @@ end)
     setup = 'local actions=helpers.json_to_table('+literal(rows)+')\n' + setup
     resources = [[i,cells[i]['centre']] for i in [*sorted(sources.ORES),'crude-oil']]
     resources.append(['stone',[-36.5,-13.5]])
+    resources.append(['iron-ore',[-36.5,10.5]])
     setup = 'local resources=helpers.json_to_table('+literal(resources)+')\n' + setup
     checks = '\n'.join('local function inspect_'+i.replace('-','_')+'() '+c+' end' for i,c in captures.items())
     checks = "local result local rcon={print=function(v) result=v end}\n"+checks
@@ -112,6 +117,10 @@ inspect_raw_site()
 local site=helpers.json_to_table(result)
 log('SCIENCE surveyed_ore '..site[1]..' '..site[2]..' '..site[3])
 inspect_legal_site() log('SCIENCE buildable '..result)
+inspect_occupied_mine()
+site=helpers.json_to_table(result)
+log('SCIENCE free_mine '..site[1]..' '..site[2])
+inspect_occupied_drill() log('SCIENCE occupied_drill '..result)
 local belt=s.find_entity('transport-belt',{-27.5,10.5})
 belt.get_transport_line(1).clear()
 belt.get_transport_line(2).clear()
@@ -142,4 +151,5 @@ end)
     assert sorted(readbacks) == sorted([i+' verified' for i in cells] +
                                       ['injected foreign item feed', 'broken disconnected upstream pipe', 'empty verified',
                                        'mixed mixed belt', 'unpowered power 2.5 8.5', 'surveyed_fluids true',
-                                       'surveyed_ore -36.5 -13.5 east', 'buildable clear']), readbacks
+                                       'surveyed_ore -36.5 -13.5 east', 'buildable clear',
+                                       'free_mine -36.5 10.5', 'occupied_drill blocked']), readbacks

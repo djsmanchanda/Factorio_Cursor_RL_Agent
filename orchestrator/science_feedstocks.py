@@ -245,12 +245,29 @@ def _bounds(points, margin):
             (max(x for x, _ in points) + margin, max(y for _, y in points) + margin))
 
 
+# Manual placement may allow replacement. Fresh sources must own their hardware.
+_FRESH_PLACEMENT = """
+local function can_place_fresh(surface, name, position, direction)
+  if not surface.can_place_entity{name=name,position=position,force='player',
+      direction=defines.direction[direction or 'north'],build_check_type=defines.build_check_type.manual} then
+    return false
+  end
+  local x,y=position.x or position[1],position.y or position[2]
+  for _,e in pairs(surface.find_entities_filtered{position=position,radius=0.05,force='player'}) do
+    if e.position.x==x and e.position.y==y and (e.name==name or e.type=='entity-ghost') then
+      return false
+    end
+  end
+  return true
+end
+"""
+
+
 def _placeable(client, actions):
-    lua = """
+    lua = _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
 for _,a in ipairs(placements) do
-  if not s.can_place_entity{name=a.entity,position=a.position,force='player',
-      direction=defines.direction[a.direction or 'north'],build_check_type=defines.build_check_type.manual} then
+  if not can_place_fresh(s,a.entity,a.position,a.direction) then
     rcon.print('blocked') return
   end
 end
@@ -270,7 +287,7 @@ def _solid_raw_site(client, item, near, reserved):
     offsets = {d: _cell(item, (0.5, 0.5), d)[0]
                + [_ghost('transport-belt', _shift((0.5, 0.5), d, 3), direction=d)] for d in _VECTORS}
     blocked = {f'{x},{y}': True for x, y in reserved if abs(x-near[0]) < 406 and abs(y-near[1]) < 406}
-    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets, 'blocked': blocked}, """
+    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets, 'blocked': blocked}, _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
 local rs=s.find_entities_filtered{type='resource',name=q.item,position=q.near,radius=400}
 local function cost(e) return (e.position.x-q.near[1])^2+(e.position.y-q.near[2])^2 end
@@ -291,8 +308,7 @@ for _,r in ipairs(rs) do
           if q.blocked[x..','..y] then ok=false end
         end
       end
-      if not ok or not s.can_place_entity{name=a.entity,position=tile,direction=defines.direction[a.direction or 'north'],
-          force='player',build_check_type=defines.build_check_type.manual} then ok=false break end
+      if not ok or not can_place_fresh(s,a.entity,tile,a.direction) then ok=false break end
     end
     if ok then rcon.print(helpers.table_to_json({p.x,p.y,d})) return end
   end end
