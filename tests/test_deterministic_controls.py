@@ -356,7 +356,7 @@ def test_infrastructure_timeout_carries_owner_and_live_ghost_diagnostics(
         )
 
     assert caught.value.details["owner"] == "mall_power"
-    assert caught.value.details["diagnostics"] == [blockage]
+    assert caught.value.details["diagnostics"] == [{**blockage, "position": [4.5, 5.5]}]
 
 
 def test_removal_only_plans_are_not_churn(monkeypatch) -> None:
