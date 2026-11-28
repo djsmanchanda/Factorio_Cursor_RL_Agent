@@ -135,6 +135,7 @@ class Settings:
     ops_reconcile_superseded_pipe_claim: bool = False
     ops_district_clearance: bool = False
     ops_loan_input_recovery: bool = False
+    ops_conversion_input_resume: bool = False
     ops_research_supply_deficit: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
     # building the extraction stage in place of the chosen operation.

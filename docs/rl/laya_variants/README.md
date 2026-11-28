@@ -82,6 +82,19 @@ What a variant may change:
   `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
   `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
   on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
+- **`settings.ops_conversion_input_resume` ([treatment](ops-ladder-post-ac-finite-batch-conversion-input-resume.json)).**
+  Adds one setting to [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json)
+  with identical guidance and sampler settings. Starship control seed 99408
+  installed its productivity-module row at decision 390 before returning a
+  substation wait, leaving both steel inputs without incoming bridges.
+  The runner offers the acknowledged row's remaining input work at the first
+  eligible decision. Each selected belt leg uses the normal funded planner.
+  Ghosts and connected transport in transit keep their original work and
+  expose wait facts. The offer covers acknowledged chest-fed assembler rows
+  pending their first craft. A distinct service target or a blocked row keeps
+  its existing service options. Steel feeds require a connected route and
+  loading inserter. An existing requester feed requires an active request, a
+  serving logistic network and observed input or delivery to count as delivering.
 - **`settings.ops_quad_mall_packing` ([treatment](ops-ladder-post-ac-finite-batch-quad-mall-packing.json)).**
   Compare with [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
   Starship seed 99408 had eight horizontal assemblers using five requesters and
