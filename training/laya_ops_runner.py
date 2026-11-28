@@ -1690,6 +1690,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                          "research_target": settings.research_target,
                          "operation_families": FAMILIES if settings.research_target else []}
     measurement_only = objective_mode == "measurement_only"
+    rocket_feed_enabled = settings.ops_rocket_feed and not measurement_only
+    if rocket_feed_enabled:
+        effective_mission["optional_operations"] = ["rocket_feed"]
     if measurement_only:  # Research and C7 labs are out of scope, not failed: say so in every summary.
         effective_mission["research_status"] = NOT_ATTEMPTED_BY_CONTRACT
     summary["effective_mission"] = effective_mission
@@ -1752,6 +1755,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.main_full_semantics_enabled = settings.ops_main_full_semantics
     session.main_behavior_overrides_enabled = parse_main_behavior_overrides(settings.main_behavior_overrides)
     _armed = ", ".join(
+    if rocket_feed_enabled:
+        session.rocket_feed_enabled = True
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
             ("ops_oil_kit_caps", settings.ops_oil_kit_caps),
@@ -2116,6 +2121,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             state["observation_digest"]["committed_chain"] = committed_chain_facts(economics)
         loop_timing.record("menu", menu_started)
         choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
+        if rocket_feed_enabled:
+            from training.laya_rocket_feed import add_rocket_feed_options
+            observed = add_rocket_feed_options(menu, session.rocket_feed_observation())
+            state["observation_digest"]["rocket_feed"] = summary["rocket_feed"] = observed
         chosen = next(o for o in menu["options"] if o["option_id"] == choice["option_id"])
         emit(f"DECISION {index} phase={phase['phase_id']} tick={facts['tick']} need={chosen['need_id']} "
              f"p={choice['probability']:.3f} rules={','.join(sorted(set(choice['rules'])))}: {chosen['summary']}")

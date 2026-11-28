@@ -326,3 +326,7 @@ The dedicated science variant builds one MP4 pack chain at a time with direct be
 ## 2026-11-29 04:52 IST — first autonomous dedicated science C6 comparison
 
 Four disposable worlds ran at `383549c3` from one C6 save and policy seed. Both treatments produced dedicated coal. Miniship also extracted crude while the control crafted 41 green packs by the last native sample. No arm showed pack consumption or MP4 progress. All pilot units and sockets cleared, and both global gates stayed at zero. [Cohort closure](docs/rl/Laya_Current_Handoff.md#2026-11-29-0452-ist--dedicated-science-c6-pilot-closed-on-both-hosts)
+
+## 2026-11-29 04:56 IST — physical rocket-feed candidate
+
+The opt-in Laya operation funds direct inserter ghosts for a researched, powered, installed Space Age silo with adjacent recipe stock. An isolated Factorio 2.1.25 benchmark bot-built all three feeds and moved the silo's native count from zero to one from ingredients made by native assemblers. The benchmark started with research, equipment, precursor stock and construction supplies. Enable in a new disposable Python runner with the [rocket-feed variant](docs/rl/laya_variants/ops-rocket-feed.json). [Operation and evidence](docs/deterministic/rocket_feed.md)
