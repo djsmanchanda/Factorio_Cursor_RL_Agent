@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-post-ac-finite-batch-loan-recovery",
+  "description": "Adds ops_loan_input_recovery to ops-ladder-post-ac-finite-batch. Reconcile tagged loan inputs and finished batches against owner-scoped stock before transferring input, remaking a depleted prerequisite or handing a cell back.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_loan_input_recovery": true
+  }
+}

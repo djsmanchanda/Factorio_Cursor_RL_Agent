@@ -89,6 +89,17 @@ What a variant may change:
   first-craft prerequisites in the observed provider scope, with lab reachability
   and fluid delivery left unknown. The existing rules and seeded sampler still
   select among the available operations.
+- **`settings.ops_loan_input_recovery` ([matched treatment](ops-ladder-post-ac-finite-batch-loan-recovery.json))**
+  uses the tagged requester's own inventory and assigned bot deliveries, the
+  assembler's input and feeding hands, and the material ledger's transferable
+  allowance. A starved cell can receive a small transfer from the requester's network
+  while preserving construction bills, foreign reservations and bot pickups. An unstarted final step can remake a
+  credited ingredient after a guarded exhaustion check. A partial batch keeps
+  its generation and exposes a measured missing input when it needs a feeder.
+  A finished batch waits for physical output reconciliation before ordering
+  more or yielding. A stocked pipe bill with a protected sole donor reports
+  `pipe_durable_supply_unavailable`. Compare on matching seeds with
+  `ops-ladder-post-ac-finite-batch`. Both worlds need the same executor version.
 - **`settings.ops_reconcile_superseded_pipe_claim` ([treatment](ops-postac-reconcile-pipe-transfer.json), 2026-11-28)**
   adds guarded reconciliation to [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
   When a dispatched paired-mall donor's original slot is unavailable, its

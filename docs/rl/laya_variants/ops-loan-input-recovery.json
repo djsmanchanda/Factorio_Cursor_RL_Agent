@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-loan-input-recovery",
-  "description": "Let a stalled finite loan remake an input when local, reachable and incoming supply are all zero.",
+  "description": "Reconcile tagged finite-loan inventories, move allocatable input to the current requester and guard replenishment or release with physical evidence.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_loan_input_recovery": true

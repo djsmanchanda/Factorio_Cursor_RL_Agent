@@ -6934,10 +6934,15 @@ def release_finished_bootstrap_loans(
                     )
         if not loan.releasing and not stocked and not step_ready:
             continue
-        _submit_bootstrap_loan(
-            client, bridge, surface, force, loan, emit,
-            reference_point=reference_point, release_when_met=True,
-        )
+        try:
+            _submit_bootstrap_loan(
+                client, bridge, surface, force, loan, emit,
+                reference_point=reference_point, release_when_met=True,
+            )
+        except ProductionPrerequisiteDeferred as deferred:
+            if not _session_lever("loan_input_recovery") or not deferred.code.startswith("mall_loan_"):
+                raise
+            emit(f"  MALL BOOTSTRAP LOAN RELEASE WAIT: {deferred}")
 
 
 # Lever D (``Settings.ops_ac_consumer_batch``, default off; the ops runner arms
@@ -7578,9 +7583,15 @@ def _restore_bootstrap_loan(
         emit(f"  MALL BOOTSTRAP LOAN NOT STARTED: {loan.target_item} on {loan.original_recipe} at "
              f"{loan.machine_position} -- {reason}; the donor cell is unchanged")
         return
+    guard_identity = _session_lever("loan_input_recovery") and hasattr(client, "command")
+    if guard_identity:
+        _require_loan_executor(client, surface, force, loan)
+        if not loan.machine_unit or not loan.requester_unit:
+            raise _loan_stock_blocker(loan, surface, force, "mall_loan_scope_unverified",
+                                      "donor restoration requires observed assembler and requester units")
     if hasattr(client, "command") and not (loan.releasing and loan.current_recipe == loan.original_recipe
                                            and loan.original_recipe != loan.target_item):
-        release = release_bootstrap_loan_plan(loan)
+        release = release_bootstrap_loan_plan(loan, guard_identity=guard_identity)
         release["surface"], release["force"] = surface, force
         try:
             _submit(client, bridge, surface, release, f"release_bootstrap_loan_{loan.target_item}", emit)
@@ -7594,7 +7605,7 @@ def _restore_bootstrap_loan(
                          "provider": list(loan.provider_position)},
             ) from error
     if loan.original_recipe == loan.target_item and loan.target_item not in _NON_VACATABLE_STANDING_CELLS:
-        acknowledgement = release_bootstrap_loan_plan(loan, acknowledge=True)
+        acknowledgement = release_bootstrap_loan_plan(loan, acknowledge=True, guard_identity=guard_identity)
         acknowledgement["surface"], acknowledgement["force"] = surface, force
         _submit(client, bridge, surface, acknowledgement, f"vacate_finite_cell_{loan.target_item}", emit)
         MANAGED_INTERMEDIATE_SOURCES.pop(loan.target_item, None)
@@ -7623,12 +7634,38 @@ def _restore_bootstrap_loan(
         retain_loan_tag=hasattr(client, "command"),
     )
     plan["surface"], plan["force"] = surface, force
+    if guard_identity:
+        from orchestrator.mall_construction import survey_mall_cell
+
+        actions = plan["phases"][0]["actions"]
+        requester, machine, provider = actions
+        try:
+            observation = survey_mall_cell(client, surface, force, machine, loan.requester_position,
+                                           include_unconfigured=True)
+        except (RuntimeError, OSError, ValueError):
+            observation = None
+        cell, chest = observation or ({}, {})
+        if (cell.get("unit_number") != loan.machine_unit or chest.get("unit_number") != loan.requester_unit
+                or loan.live_group not in chest.get("groups", ())
+                or cell.get("recipe") not in {"", loan.original_recipe} or cell.get("gate") is None
+                or type(cell.get("circuit_enabled")) is not bool):
+            raise _loan_stock_blocker(loan, surface, force, "mall_loan_scope_unverified",
+                                      "released cell changed before donor restoration")
+        machine["configuration_preconditions"] = {
+            "unit_number": loan.machine_unit, "recipe": cell["recipe"],
+            "logistic_condition": cell["gate"], "circuit_enabled": cell["circuit_enabled"],
+            "requester": {"entity": "requester-chest", "position": requester["position"],
+                          "unit_number": loan.requester_unit, "groups": sorted(chest["groups"])},
+        }
+        actions[:] = [machine, requester, provider]
     _submit(
         client, bridge, surface, plan,
         f"restore_bootstrap_loan_{loan.target_item}", emit,
     )
     if hasattr(client, "command"):
-        acknowledgement = release_bootstrap_loan_plan(loan, acknowledge=True, restore_recipe=loan.original_recipe)
+        acknowledgement = release_bootstrap_loan_plan(
+            loan, acknowledge=True, restore_recipe=loan.original_recipe, guard_identity=guard_identity,
+        )
         acknowledgement["surface"], acknowledgement["force"] = surface, force
         _submit(client, bridge, surface, acknowledgement, f"acknowledge_loan_restore_{loan.target_item}", emit)
     _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
@@ -7848,51 +7885,240 @@ def _bootstrap_loan_step_decision(loan, actual, usable, products_finished, *, sp
     return loan, minimum_fulfilled, completed_prerequisite, planning_target, step
 
 
-def _replenish_depleted_loan_inputs(
-    client: RconClient, surface: str, force: str, loan: MallBootstrapLoan,
-    actual: Mapping[str, int], usable: Mapping[str, int], products_finished: int | None,
-    transferable: Mapping[str, int], target: int, emit: Callable[[str], None],
-) -> tuple[MallBootstrapLoan, MallBootstrapStep] | None:
-    """Allow a final step that never started to remake a physically depleted input."""
-    if (
-        loan.proposed or not loan.completed_step_targets
-        or loan.current_recipe != loan.target_item or loan.step_recipe != loan.target_item
-        or products_finished is None or products_finished != loan.step_baseline_finished
-    ):
-        return None
-    ingredients = LINE_RECIPES.get(loan.target_item, {}).get("ingredients", ())
+def _require_loan_executor(client, surface, force, loan):
+    from orchestrator.configuration_preconditions import supports_guarded_configuration
+
+    if not supports_guarded_configuration(client, "loan_input_recovery"):
+        raise _loan_stock_blocker(loan, surface, force, "mall_loan_scope_unverified",
+                                  "executor could not confirm the loan recovery guards")
+
+
+def _loan_stock_scopes(client, surface, force, loan, stock):
+    try:
+        pending = live_base.pending_construction_items(client, surface, force)
+    except (RuntimeError, OSError, ValueError) as error:
+        raise _loan_stock_blocker(
+            loan, surface, force, "mall_loan_scope_unverified", "outstanding construction could not be verified",
+        ) from error
+    remaining = {item: max(0, count - pending.get(item, 0)) for item, count in stock.items()}
     ledger = _MATERIAL_RESERVATION_LEDGER
-    allocatable = (ledger.preview_allocatable_stock(transferable, claimant=_material_project_id(loan.target_item))
-                   if ledger is not None else transferable)
-    candidates = [item for item, _ in loan.completed_step_targets
-                  if item in ingredients and allocatable.get(item, 0) == 0]
-    if not candidates or _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
+    if ledger is None:
+        return remaining, {}
+    if (ledger.surface, ledger.force) != (surface, force):
+        raise _loan_stock_blocker(
+            loan, surface, force, "mall_loan_scope_unverified", "material ledger belongs to another surface or force",
+        )
+    # The transfer separately rechecks pending ghosts in its execution tick.
+    return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(loan.target_item))
+
+
+def _loan_cell_identity(loan):
+    return live_base.LoanCellIdentity(
+        loan.machine_position, loan.requester_position, loan.provider_position,
+        loan.machine_name, loan.current_recipe, loan.live_group, loan.machine_unit, loan.requester_unit,
+    )
+
+
+def _loan_stock_blocker(loan, surface, force, code, problem, **facts):
+    return ProductionPrerequisiteDeferred(
+        f"{loan.target_item} loan at {loan.machine_position}: {problem}",
+        code=code, state="supply_wait",
+        details={
+            "target": loan.target_item, "recipe": loan.step_recipe, "group": loan.live_group,
+            "owner": _material_project_id(loan.target_item), "surface": surface, "force": force,
+            "machine_position": list(loan.machine_position), "requester": list(loan.requester_position),
+            **facts,
+        },
+    )
+
+
+def _scoped_loan_inventory(client, surface, force, loan, counter, items):
+    try:
+        snapshot = live_base.observe_loan_cell(
+            client, surface, force, _loan_cell_identity(loan), counter, items,
+        )
+    except (OSError, RuntimeError, ValueError):
+        snapshot = None
+    if snapshot is None:
+        raise _loan_stock_blocker(
+            loan, surface, force, "mall_loan_scope_unverified",
+            "requester identity, recipe generation or current inventory could not be verified",
+            counter=counter, items=list(items),
+        )
+    return snapshot
+
+
+def _reconcile_starved_loan(
+    client, surface, force, loan, step, counter, transferable, emit,
+) -> tuple[MallBootstrapLoan, MallBootstrapStep, dict] | None:
+    """Feed the verified cell or reopen one exhausted prerequisite of an unstarted final step."""
+    spec = LINE_RECIPES[step.recipe]
+    amounts = dict(zip(spec["ingredients"], spec["amounts"], strict=True))
+    snapshot = _scoped_loan_inventory(
+        client, surface, force, loan, counter, [*amounts, loan.target_item],
+    )
+    if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
         return None
-    depleted = set()
-    for item in candidates:
-        try:
-            supply = live_base.loan_cell_input_supply(
-                client, surface, force, loan.requester_position, loan.machine_position, loan.target_item, item,
-                products_finished,
-            )
-        except (OSError, RuntimeError, ValueError):
+    crafts_done = counter - loan.step_baseline_finished
+    remaining = loan.step_required_crafts - crafts_done
+    if remaining <= 0:
+        return None
+    items = snapshot["items"]
+    stock = {**transferable, **{item: row["transferable"] for item, row in items.items()}}
+    allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
+    cell = replace(_loan_cell_identity(loan), machine_unit=snapshot["machine_unit"],
+                   requester_unit=snapshot["requester_unit"])
+    short = {}
+    moved_total = 0
+    for item, amount in amounts.items():
+        row = items[item]
+        local = row["requester"] + row["assembler_input"] + row["feeding"]
+        per_craft = math.ceil(amount)
+        if local >= per_craft:
             continue
-        if supply == (0, 0, 0):
-            depleted.add(item)
-    if not depleted:
+        incoming, reachable = row.get("incoming"), row.get("reachable")
+        owned = allocatable.get(item, 0)
+        floor = protected.get(item, 0)
+        if not row.get("exclusive_request"):
+            reason = "request_ownership_unverified"
+        elif incoming is None:
+            reason = "incoming_unknown"
+        elif local + incoming >= per_craft:
+            continue  # Allow an assigned delivery to reach the same recipe.
+        elif owned > 0 and row["source_free"] > floor:
+            try:
+                moved = live_base.deliver_loan_input(
+                    client, surface, force, cell, counter, item, per_craft, owned, floor,
+                )
+            except (OSError, RuntimeError, ValueError):
+                moved = None
+            if moved:
+                moved_total += moved
+                emit(f"  LOAN INPUT DELIVERED: {moved} {item} to {loan.target_item} requester "
+                     f"at {loan.requester_position} ({crafts_done}/{loan.step_required_crafts} crafts)")
+                continue
+            reason = "transfer_receipt_unverified" if moved is None else "transfer_unfulfilled"
+        elif owned > 0:
+            reason = "source_unreachable_committed_or_unknown"
+        elif row["transferable"] > 0:
+            reason = "foreign_reserved"
+        elif incoming or local:
+            reason = "partial_cell_wip"
+        elif row["aggregate"] or reachable:
+            reason = "stock_outside_owner_scope"
+        elif reachable == 0:
+            reason = "verified_exhaustion"
+        else:
+            reason = "reachability_unknown"
+        short[item] = {**row, "local": local, "allocatable": owned, "protected": protected.get(item, 0),
+                       "missing_next_craft": per_craft - local - (incoming or 0), "reason": reason}
+
+    if moved_total or not short:
         return None
-    updated = replace(loan, observed_group=loan.live_group, completed_step_targets=tuple(
-        (item, count) for item, count in loan.completed_step_targets if item not in depleted
-    ))
-    physical_actual = {**actual, **{item: transferable.get(item, 0) for item in depleted}}
-    physical_usable = {**usable, **{item: 0 for item in depleted}}
-    credited_actual, credited_usable = _bootstrap_loan_credited_stock(updated, physical_actual, physical_usable)
-    step = next_bootstrap_step(loan.target_item, target, credited_usable, credited_actual)
-    if step is None or step.recipe == loan.target_item:
-        return None
-    emit(f"  MALL BOOTSTRAP LOAN REPLENISH: {loan.target_item} has no local, reachable or incoming "
-         f"{', '.join(sorted(depleted))}; resuming {step.recipe} through stock {step.target_count}")
-    return updated, step
+    exhausted = [item for item, row in short.items() if row["reason"] == "verified_exhaustion"]
+    credits = dict(loan.completed_step_targets)
+    gate = snapshot.get("gate")
+    can_retarget = (
+        crafts_done == 0 and step.recipe == loan.target_item and gate is not None
+        and snapshot.get("circuit_enabled") is False
+    )
+    if can_retarget:
+        for item in exhausted:
+            if item not in credits:
+                continue
+            needed = math.ceil(amounts[item] * remaining)
+            # Price the feeder on real transferable inputs. A completed-step credit is
+            # an obligation of the current loan, so it cannot fund this new recipe.
+            feeder = next_bootstrap_step(item, needed, allocatable, stock)
+            if (
+                feeder is None or bootstrap_external_shortages(item, needed, allocatable, stock)
+                or any(other.machine_position != loan.machine_position
+                       and {other.target_item, other.step_recipe} & {item, feeder.recipe}
+                       for other in active_bootstrap_loans(client, surface, force))
+            ):
+                continue
+            updated = replace(
+                loan, observed_group=loan.live_group,
+                completed_step_targets=tuple((name, count) for name, count in loan.completed_step_targets
+                                             if name != item),
+            )
+            guard = {
+                "unit_number": cell.machine_unit, "recipe": cell.recipe, "logistic_condition": gate,
+                "circuit_enabled": False,
+                "loan_retarget": {"products_finished": counter, "exhausted_item": item},
+                "requester": {"entity": "requester-chest", "position": dict(zip(("x", "y"), cell.requester)),
+                              "unit_number": cell.requester_unit, "groups": snapshot["groups"]},
+            }
+            emit(f"  MALL BOOTSTRAP LOAN REPLENISH: verified exhaustion of {item} for {loan.target_item}; "
+                 f"reopening {feeder.recipe} through stock {feeder.target_count}")
+            return updated, feeder, guard
+
+    facts = {
+        "tick": snapshot["tick"], "machine_unit": cell.machine_unit, "requester_unit": cell.requester_unit,
+        "network_id": snapshot.get("network_id"), "crafts_done": crafts_done, "remaining_crafts": remaining,
+        "inputs": short,
+    }
+    if exhausted:
+        item = exhausted[0]
+        raise _loan_stock_blocker(
+            loan, surface, force, "rotating_mall_prerequisite_wait",
+            f"verified exhaustion of {item}; current batch needs a feeder",
+            prerequisite=item, required=math.ceil(amounts[item] * remaining), **facts,
+        )
+    raise _loan_stock_blocker(
+        loan, surface, force, "mall_loan_input_unavailable",
+        "requester cannot satisfy the next craft (" +
+        ", ".join(f"{item}: {row['reason']}" for item, row in short.items()) + ")", **facts,
+    )
+
+
+def _reconcile_finished_loan(client, surface, force, loan, counter, transferable):
+    """Protect the final generation until its output supports an owned handoff."""
+    snapshot = _scoped_loan_inventory(client, surface, force, loan, counter, [loan.target_item])
+    output = snapshot["items"][loan.target_item]
+    stock = {**transferable, loan.target_item: output["transferable"]}
+    allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
+    entitled = allocatable.get(loan.target_item, 0)
+    if entitled >= loan.target_count:
+        return entitled
+    output = {**output, "allocatable": entitled, "protected": protected.get(loan.target_item, 0)}
+    pending = output["assembler_output"] + output["output_hand"] + output["provider"]
+    raise _loan_stock_blocker(
+        loan, surface, force,
+        "mall_loan_output_wait" if pending else "mall_loan_output_unreconciled",
+        "completed output is still in the cell or its provider" if pending else
+        "completed output lacks an owned stock, transit, consumption or placement receipt",
+        tick=snapshot["tick"], machine_unit=snapshot["machine_unit"], requester_unit=snapshot["requester_unit"],
+        crafts_done=counter - loan.step_baseline_finished, required=loan.target_count, output=output,
+    )
+
+
+def _loan_yield_verified(client, surface, force, loan, waiter):
+    """Yield a live cell only when an unstarted step is proven unable to use its input."""
+    if not _session_lever("loan_input_recovery") or not hasattr(client, "command"):
+        return True
+    if (
+        loan.releasing or loan.completed_step_targets or loan.step_recipe != loan.current_recipe
+        or loan.step_baseline_finished is None
+    ):
+        return False
+    ingredients = LINE_RECIPES.get(loan.current_recipe, {}).get("ingredients", ())
+    try:
+        snapshot = _scoped_loan_inventory(
+            client, surface, force, loan, loan.step_baseline_finished, ingredients,
+        )
+        if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
+            return False
+        for item, row in snapshot["items"].items():
+            if not row["exclusive_request"] or any(row.get(key) != 0 for key in (
+                "aggregate", "reachable", "incoming", "requester", "assembler_input", "feeding",
+            )):
+                continue
+            if item == waiter or _missing_chemical_ladder_predecessor(client, surface, force, item) == waiter:
+                return True
+    except (ProductionPrerequisiteDeferred, OSError, RuntimeError, ValueError):
+        return False
+    return False
 
 
 def _mall_promotion_host_surplus(
@@ -7902,20 +8128,25 @@ def _mall_promotion_host_surplus(
 
     Shared by every loan-promotion decision (core producers and, lever-gated,
     the re-borrowed kit items): a promotion converts the borrowed cell, so the
-    host recipe must keep its BASELINE_MACHINES quota afterwards.  Unreadable
-    telemetry fails open like the core path always has (99 machines) because
-    the refusal is a capacity re-check, not a safety gate.
+    host recipe must keep its BASELINE_MACHINES quota afterwards. The scoped
+    recovery arm requires an observed donor count for this comparison.
     """
     host_count = 0
     if hasattr(client, "command"):
+        scoped = _session_lever("loan_input_recovery")
         try:
             host_line = live_base.find_line(
                 client, surface, force, loan.original_recipe,
                 LINE_RECIPES.get(loan.original_recipe, {}).get("machine", "assembling-machine-1"),
+                **({"include_ghosts": False} if scoped else {}),
             )
-            host_count = host_line.machine_count if host_line is not None else 0
+            if host_line is not None:
+                host_count = host_line.machine_count
+                if scoped:
+                    loaned = {other.machine_position for other in active_bootstrap_loans(client, surface, force)}
+                    host_count = sum(position not in loaned for position in host_line.machine_positions)
         except Exception:
-            host_count = 99
+            host_count = 0 if scoped else 99
     else:
         host_count = 99
     baseline_needed = BASELINE_MACHINES.get(loan.original_recipe, 0)
@@ -7951,7 +8182,16 @@ def _submit_bootstrap_loan(
     if loan.original_recipe != loan.target_item:
         MANAGED_INTERMEDIATE_SOURCES.pop(loan.original_recipe, None)
     live_loan_group = loan.live_group
-    actual, usable = _bootstrap_loan_stock(
+    scoped_recovery = _session_lever("loan_input_recovery") and hasattr(client, "command")
+    scoped_step = scoped_recovery and not loan.proposed and loan.step_recipe is not None and (
+        loan.step_baseline_finished is not None and loan.step_required_crafts is not None
+    )
+    if scoped_step and loan.current_recipe != loan.step_recipe:
+        raise _loan_stock_blocker(
+            loan, surface, force, "mall_loan_scope_unverified", "the loan tag and assembler recipe disagree",
+            current_recipe=loan.current_recipe,
+        )
+    actual, usable = ({}, {}) if scoped_step else _bootstrap_loan_stock(
         client, surface, force, loan.target_item,
     )
     # Finished goods locked in requester/buffer WIP are already consumed, not
@@ -7969,15 +8209,38 @@ def _submit_bootstrap_loan(
             spendable = live_base.transferable_items(client, surface, force)
         except Exception:
             spendable = None
+    try:
+        products_finished = (
+            _bootstrap_loan_products_finished(client, surface, loan)
+            if loan.step_recipe is not None else None
+        )
+    except (OSError, RuntimeError, ValueError):
+        if not scoped_step:
+            raise
+        products_finished = None
+    if scoped_step:
+        if spendable is None or products_finished is None or products_finished < loan.step_baseline_finished:
+            raise _loan_stock_blocker(
+                loan, surface, force, "mall_loan_scope_unverified", "transferable stock or craft baseline could not be verified",
+                counter=products_finished, baseline=loan.step_baseline_finished,
+            )
+        actual = dict(spendable)
+        usable, _ = _loan_stock_scopes(client, surface, force, loan, spendable)
+        if (
+            loan.step_recipe == loan.target_item
+            and products_finished - loan.step_baseline_finished >= loan.step_required_crafts
+        ):
+            entitled = _reconcile_finished_loan(client, surface, force, loan, products_finished, spendable)
+            usable[loan.target_item] = entitled
     if spendable is not None:
         # A missing key means zero spendable units: transferable reports omit
         # empty entries, while the available-based count may hold WIP.
         actual = {
             **actual,
-            loan.target_item: int(spendable.get(loan.target_item, 0)),
+            loan.target_item: int((usable if scoped_step else spendable).get(loan.target_item, 0)),
         }
     target_spendable: int | None = (
-        int(spendable.get(loan.target_item, 0))
+        int(actual.get(loan.target_item, 0))
         if spendable is not None else None
     )
     if (release_when_met and loan.original_recipe == loan.target_item
@@ -7985,13 +8248,9 @@ def _submit_bootstrap_loan(
         _restore_bootstrap_loan(client, bridge, surface, force, loan, emit,
                                 reason="finite bill stocked", reference_point=reference_point)
         return f"released finite {loan.target_item} cell"
-    products_finished = (
-        _bootstrap_loan_products_finished(client, surface, loan)
-        if loan.step_recipe is not None else None
-    )
     loan, minimum_fulfilled, completed_prerequisite, planning_target, step = _bootstrap_loan_step_decision(
         loan, actual, usable, products_finished,
-        spendable=(spendable or {}) if hasattr(client, "command") else None,
+        spendable=(usable if scoped_step else spendable or {}) if hasattr(client, "command") else None,
     )
     if (
         loan.target_item == "advanced-circuit"
@@ -8118,16 +8377,33 @@ def _submit_bootstrap_loan(
             loan, step = spent, next_bootstrap_step(
                 loan.target_item, planning_target, spent_usable, spent_actual,
             )
+    retarget_guard = None
     if step is not None:
-        if _session_lever("loan_input_recovery") and step.recipe == loan.target_item and spendable is not None:
-            replenishment = _replenish_depleted_loan_inputs(
-                client, surface, force, loan, actual, usable, products_finished, spendable, planning_target, emit,
-            )
-            if replenishment is not None:
-                loan, step = replenishment
+        if scoped_step and step.recipe == loan.step_recipe and not starting_spare_phase:
+            status = _loan_machine_status(client, surface, loan.machine_position)
+            if status is None:
+                raise _loan_stock_blocker(
+                    loan, surface, force, "mall_loan_scope_unverified", "assembler status could not be verified",
+                    counter=products_finished,
+                )
+            if status == "item_ingredient_shortage":
+                replenishment = _reconcile_starved_loan(
+                    client, surface, force, loan, step, products_finished, spendable, emit,
+                )
+                if replenishment is not None:
+                    loan, step, retarget_guard = replenishment
         predecessor = _missing_chemical_ladder_predecessor(
             client, surface, force, step.recipe,
         )
+        if scoped_step and predecessor is not None:
+            if step.recipe == loan.current_recipe:
+                # Its already-admitted request can still make useful output.
+                predecessor = None
+            else:
+                raise _loan_stock_blocker(
+                    loan, surface, force, "chemical_capability_handoff",
+                    f"changing to {step.recipe} requires the {predecessor} rung", rung=predecessor,
+                )
         if predecessor is not None:
             _restore_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
@@ -8238,6 +8514,13 @@ def _submit_bootstrap_loan(
                         f"({host_count}/{protected_min})"
                     ),
                 )
+                if scoped_recovery:
+                    raise _loan_stock_blocker(
+                        loan, surface, force, "pipe_durable_supply_unavailable",
+                        f"pipe stock meets the finite bill but its donor must remain a standing {loan.original_recipe} producer",
+                        stock=target_spendable, required=loan.target_count,
+                        donor=loan.original_recipe, donor_count=host_count, protected_minimum=protected_min,
+                    )
                 return (
                     f"restored borrowed {loan.original_recipe} producer to protect "
                     "its standing quota"
@@ -8398,12 +8681,25 @@ def _submit_bootstrap_loan(
             ),
         )
         plan["surface"], plan["force"] = surface, force
+        if retarget_guard is not None:
+            _require_loan_executor(client, surface, force, loan)
+            # The executor compares the old requester groups again when applying
+            # the machine action. Change the recipe before writing the new tag.
+            actions = plan["phases"][0]["actions"]
+            requester, machine, provider = actions
+            machine["configuration_preconditions"] = retarget_guard
+            actions[:] = [machine, requester, provider]
         if gate_retries is not None:
             gate_retries.start(gate_retry_identity(loan, step), products_finished, proposed=loan.proposed)
-        _submit(
-            client, bridge, surface, plan,
-            f"bootstrap_loan_{loan.target_item}", emit,
-        )
+        try:
+            _submit(client, bridge, surface, plan, f"bootstrap_loan_{loan.target_item}", emit)
+        except StuckError as error:
+            if retarget_guard is None or "configuration_precondition_failed" not in str(error):
+                raise
+            raise _loan_stock_blocker(
+                loan, surface, force, "mall_loan_scope_unverified", "recipe or requester changed before feeder dispatch",
+                counter=products_finished,
+            ) from error
         loan = replace(loan, proposed=False)  # Configured: its tag now exists and restoration must release it.
         _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
         _MALL_REFRESH_SIGNATURES.clear()
@@ -8426,11 +8722,12 @@ def _submit_bootstrap_loan(
             client, surface, force, loan, step, actual, products_finished,
             emit, reference_point=reference_point,
         )
-        _deliver_cell_ingredients(
-            client, bridge, surface, force, step.recipe,
-            loan.machine_position, emit,
-            loan.requester_position,
-        )
+        if not scoped_step:
+            _deliver_cell_ingredients(
+                client, bridge, surface, force, step.recipe,
+                loan.machine_position, emit,
+                loan.requester_position,
+            )
         try:
             before_tick = live_base.game_tick(client)
         except Exception:
@@ -8645,6 +8942,10 @@ def _service_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
             )
+    if _session_lever("loan_input_recovery"):
+        # Unrelated standing work can use its own project. Operations that
+        # actually need a borrowed slot still go through the loan allocator.
+        return None
     if len(loans) == 1:
         return _submit_bootstrap_loan(
             client, bridge, surface, force, loans[0], emit,
@@ -9259,7 +9560,7 @@ def _start_bootstrap_loan(
             )
         except Exception:
             stalled = None
-        if stalled is not None:
+        if stalled is not None and _loan_yield_verified(client, surface, force, stalled, target_item):
             try:
                 blocked_inputs = _loan_blocked_inputs(
                     client, surface, force, stalled,
@@ -9288,7 +9589,7 @@ def _start_bootstrap_loan(
             )
         except Exception:
             feeder = None
-        if feeder is not None:
+        if feeder is not None and _loan_yield_verified(client, surface, force, feeder, target_item):
             _restore_bootstrap_loan(
                 client, bridge, surface, force, feeder, emit,
                 reference_point=reference_point,
@@ -10530,6 +10831,21 @@ def _ladder_loan_draw(
         )).get(item, 0)
         if not per_craft:
             continue
+        if _session_lever("loan_input_recovery"):
+            try:
+                counter = _bootstrap_loan_products_finished(client, surface, loan)
+                if counter is None or recipe != loan.current_recipe:
+                    continue
+                row = _scoped_loan_inventory(client, surface, force, loan, counter, [item])["items"][item]
+            except (ProductionPrerequisiteDeferred, OSError, RuntimeError, ValueError) as error:
+                _LADDER_CREDIT_ERRORS[item] = f"{type(error).__name__}: {error}"[:120]
+                continue
+            # Assigned bot pickups can still be counted in stock. Only units
+            # already at this owner contribute an additional ladder receipt.
+            drawn += row["assembler_input"] + row["feeding"] + (
+                row["requester"] if row["exclusive_request"] else 0
+            )
+            continue
         requested = per_craft * max(1, math.ceil(
             loan.step_required_crafts * (1 + _LOAN_REQUEST_HEADROOM_FRACTION),
         ))
@@ -10741,6 +11057,8 @@ def _defer_steel_blocked_loan(
             if "steel-plate" not in _loan_blocked_inputs(
                 client, surface, force, loan,
             ):
+                continue
+            if not _loan_yield_verified(client, surface, force, loan, "steel-plate"):
                 continue
         except Exception:
             continue
@@ -10959,6 +11277,18 @@ def _bootstrap_advanced_circuit_batch(
         return
     stock = _transferable_or_available_stock(client, surface, force)
     target = _advanced_circuit_seed_target(stock, target)
+    if own is not None and _session_lever("loan_input_recovery"):
+        usable, _ = _loan_stock_scopes(client, surface, force, own, stock)
+        remedy = _submit_bootstrap_loan(
+            client, bridge, surface, force, own, emit, reference_point=reference_point,
+        )
+        if usable.get("advanced-circuit", 0) >= target:
+            return
+        raise ProductionPrerequisiteDeferred(
+            remedy, code="temporary_mall_batch", state="supply_wait",
+            details={"item": "advanced-circuit", "target": target,
+                     "available_stock": usable.get("advanced-circuit", 0)},
+        )
     if stock.get("advanced-circuit", 0) >= target:
         if own is not None:
             _restore_bootstrap_loan(client, bridge, surface, force, own, emit,
@@ -11010,9 +11340,14 @@ def ensure_produced(
             _refresh_owned_standing_gates(client, bridge, surface, force, emit, requested={item: stock_target})
         _complete_material_producer(item)
         return MANAGED_INTERMEDIATE_SOURCES[item]
-    _ensure_chemical_ladder_predecessor(
-        client, bridge, surface, force, item, reference_point, emit,
+    active_ac_seed = (
+        item == "advanced-circuit" and _session_lever("loan_input_recovery") and hasattr(client, "command")
+        and any(loan.target_item == item for loan in active_bootstrap_loans(client, surface, force))
     )
+    if not active_ac_seed:
+        _ensure_chemical_ladder_predecessor(
+            client, bridge, surface, force, item, reference_point, emit,
+        )
     if item == "advanced-circuit":
         _bootstrap_advanced_circuit_batch(
             client, bridge, surface, force, max(1, stock_target), reference_point, emit,
@@ -11779,10 +12114,18 @@ def _rationed_mall_batch(
     done_at = _rationed_mall_completion_target(
         client, surface, force, item, target,
     )
+    active: Sequence[MallBootstrapLoan] | None = None
+    if _session_lever("loan_input_recovery") and hasattr(client, "command"):
+        active = active_bootstrap_loans(client, surface, force)
+        own = next((loan for loan in active if loan.target_item == item), None)
+        if own is not None:
+            _submit_bootstrap_loan(
+                client, bridge, surface, force, own, emit, reference_point=reference_point,
+            )
+            return True
     if stock.get(item, 0) >= done_at and not force_temporary:
         return False
     ladder_block = _unfunded_ladder_ingredient(client, surface, force, item, target)
-    active: Sequence[MallBootstrapLoan] | None = None
     if ladder_block is not None:
         # An existing loan already crafting its own prerequisite (e.g. PPC/RC
         # finishing an AC prerequisite step) must still advance instead of
@@ -12218,6 +12561,8 @@ def _ensure_mall_item(
             # loan first so the compact producer has its real ingredient.
             for loan in active_bootstrap_loans(client, surface, force):
                 if loan.original_recipe != "iron-gear-wheel":
+                    continue
+                if not _loan_yield_verified(client, surface, force, loan, "long-handed-inserter"):
                     continue
                 _restore_bootstrap_loan(
                     client, bridge, surface, force, loan, emit,

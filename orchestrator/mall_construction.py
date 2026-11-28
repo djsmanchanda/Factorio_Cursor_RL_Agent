@@ -69,9 +69,9 @@ def _pipe_claim_identity(invocations, surface, force, project, placement):
             'placement': {'operation_id': entry['operation_id'], 'submission': entry['submission'], 'tick': tick}}
 
 
-def _pipe_cell(client, surface, force, machine, requester):
+def survey_mall_cell(client, surface, force, machine, requester, **survey_options):
     position = _position(machine)
-    cells = live_base.mall_gate_survey(client, surface, force, position=position)
+    cells = live_base.mall_gate_survey(client, surface, force, position=position, **survey_options)
     matches = [cell for cell in cells if tuple(cell['position']) == position
                and cell['entity'] == machine['entity'] and cell['surface'] == surface and cell['force'] == force
                and type(cell['unit_number']) is int and cell['unit_number'] > 0]
@@ -99,7 +99,7 @@ def guard_pipe_promotion(client, invocations, surface, force, project, loan, pla
         if (machine['entity'] != placement[3]['entity'] or _position(machine) != loan.machine_position
                 or _position(requester) != loan.requester_position):
             return None
-        observation = _pipe_cell(client, surface, force, machine, loan.requester_position)
+        observation = survey_mall_cell(client, surface, force, machine, loan.requester_position)
         if observation is None:
             return None
         cell, chest = observation
@@ -163,7 +163,7 @@ def pipe_transfer_readback(client, invocations, surface, force, project):
         if (not construction['required'] or construction['required'] != construction['installed']
                 or construction['pending'] or construction['unplaced']):
             return None
-        observation = _pipe_cell(client, surface, force, machine, requester)
+        observation = survey_mall_cell(client, surface, force, machine, requester)
         if observation is None:
             return None
         cell, chest = observation

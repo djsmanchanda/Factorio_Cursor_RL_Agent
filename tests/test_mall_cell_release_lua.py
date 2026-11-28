@@ -110,6 +110,18 @@ assert(stopped==0 and source[2].count==7)
 ''')
 
 
+@pytest.mark.integration
+def test_replaced_requester_or_assembler_with_same_owner_tag_cannot_be_released():
+    run_lua('''
+spec.machine_unit=machine.unit_number; spec.requester_unit=requester.unit_number
+requester.unit_number=99
+assert(M.apply(machine,spec)=='release_owner_changed')
+requester.unit_number=spec.requester_unit; machine.unit_number=99
+assert(M.apply(machine,spec)=='release_owner_changed')
+assert(stopped==0 and source[2].count==7)
+''')
+
+
 def test_recovery_cannot_use_a_foreign_or_remote_container():
     run_lua('''
 provider.position={x=100,y=1};spec.provider=provider.position

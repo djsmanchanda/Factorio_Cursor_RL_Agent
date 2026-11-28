@@ -544,9 +544,11 @@ local function configuration_precondition_error(surface, force, action)
   local function check()
     if action.action_type ~= "configure_entity" then return "wrong_action_kind" end
     local expected = action.configuration_preconditions
-    local function exact_keys(value, keys)
+    local function exact_keys(value, keys, optional_keys)
       if type(value) ~= "table" then return false end
-      for key in pairs(value) do if not keys[key] then return false end end
+      for key in pairs(value) do
+        if not keys[key] and not (optional_keys and optional_keys[key]) then return false end
+      end
       for key in pairs(keys) do if value[key] == nil then return false end end
       return true
     end
@@ -556,7 +558,7 @@ local function configuration_precondition_error(surface, force, action)
     local comparators = { ["<"]=true, [">"]=true, ["="]=true, ["≥"]=true,
       ["≤"]=true, ["≠"]=true, [">="]=true, ["<="]=true, ["!="]=true }
     if not exact_keys(expected, {unit_number=true, recipe=true, logistic_condition=true,
-      circuit_enabled=true, requester=true}) then return "invalid_shape" end
+      circuit_enabled=true, requester=true}, {loan_retarget=true}) then return "invalid_shape" end
     local gate, requester = expected.logistic_condition, expected.requester
     if not positive_integer(expected.unit_number) or type(expected.recipe) ~= "string"
       or type(expected.circuit_enabled) ~= "boolean"
@@ -617,6 +619,37 @@ local function configuration_precondition_error(surface, force, action)
     if #groups ~= #requester.groups then return "requester_groups_mismatch" end
     for index, group in ipairs(groups) do
       if group ~= requester.groups[index] then return "requester_groups_mismatch" end
+    end
+    local loan = expected.loan_retarget
+    if loan ~= nil then
+      if not exact_keys(loan, {products_finished=true, exhausted_item=true})
+        or not (loan.products_finished == 0 or positive_integer(loan.products_finished))
+        or type(loan.exhausted_item) ~= "string" or loan.exhausted_item == ""
+        or not action.recipe or action.recipe == expected.recipe then return "invalid_loan_retarget" end
+      if entity.products_finished ~= loan.products_finished or entity.crafting_progress > 0
+        or entity.status ~= defines.entity_status.item_ingredient_shortage then return "loan_state_changed" end
+      local item = loan.exhausted_item
+      local input = entity.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input)
+      local point = chest.get_logistic_point(defines.logistic_member_index.logistic_container)
+      local net = point and point.logistic_network
+      local incoming = point and point.targeted_items_deliver
+      if not input or not net or not incoming then return "loan_supply_unknown" end
+      if input.get_item_count(item) > 0 or net.get_item_count(item) > 0 then return "loan_supply_changed" end
+      for _,delivery in pairs(incoming) do
+        if delivery.name == item and delivery.count > 0 then return "loan_supply_changed" end
+      end
+      for _,inserter in pairs(surface.find_entities_filtered{
+        position=entity.position, radius=4, type="inserter", force=force
+      }) do
+        local held = inserter.held_stack
+        if inserter.drop_target == entity and held and held.valid_for_read and held.name == item then
+          return "loan_supply_changed"
+        end
+      end
+      for _,source in pairs(surface.find_entities_filtered{type={"container", "logistic-container"}, force=force}) do
+        local inventory = source.get_inventory(defines.inventory.chest)
+        if inventory and inventory.get_item_count(item) > 0 then return "loan_supply_changed" end
+      end
     end
     return nil
   end
@@ -1220,7 +1253,7 @@ local function execute_build_plan(authorization, build_plan)
   return counts
 end
 commands.add_command("layout_executor_capabilities", "Read executor protocol capabilities.", function()
-  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1}')
+  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1}')
 end)
 
 commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with explicit positions on planner-sandbox.", function(command)

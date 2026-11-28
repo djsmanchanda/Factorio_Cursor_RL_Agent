@@ -382,6 +382,15 @@
           "circuit_enabled": {
            "type": "boolean"
           },
+          "loan_retarget": {
+           "type": "object",
+           "additionalProperties": false,
+           "required": ["products_finished", "exhausted_item"],
+           "properties": {
+            "products_finished": {"type": "integer", "minimum": 0},
+            "exhausted_item": {"type": "string", "minLength": 1}
+           }
+          },
           "requester": {
            "type": "object",
            "additionalProperties": false,
@@ -449,6 +458,8 @@
            "type": "string",
            "minLength": 1
           },
+          "machine_unit": {"type": "integer", "minimum": 1},
+          "requester_unit": {"type": "integer", "minimum": 1},
           "requester": {
            "type": "object",
            "additionalProperties": false,

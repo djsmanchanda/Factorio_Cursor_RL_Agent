@@ -54,6 +54,7 @@ _DETERMINISTIC_HINTS = (
 # scheduled/manual full suite instead of masquerading as fast validation.
 # `tests/test_test_taxonomy.py` holds the reviewed fast-gate test budget.
 _FAST_FILES = {
+    "test_configuration_preconditions.py",
     "test_laya_replay_restart_sidecars.py", "test_laya_pm_replay_review_fixes.py",
     "test_laya_decision_pacing.py", "test_mall_reconciliation.py",
     "test_laya_ops_mall_levers.py", "test_laya_scaleup_perf.py", "test_ac_phase_gate_levers.py",
