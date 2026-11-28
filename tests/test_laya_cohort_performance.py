@@ -13,9 +13,9 @@ def test_rows_count_every_planned_job_and_label_the_c6_predicate(tmp_path):
     cohort.mkdir()
     (cohort / "regression.json").write_text(json.dumps({"game_speed": 2.0, "arms": {
         "reference": {"revision": "b1ae062"}, "variant": {"revision": "9d9b279"}}}))
-    jobs = [{"arm": "reference", "status": "completed", "accepted_ever": ["C0", "C2", "C3", "C4"], "server_seconds": 100},
+    jobs = [{"arm": "reference", "status": "completed", "c6_predicate_version": "c6-v2", "accepted_ever": ["C0", "C2", "C3", "C4"], "server_seconds": 100},
             {"arm": "reference", "status": "infrastructure_failure", "accepted_ever": ["C0"]},
-            {"arm": "variant", "status": "completed", "accepted_ever": "['C0', 'C2', 'C6']", "elapsed_s": "300"},
+            {"arm": "variant", "status": "completed", "c6_predicate_version": "c6-v1", "accepted_ever": "['C0', 'C2', 'C6']", "elapsed_s": "300"},
             {"arm": "variant", "status": "queued"}]
     (cohort / "job-status.json").write_text(json.dumps({"jobs": jobs}))
     rows = {row["arm"]: row for row in cohort_rows(tmp_path)}

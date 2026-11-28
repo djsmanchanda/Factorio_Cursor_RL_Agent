@@ -298,7 +298,7 @@ def test_research_evidence_is_reported_per_origin_and_missing_is_unknown(tmp_pat
     atomic_json(root/'regression.json', spec)
     status = scheduler.read(root/'job-status.json')
     status['jobs'][0].update(status='completed', started=1,
-        research_acceptance={'available':True,'earned':False,'research_units':2})
+        research_acceptance={'available':True,'earned':False,'achieved':0,'research_units':2.2})
     atomic_json(root/'job-status.json', status)
     groups = report(root)['groups']
     assert sum(g['research']['observed'] for g in groups) == 1
@@ -306,6 +306,13 @@ def test_research_evidence_is_reported_per_origin_and_missing_is_unknown(tmp_pat
     assert sum(g['research']['earned'] for g in groups) == 0
     assert sum(g['research']['unknown'] for g in groups) == 3
     assert all(g['research']['target'] == 'mining-productivity-4' for g in groups)
+    for units, expected in [(2.2, 2.2), (0, 0), (None, None), (True, None), (-1, None)]:
+        status['jobs'][0]['research_acceptance']['research_units'] = units
+        atomic_json(root/'job-status.json', status)
+        counters = [group['research'] for group in report(root)['groups']]
+        known = [c['max_research_units'] for c in counters if c['units_observed']]
+        assert known == ([] if expected is None else [expected])
+        assert sum(c['progressed'] for c in counters) == (expected is not None and expected > 0)
 
 
 def test_collect_result_preserves_research_receipt(tmp_path):

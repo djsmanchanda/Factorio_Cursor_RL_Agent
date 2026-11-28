@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -84,7 +85,7 @@ def report(root):
             'generation': generation, 'conditioning': 'full_origin' if origin == 'C0' else 'restart_conditioned',
             'planned': 0, 'started': 0, 'terminal': 0, 'observed_successors': 0, 'unknown': 0, 'timeouts': 0,
             'research': {'target':(spec.get('arms') or {}).get(job['arm'], {}).get('research_target') or spec.get('research_target'), 'observed':0, 'earned':0,
-                         'progressed':0, 'unknown':0},
+                         'progressed':0, 'unknown':0, 'units_observed':0, 'max_research_units':None},
             'strict_reach': {}, 'held_at_end': {}, 'classifications': {}, 'faults': {},
             'latency': {'time_seconds': [], 'ticks': [], 'decisions': [], 'server_seconds': [],
                         'missing': {'time_seconds': 0, 'ticks': 0, 'decisions': 0, 'server_seconds': 0}}})
@@ -100,7 +101,13 @@ def report(root):
         if isinstance(research, dict) and research.get('available') is True:
             group['research']['observed'] += 1
             group['research']['earned'] += research.get('earned') is True
-            group['research']['progressed'] += type(research.get('research_units')) in (int, float) and research['research_units'] > 0
+            units = research.get('research_units')
+            if type(units) in (float, int) and 0 <= units < math.inf:
+                counters = group['research']
+                counters['units_observed'] += 1
+                counters['progressed'] += units > 0
+                previous = counters['max_research_units']
+                counters['max_research_units'] = units if previous is None else max(previous, units)
         else:
             group['research']['unknown'] += 1
         observations = job.get('strict_current')
