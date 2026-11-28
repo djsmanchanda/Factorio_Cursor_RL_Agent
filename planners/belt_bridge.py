@@ -805,6 +805,7 @@ def search_clear_route(
     Deterministic A*: ties break on the ordered direction list, so the same
     inputs always give the same belt. Returns corner points in the shape
     _route_points expects -- the caller's existing machinery is unchanged.
+    Direction constraints are travel headings on the first and last steps.
     """
     start_tile, end_tile = _tile(start), _tile(end)
     if start_tile in blocked or end_tile in blocked:
@@ -904,6 +905,20 @@ def _route_or_detour(
         return _belt_run(detour, belt_type, blocked), detour
 
 
+def _check_chest_bridge_route_limit(
+    route: Sequence[Point], max_route_tiles: int | None,
+) -> None:
+    if max_route_tiles is None:
+        return
+    route_tiles = len(_route_points(route))
+    if route_tiles > max_route_tiles:
+        raise ValueError(
+            f"Generated belt route needs {route_tiles} tiles, beyond the "
+            f"{max_route_tiles}-tile local-mode limit; CityPlanner rail handoff "
+            "is required"
+        )
+
+
 def bridge_belt_to_chest(
     source_belt: Point,
     dest_position: Point,
@@ -925,30 +940,24 @@ def bridge_belt_to_chest(
     entry_vector = _FACING_TO_VECTOR[entry_direction]
     dest_inserter = _add(dest_position, _scaled(entry_vector, 1))
     belt_end = _add(dest_position, _scaled(entry_vector, 2))
+    # Reserve the chest and inserter even when the caller has yet to build them.
+    blocked = (blocked_tiles or set()) | {_tile(dest_position), _tile(dest_inserter)}
     route = _aligned_final_route(
-        source_belt, belt_end, entry_direction, blocked_tiles,
+        source_belt, belt_end, entry_direction, blocked,
         exit_direction=exit_direction,
     )
-    route_tiles = len(_route_points(route))
-    if max_route_tiles is not None and route_tiles > max_route_tiles:
-        raise ValueError(
-            f"Generated belt route needs {route_tiles} tiles, beyond the "
-            f"{max_route_tiles}-tile local-mode limit; CityPlanner rail handoff "
-            "is required"
-        )
-    actions = [{
+    belt_actions, built = _route_or_detour(
+        route, belt_type, blocked,
+        initial_direction=exit_direction,
+        final_direction=opposite(entry_direction),
+    )
+    _check_chest_bridge_route_limit(built, max_route_tiles)
+    return [{
         "action_type": "place_entity", "entity": inserter_type,
         "position": {"x": dest_inserter[0], "y": dest_inserter[1]},
         "direction": entry_direction,
-    }]
-    actions.extend(
-        _route_or_detour(
-            route, belt_type, blocked_tiles or set(),
-            initial_direction=exit_direction,
-            final_direction=entry_direction,
-        )[0]
-    )
-    return actions
+    }, *belt_actions]
+
 
 def bridge_belt_to_belt(
     source_belt: Point,
@@ -1159,20 +1168,11 @@ def bridge_chest_to_chest(
         _tile(position) for position in (source_position, source_inserter, dest_position, dest_inserter)
     }
     route = choose_clear_l_route(belt_start, belt_end, belt_spacing, 1.0, blocked)
-    route_tiles = len(_route_points(route))
-    if max_route_tiles is not None and route_tiles > max_route_tiles:
-        raise ValueError(
-            f"Generated belt route needs {route_tiles} tiles, beyond the "
-            f"{max_route_tiles}-tile local-mode limit; CityPlanner rail handoff "
-            "is required"
-        )
-    actions.extend(
-        _route_or_detour(
-            route, belt_type, blocked,
-            final_direction=entry_direction,
-        )[0]
-    )
-    return actions
+    _check_chest_bridge_route_limit(route, max_route_tiles)
+    # The inserter picks up from the final belt tile at any arrival heading.
+    belt_actions, built = _route_or_detour(route, belt_type, blocked)
+    _check_chest_bridge_route_limit(built, max_route_tiles)
+    return actions + belt_actions
 
 
 def _route_points(route: Sequence[Point]) -> list[tuple[Point, str, int]]:
@@ -1288,6 +1288,8 @@ def _belt_run(
             "direction": entry_direction, "underground_type": "output",
         })
         index = span_end + 1
+    if len(bridge_blocked_tiles(actions)) != len(actions):
+        raise ValueError("Belt route places multiple entities on the same tile")
     return actions
 
 
