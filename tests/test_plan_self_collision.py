@@ -20,7 +20,7 @@ from planners.plan_validation import (  # noqa: E402
 )
 
 _SCAFFOLDING = {"substation", "electric-energy-interface"}
-_SIZES = (1, 2, 3, 6, 12, 21, 50)
+_SIZES = (1, 2, 3, 6, 9, 10, 12, 21, 50)
 
 
 def test_only_the_real_offshore_connector_overlap_is_excused() -> None:
@@ -146,69 +146,24 @@ def test_splitter_second_tile_participates_in_self_collision_validation() -> Non
 
 
 @pytest.mark.parametrize("machines", _SIZES)
-def test_a_line_never_collides_with_itself(machines: int) -> None:
-    validate_build_plan(_line(machines))
-
-
-@pytest.mark.parametrize("machines", _SIZES)
-def test_power_scaffolding_clears_the_feed_columns(machines: int) -> None:
-    """The feed columns grow westward with machine count -- x=-2.5 at three
-    machines, -10.5 at twenty-one -- while the scaffolding was pinned at -7.5
-    and -4.0. Past about nine machines a line grew into its own power.
-
-    The scaffolding now sits SOUTH of those columns, which occupy only
-    y=-1.5..2.5 west of the machines, so it stays clear at every size without
-    having to outrun the line westward -- which it could not do and stay wired.
-    """
-    placed = _placed(_line(machines))
-    columns = [
-        action for action in placed
-        if action["entity"] not in _SCAFFOLDING and action["position"]["x"] < 0.5
-    ]
-
-    for action in placed:
-        if action["entity"] not in _SCAFFOLDING:
-            continue
-        for column in columns:
+def test_line_growth_preserves_collision_clearance_and_wire_reach(machines: int) -> None:
+    # The westward feed columns once grew into the substation around nine machines.
+    plan = _line(machines)
+    validate_build_plan(plan)
+    placed = _placed(plan)
+    for scaffold in (a for a in placed if a["entity"] in _SCAFFOLDING):
+        centre = (scaffold["position"]["x"], scaffold["position"]["y"])
+        for other in placed:
+            if other is scaffold:
+                continue
             assert not boxes_overlap(
-                (action["position"]["x"], action["position"]["y"]),
-                ENTITY_FOOTPRINTS.get(action["entity"], 1),
-                (column["position"]["x"], column["position"]["y"]),
-                ENTITY_FOOTPRINTS.get(column["entity"], 1),
-            ), f"{action['entity']} over {column['entity']}"
+                centre, ENTITY_FOOTPRINTS[scaffold["entity"]],
+                (other["position"]["x"], other["position"]["y"]), ENTITY_FOOTPRINTS.get(other["entity"], 1),
+            ), f"{machines} machines: {scaffold['entity']} overlaps {other['entity']}"
 
-
-@pytest.mark.parametrize("machines", _SIZES)
-def test_the_substation_touches_nothing(machines: int) -> None:
-    """Reported live: a substation sharing ground with a fast inserter and a
-    steel chest."""
-    placed = _placed(_line(machines))
-    substation = next(a for a in placed if a["entity"] == "substation")
-    box = (substation["position"]["x"], substation["position"]["y"])
-
-    for other in placed:
-        if other is substation:
-            continue
-        assert not boxes_overlap(
-            box, ENTITY_FOOTPRINTS["substation"],
-            (other["position"]["x"], other["position"]["y"]),
-            ENTITY_FOOTPRINTS.get(other["entity"], 1),
-        ), f"{machines} machines: substation over {other['entity']}"
-
-
-@pytest.mark.parametrize("machines", _SIZES)
-def test_the_substation_still_reaches_the_line(machines: int) -> None:
-    """Moving it west must not put it out of wire reach of the line's poles --
-    a substation just out of range reads as no_power on every machine."""
-    placed = _placed(_line(machines))
-    substation = next(a for a in placed if a["entity"] == "substation")
-    poles = [a for a in placed if a["entity"] == "medium-electric-pole"]
-    nearest = min(
-        abs(pole["position"]["x"] - substation["position"]["x"])
-        + abs(pole["position"]["y"] - substation["position"]["y"])
-        for pole in poles
-    )
-
+    substation = next(a["position"] for a in placed if a["entity"] == "substation")
+    poles = [a["position"] for a in placed if a["entity"] == "medium-electric-pole"]
+    nearest = min(abs(pole["x"] - substation["x"]) + abs(pole["y"] - substation["y"]) for pole in poles)
     assert nearest <= 18, f"{machines} machines: nearest pole {nearest} tiles away"
 
 
