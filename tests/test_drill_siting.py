@@ -30,7 +30,7 @@ def test_a_drill_reaching_a_second_ore_is_rejected() -> None:
     beside it, mines both, and jams its output with an item nothing downstream
     accepts."""
     conflicts = live_base.drill_siting_conflicts(
-        _FakeRcon("9,copper-ore"), "nauvis", "iron-ore", [(11.5, 18.5)],
+        _FakeRcon("9,copper-ore;end"), "nauvis", "iron-ore", [(11.5, 18.5)],
     )
 
     assert len(conflicts) == 1
@@ -41,14 +41,14 @@ def test_a_drill_reaching_a_second_ore_is_rejected() -> None:
 
 def test_clean_ore_under_and_around_the_drill_passes() -> None:
     assert live_base.drill_siting_conflicts(
-        _FakeRcon("9,;9,"), "nauvis", "iron-ore", [(11.5, 18.5), (14.5, 18.5)],
+        _FakeRcon("9,;9,;end"), "nauvis", "iron-ore", [(11.5, 18.5), (14.5, 18.5)],
     ) == []
 
 
 def test_an_empty_footprint_is_still_rejected() -> None:
     """The original fault must survive the stronger check."""
     conflicts = live_base.drill_siting_conflicts(
-        _FakeRcon("0,"), "nauvis", "iron-ore", [(11.5, 18.5)],
+        _FakeRcon("0,;end"), "nauvis", "iron-ore", [(11.5, 18.5)],
     )
 
     assert len(conflicts) == 1
@@ -58,7 +58,7 @@ def test_an_empty_footprint_is_still_rejected() -> None:
 def test_the_purity_scan_covers_the_mining_area_not_the_footprint() -> None:
     """5x5 mined vs 3x3 occupied -- scanning only the footprint is what let a
     border drill through."""
-    client = _FakeRcon("9,")
+    client = _FakeRcon("9,;end")
     live_base.drill_siting_conflicts(client, "nauvis", "iron-ore", [(10.5, 10.5)])
     boxes = {tuple(float(v) for v in match) for match in _AREAS.findall(client.command_text)}
 
@@ -67,7 +67,7 @@ def test_the_purity_scan_covers_the_mining_area_not_the_footprint() -> None:
 
 
 def test_the_big_drill_scans_its_much_wider_reach() -> None:
-    client = _FakeRcon("9,")
+    client = _FakeRcon("9,;end")
     live_base.drill_siting_conflicts(
         client, "nauvis", "iron-ore", [(10.5, 10.5)], drill="big-mining-drill",
     )
@@ -92,19 +92,19 @@ def test_the_boolean_gate_enforces_both_faults() -> None:
     """Every siting search calls this predicate, so the mixed-ore rule cannot
     be forgotten by a future caller."""
     assert live_base.drill_footprints_have_resource(
-        _FakeRcon("9,"), "nauvis", "iron-ore", [(11.5, 18.5)],
+        _FakeRcon("9,;end"), "nauvis", "iron-ore", [(11.5, 18.5)],
     )
     assert not live_base.drill_footprints_have_resource(
-        _FakeRcon("9,copper-ore"), "nauvis", "iron-ore", [(11.5, 18.5)],
+        _FakeRcon("9,copper-ore;end"), "nauvis", "iron-ore", [(11.5, 18.5)],
     )
     assert not live_base.drill_footprints_have_resource(
-        _FakeRcon("0,"), "nauvis", "iron-ore", [(11.5, 18.5)],
+        _FakeRcon("0,;end"), "nauvis", "iron-ore", [(11.5, 18.5)],
     )
 
 
 def test_one_query_covers_every_centre() -> None:
     """Siting probes many candidate rows; one round-trip per row, not per drill."""
-    client = _FakeRcon(";".join(["9,"] * 6))
+    client = _FakeRcon(";".join(["9,"] * 6 + ["end"]))
     centres = [(10.5 + 3 * i, 10.5) for i in range(6)]
 
     assert live_base.drill_siting_conflicts(client, "nauvis", "iron-ore", centres) == []
@@ -114,3 +114,22 @@ def test_one_query_covers_every_centre() -> None:
 def test_no_centres_is_a_programming_error() -> None:
     with pytest.raises(ValueError, match="at least one drill centre"):
         live_base.drill_siting_conflicts(_FakeRcon(""), "nauvis", "iron-ore", [])
+
+
+def test_a_partial_reply_cannot_certify_a_row_with_a_mixed_drill():
+    for count in range(1, 13):
+        centres = [(3 * i + 0.5, -0.5) for i in range(count)]
+        for mixed in range(count):
+            rows = ["9,"] * count
+            rows[mixed] = "9,copper-ore"
+            reply = ";".join([*rows, "end"])
+            assert not live_base.drill_footprints_have_resource(_FakeRcon(reply), "nauvis", "iron-ore", centres)
+            for cut in range(len(reply)):
+                with pytest.raises(live_base.TelemetryError):
+                    live_base.drill_footprints_have_resource(_FakeRcon(reply[:cut]), "nauvis", "iron-ore", centres)
+
+
+def test_a_bad_count_cannot_certify_a_drill():
+    for reply in ("9;end", "yes,;end", "-1,;end", "９,;end"):
+        with pytest.raises(live_base.TelemetryError):
+            live_base.drill_footprints_have_resource(_FakeRcon(reply), "nauvis", "iron-ore", [(0.5, 0.5)])

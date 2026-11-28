@@ -1469,6 +1469,40 @@ def test_reserve_search_has_one_global_candidate_budget() -> None:
     assert probes == 300
 
 
+def test_collector_survey_contains_every_placement_across_the_reserved_strip():
+    from planners.plan_validation import actions, entity_footprint_tiles
+
+    # Include negative coordinates, odd/even substation centres, partial
+    # modules and starts shifted east within a surveyed growth corridor.
+    for x, y in ((112, -38), (-17, 7), (0, 0), (1, -1)):
+        for columns in range(1, 9):
+            for spare in (0, 1, 3):
+                low, high = stage_extraction._mining_row_box((x, y), columns + spare)
+                for side in ("west", "east"):
+                    plan, _ = stage_extraction.direct_mine_plan(
+                        (x + 3 * spare, y), columns, belt_type="transport-belt",
+                        inserter_type="inserter", reserved_pair_columns=spare, output_side=side,
+                    )
+                    for action in actions(plan):
+                        assert all(low[0] <= px < high[0] and low[1] <= py < high[1]
+                                   for px, py in entity_footprint_tiles(action)), action
+
+
+def test_second_collector_rejects_98005_substation_site_over_standing_copper_belt():
+    obstacle = frozenset({(113, -44), (114, -44)})
+    def clear(low, high):
+        return not stage_extraction.box_touches_tiles(obstacle, low, high)
+
+    # Decision 469 chose a single pair whose substation centre was (114,-43).
+    chosen = stage_extraction.choose_mining_origin_with_reserve(
+        (112, -38), (110, -42), (119, -34), 1, 0, clear, lambda _drills: True,
+    )
+    assert chosen is not None
+    origin, _ = chosen
+    assert origin != (112, -38)
+    assert clear(*stage_extraction._mining_row_box(origin, 1))
+
+
 def test_reserve_search_keeps_the_largest_supported_nearest_row() -> None:
     picked = stage_extraction.choose_mining_origin_with_reserve(
         (0.0, 0.0), (-1.0, -1.0), (6.0, 2.0), 2, 2,
