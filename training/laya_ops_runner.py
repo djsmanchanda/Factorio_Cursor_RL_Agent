@@ -1201,7 +1201,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
                     *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
                     scale_oil: bool = False, force_extend: bool = False,
-                    research_supply_requests: Mapping | None = None) -> dict:
+                    research_supply_requests: Mapping | None = None,
+                    construction_networks: Mapping | None = None) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1357,6 +1358,22 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         producible = {item: missing for item, missing in producible.items()
                       if item not in FLUIDS and (recipes or {}).get(item, {}).get("product_type") != "fluid"}
     levels = shortage_levels(current_materials)
+    # The same ghost can appear in several roboports' networks. A single network's
+    # gross bill is a lower bound on distinct ghosts; summing the bills can overbuy.
+    # Compare that fixed level with global provider stock, the mall operation's scope.
+    ghost_targets = {}
+    for network in (construction_networks or {}).values():
+        for item, required in (network.get("reserved") or {}).items():
+            if (type(required) is int and required > (stock or {}).get(item, 0)
+                    and item in (recipes or {}) and (enabled_recipes is None or enabled_recipes.get(item))
+                    and item not in PLATES and plates_in(item, recipes) <= started
+                    and obtainable(recipes, item, stock or {})):
+                ghost_targets[item] = max(required, ghost_targets.get(item, 0))
+    for item, target in ghost_targets.items():
+        # Historical bills without a stock snapshot still keep their own implied level.
+        have = int((stock or {}).get(item, 0))
+        levels[item] = max(target, levels.get(item, have + producible.get(item, 0)))
+        producible[item] = max(producible.get(item, 0), target - have)
     # A small construction blocker is still a legal choice beside larger unrelated bills.
     demands = {item: {"target": levels.get(item, int((stock or {}).get(item, 0)) + missing),
                       "missing": missing, "capability": False, "parents": []}
@@ -1441,7 +1458,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "unchanged_failure": ("produce", item) in stuck, "batch_active": batch_active,
                          "goal_need": item in goal or bool(sources.get(item, set()) & goal),
                          **({"chemical_ladder_index": demand["ladder_index"]} if "ladder_index" in demand else {}),
-                         **({"packets_pending": packets_pending[item]} if item in packets_pending else {})}})
+                         **({"packets_pending": packets_pending[item]} if item in packets_pending else {}),
+                         **({"construction_ghost_target": ghost_targets[item]} if item in ghost_targets else {})}})
     # A feedstock producer at its limit (live 2026-10-15: one gear AM1 behind every belt, inserter and drill).
     for item, fact in saturated_feedstock(machines or [], recipes or {}, stock or {}, growable).items():
         if {"item": item, "machines": fact["machines"]} in grow_seen:
@@ -1750,6 +1768,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
             ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
             ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
+            ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
@@ -2015,7 +2034,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                   getattr(session, "filter_fluid_shortages_enabled", False)),
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
-                                              research_supply_requests=supply_requests),
+                                              research_supply_requests=supply_requests,
+                                              construction_networks=(facts.get("networks")
+                                                  if settings.ops_supply_construction_ghosts else None)),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
         if settings.production_service:
             menu = add_c6_consumer_options(menu, phase, facts)
