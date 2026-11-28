@@ -2066,7 +2066,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         # Report journal timing in the summary after the decision record has been written.
         loop_timing.measure("journal", _training_record, records,
                          run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
-                         state=state, needs=menu["needs"], goal_reserve=menu.get("goal_reserve"),
+                         state=state, needs=menu.get("needs"), goal_reserve=menu.get("goal_reserve"),
                          options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
                                                                       "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill",
