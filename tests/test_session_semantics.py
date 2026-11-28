@@ -239,7 +239,7 @@ def test_in_session_refinery_siting_reads_no_live_demand(monkeypatch) -> None:
         },
     )
     monkeypatch.setattr(
-        stage_extraction, "choose_mining_origin", lambda *_args: ((10.0, 20.0), 2),
+        live_base, "mining_site_reserves", lambda _client, _surface, _ore, sites, *_geometry: [sites[0][1]],
     )
 
     session_semantics.enter_operation_session()
@@ -265,7 +265,7 @@ def test_outside_the_session_demand_siting_still_ranks_the_refinery(monkeypatch)
         },
     )
     monkeypatch.setattr(
-        stage_extraction, "choose_mining_origin", lambda *_args: ((10.0, 20.0), 2),
+        live_base, "mining_site_reserves", lambda _client, _surface, _ore, sites, *_geometry: [sites[0][1]],
     )
     messages: list[str] = []
 
