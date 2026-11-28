@@ -462,7 +462,7 @@ def choose_mining_origin_with_reserve(
         if not footprint_has_resource(paired_mining_drill_positions(origin, machine_count)):
             return [None]
         return [_supported_pair_reserve(
-            origin, machine_count, maximum_reserve, area_is_clear, footprint_has_resource,
+            origin, machine_count, unreserved_width(origin), area_is_clear, footprint_has_resource,
         )]
 
     best: tuple[Point, int] | None = None

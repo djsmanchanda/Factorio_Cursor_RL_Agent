@@ -103,3 +103,45 @@ def test_batch_rejects_missing_and_impossible_results(reply):
         live_base.mining_site_reserves(Client(), "fixture", "iron-ore", [((0, 0), 1), ((1, 0), 0)],
                                        [((-6, -6), (7, 7)), ((-6, -6), (10, 7))],
                                        paired_mining_drill_positions((0, 0), 2), 1)
+
+
+def test_future_reservation_limits_both_search_paths_before_native_obstruction():
+    # A clear physical tile can still be reserved for another district.
+    for columns in range(1, 6):
+        for permitted in range(4):
+            origin = (-15, 21)
+            maximum = 4
+            _, upper = stage_extraction._mining_row_box(origin, columns + permitted)
+            reserved = frozenset({(int(upper[0]), origin[1])})
+            def excluded(lo, hi):
+                return stage_extraction.box_touches_tiles(reserved, lo, hi)
+
+            for batch in (None, lambda sites: [limit for _, limit in sites]):
+                assert stage_extraction.choose_mining_origin_with_reserve(
+                    origin, (origin[0], origin[1] - 1), origin, columns, maximum,
+                    lambda *_: True, lambda _: True, max_candidates=1,
+                    excluded_box=excluded, survey_batch=batch,
+                ) == (origin, permitted)
+
+
+@pytest.mark.exhaustive
+def test_mining_survey_bounds_are_monotone_for_all_integer_origins_and_widths():
+    z3 = pytest.importorskip("z3", reason="install z3-solver to verify unbounded survey geometry")
+    x, y, columns, extra, px, py = z3.Ints("x y columns extra px py")
+    def inside(box):
+        lo, hi = box
+        return z3.And(lo[0] <= px, px < hi[0], lo[1] <= py, py < hi[1])
+
+    # An arbitrary tile inside a smaller row cannot escape when columns are added.
+    small = stage_extraction._mining_row_box((x, y), columns)
+    large = stage_extraction._mining_row_box((x, y), columns + extra)
+    solver = z3.Solver()
+    solver.add(columns >= 1, extra >= 0, inside(small), z3.Not(inside(large)))
+    assert solver.check() == z3.unsat
+
+    # The two-by-two substation from 98005 lies in the surveyed northern band
+    # for any integer translation, including either parity of a snapped centre.
+    solver = z3.Solver()
+    solver.add(columns >= 1, px >= x, px <= x + 2, py >= y - 6, py < y - 4,
+               z3.Not(inside(small)))
+    assert solver.check() == z3.unsat
