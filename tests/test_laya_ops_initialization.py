@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from orchestrator import autonomous_builder as builder, material_reservations
+from orchestrator import autonomous_builder as builder, construction_coverage, material_reservations
 from orchestrator.bootstrap_district import REQUIRED_RESERVATION_ROLES
 from planners import recipe_data
 from orchestrator import operation_session as laya_ops
 from planners.steel_bootstrap import steel_seed
-from training.laya_ops_runner import BUILT, compile_options
+from training.laya_ops_runner import BUILT, _outcome, compile_options
 
 
 @pytest.fixture
@@ -237,3 +237,149 @@ def test_session_compatibility_identity_and_typed_operation(world, monkeypatch):
     monkeypatch.setattr(builder, '_transferable_or_available_stock', lambda *args: {})
     refusal = session.run('reserve_steel_seed')
     assert refusal['ok'] is False and refusal['code'] == 'material_shortage'
+
+
+@pytest.mark.integration
+def test_run_09_iron_replacement_refuses_protected_chests_then_retries(world, monkeypatch):
+    """Replay the terminal material and lifecycle boundaries through selected operations."""
+    session = open_session(world)
+    districts = builder._BOOTSTRAP_DISTRICT_LEDGER
+    ledger = builder._MATERIAL_RESERVATION_LEDGER
+    chest = "passive-provider-chest"
+    monkeypatch.setitem(builder.LINE_RECIPES, chest, {
+        "machine": "assembling-machine-1", "ingredients": ["advanced-circuit", "electronic-circuit", "steel-chest"],
+        "amounts": [1, 3, 1], "craft_time": 0.5, "product_amount": 1,
+    })
+    owner = "modular_iron-plate_refinery"
+    pioneer = (23.5, 1.5)
+    districts.record_pioneer("iron-plate", "iron-ore", [
+        {"action_type": "place_ghost", "entity": chest, "position": {"x": pioneer[0], "y": pioneer[1]}},
+    ])
+    stock = {
+        chest: 4, "assembling-machine-1": 1, "electric-furnace": 41, "electronic-circuit": 23,
+        "fast-inserter": 3, "inserter": 43, "iron-gear-wheel": 215, "iron-plate": 3,
+        "lab": 5, "medium-electric-pole": 56, "requester-chest": 6, "splitter": 8,
+        "transport-belt": 299,
+    }
+    refinery_kit = {chest: 1, "electric-furnace": 6, "fast-inserter": 1, "inserter": 12}
+    protected = {
+        builder._PLASTIC_OUTPUT_PACKET: {chest: 1},
+        "modular_stone-brick_refinery": {
+            **refinery_kit, "medium-electric-pole": 4, "splitter": 3, "transport-belt": 70,
+        },
+        "prepare_copper-plate_refinery_growth": {
+            **refinery_kit, "medium-electric-pole": 3, "splitter": 2, "transport-belt": 40,
+        },
+        "paired_mall_inserter": {chest: 1, "assembling-machine-1": 1, "electronic-circuit": 1,
+                                "inserter": 2, "iron-gear-wheel": 1, "iron-plate": 1},
+        "research_labs_0": {"inserter": 5, "lab": 5, "medium-electric-pole": 3, "requester-chest": 5},
+    }
+    for project, bill in protected.items():
+        ledger.declare(project, bill, stock, priority=100 if project == "paired_mall_inserter" else 50)
+    ledger.declare("conversion_steel-plate", {"medium-electric-pole": 2}, stock, priority=100)
+    ledger.declare(owner, {
+        **refinery_kit, "medium-electric-pole": 4, "splitter": 3, "transport-belt": 186,
+    }, stock)
+
+    def read_stock(*_a):
+        return stock.copy()
+
+    monkeypatch.setattr(builder.live_base, "available_items", read_stock)
+    monkeypatch.setattr(builder.live_base, "transferable_items", read_stock)
+    monkeypatch.setattr(builder, "_transferable_or_available_stock", read_stock)
+    pending = {}
+    monkeypatch.setattr(builder.live_base, "pending_construction_items", lambda *_a, **_k: pending)
+    monkeypatch.setattr(builder.live_base, "plan_construction_status",
+                        lambda _c, _s, _f, plan: {"remaining": material_reservations.plan_material_bill(plan)})
+    starter = SimpleNamespace(machine_positions=((23.5, 3.5), (28.5, 3.5)), machine_count=2,
+                              working_count=2, produced_count=2562)
+    monkeypatch.setattr(builder.live_base, "find_line",
+                        lambda _c, _s, _f, item, _machine, **_k: starter if item == "iron-plate" else None)
+    for name in ("direct_plate_starter", "find_idle_machine_row"):
+        monkeypatch.setattr(builder.live_base, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(builder.live_base, "logistic_request_total", lambda *_a: 0)
+    monkeypatch.setattr(builder, "live_intermediate_demand", lambda *_a: 0)
+    monkeypatch.setattr(builder, "_ingredient_sources", lambda *_a, **_k: {"iron-plate": pioneer})
+    monkeypatch.setattr(builder, "_iron_capacity_for_fast_belts", lambda *_a: (2, 2))
+    monkeypatch.setattr(builder, "_power_generation_capability_started", lambda *_a: False)
+    monkeypatch.setattr(builder, "_chemical_capability_started",
+                        lambda _c, _s, _f, item: item not in {"steel-plate", "plastic-bar"})
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_a: [])
+    for name in ("_startup_mall_item_cap", "_refresh_mall_cell", "_service_bootstrap_loan",
+                 "_plate_expansion_foundation", "_submit_mining_plan", "_ensure_plan_construction_coverage"):
+        monkeypatch.setattr(builder, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_a: False)
+    monkeypatch.setattr(builder, "_rationed_mall_completion_target", lambda _c, _s, _f, _item, target: target)
+    monkeypatch.setattr(builder, "_essential_belt_type", lambda *_a: "transport-belt")
+    monkeypatch.setattr(builder, "live_route_preflight", lambda *_a, **_k: None)
+    extraction = SimpleNamespace(build_plan=None, drill_count=6, furnace_count=6, ore="iron-ore",
+                                 ore_output=(53.5, -8.5), smelter_origin=(-61.0, -10.0),
+                                 mining_productivity_bonus=0.3, smelter_flow_direction="east",
+                                 smelter_vertical_mirror=True)
+    monkeypatch.setattr(builder, "plan_local_extraction", lambda *_a, **_k: extraction)
+    route = [{"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
+              "position": {"x": x + 0.5, "y": -35.5}} for x in range(-65, 68)]
+    monkeypatch.setattr(builder, "preflight_ingredient_transport", lambda *_a, **_k: (route, "transport-belt"))
+    for name in ("clear_plan_clutter", "relocate_obstructing_poles"):
+        monkeypatch.setattr(construction_coverage, name, lambda *_a, **_k: None)
+
+    def no_proof(*_a, **_k):
+        raise builder.ProductionPrerequisiteDeferred("waiting for replacement output", state="producing")
+
+    monkeypatch.setattr(builder, "_bring_modular_refinery_up", no_proof)
+    monkeypatch.setattr(builder, "retire_entities_via_bots",
+                        lambda *_a, **_k: pytest.fail("a material retry cannot retire the pioneer"))
+    monkeypatch.setattr(builder, "_verified_iron_pioneer_output",
+                        lambda *_a: pytest.fail("steel must first see a submitted iron replacement"))
+
+    def scale():
+        return session.run("scale_production", item="iron-plate", machines=5, stock_target=900)
+
+    blocked = scale()
+    state = districts.load("iron-plate")
+    assert (state.lifecycle_state, state.replacement_submitted) == ("provisioning", False)
+    assert blocked["code"] == "material_shortage" and blocked["details"]["required"] == {chest: 5}
+    assert blocked["details"]["reservation_claimants"] == ["mining_iron-ore", owner]
+    assert blocked["details"]["material_allocation"] == {chest: {
+        "plan_required": 1, "allocatable": 0, "transferable": 4, "foreign_pending": 0,
+        "foreign_reservations": {project: 1 for project, bill in protected.items() if chest in bill},
+    }}
+    assert f"{chest} 0/1 allocatable" in _outcome(blocked, explain=True)
+    handoff = session.run("produce", item=chest, stock_target=5)
+    assert handoff["code"] == "chemical_capability_handoff", handoff
+    assert handoff["blocking_rung"] == "plastic-bar"
+    assert "waits for plastic-bar" in _outcome(handoff, explain=True)
+    steel_wait = session.run("produce", item="plastic-bar", stock_target=1, finite=False)
+    assert steel_wait["code"] == "steel_iron_retirement_wait"
+    assert steel_wait["details"] == {
+        "iron_replacement_owner": owner, "iron_lifecycle": "provisioning",
+        "replacement_submitted": False, "waiting_for": "submission of the owned iron replacement",
+    }
+    assert "submission of the owned iron replacement" in _outcome(steel_wait, explain=True)
+
+    stock[chest] += 1
+    pending[chest] = 1
+    committed = scale()
+    assert committed["details"]["material_allocation"][chest]["foreign_pending"] == 1
+    assert committed["details"]["material_allocation"][chest]["allocatable"] == 0
+    assert not list(session.invocations.returned_plans())
+
+    pending.clear()
+
+    def accept(_authorization, plan):
+        placements = sum(material_reservations.plan_material_bill(plan).values())
+        report = session.script_output / "iron-replacement-test-receipt.json"
+        report.write_text(json.dumps({"ok": True, "attempted_placements": placements,
+                                      "succeeded_placements": placements, "placed_ghosts": placements,
+                                      "placed_entities": 0}))
+        return report
+
+    world.bridge.build_layout = accept
+    assert scale()["state"] == "producing"
+    (submitted,) = session.invocations.returned_plans()
+    assert material_reservations.plan_material_bill(submitted["plan"]) == ledger.projects[owner].required
+    assert districts.load("iron-plate").replacement_origin == state.replacement_origin
+    assert districts.load("iron-plate").replacement_submitted
+    assert districts.load("iron-plate").lifecycle_state == "provisioning"
+    assert all(ledger.projects[project].reserved == bill for project, bill in protected.items())
+    assert ledger.projects["conversion_steel-plate"].reserved == {"medium-electric-pole": 2}

@@ -57,6 +57,16 @@ A seed already planned, committed to construction or producing reports
 `seed_committed` or `seed_producing` instead of re-running the two-pole fence:
 the seed's own plan bill (one pole for the belt-side seed) stays in force.
 
+Before starter retirement, the compact steel seed requires a submitted iron
+replacement and verified iron in the pioneer provider. It may spend its own
+pole fence once its full packet is allocatable alongside foreign commitments.
+Starter retirement still requires measured output from the replacement and
+delivery to the replacement's provider. A combined mine/refinery preflight
+reports the owner bill, transferable and allocatable quantities, other pending
+ghosts and foreign reservations for each shortage. For example, four providers
+held by four other projects leave zero allocatable against a one-provider iron
+refinery bill. The construction demand remains a network restock target of five.
+
 The required result contract distinguishes submitted, constructing,
 prerequisite advanced, batch active, output delivered, producer ready and failed.
 Receipts must retain transaction identity, selected parameters, typed cause,

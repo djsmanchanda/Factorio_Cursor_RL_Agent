@@ -380,7 +380,7 @@ USES = {"GOAL": ("mission.goal", "mission.science"),
         "SINCE LAST BUILD": ("mission.ops-history-unstick",)}
 
 
-def _outcome(r: Mapping) -> str:
+def _outcome(r: Mapping, *, explain: bool = False) -> str:
     if r.get("ok"):
         return r.get("code") or "ok"
     details = r.get("details") or {}
@@ -390,8 +390,21 @@ def _outcome(r: Mapping) -> str:
         required = {}
     available = available if isinstance(available, Mapping) else {}
     missing = {i: int(n) - int(available.get(i, 0)) for i, n in required.items()}
-    short = ", ".join(f"{i} {n}" for i, n in missing.items() if n > 0)
-    return (r.get("code") or "error") + (f" ({short})" if short else "")
+    allocation = (details.get("material_allocation") or {}) if explain else {}
+    summary = []
+    for item, count in missing.items():
+        if count <= 0:
+            continue
+        bill = allocation.get(item)
+        if bill is None:
+            summary.append(f"{item} {count}")
+        else:
+            summary.append(f"{item} {bill['allocatable']}/{bill['plan_required']} allocatable")
+    if explain and r.get("code") == "steel_iron_retirement_wait" and details.get("waiting_for"):
+        summary.append(details["waiting_for"])
+    if explain and r.get("blocking_rung"):
+        summary.append(f"waits for {r['blocking_rung']}")
+    return (r.get("code") or "error") + (f" ({', '.join(summary)})" if summary else "")
 
 
 
@@ -465,13 +478,15 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
     last_by_key = {_key(r): r for r in results}
     major = [(start_tick + t, f"{pid} reached") for pid, t in phase_ticks.items()]
     major += [(r.get("tick", start_tick), f"{r['operation']} {(r.get('params') or {}).get('recipe') or ''}".strip()
-               + ("" if r.get("ok") else f" -> {_outcome(r)}"))
+               + ("" if r.get("ok") else f" -> {_outcome(r, explain=True)}"))
               for r in results if r["operation"] in MAJOR and (r.get("ok") or last_by_key.get(_key(r)) is r)]
     sections["MAJOR"] = [f"{minutes(t)} {text}" for t, text in sorted(major)]
     # Recent moves, oldest first; identical consecutive moves collapse into one with a count.
     recent: list[list] = []
     for r in results[-3 * RECENT:]:
-        text = "wait" if r["operation"] == "wait" else f"{' '.join(str(k) for k in _key(r) if k)} -> {_outcome(r)}"
+        text = "wait" if r["operation"] == "wait" else (
+            f"{' '.join(str(k) for k in _key(r) if k)} -> {_outcome(r, explain=True)}"
+        )
         if recent and recent[-1][0] == text:
             recent[-1][1] += 1
         else:
@@ -544,7 +559,7 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             attempts_by_key.setdefault(_key(r), []).append(r)
     for key, attempts in attempts_by_key.items():
         if (count := no_progress(attempts)) >= 2:
-            blocked.append(f"{' '.join(str(k) for k in key if k)} {_outcome(attempts[-1])} x{count}")
+            blocked.append(f"{' '.join(str(k) for k in key if k)} {_outcome(attempts[-1], explain=True)} x{count}")
     if blocked:
         sections["BLOCKED"] = blocked
     sections["SINCE LAST BUILD"] = [f"{since_build(results)} decisions"]
