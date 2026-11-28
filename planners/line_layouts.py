@@ -9,6 +9,7 @@ from typing import List
 
 from jsonschema import Draft7Validator
 
+from planners.infrastructure_geometry import native_power_position
 from planners.recipe_data import (
     BELT_TIERS,
     feeder_rate,
@@ -367,6 +368,12 @@ class LineLayoutMixin:
                         action["direction"] = "west"
                     elif action.get("direction") == "west":
                         action["direction"] = "east"
+        # Use the native centre after mirroring so exact construction readback
+        # sees the same entity the bots build, including at negative origins.
+        for action in scaffolding:
+            if action["entity"] in {"substation", "electric-energy-interface"}:
+                pos = action["position"]
+                pos["x"], pos["y"] = native_power_position(action["entity"], pos["x"], pos["y"])
         plan = {"phases": phases}
 
         repo_root = Path(__file__).resolve().parents[1]
