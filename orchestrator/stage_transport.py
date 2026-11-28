@@ -8,6 +8,7 @@ from typing import Callable
 
 from orchestrator import live_base
 from orchestrator.game_bridge import GameBridge
+from orchestrator.material_reservations import plan_material_bill
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.pole_relocation import (
     choose_pole_move,
@@ -794,36 +795,14 @@ def _plan_belt_transport(
         except ValueError as error:
             route_error = error
             continue
-        required = {
-            action["entity"]: sum(
-                1 for candidate in actions
-                if candidate.get("action_type") == "place_ghost"
-                and candidate["entity"] == action["entity"]
-            )
-            for action in actions
-            if action.get("action_type") == "place_ghost"
-        }
+        if required_belt_type is None and tier == "transport-belt":
+            actions = _mixed_belt_actions(actions, stock)
+        required = plan_material_bill({"phases": [{"actions": actions}]})
         short = {
             item: count - stock.get(item, 0)
             for item, count in required.items()
             if stock.get(item, 0) < count
         }
-        if required_belt_type is None and tier == "transport-belt" and short:
-            actions = _mixed_belt_actions(actions, stock)
-            required = {
-                action["entity"]: sum(
-                    1 for candidate in actions
-                    if candidate.get("action_type") == "place_ghost"
-                    and candidate["entity"] == action["entity"]
-                )
-                for action in actions
-                if action.get("action_type") == "place_ghost"
-            }
-            short = {
-                item: count - stock.get(item, 0)
-                for item, count in required.items()
-                if stock.get(item, 0) < count
-            }
         if not short or (
             tier == required_belt_type and defer_required_tier_affordability
         ):
@@ -1019,7 +998,10 @@ def ensure_ingredient_transport(
         "phases": [{"name": f"bridge_{ingredient}_to_{recipe}", "actions": actions}],
         "surface": surface, "force": force,
     }
-    _submit(client, bridge, surface, plan, f"bridge_{ingredient}_to_{recipe}", emit)
+    _submit(
+        client, bridge, surface, plan, f"bridge_{ingredient}_to_{recipe}", emit,
+        require_funded=True,
+    )
     belt_tiles = sum(1 for action in actions if "transport-belt" in action["entity"])
     grace = transport_grace_seconds(belt_type, belt_tiles)
     emit(f"    {ingredient}: {belt_tiles} belt tiles, first item arrives in "
