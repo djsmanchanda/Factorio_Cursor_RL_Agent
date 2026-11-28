@@ -9,6 +9,7 @@ from collections import OrderedDict
 from copy import deepcopy
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Mapping
 
 from orchestrator import demand_siting, extraction_capacity, extraction_state, live_base, resource_patches
@@ -159,6 +160,7 @@ def route_budget_failure(
         )
     return None
 NEW_MINE_MAX_CANDIDATES = 300
+_MINING_SITE_BATCH_SIZE = 32
 SECOND_COLLECTOR_MAX_ROWS = 8
 _SECOND_COLLECTOR_RECHECK_SECONDS = 60
 _SECOND_COLLECTOR_FAILURE_LIMIT = 16
@@ -425,6 +427,7 @@ def choose_mining_origin_with_reserve(
     *,
     max_candidates: int = NEW_MINE_MAX_CANDIDATES,
     excluded_box: Callable[[Point, Point], bool] | None = None,
+    survey_batch: Callable[[list[tuple[Point, int]]], list[int | None]] | None = None,
 ) -> tuple[Point, int] | None:
     """Choose the nearest row with the largest supported future reserve.
 
@@ -437,33 +440,44 @@ def choose_mining_origin_with_reserve(
     the reduced-v1 copper patch therefore spent about 162 seconds repeating
     identical RCON probes before reaching the same six-drill row.
     """
-    best: tuple[Point, int] | None = None
-    probes = 0
-    for origin in candidate_mining_origins(
-        preferred, patch_min, patch_max, machine_count,
-    ):
-        box = _mining_row_box(origin, machine_count)
-        if excluded_box is not None and excluded_box(*box):
-            continue
-        probes += 1
-        if probes > max_candidates:
-            break
-        if not area_is_clear(*box):
-            continue
-        if not footprint_has_resource(
-            paired_mining_drill_positions(origin, machine_count),
-        ):
-            continue
-        reserve = _supported_pair_reserve(
-            origin, machine_count, maximum_reserve,
-            area_is_clear, footprint_has_resource,
+    origins = islice((
+        origin for origin in candidate_mining_origins(
+            preferred, patch_min, patch_max, machine_count,
         )
-        if best is None or reserve > best[1]:
-            best = (origin, reserve)
-        # Candidate ordering already encodes proximity. No later candidate can
-        # beat the maximum reserve or win its nearest-candidate tie.
-        if reserve == maximum_reserve:
-            return best
+        if excluded_box is None or not excluded_box(*_mining_row_box(origin, machine_count))
+    ), max(0, max_candidates))
+
+    def unreserved_width(origin: Point) -> int:
+        # The boxes grow east from the same corner. A reservation that blocks
+        # one width also blocks all larger widths.
+        cap = maximum_reserve
+        if excluded_box is not None:
+            while cap and excluded_box(*_mining_row_box(origin, machine_count + cap)):
+                cap -= 1
+        return cap
+
+    def survey_one(origin: Point) -> list[int | None]:
+        if not area_is_clear(*_mining_row_box(origin, machine_count)):
+            return [None]
+        if not footprint_has_resource(paired_mining_drill_positions(origin, machine_count)):
+            return [None]
+        return [_supported_pair_reserve(
+            origin, machine_count, maximum_reserve, area_is_clear, footprint_has_resource,
+        )]
+
+    best: tuple[Point, int] | None = None
+    batch_size = _MINING_SITE_BATCH_SIZE if survey_batch is not None else 1
+    while batch := list(islice(origins, batch_size)):
+        if survey_batch is None:
+            reserves = survey_one(batch[0])
+        else:
+            reserves = survey_batch([(origin, unreserved_width(origin)) for origin in batch])
+        # A native survey can end at the first row with the full reserve.
+        for origin, reserve in zip(batch, reserves):
+            if reserve is not None and (best is None or reserve > best[1]):
+                best = (origin, reserve)
+            if reserve == maximum_reserve:
+                return best
     return best
 
 def direct_mine_plan(
@@ -578,12 +592,24 @@ def _new_direct_mine(
     footprint_has_resource = lambda centres: live_base.drill_footprints_have_resource(
         client, surface, ore, centres
     )
+    row_boxes = [
+        _mining_row_box((0, 0), columns)
+        for columns in range(row_drill_count, row_drill_count + maximum_reserve + 1)
+    ]
+    drill_centres = paired_mining_drill_positions((0, 0), row_drill_count + maximum_reserve)
+
+    def survey_batch(candidates: list[tuple[Point, int]]) -> list[int | None]:
+        return live_base.mining_site_reserves(
+            client, surface, ore, candidates, row_boxes, drill_centres, row_drill_count,
+        )
+
     # Reserve the corridor *west* of the initial row.  The east end is the
     # permanent haul head, so reserving east made phase 2 place drills on the
     # first outbound belt tile (live iron mine: x=25.5).
     selected = choose_mining_origin_with_reserve(
         preferred, patch_min, patch_max, row_drill_count, maximum_reserve,
         area_is_clear, footprint_has_resource, excluded_box=excluded_box,
+        survey_batch=survey_batch if callable(getattr(client, "command", None)) else None,
     )
     if selected is None:
         raise PendingSystemDeferred(
@@ -604,6 +630,9 @@ def _new_direct_mine(
         output_side="east",
     )
     plan["verified_reserve_columns"] = reserved_columns
+    # A character or vehicle may enter the row while the rest of the
+    # district is planned. Check placement again in the executor's tick.
+    plan["atomic"] = True
     return origin, row_drill_count * 2, plan, output
 
 

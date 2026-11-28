@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from orchestrator import demand_siting, live_base, stage_extraction
+from orchestrator import demand_siting, live_base
 from orchestrator.stage_extraction import plan_local_extraction
 from tests.test_extraction_separation import _patch_and_rates
 
@@ -56,8 +56,8 @@ def test_planner_prefers_the_legal_site_nearer_live_demand(monkeypatch) -> None:
         },
     )
     monkeypatch.setattr(
-        stage_extraction, "choose_mining_origin",
-        lambda *_args: ((10.0, 20.0), 2),
+        live_base, "mining_site_reserves",
+        lambda _client, _surface, _ore, sites, *_geometry: [sites[0][1]],
     )
     messages: list[str] = []
 
@@ -86,8 +86,8 @@ def test_planner_without_requesters_keeps_the_reference_point_site(monkeypatch) 
         },
     )
     monkeypatch.setattr(
-        stage_extraction, "choose_mining_origin",
-        lambda *_args: ((10.0, 20.0), 2),
+        live_base, "mining_site_reserves",
+        lambda _client, _surface, _ore, sites, *_geometry: [sites[0][1]],
     )
 
     planned = plan_local_extraction(
