@@ -1233,6 +1233,7 @@ def test_new_mine_relocates_poles_off_collector_before_submission(
         build_plan=mine_plan,
     )
     client = type("Client", (), {"command": lambda *_a: ""})()
+    monkeypatch.setattr(autonomous_builder.live_base, "occupied_tile_owners", lambda *_: {})
     monkeypatch.setattr(
         autonomous_builder, "relocate_blocking_poles",
         lambda *_a: calls.append("relocate") or 1,
