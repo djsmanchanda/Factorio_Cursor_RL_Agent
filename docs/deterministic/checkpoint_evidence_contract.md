@@ -145,7 +145,7 @@ and passing in a later retained sample). Earned rungs carry an
 - a baseline from before this survey, such as an older restart bundle;
 - a changed mod set.
 
-A world reloaded after a recorded win reports it as inherited, not earned.
+If a transition ends at or before a restored segment's load tick, the runner marks that rung inherited. If the load falls strictly inside the observed transition window, segment attribution is unknown. The evidence accumulator retains the original window.
 
 The block appears as `_contract.victory` for both the runner and the strict
 sidecar. It also appears as `summary.milestones.victory` and as a

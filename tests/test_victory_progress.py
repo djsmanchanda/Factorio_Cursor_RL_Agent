@@ -155,3 +155,17 @@ def test_foreign_force_or_ruleset_cannot_earn_victory_for_the_current_force():
         assert report["earned"] == []
         assert report["victory"]["earned"] is None
         assert report["victory"]["status"] == "failed"
+
+
+def test_restored_segment_attributes_only_a_transition_after_load():
+    steps = _steps("space-age")
+    evidence = victory_report(steps["fresh_world"], list(steps.values()))
+    window = evidence["victory"]["window"]
+    start, end = window["after_tick"], window["by_tick"]
+    assert end - start > 1
+    for tick, earned, inherited in [(start, True, False), (start + 1, None, None),
+                                    (end, False, True), (end + 1, False, True)]:
+        segment = report.from_contract({"observed_events": [], "victory": evidence}, loaded_tick=tick)["victory"]
+        assert segment["victory"]["earned"] is earned and segment["victory"]["inherited"] is inherited
+        assert ("VICTORY" in segment["earned"]) == (earned is True)
+    assert evidence["victory"]["earned"] is True
