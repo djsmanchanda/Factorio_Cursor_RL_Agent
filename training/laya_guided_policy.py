@@ -24,9 +24,15 @@ from fnmatch import fnmatch
 from collections.abc import Mapping
 from pathlib import Path
 
+from training.laya_research import research_decision_features
+
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "docs/rl/laya_mission_guidelines.json"
 GUIDED_MODEL = {"model_id": "laya-guided-prior-v1", "model_hash": "sha256:" + "0" * 64}
+LEGACY_ENCODER_VERSION = "legacy-v2"
+SCIENCE_ENCODER_VERSION = "science-v3"
+_SUPPLY_FAMILIES = ("produce", "production_service")
+_SCIENCE_SUPPLY_FAMILIES = _SUPPLY_FAMILIES + ("starter", "foundation", "extend")
 
 # Exact Factorio 2.1 science-pack crafting prerequisites (supplementing live
 # prerequisite_for facts before a top-level pack fails on material_shortage).
@@ -63,16 +69,118 @@ def load_preferences(path: Path = CATALOG) -> dict[str, list[dict]]:
     return {r["rule_id"]: r["prefer"] for r in catalog["rules"] if r.get("prefer")}
 
 
-def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
+def _any_known(values) -> bool | None:
+    unknown = False
+    for value in values:
+        if value is True:
+            return True
+        unknown |= value is None
+    return None if unknown else False
+
+
+def _owner_input_shortage(project: Mapping, stock: Mapping, item: str) -> bool | None:
+    """Compare a live owner's bill and holds with the surveyed network stock."""
+    if (project.get("state") not in {"ready", "supply_wait"} or stock.get("scope") != "logistic_networks"
+            or not isinstance(stock.get("network"), Mapping)):
+        return None
+    bill, own, missing = (project.get(key) for key in ("required", "reserved", "missing"))
+    reserved = stock.get("reserved")
+    if not all(isinstance(part, Mapping) for part in (bill, reserved, own, missing)):
+        return None
+    required = bill.get(item)
+    if type(required) is not int or required <= 0:
+        return None
+    total = stock["network"].get(item, 0)
+    held, all_held, short = own.get(item, 0), reserved.get(item, 0), missing.get(item, 0)
+    if any(type(count) is not int or count < 0 for count in (total, held, all_held, short)):
+        return None
+    if not held <= min(required, all_held) or held + short != required:
+        return None
+    # Unclaimed stock is potential supply. Only the owner's funded reservation
+    # establishes coverage, and inconsistent stock/holds leave coverage unknown.
+    if all_held > total:
+        return None
+    if total - all_held + held < required:
+        return True
+    return False if held == required else None
+
+
+def _science_prerequisites(goal_items, options, economics) -> dict[str, dict[str, bool | None]]:
+    """Locate funded or short ingredients along a science goal's observed owner bills."""
+    goals = _SCIENCE_PACK_PREREQS.keys() & goal_items
+    if not goals:
+        return {}
+    options_by_item: dict[str, list] = {}
+    for option in options:
+        item = option.get("product")
+        if option["family"] in _SCIENCE_SUPPLY_FAMILIES and item:
+            options_by_item.setdefault(item, []).append(option)
+    stock = economics.get("stock") or {}
+    projects_by_item: dict[str, dict] = {}
+    projects = economics.get("projects")
+    projects = projects if isinstance(projects, Mapping) else {}
+    complete = all(isinstance(project, Mapping) for project in projects.values())
+    for owner, project in projects.items():
+        if isinstance(project, Mapping) and project.get("active") is True and isinstance(project.get("target_item"), str):
+            projects_by_item.setdefault(project["target_item"], {})[owner] = project
+
+    def project_for(item: str) -> Mapping:
+        projects = projects_by_item.get(item, {})
+        owners = {(option.get("operation_preview") or {}).get("reservation_owner") or option.get("bill_owner")
+                  for option in options_by_item.get(item, ())} - {None}
+        if len(owners) == 1:
+            return projects.get(next(iter(owners)), {})
+        if not owners and complete and len(projects) == 1:
+            return next(iter(projects.values()))
+        return {}
+
+    results: dict[str, dict[str, bool | None]] = {}
+    for pack in goals:
+        explicit = {item for item, choices in options_by_item.items()
+                    if any(pack in ((opt.get("features") or {}).get("prerequisite_for") or ()) for opt in choices)}
+        demand: dict[str, bool | None] = {pack: True}
+        pending = {pack}
+        while pending:
+            item = pending.pop()
+            project = project_for(item)
+            children = set(_SCIENCE_PACK_PREREQS.get(item, ())) | set(_INTERMEDIATE_PREREQS.get(item, ()))
+            bill = project.get("required")
+            if isinstance(bill, Mapping):
+                # Actual owner bills may charge ingredients absent from the old
+                # recipe table, including those in a funded preparation step.
+                children.update(bill)
+            if item == pack:
+                children |= explicit
+            for child in children - {item, pack}:
+                short = _owner_input_shortage(project, stock, child)
+                # An uncertain upstream demand cannot confirm a deeper shortage.
+                if short is True and demand[item] is None:
+                    short = None
+                before = demand.get(child, False)
+                merged = _any_known((before, short))
+                demand[child] = merged
+                if merged is not before:
+                    pending.add(child)
+        results[pack] = {item: demand.get(item) for item in
+                         (_transitive_prereqs(pack) | (demand.keys() - {pack})) & options_by_item.keys()}
+    return results
+
+
+def option_features(state: Mapping, menu: Mapping, *, encoder_version: str = LEGACY_ENCODER_VERSION) -> dict[str, dict]:
     """Facts a rule can condition on, per option."""
-    status = (state.get("observation_digest") or {}).get("factory_status") or {}
+    if encoder_version not in (LEGACY_ENCODER_VERSION, SCIENCE_ENCODER_VERSION):
+        raise ValueError(f"unsupported encoder version: {encoder_version!r}")
+    corrected = encoder_version == SCIENCE_ENCODER_VERSION
+    digest = state.get("observation_digest") or {}
+    status = digest.get("factory_status") or {}
     chains = [chain.split(" <- ") for chain in status.get("bottleneck") or []]
     in_chain = {link.split(":")[0] for chain in chains for link in chain}
     deepest = {chain[-1].split(":")[0] for chain in chains if chain}
     # Items the phase goals need (goal rate > 0), as opposed to stock-chain-only items.
     goal_items = {row["item"] for row in status.get("needs") or [] if row.get("goal", row.get("required") or 0) > 0}
-    phase = (state.get("observation_digest") or {}).get("mission_phase")
-    projects = ((state.get("observation_digest") or {}).get("mall_economics") or {}).get("projects")
+    phase = digest.get("mission_phase")
+    economics = digest.get("mall_economics") or {}
+    projects = economics.get("projects")
     # A submitted project may already be consuming its reservation. Only an
     # observed shortfall on a waiting goal project supports this preference.
     owned_goal_supply = {
@@ -82,7 +190,7 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
         and isinstance(project.get("missing"), Mapping)
         for item, missing in project["missing"].items() if type(missing) is int and missing > 0
     }
-    conditions = {n["need_id"]: n.get("condition") for n in menu["needs"]}
+    conditions = {n["need_id"]: n.get("condition") for n in menu.get("needs") or ()}
     others = any(o["family"] != "wait" for o in menu["options"])
     # Accessible stock: provider/storage items minus what pending ghosts already reserve.
     world = (state.get("observation_digest") or {}).get("saved_world") or {}
@@ -119,36 +227,63 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
     # Science-pack production counts (when research telemetry is present) and
     # menu-level prerequisite relationships so rules can prefer unmet leaf
     # prerequisites over top-level science packs and balance missing packs.
-    research_prev = ((((state.get("observation_digest") or {}).get("research") or {}).get("objective") or {})
-                     .get("previous") or {})
-    produced_science = research_prev.get("produced") or {}
+    research = digest.get("research") or {}
+    if corrected:
+        produced_science = research_decision_features(research)["produced"]
+        science_prereqs = _science_prerequisites(goal_items, menu["options"], economics)
+    else:
+        research_prev = (research.get("objective") or {}).get("previous") or {}
+        produced_science = research_prev.get("produced") or {}
+        science_prereqs = {}
     any_science_produced = any(
-        int(produced_science.get(pack) or 0) > 0 or pack in made for pack in _SCIENCE_PACK_PREREQS
+        ((produced_science.get(pack) or 0) if corrected else int(produced_science.get(pack) or 0)) > 0 or pack in made
+        for pack in _SCIENCE_PACK_PREREQS
     )
-    _SUPPLY_FAMILIES = ("produce", "production_service")
-    menu_produce_items = {
-        o.get("product") for o in menu["options"] if o.get("family") in _SUPPLY_FAMILIES and o.get("product")
-    }
     goal_prereq_map: dict[str, set[str]] = {}
     prereq_to_goals: dict[str, set[str]] = {}
-    for option in menu["options"]:
-        if option.get("family") not in _SUPPLY_FAMILIES:
-            continue
-        prod = option.get("product")
-        if not prod:
-            continue
-        if prod in goal_items and prod in _SCIENCE_PACK_PREREQS:
-            unmet_deps = {dep for dep in _transitive_prereqs(prod) if dep in menu_produce_items and dep not in made}
-            if unmet_deps:
-                goal_prereq_map.setdefault(prod, set()).update(unmet_deps)
-                for dep in unmet_deps:
-                    prereq_to_goals.setdefault(dep, set()).add(prod)
-        for parent in (option.get("features") or {}).get("prerequisite_for") or ():
-            if parent in goal_items and parent in _SCIENCE_PACK_PREREQS and prod not in made:
-                goal_prereq_map.setdefault(parent, set()).add(prod)
-                prereq_to_goals.setdefault(prod, set()).add(parent)
+    if not corrected:
+        menu_produce_items = {
+            o.get("product") for o in menu["options"] if o.get("family") in _SUPPLY_FAMILIES and o.get("product")
+        }
+        for option in menu["options"]:
+            if option.get("family") not in _SUPPLY_FAMILIES:
+                continue
+            prod = option.get("product")
+            if not prod:
+                continue
+            if prod in goal_items and prod in _SCIENCE_PACK_PREREQS:
+                unmet_deps = {dep for dep in _transitive_prereqs(prod) if dep in menu_produce_items and dep not in made}
+                if unmet_deps:
+                    goal_prereq_map.setdefault(prod, set()).update(unmet_deps)
+                    for dep in unmet_deps:
+                        prereq_to_goals.setdefault(dep, set()).add(prod)
+            for parent in (option.get("features") or {}).get("prerequisite_for") or ():
+                if parent in goal_items and parent in _SCIENCE_PACK_PREREQS and prod not in made:
+                    goal_prereq_map.setdefault(parent, set()).add(prod)
+                    prereq_to_goals.setdefault(prod, set()).add(parent)
 
-    def _is_missing_science(product: str | None, family: str) -> bool:
+    def missing_from_sample(pack: str) -> bool | None:
+        count = produced_science.get(pack)
+        if pack in made or (count is not None and count > 0):
+            return False
+        if count is None or (not any_science_produced and None in produced_science.values()):
+            return None
+        return any_science_produced and count == 0
+
+    def serves_missing_pack(pack: str, shortage: bool | None) -> bool | None:
+        absent = missing_from_sample(pack)
+        if shortage is False or absent is False:
+            return False
+        return absent if shortage is True else None
+
+    def _is_missing_science(product: str | None, family: str) -> bool | None:
+        if corrected:
+            if family not in _SCIENCE_SUPPLY_FAMILIES or not product:
+                return False
+            if product in _SCIENCE_PACK_PREREQS:
+                return missing_from_sample(product)
+            return _any_known(serves_missing_pack(pack, deps[product])
+                              for pack, deps in science_prereqs.items() if product in deps)
         if not any_science_produced or family not in _SUPPLY_FAMILIES or not product:
             return False
         if product in _SCIENCE_PACK_PREREQS:
@@ -162,13 +297,19 @@ def option_features(state: Mapping, menu: Mapping) -> dict[str, dict]:
         item = need.split(":", 1)[1] if ":" in need else None
         product = option.get("product")
         is_produce = option["family"] in _SUPPLY_FAMILIES
+        if corrected and option["family"] in _SCIENCE_SUPPLY_FAMILIES and product:
+            is_prereq = _any_known(deps[product] for deps in science_prereqs.values() if product in deps)
+            has_prereq = _any_known(science_prereqs.get(product, {}).values())
+        else:
+            is_prereq = bool(is_produce and product and product in prereq_to_goals)
+            has_prereq = bool(is_produce and product and product in goal_prereq_map)
         features[option["option_id"]] = {
             "need": need, "family": option["family"], "power": option.get("power"), "product": product,
             "condition": conditions.get(need), "phase": phase, "in_bottleneck": item in in_chain,
             "deepest_bottleneck": item in deepest, "others_available": others,
             "goal_need": item in goal_items, "goal_options_available": goal_options,
-            "unmet_prerequisite_of_goal": bool(is_produce and product and product in prereq_to_goals),
-            "goal_has_unmet_prereq": bool(is_produce and product and product in goal_prereq_map),
+            "unmet_prerequisite_of_goal": is_prereq,
+            "goal_has_unmet_prereq": has_prereq,
             "missing_science_pack": _is_missing_science(product, option["family"]),
             "owned_goal_supply": option["family"] == "produce" and option.get("product") in owned_goal_supply,
             "starves_goal": starves_goal(option),
@@ -234,20 +375,24 @@ class GuidedPolicy:
         epsilon: float = 0.15,
         preferences: Mapping[str, list] | None = None,
         beta: float = 1.0,
+        encoder_version: str = LEGACY_ENCODER_VERSION,
     ) -> None:
         if not 0 <= epsilon <= 1:
             raise ValueError("epsilon must be in [0, 1]")
         if isinstance(beta, bool) or not isinstance(beta, (int, float)) or beta <= 0:
             raise ValueError("beta must be > 0")
+        if encoder_version not in (LEGACY_ENCODER_VERSION, SCIENCE_ENCODER_VERSION):
+            raise ValueError(f"unsupported encoder version: {encoder_version!r}")
         self.rng = random.Random(seed)
         self.epsilon = epsilon
         self.beta = float(beta)
+        self.encoder_version = encoder_version
         self.preferences = dict(preferences) if preferences is not None else load_preferences()
 
     def distribution(self, state: Mapping, menu: Mapping) -> list[dict]:
         seen = {g["rule_id"] for g in state.get("guidelines", [])}
         active = {rule: prefs for rule, prefs in self.preferences.items() if rule in seen}
-        features = option_features(state, menu)
+        features = option_features(state, menu, encoder_version=self.encoder_version)
         rows = []
         for option in menu["options"]:
             f = features[option["option_id"]]

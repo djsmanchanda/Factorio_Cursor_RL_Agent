@@ -16,6 +16,12 @@ What a variant may change:
 - **Context sent to Laya:** `settings.guideline_limit`, `per_need_checked`,
   `per_need_shown`, `stock_rate`, `rate_window_ticks`.
 - **Policy:** `policy.epsilon` (exploration floor, 0–1). Zero removes the uniform component but preserves seeded weighted sampling; the default remains 0.15.
+  Learned variants also declare `policy.model_path` and `policy.model_sha256`,
+  the full lowercase SHA-256 of the inference JSON. Paths can be absolute,
+  home-relative (`~/...`), or repository-relative. The cohort freeze copies
+  the verified bytes per arm. Both runners verify those bytes before connecting
+  to the world. Exact ops checkpoints include the verified model and preserve
+  policy parameters and RNG state across recovery.
 - **Runtime:** `runtime.speed`; geometry uses `settings.stall_decisions`.
   Ops has a separate 18,000-tick stall constant; that setting does not tune it.
 - **Optional ops mechanics:** `settings.mall_loan_reconciliation` exposes a

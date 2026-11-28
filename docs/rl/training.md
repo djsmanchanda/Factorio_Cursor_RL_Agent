@@ -6,6 +6,41 @@ This is a subsystem reference. Factory-runner resumption starts at
 [current evidence](Laya_Current_Handoff.md) and [the runner contract](Laya_Clean_Runner.md);
 their ops, geometry, lab and supplied-input mall results have separate scopes.
 
+## Offline scoring of deterministic operations
+
+The offline AWR scorer ranks the legal options already offered by the Laya
+runner. A training example is a recorded choice with its pre-action menu and
+a trajectory outcome. Report offline agreement and held-out factory outcomes
+as separate measurements.
+
+1. Pass closed cohort directories to `tools/train_laya_offline_policy.py extract`.
+   Use `--source-host` for mirrored data, `--output` for the NPZ, and the
+   same catalog, beta and epsilon planned for the guided control. The adjacent
+   manifest records trial dispositions, checkpoint and journal identities, and
+   the evidence available to reconstruct each menu.
+2. Pass that NPZ to `tools/train_laya_offline_policy.py train --dataset … --output-dir …`.
+   Preserve the model, split and training report together. Complete factory
+   ancestry groups and paired seeds stay in one split. The trainer fits
+   normalization on training options, chooses an epoch on the selection split,
+   then evaluates the final holdout. Check which groups share a C0 map and
+   which input coordinates actually varied during fitting.
+3. Freeze two arms at the same commit with identical runtime, catalog, settings,
+   seeds and sampling parameters. Select `science-v3` explicitly in the guided
+   variant. The learned variant selects its encoder from the pinned model.
+   Compare strict outcomes by paired seed and origin. Record the number of
+   eligible choices, their selected operations and native receipts, MP4 progress,
+   earlier-service retention, wall time, decisions and faults. Keep missing and
+   unstarted trials in the registered denominator.
+
+Unversioned models use the 80-input legacy encoder. The 103-input science
+encoder records native lab inventory, working labs, and attributable pack
+counters with presence masks. Historical rows can supply the lab census while
+pack counters remain unknown. New decision journals also carry the menu's
+needs, goal reserve and option inputs for exact replay. Training zeros the
+first-layer weights for coordinates that were constant in the training data.
+The guided default remains the legacy encoder for existing experiments.
+[Variant and adoption contract](laya_variants/README.md)
+
 ## Adopted director migration
 
 The target policy is the Laya autonomous director in

@@ -39,6 +39,57 @@ def pair(tick, *, made=0, consumed=0, progress=0, complete=False, inventory=10):
     return observed, facts
 
 
+@pytest.mark.integration
+def test_decision_encoder_matches_the_journal_and_native_report(tmp_path, monkeypatch):
+    import math
+    import numpy as np
+    from training.laya_clean_runner import Settings
+    from training.laya_guided_policy import GuidedPolicy
+    from training.laya_offline_policy import FEATURE_DIMS, extract_menu_features
+    from training.laya_ops_runner import run
+
+    _, facts = pair(100, made=18, consumed=0)
+    facts.update(machines=[], ports=[], resources=[], recipes={})
+    facts["infrastructure_counts"]["lab"] = 9
+    monkeypatch.setattr("orchestrator.research_operations.collect_research_reports", lambda *_a, **_kw: reports())
+    world = SimpleNamespace(root=None, query=lambda: facts, advance=lambda ticks: None)
+    session = SimpleNamespace(bridge=object(), close=lambda: None)
+
+    class CapturingPolicy(GuidedPolicy):
+        def choose(self, state, menu):
+            self.matrix, self.rows = extract_menu_features(state, menu)
+            distribution = self.distribution(state, menu)
+            return {**next(row for row in distribution if row["option_id"].startswith("wait.")),
+                    "distribution": distribution}
+
+    policy = CapturingPolicy(7, encoder_version="science-v3")
+    journal = tmp_path / "journal.jsonl"
+    run(world, policy, journal=journal, decisions=1, measure_ticks=600, seed=7, run_id="research",
+        session=session, settings=Settings(research_target="mining-productivity-4"), objective_mode="research_completion")
+    record = json.loads(journal.with_name("decision-states.jsonl").read_text())
+    state = record["state"]
+    menu = {key: record[key] for key in ("needs", "options", "goal_reserve")}
+    matrix, rows = extract_menu_features(state, menu)
+    assert matrix.shape == (len(record["options"]), FEATURE_DIMS["science-v3"])
+    np.testing.assert_array_equal(matrix, policy.matrix)
+    assert rows == policy.rows
+    assert [r["option_id"] for r in rows] == [o["option_id"] for o in record["options"]]
+    assert any(r["features"]["condition"] == "available" for r in rows)
+    # Native counters are sparse samples. Native lab inventory is a complete sparse census.
+    np.testing.assert_allclose(matrix[0, -31:-3], [
+        math.log1p(18) / 5, 1, 0, 0, 0, 0, 0, 0,  # produced
+        0, 1, 0, 0, 0, 0, 0, 0,                   # consumed
+        math.log1p(10) / 5, 1, 0, 1, 0, 1, 0, 1,  # lab inventory
+        math.log1p(1) / 3, 1, math.log1p(1) / 3, 1,  # native total and working labs
+    ])
+    research = state["observation_digest"]["research"]
+    assert "previous" not in research["objective"]
+    del research["feature_sample"]
+    historical, _ = extract_menu_features(state, menu)
+    np.testing.assert_array_equal(historical[0, -31:-15], np.zeros(16))
+    np.testing.assert_array_equal(historical[0, -15:-3], matrix[0, -15:-3])
+
+
 def test_decision_research_sample_does_not_attribute_alternate_consumption_or_stale_counters():
     from training.laya_research import decision_research_sample, research_decision_features
 

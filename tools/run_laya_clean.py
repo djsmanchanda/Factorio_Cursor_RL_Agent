@@ -35,8 +35,8 @@ from tools.laya_helper_agent import RUN_INDEX, launch as launch_helper
 from core.local_time import local_stamp
 from tools.run_ledger import LEDGER, record_laya_run
 from tools.runner_process import runner_pid_record
-from training.laya_clean_runner import ExplorationPolicy, LiveWorld, Settings, run
-from training.laya_guided_policy import GuidedPolicy, load_preferences
+from training.laya_clean_runner import LiveWorld, Settings, run
+from training.laya_policy_artifact import variant_policy
 from training.laya_variants import apply as apply_variant, load_variant, variant_hash
 from training.laya_run_log import RunLog
 from training.laya_saved_world import SavedWorldAdapter, file_hash, owned_root
@@ -75,6 +75,7 @@ def main(argv=None) -> int:
     p.add_argument("--policy", choices=["guided", "exploration"], default="guided",
                    help="guided: doc-rule preferences + exploration floor; exploration: uniform")
     p.add_argument("--variant", type=Path, help="Variant JSON (docs/rl/laya_variants/); default: the current workflow")
+    p.add_argument("--frozen-model", type=Path, help="Frozen inference JSON matching the variant or ops checkpoint SHA-256")
     p.add_argument("--until-phase", help="Experiment window: stop once this phase is reached")
     p.add_argument("--max-game-ticks", type=int, help="Experiment window: stop after this many game ticks")
     p.add_argument("--research-target", help="Opt-in level-aware research objective (for example mining-productivity-4)")
@@ -168,6 +169,19 @@ def main(argv=None) -> int:
         p.error("loan reconciliation and decision wait schedules require deterministic actions")
     speed = float(runtime.get("speed", args.speed))
     tag = {"variant_id": variant["variant_id"], "variant_hash": variant_hash(variant), "experiment": args.experiment}
+    try:
+        if ops_resume:
+            from training.laya_ops_checkpoint import recovered_policy
+            policy = recovered_policy(args.ops_resume_bundle, ops_resume["policy"], args.seed,
+                                      selection=args.policy, variant_options=policy_options if args.variant else None,
+                                      frozen_model=args.frozen_model)
+        else:
+            policy = variant_policy(ROOT, settings.catalog, policy_options, args.seed,
+                                    selection=args.policy, frozen_model=args.frozen_model)
+    except ValueError as error:
+        p.error(str(error))
+    if artifact := getattr(policy, "inference_artifact", None):
+        tag["model_sha256"] = artifact.sha256
     paths = runner_paths(root)
     paths["journal"].parent.mkdir(exist_ok=True)
     stop = threading.Event()
@@ -199,25 +213,8 @@ def main(argv=None) -> int:
             if not args.stepped:
                 adapter.go_live()
                 log(f"LIVE: game unpaused at speed {speed:g}; decisions are taken while the factory runs")
-            if args.policy == "guided" and policy_options.get("model_path"):
-                from training.laya_offline_policy import LearnedOptionPolicy
-                model_path = Path(policy_options["model_path"]).expanduser()
-                if not model_path.is_absolute():
-                    model_path = ROOT / model_path
-                learned_opts = {k: v for k, v in policy_options.items() if k != "model_path"}
-                policy = LearnedOptionPolicy(model_path, seed=args.seed, **learned_opts)
-            else:
-                policy = (GuidedPolicy(args.seed, preferences=load_preferences(ROOT / settings.catalog), **policy_options)
-                          if args.policy == "guided" else ExplorationPolicy(args.seed))
-            if ops_resume:
-                config = ops_resume["policy"]
-                if config["class"] == "GuidedPolicy":
-                    policy = GuidedPolicy(args.seed, epsilon=config["epsilon"], beta=config.get("beta", 1.0),
-                                          preferences=config["preferences"])
-                elif config["class"] == "ExplorationPolicy":
-                    policy = ExplorationPolicy(args.seed)
-                else:
-                    raise ValueError("unsupported recovered policy")
+            if "model_sha256" in tag:
+                log(f"INFERENCE ARTIFACT: sha256:{tag['model_sha256']}")
             if args.actions == "deterministic":
                 from training.laya_ops_runner import lifecycle_receipts, run as run_ops
                 carried = (lifecycle_receipts(paths["journal"].parent / "decision-states.jsonl")

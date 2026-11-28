@@ -1775,12 +1775,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     elapsed_before = recovery_wall_seconds
     last_checkpoint = None
     if recovery:
-        from training.laya_ops_checkpoint import restore_session
+        from training.laya_ops_checkpoint import policy_config, restore_session
         saved_policy = dict(recovery["policy"])
-        saved_beta = float(saved_policy.pop("beta", 1.0))
-        if (saved_policy != {"class": type(policy).__name__, "epsilon": getattr(policy, "epsilon", None),
-                             "preferences": getattr(policy, "preferences", None)}
-                or saved_beta != float(getattr(policy, "beta", 1.0))):
+        if saved_policy.get("beta") == 1.0:
+            saved_policy.pop("beta")
+        if saved_policy != policy_config(policy):
             raise ValueError("ops recovery policy differs")
         restore_session(session, recovery["session"])
         policy.rng.setstate(recovery["rng"])
