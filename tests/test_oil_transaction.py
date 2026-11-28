@@ -195,7 +195,11 @@ local owner={name='player'}
 local surface={get_tile=function(p) return {name=p.x==5 and 'landfill' or 'water'} end,
  find_entities_filtered=function(o)
    assert(o.force==owner, 'force scope lost')
-   if o.type=='entity-ghost' then return o.position.x==2.5 and {{}} or {} end
+   if o.type=='entity-ghost' then
+     if o.position.x==2.5 then return {{position={x=2.5,y=.5}}} end
+     if o.position.x==3.5 then return {{position={x=3.54,y=.5}}} end
+     return {}
+   end
    if o.type=='tile-ghost' then return o.position.x==6 and {{}} or {} end
    assert(o.name=='pipe')
    return o.position.x==1.5 and {{type='pipe',position={x=1.5,y=.5}}} or {}
