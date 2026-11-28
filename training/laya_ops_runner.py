@@ -1036,6 +1036,38 @@ def add_c6_consumer_options(menu: dict, phase: Mapping, facts: Mapping) -> dict:
     return menu
 
 
+def add_conversion_input_options(menu: dict, rows: list[dict]) -> None:
+    """Keep acknowledged input work visible after the phase that bought the row."""
+    replaced_params = [row["replaces_service_params"] for row in rows if row.get("replaces_service_params")]
+    replaced = {o["option_id"] for o in menu["options"]
+                if o["family"] == "production_service" and o["params"] in replaced_params}
+    menu["options"] = [o for o in menu["options"] if o["option_id"] not in replaced]
+    for need in menu["needs"]:
+        need["options"] = [option_id for option_id in need["options"] if option_id not in replaced]
+    for row in rows:
+        item, layout = row["item"], row["layout_sha256"]
+        if not row["actionable"]:
+            continue
+        option_id = f"op.resume_conversion_inputs.{item}.{layout}"
+        need_id = f"service:{item}"
+        menu["options"].append({
+            "option_id": option_id, "family": "resume_conversion_inputs", "product": item,
+            "need_id": need_id, "summary": f"complete input supply to the installed {item} line",
+            "params": {"item": item, "layout_sha256": layout},
+            "features": {"goal_need": True, "conversion_inputs_actionable": True},
+            "operation_preview": row,
+        })
+        need = next((n for n in menu["needs"] if n["need_id"] == need_id), None)
+        if need is None:
+            need = {"need_id": need_id, "condition": "available", "options": []}
+            menu["needs"].append(need)
+        need["options"].append(option_id)
+    if any(row["progressing"] and not row["actionable"] for row in rows):
+        for option in menu["options"]:
+            if option["family"] == "wait":
+                option["features"]["constructing"] = True
+
+
 def add_service_kit_facts(menu: dict, results: list[dict], stock: Mapping[str, int]) -> None:
     """Expose the last matching construction refusal and whether its short items' network counts changed."""
     latest = {_key(result): result for result in results if result["operation"] == "production_service"}
@@ -1684,6 +1716,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.reconcile_superseded_pipe_claim_enabled = settings.ops_reconcile_superseded_pipe_claim
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
+    session.conversion_input_resume_enabled = settings.ops_conversion_input_resume
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
@@ -1714,6 +1747,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_reconcile_superseded_pipe_claim", settings.ops_reconcile_superseded_pipe_claim),
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
+            ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
@@ -1999,6 +2033,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        conversion_inputs = []
+        if settings.ops_conversion_input_resume and hasattr(session, "conversion_inputs"):
+            conversion_inputs = session.conversion_inputs(facts.get("machines"))
+            if conversion_inputs:
+                add_conversion_input_options(menu, conversion_inputs)
         add_service_kit_facts(menu, results, stock)
         if settings.ops_plate_capacity_gate:
             menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
@@ -2039,6 +2078,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 "elapsed_ticks": elapsed_game_ticks, "wait_multiplier": multiplier(settings, elapsed_game_ticks),
                 "maximum_multiplier": settings.decision_wait_max_multiplier,
                 "minimum_wait_ticks": settings.decision_wait_min_ticks}
+        if conversion_inputs:
+            state["observation_digest"]["conversion_inputs"] = conversion_inputs
         if settings.ops_chain_economics:
             state["observation_digest"]["committed_chain"] = committed_chain_facts(economics)
         loop_timing.record("menu", menu_started)

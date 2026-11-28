@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-post-ac-finite-batch-conversion-input-resume",
+  "description": "Adds ops_conversion_input_resume to ops-ladder-post-ac-finite-batch so Laya can select the remaining input work on installed deterministic conversion rows with acknowledged layout receipts.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_conversion_input_resume": true
+  }
+}

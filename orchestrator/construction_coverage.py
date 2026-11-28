@@ -21,6 +21,7 @@ from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
 from orchestrator.power_district import append_plan_reservation
 from orchestrator.roboport_placement import clear_chain_positions
+from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route, native_power_position
@@ -251,6 +252,9 @@ def _await_bot_built_infrastructure(
     if plan_hash is None:
         plan_hash = plan_sha256({"surface": surface, "force": force, "placements": targets})
     material_owner = reservation_owner or owner
+    config = active_session_config()
+    conversion_resume = bool(config and config.conversion_input_resume
+                             and owner.startswith("conversion_") and submitted_hash)
     started = time.monotonic()
     deadline = started + _INFRASTRUCTURE_BUILD_SECONDS
     last_progress = started
@@ -321,7 +325,12 @@ def _await_bot_built_infrastructure(
                         available[item] = max(available.get(item, 0), int(count))
         else:
             coverage_blocked = False
-        if coverage_blocked or shortages or now >= deadline:
+        # A returned conversion layout has an independent feed continuation.
+        # An exact, flat unplaced tail has no ghost left for construction bots
+        # to advance, so return that readback to the director at diagnosis.
+        unplaced_tail = (conversion_resume and not pending and built
+                         and now - last_progress >= _INFRASTRUCTURE_DIAGNOSIS_SECONDS)
+        if coverage_blocked or shortages or unplaced_tail or now >= deadline:
             by_target = {(record["entity"], tuple(record["position"])): record for record in diagnostics}
             entities = []
             for entity, position in outstanding:
@@ -372,8 +381,8 @@ def _await_bot_built_infrastructure(
                 shortage.details.update(details)
                 raise shortage
             raise StuckError(
-                "bot-built infrastructure did not finish inside the construction "
-                "window: " + ", ".join(
+                ("acknowledged conversion has missing exact construction targets: " if unplaced_tail
+                 else "bot-built infrastructure did not finish inside the construction window: ") + ", ".join(
                     f"{entity}@{position}" for entity, position in outstanding[:8]
                 ),
                 code="infrastructure_construction_wait", classification="intended_difficulty",
@@ -637,6 +646,7 @@ def _submit(
     reservation_priority: int = 50,
     require_funded: bool = False,
     reservation_owner: str | None = None,
+    defer_infrastructure_wait: bool = False,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -833,7 +843,7 @@ def _submit(
                         client, surface, plan.get("force", "player"),
                     ),
                 )
-            if converted_infrastructure:
+            if converted_infrastructure and (not defer_infrastructure_wait or pending_configuration):
                 _await_bot_built_infrastructure(
                     client, surface, plan.get("force", "player"),
                     converted_infrastructure, emit, owner=name,

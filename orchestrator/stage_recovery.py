@@ -4,18 +4,23 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 from collections.abc import Callable, Mapping, Sequence
 
 from orchestrator import live_base
+from orchestrator.construction_coverage import extend_power
 from orchestrator.game_bridge import GameBridge
-from orchestrator.operation_invocations import acknowledged_layout
+from orchestrator.operation_invocations import ReadbackRequired, acknowledged_layout, plan_sha256
 from orchestrator.stage_services import StuckError, _diagnose_machines
 from orchestrator.stage_transport import (
+    DIRECTION_VECTORS,
+    _CARDINAL_DIRECTION,
     _swap_infinity_chests,
     _transport_mode,
     ensure_ingredient_transport,
 )
+from orchestrator.work_state import WorkStateSignal
 from planners.local_layout_planner import LocalLayoutPlanner
 from planners.recipe_data import LINE_RECIPES
 from tools.rcon_client import RconClient
@@ -77,7 +82,7 @@ def _existing_stage_feed_contract(
     return feeds, modes, {ingredient: actions[position] for ingredient, position in feeds.items()}
 
 
-def _owned_stage_feed_contract(bridge, surface, force, recipe, machine_positions):
+def _owned_stage_feed_contract(bridge, surface, force, recipe, machine_positions, *, entries=None):
     """Bind repair to an acknowledged selected row, never to the chest found live.
 
     Existing non-journalled deterministic callers retain constructor defaults.
@@ -158,7 +163,8 @@ def _owned_stage_feed_contract(bridge, surface, force, recipe, machine_positions
                 return False
         return True
 
-    entries = list(invocations.returned_plans())  # Preserves dispatch/legacy fences.
+    if entries is None:
+        entries = list(invocations.returned_plans())  # Preserves dispatch/legacy fences.
     templates = [_existing_stage_feed_plan(recipe, machine_positions, inserter_type=tier)
                  for tier in ("fast-inserter", "inserter")]
     candidates = []
@@ -278,3 +284,325 @@ def repair_existing_ingredient_transport(
         )
     emit(f"existing {recipe} ingredient transport recovered")
     return True
+
+
+_ASSEMBLER_WAIT = {"item_ingredient_shortage", "no_power", "low_power", "working"}
+_PLACEMENTS = {"place_entity", "place_ghost"}
+_DIRECTION_VALUES = {name: value for value, name in _CARDINAL_DIRECTION.items()}
+
+
+def _point(action):
+    p = action["position"]
+    return p["x"], p["y"]
+
+
+def _rows(entries):
+    """Find standing assembler-row plans by the deterministic constructor's phases."""
+    for entry in entries:
+        if not acknowledged_layout(entry.get("report")):
+            continue
+        plan = entry["plan"]
+        phases = {phase["name"]: phase["actions"] for phase in plan["phases"]}
+        scaffolding = phases.get("line_scaffolding")
+        if not scaffolding:
+            continue
+        for name, actions in phases.items():
+            recipe = name.removeprefix("line_")
+            if not name.startswith("line_") or recipe not in LINE_RECIPES:
+                continue
+            machines = {_point(a): a["entity"] for a in actions
+                         if a.get("recipe") == recipe and a["entity"] in live_base.ASSEMBLER_TIERS
+                         and a["action_type"] in _PLACEMENTS}
+            if machines:
+                yield recipe, plan, machines, entry
+
+
+def _loader_drop(action):
+    x, y = _point(action)
+    dx, dy = DIRECTION_VECTORS[action["direction"]]
+    return x - dx, y - dy
+
+
+def _selected_routes(entries, recipe, ingredient, chest):
+    """Retain any acknowledged route to this exact chest, including still-built ghosts."""
+    phase_name = f"bridge_{ingredient}_to_{recipe}"
+    routes = {}
+    for entry in entries:
+        for phase in entry["plan"]["phases"]:
+            actions = phase["actions"]
+            if phase["name"] != phase_name or not any(
+                a["entity"].endswith("inserter") and a.get("direction") in DIRECTION_VECTORS
+                and a["action_type"] in _PLACEMENTS and _loader_drop(a) == chest for a in actions
+            ):
+                continue
+            if not acknowledged_layout(entry.get("report")):
+                return None
+            placements = [a for a in actions if a["action_type"] in _PLACEMENTS]
+            routes[plan_sha256(placements)] = placements
+    if len(routes) > 1:
+        return None
+    return next(iter(routes.values()), [])
+
+
+def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
+    """Read real loader targets, the connected belt corridor, and requester delivery."""
+    spec = {
+        "chest": chest, "prototype": prototype, "item": ingredient,
+        "route": [{"name": a["entity"], "position": _point(a),
+                   "direction": _DIRECTION_VALUES.get(a.get("direction")),
+                   "underground": a.get("underground_type")} for a in route],
+    }
+    lua = (
+        f"local s=game.surfaces[{live_base.lua_string(surface)}];"
+        f"local f=game.forces[{live_base.lua_string(force)}];"
+        f"local a=helpers.json_to_table({live_base.lua_string(json.dumps(spec))});"
+        "local function at(p,name) return s.find_entities_filtered{position=p,radius=0.01,name=name,"
+        "force=f,limit=1}[1] end;"
+        "local c=at(a.chest,a.prototype);local o={installed=c~=nil};"
+        "local function finish() rcon.print(helpers.table_to_json(o)) end;"
+        "if not c then return finish() end;"
+        "o.local_count=c.get_inventory(defines.inventory.chest).get_item_count(a.item);"
+        "o.loader=false;o.connected=false;o.moving=0;o.unpowered={};"
+        "if c.type=='logistic-container' then "
+        "local p=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
+        "if not p or not p.valid then return finish() end;"
+        "local n=p.logistic_network;if not n or not n.valid then return finish() end;"
+        "o.network=tostring(n.network_id);"
+        "o.requested=false;local sections=c.get_logistic_sections();"
+        "for _,sec in pairs(sections and sections.sections or {}) do if sec.active then "
+        "for j=1,sec.filters_count do local slot=sec.get_slot(j);"
+        "if slot and slot.value and slot.value.name==a.item and (slot.min or 0)>0 then "
+        "o.requested=true end end end end;"
+        "o.reachable=n.get_item_count(a.item);o.robots=n.all_logistic_robots;"
+        "for _,d in pairs(p.targeted_items_deliver or {}) do "
+        "if d.name==a.item then o.moving=o.moving+d.count end end;return finish() end;"
+        "for _,i in pairs(s.find_entities_filtered{position=c.position,radius=3,type='inserter',force=f}) do "
+        "if i.drop_target==c then o.loader=true end end;"
+        "local belts={};local expected=0;local loader=nil;local source=nil;local source_required=false;"
+        "for _,t in ipairs(a.route) do local e=at(t.position,t.name);if not e then return finish() end;"
+        "if type(t.direction)=='number' and e.direction~=t.direction then return finish() end;"
+        "if type(t.underground)=='string' and e.belt_to_ground_type~=t.underground then return finish() end;"
+        "if e.type=='inserter' then "
+        "if e.status==defines.entity_status.no_power then "
+        "o.unpowered[#o.unpowered+1]={e.position.x,e.position.y} end;"
+        "if e.drop_target==c then loader=e else source_required=true;"
+        "local p=e.pickup_target;if p and p.force==f and "
+        "(p.type=='container' or p.type=='logistic-container') then source=e end end "
+        "elseif e.type=='transport-belt' or e.type=='underground-belt' then "
+        "belts[e.unit_number]=e;expected=expected+1 end end;"
+        "if not loader or expected==0 then return finish() end;"
+        "local tail=s.find_entities_filtered{position=loader.pickup_position,"
+        "type={'transport-belt','underground-belt'},force=f,limit=1}[1];"
+        "if not tail or not belts[tail.unit_number] then return finish() end;"
+        "local open={tail};local seen={[tail.unit_number]=true};local external=false;local next=1;"
+        "while next<=#open do local belt=open[next];next=next+1;"
+        "for j=1,2 do o.moving=o.moving+belt.get_transport_line(j).get_item_count(a.item) end;"
+        "for _,p in pairs(belt.belt_neighbours.inputs) do if p.force==f then "
+        "if belts[p.unit_number] then if not seen[p.unit_number] then "
+        "seen[p.unit_number]=true;open[#open+1]=p end else external=true end end end;"
+        "if belt.type=='underground-belt' and belt.belt_to_ground_type=='output' then "
+        "local p=belt.underground_belt_neighbour;if p and p.force==f then "
+        "if belts[p.unit_number] then if not seen[p.unit_number] then "
+        "seen[p.unit_number]=true;open[#open+1]=p end else external=true end end end end;"
+        "local first=source and s.find_entities_filtered{position=source.drop_position,"
+        "type={'transport-belt','underground-belt'},force=f,limit=1}[1];"
+        "o.connected=#open==expected and ((first and seen[first.unit_number]) "
+        "or (not source_required and external)) or false;"
+        "finish()"
+    )
+    try:
+        reading = json.loads(live_base.run_silent_command(client, lua))
+    except (TypeError, ValueError) as error:
+        raise live_base.TelemetryError("unreadable conversion feed") from error
+    if not isinstance(reading, dict) or type(reading.get("installed")) is not bool:
+        raise live_base.TelemetryError("incomplete conversion feed readback")
+    if reading["installed"] and (
+        any(type(reading.get(k)) is not bool for k in ("loader", "connected"))
+        or any(type(reading.get(k)) is not int or reading[k] < 0 for k in ("local_count", "moving"))
+        or not isinstance(reading.get("unpowered"), (list, dict))
+    ):
+        raise live_base.TelemetryError("incomplete installed conversion feed readback")
+    return reading
+
+
+def _feed_status(client, surface, force, recipe, ingredient, chest, prototype, entries):
+    route = _selected_routes(entries, recipe, ingredient, chest)
+    reading = _feed_readback(client, surface, force, ingredient, chest, prototype, route or ())
+    state = {"position": list(chest), "prototype": prototype}
+    if not reading["installed"]:
+        return {**state, "status": "feed_hardware_missing"}
+    state.update(on_site=reading["local_count"], incoming=reading["moving"])
+    if prototype == "requester-chest":
+        network = reading.get("network")
+        if (not isinstance(network, str) or not network or reading.get("requested") is not True
+                or type(reading.get("robots")) is not int or reading["robots"] <= 0):
+            return {**state, "status": "requester_unserved"}
+        return {**state, "network": network, "reachable": reading.get("reachable"),
+                "status": "delivering" if state["on_site"] or state["incoming"] else "awaiting_delivery"}
+    if route is None or (not route and reading["loader"]):
+        return {**state, "status": "route_ownership_unknown"}
+    if not route:
+        return {**state, "status": "needs_belt"}
+    targets = tuple((a["entity"], _point(a)) for a in route)
+    construction = live_base.construction_entity_states(client, surface, force, targets)
+    states = tuple(construction.values())
+    if "unplaced" in states:
+        return {**state, "status": "route_hardware_missing"}
+    if "pending" in states:
+        return {**state, "status": "constructing", "installed": states.count("installed"),
+                "pending": states.count("pending")}
+    if not reading["connected"]:
+        return {**state, "status": "route_disconnected"}
+    if reading["unpowered"]:
+        return {**state, "status": "loader_needs_power", "targets": reading["unpowered"]}
+    return {**state, "status": "delivering" if state["on_site"] or state["incoming"] else "awaiting_delivery"}
+
+
+def _inspect(client, bridge, surface, force, item, plan, machines, entries):
+    feeds, _, prototypes = _owned_stage_feed_contract(
+        bridge, surface, force, item, machines, entries=entries)
+    # Validate real endpoints and directions against the selected row before
+    # adding any transport. The substation is handled separately by power.
+    supports = [action for phase in plan["phases"] if phase["name"] in {"line_scaffolding", f"line_{item}"}
+                for action in phase["actions"] if action["action_type"] in _PLACEMENTS
+                and action["entity"] != "substation"]
+    targets = tuple((action["entity"], _point(action)) for action in supports)
+    states = live_base.construction_entity_states(client, surface, force, targets)
+    pending = sum(state == "pending" for state in states.values())
+    if any(state == "unplaced" for state in states.values()):
+        return {"status": "row_hardware_missing"}
+    if pending:
+        return {"status": "constructing", "pending": pending}
+    hardware = {point: action for action in supports if (point := _point(action)) not in machines
+                and action.get("direction") in DIRECTION_VECTORS}
+    signatures = live_base.entity_signatures_at(client, surface, force, tuple(hardware))
+    if any((sig := signatures.get(point, {})).get("name") != action["entity"]
+           or _CARDINAL_DIRECTION.get(sig.get("direction"), sig.get("direction")) != action["direction"]
+           for point, action in hardware.items()):
+        return {"status": "row_hardware_changed"}
+    inserters = [point for point, action in hardware.items() if action["entity"].endswith("inserter")]
+    statuses = live_base.entity_statuses(client, surface, inserters)
+    if set(statuses) != set(inserters):
+        return {"status": "row_hardware_unobserved"}
+    return {
+        "status": "installed",
+        "unpowered": [list(point) for point in inserters if statuses[point] == "no_power"],
+        "feeds": {
+            ingredient: _feed_status(client, surface, force, item, ingredient, point, prototypes[ingredient], entries)
+            for ingredient, point in sorted(feeds.items())
+        },
+    }
+
+
+def observe_conversion_inputs(client, bridge, surface, force, machines):
+    """Project continuation facts only for exact, first-craft-pending rows."""
+    standing = {(m["position"]["x"], m["position"]["y"]): m for m in machines or ()
+                if m.get("recipe") in LINE_RECIPES and m.get("name") in live_base.ASSEMBLER_TIERS
+                and m.get("position") and type(m.get("products_finished")) is int
+                and m["products_finished"] == 0 and m.get("status") in _ASSEMBLER_WAIT}
+    if not standing or getattr(bridge, "operation_invocations", None) is None:
+        return []
+    try:
+        entries = list(bridge.operation_invocations.returned_plans(include_operation=True))
+    except ReadbackRequired:
+        return []
+    rows = {}
+    for item, plan, selected, entry in _rows(entries):
+        if not all((live := standing.get(point)) and live["recipe"] == item and live["name"] == name
+                   for point, name in selected.items()):
+            continue
+        layout = plan_sha256(plan)
+        if layout in rows:
+            continue
+        try:
+            status = _inspect(client, bridge, surface, force, item, plan, selected, entries)
+        except (RuntimeError, OSError, ValueError):
+            continue
+        no_power = any(standing[p]["status"] == "no_power" for p in selected)
+        feeds = status.get("feeds", {})
+        actionable = status["status"] == "installed" and (
+            no_power or status["unpowered"]
+            or any(f["status"] in {"needs_belt", "loader_needs_power"} for f in feeds.values()))
+        progressing = status["status"] == "constructing" or (status["status"] == "installed" and (
+            any(f["status"] in {"constructing", "delivering"} for f in feeds.values())
+            or any(standing[p]["status"] == "working" for p in selected)
+        ))
+        replaces = None
+        usable_feed_states = {"constructing", "delivering", "awaiting_delivery", "needs_belt", "loader_needs_power"}
+        if (entry.get("operation") == "production_service" and (actionable or progressing)
+                and all(f["status"] in usable_feed_states for f in feeds.values())):
+            replaces = entry.get("params")
+        rows[layout] = {
+            "item": item, "layout_sha256": layout, **status,
+            "no_power": no_power, "actionable": actionable,
+            "progressing": progressing, "replaces_service_params": replaces,
+        }
+    return list(rows.values())
+
+
+def _wait(item, layout, status, *, code="conversion_input_supply_wait", state="supply_wait"):
+    raise WorkStateSignal(
+        f"{item} conversion inputs: {status.get('status')}",
+        code=code, classification="intended_difficulty", state=state,
+        details={"item": item, "layout_sha256": layout, **status},
+    )
+
+
+def resume_conversion_inputs(client, bridge, surface, force, item, layout, emit, *, ensure_source):
+    """Continue one input leg, then let Laya observe bots, delivery and first output."""
+    def inspect():
+        entries = list(bridge.operation_invocations.returned_plans())
+        for recipe, plan, machines, _ in _rows(entries):
+            if recipe == item and plan_sha256(plan) == layout:
+                line = live_base.find_line(client, surface, force, item, next(iter(machines.values())),
+                                           include_ghosts=False)
+                if line and set(machines) <= set(line.machine_positions):
+                    health, counters = live_base.machine_health(client, surface, tuple(machines))
+                    if health.keys() == counters.keys() == machines.keys():
+                        status = _inspect(client, bridge, surface, force, item, plan, machines, entries)
+                        return plan, health, counters, status
+        _wait(item, layout, {"status": "selected_row_unverified"}, code="conversion_input_readback_required")
+
+    plan, health, counters, status = inspect()
+    if status["status"] != "installed":
+        _wait(item, layout, status, code="conversion_input_construction_wait", state="constructing")
+    unpowered = [p for p, value in health.items() if value == "no_power"] + status["unpowered"]
+    if unpowered:
+        position = tuple(unpowered[0])
+        extend_power(client, bridge, surface, force, position, emit)
+        _wait(item, layout, {**status, "status": "row_power", "target": list(position)},
+              code="conversion_input_power_wait", state="power_wait")
+    feeds = status["feeds"]
+    for ingredient, feed in feeds.items():
+        if feed["status"] == "loader_needs_power":
+            target = tuple(feed["targets"][0])
+            extend_power(client, bridge, surface, force, target, emit)
+            _wait(item, layout, {**status, "status": "loader_power", "ingredient": ingredient, "target": list(target)},
+                  code="conversion_input_power_wait", state="power_wait")
+        if feed["status"] != "needs_belt":
+            continue
+        destination = tuple(feed["position"])
+        source = ensure_source(ingredient)
+        if source is None or tuple(source) == destination:
+            _wait(item, layout, {**status, "status": "ingredient_source_required", "ingredient": ingredient})
+        output = live_base.entity_at(client, surface, source)
+        if (not output or output.get("force") != force
+                or output.get("type") not in {"container", "logistic-container", "transport-belt"}):
+            _wait(item, layout, {**status, "status": "ingredient_output_unverified",
+                                 "ingredient": ingredient, "source": list(source)})
+        _, fresh_health, _, current = inspect()
+        if (current.get("feeds", {}).get(ingredient, {}).get("status") != "needs_belt"
+                or current["unpowered"] or "no_power" in fresh_health.values()):
+            _wait(item, layout, {**current, "status": "readback_changed_before_dispatch"})
+        ensure_ingredient_transport(client, bridge, surface, force, item, ingredient, source,
+                                    destination, len(health), emit, mode="belt", defer_wait=True)
+        _wait(item, layout, {**status, "status": "belt_submitted", "ingredient": ingredient},
+              code="conversion_input_construction_wait", state="constructing")
+    if (any(count >= 1000 for count in counters.values())
+            and all(f["status"] in {"delivering", "awaiting_delivery"} for f in feeds.values())):
+        return next(_point(a) for phase in plan["phases"] if phase["name"] == "line_scaffolding"
+                    for a in phase["actions"] if a["entity"] in {"steel-chest", "passive-provider-chest"})
+    if any(f["status"] == "constructing" for f in feeds.values()):
+        _wait(item, layout, {**status, "status": "belt_construction"},
+              code="conversion_input_construction_wait", state="constructing")
+    _wait(item, layout, {**status, "status": "first_delivery_or_craft_pending"})

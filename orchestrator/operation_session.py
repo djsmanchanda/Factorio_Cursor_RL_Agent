@@ -60,7 +60,8 @@ PROFILE = "reduced-v1"  # no seed stock: every construction item is produced in 
 # What each operation promises when it returns normally (training/laya_ops_runner reads ``code``):
 # produce/mall_slot/steel promise a producing output; ensure_produced returns None after building only ONE
 # missing stage, which is progress but not the requested postcondition.
-PRODUCING_OPERATIONS = {"produce", "mall_slot", "steel", "grow", "scale_production", "production_service"}
+PRODUCING_OPERATIONS = {"produce", "mall_slot", "steel", "grow", "scale_production", "production_service",
+                        "resume_conversion_inputs"}
 SUBMITTING_OPERATIONS = {"starter", "foundation", "extend"}  # their layout is submitted (bots build it)
 
 
@@ -178,6 +179,7 @@ class DeterministicSession:
     reconcile_superseded_pipe_claim_enabled = False
     district_clearance_enabled = False
     loan_input_recovery_enabled = False
+    conversion_input_resume_enabled = False
     no_hidden_extend_substitution_enabled = False
     expose_chemical_ladder_rungs_enabled = False
     power_shortfall_unlocks_power_district_enabled = False
@@ -313,6 +315,8 @@ class DeterministicSession:
             # Finish a submitted refinery and retire its plate's starter once the refinery delivers.
             "retire_starter": self._retire_starter,
             "raise_stock_gate": self._raise_stock_gate,
+            **({"resume_conversion_inputs": self._resume_conversion_inputs}
+               if self.conversion_input_resume_enabled else {}),
             # Roboport chain toward a position (construction or logistic reach).
             "coverage": lambda x, y, purpose="construction": construction_coverage.extend_roboport_coverage(
                 c, b, SURFACE, FORCE, (x, y), emit, purpose=purpose),
@@ -418,6 +422,21 @@ class DeterministicSession:
     def observe_invocations(self):
         """Reopen recorded selected plans without issuing any build."""
         return self.invocations.observe(self.client)
+
+    @_scoped
+    def conversion_inputs(self, machines):
+        """Observe incomplete, episode-owned conversion rows for the decision menu."""
+        from orchestrator.stage_recovery import observe_conversion_inputs
+        return observe_conversion_inputs(self.client, self.bridge, SURFACE, FORCE, machines)
+
+    def _resume_conversion_inputs(self, item: str, layout_sha256: str):
+        from orchestrator.stage_recovery import resume_conversion_inputs
+        return resume_conversion_inputs(
+            self.client, self.bridge, SURFACE, FORCE, item, layout_sha256, self.emit,
+            ensure_source=lambda ingredient: ab.ensure_produced(
+                self.client, self.bridge, SURFACE, FORCE, ingredient, self.reference_point, self.emit,
+            ),
+        )
 
     @_scoped
     def chemical_ladder_preview(self, target_item: str) -> dict:

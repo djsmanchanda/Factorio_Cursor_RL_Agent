@@ -246,7 +246,7 @@ class Invocations:
             pass
         return None
 
-    def returned_plans(self):
+    def returned_plans(self, *, include_operation=False):
         """Selected evidence, including construction waits; this never clears a fence."""
         self.require_clear()
         for path in sorted(self.directory.glob('*.json')):
@@ -259,6 +259,8 @@ class Invocations:
                     result = {"operation_id": record['operation_id'], "submission": index,
                               "plan": copy.deepcopy(entry['plan']),
                               "report": copy.deepcopy(report)}
+                    if include_operation:
+                        result.update(operation=record['operation'], params=copy.deepcopy(record['params']))
                     if 'pipe_transfer' in entry:
                         result['pipe_transfer'] = copy.deepcopy(entry['pipe_transfer'])
                     yield result

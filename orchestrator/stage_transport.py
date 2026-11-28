@@ -940,6 +940,7 @@ def ensure_ingredient_transport(
     destination_is_belt: bool = False,
     destination_belt_direction: str = "east",
     allow_chest_source_to_belt: bool = False,
+    defer_wait: bool = False,
 ) -> float:
     """Idempotently ensure one declared source-to-feed link."""
     demand = _ingredient_demand(recipe, ingredient, machine_count)
@@ -1000,7 +1001,7 @@ def ensure_ingredient_transport(
     }
     _submit(
         client, bridge, surface, plan, f"bridge_{ingredient}_to_{recipe}", emit,
-        require_funded=True,
+        require_funded=True, **({"defer_infrastructure_wait": True} if defer_wait else {}),
     )
     belt_tiles = sum(1 for action in actions if "transport-belt" in action["entity"])
     grace = transport_grace_seconds(belt_type, belt_tiles)
@@ -1008,6 +1009,8 @@ def ensure_ingredient_transport(
          f"~{transit_seconds(belt_type, belt_tiles):.0f}s")
     _report_intake_ceiling(recipe, ingredient, demand, float(BELT_TIERS[belt_type]),
                            belt_type, emit)
+    if defer_wait:
+        return grace
     area = (
         (min(source_position[0], feed_position[0]) - 5,
          min(source_position[1], feed_position[1]) - 5),
