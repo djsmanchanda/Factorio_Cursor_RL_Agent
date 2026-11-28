@@ -82,6 +82,13 @@ What a variant may change:
   `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
   `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
   on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
+- **`ops_research_supply_deficit` ([treatment](ops-postac-research-supply-deficit.json)).**
+  Adds per-pack research supply facts to the post-AC finite-batch baseline when
+  the requested research is running and its occupied labs are idle. Existing
+  production operations can serve the deficit before S1. The report records
+  first-craft prerequisites in the observed provider scope, with lab reachability
+  and fluid delivery left unknown. The existing rules and seeded sampler still
+  select among the available operations.
 - **`settings.ops_reconcile_superseded_pipe_claim` ([treatment](ops-postac-reconcile-pipe-transfer.json), 2026-11-28)**
   adds guarded reconciliation to [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
   When a dispatched paired-mall donor's original slot is unavailable, its

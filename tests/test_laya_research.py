@@ -84,10 +84,48 @@ def test_decision_encoder_matches_the_journal_and_native_report(tmp_path, monkey
     ])
     research = state["observation_digest"]["research"]
     assert "previous" not in research["objective"]
+    assert "supply_deficit" not in research
     del research["feature_sample"]
     historical, _ = extract_menu_features(state, menu)
     np.testing.assert_array_equal(historical[0, -31:-15], np.zeros(16))
     np.testing.assert_array_equal(historical[0, -15:-3], matrix[0, -15:-3])
+
+
+@pytest.mark.integration
+def test_ops_journals_idle_lab_supply_from_its_existing_observations(tmp_path, monkeypatch):
+    from training.laya_clean_runner import Settings
+    from training.laya_guided_policy import GuidedPolicy
+    from training.laya_ops_runner import run
+
+    raw = reports()
+    raw["science"]["labs"].update(working=0, status_counts={"missing_science_packs": 1}, input_inventory={})
+    _, facts = pair(100, made=4, consumed=0)
+    facts.update(machines=[], ports=[], resources=[], recipes={}, networks={"1": {"items": {PACK: 4}}})
+    reads = []
+
+    def collect(*_args, **_kwargs):
+        reads.append("research")
+        return raw
+
+    def query():
+        reads.append("world")
+        return facts
+
+    class WaitPolicy(GuidedPolicy):
+        def choose(self, state, menu):
+            return {"option_id": "wait.300", "need_id": "wait", "probability": 1.0, "rules": []}
+
+    monkeypatch.setattr("orchestrator.research_operations.collect_research_reports", collect)
+    journal = tmp_path / "journal.jsonl"
+    run(SimpleNamespace(root=None, query=query, advance=lambda ticks: None), WaitPolicy(7), journal=journal,
+        decisions=1, measure_ticks=600, seed=7, run_id="research", objective_mode="research_completion",
+        settings=Settings(research_target="mining-productivity-4", ops_research_supply_deficit=True),
+        session=SimpleNamespace(bridge=object(), close=lambda: None))
+    assert reads.count("research") == 1 and reads.count("world") == 2
+    record = json.loads(journal.with_name("decision-states.jsonl").read_text())
+    assert record["phase"] == "C0"
+    supply = record["state"]["observation_digest"]["research"]["supply_deficit"]["packs"][PACK]
+    assert supply["deficit"] == "delivery_gap" and supply["options"] == ["op.research_labs.reconcile"]
 
 
 def test_decision_research_sample_does_not_attribute_alternate_consumption_or_stale_counters():

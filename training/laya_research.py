@@ -2,6 +2,7 @@
 from __future__ import annotations
 import copy
 import math
+from collections import Counter
 from collections.abc import Mapping
 
 VERSION = "laya-research-consumption-v1"
@@ -202,6 +203,170 @@ class ResearchObjective:
         except (KeyError, TypeError, ValueError) as error:
             s.update(available=False, earned=False, reason=str(error), window=[])
             return self.snapshot()
+
+
+_LAB_UNAVAILABLE = {"no_power", "not_plugged_in_electric_network", "disabled_by_control_behavior",
+                    "disabled_by_script", "disabled"}
+_PACK_SUPPLY_FAMILIES = {"produce", "scale_production", "production_service", "mall_slot",
+                         "resume_mall_cell", "raise_stock_gate", "grow", "starter", "foundation", "extend", "steel"}
+
+
+def _lab_capacity(observation: Mapping, total: int, working: int, target: float,
+                  normal_labs: int | None) -> dict:
+    counts = observation["labs"].get("status_counts")
+    blocked = (sum(counts.get(status, 0) for status in _LAB_UNAVAILABLE)
+               if isinstance(counts, Mapping) else None)
+    spec = observation.get("capacity")
+    nominal = (total * 60 * spec["lab_speed"] * (1 + spec["speed_bonus"]) / spec["unit_energy"]
+               if spec else None)
+    if total and not working and blocked == total:
+        state = "unavailable"
+    elif normal_labs == total and nominal is not None and nominal < target:
+        state = "nominal_below_target"
+    elif working:
+        state = "working"
+    else:
+        state = "usable_capacity_unknown"
+    return {"state": state, "nominal_units_per_s_at_normal_lab_speed": nominal, "target_units_per_s": target,
+            "observed_unavailable_labs": blocked, "total": total, "working": working}
+
+
+def _first_craft(item: str, facts: Mapping, stock: Mapping) -> tuple[str, list[dict]]:
+    """Check one recipe against the surveyed provider pool and the shared operations catalog."""
+    from planners.recipe_data import LINE_RECIPES
+    catalog = facts.get("recipe_observations") or {}
+    recipe = catalog.get(item)
+    if not recipe:
+        return "recipe_unknown", []
+    if recipe.get("enabled") is not True:
+        return "recipe_disabled" if recipe.get("enabled") is False else "recipe_unknown", []
+    if item not in LINE_RECIPES:
+        return "operation_unsupported", []
+    if not isinstance(recipe.get("ingredients"), list):
+        return "inputs_unknown", []
+    missing = []
+    for part in recipe["ingredients"]:
+        name, kind, amount = part.get("name"), part.get("type"), _observed_count(part.get("amount"))
+        if not name or kind not in {"item", "fluid"} or not amount:
+            return "inputs_unknown", []
+        have = stock.get(name, 0) if kind == "item" else None
+        if have is None or have < amount:
+            missing.append({"item": name, "type": kind, "required_for_one_craft": amount,
+                            "observed_provider_stock": have})
+    return ("inputs_missing_or_unverified" if missing else "ready"), missing
+
+
+def research_supply_deficits(observation: Mapping, facts: Mapping, objective: ResearchObjective,
+                             measurement: Mapping | None) -> tuple[dict, dict]:
+    """Describe an idle research target and propose supply requests from the existing survey."""
+    from training.laya_factory_status import accessible_stock
+
+    report = {"version": "laya-research-supply-deficit-v1", "tick": facts.get("tick"),
+              "state": "telemetry_unknown", "packs": {}}
+    requests = {}
+    if (not _scoped_observation(observation) or observation["tick"] != facts.get("tick")
+            or (facts.get("surface"), facts.get("force")) != ("nauvis", "player") or not facts.get("mods")):
+        return report, requests
+    labs, technology = observation["labs"], observation["technology"]
+    total, working = _observed_count(labs.get("total")), _observed_count(labs.get("working"))
+    if total is None or working is None:
+        return report, requests
+    normal_labs = (facts.get("infrastructure_counts") or {}).get("lab")
+    report["lab_capacity"] = capacity = _lab_capacity(observation, total, working, objective.state["target"],
+                                                       normal_labs)
+    level = technology.get("requested_level")
+    if (observation.get("current") != technology["canonical_name"]
+            or (level is not None and level != technology.get("current_level"))
+            or technology.get("state") != "current" or technology.get("target_completed")):
+        report["state"] = "target_not_running"
+        return report, requests
+    if not total or working:
+        report["state"] = "labs_working" if working else "no_occupied_labs"
+        return report, requests
+
+    inventory = labs.get("input_inventory")
+    if not isinstance(inventory, Mapping) or any(type(count) is not int or count < 0 for count in inventory.values()):
+        return report, requests
+    report.update(state="idle_labs_observed", lab_report_tick=(observation.get("report_ticks") or {}).get("science"),
+                  provider_stock_scope="surveyed_logistic_networks",
+                  lab_accessible_provider_stock=None)
+    stock = accessible_stock(facts) if isinstance(facts.get("networks"), Mapping) else None
+    production = facts.get("production") or {}
+    rates = (measurement or {}).get("production") or {}
+    machines = facts.get("machines")
+    producers = Counter(machine.get("recipe") for machine in machines) if isinstance(machines, list) else None
+    targets = objective.targets(observation)
+    for pack, rate_target in targets.items():
+        coefficient = technology["science_packs"][pack]
+        count = inventory.get(pack, 0)
+        produced = _observed_count(production.get(pack))
+        rate = _observed_count((rates.get(pack) or {}).get("per_second"))
+        in_network = None if stock is None else stock.get(pack, 0)
+        row = {"required_per_unit": coefficient, "target_per_s": rate_target,
+               "lab_input_total": count, "production_count": produced, "production_per_s": rate,
+               "configured_producers": None if producers is None else producers[pack],
+               "provider_stock_after_ghost_reservations": in_network}
+        report["packs"][pack] = row
+        if count >= coefficient:
+            row["deficit"] = ("lab_capacity" if capacity["state"] in {"unavailable", "nominal_below_target"}
+                              else "buffered")
+        elif in_network:
+            row["deficit"] = "lab_capacity" if capacity["state"] == "unavailable" else "delivery_gap"
+        elif produced == 0:
+            row["deficit"] = "absent_production"
+        elif rate is not None and rate < rate_target:
+            row["deficit"] = "production_shortfall"
+        else:
+            row["deficit"] = "telemetry_unknown"
+        if row["deficit"] not in {"absent_production", "production_shortfall"}:
+            continue
+        if stock is None:
+            row["first_prerequisite"] = "provider_stock_unknown"
+            continue
+        readiness, missing = _first_craft(pack, facts, stock)
+        if readiness == "ready":
+            requests[pack] = {"target": max(math.ceil(coefficient), requests.get(pack, {}).get("target", 0)),
+                              "standing": True}
+        else:
+            row.update(first_prerequisite=readiness, missing_inputs=missing)
+        # Check immediate suppliers using the same observed pool. Live admission
+        # still owns allocation, routing and construction funding.
+        for part in missing:
+            item = part["item"]
+            if part["type"] != "item":
+                continue
+            supplier_state, supplier_missing = _first_craft(item, facts, stock)
+            part["supplier_state"] = supplier_state
+            if supplier_missing:
+                part["supplier_missing_inputs"] = supplier_missing
+            if supplier_state == "ready":
+                target = math.ceil(part["required_for_one_craft"])
+                if target > requests.get(item, {}).get("target", 0):
+                    requests[item] = {"target": target, "standing": item in targets}
+    return report, requests
+
+
+def link_research_supply_options(report: dict, menu: Mapping) -> dict:
+    """Refer only to supply operations that survived the normal menu compiler and filters."""
+    by_product = {}
+    for option in menu["options"]:
+        if option["family"] in _PACK_SUPPLY_FAMILIES:
+            by_product.setdefault(option["product"], []).append(option["option_id"])
+    lab_options = [o["option_id"] for o in menu["options"] if o["family"] == "research_labs"]
+    refusals = menu.get("research_supply_refusals", {})
+    for pack, row in report["packs"].items():
+        if row["deficit"] == "delivery_gap":
+            row["options"] = [o for o in lab_options if o == "op.research_labs.reconcile"]
+        elif row["deficit"] == "lab_capacity":
+            row["options"] = lab_options
+        elif row["deficit"] in {"absent_production", "production_shortfall"}:
+            items = dict.fromkeys([pack, *(part["item"] for part in row.get("missing_inputs", []))])
+            row["options"] = [o for item in items for o in by_product.get(item, ())]
+            if blocked := {item: refusals[item] for item in items if item in refusals}:
+                row["operation_prerequisites"] = blocked
+        else:
+            row["options"] = []
+    return report
 
 
 def add_research_options(menu, board, observation, facts, objective):

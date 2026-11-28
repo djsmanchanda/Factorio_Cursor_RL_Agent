@@ -1,0 +1,199 @@
+# Path: tests/test_laya_research_supply.py | Purpose: Replay the idle-lab supply gap and validate the treatment's observation boundaries.
+from dataclasses import replace
+import json
+from pathlib import Path
+
+import pytest
+
+from training.laya_guided_policy import GuidedPolicy
+from training.laya_ops_runner import compile_options
+
+pytestmark = pytest.mark.training
+PACK = "automation-science-pack"
+
+
+@pytest.fixture
+def research_supply_replay(monkeypatch):
+    from planners import recipe_data
+    from training.laya_research import ResearchObjective
+    from training.laya_variants import apply, load_variant
+
+    frozen = json.loads((Path(__file__).parent / "fixtures/laya_research/run04_tick763332.json").read_text())
+    monkeypatch.setattr(recipe_data, "LINE_RECIPES",
+                        {item: dict(spec) for item, spec in recipe_data.LINE_RECIPES.items()})
+    recipe_data.install_catalog_line_recipes(frozen["catalog"])
+    state = frozen["state"]
+    digest = state["observation_digest"]
+    research = digest["research"]
+    world = digest["saved_world"]
+    facts = {"surface": "nauvis", "force": "player", "tick": frozen["provenance"]["tick"],
+             "mods": {"base": "2.1.25"}, "networks": world["source_networks"],
+             "production": research["feature_sample"]["produced"],
+             "recipe_observations": {row["name"]: row for row in frozen["catalog"]["recipes"]}}
+    variants = Path(__file__).resolve().parents[1] / "docs/rl/laya_variants"
+    control = apply(load_variant(variants / "ops-ladder-post-ac-finite-batch.json"))
+    treatment = apply(load_variant(variants / "ops-postac-research-supply-deficit.json"))
+    assert treatment == (replace(control[0], ops_research_supply_deficit=True), *control[1:])
+    return frozen, facts, research["observation"], ResearchObjective(), treatment[0]
+
+
+def _replay_research_supply(frozen, facts, research, objective, settings):
+    from training.laya_ops_runner import with_economics
+    from training.laya_research import add_research_options, link_research_supply_options, research_supply_deficits
+
+    report, requests = research_supply_deficits(research, facts, objective, None) if (
+        settings.ops_research_supply_deficit) else (None, None)
+    board, history = frozen["board"], frozen["history"]
+    digest = frozen["state"]["observation_digest"]
+    economics = digest["mall_economics"]
+    stock = digest["saved_world"]["provider_stock"]["network"]
+    enabled = {item: True for item, row in facts["recipe_observations"].items() if row["enabled"]}
+    recipes = {item: row for item, row in facts["recipe_observations"].items()
+               if item in enabled and all(p["type"] == "item" for p in row["ingredients"])}
+    menu = compile_options(board, history, facts["tick"], recipes, stock, enabled_recipes=enabled,
+                           transactions=economics["transactions"], research_supply_requests=requests)
+    menu = with_economics(menu, history, economics)
+    menu = add_research_options(menu, board, research, facts, objective)
+    return menu, None if report is None else link_research_supply_options(report, menu)
+
+
+def test_run04_replays_frozen_c2_menu_and_exposes_idle_lab_supply(research_supply_replay):
+    from training.laya_guided_policy import load_preferences
+    from training.laya_clean_runner import ROOT
+
+    frozen, facts, research, objective, settings = research_supply_replay
+    control, absent = _replay_research_supply(frozen, facts, research, objective,
+                                              replace(settings, ops_research_supply_deficit=False))
+    assert absent is None
+    assert control["needs"] == frozen["control_needs"]
+    assert {o["option_id"]: o["features"] for o in control["options"]} == frozen["control_option_features"]
+    policy = GuidedPolicy(frozen["provenance"]["seed"], preferences=load_preferences(ROOT / settings.catalog))
+    state = frozen["state"]
+    rows = policy.distribution(state, control)
+    assert [{k: row[k] for k in frozen["control_distribution"][0]} for row in rows] == frozen["control_distribution"]
+
+    new, report = _replay_research_supply(frozen, facts, research, objective, settings)
+    assert state["observation_digest"]["mission_phase"] == "C2"
+    assert report["lab_capacity"] == {"state": "usable_capacity_unknown", "nominal_units_per_s_at_normal_lab_speed": 1.225,
+                                      "target_units_per_s": .25, "observed_unavailable_labs": 0,
+                                      "total": 21, "working": 0}
+    assert report["lab_report_tick"] == 763329 and report["lab_accessible_provider_stock"] is None
+    packs = report["packs"]
+    assert set(packs) == set(research["technology"]["science_packs"])
+    assert all(p["deficit"] == "absent_production" and p["lab_input_total"] == 0 for p in packs.values())
+    assert packs["automation-science-pack"]["options"] == ["op.produce.automation-science-pack"]
+    assert packs["logistic-science-pack"]["options"] == ["op.produce.logistic-science-pack"]
+    assert packs["chemical-science-pack"]["options"] == ["op.produce.engine-unit"]
+    blue = {p["item"]: p for p in packs["chemical-science-pack"]["missing_inputs"]}
+    assert set(blue) == {"engine-unit", "sulfur"}
+    sulfur = blue["sulfur"]["supplier_missing_inputs"]
+    assert {part["item"] for part in sulfur} == {"petroleum-gas", "water"}
+    assert all(part["observed_provider_stock"] is None for part in sulfur)
+    assert packs["production-science-pack"]["options"] == ["op.produce.productivity-module"]
+    purple = {p["item"]: p for p in packs["production-science-pack"]["missing_inputs"]}
+    assert set(purple) == {"productivity-module", "rail"}
+    assert [p["item"] for p in purple["rail"]["supplier_missing_inputs"]] == ["stone"]
+    original = {o["option_id"]: o for o in control["options"]}
+    updated = {o["option_id"]: o for o in new["options"]}
+    assert all(updated[k] == v for k, v in original.items())
+    assert len(updated) == len(new["options"])
+    assert all(row["probability"] > 0 for row in policy.distribution(state, new))
+    # Guided sampling used one draw for each preceding native decision.
+    for _ in range(frozen["provenance"]["decision"]):
+        policy.rng.random()
+    rng = policy.rng.getstate()
+    assert policy.choose(state, control)["option_id"] == "wait.1800"
+    policy.rng.setstate(rng)
+    assert policy.choose(state, new)["option_id"] == "wait.1800"
+
+
+def test_research_supply_preserves_existing_owned_demand_and_checks_starter_lifecycle(research_supply_replay):
+    frozen, facts, research, objective, settings = research_supply_replay
+    pack = "automation-science-pack"
+    frozen["state"]["observation_digest"]["mall_economics"]["transactions"]["test_pack_bill"] = {
+        "target_item": "test", "missing": {pack: 12}, "stock_levels": {pack: 12}
+    }
+    menu, report = _replay_research_supply(frozen, facts, research, objective, settings)
+    options = [o for o in menu["options"] if o["option_id"] == f"op.produce.{pack}"]
+    assert len(options) == 1 and options[0]["params"]["stock_target"] == 12
+    assert report["packs"][pack]["options"] == [f"op.produce.{pack}"]
+
+    frozen["history"] = [r for r in frozen["history"] if r["params"].get("recipe") != "copper-plate"]
+    menu, report = _replay_research_supply(frozen, facts, research, objective, settings)
+    assert not any(o.get("product") == pack for o in menu["options"])
+    assert report["packs"][pack]["operation_prerequisites"][pack] == {
+        "state": "missing_plate_starters", "items": ["copper-plate"]}
+
+
+def test_reserved_supplier_stock_explains_why_the_finite_operation_is_absent(research_supply_replay):
+    frozen, facts, research, objective, settings = research_supply_replay
+    item = "engine-unit"
+    facts["networks"]["test-provider"] = {"items": {item: 8}, "reserved": {item: 8}}
+    frozen["state"]["observation_digest"]["saved_world"]["provider_stock"]["network"][item] = 8
+    menu, report = _replay_research_supply(frozen, facts, research, objective, settings)
+    pack = report["packs"]["chemical-science-pack"]
+    assert f"op.produce.{item}" not in {option["option_id"] for option in menu["options"]}
+    assert pack["operation_prerequisites"][item] == {
+        "state": "network_stock_gate_satisfied", "network_stock": 8, "stock_target": 2}
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("stocked_elsewhere", "delivery_gap"), ("all_labs_unpowered", "lab_capacity"),
+    ("counter_missing", "telemetry_unknown"), ("stock_survey_missing", "absent_production"),
+    ("historical_production_slow", "production_shortfall"),
+])
+def test_idle_lab_deficit_distinguishes_observation_scopes(research_supply_replay, case, expected):
+    from training.laya_research import add_research_options, link_research_supply_options, research_supply_deficits
+
+    _, facts, obs, objective, _ = research_supply_replay
+    obs["technology"]["science_packs"] = {PACK: 1}
+    facts["production"] = {PACK: 0}
+    obs["labs"].update(total=2, working=0, status_counts={"missing_science_packs": 2})
+    facts["networks"] = {"remote": {"items": {PACK: 4}, "reserved": {PACK: 4}}}
+    measurement = None
+    if case in {"stocked_elsewhere", "all_labs_unpowered"}:
+        facts["networks"]["remote"]["reserved"] = {}
+    if case == "all_labs_unpowered":
+        obs["labs"]["status_counts"] = {"no_power": 2}
+    if case == "counter_missing":
+        facts["production"] = {}
+    if case == "stock_survey_missing":
+        del facts["networks"]
+    if case == "historical_production_slow":
+        facts["production"][PACK] = 15
+        measurement = {"production": {PACK: {"per_second": .1}}}
+    report, requests = research_supply_deficits(obs, facts, objective, measurement)
+    menu = add_research_options({"options": []}, {"needs": [], "targets": {}}, obs, facts, objective)
+    row = link_research_supply_options(report, menu)["packs"][PACK]
+    assert row["deficit"] == expected
+    assert report["lab_accessible_provider_stock"] is None and not requests
+    if case == "stocked_elsewhere":
+        assert row["provider_stock_after_ghost_reservations"] == 4
+        assert row["options"] == ["op.research_labs.reconcile"]
+    if case == "counter_missing":
+        assert row["configured_producers"] is None and row["production_count"] is None
+        assert row["provider_stock_after_ghost_reservations"] == 0 and row["options"] == []
+    if case == "stock_survey_missing":
+        assert row["provider_stock_after_ghost_reservations"] is None
+        assert row["first_prerequisite"] == "provider_stock_unknown"
+
+
+@pytest.mark.parametrize("case, expected", [("stale", "telemetry_unknown"), ("wrong_force", "telemetry_unknown"),
+                                            ("working", "labs_working"), ("other_target", "target_not_running"),
+                                            ("no_labs", "no_occupied_labs")])
+def test_research_supply_inactive_outside_idle_scoped_target(research_supply_replay, case, expected):
+    from training.laya_research import research_supply_deficits
+
+    _, facts, obs, objective, _ = research_supply_replay
+    if case == "stale":
+        facts["tick"] += 1
+    if case == "wrong_force":
+        obs["force"] = "enemy"
+    if case == "other_target":
+        obs["current"] = "automation"
+    if case == "working":
+        obs["labs"]["working"] = 1
+    if case == "no_labs":
+        obs["labs"].update(total=0, working=0)
+    report, requests = research_supply_deficits(obs, facts, objective, None)
+    assert report["state"] == expected and not report["packs"] and not requests

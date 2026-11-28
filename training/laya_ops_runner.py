@@ -42,6 +42,7 @@ from training.laya_factory_status import STATUS_BUCKETS, compact_status, compile
 from training.laya_mall_slots import obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_mall_slots import FLUIDS
+from training.laya_research import link_research_supply_options, research_supply_deficits
 from training.laya_chain_facts import (ConsumerObservation, consumer_choices,
                                       committed_chain_facts, production_service_items)
 from training.laya_phase_acceptance import LayaC6Acceptance, ops_phase_reached
@@ -1152,7 +1153,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
                     *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
-                    scale_oil: bool = False, force_extend: bool = False) -> dict:
+                    scale_oil: bool = False, force_extend: bool = False,
+                    research_supply_requests: Mapping | None = None) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1356,17 +1358,34 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                 and plates_in(item, recipes or {}) <= started):
             demand = demands.setdefault(item, {"target": 1, "missing": 0, "parents": []})
             demand["capability"] = True
+    research_refusals = {}
+    research_recipes = (recipes or {}) if enabled_recipes is None else enabled_recipes
+    for item, request in (research_supply_requests or {}).items():
+        if item in demands or item in PLATES:
+            continue  # Preserve the existing operation and its owned demand.
+        if not research_recipes.get(item):
+            research_refusals[item] = {"state": "recipe_not_admitted"}
+            continue
+        missing_plates = plates_in(item, recipes or {}) - started
+        if missing_plates:
+            research_refusals[item] = {"state": "missing_plate_starters", "items": sorted(missing_plates)}
+            continue
+        demands[item] = {"target": request["target"], "missing": 0, "parents": [],
+                         "capability": request["standing"], "summary": f"produce {item} for research supply"}
     for item, demand in demands.items():
         # The tooling's stock_target is a network level (the mall's stock gate), not a delta: asking for the
         # bare shortage gated a drill cell at 4 while the network held 6 and the starter needed 8.
         have = int((stock or {}).get(item, 0))
         target, missing = demand["target"], demand["missing"]
         if have >= target and not demand["capability"] and not demand.get("transactions"):
+            if research_supply_requests and item in research_supply_requests:
+                research_refusals[item] = {"state": "network_stock_gate_satisfied",
+                                           "network_stock": have, "stock_target": target}
             continue  # Made since the failure: retrying the blocked operation is the next step, not more stock.
         options.append({
             "option_id": f"op.produce.{item}", "family": "produce", "product": item, "need_id": f"stock:{item}",
-            "summary": f"produce {item} (short {missing})", "params": {"item": item, "stock_target": target,
-                                                                          **({"finite": False} if demand["capability"] else {})},
+            "summary": demand.get("summary", f"produce {item} (short {missing})"),
+            "params": {"item": item, "stock_target": target, **({"finite": False} if demand["capability"] else {})},
             # Items a goal plate's operation is blocked on serve that goal.
             "features": {"last_code": codes.get(("produce", item), "new"), "shortage": missing,
                          "prerequisite_for": sorted(demand["parents"]),
@@ -1458,7 +1477,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     needs = sorted({o["need_id"] for o in options})
     return {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
                                                                           if o["need_id"] == n]} for n in needs],
-            "options": options, "shortfalls": short}
+            "options": options, "shortfalls": short,
+            **({"research_supply_refusals": research_refusals} if research_refusals else {})}
 
 
 # What a restarted controller must know about the world it inherits: which plates have starters, foundations or
@@ -1677,6 +1697,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_reconcile_superseded_pipe_claim", settings.ops_reconcile_superseded_pipe_claim),
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
+            ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
@@ -1929,6 +1950,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         from orchestrator.operation_observation import assembler_utilization
         economics["utilization"] = assembler_utilization(facts, economics)
         economics["starters"] = getattr(session, "starter_facts", None)
+        supply_report, supply_requests = None, None
+        if objective and settings.ops_research_supply_deficit and not measurement_only:
+            supply_report, supply_requests = research_supply_deficits(research, facts, objective, measurement)
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -1937,7 +1961,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               filter_fluid_shortages=(settings.ops_solid_fluid_filter or
                                                   getattr(session, "filter_fluid_shortages_enabled", False)),
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
-                                              scale_oil=settings.ops_scale_oil, force_extend=force_extend is True),
+                                              scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
+                                              research_supply_requests=supply_requests),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
         if settings.production_service:
             menu = add_c6_consumer_options(menu, phase, facts)
@@ -1989,6 +2014,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 "observation": research, "objective": objective.brief(),
                 "feature_sample": decision_research_sample(research, facts, objective),
             }
+            if supply_report is not None:
+                state["observation_digest"]["research"]["supply_deficit"] = link_research_supply_options(supply_report, menu)
         if settings.decision_wait_schedule != "off":
             state["observation_digest"]["decision_pacing"] = {
                 "schedule": settings.decision_wait_schedule, "clock": "elapsed_game_ticks",
