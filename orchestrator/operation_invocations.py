@@ -7,6 +7,8 @@ import os
 import re
 import tempfile
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from orchestrator import live_base
@@ -15,6 +17,10 @@ from planners.plan_validation import validate_build_plan
 
 class ReadbackRequired(RuntimeError):
     """Prior dispatch provenance is unknown; mutation requires correlated readback."""
+
+
+def plan_sha256(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def _valid_ack(report):
@@ -83,6 +89,8 @@ class Invocations:
         # or finished without eligible placement submissions need no repeated RCON surveys.
         self._observed_complete = set()
         self._ineligible_finished = set()
+        self._selected_record = ContextVar('selected_invocation', default=None)
+        self._pipe_transfer = ContextVar('pending_pipe_transfer', default=None)
         self._check_directory()
         parents = []
         parent = self.directory
@@ -131,6 +139,44 @@ class Invocations:
         self.save(record)
         return record
 
+    @contextmanager
+    def capture_submissions(self, record, bridge):
+        """Bind selected submissions to a single durable invocation."""
+        token = self._selected_record.set(record)
+        original = bridge.build_layout
+        bridge.build_layout = lambda authorization, plan, *args, **kwargs: self.submit(
+            record, original, authorization, plan, *args, **kwargs)
+        try:
+            yield
+        finally:
+            bridge.build_layout = original
+            self._selected_record.reset(token)
+
+    @contextmanager
+    def capture_pipe_transfer(self, bridge, plan, claim):
+        """Retain the exact guarded promotion, including when upkeep selected it."""
+        token = self._pipe_transfer.set({'plan_sha256': plan_sha256(plan), 'claim': claim})
+        try:
+            if self._selected_record.get() is not None:
+                yield
+            else:
+                record = self.begin('maintain_pipe_transfer', {})
+                with self.capture_submissions(record, bridge):
+                    yield
+                record['finished'] = True
+                self.save(record)
+        finally:
+            self._pipe_transfer.reset(token)
+
+    def record_pipe_claim_retirement(self, proof):
+        """Persist the exact authorization before the ledger can reuse the project ID."""
+        record = self._selected_record.get()
+        if record is None:
+            return False
+        record.setdefault('pipe_claim_retirement_authorizations', []).append(copy.deepcopy(proof))
+        self.save(record)
+        return True
+
     def _load_cached(self, path):
         stat = path.stat()
         key = (stat.st_mtime_ns, stat.st_size)
@@ -163,6 +209,9 @@ class Invocations:
     def submit(self, record, call, authorization, plan, *args, **kwargs):
         self.require_clear()
         entry = {'authorization': copy.deepcopy(authorization), 'plan': copy.deepcopy(plan), 'dispatch': 'uncertain'}
+        transfer = self._pipe_transfer.get()
+        if transfer is not None and transfer['plan_sha256'] == plan_sha256(plan):
+            entry['pipe_transfer'] = copy.deepcopy(transfer)
         record['submissions'].append(entry)
         self.save(record)  # Durable before dispatch, including an interrupted call.
         result = call(authorization, plan, *args, **kwargs)
@@ -195,9 +244,15 @@ class Invocations:
             record, _uncertain = self._load_cached(path)
             for index, entry in enumerate(record['submissions']):
                 if entry['dispatch'] == 'returned':
-                    yield {"operation_id": record['operation_id'], "submission": index,
-                           "plan": copy.deepcopy(entry['plan']),
-                           "report": copy.deepcopy(entry.get('report') or self._report(entry['receipt']))}
+                    report = entry.get('report')
+                    if report is None and 'pipe_transfer' not in entry:
+                        report = self._report(entry['receipt'])
+                    result = {"operation_id": record['operation_id'], "submission": index,
+                              "plan": copy.deepcopy(entry['plan']),
+                              "report": copy.deepcopy(report)}
+                    if 'pipe_transfer' in entry:
+                        result['pipe_transfer'] = copy.deepcopy(entry['pipe_transfer'])
+                    yield result
 
     def observe(self, client):
         for path in sorted(self.directory.glob('*.json')):

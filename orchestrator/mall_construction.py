@@ -5,9 +5,12 @@ from __future__ import annotations
 import copy
 
 from orchestrator import live_base, mall_control
-from orchestrator.configuration_preconditions import supports_unconfigured_recipe_preconditions
+from orchestrator.configuration_preconditions import (
+    supports_configuration_preconditions, supports_unconfigured_recipe_preconditions,
+)
 from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
 from orchestrator.mall_builder import compact_cell_machine_positions, locate_mall_cell, _configure_built_mall_recipes
+from orchestrator.operation_invocations import plan_sha256
 from planners.mall_layout import recipe_group_name
 from planners.stock_gating import gate_matches
 
@@ -23,6 +26,105 @@ def _acknowledged(entry):
                     for key in ('failed_placements', 'recipe_failures')))
 
 
+def _pipe_claim_history(invocations, project):
+    """Latest acknowledged placement and recipe change at the original slot."""
+    claim = project.compact_cell
+    (position,) = compact_cell_machine_positions(claim.allocation)
+    owner_phase = 'paired_mall_' + project.target_item
+    placement = transfer = None
+    for entry in invocations.returned_plans():
+        for phase in entry['plan']['phases']:
+            for action in phase['actions']:
+                if 'position' not in action or _position(action) != position:
+                    continue
+                kind = action['action_type']
+                places = kind in {'place_entity', 'place_ghost', 'remove_entity'}
+                changes_recipe = kind == 'configure_entity' and ('recipe' in action or 'release_cell' in action)
+                if not (places or changes_recipe):
+                    continue
+                report = entry.get('report')
+                if not isinstance(report, dict) or type(report.get('tick')) is not int:
+                    return None, None
+                tick = report['tick']
+                previous = placement if places else transfer
+                if previous is not None and tick == previous[0]:
+                    return None, None
+                if previous is None or tick > previous[0]:
+                    if places:
+                        placement = tick, entry, phase, action
+                    else:
+                        transfer = tick, entry, phase, action
+    if (placement is None or not _acknowledged(placement[1]) or placement[2]['name'] != owner_phase
+            or placement[3]['action_type'] not in {'place_entity', 'place_ghost'}
+            or placement[3]['entity'] not in live_base.ASSEMBLER_TIERS):
+        return None, None
+    return placement, transfer
+
+
+def _pipe_claim_identity(invocations, surface, force, project, placement):
+    tick, entry, _, _ = placement
+    return {'episode_id': invocations.episode_id, 'scope': {'surface': surface, 'force': force},
+            'project_id': project.project_id, 'project_sequence': project.sequence,
+            'target_item': project.target_item, 'compact_cell': project.compact_cell.to_dict(),
+            'placement': {'operation_id': entry['operation_id'], 'submission': entry['submission'], 'tick': tick}}
+
+
+def _pipe_cell(client, surface, force, machine, requester):
+    position = _position(machine)
+    cells = live_base.mall_gate_survey(client, surface, force, position=position)
+    matches = [cell for cell in cells if tuple(cell['position']) == position
+               and cell['entity'] == machine['entity'] and cell['surface'] == surface and cell['force'] == force
+               and type(cell['unit_number']) is int and cell['unit_number'] > 0]
+    if len(matches) != 1:
+        return None
+    cell, = matches
+    chests = [chest for chest in cell['requesters'] if tuple(chest['position']) == requester
+              and chest['force'] == force and type(chest['unit_number']) is int and chest['unit_number'] > 0
+              and isinstance(chest['groups'], list) and all(isinstance(group, str) and group for group in chest['groups'])]
+    if len(chests) != 1:
+        return None
+    return cell, chests[0]
+
+
+def guard_pipe_promotion(client, invocations, surface, force, project, loan, plan):
+    """Bind the existing promotion action to queried units before native dispatch."""
+    try:
+        if (surface, force) != ('nauvis', 'player') or not supports_configuration_preconditions(client):
+            return None
+        placement, _ = _pipe_claim_history(invocations, project)
+        if placement is None:
+            return None
+        phase, = plan['phases']
+        requester, machine, provider = phase['actions']
+        if (machine['entity'] != placement[3]['entity'] or _position(machine) != loan.machine_position
+                or _position(requester) != loan.requester_position):
+            return None
+        observation = _pipe_cell(client, surface, force, machine, loan.requester_position)
+        if observation is None:
+            return None
+        cell, chest = observation
+        if (cell['recipe'] != loan.current_recipe or cell.get('gate') is None
+                or type(cell['circuit_enabled']) is not bool):
+            return None
+        groups = chest['groups']
+        if loan.proposed:
+            original_groups = {recipe_group_name(loan.original_recipe), recipe_group_name(loan.original_recipe, loan.side)}
+            if (not original_groups.intersection(groups)
+                    or any(group.startswith('mall-bootstrap:') for group in groups)):
+                return None
+        elif loan.live_group not in groups:
+            return None
+        identity = _pipe_claim_identity(invocations, surface, force, project, placement)
+        guard = _guard({**cell, 'requester_position': chest['position'],
+                        'requester_unit_number': chest['unit_number'], 'groups': sorted(groups)})
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError):
+        return None
+    # The native executor rechecks each action immediately before applying it.
+    # Check the old requester groups before the following action changes them.
+    phase['actions'] = [{**machine, 'configuration_preconditions': guard}, requester, provider]
+    return identity
+
+
 def pipe_transfer_readback(client, invocations, surface, force, project):
     """Prove a dispatched paired cell was permanently transferred to pipe."""
     claim = project.compact_cell
@@ -33,40 +135,22 @@ def pipe_transfer_readback(client, invocations, surface, force, project):
     (x, y), side = claim.allocation
     requester = (x + 4.5, y + 1.5)
     group = recipe_group_name('pipe', side)
-    owner_phase = 'paired_mall_' + project.target_item
     try:
-        placement = transfer = None
-        for entry in invocations.returned_plans():
-            for phase in entry['plan']['phases']:
-                for action in phase['actions']:
-                    if 'position' not in action or _position(action) != position:
-                        continue
-                    kind = action['action_type']
-                    places = kind in {'place_entity', 'place_ghost', 'remove_entity', 'remove_ghost'}
-                    changes_recipe = kind == 'configure_entity' and (
-                        'recipe' in action or 'release_cell' in action)
-                    if not (places or changes_recipe):
-                        continue
-                    if not _acknowledged(entry):
-                        return None
-                    tick = entry['report']['tick']
-                    if places and placement is not None and tick == placement[0]:
-                        return None
-                    if changes_recipe and transfer is not None and tick == transfer[0]:
-                        return None
-                    if places and (placement is None or tick > placement[0]):
-                        placement = tick, phase, action
-                    if changes_recipe and (transfer is None or tick > transfer[0]):
-                        transfer = tick, entry, phase, action
-        if not placement or not transfer or placement[0] >= transfer[0]:
+        placement, transfer = _pipe_claim_history(invocations, project)
+        if not placement or not transfer or placement[0] >= transfer[0] or not _acknowledged(transfer[1]):
             return None
-        _, original_phase, original_machine = placement
+        _, _, original_phase, original_machine = placement
         tick, entry, phase, machine = transfer
-        if (original_phase['name'] != owner_phase
-                or original_machine['action_type'] not in {'place_entity', 'place_ghost'}
-                or original_machine['entity'] not in live_base.ASSEMBLER_TIERS
-                or phase['name'] != 'promote_bootstrap_loan_pipe' or machine.get('recipe') != 'pipe'
+        if (phase['name'] != 'promote_bootstrap_loan_pipe' or machine.get('recipe') != 'pipe'
                 or machine['entity'] != original_machine['entity']):
+            return None
+        identity = _pipe_claim_identity(invocations, surface, force, project, placement)
+        if entry.get('pipe_transfer') != {'claim': identity, 'plan_sha256': plan_sha256(entry['plan'])}:
+            return None
+        guard = machine['configuration_preconditions']
+        if (_position(guard['requester']) != requester
+                or type(guard['unit_number']) is not int or guard['unit_number'] <= 0
+                or type(guard['requester']['unit_number']) is not int or guard['requester']['unit_number'] <= 0):
             return None
         if not any(a.get('entity') == 'requester-chest' and _position(a) == requester
                    and any(s.get('group') == group for s in a.get('logistic_sections', []))
@@ -79,21 +163,18 @@ def pipe_transfer_readback(client, invocations, surface, force, project):
         if (not construction['required'] or construction['required'] != construction['installed']
                 or construction['pending'] or construction['unplaced']):
             return None
-        live_cells = live_base.mall_gate_survey(client, surface, force)
-        for cell in live_cells:
-            if (tuple(cell['position']) != position or cell['entity'] != machine['entity']
-                    or cell['surface'] != surface or cell['force'] != force or cell['recipe'] != 'pipe'
-                    or type(cell['unit_number']) is not int or cell['unit_number'] <= 0):
-                continue
-            for chest in cell['requesters']:
-                if (tuple(chest['position']) != requester or chest['force'] != force
-                        or type(chest['unit_number']) is not int or chest['unit_number'] <= 0):
-                    continue
-                loans = [parse_bootstrap_loan_group(g) for g in chest['groups'] if g.startswith('mall-bootstrap:')]
-                if group in chest['groups'] and all(tag is not None and tag[4] != side for tag in loans):
-                    return {'operation_id': entry['operation_id'], 'promotion_tick': tick,
-                            'machine_position': list(position), 'unit_number': cell['unit_number'],
-                            'requester_unit_number': chest['unit_number']}
+        observation = _pipe_cell(client, surface, force, machine, requester)
+        if observation is None:
+            return None
+        cell, chest = observation
+        loans = [parse_bootstrap_loan_group(g) for g in chest['groups'] if g.startswith('mall-bootstrap:')]
+        if (cell['recipe'] == 'pipe' and cell['unit_number'] == guard['unit_number']
+                and chest['unit_number'] == guard['requester']['unit_number']
+                and group in chest['groups'] and all(tag is not None and tag[4] != side for tag in loans)):
+            return {'claim': identity, 'operation_id': entry['operation_id'], 'submission': entry['submission'],
+                    'promotion_tick': tick, 'promotion_plan_sha256': entry['pipe_transfer']['plan_sha256'],
+                    'machine_position': list(position), 'requester_position': list(requester),
+                    'unit_number': cell['unit_number'], 'requester_unit_number': chest['unit_number']}
     except (KeyError, TypeError, ValueError, RuntimeError, OSError):
         return None
     return None

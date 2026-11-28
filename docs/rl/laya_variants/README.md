@@ -86,10 +86,13 @@ What a variant may change:
   adds guarded reconciliation to [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
   When a dispatched paired-mall donor's original slot is unavailable, its
   construction hold can be retired after the native journal confirms both the
-  donor placement and the permanent pipe transfer at that exact position.
-  Readback must show the original placed hardware installed and a standing
-  pipe recipe and requester group with no loan on that side. The normal
-  allocator then prices the donor's next legal site. In chestbridge seed
+  donor placement and a guarded permanent pipe transfer at that exact position.
+  The promotion compares the surveyed assembler and requester unit IDs in the
+  executor and stores the guard with the acknowledged submission. Readback must
+  show both IDs still match, the original placed hardware is installed, and the
+  standing pipe recipe and requester group have no loan on that side.
+  The reconciliation invocation durably records its authorization before the
+  allocator can reuse the old project ID. In chestbridge seed
   95459 the standard arm converted its electric-furnace cell to pipe and
   subsequently blocked nine purple selections on that obsolete claim. The
   arm logs `COMPACT PIPE TRANSFER VERIFIED` with the retired owner and

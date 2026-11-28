@@ -8,7 +8,7 @@ import hashlib
 import math
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -8238,10 +8238,28 @@ def _submit_bootstrap_loan(
                 ),
             )
             plan["surface"], plan["force"] = surface, force
-            _submit(
-                client, bridge, surface, plan,
-                "promote_bootstrap_loan_pipe", emit,
-            )
+            capture = nullcontext()
+            if _session_lever("reconcile_superseded_pipe_claim"):
+                from orchestrator.mall_construction import guard_pipe_promotion
+                ledger = _MATERIAL_RESERVATION_LEDGER
+                invocations = getattr(bridge, "operation_invocations", None)
+                if ledger is not None and invocations is not None and ledger.episode_id == invocations.episode_id:
+                    allocation = (_loan_cell_origin(loan), loan.side)
+                    donors = [
+                        project for project in ledger.projects.values()
+                        if project.target_item == loan.original_recipe and ledger.project_is_active(project.project_id)
+                        and project.compact_cell is not None and project.compact_cell.dispatch_started
+                        and project.compact_cell.allocation == allocation
+                    ]
+                    if len(donors) == 1:
+                        identity = guard_pipe_promotion(client, invocations, surface, force, donors[0], loan, plan)
+                        if identity is not None:
+                            capture = invocations.capture_pipe_transfer(bridge, plan, identity)
+            with capture:
+                _submit(
+                    client, bridge, surface, plan,
+                    "promote_bootstrap_loan_pipe", emit,
+                )
             _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
             _MALL_REFRESH_SIGNATURES.clear()
             _BOOTSTRAP_SHARED_PROVIDER_ITEMS.add("pipe")
@@ -9592,10 +9610,10 @@ def _reserve_compact_mall_project(
                 break
             if _session_lever("reconcile_superseded_pipe_claim") and item in _PIPE_PERMANENT_DONORS:
                 from orchestrator.mall_construction import pipe_transfer_readback
-                proof = pipe_transfer_readback(
-                    client, getattr(bridge, "operation_invocations", None), surface, force, pending,
-                )
-                if proof is not None:
+                invocations = getattr(bridge, "operation_invocations", None)
+                proof = (pipe_transfer_readback(client, invocations, surface, force, pending)
+                         if invocations is not None and ledger.episode_id == invocations.episode_id else None)
+                if proof is not None and invocations.record_pipe_claim_retirement(proof):
                     ledger.fail(pending.project_id)
                     active_projects.remove(pending)
                     emit(f"  COMPACT PIPE TRANSFER VERIFIED: superseded reservation "
