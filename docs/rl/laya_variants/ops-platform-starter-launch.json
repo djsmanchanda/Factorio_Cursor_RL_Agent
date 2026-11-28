@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-platform-starter-launch",
+  "description": "Offers funded rocket-part feeds and a paid native first Space Age platform launch on eligible disposable worlds.",
+  "settings": {
+    "ops_rocket_feed": true,
+    "ops_platform_starter_launch": true
+  }
+}

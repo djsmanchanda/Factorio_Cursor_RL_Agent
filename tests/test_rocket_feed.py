@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orchestrator import rocket_feed
+from orchestrator import platform_starter_launch, rocket_feed
 from orchestrator.work_state import WorkStateSignal
 from training.laya_rocket_feed import add_rocket_feed_options
 
@@ -73,7 +73,8 @@ script.on_init(function()
   assert(hardware.insert{name='inserter',count=3}==3)
   for _, pair in ipairs({{-3.5,'processing-unit'},{0.5,'low-density-structure'},{3.5,'rocket-fuel'}}) do
     local x,name=pair[1],pair[2]
-    create(s,f,'steel-chest',x,-5.5)
+    local chest=create(s,f,'steel-chest',x,-5.5)
+    if flight then assert(chest.insert{name=name,count=49}==49) end
     create(s,f,'inserter',x,-6.5,defines.direction.north)
     local machine=create(s,f,'assembling-machine-3',x,-8.5)
     machine.set_recipe(name)
@@ -85,13 +86,26 @@ script.on_init(function()
       end
     end
   end
+  if flight then
+    silo.use_transitional_requests=false
+    create(s,f,'substation',7,7)
+    create(s,f,'inserter',0.5,5.5,defines.direction.south)
+    storage.pack_machine=create(s,f,'assembling-machine-3',0.5,7.5)
+    local name='space-platform-starter-pack'
+    storage.pack_machine.set_recipe(name)
+    for _, ingredient in pairs(f.recipes[name].ingredients) do
+      assert(storage.pack_machine.insert{name=ingredient.name,count=ingredient.amount}==ingredient.amount)
+    end
+    assert(#f.platforms==0 and not f.technologies['space-platform'].researched)
+  end
 end)
 """
 
 
 @pytest.mark.integration
 @pytest.mark.lua
-def test_shipped_space_age_engine_bot_builds_feed_and_crafts_first_part(tmp_path, monkeypatch):
+@pytest.mark.parametrize('flight', [False, True], ids=['first-part', 'platform-flight'])
+def test_shipped_space_age_engine_bot_builds_feed_and_crafts_rocket(tmp_path, monkeypatch, flight):
     runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.25"
     binary = os.getenv("FACTORIO_ROCKET_BINARY", str(runtime / "bin/x64/factorio"))
     if not shutil.which(binary):
@@ -141,11 +155,13 @@ script.on_nth_tick(3600,function(e)
   survey(storage.silo.unit_number)
 end)
 """
-    (package / "control.lua").write_text(control)
+    if flight:
+        control += _launch_control()
+    (package / "control.lua").write_text(f'local flight={str(flight).lower()}\n' + control)
     base = [binary, "--config", str(tmp_path / "config.ini"), "--mod-directory", str(package.parent)]
     save = str(tmp_path / "fixture.zip")
     for args in (["--create", save, "--map-gen-seed", "1"],
-                 ["--benchmark", save, "--benchmark-ticks", "3601", "--benchmark-runs", "1"]):
+                 ["--benchmark", save, "--benchmark-ticks", "24001" if flight else "3601", "--benchmark-runs", "1"]):
         run = subprocess.run(base + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, timeout=60)
         assert run.returncode == 0, run.stdout[-5000:]
@@ -162,7 +178,7 @@ end)
     row = rocket_feed._candidate(live_silo, start["ingredients"])
     assert row.get("plan") == plan, (row, start)
     assert layout["placed_ghosts"] == 3 and layout["placed_entities"] == 0, layout
-    assert finish["silos"][0]["parts"] == 1, finish
+    assert finish["silos"][0]["parts"] >= 1 if flight else finish["silos"][0]["parts"] == 1, finish
     assert finish["silos"][0]["required"] == 50
 
     # Exercise the Python operation with those engine readbacks and the real layout acknowledgement.
@@ -177,4 +193,75 @@ end)
     session = SimpleNamespace(client=client, bridge=SimpleNamespace(build_layout=submit), emit=None)
     monkeypatch.setattr(rocket_feed, "assert_affordable", lambda *args: None)
     result = rocket_feed.advance(session, silo_unit=live_silo["unit"], selection=row["selection"])
-    assert result["code"] == "rocket_parts_advanced" and result["details"]["parts_after"] == 1
+    assert result["code"] == "rocket_parts_advanced" and result["details"]["parts_after"] == finish["silos"][0]["parts"]
+    if flight:
+        _assert_platform_flight(records, live_silo['unit'])
+
+
+def _launch_control():
+    return '''
+local launch_reply
+local function launch_probe(selected, dispatch, platform_name)
+  local rcon={print=function(value) launch_reply=helpers.json_to_table(value) end}
+''' + platform_starter_launch._LUA + '''
+  return launch_reply
+end
+local function write(kind, value) log(kind..' '..helpers.table_to_json(value)) end
+local function consumption(silo)
+  local stats=silo.force.get_item_production_statistics(silo.surface)
+  local counts={}
+  for _,name in pairs({'processing-unit','low-density-structure','rocket-fuel',
+      'space-platform-foundation','steel-plate'}) do
+    counts[name]=stats.get_output_count(name)
+  end
+  return counts
+end
+script.on_event(defines.events.on_rocket_launched,function(e)
+  write('PAID_ROCKET_FLIGHT',{silo=e.rocket_silo.unit_number,tick=e.tick})
+end)
+script.on_nth_tick(60,function(e)
+  if e.tick==0 or storage.finished then return end
+  local silo=storage.silo
+  local report=launch_probe(silo.unit_number,false)
+  if e.tick==2460 then write('PAID_ROCKET_EARLY',launch_probe(silo.unit_number,true,'too early')) end
+  if e.tick%2400==0 then write('PAID_ROCKET_PROGRESS',report) end
+  if report.error then error(report.error) end
+  if not storage.ordered and report.silos[1].code=='platform_launch_available' then
+    assert(storage.pack_machine.products_finished==1)
+    local order=launch_probe(silo.unit_number,true,''' + json.dumps(platform_starter_launch.PLATFORM_NAME) + ''')
+    order.consumed=consumption(silo)
+    write('PAID_ROCKET_ORDER',order)
+    assert(order.ordered,order.error or order.code)
+    storage.ordered=order.ordered_platform
+  end
+  if storage.ordered and report.platforms[1] and report.platforms[1].hub and report.platform_researched then
+    storage.finished=true
+    local hub=silo.force.platforms[storage.ordered].hub
+    report.foundation=hub.surface.count_tiles_filtered{name='space-platform-foundation'}
+    report.duplicate=launch_probe(silo.unit_number,true,'duplicate').code
+    write('PAID_ROCKET_PLATFORM',report)
+  end
+end)
+'''
+
+
+def _assert_platform_flight(records, silo_unit):
+    early, = records('PAID_ROCKET_EARLY ')
+    assert early['code'] == 'platform_rocket_not_ready' and not early['platforms'], early
+    assert records('PAID_ROCKET_ORDER '), records('PAID_ROCKET_PROGRESS ')
+    order, = records('PAID_ROCKET_ORDER ')
+    rocket, = order['silos']
+    assert rocket['rockets_built'] == 1 and rocket['required'] == 50 and rocket['pack'] == 1, order
+    assert order['consumed'] == {'processing-unit': 70, 'low-density-structure': 50, 'rocket-fuel': 50,
+                                 'space-platform-foundation': 60, 'steel-plate': 22}, order
+    launched, = records('PAID_ROCKET_FLIGHT ')
+    assert launched['silo'] == silo_unit and launched['tick'] > order['tick']
+    arrived, = records('PAID_ROCKET_PLATFORM ')
+    assert arrived['tick'] >= launched['tick']
+    assert arrived['foundation'] == 100 and arrived['duplicate'] == 'platform_already_requested', arrived
+    replies = iter([order, arrived])
+    client = SimpleNamespace(command=lambda _cmd: json.dumps(next(replies)))
+    receipt = platform_starter_launch.launch(SimpleNamespace(client=client), silo_unit=silo_unit)
+    assert receipt['details']['rocket_launches_after'] == 1
+    assert receipt['details']['location'] == 'nauvis'
+    assert receipt['details']['platform_index'] == order['ordered_platform']

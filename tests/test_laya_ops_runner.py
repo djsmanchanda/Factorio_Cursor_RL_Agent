@@ -801,7 +801,11 @@ def test_an_observed_ready_foundation_offers_its_starter_retirement_after_a_wait
 
 
 @pytest.mark.integration
-def test_rocket_feed_variant_offers_the_shared_operation(tmp_path):
+@pytest.mark.parametrize("family,variant,code", [
+    ("rocket_feed", "ops-rocket-feed", "rocket_feed_available"),
+    ("platform_starter_launch", "ops-platform-starter-launch", "platform_launch_available"),
+])
+def test_rocket_progression_variants_offer_the_shared_operation(tmp_path, family, variant, code):
     from orchestrator.rocket_feed import _construction_plan
     from training.laya_variants import apply, load_variant
 
@@ -815,15 +819,19 @@ def test_rocket_feed_variant_offers_the_shared_operation(tmp_path):
                 "missing": {"rocket-fuel": 1},
             }]}
 
+        def platform_starter_launch_observation(self):
+            assert self.platform_starter_launch_enabled
+            return {"tick": 1000, "silos": [{"unit": 7, "code": "platform_launch_available"}]}
+
     class ChooseFeed(GuidedPolicy):
         def choose(self, state, menu):
-            assert state["observation_digest"]["rocket_feed"]["silos"][0]["code"] == "rocket_feed_available"
-            feed, = [o for o in menu["options"] if o["family"] == "rocket_feed"]
+            assert state["observation_digest"][family]["silos"][0]["code"] == code
+            feed, = [o for o in menu["options"] if o["family"] == family]
             return {"option_id": feed["option_id"], "need_id": feed["need_id"], "probability": 1, "rules": []}
 
-    settings, _, _ = apply(load_variant("docs/rl/laya_variants/ops-rocket-feed.json"))
+    settings, _, _ = apply(load_variant(f"docs/rl/laya_variants/{variant}.json"))
     session = Session()
     summary = run(FakeWorld(), ChooseFeed(1), journal=tmp_path / "journal.jsonl", decisions=1,
                   measure_ticks=300, seed=1, run_id="rocket", session=session, settings=settings)
-    assert session.calls == [("rocket_feed", {"silo_unit": 7, "selection": "live-selection"})]
-    assert summary["effective_mission"]["optional_operations"] == ["rocket_feed"]
+    assert session.calls == [(family, {"silo_unit": 7, **({"selection": "live-selection"} if family == "rocket_feed" else {})})]
+    assert family in summary["effective_mission"]["optional_operations"]

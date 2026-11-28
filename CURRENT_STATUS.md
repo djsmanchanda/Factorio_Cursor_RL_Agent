@@ -330,3 +330,7 @@ Four disposable worlds ran at `383549c3` from one C6 save and policy seed. Both 
 ## 2026-11-29 04:56 IST — physical rocket-feed candidate
 
 The opt-in Laya operation funds direct inserter ghosts for a researched, powered, installed Space Age silo with adjacent recipe stock. An isolated Factorio 2.1.25 benchmark bot-built all three feeds and moved the silo's native count from zero to one from ingredients made by native assemblers. The benchmark started with research, equipment, precursor stock and construction supplies. Enable in a new disposable Python runner with the [rocket-feed variant](docs/rl/laya_variants/ops-rocket-feed.json). [Operation and evidence](docs/deterministic/rocket_feed.md)
+
+## 2026-11-29 05:08 IST — first paid Space Age platform candidate
+
+In the bounded native 2.1.25 fixture, funded bot-built inserters physically delivered all 50 ingredient sets and a native assembler built a paid starter pack. The guarded launch at tick 12,720 fired the native launch event at 13,882 and yielded one hub over Nauvis at 14,400. The fixture seeded research, hardware, 49 units per rocket ingredient, and precursor and starter-pack inputs. Enable the [launch variant](docs/rl/laya_variants/ops-platform-starter-launch.json) in a fresh disposable Python runner. [Engine evidence and scope](docs/deterministic/rocket_feed.md#first-paid-platform-launch)
