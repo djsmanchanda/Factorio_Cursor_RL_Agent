@@ -105,11 +105,18 @@ def test_acceptance_names_the_checks_that_block_each_milestone(tmp_path, monkeyp
     session.close = lambda: None
     run(object(), object(), journal=tmp_path / "journal.jsonl", decisions=0, measure_ticks=600, seed=1,
         run_id="checks", session=session, emit=lambda line: None)
-    record = json.loads((tmp_path / "journal.jsonl").read_text().splitlines()[0])
-    assert record["checks"]["C1"]["failed"] == ["stone_starter_ready"]
-    assert record["foundations"]["iron"] == {"tick": 60, "observation": None, "ready": None}
-    observed = record["foundations"]["stone"]["observation"]
+    rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
+    acceptance = [row for row in rows if row["event"] == "acceptance"]
+    assert [record["at"] for record in acceptance] == ["start", "end"]
     expected = {"name": "stone", "machine_count": 6, "healthy": False, "producing": False, "output_count": 2200}
-    assert {key: observed[key] for key in expected} == expected
-    assert observed["counter_basis"] is None
-    assert record["foundations"]["stone"]["ready"] is False
+    for record in acceptance:
+        assert record["statuses"]["C0"] == "passed"
+        assert record["statuses"]["C1"] == "failed"
+        assert "C0" not in record["checks"]
+        assert record["checks"]["C1"] == session.acceptance_checks["C1"]
+        assert record["foundations"]["iron"] == {"tick": 60, "observation": None, "ready": None}
+        stone = record["foundations"]["stone"]
+        observed = stone["observation"]
+        assert {key: observed[key] for key in expected} == expected
+        assert observed["counter_basis"] is None
+        assert stone["tick"] == 60 and stone["ready"] is False
