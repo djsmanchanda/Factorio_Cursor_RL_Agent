@@ -1,0 +1,739 @@
+{
+  "provenance": {
+    "run": "C0-guided_reference-s98807-s98807-1795850650",
+    "seed": 98807,
+    "decision": 760,
+    "tick": 763332,
+    "phase": "C2",
+    "freeze": "849c713343364b16db9089138c8ad9c0588acd6f",
+    "attempt": "842bffb252fb4469a00b58add18f638a",
+    "variant": "ops-ladder-post-ac-finite-batch",
+    "decision_line": "evidence/decision-states.jsonl:761",
+    "decision_sha256": "34fcd6b618403cee0baab17e2745539af81122d7af0448822037ec560a6d635a",
+    "catalog_file": "server/script-output/factorio_mod/recipe_catalogs/recipe_catalog_238657.json",
+    "projection": "Retained board fields, native research digest, scorer rule IDs, network stock, relevant enabled recipe closure and compiler receipts. Full tick-specific machine census and recipe enablement were ephemeral. Catalog is the force export at run start. Full native control menu IDs and score distribution reproduced from the projection."
+  },
+  "state": {
+    "guidelines": [
+      {
+        "rule_id": "rule.plan-legality"
+      },
+      {
+        "rule_id": "mission.no-gifts"
+      },
+      {
+        "rule_id": "mission.starter-mines"
+      },
+      {
+        "rule_id": "mission.plate-lines"
+      },
+      {
+        "rule_id": "mission.bot-supply"
+      },
+      {
+        "rule_id": "mission.belt-transfer"
+      },
+      {
+        "rule_id": "mission.phase-goals-first"
+      },
+      {
+        "rule_id": "mission.serve-bottleneck"
+      },
+      {
+        "rule_id": "mission.make-construction-items"
+      },
+      {
+        "rule_id": "mission.steel-for-poles"
+      },
+      {
+        "rule_id": "mission.ops-starter"
+      },
+      {
+        "rule_id": "mission.ops-foundation"
+      },
+      {
+        "rule_id": "mission.ops-extend"
+      },
+      {
+        "rule_id": "mission.ops-shortage"
+      },
+      {
+        "rule_id": "mission.ops-grow-feedstock"
+      },
+      {
+        "rule_id": "mission.ops-wait"
+      },
+      {
+        "rule_id": "mission.ops-retry-after-wait"
+      },
+      {
+        "rule_id": "mission.ops-mall-slots"
+      },
+      {
+        "rule_id": "mission.ops-steel-fence"
+      },
+      {
+        "rule_id": "mission.ops-steel"
+      },
+      {
+        "rule_id": "mission.ops-retire-starter"
+      },
+      {
+        "rule_id": "mission.ops-no-blind-retry"
+      },
+      {
+        "rule_id": "mission.ops-one-batch"
+      },
+      {
+        "rule_id": "mission.ops-starters-before-foundations"
+      },
+      {
+        "rule_id": "mission.ops-history-no-repeat"
+      },
+      {
+        "rule_id": "mission.ops-history-follow-through"
+      },
+      {
+        "rule_id": "mission.ops-history-unstick"
+      },
+      {
+        "rule_id": "mission.ops-no-idle-loans"
+      }
+    ],
+    "observation_digest": {
+      "factory_status": {
+        "bottleneck": [],
+        "construction_shortfall": {},
+        "mall_growth": {
+          "plate_surplus_per_s": {
+            "copper-plate": -0.017,
+            "iron-plate": -0.107,
+            "stone-brick": 0.0
+          },
+          "seed_ready": true
+        },
+        "needs": [
+          {
+            "capacity": 3.75,
+            "capacity_basis": "prototype_speed",
+            "category": "smelting",
+            "condition": "satisfied",
+            "effective_capacity_per_s": null,
+            "fluid_supply": null,
+            "item": "copper-plate",
+            "machines": 6,
+            "material_type": "item",
+            "measured": 0.0,
+            "recipe_arithmetic_supported": true,
+            "recipe_availability": "enabled",
+            "recipe_observation_state": "observed",
+            "required": 3.0,
+            "stock": 5457
+          },
+          {
+            "capacity": 8.125,
+            "capacity_basis": "prototype_speed",
+            "category": "smelting",
+            "condition": "satisfied",
+            "effective_capacity_per_s": null,
+            "fluid_supply": null,
+            "item": "iron-plate",
+            "machines": 13,
+            "material_type": "item",
+            "measured": 0.652,
+            "recipe_arithmetic_supported": true,
+            "recipe_availability": "enabled",
+            "recipe_observation_state": "observed",
+            "required": 3.0,
+            "stock": 4806
+          },
+          {
+            "capacity": null,
+            "capacity_basis": null,
+            "category": null,
+            "condition": "satisfied",
+            "effective_capacity_per_s": null,
+            "fluid_supply": null,
+            "item": "copper-ore",
+            "machines": 0,
+            "material_type": "item",
+            "measured": 0.0,
+            "recipe_arithmetic_supported": null,
+            "recipe_availability": "unknown",
+            "recipe_observation_state": "unobserved",
+            "required": 3.0,
+            "stock": 100
+          },
+          {
+            "capacity": null,
+            "capacity_basis": null,
+            "category": null,
+            "condition": "satisfied",
+            "effective_capacity_per_s": null,
+            "fluid_supply": null,
+            "item": "iron-ore",
+            "machines": 0,
+            "material_type": "item",
+            "measured": 0.661,
+            "recipe_arithmetic_supported": null,
+            "recipe_availability": "unknown",
+            "recipe_observation_state": "unobserved",
+            "required": 3.0,
+            "stock": 62
+          }
+        ],
+        "omitted": 0,
+        "stock_targets": [],
+        "version": "laya-factory-status-v2"
+      },
+      "mall_economics": {
+        "capacity": {
+          "active_loans": 1,
+          "anchors": 2,
+          "borrow_blocked": null,
+          "cells": 7,
+          "covered_recipes": [
+            "advanced-circuit",
+            "copper-cable",
+            "electronic-circuit",
+            "inserter",
+            "iron-gear-wheel",
+            "iron-stick",
+            "transport-belt"
+          ],
+          "lendable": 3,
+          "loaned": 2,
+          "slot_capacity": null,
+          "slots_committed": 0,
+          "slots_free": null,
+          "unlimited": true
+        },
+        "loans": [
+          {
+            "completed_step_targets": {},
+            "current_recipe": "iron-stick",
+            "identity": {
+              "group": "mall-bootstrap:v4:transport-belt:medium-electric-pole:7:7:left:iron-stick:16:696:7:7:-",
+              "item": "medium-electric-pole",
+              "recipe": "iron-stick",
+              "requester_position": [
+                36.5,
+                45.5
+              ],
+              "side": "left"
+            },
+            "lender": "transport-belt",
+            "machine_status": "working",
+            "making": "medium-electric-pole",
+            "network_stock": 3,
+            "owner": "paired_mall_medium-electric-pole",
+            "production_target": 7,
+            "ready_reason": "prerequisite_finished",
+            "releasing": false,
+            "remaining_to_target": 4,
+            "requester_position": [
+              36.5,
+              45.5
+            ],
+            "side": "left",
+            "step_completed_crafts": 8,
+            "step_proposal": {
+              "completed_prerequisite": true,
+              "identity": {
+                "group": "mall-bootstrap:v4:transport-belt:medium-electric-pole:7:7:left:iron-stick:16:696:7:7:-",
+                "item": "medium-electric-pole",
+                "recipe": "iron-stick",
+                "requester_position": [
+                  36.5,
+                  45.5
+                ],
+                "side": "left"
+              },
+              "ingredient_bill": {
+                "allocates_material": false,
+                "includes_request_headroom": false,
+                "items": {
+                  "copper-cable": 8,
+                  "iron-stick": 16,
+                  "steel-plate": 8
+                },
+                "kind": "gross_step_recipe_inputs"
+              },
+              "minimum_fulfilled": false,
+              "observation_window": {
+                "end_tick": 763319,
+                "ledger_revision": 616,
+                "start_tick": 763315
+              },
+              "step": {
+                "crafts": 4,
+                "recipe": "medium-electric-pole",
+                "target_count": 7
+              }
+            },
+            "step_recipe": "iron-stick",
+            "step_required_crafts": 7,
+            "step_target": 16,
+            "target": 7
+          }
+        ],
+        "transactions": {
+          "opening_oil": {
+            "complete": true,
+            "identity": {
+              "episode_id": "laya-C0-guided_reference-s98807",
+              "force": "player",
+              "surface": "nauvis"
+            },
+            "intent_sha256": "8fb253d033af911cb05f3153d5c1e86e1b84648f15054d190b60a7fe49d00989",
+            "missing": {},
+            "packet_ids": [
+              "chemical_coal_belt",
+              "chemical_power_backbone",
+              "chemical_refinery_and_plastic_machines",
+              "chemical_crude_pipeline",
+              "chemical_crude_pipeline_2",
+              "chemical_crude_pipeline_3",
+              "chemical_plastic_petroleum_pipeline"
+            ],
+            "packets_pending": [],
+            "remaining": {},
+            "replaces_shortage_stages": [
+              "chemical_oil_cell_packets",
+              "chemical_coal_belt",
+              "chemical_power_backbone",
+              "chemical_refinery_and_plastic_machines",
+              "chemical_crude_pipeline",
+              "chemical_crude_pipeline_2",
+              "chemical_crude_pipeline_3",
+              "chemical_plastic_petroleum_pipeline",
+              "chemical_coal_belt_foundation",
+              "chemical_power_backbone_foundation",
+              "chemical_refinery_and_plastic_machines_foundation",
+              "chemical_crude_pipeline_foundation",
+              "chemical_crude_pipeline_2_foundation",
+              "chemical_crude_pipeline_3_foundation",
+              "chemical_plastic_petroleum_pipeline_foundation"
+            ],
+            "stock_levels": {},
+            "target_item": "plastic-bar"
+          }
+        }
+      },
+      "mission_phase": "C2",
+      "research": {
+        "feature_sample": {
+          "consumed": {
+            "automation-science-pack": 0,
+            "chemical-science-pack": 0,
+            "logistic-science-pack": 0,
+            "production-science-pack": 0
+          },
+          "produced": {
+            "automation-science-pack": 0,
+            "chemical-science-pack": 0,
+            "logistic-science-pack": 0,
+            "production-science-pack": 0
+          },
+          "tick": 763332,
+          "version": "laya-research-decision-sample-v1"
+        },
+        "objective": {
+          "achieved": 0.0,
+          "advanced": false,
+          "available": true,
+          "earned": false,
+          "eligibility_version": "initial-research-eligibility-v1",
+          "ineligible_start": false,
+          "initial_eligibility": {
+            "canonical_name": "mining-productivity-3",
+            "current_level": 4,
+            "requested_level": 4,
+            "state": "eligible",
+            "target": "mining-productivity-4",
+            "tick": 238882
+          },
+          "progressed": false,
+          "progressive": true,
+          "reason": "observing",
+          "requested": "mining-productivity-4",
+          "research_units": 0.0,
+          "rungs": [],
+          "sustain_ticks": 18000,
+          "target": 0.25,
+          "version": "laya-research-consumption-v1"
+        },
+        "observation": {
+          "available": true,
+          "capacity": {
+            "canonical": "mining-productivity-3",
+            "force": "player",
+            "lab_speed": 1,
+            "speed_bonus": 2.5,
+            "tick": 763331,
+            "unit_energy": 3600
+          },
+          "current": "mining-productivity-3",
+          "diagnosis": "science_delivery_or_supply_missing",
+          "force": "player",
+          "labs": {
+            "input_inventory": {},
+            "status_counts": {
+              "missing_science_packs": 21
+            },
+            "total": 21,
+            "working": 0
+          },
+          "progress": 0,
+          "queue": [
+            "mining-productivity-3"
+          ],
+          "report_ticks": {
+            "research": 763328,
+            "science": 763329
+          },
+          "requested": "mining-productivity-4",
+          "selection_candidates": [
+            {
+              "canonical_name": "mining-productivity-3",
+              "current_level": 4,
+              "max_level": 4294967295,
+              "science_packs": {
+                "automation-science-pack": 1,
+                "chemical-science-pack": 1,
+                "logistic-science-pack": 1,
+                "production-science-pack": 1
+              },
+              "state": "running",
+              "technology": "mining-productivity-4"
+            }
+          ],
+          "surface": "nauvis",
+          "technology": {
+            "canonical_name": "mining-productivity-3",
+            "current_level": 4,
+            "enabled": true,
+            "max_level": 4294967295,
+            "name": "mining-productivity-3",
+            "prototype_level": 3,
+            "requested_level": 4,
+            "requested_name": "mining-productivity-4",
+            "research_unit_count": 2000,
+            "researched": false,
+            "science_pack_totals": {
+              "automation-science-pack": 2000,
+              "chemical-science-pack": 2000,
+              "logistic-science-pack": 2000,
+              "production-science-pack": 2000
+            },
+            "science_packs": {
+              "automation-science-pack": 1,
+              "chemical-science-pack": 1,
+              "logistic-science-pack": 1,
+              "production-science-pack": 1
+            },
+            "state": "current",
+            "target_completed": false
+          },
+          "tick": 763332,
+          "version": "research-observation-v1"
+        }
+      },
+      "saved_world": {
+        "provider_stock": {
+          "network": {
+            "advanced-circuit": 5,
+            "assembling-machine-1": 4,
+            "copper-cable": 1000,
+            "copper-ore": 100,
+            "copper-plate": 5457,
+            "electric-furnace": 29,
+            "electric-mining-drill": 12,
+            "electronic-circuit": 45,
+            "fast-inserter": 1,
+            "inserter": 19,
+            "iron-gear-wheel": 1046,
+            "iron-ore": 62,
+            "iron-plate": 4806,
+            "iron-stick": 14,
+            "medium-electric-pole": 3,
+            "passive-provider-chest": 5,
+            "pipe": 91,
+            "plastic-bar": 4802,
+            "requester-chest": 2,
+            "roboport": 6,
+            "splitter": 3,
+            "steel-plate": 545,
+            "stone-brick": 4862,
+            "substation": 41,
+            "transport-belt": 248,
+            "underground-belt": 2
+          }
+        },
+        "reserved_stock": {
+          "network": {
+            "assembling-machine-1": 4,
+            "electric-mining-drill": 12,
+            "inserter": 8,
+            "iron-plate": 2,
+            "passive-provider-chest": 4,
+            "requester-chest": 2,
+            "substation": 3,
+            "transport-belt": 71,
+            "underground-belt": 2
+          }
+        },
+        "source_networks": {
+          "2": {
+            "available_construction_robots": 49,
+            "construction_robots": 50,
+            "items": {
+              "advanced-circuit": 5,
+              "assembling-machine-1": 4,
+              "copper-cable": 1000,
+              "copper-ore": 100,
+              "copper-plate": 5457,
+              "electric-furnace": 29,
+              "electric-mining-drill": 12,
+              "electronic-circuit": 45,
+              "fast-inserter": 1,
+              "inserter": 19,
+              "iron-gear-wheel": 1046,
+              "iron-ore": 62,
+              "iron-plate": 4806,
+              "iron-stick": 14,
+              "medium-electric-pole": 3,
+              "passive-provider-chest": 5,
+              "pipe": 91,
+              "plastic-bar": 4802,
+              "requester-chest": 2,
+              "roboport": 6,
+              "splitter": 3,
+              "steel-plate": 545,
+              "stone-brick": 4862,
+              "substation": 41,
+              "transport-belt": 248,
+              "underground-belt": 2
+            },
+            "logistic_robots": 50,
+            "reserved": {
+              "roboport": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "board": {
+    "targets": {
+      "iron-plate": 3.0,
+      "copper-plate": 3.0
+    },
+    "needs": [
+      {
+        "capacity": 3.75,
+        "capacity_basis": "prototype_speed",
+        "category": "smelting",
+        "condition": "satisfied",
+        "effective_capacity_per_s": null,
+        "fluid_supply": null,
+        "item": "copper-plate",
+        "machines": {
+          "projected_total": 6
+        },
+        "material_type": "item",
+        "measured": 0.0,
+        "recipe_arithmetic_supported": true,
+        "recipe_availability": "enabled",
+        "recipe_observation_state": "observed",
+        "required": 3.0,
+        "stock": 5457,
+        "goal_required_per_s": 3.0
+      },
+      {
+        "capacity": 8.125,
+        "capacity_basis": "prototype_speed",
+        "category": "smelting",
+        "condition": "satisfied",
+        "effective_capacity_per_s": null,
+        "fluid_supply": null,
+        "item": "iron-plate",
+        "machines": {
+          "projected_total": 13
+        },
+        "material_type": "item",
+        "measured": 0.652,
+        "recipe_arithmetic_supported": true,
+        "recipe_availability": "enabled",
+        "recipe_observation_state": "observed",
+        "required": 3.0,
+        "stock": 4806,
+        "goal_required_per_s": 3.0
+      },
+      {
+        "capacity": null,
+        "capacity_basis": null,
+        "category": null,
+        "condition": "satisfied",
+        "effective_capacity_per_s": null,
+        "fluid_supply": null,
+        "item": "copper-ore",
+        "machines": {
+          "projected_total": 0
+        },
+        "material_type": "item",
+        "measured": 0.0,
+        "recipe_arithmetic_supported": null,
+        "recipe_availability": "unknown",
+        "recipe_observation_state": "unobserved",
+        "required": 3.0,
+        "stock": 100,
+        "goal_required_per_s": 3.0
+      },
+      {
+        "capacity": null,
+        "capacity_basis": null,
+        "category": null,
+        "condition": "satisfied",
+        "effective_capacity_per_s": null,
+        "fluid_supply": null,
+        "item": "iron-ore",
+        "machines": {
+          "projected_total": 0
+        },
+        "material_type": "item",
+        "measured": 0.661,
+        "recipe_arithmetic_supported": null,
+        "recipe_availability": "unknown",
+        "recipe_observation_state": "unobserved",
+        "required": 3.0,
+        "stock": 62,
+        "goal_required_per_s": 3.0
+      }
+    ]
+  },
+  "catalog": {
+    "version": "1.2.0",
+    "force": "player",
+    "tick": 238657,
+    "recipes": [
+      {"name": "advanced-circuit", "enabled": true, "category": "crafting", "energy_ticks": 360, "ingredients": [{"name": "copper-cable", "type": "item", "amount": 4}, {"name": "electronic-circuit", "type": "item", "amount": 2}, {"name": "plastic-bar", "type": "item", "amount": 2}], "products": [{"name": "advanced-circuit", "type": "item", "amount": 1}], "supported": true},
+      {"name": "assembling-machine-1", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "electronic-circuit", "type": "item", "amount": 3}, {"name": "iron-gear-wheel", "type": "item", "amount": 5}, {"name": "iron-plate", "type": "item", "amount": 9}], "products": [{"name": "assembling-machine-1", "type": "item", "amount": 1}], "supported": true},
+      {"name": "automation-science-pack", "enabled": true, "category": "crafting", "energy_ticks": 300, "ingredients": [{"name": "copper-plate", "type": "item", "amount": 1}, {"name": "iron-gear-wheel", "type": "item", "amount": 1}], "products": [{"name": "automation-science-pack", "type": "item", "amount": 1}], "supported": true},
+      {"name": "chemical-science-pack", "enabled": true, "category": "crafting", "energy_ticks": 1440, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 3}, {"name": "engine-unit", "type": "item", "amount": 2}, {"name": "sulfur", "type": "item", "amount": 1}], "products": [{"name": "chemical-science-pack", "type": "item", "amount": 2}], "supported": true},
+      {"name": "copper-cable", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "copper-plate", "type": "item", "amount": 1}], "products": [{"name": "copper-cable", "type": "item", "amount": 2}], "supported": true},
+      {"name": "copper-plate", "enabled": true, "category": "smelting", "energy_ticks": 192, "ingredients": [{"name": "copper-ore", "type": "item", "amount": 1}], "products": [{"name": "copper-plate", "type": "item", "amount": 1}], "supported": true},
+      {"name": "electric-furnace", "enabled": true, "category": "crafting", "energy_ticks": 300, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 5}, {"name": "steel-plate", "type": "item", "amount": 10}, {"name": "stone-brick", "type": "item", "amount": 10}], "products": [{"name": "electric-furnace", "type": "item", "amount": 1}], "supported": true},
+      {"name": "electric-mining-drill", "enabled": true, "category": "crafting", "energy_ticks": 120, "ingredients": [{"name": "electronic-circuit", "type": "item", "amount": 3}, {"name": "iron-gear-wheel", "type": "item", "amount": 5}, {"name": "iron-plate", "type": "item", "amount": 10}], "products": [{"name": "electric-mining-drill", "type": "item", "amount": 1}], "supported": true},
+      {"name": "electronic-circuit", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "copper-cable", "type": "item", "amount": 3}, {"name": "iron-plate", "type": "item", "amount": 1}], "products": [{"name": "electronic-circuit", "type": "item", "amount": 1}], "supported": true},
+      {"name": "engine-unit", "enabled": true, "category": "advanced-crafting", "energy_ticks": 600, "ingredients": [{"name": "iron-gear-wheel", "type": "item", "amount": 1}, {"name": "pipe", "type": "item", "amount": 2}, {"name": "steel-plate", "type": "item", "amount": 1}], "products": [{"name": "engine-unit", "type": "item", "amount": 1}], "supported": true},
+      {"name": "fast-inserter", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "electronic-circuit", "type": "item", "amount": 2}, {"name": "inserter", "type": "item", "amount": 1}, {"name": "iron-plate", "type": "item", "amount": 2}], "products": [{"name": "fast-inserter", "type": "item", "amount": 1}], "supported": true},
+      {"name": "inserter", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "electronic-circuit", "type": "item", "amount": 1}, {"name": "iron-gear-wheel", "type": "item", "amount": 1}, {"name": "iron-plate", "type": "item", "amount": 1}], "products": [{"name": "inserter", "type": "item", "amount": 1}], "supported": true},
+      {"name": "iron-gear-wheel", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "iron-plate", "type": "item", "amount": 2}], "products": [{"name": "iron-gear-wheel", "type": "item", "amount": 1}], "supported": true},
+      {"name": "iron-plate", "enabled": true, "category": "smelting", "energy_ticks": 192, "ingredients": [{"name": "iron-ore", "type": "item", "amount": 1}], "products": [{"name": "iron-plate", "type": "item", "amount": 1}], "supported": true},
+      {"name": "iron-stick", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "iron-plate", "type": "item", "amount": 1}], "products": [{"name": "iron-stick", "type": "item", "amount": 2}], "supported": true},
+      {"name": "logistic-science-pack", "enabled": true, "category": "crafting", "energy_ticks": 360, "ingredients": [{"name": "inserter", "type": "item", "amount": 1}, {"name": "transport-belt", "type": "item", "amount": 1}], "products": [{"name": "logistic-science-pack", "type": "item", "amount": 1}], "supported": true},
+      {"name": "medium-electric-pole", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "copper-cable", "type": "item", "amount": 2}, {"name": "iron-stick", "type": "item", "amount": 4}, {"name": "steel-plate", "type": "item", "amount": 2}], "products": [{"name": "medium-electric-pole", "type": "item", "amount": 1}], "supported": true},
+      {"name": "passive-provider-chest", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 1}, {"name": "electronic-circuit", "type": "item", "amount": 3}, {"name": "steel-chest", "type": "item", "amount": 1}], "products": [{"name": "passive-provider-chest", "type": "item", "amount": 1}], "supported": true},
+      {"name": "pipe", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "iron-plate", "type": "item", "amount": 1}], "products": [{"name": "pipe", "type": "item", "amount": 1}], "supported": true},
+      {"name": "plastic-bar", "enabled": true, "category": "chemistry", "energy_ticks": 60, "ingredients": [{"name": "coal", "type": "item", "amount": 1}, {"name": "petroleum-gas", "type": "fluid", "amount": 20}], "products": [{"name": "plastic-bar", "type": "item", "amount": 2}], "supported": true},
+      {"name": "production-science-pack", "enabled": true, "category": "crafting", "energy_ticks": 1260, "ingredients": [{"name": "electric-furnace", "type": "item", "amount": 1}, {"name": "productivity-module", "type": "item", "amount": 1}, {"name": "rail", "type": "item", "amount": 30}], "products": [{"name": "production-science-pack", "type": "item", "amount": 3}], "supported": true},
+      {"name": "productivity-module", "enabled": true, "category": "crafting", "energy_ticks": 900, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 5}, {"name": "electronic-circuit", "type": "item", "amount": 5}], "products": [{"name": "productivity-module", "type": "item", "amount": 1}], "supported": true},
+      {"name": "rail", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "iron-stick", "type": "item", "amount": 1}, {"name": "steel-plate", "type": "item", "amount": 1}, {"name": "stone", "type": "item", "amount": 1}], "products": [{"name": "rail", "type": "item", "amount": 2}], "supported": true},
+      {"name": "requester-chest", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 1}, {"name": "electronic-circuit", "type": "item", "amount": 3}, {"name": "steel-chest", "type": "item", "amount": 1}], "products": [{"name": "requester-chest", "type": "item", "amount": 1}], "supported": true},
+      {"name": "roboport", "enabled": true, "category": "crafting", "energy_ticks": 300, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 45}, {"name": "iron-gear-wheel", "type": "item", "amount": 45}, {"name": "steel-plate", "type": "item", "amount": 45}], "products": [{"name": "roboport", "type": "item", "amount": 1}], "supported": true},
+      {"name": "splitter", "enabled": true, "category": "crafting", "energy_ticks": 60, "ingredients": [{"name": "electronic-circuit", "type": "item", "amount": 5}, {"name": "iron-plate", "type": "item", "amount": 5}, {"name": "transport-belt", "type": "item", "amount": 4}], "products": [{"name": "splitter", "type": "item", "amount": 1}], "supported": true},
+      {"name": "steel-chest", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "steel-plate", "type": "item", "amount": 8}], "products": [{"name": "steel-chest", "type": "item", "amount": 1}], "supported": true},
+      {"name": "steel-plate", "enabled": true, "category": "smelting", "energy_ticks": 960, "ingredients": [{"name": "iron-plate", "type": "item", "amount": 5}], "products": [{"name": "steel-plate", "type": "item", "amount": 1}], "supported": true},
+      {"name": "stone-brick", "enabled": true, "category": "smelting", "energy_ticks": 192, "ingredients": [{"name": "stone", "type": "item", "amount": 2}], "products": [{"name": "stone-brick", "type": "item", "amount": 1}], "supported": true},
+      {"name": "substation", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "advanced-circuit", "type": "item", "amount": 5}, {"name": "copper-cable", "type": "item", "amount": 6}, {"name": "steel-plate", "type": "item", "amount": 10}], "products": [{"name": "substation", "type": "item", "amount": 1}], "supported": true},
+      {"name": "sulfur", "enabled": true, "category": "chemistry", "energy_ticks": 60, "ingredients": [{"name": "petroleum-gas", "type": "fluid", "amount": 30}, {"name": "water", "type": "fluid", "amount": 30}], "products": [{"name": "sulfur", "type": "item", "amount": 2}], "supported": true},
+      {"name": "transport-belt", "enabled": true, "category": "crafting", "energy_ticks": 30, "ingredients": [{"name": "iron-gear-wheel", "type": "item", "amount": 1}, {"name": "iron-plate", "type": "item", "amount": 1}], "products": [{"name": "transport-belt", "type": "item", "amount": 2}], "supported": true},
+      {"name": "underground-belt", "enabled": true, "category": "crafting", "energy_ticks": 60, "ingredients": [{"name": "iron-plate", "type": "item", "amount": 10}, {"name": "transport-belt", "type": "item", "amount": 5}], "products": [{"name": "underground-belt", "type": "item", "amount": 2}], "supported": true}
+    ]
+  },
+  "history": [
+    {"ok": true, "code": "reserved", "details": null, "operation": "reserve_steel_seed", "params": {}, "need_id": "stock:steel-plate", "tick": 238882},
+    {"ok": true, "code": "submitted", "details": null, "operation": "starter", "params": {"recipe": "copper-plate"}, "need_id": "item:copper-plate", "tick": 241696},
+    {"ok": true, "code": "submitted", "details": null, "operation": "starter", "params": {"recipe": "iron-plate"}, "need_id": "item:iron-plate", "tick": 244470},
+    {"ok": true, "code": "producing", "details": null, "operation": "mall_slot", "params": {"item": "copper-cable"}, "need_id": "stock:copper-cable", "tick": 251826},
+    {"ok": true, "code": "producing", "details": null, "operation": "mall_slot", "params": {"item": "iron-gear-wheel"}, "need_id": "stock:iron-gear-wheel", "tick": 255365},
+    {"ok": true, "code": "producing", "details": null, "operation": "mall_slot", "params": {"item": "electronic-circuit"}, "need_id": "stock:electronic-circuit", "tick": 257152},
+    {"ok": false, "code": "material_shortage", "details": {"available": {"assembling-machine-1": 1, "big-electric-pole": 11, "copper-cable": 154, "electric-furnace": 47, "electronic-circuit": 1, "inserter": 20, "iron-gear-wheel": 61, "iron-plate": 2, "medium-electric-pole": 67, "passive-provider-chest": 7, "requester-chest": 7, "roboport": 28, "substation": 47, "transport-belt": 3}, "required": {"electric-mining-drill": 6}, "stage": "direct_stone-brick_starter"}, "operation": "starter", "params": {"recipe": "stone-brick"}, "need_id": "item:stone-brick", "tick": 257931, "stock_at": {"electric-mining-drill": 0}, "blocker_stock": {"electric-mining-drill": 0}},
+    {"ok": true, "code": "producing", "details": null, "operation": "mall_slot", "params": {"item": "transport-belt"}, "need_id": "stock:transport-belt", "tick": 277098},
+    {"ok": true, "code": "producing", "details": null, "operation": "produce", "params": {"finite": false, "item": "plastic-bar", "stock_target": 1}, "need_id": "stock:plastic-bar", "tick": 450201},
+    {"ok": false, "code": "production_prerequisite_deferred", "details": {}, "operation": "scale_production", "params": {"item": "copper-plate", "machines": 5, "stock_target": 900}, "need_id": "item:copper-plate", "tick": 470861, "blocker_stock": {}},
+    {"ok": false, "code": "material_shortage", "details": {"available": {"assembling-machine-1": 3, "big-electric-pole": 2, "copper-cable": 1028, "copper-plate": 1239, "electric-furnace": 36, "electric-mining-drill": 6, "electronic-circuit": 20, "fast-inserter": 2, "inserter": 19, "iron-gear-wheel": 1037, "iron-ore": 62, "iron-plate": 4814, "lab": 1, "medium-electric-pole": 4, "passive-provider-chest": 5, "pipe": 91, "plastic-bar": 1544, "requester-chest": 1, "roboport": 13, "splitter": 4, "steel-plate": 151, "stone-brick": 2100, "substation": 42, "transport-belt": 237}, "required": {"medium-electric-pole": 9}, "stage": "power_bridge"}, "operation": "foundation", "params": {"recipe": "copper-plate"}, "need_id": "item:copper-plate", "tick": 471914, "stock_at": {"medium-electric-pole": 2}, "blocker_stock": {"medium-electric-pole": 2}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 2}, "operation": "produce", "params": {"item": "requester-chest", "stock_target": 2}, "need_id": "stock:requester-chest", "tick": 494729, "blocker_stock": {"requester-chest": 1}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 5}, "operation": "produce", "params": {"item": "passive-provider-chest", "stock_target": 5}, "need_id": "stock:passive-provider-chest", "tick": 511549, "blocker_stock": {"passive-provider-chest": 4}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 7}, "operation": "produce", "params": {"item": "medium-electric-pole", "stock_target": 7}, "need_id": "stock:medium-electric-pole", "tick": 672043, "blocker_stock": {"medium-electric-pole": 1}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 7}, "operation": "produce", "params": {"item": "medium-electric-pole", "stock_target": 7}, "need_id": "stock:medium-electric-pole", "tick": 674089, "blocker_stock": {"medium-electric-pole": 1}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 7}, "operation": "produce", "params": {"item": "medium-electric-pole", "stock_target": 7}, "need_id": "stock:medium-electric-pole", "tick": 681899, "blocker_stock": {"medium-electric-pole": 3}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 7}, "operation": "produce", "params": {"item": "medium-electric-pole", "stock_target": 7}, "need_id": "stock:medium-electric-pole", "tick": 684045, "blocker_stock": {"medium-electric-pole": 3}},
+    {"ok": false, "code": "roboport_coverage_construction_wait", "details": {"target": [-87.5, 91.5]}, "operation": "research_labs", "params": {"count": 21, "packs": {"automation-science-pack": 1, "chemical-science-pack": 1, "logistic-science-pack": 1, "production-science-pack": 1}}, "need_id": "research:labs", "tick": 760475, "blocker_stock": {}},
+    {"ok": false, "code": "temporary_mall_batch", "details": {"target": 7}, "operation": "produce", "params": {"item": "medium-electric-pole", "stock_target": 7}, "need_id": "stock:medium-electric-pole", "tick": 762744, "blocker_stock": {"medium-electric-pole": 3}}
+  ],
+  "control_needs": [
+    {
+      "condition": "available",
+      "need_id": "stock:medium-electric-pole",
+      "options": [
+        "op.produce.medium-electric-pole"
+      ]
+    },
+    {
+      "condition": "available",
+      "need_id": "wait",
+      "options": [
+        "wait.300",
+        "wait.1800"
+      ]
+    }
+  ],
+  "control_distribution": [
+    {"option_id": "op.produce.medium-electric-pole", "probability": 0.03632754342431762, "rules": ["mission.phase-goals-first", "mission.make-construction-items", "mission.ops-shortage", "mission.ops-retry-after-wait", "mission.ops-one-batch"], "weight": 0.15000000000000002},
+    {"option_id": "wait.300", "probability": 0.409652605459057, "rules": ["mission.ops-wait", "mission.ops-one-batch"], "weight": 9.0},
+    {"option_id": "wait.1800", "probability": 0.409652605459057, "rules": ["mission.ops-wait", "mission.ops-one-batch"], "weight": 9.0},
+    {"option_id": "op.research_labs.22", "probability": 0.07218362282878413, "rules": [], "weight": 1.0},
+    {"option_id": "op.research_labs.reconcile", "probability": 0.07218362282878413, "rules": [], "weight": 1.0}
+  ],
+  "control_option_features": {
+    "op.produce.medium-electric-pole": {
+      "after_success_same_family": false,
+      "batch_active": true,
+      "bill_known": false,
+      "blocker_unchanged": true,
+      "borrow_blocked": false,
+      "cell_lent": false,
+      "goal_need": true,
+      "last_code": "temporary_mall_batch",
+      "lendable_cells": 3,
+      "need_no_progress": 5,
+      "no_progress": 5,
+      "no_progress_band": "severe",
+      "prerequisite_for": [],
+      "repeat_fails": 3,
+      "shortage": 5,
+      "stuck": true,
+      "transactions": [],
+      "tried": true,
+      "unchanged_failure": false,
+      "waiting": true
+    },
+    "wait.300": {
+      "constructing": true,
+      "stuck": true
+    },
+    "wait.1800": {
+      "constructing": true,
+      "stuck": true
+    },
+    "op.research_labs.22": {
+      "goal_need": false,
+      "lab_capacity_needed": 5
+    },
+    "op.research_labs.reconcile": {
+      "goal_need": false
+    }
+  }
+}

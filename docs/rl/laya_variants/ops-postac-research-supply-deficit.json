@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-postac-research-supply-deficit",
+  "description": "Adds per-pack supply facts and eligible existing supply operations for idle occupied labs to the post-AC finite-batch baseline.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_research_supply_deficit": true
+  }
+}
