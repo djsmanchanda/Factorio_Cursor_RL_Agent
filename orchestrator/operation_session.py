@@ -385,13 +385,10 @@ class DeterministicSession:
         )
         record = self.invocations.begin(operation, params)
         self.last_operation_id = record["operation_id"]
-        original = self.bridge.build_layout
-        self.bridge.build_layout = lambda authorization, plan, *args, **kwargs: self.invocations.submit(
-            record, original, authorization, plan, *args, **kwargs)
         def retain_fact(fact):
             record.setdefault("facts", []).append(copy.deepcopy(fact))
             self.invocations.save(record)
-        try:
+        with self.invocations.capture_submissions(record, self.bridge):
             try:
                 with (ab.recording_substituted_operations() as substitutions,
                       operation_facts.capture(retain_fact) if self.capture_capability_facts else nullcontext()):
@@ -407,8 +404,6 @@ class DeterministicSession:
             record["finished"] = True
             record["outcome"] = outcome
             self.invocations.save(record)
-        finally:
-            self.bridge.build_layout = original
         outcome["operation_id"] = record["operation_id"]
         if operation not in {"raise_stock_gate", "reconcile_mall_loan"}:
             self._last_run_read_only = not outcome.get("ok") and not record.get("submissions")

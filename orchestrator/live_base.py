@@ -3293,16 +3293,19 @@ def requester_logistic_groups(
     return tuple(group for group in raw.split("|") if group)
 
 
-def mall_gate_survey(client: RconClient, surface: str, force: str, *, include_unconfigured=False) -> list[dict]:
+def mall_gate_survey(
+    client: RconClient, surface: str, force: str, *, include_unconfigured=False, position: Point | None = None,
+) -> list[dict]:
     """Read real assembler identity and simple logistic gates; never configure.
 
     Compound, quality-specific and circuit-controlled conditions are ineligible
     for the stock-control slice. Missing/unsupported telemetry fails closed.
     """
+    location = "" if position is None else f",position={{{position[0]},{position[1]}}},radius=0.01"
     lua = (
         'local s=game.surfaces[' + json.dumps(surface) + '];local out={};'
         'for _,e in pairs(s.find_entities_filtered{type="assembling-machine",force='
-        + json.dumps(force) + '}) do '
+        + json.dumps(force) + location + '}) do '
         'local r=e.get_recipe();local b=e.get_control_behavior();'
         'if r or ' + ('true' if include_unconfigured else 'false') + ' then '
         'local row={entity=e.name,unit_number=e.unit_number,recipe=r and r.name or "",'
