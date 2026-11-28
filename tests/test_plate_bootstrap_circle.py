@@ -269,8 +269,8 @@ def test_own_power_scaffolding_never_blocks_the_refinery_survey(monkeypatch) -> 
         (11, 5): ("substation", 10.0, 4.0),
         (30, 30): ("substation", 31.0, 31.0), # someone else's pole body
     }
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners",
-                        lambda *_a, **_k: owners)
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records",
+                        lambda *_a, **_k: owners.items())
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a, **_k: set())
     monkeypatch.setattr(builder, "_planned_removal_tiles", lambda *_a: set())
     monkeypatch.setattr(builder, "planned_footprint_tiles",
@@ -285,7 +285,7 @@ def test_own_power_scaffolding_never_blocks_the_refinery_survey(monkeypatch) -> 
     with pytest.raises(builder.StuckError, match=r"\[\(11, 5\), \(30, 30\)\]"):
         builder._plate_expansion_foundation(
             FakeClient(), "nauvis", "player", "iron-plate",
-            SimpleNamespace(phases=[]), own_action_positions=set(),
+            {"phases": []}, own_action_positions=set(),
         )
 
 

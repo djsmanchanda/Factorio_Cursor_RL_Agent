@@ -2489,10 +2489,10 @@ def roboport_energy(
         return None
 
 
-def occupied_tile_owners(
+def occupied_tile_owner_records(
     client: RconClient, surface: str, min_point: Point, max_point: Point,
     *, include_resources: bool = False,
-) -> dict[tuple[int, int], tuple[str, float, float]]:
+) -> list[tuple[tuple[int, int], tuple[str, float, float]]]:
     """Same survey as occupied_tiles (clutter/water excluded) but recording
     WHICH entity occupies each tile: name plus exact centre position.
 
@@ -2515,20 +2515,28 @@ def occupied_tile_owners(
         "for y=math.floor(b.left_top.y),math.ceil(b.right_bottom.y)-1 do "
         "out[#out+1]=x..','..y..' '..e.name..' '..string.format('%.3f %.3f',"
         "e.position.x,e.position.y) end end end end;"
-        "rcon.print(table.concat(out,';'))"
+        "out[#out+1]='end';rcon.print(table.concat(out,';'))"
     )
-    raw = _sc(client, lua)
-    owners: dict[tuple[int, int], tuple[str, float, float]] = {}
-    for record in raw.split(";"):
-        if not record:
-            continue
+    records = _sc(client, lua).split(";")
+    if records.pop() != "end":
+        raise TelemetryError("Incomplete infrastructure ownership survey")
+    owners = []
+    for record in records:
         tile, _, rest = record.partition(" ")
         name, _, centre = rest.partition(" ")
         cx, cy = centre.split()
-        owners[(int(tile.split(",")[0]), int(tile.split(",")[1]))] = (
-            name, float(cx), float(cy),
-        )
+        x, y = tile.split(",")
+        owners.append(((int(x), int(y)), (name, float(cx), float(cy))))
     return owners
+
+
+def occupied_tile_owners(
+    client: RconClient, surface: str, min_point: Point, max_point: Point,
+    *, include_resources: bool = False,
+) -> dict[tuple[int, int], tuple[str, float, float]]:
+    return dict(occupied_tile_owner_records(
+        client, surface, min_point, max_point, include_resources=include_resources,
+    ))
 
 
 def pending_construction_items(

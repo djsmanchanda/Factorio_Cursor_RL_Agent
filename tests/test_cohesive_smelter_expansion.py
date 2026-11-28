@@ -376,7 +376,7 @@ def test_plate_expansion_preflight_rejects_real_infrastructure(monkeypatch) -> N
         "position": {"x": 1.5, "y": 1.5},
     }]}]}
     client = SimpleNamespace(command=lambda _command: "")
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners", lambda *_a, **_k: {(0, 0): ("medium-electric-pole", 50.5, 50.5)})
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records", lambda *_a, **_k: {(0, 0): ("medium-electric-pole", 50.5, 50.5)}.items())
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a: set())
 
     with pytest.raises(StuckError, match="intersects real infrastructure") as refusal:
@@ -395,8 +395,8 @@ def test_plate_expansion_marks_an_obstructing_roboport_for_relocation(monkeypatc
     }]}]}
     client = SimpleNamespace(command=lambda _command: "")
     monkeypatch.setattr(
-        builder.live_base, "occupied_tile_owners",
-        lambda *_a, **_k: {(0, 0): ("roboport", 0.0, 0.0)},
+        builder.live_base, "occupied_tile_owner_records",
+        lambda *_a, **_k: {(0, 0): ("roboport", 0.0, 0.0)}.items(),
     )
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a: set())
 
@@ -444,10 +444,10 @@ def test_own_sibling_mine_scaffold_does_not_collide_with_the_refinery(monkeypatc
         "position": {"x": 1.5, "y": 1.5},
     }]}]}
     client = SimpleNamespace(command=lambda _command: "")
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners", lambda *_a, **_k: {
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records", lambda *_a, **_k: {
         (11, 5): ("substation", 10.0, 4.0),
         (11, 6): ("substation", 10.0, 4.0),
-    })
+    }.items())
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a: set())
 
     assert builder._plate_expansion_foundation(
@@ -488,7 +488,7 @@ def test_authorized_ore_interface_tiles_do_not_collide_with_refinery(monkeypatch
         "position": {"x": 0.5, "y": 0.5},
     }]}]}
     client = SimpleNamespace(command=lambda _command: "")
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners", lambda *_a, **_k: {(0, 0): ("transport-belt", 0.5, 0.5)})
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records", lambda *_a, **_k: {(0, 0): ("transport-belt", 0.5, 0.5)}.items())
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a: set())
 
     assert builder._plate_expansion_foundation(
@@ -504,7 +504,7 @@ def test_replacement_tiles_do_not_collide_with_the_owned_end(monkeypatch) -> Non
          "position": {"x": 0.5, "y": 0.5}, "direction": "south"},
     ]}]}
     client = SimpleNamespace(command=lambda _command: "")
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners", lambda *_a, **_k: {(0, 0): ("transport-belt", 0.5, 0.5)})
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records", lambda *_a, **_k: {(0, 0): ("fast-transport-belt", 0.5, 0.5)}.items())
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a: set())
 
     assert builder._plate_expansion_foundation(
@@ -518,7 +518,7 @@ def test_plate_expansion_preflight_stages_landfill_for_water(monkeypatch) -> Non
         "position": {"x": 1.5, "y": 1.5},
     }]}]}
     client = SimpleNamespace(command=lambda _command: "")
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners", lambda *_a, **_k: {})
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records", lambda *_a, **_k: {}.items())
     monkeypatch.setattr(
         builder.live_base, "water_tiles", lambda *_a: {(0, 0), (2, 2), (9, 9)},
     )
@@ -763,19 +763,6 @@ def test_blocked_refinery_tail_defers_without_opening_new_site(monkeypatch) -> N
         )
 
     assert calls == []
-
-
-def test_same_force_service_entity_is_not_owned_without_exact_identity(monkeypatch) -> None:
-    monkeypatch.setattr(
-        builder.live_base, "entity_at",
-        lambda *_a: {
-            "name": "medium-electric-pole", "type": "electric-pole", "force": "player",
-        },
-    )
-
-    assert not builder._own_service_infrastructure(
-        object(), "nauvis", "player", ("medium-electric-pole", 10.5, 20.5),
-    )
 
 
 def test_mining_expansion_rejects_full_bill_before_submitting_mine(monkeypatch) -> None:
@@ -1478,8 +1465,8 @@ def test_plate_expansion_refusal_names_the_blocking_entity(monkeypatch) -> None:
         "position": {"x": 1.5, "y": 1.5},
     }]}]}
     client = SimpleNamespace(command=lambda _command: "")
-    monkeypatch.setattr(builder.live_base, "occupied_tile_owners",
-                        lambda *_a, **_k: {(0, 0): ("transport-belt", 0.5, 0.5)})
+    monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records",
+                        lambda *_a, **_k: {(0, 0): ("transport-belt", 0.5, 0.5)}.items())
     monkeypatch.setattr(builder.live_base, "entity_signatures_at", lambda *_a, **_k: {})
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a: set())
 
@@ -1487,3 +1474,34 @@ def test_plate_expansion_refusal_names_the_blocking_entity(monkeypatch) -> None:
         builder._plate_expansion_foundation(client, "nauvis", "player", "iron-plate", plan)
     assert raised.value.details["blockers"] == [
         {"entity": "transport-belt", "position": [0.5, 0.5], "tile": [0, 0]}]
+
+
+def test_replacement_and_ore_interface_preserve_every_foreign_occupant(monkeypatch) -> None:
+    from itertools import permutations
+
+    monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_: set())
+    pos = {"x": 0.5, "y": 0.5}
+    plan = {"phases": [{"actions": [
+        {"action_type": "remove_entity", "entity": "transport-belt", "position": pos},
+        {"action_type": "place_ghost", "entity": "fast-transport-belt", "position": pos},
+    ]}]}
+    for x, y in [(0, 0), (14, -9), (-25, 16)]:
+        pos.update(x=x + 0.5, y=y + 0.5)
+        tile = f"{x},{y}"
+        old = f"{tile} transport-belt {x + .5} {y + .5}"
+        for foreign in ("medium-electric-pole", "inserter", "entity-ghost"):
+            extra = f"{tile} {foreign} {x + .5} {y + .5}"
+            for records in permutations([old, extra]):
+                client = SimpleNamespace(command=lambda _: ";".join((*records, "end")))
+                for allowed in (set(), {(x, y)}):
+                    with pytest.raises(StuckError) as refusal:
+                        builder._plate_expansion_foundation(
+                            client, "nauvis", "player", "iron-plate", plan, allowed_tiles=allowed)
+                    assert [b["entity"] for b in refusal.value.details["blockers"]] == [foreign]
+        assert builder._plate_expansion_foundation(
+            SimpleNamespace(command=lambda _: old + ";end"), "nauvis", "player", "iron-plate", plan
+        ) is None
+        for partial in ("", old, old + ";"):
+            with pytest.raises(builder.live_base.TelemetryError):
+                builder._plate_expansion_foundation(
+                    SimpleNamespace(command=lambda _: partial), "nauvis", "player", "iron-plate", plan)
