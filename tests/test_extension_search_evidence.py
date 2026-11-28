@@ -35,7 +35,7 @@ def test_real_extension_validator_reports_only_the_tested_candidate(monkeypatch,
     before = copy.deepcopy(owners)
     monkeypatch.setattr(builder, 'assert_refinery_removals_owned', lambda *a: None)
     monkeypatch.setattr(builder, 'live_refinery_placements', lambda *a: set())
-    monkeypatch.setattr(builder.live_base, 'occupied_tile_owners', lambda *a: owners)
+    monkeypatch.setattr(builder.live_base, 'occupied_tile_owner_records', lambda *a: owners.items())
     monkeypatch.setattr(builder, 'assert_affordable', lambda *a: pytest.fail('collision reached material admission'))
     with pytest.raises(builder.StuckError) as caught:
         builder._assert_atomic_plate_expansion_affordable(
@@ -162,12 +162,11 @@ def test_geometry_reuse_keeps_preflight_surveys_and_bills_live(monkeypatch, orig
         counts['ownership'] += 1
     def survey(*args):
         counts['survey'] += 1
-        return owners
+        return owners.items()
     monkeypatch.setattr(builder, 'assert_refinery_removals_owned', ownership)
     monkeypatch.setattr(builder, 'live_refinery_placements', lambda *a: set())
-    monkeypatch.setattr(builder.live_base, 'occupied_tile_owners', survey)
+    monkeypatch.setattr(builder.live_base, 'occupied_tile_owner_records', survey)
     monkeypatch.setattr(builder.live_base, 'water_tiles', lambda *a: set())
-    monkeypatch.setattr(builder, '_own_service_infrastructure', lambda *a, **k: False)
     monkeypatch.setattr(builder, 'assert_affordable', lambda *a: bills.append(copy.deepcopy(a[3])))
     client = SimpleNamespace(command=lambda *a: None)
     extraction = SimpleNamespace(build_plan=None)
@@ -236,7 +235,7 @@ def test_unknown_survey_is_retried_with_reused_geometry(monkeypatch):
         return {}
     monkeypatch.setattr(builder, 'assert_refinery_removals_owned', lambda *a: None)
     monkeypatch.setattr(builder, 'live_refinery_placements', lambda *a: set())
-    monkeypatch.setattr(builder.live_base, 'occupied_tile_owners', survey)
+    monkeypatch.setattr(builder.live_base, 'occupied_tile_owner_records', survey)
     monkeypatch.setattr(builder.live_base, 'water_tiles', lambda *a: set())
     monkeypatch.setattr(builder, 'assert_affordable', lambda *a: None)
     def preflight():

@@ -1790,18 +1790,6 @@ _BELT_TIER_UPGRADES = {
 }
 
 
-def _own_service_infrastructure(
-    client: RconClient, surface: str, force: str,
-    owner: tuple[str, float, float],
-    *, owned_entities: set[tuple[str, float, float]] | None = None,
-) -> bool:
-    """Accept service infrastructure only by an exact persisted placement ID."""
-    del client, surface, force
-    if owner[1] != owner[1] or owner[2] != owner[2]:  # NaN guard
-        return False
-    return owner in (owned_entities or set())
-
-
 def _plate_expansion_foundation(
     client: RconClient, surface: str, force: str, recipe: str,
     smelter_delta: dict,
@@ -1816,51 +1804,39 @@ def _plate_expansion_foundation(
     if not footprint:
         return None
     minimum, maximum = _tile_bounds(footprint)
-    owners = live_base.occupied_tile_owners(client, surface, minimum, maximum)
-    replacement_tiles = _planned_removal_tiles(smelter_delta)
-    excused = replacement_tiles | (allowed_tiles or set())
-    # Entities this system itself planned -- the sibling mine submitted seconds
-    # earlier, or a partial application of this same bill -- occupy ground via
-    # their live bounding boxes long before their declared footprints do.
-    # They are construction in flight, not a conflict.
-    own = own_action_positions or set()
-    suspects = sorted(
-        (tile, owners[tile])
-        for tile in (footprint & set(owners)) - excused
-        if owners[tile] not in own
+    owners = live_base.occupied_tile_owner_records(client, surface, minimum, maximum)
+    expected = set(own_action_positions or ())
+    expected.update(
+        (a["entity"], a["position"]["x"], a["position"]["y"])
+        for phase in smelter_delta["phases"] for a in phase["actions"]
+        if a.get("action_type") == "remove_entity"
     )
-    excusable: dict[tuple[str, float, float], bool] = {}
-    collision: list[tuple[int, int]] = []
+    interface = allowed_tiles or set()
     blockers: dict[tuple[str, float, float], tuple[int, int]] = {}
     relocate_roboports: set[Point] = set()
-    for tile, owner in suspects:
-        is_ours = excusable.get(owner)
-        if is_ours is None:
-            is_ours = _own_service_infrastructure(
-                client, surface, force, owner, owned_entities=own,
-            )
-            excusable[owner] = is_ours
-            if is_ours:
-                emit(
-                    f"  {owner[0]} at ({owner[1]}, {owner[2]}) is this base's "
-                    "own power/coverage scaffolding -- rewiring it beats "
-                    "refusing the extension"
-                )
-        if owner[0] == "roboport":
-            relocate_roboports.add((owner[1], owner[2]))
-        elif not is_ours:
-            collision.append(tile)
+    collision = set()
+    for tile, owner in sorted(owners):
+        if tile not in footprint or owner in expected:
+            continue
+        name, x, y = owner
+        if tile in interface and name in BELT_TIERS and (x, y) == (tile[0] + 0.5, tile[1] + 0.5):
+            continue
+        if name == "roboport":
+            relocate_roboports.add((x, y))
+        else:
+            collision.add(tile)
             blockers.setdefault(owner, tile)
     if collision:
+        collision_tiles = sorted(collision)[:3]
         # Name what is in the way: the tile list alone cannot say whether the
         # next blocker is a pole, a belt or another district's machine.
         named = [f"{name}@({x}, {y})" for name, x, y in list(blockers)[:3]]
         raise StuckError(
             f"{recipe} refinery extension intersects real infrastructure at "
-            f"{collision[:3]} ({', '.join(named)}); refusing to expand its mine ahead of that conflict",
+            f"{collision_tiles} ({', '.join(named)}); refusing to expand its mine ahead of that conflict",
             code="managed_extension_infrastructure_conflict",
             details={"first_validator_refusal": "occupied_infrastructure",
-                     "collision_tiles": [list(tile) for tile in collision[:3]],
+                     "collision_tiles": [list(tile) for tile in collision_tiles],
                      "blockers": [{"entity": name, "position": [x, y], "tile": list(tile)}
                                   for (name, x, y), tile in blockers.items()]},
         )

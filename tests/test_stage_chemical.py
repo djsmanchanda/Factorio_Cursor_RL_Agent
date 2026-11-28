@@ -884,10 +884,11 @@ def test_oil_power_scaffolds_connect_before_stage_waits(monkeypatch) -> None:
 def test_occupied_tiles_can_leave_water_for_fluid_routing() -> None:
     class Client:
         command_text = ""
+        reply = ""
 
         def command(self, text: str) -> str:
             self.command_text = text
-            return ""
+            return self.reply
 
     client = Client()
     live_base.occupied_tiles(client, "nauvis", (0, 0), (2, 2), include_water=False)
@@ -897,6 +898,7 @@ def test_occupied_tiles_can_leave_water_for_fluid_routing() -> None:
         assert f"e.type~='{robot_type}'" in client.command_text
 
     # occupied_tile_owners must also ignore airborne robots so flying bots never block refinery extensions.
+    client.reply = "end"
     live_base.occupied_tile_owners(client, "nauvis", (0, 0), (2, 2))
     for robot_type in ("logistic-robot", "construction-robot", "combat-robot"):
         assert f"e.type~='{robot_type}'" in client.command_text
