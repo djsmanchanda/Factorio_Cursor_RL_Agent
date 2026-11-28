@@ -295,7 +295,8 @@ def compile_status(facts: Mapping, targets: Mapping[str, float], measurement: Ma
     # A raw ore whose every consumer is satisfied (often from full stock, which measures 0/s) is not
     # short: C11 offered "extend copper-plate" for 75 game minutes with ~4800 copper plates in stock.
     for need in needs:
-        if (need["item"] in RAW_ITEMS and need["condition"] == "short" and need["consumers"]
+        if (need["item"] in RAW_ITEMS and need["item"] not in targets and need["item"] not in stock_targets
+                and need["condition"] in {"short", "unmeasured"} and need["consumers"]
                 and all(conditions.get(c) == "satisfied" for c in need["consumers"])):
             need["condition"] = conditions[need["item"]] = "satisfied"
             need["satisfied_by"] = "consumers_satisfied"
