@@ -173,3 +173,17 @@ def test_raw_ore_is_not_short_when_every_consumer_is_satisfied_from_stock():
     empty = world([machine("electric-furnace", "copper-plate", "working")], items={"copper-plate": 0})
     board = compile_status(empty, {"copper-plate": 1.25}, flows(copper_plate=0.1, copper_ore=0.0))
     assert next(n for n in board["needs"] if n["item"] == "copper-ore")["condition"] == "short"
+
+def test_a_covered_consumer_only_satisfies_its_own_raw_demand():
+    furnaces = [machine("electric-furnace", "copper-plate", "full_output", x) for x in range(6)]
+    facts = world(furnaces, items={"copper-plate": 4800})
+    for measurement, raw_condition in ((None, "unmeasured"), (flows(copper_plate=0, copper_ore=0), "short")):
+        for direct_goal, construction in ((False, False), (True, False), (False, True)):
+            goals = {"copper-plate": 1.25}
+            if direct_goal:
+                goals["copper-ore"] = 1
+            demand = {"copper-ore": 1} if construction else {}
+            board = compile_status(facts, goals, measurement, stock=demand)
+            ore = next(need for need in board["needs"] if need["item"] == "copper-ore")
+            assert ore["condition"] == (raw_condition if direct_goal or construction else "satisfied")
+            assert (ore.get("satisfied_by") == "consumers_satisfied") == (not direct_goal and not construction)
