@@ -316,3 +316,5 @@ The opt-in allocator adds funded vertical assemblers around the first two paired
 ## 2026-11-28 23:36 IST — native grid, mall packing and conversion feed cohorts admitted
 
 Terra's cross-host review and the watched save identified a false substation wait and two unserved steel inputs. The 2.1.25 grid fix found the installed entity on the saved factory. A separate native fixture supported eight working assemblers on two requesters and four providers. The integrated release passed 2,510 fast and policy tests with one skip. Starship admitted both grid arms, and Miniship admitted control and both individual treatments with verified executor capability. Review each of the 45 planned jobs at closure. [Results and campaign handoff](docs/rl/Laya_Current_Handoff.md#2026-11-28-2336-ist--spectator-review-and-new-c0-validations)
+
+2026-11-29 02:00 IST — Starship resumed the six untouched grid seed pairs under the extended 05:00 cutoff. The first control world, seed 100107, opened both registered sockets at 01:59. See the current Laya handoff for the cleanup schedule.

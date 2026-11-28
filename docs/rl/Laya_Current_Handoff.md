@@ -2,6 +2,10 @@
 
 # Laya current evidence index
 
+## 2026-11-29 02:00 IST — Starship three-hour extension
+
+Three grid validation pairs completed before the original deadline. Starship carried the six untouched pairs into a 12-job comparison with identical arms, save, mods and engine. Control seed 100107 started at 01:59:20 IST and its native game and RCON sockets were verified. The host pauses admission at 04:50 IST, ends the cohort at 04:55 and schedules cleanup at 04:56 before the 05:00 cutoff. The mall-loan continuation closed with all 102 jobs unstarted. [Extension receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/extension-receipt.json)
+
 ## 2026-11-28 23:36 IST — spectator review and new C0 validations
 
 Starship admitted the native power-centre comparison at `30f2c74e` and `0f65b598` for nine matched seeds, 100100–100108. Miniship admitted the common finite-batch control, vertical mall packing, and conversion input resumption at `7152f26c` for nine matched seeds, 100200–100208. Both treatment switches appeared in their respective runner logs and the Miniship servers verified the guarded chest configuration capability. Starship's admission pause is 23:53 IST and its cleanup is scheduled before 02:00 IST on November 29. The Miniship deadline is 18:00 IST on November 29. [Matched experiments and receipts](../../data/laya-orchestration/weekly-structural-20261128/post-observation/results.md)
