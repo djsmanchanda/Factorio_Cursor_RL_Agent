@@ -63,23 +63,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Anything in the mod that touches the game API can only be parsed here;
-      # a syntax error would otherwise stay invisible until a live run failed to
-      # start. luac -p parses without executing and does NOT resolve globals, so
-      # a call to a deleted Lua helper still only surfaces in game. The parts
-      # that are pure table logic are pulled out into their own modules and run
-      # for real under lupa in the pytest job above.
+      # luac checks syntax without executing Factorio APIs or resolving globals.
+      # Check the emitted mods (including stamped Lua) and the standalone chunks
+      # the training adapters inject into their request wrappers.
       - name: Install Lua
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4
 
-      - name: Check factorio_mod/*.lua parses
+      - name: Check runtime mods and injected Lua parse
         run: |
+          runtime_mods=$(mktemp -d)
+          trap 'rm -rf "$runtime_mods"' EXIT
+          python3 tools/build_runtime_mods.py --source-root . --output "$runtime_mods" >/dev/null
           status=0
-          for file in factorio_mod/*.lua; do
+          for file in "$runtime_mods"/*/*.lua training/*.lua; do
             if luac5.4 -p "$file"; then
-              echo "ok   $file"
+              echo "ok   ${file#"$runtime_mods"/}"
             else
-              echo "FAIL $file"
+              echo "FAIL ${file#"$runtime_mods"/}"
               status=1
             fi
           done

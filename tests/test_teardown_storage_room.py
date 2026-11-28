@@ -95,16 +95,17 @@ def test_mine_retirement_defers_chests_that_storage_cannot_take(monkeypatch):
     mine = ResourceMine(output=(10.5, 20.5), drill_count=6, expansion_step=1, row_capacity=3)
     monkeypatch.setattr(mine_retirement, "find_resource_mines", lambda *_a: [mine])
     monkeypatch.setattr(mine_retirement, "nearest_patch", lambda *_a: None)
-    monkeypatch.setattr(mine_retirement, "_managed_entities", lambda *_a: [
-        {"name": "steel-chest", "position": {"x": 14.5, "y": 18.5}},
-        {"name": "electric-mining-drill", "position": {"x": 14.5, "y": 16.5}},
-    ])
-    monkeypatch.setattr(live_base, "teardown_storage_room", lambda *_a: (30, 2))
+    def storage(_client, _surface, _force, targets):
+        assert targets == (("steel-chest", 10.5, 20.5),)
+        return 30, 2
+
+    monkeypatch.setattr(live_base, "teardown_storage_room", storage)
     orders: list = []
     messages: list[str] = []
 
     retired = mine_retirement.retire_depleted_mines(
-        Client(), _bridge(orders), "nauvis", "player", "iron-ore", (0.0, 0.0), messages.append,
+        Client("steel-chest,10.5,20.5,0"), _bridge(orders), "nauvis", "player",
+        "iron-ore", (0.0, 0.0), messages.append,
     )
 
     assert retired == 0 and orders == []
@@ -293,35 +294,37 @@ def test_promoted_mall_ownership_mismatch_preserves_all_entities_and_requesters(
             Client(), bridge, "nauvis", "player", "iron-gear-wheel", (36.5, 32.5), plan, lambda _: None)
 
 
-def test_reclaim_depleted_drills_reclaims_only_empty_drills_and_respects_storage(monkeypatch):
+def test_mine_retirement_retry_verifies_existing_orders_and_skips_unowned_drills(monkeypatch):
+    mine = ResourceMine(output=(10.5, 20.5), drill_count=1)
+    mines = [mine]
+    monkeypatch.setattr(mine_retirement, "find_resource_mines", lambda *_a: mines)
+    monkeypatch.setattr(mine_retirement, "nearest_patch", lambda *_a: None)
     monkeypatch.setattr(mine_retirement, "load_json", lambda report: report)
-    # Full storage defers reclamation without issuing any deconstruction order.
-    monkeypatch.setattr(live_base, "teardown_storage_room", lambda *_a: (2, 1))
-    orders: list = []
-    messages: list[str] = []
-    reclaimed = mine_retirement.reclaim_depleted_drills(
-        Client("10.5,20.5;13.5,20.5"), _bridge(orders), "nauvis", "player", messages.append,
-    )
-    assert reclaimed == 0 and orders == []
-    assert any("DEPLETED DRILL RECLAMATION DEFERRED" in m for m in messages)
+    storage_checks = []
+    monkeypatch.setattr(live_base, "teardown_storage_room", lambda *a: storage_checks.append(a[-1]) or (1, 1))
+    present = iter(("steel-chest", "NONE"))
+    monkeypatch.setattr(live_base, "entity_signatures_at", lambda _c, _s, _f, points: {
+        point: {"name": next(present)} for point in points
+    })
+    orders, messages = [], []
+    client, bridge = Client("steel-chest,10.5,20.5,0"), _bridge(orders)
 
-    # With storage room, only ore-empty electric-mining-drill entities are ordered (no belts/poles).
-    monkeypatch.setattr(live_base, "teardown_storage_room", lambda *_a: (2, 8))
-    messages.clear()
-    reclaimed = mine_retirement.reclaim_depleted_drills(
-        Client("10.5,20.5;13.5,20.5"), _bridge(orders), "nauvis", "player", messages.append,
-    )
-    assert reclaimed == 2 and len(orders) == 1
-    assert orders[0]["actions"] == [
-        {"action": "deconstruct_entity", "name": "electric-mining-drill",
-         "position": {"x": 10.5, "y": 20.5}, "block": "depleted_drill"},
-        {"action": "deconstruct_entity", "name": "electric-mining-drill",
-         "position": {"x": 13.5, "y": 20.5}, "block": "depleted_drill"},
-    ]
-    assert any("DEPLETED DRILL RECLAMATION" in m for m in messages)
+    def retire():
+        return mine_retirement.retire_depleted_mines(
+            client, bridge, "nauvis", "player", "iron-ore", (0.0, 0.0), messages.append, timeout=0,
+        )
 
-    # Empty survey issues nothing.
-    orders.clear()
-    assert mine_retirement.reclaim_depleted_drills(
-        Client(""), _bridge(orders), "nauvis", "player", messages.append,
-    ) == 0 and orders == []
+    with pytest.raises(RuntimeError, match="Timed out waiting"):
+        retire()
+    assert len(orders) == 1
+    assert "ordered bot deconstruction of 1" in messages[-1]
+
+    client.reply = "steel-chest,10.5,20.5,1"
+    assert retire() == 1
+    assert len(orders) == len(storage_checks) == 1
+    assert "verified 1 managed entities gone" in messages[-1]
+
+    mines.clear()
+    client.commands.clear()
+    assert retire() == 0
+    assert client.commands == [] and len(orders) == 1
