@@ -13,10 +13,14 @@ import uuid
 from jsonschema import Draft7Validator
 from pathlib import Path
 from orchestrator import live_base
+from training.laya_guided_policy import LEGACY_ENCODER_VERSION
+from training.laya_policy_artifact import PolicyArtifact, model_pin, read_artifact
 from training.laya_saved_world import ROOT, file_hash, owned_root, verify_instance
 
 VERSION = "laya-ops-checkpoint-v1"
 VALIDATOR = Draft7Validator(json.loads((ROOT / "schemas/laya_ops_checkpoint.schema.json").read_text()))
+LEARNED_POLICY_CLASS = "LearnedOptionPolicy"
+CHECKPOINT_MODEL = "policy_model.json"
 # Persistent decisions/configuration must survive; read-only resource surveys can be re-observed.
 RUNTIME = {
     "orchestrator.autonomous_builder": (
@@ -186,6 +190,51 @@ def _engine(root):
     return file_hash(Path(f"/proc/{pid}/exe").resolve())
 
 
+def policy_config(policy):
+    config = {"class": type(policy).__name__, "epsilon": getattr(policy, "epsilon", None),
+              "preferences": getattr(policy, "preferences", None)}
+    if getattr(policy, "beta", 1.0) != 1.0:
+        config["beta"] = float(policy.beta)
+    if config["class"] == "GuidedPolicy":
+        encoder_version = getattr(policy, "encoder_version", LEGACY_ENCODER_VERSION)
+        if encoder_version != LEGACY_ENCODER_VERSION:
+            config["encoder_version"] = encoder_version
+    if config["class"] == LEARNED_POLICY_CLASS:
+        artifact = getattr(policy, "inference_artifact", None)
+        if not isinstance(artifact, PolicyArtifact):
+            raise ValueError("exact ops capture requires a verified learned inference artifact")
+        config["model_sha256"] = artifact.sha256
+    return config
+
+
+def recovered_policy(bundle, config, seed, *, selection, variant_options=None, frozen_model=None):
+    from training.laya_clean_runner import ExplorationPolicy
+    from training.laya_guided_policy import GuidedPolicy
+
+    pin = model_pin(variant_options or {})
+    if config["class"] == LEARNED_POLICY_CLASS:
+        digest = config.get("model_sha256")
+        if selection != "guided" or (variant_options is not None and (not pin or pin[1] != digest)):
+            raise ValueError("ops recovery cannot replace its learned inference artifact")
+        for name, value in (("epsilon", config["epsilon"]), ("beta", config.get("beta", 1.0))):
+            if variant_options is not None and variant_options.get(name, value) != value:
+                raise ValueError(f"ops recovery cannot replace its learned {name}")
+        artifact = read_artifact(frozen_model if frozen_model is not None else Path(bundle) / CHECKPOINT_MODEL, digest)
+        return artifact.policy(seed, epsilon=config["epsilon"], beta=config.get("beta", 1.0))
+    if pin or frozen_model is not None:
+        raise ValueError("ops recovery cannot replace its saved policy with a learned model")
+    if config["class"] == "GuidedPolicy":
+        encoder_version = config.get("encoder_version", LEGACY_ENCODER_VERSION)
+        if variant_options is not None and variant_options.get("encoder_version", encoder_version) != encoder_version:
+            raise ValueError("ops recovery cannot replace its guided encoder")
+        encoder = {"encoder_version": encoder_version} if "encoder_version" in config else {}
+        return GuidedPolicy(seed, epsilon=config["epsilon"], beta=config.get("beta", 1.0),
+                            preferences=config["preferences"], **encoder)
+    if config["class"] == "ExplorationPolicy":
+        return ExplorationPolicy(seed)
+    raise ValueError("unsupported recovered policy")
+
+
 def load_bundle(path):
     path = Path(path).resolve()
     meta = json.loads((path / "checkpoint.json").read_text())
@@ -201,9 +250,22 @@ def load_bundle(path):
         candidate = path / name
         _no_symlinks(candidate)
         source = candidate.resolve()
-        if not source.is_relative_to(path) or not source.is_file() or file_hash(source) != digest:
+        if not source.is_relative_to(path) or not source.is_file():
             raise ValueError("checkpoint hash or path mismatch")
-    controller = decode(json.loads((path / "controller.json").read_text()))
+        if name == "controller.json":
+            controller_bytes = source.read_bytes()
+            actual = hashlib.sha256(controller_bytes).hexdigest()
+        else:
+            actual = file_hash(source)
+        if actual != digest:
+            raise ValueError("checkpoint hash or path mismatch")
+    controller = decode(json.loads(controller_bytes))
+    policy = controller["policy"]
+    if policy["class"] == LEARNED_POLICY_CLASS:
+        if not policy.get("model_sha256") or meta["files"].get(CHECKPOINT_MODEL) != policy["model_sha256"]:
+            raise ValueError("exact ops recovery requires a pinned learned inference artifact")
+    elif "model_sha256" in policy or CHECKPOINT_MODEL in meta["files"]:
+        raise ValueError("checkpoint inference artifact requires a learned policy")
     if meta.get("effective_catalog_hashes", {}) != catalog_hashes(controller["settings"]):
         raise ValueError("effective catalog/quotes changed since checkpoint")
     if controller["run_id"] != meta["logical_run_id"] or controller["session"]["episode_id"] != meta["logical_episode_id"]:
@@ -217,6 +279,7 @@ def capture(adapter, policy, session, destination, controller):
     destination = Path(destination).resolve()
     if destination.exists() or not destination.is_relative_to((ROOT / "data").resolve()):
         raise ValueError("checkpoint requires a new repository data path")
+    policy_meta = policy_config(policy)
     staging = destination.with_name("." + destination.name + ".pending-" + uuid.uuid4().hex)
     started = time.monotonic()
     live_base.run_silent_command(adapter.bridge, 'game.tick_paused=true;game.ticks_to_run=0;rcon.print("ops-checkpoint-paused")')
@@ -225,10 +288,8 @@ def capture(adapter, policy, session, destination, controller):
         staging.mkdir(parents=True)
         shutil.copy2(saved["save"], staging / "source.zip")
         (staging / "engine-state.json").write_text(json.dumps(saved["facts"], sort_keys=True))
-        policy_meta = {"class": type(policy).__name__, "epsilon": getattr(policy, "epsilon", None),
-                       "preferences": getattr(policy, "preferences", None)}
-        if getattr(policy, "beta", 1.0) != 1.0:
-            policy_meta["beta"] = float(policy.beta)
+        if policy_meta["class"] == LEARNED_POLICY_CLASS:
+            (staging / CHECKPOINT_MODEL).write_bytes(policy.inference_artifact.data)
         controller = {**controller, "session": session_state(session), "rng": policy.rng.getstate(),
                       "policy": policy_meta}
         for path in _sidecars(adapter.root, session.episode_id):
@@ -249,6 +310,8 @@ def capture(adapter, policy, session, destination, controller):
                 "ancestor_source_sha256": saved["ancestor_source_sha256"],
                 "capture_seconds": time.monotonic() - started,
                 "files": {str(p.relative_to(staging)): file_hash(p) for p in staging.rglob("*") if p.is_file()}}
+        if "model_sha256" in policy_meta and meta["files"].get(CHECKPOINT_MODEL) != policy_meta["model_sha256"]:
+            raise ValueError("captured inference artifact SHA-256 mismatch")
         meta["cumulative_active_wall_seconds"] = controller["elapsed_wall"] + meta["capture_seconds"]
         (staging / "checkpoint.json").write_text(json.dumps(meta, indent=2))
         staging.rename(destination)

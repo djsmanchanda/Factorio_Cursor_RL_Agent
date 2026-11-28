@@ -25,6 +25,7 @@ from tools import laya_manipulation_check
 from tools.deterministic_fleet_runtime import create_detached_checkout
 from training.laya_restart_checkpoint import load as load_checkpoint
 from training.laya_mission_contract import mission_settings, frozen_capability
+from training.laya_policy_artifact import model_pin, read_artifact
 from training import laya_milestone_report
 from training.laya_operation_outcome import read_records, summarize_records, planned_job_accounting
 
@@ -95,6 +96,7 @@ def _mod_set(spec, arm):
 #: What the server manager requires in each staged mod, for arms that predate REQUIRED_MOD_FILES.
 LEGACY_REQUIRED_MOD_FILES = ('info.json', 'control.lua')
 DEFAULT_RUNNER = 'tools/run_laya_clean.py'
+INFERENCE_ARTIFACT_PIN_VERSION = 1
 
 
 def _module_literals(text, names):
@@ -387,6 +389,80 @@ def _milestone_versions(path):
     return versions
 
 
+def _variant_for_arm(code, variant):
+    if not variant:
+        return {}
+    path = (code / variant).resolve()
+    if not path.is_relative_to(code.resolve()) or not path.is_file():
+        raise ValueError('Variant must be tracked inside the frozen arm')
+    return read(path)
+
+
+def _calibration_controls(spec, identity, variant, check):
+    policy = dict(variant.get('policy', {}))
+    policy.pop('model_path', None)
+    policy.pop('model_sha256', None)
+    runtime = _runtime_settings(spec, identity['id'])
+    return {
+        'code': identity['code_sha256'],
+        'runner': identity['runner'],
+        'interface': identity['common_interface'],
+        'mission': (identity['effective_mission'], identity['mission_capability']),
+        'runtime mods': identity['runtime_mods'],
+        'policy': policy,
+        'model SHA-256': identity.get('inference_artifact', {}).get('sha256'),
+        'catalog': (variant.get('catalog'), variant.get('catalog_patch') or {}),
+        'variant settings': variant.get('settings', {}),
+        'game speed': float(variant.get('runtime', {}).get('speed', spec['game_speed'])),
+        'host runtime': (runtime.get('update_threads'), runtime.get('cpu_affinity'),
+                         runtime.get('nice') or 0, runtime.get('python_nice') or 0),
+        'manipulation check': check,
+    }
+
+
+def _model_path_for_arm(arm):
+    return Path('inputs/policies') / arm / 'policy_model.json'
+
+
+def _freeze_model(repo, code, root, arm, runner, pin):
+    path, digest = pin
+    if not _declares_option((code / runner).read_text(), '--frozen-model'):
+        raise ValueError(f'Frozen runner for {arm} lacks inference artifact pinning')
+    path = path.expanduser()
+    source = code / path
+    if not source.is_file():
+        source = Path(repo) / path
+    artifact = read_artifact(source, digest)
+    relative = _model_path_for_arm(arm)
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open('xb') as output:
+        output.write(artifact.data)
+    return {'path': relative.as_posix(), 'sha256': artifact.sha256}
+
+
+def _frozen_model_args(root, code, freeze, identity, variant):
+    version = freeze.get('inference_artifact_pin_version')
+    artifact = identity.get('inference_artifact')
+    if version is None:
+        if artifact is not None:
+            raise ValueError('Frozen inference artifact pin version is missing')
+        return []  # Historical freezes use their original runner and variant path.
+    if version != INFERENCE_ARTIFACT_PIN_VERSION:
+        raise ValueError('Unsupported inference artifact pin version')
+    pin = model_pin(_variant_for_arm(code, variant).get('policy', {}))
+    if pin is None and artifact is None:
+        return []
+    relative = _model_path_for_arm(identity['id'])
+    if pin is None or artifact != {'path': relative.as_posix(), 'sha256': pin[1]}:
+        raise ValueError('Frozen inference artifact binding differs from variant')
+    model = root.resolve() / relative
+    if model.resolve() != model:
+        raise ValueError('Frozen inference artifact path contains a symlink')
+    read_artifact(model, pin[1])
+    return ['--frozen-model', str(model)]
+
+
 def enqueue(repo, registry, spec):
     """Freeze immutable Git arms and every planned job before any dispatch."""
     if 'experiment_contract' in spec:
@@ -512,6 +588,7 @@ def enqueue(repo, registry, spec):
     freeze = {'state': 'preparing', 'planned_jobs': len(jobs), 'arms': [],
               'engine': spec.get('factorio_version', '2.1.23'), 'until': spec['until'],
               'kind': 'laya-mixed-start-v1' if mixed else 'laya-source-setup-v1', 'full_run_acceptance_gate': 'not_evaluated',
+              'inference_artifact_pin_version': INFERENCE_ARTIFACT_PIN_VERSION,
               'cohort_size_rule': cohort_size_rule(len(spec['arms']), len(jobs)), **port_facts}
     atomic_json(root/'freeze.json', freeze)
     atomic_json(root/'regression.json', spec)
@@ -547,6 +624,7 @@ def enqueue(repo, registry, spec):
         binary = Path(spec['factorio_binary'])
         freeze['engine_sha256'] = sha(binary)
         predicate = None
+        calibration_controls = []
         for arm, config in spec['arms'].items():
             code = root/'arms'/arm/'code'
             revision = create_detached_checkout(repo, code, config['revision'])
@@ -578,24 +656,29 @@ def enqueue(repo, registry, spec):
                 bundle_version = ((bundle_meta.get('predicate') or {}).get('version'))
                 if not bundle_version or arm_versions.get(origin) != bundle_version:
                     raise ValueError('Checkpoint predicate source differs from frozen arm')
-            if config.get('variant'):
-                variant = (code/config['variant']).resolve()
-                variant.relative_to(code.resolve())
-                if not variant.is_file():
-                    raise ValueError('Variant must be tracked inside the frozen arm')
+            variant = _variant_for_arm(code, config.get('variant'))
+            pin = model_pin(variant.get('policy', {}))
+            artifact = _freeze_model(repo, code, root, arm, runner, pin) if pin else None
             if arm in checks:
                 laya_manipulation_check.validate_against_code(checks[arm], code)
             mission = mission_settings(spec, arm)
             capability = frozen_capability(code, runner, spec['python']) if mission['objective_mode'] != 'legacy_unspecified' else None
             mission = mission_settings(spec, arm, capability=capability)
-            freeze['arms'].append({'id': arm, 'revision': revision, 'runner': runner,
-                                   'runtime_mods': {'mod_set': mod_set, 'mods': runtime_mods},
-                                   'mission_capability_version': 1 if capability else None,
-                                   'mission_capability': capability, 'effective_mission': mission, 'code_sha256': tracked_hash(code),
-                                   'predicate_sha256': current, 'common_interface':interface})
+            identity = {'id': arm, 'revision': revision, 'runner': runner,
+                        'runtime_mods': {'mod_set': mod_set, 'mods': runtime_mods},
+                        'mission_capability_version': 1 if capability else None,
+                        'mission_capability': capability, 'effective_mission': mission, 'code_sha256': tracked_hash(code),
+                        'predicate_sha256': current, 'common_interface': interface,
+                        **({'inference_artifact': artifact} if artifact else {})}
+            freeze['arms'].append(identity)
+            if mixed:
+                calibration_controls.append(_calibration_controls(spec, identity, variant, checks.get(arm)))
         freeze['source_sha256'] = sha(spec['source_save'])
-        if mixed and len({a['code_sha256'] for a in freeze['arms']}) != 1:
-            raise ValueError('A/A calibration requires identical code, policy and interface')
+        if mixed:
+            first, second = calibration_controls
+            differing = [field for field in first if first[field] != second[field]]
+            if differing:
+                raise ValueError(f'A/A calibration requires identical controls; differences in {", ".join(differing)}')
         if 'experiment_contract' in spec:
             binding = laya_experiment_contract.make_binding(spec['experiment_contract'], jobs, freeze['arms'])
             freeze['experiment_contract'] = laya_experiment_contract.publish(root, binding)
@@ -1159,6 +1242,8 @@ def _execute_job(root, executor, spec, freeze, job):
                 or tree_hash(Path(spec['mods_source'])) != freeze['mods_sha256']
                 or sha(spec['factorio_binary']) != freeze['engine_sha256']):
             raise ValueError('Frozen inputs changed')
+        variant = spec['arms'][job['arm']].get('variant')
+        frozen_model_args = _frozen_model_args(root, code, freeze, identity, variant)
         if job['bundle']:
             load_checkpoint(job['bundle'])
             if sha(Path(job['bundle'])/'checkpoint.json') != job['bundle_sha256']:
@@ -1268,9 +1353,9 @@ def _execute_job(root, executor, spec, freeze, job):
                 run += ['--checkpoint-bank',spec['checkpoint_bank']]
             if spec.get('validate_reload_only'):
                 run += ['--validate-reload-only']
-            variant = spec['arms'][job['arm']].get('variant')
             if variant:
                 run += ['--variant',str(code/variant)]
+            run += frozen_model_args
             if effective['objective_mode'] != 'legacy_unspecified':
                 run += ['--objective-mode', effective['objective_mode']]
                 _update_job(root, job['id'], {'effective_mission': effective, 'run_command': base + run})

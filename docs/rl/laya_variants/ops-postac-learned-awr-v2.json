@@ -11,6 +11,7 @@
   },
   "policy": {
     "model_path": "~/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-training/models/awr-mlp-v2-sharp-20261128/policy_model.json",
+    "model_sha256": "e3fffe915c57ba61bb5fc2a004ab3d8121e57b23763a55abb9fb0077f9a5c1e2",
     "beta": 2.0,
     "epsilon": 0.04
   }

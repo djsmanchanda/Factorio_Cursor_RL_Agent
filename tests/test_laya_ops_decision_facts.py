@@ -180,8 +180,11 @@ def test_final_acceptance_is_fresh_while_reached_stays_latched(monkeypatch):
 def test_prereq_balance_facts_and_sharp_eval_variants_break_science_tie(tmp_path):
     import json
     from pathlib import Path
+    import pytest
     from training.laya_guided_policy import GuidedPolicy, load_preferences, option_features
-    from training.laya_offline_policy import FEATURE_DIM, MODEL_FORMAT_VERSION, LearnedOptionPolicy, extract_menu_features
+    from training.laya_offline_policy import (
+        FEATURE_DIMS, LEGACY_ENCODER_VERSION, MODEL_FORMAT_VERSION, LearnedOptionPolicy, extract_menu_features,
+    )
     from training.laya_variants import apply, load_variant
 
     state = {
@@ -241,19 +244,21 @@ def test_prereq_balance_facts_and_sharp_eval_variants_break_science_tie(tmp_path
             assert dist["op.produce.electric-furnace"] > dist["op.produce.sulfur"] > dist["op.produce.chemical-science-pack"]
             assert dist["op.produce.electric-furnace"] > 5 * dist["op.produce.production-science-pack"]
 
-    matrix, rows = extract_menu_features(state, menu)
-    assert matrix.shape == (5, FEATURE_DIM) and len(rows) == 5
+    matrix, rows = extract_menu_features(state, menu, encoder_version=LEGACY_ENCODER_VERSION)
+    feature_dim = FEATURE_DIMS[LEGACY_ENCODER_VERSION]
+    assert matrix.shape == (5, feature_dim) and len(rows) == 5
+    assert matrix[0, -8:].tolist() == pytest.approx([1, 1, 1, 0, 0.3583519, 0, 0, 1])
     hid = 4
     model_file = tmp_path / "tiny_awr.json"
     model_file.write_text(json.dumps({
         "format_version": MODEL_FORMAT_VERSION,
         "model_id": "test-tiny-awr",
         "model_hash": "sha256:" + "a" * 64,
-        "feature_dim": FEATURE_DIM,
-        "feature_mean": [0.0] * FEATURE_DIM,
-        "feature_std": [1.0] * FEATURE_DIM,
+        "feature_dim": feature_dim,
+        "feature_mean": [0.0] * feature_dim,
+        "feature_std": [1.0] * feature_dim,
         "weights": {
-            "fc1.weight": [[0.0] * FEATURE_DIM for _ in range(hid)], "fc1.bias": [0.0] * hid,
+            "fc1.weight": [[0.0] * feature_dim for _ in range(hid)], "fc1.bias": [0.0] * hid,
             "ln1.weight": [1.0] * hid, "ln1.bias": [0.0] * hid,
             "fc2.weight": [[0.0] * hid for _ in range(hid)], "fc2.bias": [0.0] * hid,
             "ln2.weight": [1.0] * hid, "ln2.bias": [0.0] * hid,
@@ -261,6 +266,77 @@ def test_prereq_balance_facts_and_sharp_eval_variants_break_science_tie(tmp_path
         },
     }))
     learned = LearnedOptionPolicy(model_file, seed=7, epsilon=0.05, beta=1.5)
+    assert learned.encoder_version == LEGACY_ENCODER_VERSION
     pick = learned.choose(state, menu)
-    assert pick["option_id"] in {o["option_id"] for o in menu["options"]}
+    assert pick["option_id"] == "op.produce.production-science-pack"
     assert abs(sum(r["probability"] for r in pick["distribution"]) - 1.0) < 1e-6
+
+
+def test_next_science_prerequisites_use_only_the_observed_bill_and_its_owner():
+    from training.laya_guided_policy import option_features
+
+    purple = "production-science-pack"
+    projects = {
+        "purple": {"active": True, "target_item": purple, "state": "supply_wait",
+                   "required": {"electric-furnace": 1, "rail": 30},
+                   "reserved": {"electric-furnace": 1}, "missing": {"rail": 30}},
+        "another-build": {"active": True, "target_item": "assembling-machine-1", "state": "ready",
+                          "required": {"rail": 40}, "reserved": {"rail": 40}, "missing": {}},
+    }
+    stock = {"scope": "logistic_networks", "network": {"electric-furnace": 17, "rail": 40, "advanced-circuit": 12},
+             "reserved": {"electric-furnace": 1, "rail": 40}}
+    state = {"observation_digest": {
+        "factory_status": {"needs": [{"item": purple, "goal": .25}]},
+        "mall_economics": {"projects": projects, "stock": stock},
+    }}
+    menu = {"needs": [], "options": [
+        {"option_id": item, "family": "produce", "product": item, "need_id": f"stock:{item}"}
+        for item in (purple, "electric-furnace", "rail", "advanced-circuit")
+    ]}
+    flag = "unmet_prerequisite_of_goal"
+    assert option_features(state, menu)["electric-furnace"][flag] is True
+    corrected = option_features(state, menu, encoder_version="science-v3")
+    assert corrected["electric-furnace"][flag] is False
+    assert corrected["rail"][flag] is True
+    assert corrected["advanced-circuit"][flag] is None
+    assert corrected[purple]["goal_has_unmet_prereq"] is True
+    # Unclaimed stock can be sufficient in aggregate without funding this owner.
+    stock["network"]["rail"] += 30
+    assert option_features(state, menu, encoder_version="science-v3")["rail"][flag] is None
+    # Multiple outstanding owners require an option to identify whose bill applies.
+    projects["other-purple"] = dict(projects["purple"])
+    assert option_features(state, menu, encoder_version="science-v3")["electric-furnace"][flag] is None
+    menu["options"][0]["operation_preview"] = {"reservation_owner": "purple"}
+    assert option_features(state, menu, encoder_version="science-v3")["electric-furnace"][flag] is False
+
+
+def test_science_prerequisites_discover_copper_and_stone_from_owner_bills():
+    from training.laya_guided_policy import option_features
+
+    red, purple = "automation-science-pack", "production-science-pack"
+    projects = {
+        owner: {"target_item": owner, "active": True, "state": "supply_wait",
+                "required": items, "reserved": {}, "missing": items}
+        for owner, items in [(red, {"copper-plate": 5}), (purple, {"rail": 30}), ("rail", {"stone": 10})]
+    }
+    stock = {"scope": "logistic_networks", "network": {"copper-plate": 2, "stone": 4}, "reserved": {}}
+    state = {"observation_digest": {
+        "factory_status": {"needs": [{"item": item, "goal": 0.25} for item in (red, purple)]},
+        "mall_economics": {"projects": projects, "stock": stock},
+    }}
+    menu = {"needs": [], "options": [
+        {"option_id": item, "family": family, "product": item, "need_id": f"stock:{item}"}
+        for item, family in [(red, "produce"), (purple, "produce"), ("rail", "produce"),
+                             ("stone", "produce"), ("copper-plate", "extend")]
+    ]}
+    flag = "unmet_prerequisite_of_goal"
+    legacy = option_features(state, menu)
+    corrected = option_features(state, menu, encoder_version="science-v3")
+    assert legacy["stone"][flag] is legacy["copper-plate"][flag] is False
+    assert corrected["stone"][flag] is corrected["copper-plate"][flag] is True
+    stock["network"]["rail"] = 30  # Ample network stock, with neither coverage nor shortage proven for this owner.
+    assert option_features(state, menu, encoder_version="science-v3")["stone"][flag] is None
+
+    projects["unknown-entry"] = None
+    unreadable = option_features(state, menu, encoder_version="science-v3")
+    assert unreadable["rail"][flag] is None
