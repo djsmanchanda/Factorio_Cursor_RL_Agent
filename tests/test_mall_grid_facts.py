@@ -196,8 +196,8 @@ def test_cell_footprint_validation_flags_foreign_same_name_chest(monkeypatch) ->
     )
     foreign_centre = (foreign[0] + 0.5, foreign[1] + 0.5)
     monkeypatch.setattr(
-        mall_builder.live_base, "occupied_tile_owners",
-        lambda *_a, **_k: {foreign: ("requester-chest", *foreign_centre)},
+        mall_builder.live_base, "occupied_tile_owner_records",
+        lambda *_a, **_k: [(foreign, ("requester-chest", *foreign_centre))],
     )
     monkeypatch.setattr(
         mall_builder.live_base, "area_entity_records",
@@ -244,14 +244,14 @@ def test_exact_planned_live_entity_and_ghost_are_allowed(monkeypatch) -> None:
     }
     owner_map.update({tile: ("entity-ghost", *ghost_pos) for tile in ghost_tiles})
     records = [
-        {"name": machine["entity"], "position": live_pos,
+        {"name": machine["entity"], "position": live_pos, "force": "player",
          "ghost_name": None, "is_ghost": False},
-        {"name": "entity-ghost", "position": ghost_pos,
+        {"name": "entity-ghost", "position": ghost_pos, "force": "player",
          "ghost_name": ghost_action["entity"], "is_ghost": True},
     ]
     monkeypatch.setattr(
-        mall_builder.live_base, "occupied_tile_owners",
-        lambda *_a, **_k: owner_map,
+        mall_builder.live_base, "occupied_tile_owner_records",
+        lambda *_a, **_k: list(owner_map.items()),
     )
     monkeypatch.setattr(
         mall_builder.live_base, "area_entity_records",
@@ -263,6 +263,9 @@ def test_exact_planned_live_entity_and_ghost_are_allowed(monkeypatch) -> None:
     fake = SimpleNamespace(command=lambda *_a: "")
 
     assert mall_cell_footprint_conflicts(fake, "nauvis", plan) == ()
+    records[0]["force"] = "other"
+    assert set(mall_cell_footprint_conflicts(fake, "nauvis", plan)) >= live_tiles
+
 
 
 def test_foreign_overlap_is_not_hidden_by_an_exact_planned_ghost(monkeypatch) -> None:
@@ -289,8 +292,8 @@ def test_foreign_overlap_is_not_hidden_by_an_exact_planned_ghost(monkeypatch) ->
          "type": "electric-pole", "force": "player"},
     ]
     monkeypatch.setattr(
-        mall_builder.live_base, "occupied_tile_owners",
-        lambda *_a, **_k: owner_map,
+        mall_builder.live_base, "occupied_tile_owner_records",
+        lambda *_a, **_k: list(owner_map.items()),
     )
     monkeypatch.setattr(
         mall_builder.live_base, "area_entity_records",
@@ -313,7 +316,7 @@ def test_water_in_the_planned_cell_is_always_a_conflict(monkeypatch) -> None:
     )
     water = next(iter(occupied_tile_indices([("cell", plan)])))
     monkeypatch.setattr(
-        mall_builder.live_base, "occupied_tile_owners", lambda *_a, **_k: {},
+        mall_builder.live_base, "occupied_tile_owner_records", lambda *_a, **_k: [],
     )
     monkeypatch.setattr(
         mall_builder.live_base, "area_entity_records", lambda *_a, **_k: [],
@@ -336,7 +339,7 @@ def test_unknown_footprint_survey_defers_safely_with_diagnostic(monkeypatch) -> 
         spec["amounts"], (35, 31), "left", craft_time=spec["craft_time"],
     )
     monkeypatch.setattr(
-        mall_builder.live_base, "occupied_tile_owners",
+        mall_builder.live_base, "occupied_tile_owner_records",
         lambda *_a, **_k: (_ for _ in ()).throw(ValueError("malformed survey")),
     )
     fake = SimpleNamespace(command=lambda *_a: "")

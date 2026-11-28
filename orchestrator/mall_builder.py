@@ -1092,7 +1092,7 @@ def mall_cell_footprint_conflicts(
     planned_entities = {
         (action["entity"], float(action["position"]["x"]), float(action["position"]["y"]))
         for phase in plan["phases"] for action in phase["actions"]
-        if action.get("action_type") in {"place_entity", "place_ghost"}
+        if action.get("action_type") in {"place_entity", "place_ghost", "remove_entity"}
         and action.get("entity") and action.get("position")
     }
     xs = [x for x, _ in planned]
@@ -1100,7 +1100,7 @@ def mall_cell_footprint_conflicts(
     minimum = (float(min(xs)), float(min(ys)))
     maximum = (float(max(xs) + 1), float(max(ys) + 1))
     try:
-        owners = live_base.occupied_tile_owners(
+        owners = live_base.occupied_tile_owner_records(
             client, surface, minimum, maximum,
         )
         records = live_base.area_entity_records(
@@ -1120,7 +1120,7 @@ def mall_cell_footprint_conflicts(
             record["ghost_name"] if record.get("is_ghost") else record["name"]
         )
         identity = (str(actual_name), float(position[0]), float(position[1]))
-        if identity in planned_entities:
+        if record.get("force") == plan.get("force", "player") and identity in planned_entities:
             allowed_owner_centres.add((
                 str(record["name"]), float(position[0]), float(position[1]),
             ))
@@ -1142,17 +1142,8 @@ def mall_cell_footprint_conflicts(
             )
         )
 
-    allowed_tiles: set[tuple[int, int]] = set()
-    for tile, (name, x, y) in owners.items():
-        if (name, x, y) in allowed_owner_centres:
-            allowed_tiles.add(tile)
-
-    occupied_entities = set(owners)
-    conflicts = (
-        (occupied_entities - allowed_tiles)
-        | foreign_entity_tiles
-        | set(water)
-    ) & planned
+    foreign_owner_tiles = {tile for tile, owner in owners if owner not in allowed_owner_centres}
+    conflicts = (foreign_owner_tiles | foreign_entity_tiles | set(water)) & planned
     return tuple(sorted(conflicts))
 
 

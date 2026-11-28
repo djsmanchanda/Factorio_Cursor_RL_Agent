@@ -65,6 +65,7 @@ def test_new_mine_extends_coverage_to_full_blueprint_before_submit(monkeypatch) 
     monkeypatch.setattr(live_base, "pole_network_id", lambda *_args: 8)
     monkeypatch.setattr(live_base, "network_generation_kw", lambda *_args: 167.0)
 
+    monkeypatch.setattr(live_base, "occupied_tile_owners", lambda *_args: {})
     client = SimpleNamespace(command=lambda _command: "")
     autonomous_builder._place_new_mine(
         client, object(), "nauvis", "player", extraction, lambda _message: None,
