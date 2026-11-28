@@ -2,9 +2,64 @@
 from __future__ import annotations
 import copy
 import math
+from collections.abc import Mapping
 
 VERSION = "laya-research-consumption-v1"
+DECISION_SAMPLE_VERSION = "laya-research-decision-sample-v1"
+SCIENCE_PACKS = ("automation-science-pack", "logistic-science-pack",
+                 "chemical-science-pack", "production-science-pack")
 SUPPORT = ("iron-plate", "copper-plate", "steel-plate", "electronic-circuit", "advanced-circuit", "plastic-bar")
+
+
+def _observed_count(value):
+    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+
+
+def _scoped_observation(observation):
+    return (observation.get("available") is True
+            and (observation.get("surface"), observation.get("force")) == ("nauvis", "player")
+            and type(observation.get("tick")) is int)
+
+
+def decision_research_sample(observation: Mapping, facts: Mapping, objective: ResearchObjective) -> dict | None:
+    """Journal the decision's scoped cumulative counters alongside its native lab report."""
+    if (not _scoped_observation(observation) or observation["tick"] != facts.get("tick")
+            or (facts.get("surface"), facts.get("force")) != ("nauvis", "player") or not facts.get("mods")):
+        return None
+    previous = objective.state.get("previous") or {}
+    # The earned-supply sampler proves that no observed alternate machine consumes these packs.
+    current = objective.state.get("available") is True and previous.get("tick") == observation["tick"]
+    validated = (previous.get("consumed") or {}) if current else {}
+    now = facts.get("consumption") or {}
+    consumed = {pack: count for pack, count in validated.items() if now.get(pack) == count}
+    counters = {"produced": facts.get("production"), "consumed": consumed}
+    return {"version": DECISION_SAMPLE_VERSION, "tick": observation["tick"],
+            **{key: {pack: count for pack in SCIENCE_PACKS
+                     if (count := _observed_count(counts.get(pack))) is not None}
+               for key, counts in counters.items() if isinstance(counts, Mapping)}}
+
+
+def research_decision_features(research: Mapping) -> dict:
+    """Read native lab values and separately scoped counters, with None for unsampled fields."""
+    observation = research.get("observation")
+    available = isinstance(observation, Mapping) and _scoped_observation(observation)
+    labs = observation.get("labs", {}) if available else {}
+    labs = labs if isinstance(labs, Mapping) else {}
+    sample = research.get("feature_sample")
+    if (not available or not isinstance(sample, Mapping) or sample.get("version") != DECISION_SAMPLE_VERSION
+            or sample.get("tick") != observation["tick"]):
+        sample = {}
+    inventory = labs.get("input_inventory")
+    # Native lab inventory is a complete sparse census. Counter maps only contain sampled items.
+    inventory_known = isinstance(inventory, Mapping) and all(
+        type(count) is int and count >= 0 for count in inventory.values())
+    result = {"lab_inventory": {pack: inventory.get(pack, 0) if inventory_known else None for pack in SCIENCE_PACKS},
+              "labs": _observed_count(labs.get("total")), "working_labs": _observed_count(labs.get("working"))}
+    for key in ("produced", "consumed"):
+        counts = sample.get(key)
+        result[key] = {pack: _observed_count(counts.get(pack)) if isinstance(counts, Mapping) else None
+                       for pack in SCIENCE_PACKS}
+    return result
 
 
 def _stock(facts):

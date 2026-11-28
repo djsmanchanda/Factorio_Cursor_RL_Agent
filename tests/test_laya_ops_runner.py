@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from training.laya_guided_policy import GuidedPolicy
 from training.laya_ops_runner import compile_options, plate_stages, run, shortages
 
@@ -91,6 +93,8 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     summary = run(world, GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=6, measure_ticks=600,
                   seed=3, run_id="t", session=session)
     assert summary["decisions"] == 6 and session.calls and world.queries == 12
+    timing = summary["decision_loop_timing"]
+    assert timing["completed_decisions"] == 6 and timing["spans"]["observation"]["calls"] == 12
     ref = summary["runtime_components"]
     assert ref["state"] == "known"
     journal_rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
@@ -98,11 +102,14 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     assert journal_rows[-1]["runtime_components"] == ref
     rows = [json.loads(l) for l in (tmp_path / "decision-states.jsonl").read_text().splitlines()]
     assert len(rows) == 6 and all("outcome" in r and "distribution" in r for r in rows)
+    assert all(isinstance(r["needs"], list) and "goal_reserve" in r for r in rows)
+    assert all({"draws", "power", "slot", "next_slot"} <= option.keys() for r in rows for option in r["options"])
     assert all("distribution" not in r["choice"] for r in rows)
     assert all(r["outcome"]["typed_outcome"]["version"] == 1 for r in rows)
     assert all(r["outcome"]["timing"]["observation_wall_seconds"] >= 0 for r in rows)
 
 
+@pytest.mark.integration
 def test_decision_loop_timing_accounts_for_writes_waits_and_early_exit(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

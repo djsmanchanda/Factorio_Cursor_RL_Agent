@@ -1594,7 +1594,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     stall = {"since": 0, "best_gap": math.inf, "tick": None, "machines": 0, "missing": math.inf, "made": {},
              "batches": {}, "installed": {}, "network": None, "rungs": None, "mark": None, "mark_tick": None}
     c6 = LayaC6Acceptance(run_id)
-    from training.laya_research import ResearchObjective, SUPPORT, add_research_options
+    from training.laya_research import ResearchObjective, SUPPORT, add_research_options, decision_research_sample
     from training.laya_mission import research_phase
     from orchestrator.research_operations import collect_research_reports, research_observation
     objective = (ResearchObjective(settings.research_target, progressive=settings.research_progressive,
@@ -1986,7 +1986,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                         "reserved_stock": {"network": dict(reserved)}}},
                  "guidelines": rules}
         if objective:
-            state["observation_digest"]["research"] = {"observation": research, "objective": objective.brief()}
+            state["observation_digest"]["research"] = {
+                "observation": research, "objective": objective.brief(),
+                "feature_sample": decision_research_sample(research, facts, objective),
+            }
         if settings.decision_wait_schedule != "off":
             state["observation_digest"]["decision_pacing"] = {
                 "schedule": settings.decision_wait_schedule, "clock": "elapsed_game_ticks",
@@ -2058,16 +2061,17 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else "")
              + (f" [hidden {substituted.get('family')} {substituted.get('target')} via {substituted.get('gate')}]"
                 if substituted else ""))
-        # Match laya_clean_runner: store the weighted distribution once at top level,
-        # not duplicated inside choice (~26 KB/decision saved with zero data loss).
+        # Keep the scorer's menu inputs with its distribution for offline replay.
         choice_distribution = choice.get("distribution")
         choice_record = {k: v for k, v in choice.items() if k != "distribution"}
         # Report journal timing in the summary after the decision record has been written.
         loop_timing.measure("journal", _training_record, records,
                          run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
-                         state=state, options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
+                         state=state, needs=menu["needs"], goal_reserve=menu.get("goal_reserve"),
+                         options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
                                                                       "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
-                                                                      "wait_ticks", "base_wait_ticks", "consumer_input_bill")} for o in menu["options"]],
+                                                                      "wait_ticks", "base_wait_ticks", "consumer_input_bill",
+                                                                      "draws", "power", "slot", "next_slot")} for o in menu["options"]],
                          distribution=choice_distribution, choice=choice_record,
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
