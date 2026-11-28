@@ -1064,33 +1064,15 @@ def ensure_ingredient_transport(
 def _swap_infinity_chests(
     plan: dict, modes: dict[str, str], *, request_count: int = _LOGISTIC_REQUEST,
 ) -> dict[str, Point]:
-    """Turn every infinity-chest feeder into a real REQUESTER chest asking for
-    its ingredient, so logistic bots deliver it.
+    """Replace infinity feeders with steel chests for belts or requesters for bots.
 
-    The sandbox pipeline used infinity chests (an infinite cheat source); on a
-    real base the alternative is a physical belt from the upstream stage. A
-    stage-to-stage belt costs ~50 belts and has to route around everything
-    already built, while a requester costs one chest and no corridor at all --
-    which matters because belts are a consumable the base has to produce.
-    Returns {ingredient: chest_position}.
+    Return the feed chest position for each ingredient.
     """
     positions: dict[str, Point] = {}
     for phase in plan["phases"]:
         for action in phase["actions"]:
             if action.get("entity") == "infinity-chest":
                 ingredient = action.pop("infinity_filter")
-                # A REQUESTER either way. A belt-fed endpoint used to be a
-                # plain steel chest, which only a belt can fill -- so when the
-                # bridge for that ingredient failed, nothing could ever fill it
-                # and the line was permanently dead. Observed on a
-                # transport-belt line whose gear belt was built and whose
-                # iron-plate belt was not: seven machines, zero working, and a
-                # repair pass that kept reporting it merely "supply-starved".
-                #
-                # A requester takes belt input through its inserter exactly as
-                # a steel chest does, and bots keep it alive meanwhile. Once the
-                # belt runs, the chest stays full and the request goes quiet on
-                # its own, so this costs nothing when the belt does exist.
                 if modes.get(ingredient) == "belt":
                     # Chest-free contract: a belt feed may only land in a plain
                     # chest. Turning it into a requester reintroduces the
