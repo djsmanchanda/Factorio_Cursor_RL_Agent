@@ -80,8 +80,35 @@ def from_contract(contract, loaded_tick=None):
              "predicate_versions": _versions(contract.get("present"))}
     if isinstance(contract.get("victory"), dict):
         # Native victory ladder (orchestrator/victory_progress.py): its own ids and version, never a C milestone.
-        block["victory"] = contract["victory"]
+        block["victory"] = _victory_since_load(contract["victory"], loaded_tick)
     return block
+
+
+def _victory_since_load(report, loaded_tick):
+    """Attribute durable wins and ladder rungs only inside their observed transition window."""
+    baseline = (report.get("scope") or {}).get("baseline_tick")
+    if type(loaded_tick) is not int or type(baseline) is not int or loaded_tick <= baseline:
+        return report
+    rows = []
+    for rung in report.get("rungs", []):
+        window = rung.get("window") or {}
+        row = dict(rung)
+        if rung.get("earned") is True:
+            after, by = window.get("after_tick"), window.get("by_tick")
+            if type(after) is not int or type(by) is not int or after >= by:
+                row.update(inherited=None, earned=None, window=None)
+            elif by <= loaded_tick:
+                row.update(inherited=True, earned=False, window=None)
+            elif after < loaded_tick:
+                row.update(inherited=None, earned=None)
+        rows.append(row)
+    updated = {**report, "scope": {**report["scope"], "loaded_tick": loaded_tick}, "rungs": rows,
+               "earned": [row["id"] for row in rows if row["earned"] is True],
+               "inherited": [row["id"] for row in rows if row["inherited"] is True]}
+    win = next((row for row in rows if row["id"] == "VICTORY"), None)
+    if win is not None:
+        updated["victory"] = {**report["victory"], **{key: win[key] for key in ("earned", "inherited", "window")}}
+    return updated
 
 
 def _usable(row):
