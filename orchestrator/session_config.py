@@ -40,6 +40,7 @@ class OperationSessionConfig:
     ac_kit_promotion: bool = False
     fast_loan_poll: bool = False
     post_ac_finite_batch: bool = False
+    quad_mall_packing: bool = False
     reconcile_superseded_pipe_claim: bool = False
     loan_input_recovery: bool = False
     # Clean operation boundary: the steel-capacity, promotion and fast-belt gates refuse with a

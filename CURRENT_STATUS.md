@@ -304,3 +304,7 @@ Integrated funded construction resumption, owner-scoped finite mall recovery, id
 ## 2026-11-28 18:23 IST — matched C0 cohorts launched for the ten-run fixes
 
 Starship admitted mall-loan recovery seed 99403 and Miniship admitted idle-lab supply seed 99508 on the same integrated 2.1.25 freeze at `13017cd7`. Both native servers verified the executor protocol. Each host owns 18 validation jobs and a 102-job continuation gated on its own review and cleanup. Starship's shared ceiling is 20 and scoped cleanup is scheduled before 02:00 IST on November 29. [Dispatch receipts](docs/rl/Laya_Current_Handoff.md#2026-11-28-1823-ist--matched-c0-validation-on-both-hosts)
+
+## 2026-11-28 23:32 IST — guarded quad mall packing candidate
+
+The opt-in allocator adds funded vertical assemblers around the first two paired requesters and reuses each horizontal provider with item-specific stock gates. Replay reached eight assemblers with two requesters and four providers and rejected a replaced unit before any settings changed. A separate Factorio 2.1.25 fixture verified all eight machines crafting and all four providers receiving output. A future matched comparison needs a fresh Python freeze and the same updated executor in both arms. [Quad mall packing variant](docs/rl/laya_variants/ops-ladder-post-ac-finite-batch-quad-mall-packing.json)

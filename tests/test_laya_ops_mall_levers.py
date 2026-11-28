@@ -276,6 +276,14 @@ def _run_with_settings(tmp_path, settings, emit, session):
 
 
 def test_ops_runner_arms_only_the_requested_levers(tmp_path):
+    control = VARIANTS / "ops-ladder-post-ac-finite-batch.json"
+    treatment = VARIANTS / "ops-ladder-post-ac-finite-batch-quad-mall-packing.json"
+    for source, enabled in ((control, False), (treatment, True)):
+        messages = []
+        session = _LeverSession()
+        _run_with_settings(tmp_path, apply(load_variant(source))[0], messages.append, session)
+        assert session.quad_mall_packing_enabled is enabled
+        assert any("ops_quad_mall_packing" in message for message in messages) is enabled
     session = _LeverSession()
     summary = _run_with_settings(
         tmp_path, Settings(max_game_ticks=540000, max_wall_seconds=6000),

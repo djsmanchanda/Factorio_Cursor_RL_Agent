@@ -132,6 +132,7 @@ function machine.get_or_create_control_behavior() mutations=mutations+1; return 
 function machine.set_recipe(value) mutations=mutations+1; recipe=value end
 chest = {valid=true,name='requester-chest',unit_number=11,force=force,position={x=4,y=1}}
 function chest.get_logistic_sections() return sections end
+local entities = {machine,chest}
 local surface = {}
 function surface.create_entity() error('creation forbidden') end
 function surface.find_entities_filtered() error('incidental wiring forbidden') end
@@ -139,7 +140,7 @@ package.preload['sandbox_shared'] = function() return {
   get_or_create_sandbox_surface=function() return surface end,
   get_or_create_planner_force=function() return force end,
   find_exact_entity=function(_, f, name, p)
-    for _, e in ipairs({machine,chest}) do
+    for _, e in ipairs(entities) do
       if e.valid and e.name==name and e.force==f and e.position.x==p.x and e.position.y==p.y then return e end
     end
   end,
@@ -311,7 +312,7 @@ assert(mutations == 0 and machine.valid)
 def test_capability_command_is_read_only(tmp_path):
     run_lua(tmp_path, '''
 registered.layout_executor_capabilities({})
-assert(printed == '{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1}')
+assert(printed == '{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1}')
 assert(mutations == 0 and report == nil)
 ''')
 
@@ -325,6 +326,34 @@ execute()
 assert(report.ok == false)
 assert(report.error == 'configuration_precondition_failed')
 assert(machine.splitter_input_priority == 'none' and mutations == 0)
+
+local provider={valid=true,name='passive-provider-chest',unit_number=21,force=force,position={x=4,y=0}}
+local vertical={valid=true,name=machine.name,unit_number=31,force=force,position={x=4,y=-4},
+  get_recipe=function() end,get_control_behavior=function() end}
+entities[3],entities[4]=provider,vertical
+function provider.get_inventory() error('stale provider must not be configured') end
+guard.unit_number=10
+guard.provider={position=provider.position,unit_number=21}
+local provider_action={action_type='configure_entity',entity=provider.name,position=provider.position,
+  configuration_preconditions={unit_number=21},clear_inventory_limit=true}
+local requester_action={action_type='configure_entity',entity=chest.name,position=chest.position,
+  configuration_preconditions={unit_number=11},logistic_sections={{group='demo',requests={}}}}
+local vertical_action={action_type='configure_entity',entity=vertical.name,position=vertical.position,
+  configuration_preconditions={unit_number=31,recipe='',logistic_condition=false,circuit_enabled=false,
+    requester=guard.requester,provider=guard.provider},recipe='copper-cable'}
+payload.build_plan.phases[1].actions={action,provider_action,vertical_action,requester_action}
+local stale = {'unit_number_mismatch','provider_mismatch','unit_number_mismatch','requester_mismatch'}
+local failures = {1,3,1,3}
+for index, replacement in ipairs({machine,provider,vertical,chest}) do
+  local unit = replacement.unit_number
+  replacement.unit_number = unit + 100
+  execute()
+  assert(not report.ok and report.error == 'configuration_precondition_failed')
+  assert(report.failed_placements == failures[index])
+  assert(report.placement_failures[1].reason == 'configuration_precondition_failed:'..stale[index])
+  assert(mutations == 0 and machine.splitter_input_priority == 'none')
+  replacement.unit_number = unit
+end
 ''')
 
 

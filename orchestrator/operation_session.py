@@ -174,6 +174,7 @@ class DeterministicSession:
     ac_kit_promotion_enabled = False
     fast_loan_poll_enabled = False
     post_ac_finite_batch_enabled = False
+    quad_mall_packing_enabled = False
     reconcile_superseded_pipe_claim_enabled = False
     district_clearance_enabled = False
     loan_input_recovery_enabled = False

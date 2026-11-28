@@ -82,6 +82,18 @@ What a variant may change:
   `paired_mall_*` stacked 18–24 chest/AM1 reservations behind earlier cells.
   `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
   on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
+- **`settings.ops_quad_mall_packing` ([treatment](ops-ladder-post-ac-finite-batch-quad-mall-packing.json)).**
+  Compare with [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
+  Starship seed 99408 had eight horizontal assemblers using five requesters and
+  eight providers. The treatment tries a single north or south position around
+  either of the first two paired requesters before spending another chest.
+  Four built horizontal producers and four successful vertical additions can
+  serve eight recipes with two requesters and four providers. Count
+  `QUAD MALL PACKED` events, then read back occupied positions and actual chest
+  counts. Funding, existing topology, loan tags, blocked ground, and provider
+  contents can prevent exposure. Use the same executor with
+  `container_configuration_preconditions` in both arms.
+  See the [mechanism](../../deterministic/planning.md#packed-quad-mall).
 - **`ops_research_supply_deficit` ([treatment](ops-postac-research-supply-deficit.json)).**
   Adds per-pack research supply facts to the post-AC finite-batch baseline when
   the requested research is running and its occupied labs are idle. Existing

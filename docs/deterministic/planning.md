@@ -584,6 +584,44 @@ gated separately and is not changed by the release.
   continue while splitter and inserter batches are also queued; treating every
   peer as a prerequisite creates a false circular wait around the single
   rotating assembler.
+
+### Packed quad mall
+
+The opt-in ops allocator can fit one north and one south producer at each of
+the two staggered seed centers. North shares the west provider and south shares
+the east provider. The existing horizontal machines, chests and shared
+substation stay in place. An addition reserves one assembler, two long-handed
+inserters, and a first craft. The arms reach the requester and provider from
+the vertical aisle, so their stock and throughput bound the design. The paired
+allocator can seed long-handed inserters and serves new work when attachment
+is unavailable.
+
+Attachment requires a built, same-force horizontal route, its current named
+request section, a clear resource-safe vertical footprint, and room in the
+provider. A requester with a loan tag or a provider with residual product from
+a different recipe defers attachment. The retry uses its booked position and
+verifies the built arms' pickup and drop targets before setting a recipe.
+The executor checks both assembler units, their standing or unset recipes,
+the requester unit and its groups, and the provider unit before any attachment
+settings change. Attachment requires the executor's
+`container_configuration_preconditions` capability.
+Each machine has a named requester section and reads its own product from the
+shared provider over green wire, capped at ten stacks or 1,000 items, whichever
+is smaller. The new machine also watches its own product's demand-derived
+logistic stock target. The provider has no inventory bar.
+
+Standing pairs can still generate a mixture in the same chest. These local
+gates leave headroom for normal in-flight output. A later horizontal loan
+can add finished stock and returned ingredients to that common inventory.
+A full provider can still block the loan's output or defer WIP recovery.
+Existing loan tags and horizontal restoration retain their scope, and a
+restored or promoted horizontal producer uses the item-specific chest gate.
+Vertical producers are standing capacity and stay outside the horizontal loan
+pool. The four vertical bays share space with the existing seed district, so
+blocked sites and loan-heavy openings can realize fewer than four additions.
+
+### Mall loans and capacity
+
 - Iron gears and copper cable are permanent mall anchors. Recipe loans may
   borrow only a duplicate, leaving at least one assembler on each recipe.
   Before a saturated transport-belt cell promotes to a six-machine shared

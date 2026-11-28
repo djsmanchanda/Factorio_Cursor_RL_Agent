@@ -129,7 +129,7 @@ def pipe_transfer_readback(client, invocations, surface, force, project):
     """Prove a dispatched paired cell was permanently transferred to pipe."""
     claim = project.compact_cell
     if (invocations is None or (surface, force) != ('nauvis', 'player')
-            or claim is None or claim.quad or not claim.dispatch_started or not project.target_item):
+            or claim is None or claim.quad or claim.packed_quad or not claim.dispatch_started or not project.target_item):
         return None
     (position,) = compact_cell_machine_positions(claim.allocation)
     (x, y), side = claim.allocation

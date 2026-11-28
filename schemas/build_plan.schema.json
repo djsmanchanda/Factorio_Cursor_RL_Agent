@@ -330,12 +330,9 @@
         "configuration_preconditions": {
          "type": "object",
          "additionalProperties": false,
-         "required": [
-          "unit_number",
-          "recipe",
-          "logistic_condition",
-          "circuit_enabled",
-          "requester"
+         "oneOf": [
+          {"required": ["unit_number"], "maxProperties": 1},
+          {"required": ["unit_number", "recipe", "logistic_condition", "circuit_enabled", "requester"]}
          ],
          "properties": {
           "unit_number": {
@@ -389,6 +386,20 @@
            "properties": {
             "products_finished": {"type": "integer", "minimum": 0},
             "exhausted_item": {"type": "string", "minLength": 1}
+           }
+          },
+          "provider": {
+           "type": "object",
+           "additionalProperties": false,
+           "required": ["position", "unit_number"],
+           "properties": {
+            "position": {
+             "type": "object",
+             "additionalProperties": false,
+             "required": ["x", "y"],
+             "properties": {"x": {"type": "number"}, "y": {"type": "number"}}
+            },
+            "unit_number": {"type": "integer", "minimum": 1}
            }
           },
           "requester": {

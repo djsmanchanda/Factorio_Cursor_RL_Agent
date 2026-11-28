@@ -62,6 +62,7 @@ from orchestrator.controller_budget import (
 from orchestrator.mine_retirement import retire_depleted_mines
 from orchestrator.mine_output_tap import legacy_output_tap_plan
 from orchestrator.mall_builder import (
+    build_packed_quad_stage,
     build_compact_mall_stage, compact_mall_first_craft, compact_mall_project_bill,
     DEMAND_MALL_SLOT_TARGET,
     locate_mall_cell,
@@ -76,6 +77,12 @@ from orchestrator.mall_builder import (
     mall_slot_count,
     mall_slot_uses_shared_provider,
     next_shared_provider_retrofit_plan,
+    owned_packed_quad_allocation,
+    packed_quad_chest_cap,
+    packed_quad_partner,
+    packed_quad_project_bill,
+    packed_quad_provider,
+    preview_packed_quad_allocation,
     quad_mall_center,
     quad_support_inserter_type,
     preview_quad_mall_allocation,
@@ -208,6 +215,7 @@ from planners.mall_layout import (
     recipe_group_name, recipe_group_requests,
     request_multiplier as standard_mall_request_multiplier,
 )
+from planners.stock_gating import chest_gate
 from planners.plan_validation import ENTITY_FOOTPRINTS, actions as plan_actions
 from planners.recipe_data import (
     BELT_TIERS,
@@ -268,6 +276,7 @@ _PENDING_FOUNDATION_POLL_SECONDS = 10.0
 _BOOTSTRAP_LOAN_POLL_SECONDS = 5.0
 _FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
 _FAST_LOAN_POLL_ENABLED = False
+_QUAD_MALL_PACKING_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
@@ -298,6 +307,7 @@ _SESSION_LEVER_GLOBALS = {
     "ac_kit_promotion": "_AC_KIT_PROMOTION_ENABLED",
     "fast_loan_poll": "_FAST_LOAN_POLL_ENABLED",
     "post_ac_finite_batch": "_POST_AC_FINITE_BATCH_ENABLED",
+    "quad_mall_packing": "_QUAD_MALL_PACKING_ENABLED",
     "reconcile_superseded_pipe_claim": "_RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED",
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
@@ -4245,7 +4255,7 @@ def _quad_bootstrap_mall_enabled(
     reference_point: Point | None = None, recipe: str | None = None,
 ) -> bool:
     """Use the dense bay only after the opening paired bank is full."""
-    if not _dense_bootstrap_mall_enabled(client, surface, force):
+    if _session_lever("quad_mall_packing") or not _dense_bootstrap_mall_enabled(client, surface, force):
         return False
     if not hasattr(client, "command"):
         return True
@@ -4268,6 +4278,29 @@ def _quad_bootstrap_mall_enabled(
         )
     except Exception:
         return False
+
+
+def _funded_packed_quad_allocation(
+    client: RconClient, surface: str, force: str, item: str, reference_point: Point,
+    machine: str | None, target: int, *, required_allocation: tuple[Point, str] | None = None,
+) -> tuple[Point, str] | None:
+    """Offer a packed slot only when its incremental hardware can already be funded."""
+    if (not _session_lever("quad_mall_packing") or machine not in live_base.ASSEMBLER_TIERS
+            or not callable(getattr(client, "command", None))
+            or item == "long-handed-inserter" or target > packed_quad_chest_cap(item)):
+        return None
+    stock = _transferable_or_available_stock(client, surface, force)
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is not None:
+        stock = ledger.preview_allocatable_stock(stock, claimant=_material_project_id(item))
+    # The paired path can seed the long-handed supports. Never book an
+    # unfunded vertical slot and force a self-funding construction cycle.
+    if stock.get("long-handed-inserter", 0) < 2 or stock.get(machine, 0) < 1:
+        return None
+    return preview_packed_quad_allocation(
+        client, surface, force, item, reference_point, machine,
+        required_allocation=required_allocation,
+    )
 
 
 def _iron_starter_released(
@@ -6082,11 +6115,20 @@ def _refresh_mall_cell(
                     machine_name=spec["machine"],
                 ),
             )
+        packed_allocations = (
+            [allocation for position in existing.machine_positions
+             if (allocation := owned_packed_quad_allocation(
+                 client, surface, item, position, reference_point,
+             )) is not None]
+            if _session_lever("quad_mall_packing") and hasattr(client, "command") else []
+        )
         mall_provider = _paired_mall_provider(
             client, surface, existing.machine_positions,
         )
+        if mall_provider is None and packed_allocations:
+            mall_provider = packed_quad_provider(packed_allocations[0])
         if mall_provider is not None and not upgrade_bootstrap:
-            shared_output = any(
+            shared_output = bool(packed_allocations) or any(
                 mall_slot_uses_shared_provider(
                     client, surface, position, reference_point,
                 )
@@ -6141,6 +6183,8 @@ def _refresh_mall_cell(
         # it. Following the current target lets production stop once the
         # useful level is covered and resume when a new bill opens.
         raised_floor = _RAISED_STOCK_GATE_FLOORS.get((surface, force, item), 0)
+        if stock_gate_target is None and packed_allocations:
+            stock_gate_target = plan.mall_storage_limit
         if stock_gate_target is not None or raised_floor:
             stock_gate_target = max(stock_gate_target or 0, raised_floor)
             _configure_owned_mall_gate(client, bridge, surface, force, item, existing, spec, stock_gate_target, emit)
@@ -7621,6 +7665,9 @@ def _restore_bootstrap_loan(
         # Unknown geometry must not strand the cell behind a count bar:
         # an open shared chest never blocks, a wrong guess might.
         shared_provider = True
+    packed = _session_lever("quad_mall_packing") and packed_quad_partner(
+        client, surface, loan.machine_position, reference_point or (3.0, -1.0),
+    )
     plan = restore_bootstrap_loan_plan(
         loan,
         provider_stock_target=_MALL_ITEM_PROVIDER_LIMITS.get(
@@ -7630,7 +7677,8 @@ def _restore_bootstrap_loan(
         stock_gate_target=_MALL_STOCK_GATE_FLOORS.get(
             (surface, force, loan.original_recipe),
         ),
-        chest_gate_target=_feedstock_chest_cap(loan.original_recipe),
+        chest_gate_target=(packed_quad_chest_cap(loan.original_recipe) if packed
+                           else _feedstock_chest_cap(loan.original_recipe)),
         retain_loan_tag=hasattr(client, "command"),
     )
     plan["surface"], plan["force"] = surface, force
@@ -8439,6 +8487,12 @@ def _submit_bootstrap_loan(
                 details={"target": step.recipe, "rung": predecessor},
             )
     if step is None:
+        packing = (
+            {"chest_gate_target": packed_quad_chest_cap(loan.target_item)}
+            if _session_lever("quad_mall_packing") and packed_quad_partner(
+                client, surface, loan.machine_position, reference_point or (3.0, -1.0),
+            ) else {}
+        )
         if loan.target_item in CORE_MALL_PRODUCERS:
             # A core producer is allowed to reclaim a completed temporary
             # batch, BUT ONLY IF the host recipe has surplus capacity above
@@ -8460,6 +8514,7 @@ def _submit_bootstrap_loan(
                         surface, force, loan.target_item, promotion_target,
                     ),
                     clear_original_groups=True,
+                    **packing,
                 )
                 plan["surface"], plan["force"] = surface, force
                 _submit(
@@ -8531,6 +8586,7 @@ def _submit_bootstrap_loan(
                     surface, force, loan.target_item,
                     loan.production_target,
                 ),
+                **packing,
             )
             plan["surface"], plan["force"] = surface, force
             capture = nullcontext()
@@ -8604,6 +8660,7 @@ def _submit_bootstrap_loan(
                         surface, force, loan.target_item, promotion_target,
                     ),
                     clear_original_groups=True,
+                    **packing,
                 )
                 plan["surface"], plan["force"] = surface, force
                 _submit(
@@ -9889,6 +9946,7 @@ def _reserve_compact_mall_project(
         )
     )
     allocation = None
+    packed = False
     if reference_point is not None:
         active_projects = [
             project for project in ledger.projects.values()
@@ -9915,7 +9973,30 @@ def _reserve_compact_mall_project(
                 project.compact_cell for project in active_projects
                 if project.compact_cell.quad == quad_mall and not project.compact_cell.dispatch_started
             ), None)
-            if previous is not None and previous.quad == quad_mall:
+            if pending_dispatch is not None and pending_dispatch.packed_quad:
+                position, = compact_cell_machine_positions(pending_dispatch.allocation)
+                observed = live_base.unset_assemblers_at(client, surface, force, (position,))
+                tier = next((name for name in pending.required if name in live_base.ASSEMBLER_TIERS),
+                            project_spec["machine"])
+                build_packed_quad_stage(
+                    client, bridge, surface, force, item, {}, reference_point, bring_stage_up, emit,
+                    allocation=pending_dispatch.allocation, machine=observed.get(position, tier),
+                    stock_gate_target=stock_gate_target or plan.mall_storage_limit,
+                    request_multiplier_override=plan.mall_request_multiplier,
+                    reservation_owner=pending.project_id, resuming=True,
+                )
+                raise ProductionPrerequisiteDeferred(
+                    f"{item} quad mall recipe configured after resuming the owned dispatch",
+                    code="compact_mall_dispatch_wait", state="constructing",
+                    details={"item": item, "allocation": pending_dispatch.allocation, "readback": "recipe_reapplied"},
+                )
+            if previous is not None and previous.packed_quad:
+                allocation = _funded_packed_quad_allocation(
+                    client, surface, force, item, reference_point, project_spec.get("machine"),
+                    plan.mall_storage_limit, required_allocation=previous.allocation,
+                )
+                packed = allocation is not None
+            elif previous is not None and previous.quad == quad_mall:
                 retry_options = {} if quad_mall and pending_dispatch is not None else options
                 allocation = preview(client, surface, item, reference_point,
                                      required_allocation=previous.allocation, **placement, **retry_options)
@@ -9941,6 +10022,12 @@ def _reserve_compact_mall_project(
                 code="compact_mall_dispatch_wait", state="constructing",
                 details={"item": item, "allocation": pending_dispatch.allocation, **resume},
             )
+        if allocation is None and not quad_mall and not demand_slot:
+            allocation = _funded_packed_quad_allocation(
+                client, surface, force, item, reference_point, project_spec.get("machine"),
+                plan.mall_storage_limit,
+            )
+            packed = allocation is not None
         if allocation is None:
             allocation = preview(client, surface, item, reference_point, **placement, **options)
         if allocation is None and hasattr(client, "command"):
@@ -9949,7 +10036,10 @@ def _reserve_compact_mall_project(
                 code="compact_mall_allocation_changed", state="planned", details={"item": item},
             )
     claim = CompactCellClaim(allocation, demand_slot) if allocation is not None else None
-    if quad_mall and allocation is not None:
+    if packed:
+        project_id = _material_project_id(item)
+        bill = packed_quad_project_bill(item, allocation, project_spec["machine"])
+    elif quad_mall and allocation is not None:
         project_id = f"quad_mall_{item}_{allocation[1]}"
         bill = quad_mall_project_bill(
             item, allocation[1], stock_target=plan.mall_storage_limit,
@@ -10008,7 +10098,7 @@ def _reserve_compact_mall_project(
             priority=100, hold_until_producing=True, compact_cell=claim,
             # release_placed_mall_bill: name the first-craft reserve a placed paired half keeps.
             **({"first_craft": compact_mall_first_craft(item)}
-               if not quad_mall and _session_lever("release_placed_mall_bill") else {}),
+               if not (quad_mall or packed) and _session_lever("release_placed_mall_bill") else {}),
         )
     except MaterialReservationError as error:
         raise ProductionPrerequisiteDeferred(
@@ -10135,7 +10225,7 @@ def _release_placed_mall_hardware(
     """
     claim = project.compact_cell
     item = project.target_item
-    if (reference_point is None or claim is None or claim.quad or not claim.dispatch_started
+    if (reference_point is None or claim is None or claim.quad or claim.packed_quad or not claim.dispatch_started
             or not project.first_craft or item not in LINE_RECIPES or not hasattr(client, "command")
             # Already trimmed to the first-craft reserve: nothing left to read back.
             or all(count <= project.first_craft.get(name, 0) for name, count in project.required.items())):
@@ -10600,6 +10690,11 @@ def _build_assembled_stage(
             # deterministic-loop behaviour.
             retired = 0
             for position in existing.machine_positions:
+                if _session_lever("quad_mall_packing") and (
+                    owned_packed_quad_allocation(client, surface, item, position, reference_point)
+                    or packed_quad_partner(client, surface, position, reference_point)
+                ):
+                    continue
                 provider = _paired_mall_provider(client, surface, [position])
                 if provider is None:
                     continue
@@ -10621,6 +10716,16 @@ def _build_assembled_stage(
                 )
     elif not upgrade_bootstrap:
         compact_claim = compact_project.compact_cell if compact_project is not None else None
+        if compact_claim is not None and compact_claim.packed_quad:
+            output = build_packed_quad_stage(
+                client, bridge, surface, force, item, sources, reference_point, bring_stage_up, emit,
+                allocation=compact_claim.allocation, machine=spec["machine"],
+                stock_gate_target=stock_gate_target or mall_storage_limit,
+                request_multiplier_override=plan.mall_request_multiplier, reservation_owner=compact_project.project_id,
+            )
+            if item in PERSISTENT_INTERMEDIATES:
+                MANAGED_INTERMEDIATE_SOURCES[item] = output
+            return None
         quad_enabled = _quad_bootstrap_mall_enabled(
             client, surface, force, reference_point, item,
         )
@@ -11864,9 +11969,10 @@ def _bootstrap_demand_cell_affordable(
         cell_machine = mall_machine(item, capability)
     except (KeyError, AttributeError):
         cell_machine = "assembling-machine-1"
-    except KeyError:
-        cell_machine = "assembling-machine-1"
-    allocation = (
+    packed = None if quad_mall or (independent_mall and not strict_unreserved) else (
+        _funded_packed_quad_allocation(client, surface, force, item, reference_point, cell_machine, target)
+    )
+    allocation = packed or (
         preview_quad_mall_allocation(
             client, surface, item, reference_point, force=force, machine_name=cell_machine,
         )
@@ -11881,8 +11987,10 @@ def _bootstrap_demand_cell_affordable(
     if allocation is None:
         return False, {}
     _origin, side = allocation
-    bill = (
-        quad_mall_project_bill(
+    if packed is not None:
+        bill = packed_quad_project_bill(item, packed, cell_machine)
+    elif quad_mall:
+        bill = quad_mall_project_bill(
             item, side, stock_target=max(1, target),
             machine_name=cell_machine,
             inserter_type="inserter",
@@ -11892,13 +12000,12 @@ def _bootstrap_demand_cell_affordable(
                 and side == "top"
             ),
         )
-        if quad_mall else
-        compact_mall_project_bill(
+    else:
+        bill = compact_mall_project_bill(
             item, stock_target=max(1, target), side=side, shared_provider=False,
             machine_name=cell_machine,
             include_substation=True,
         )
-    )
     stock = _transferable_or_available_stock(client, surface, force)
     if _MATERIAL_RESERVATION_LEDGER is not None:
         available = (
@@ -14992,6 +15099,11 @@ def _convert_mall_cell_to_recipe(
     except Exception:
         provider_position = None
     if provider_position is not None:
+        if _session_lever("quad_mall_packing") and packed_quad_partner(
+            client, surface, machine_position, reference_point,
+        ):
+            for action in actions[1:]:
+                action["chest_gate"] = chest_gate(recipe, provider_position, packed_quad_chest_cap(recipe))
         try:
             shared = mall_slot_uses_shared_provider(
                 client, surface, machine_position, reference_point,
