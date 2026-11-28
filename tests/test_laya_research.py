@@ -39,6 +39,27 @@ def pair(tick, *, made=0, consumed=0, progress=0, complete=False, inventory=10):
     return observed, facts
 
 
+def test_decision_research_sample_does_not_attribute_alternate_consumption_or_stale_counters():
+    from training.laya_research import decision_research_sample, research_decision_features
+
+    observed, facts = pair(100, made=12, consumed=23)
+    objective = ResearchObjective()
+    objective.observe(observed, facts)
+    sample = decision_research_sample(observed, facts, objective)
+    later, facts = pair(200, made=15, consumed=24)
+    facts["infrastructure_counts"]["recycler"] = 1
+    objective.observe(later, facts)
+    later_sample = decision_research_sample(later, facts, objective)
+    counters = research_decision_features({"observation": later, "feature_sample": later_sample})
+    assert counters["produced"][PACK] == 15
+    assert counters["consumed"][PACK] is None
+    stale = research_decision_features({"observation": later, "feature_sample": sample})
+    assert stale["produced"][PACK] is stale["consumed"][PACK] is None
+    assert stale["lab_inventory"][PACK] == 10
+    invalid = research_decision_features({"observation": {**later, "available": False}})
+    assert invalid["labs"] is invalid["lab_inventory"][PACK] is None
+
+
 def test_unchanged_science_reports_keep_fresh_research_evidence(tmp_path, monkeypatch):
     from orchestrator.game_bridge import GameBridge, load_json
 
