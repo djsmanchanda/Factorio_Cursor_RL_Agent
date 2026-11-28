@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Optional
 
-from planners.supervisor.policy_evaluator import PolicySignal
 from jsonschema import Draft7Validator
+
+from core.schema_validation import load_json, require_no_schema_errors
+from planners.supervisor.policy_evaluator import PolicySignal
 
 
 @dataclass(frozen=True)
@@ -44,24 +45,10 @@ def _urgency_for_level(level: str) -> str:
     return "low"
 
 
-def _load_schema(schema_path: Path) -> dict:
-    with schema_path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
 def _validate_intents(intents: List[Intent], schema_path: Path) -> None:
-    schema = _load_schema(schema_path)
-    validator = Draft7Validator(schema)
-    errors = []
-    for intent in intents:
-        errors.extend(list(validator.iter_errors(intent.to_dict())))
-
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError("Intent validation FAILED:\n" + "\n".join(messages))
+    validator = Draft7Validator(load_json(schema_path))
+    errors = (error for intent in intents for error in validator.iter_errors(intent.to_dict()))
+    require_no_schema_errors(errors, "Intent")
 
 
 def generate_intents(signals: Iterable[PolicySignal], schema_path: Optional[Path] = None) -> List[Intent]:

@@ -3,14 +3,13 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
-from jsonschema import Draft7Validator
-
 from core.block_prototypes import placeholder_prototype
+from core.schema_validation import load_json as _load_json
+from core.schema_validation import validate_schema as _validate_schema
 from tools.validate_snapshot import validate_snapshot_file
 
 
@@ -35,23 +34,6 @@ class ProgressState:
             "completed_phases": list(self.completed_phases),
             "rationale": self.rationale,
         }
-
-
-def _load_json(path: Path) -> dict:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _validate_schema(payload: dict, schema_path: Path, label: str) -> None:
-    schema = _load_json(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(payload))
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError(f"{label} validation FAILED:\n" + "\n".join(messages))
 
 
 def validate_progress_state(payload: dict, schema_path: Path) -> None:

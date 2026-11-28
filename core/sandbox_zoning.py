@@ -3,14 +3,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable
 
-from jsonschema import Draft7Validator
-
 from core.block_prototypes import placeholder_stride
+from core.schema_validation import validate_schema as _validate_schema
 
 
 @dataclass(frozen=True)
@@ -29,23 +27,6 @@ class SandboxZone:
             "stride_x": int(self.stride_x),
             "stride_y": int(self.stride_y),
         }
-
-
-def _load_json(path: Path) -> dict:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _validate_schema(payload: dict, schema_path: Path, label: str) -> None:
-    schema = _load_json(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(payload))
-    if errors:
-        messages = []
-        for error in errors:
-            loc = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {loc}: {error.message}")
-        raise ValueError(f"{label} validation FAILED:\n" + "\n".join(messages))
 
 
 def derive_sandbox_zones(

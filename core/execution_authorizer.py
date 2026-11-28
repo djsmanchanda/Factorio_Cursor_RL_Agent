@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from jsonschema import Draft7Validator
+from core.schema_validation import validate_schema as _validate_schema
 
 
 @dataclass(frozen=True)
@@ -30,23 +29,6 @@ class ExecutionAuthorization:
         if self.scope_limits is not None:
             payload["scope_limits"] = self.scope_limits
         return payload
-
-
-def _load_json(path: Path) -> dict:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
-def _validate_schema(payload: dict, schema_path: Path, label: str) -> None:
-    schema = _load_json(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(payload))
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError(f"{label} validation FAILED:\n" + "\n".join(messages))
 
 
 def authorize_execution(

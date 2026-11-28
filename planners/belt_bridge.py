@@ -450,6 +450,39 @@ def plan_belt_route(
     action_pruned = False
     goal_id: int | None = None
 
+    def may_route_into(tile: Tile) -> bool:
+        at_destination = tile == destination_tile
+        return occupancy.may_enter_surface(
+            tile,
+            district_id=district_id,
+            belt_type=belt_type,
+            interface="destination" if at_destination else None,
+            required_direction=destination_heading if at_destination else None,
+        )
+
+    def queue_candidate(candidate: _TypedRouteLabel) -> bool:
+        nonlocal next_id
+        state = (candidate.tile, candidate.incoming)
+        state_labels = frontier.setdefault(state, [])
+        if _label_is_dominated(state_labels, candidate):
+            return False
+        frontier[state] = [
+            existing for existing in state_labels
+            if not (
+                candidate.cost <= existing.cost
+                and candidate.route_count <= existing.route_count
+                and candidate.action_count <= existing.action_count
+            )
+        ]
+        frontier[state].append(candidate)
+        labels[next_id] = candidate
+        heuristic = abs(candidate.tile[0] - destination_tile[0]) + abs(
+            candidate.tile[1] - destination_tile[1]
+        )
+        heapq.heappush(queue, (candidate.cost + heuristic, candidate.cost, next_id))
+        next_id += 1
+        return True
+
     while queue:
         _priority, _cost_tie, label_id = heapq.heappop(queue)
         label = labels[label_id]
@@ -494,17 +527,7 @@ def plan_belt_route(
             if disposition == "blocked":
                 continue
             next_tile = _advance(label.tile, direction)
-            next_interface = "destination" if next_tile == destination_tile else None
-            next_required_direction = (
-                destination_heading if next_tile == destination_tile else None
-            )
-            if not occupancy.may_enter_surface(
-                next_tile,
-                district_id=district_id,
-                belt_type=belt_type,
-                interface=next_interface,
-                required_direction=next_required_direction,
-            ):
+            if not may_route_into(next_tile):
                 continue
             route_count = label.route_count + 1
             if route_count > max_route_tiles:
@@ -534,25 +557,7 @@ def plan_belt_route(
                 segment_tiles=(label.tile,),
                 segment_reused=reused,
             )
-            state = (candidate.tile, candidate.incoming)
-            state_labels = frontier.setdefault(state, [])
-            if _label_is_dominated(state_labels, candidate):
-                continue
-            frontier[state] = [
-                existing for existing in state_labels
-                if not (
-                    candidate.cost <= existing.cost
-                    and candidate.route_count <= existing.route_count
-                    and candidate.action_count <= existing.action_count
-                )
-            ]
-            frontier[state].append(candidate)
-            labels[next_id] = candidate
-            heuristic = abs(next_tile[0] - destination_tile[0]) + abs(
-                next_tile[1] - destination_tile[1]
-            )
-            heapq.heappush(queue, (cost + heuristic, cost, next_id))
-            next_id += 1
+            queue_candidate(candidate)
 
         # Exact owned underground pairs are graph edges too. Reuse requires
         # both endpoint identities, directions, endpoint types, and live reach.
@@ -584,19 +589,7 @@ def plan_belt_route(
                 ):
                     continue
                 next_tile = _advance(output_tile, tunnel_direction)
-                next_interface = (
-                    "destination" if next_tile == destination_tile else None
-                )
-                next_required_direction = (
-                    destination_heading if next_tile == destination_tile else None
-                )
-                if not occupancy.may_enter_surface(
-                    next_tile,
-                    district_id=district_id,
-                    belt_type=belt_type,
-                    interface=next_interface,
-                    required_direction=next_required_direction,
-                ):
+                if not may_route_into(next_tile):
                     continue
                 route_count = label.route_count + span + 2
                 if route_count > max_route_tiles:
@@ -634,26 +627,8 @@ def plan_belt_route(
                     ),
                     underground_span=(input_tile, output_tile),
                 )
-                state_key = (candidate.tile, candidate.incoming)
-                state_labels = frontier.setdefault(state_key, [])
-                if _label_is_dominated(state_labels, candidate):
-                    continue
-                frontier[state_key] = [
-                    existing for existing in state_labels
-                    if not (
-                        candidate.cost <= existing.cost
-                        and candidate.route_count <= existing.route_count
-                        and candidate.action_count <= existing.action_count
-                    )
-                ]
-                frontier[state_key].append(candidate)
-                labels[next_id] = candidate
-                heuristic = abs(next_tile[0] - destination_tile[0]) + abs(
-                    next_tile[1] - destination_tile[1]
-                )
-                heapq.heappush(queue, (cost + heuristic, cost, next_id))
-                next_id += 1
-                break
+                if queue_candidate(candidate):
+                    break
 
         # A new tunnel is a graph edge only when the tile immediately ahead cannot
         # carry a surface belt. This covers the useful crossover case while
@@ -676,17 +651,7 @@ def plan_belt_route(
             ):
                 continue
             next_tile = _advance(exit_tile, tunnel_direction)
-            next_interface = "destination" if next_tile == destination_tile else None
-            next_required_direction = (
-                destination_heading if next_tile == destination_tile else None
-            )
-            if not occupancy.may_enter_surface(
-                next_tile,
-                district_id=district_id,
-                belt_type=belt_type,
-                interface=next_interface,
-                required_direction=next_required_direction,
-            ):
+            if not may_route_into(next_tile):
                 continue
             route_count = label.route_count + span + 1
             if route_count > max_route_tiles:
@@ -721,25 +686,7 @@ def plan_belt_route(
                 segment_reused=(),
                 underground_span=(label.tile, exit_tile),
             )
-            state = (candidate.tile, candidate.incoming)
-            state_labels = frontier.setdefault(state, [])
-            if _label_is_dominated(state_labels, candidate):
-                continue
-            frontier[state] = [
-                existing for existing in state_labels
-                if not (
-                    candidate.cost <= existing.cost
-                    and candidate.route_count <= existing.route_count
-                    and candidate.action_count <= existing.action_count
-                )
-            ]
-            frontier[state].append(candidate)
-            labels[next_id] = candidate
-            heuristic = abs(next_tile[0] - destination_tile[0]) + abs(
-                next_tile[1] - destination_tile[1]
-            )
-            heapq.heappush(queue, (cost + heuristic, cost, next_id))
-            next_id += 1
+            queue_candidate(candidate)
 
     if goal_id is None:
         if action_pruned:

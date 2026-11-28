@@ -249,6 +249,47 @@ def _shortest_distance(start: Tile, goal: Tile, blocked: set[Tile]) -> int | Non
     return None
 
 
+def _score_candidate(
+    plan: dict,
+    terminals: Mapping[str, Iterable[Point]],
+    attachments: dict[str, Tile],
+    claimed: set[Tile],
+    blocked_tiles: set[Tile],
+    *,
+    reject_missing_attachment: bool,
+) -> tuple[int, int, int, int] | None:
+    non_pipe = {
+        tile
+        for action in actions(plan)
+        if action.get("entity") not in {"pipe", "pipe-to-ground"}
+        for tile in occupied_tile_indices([
+            ("action", {"phases": [{"actions": [action]}]}),
+        ])
+    }
+    route_tiles = 0
+    for fluid, endpoints in terminals.items():
+        if reject_missing_attachment and fluid not in attachments:
+            return None
+        for endpoint in endpoints:
+            goal = (math.floor(endpoint[0]), math.floor(endpoint[1]))
+            distance = _shortest_distance(
+                attachments[fluid], goal, set(blocked_tiles) | non_pipe,
+            )
+            if distance is None:
+                return None
+            route_tiles += distance
+    counts: dict[str, int] = {}
+    for action in actions(plan):
+        entity = action.get("entity", "")
+        counts[entity] = counts.get(entity, 0) + 1
+    min_x, min_y, max_x, max_y = _plan_bounds(plan)
+    # Prefer the shorter seam for a parallel mirrored expansion.
+    seam = min(max_x - min_x + 1, max_y - min_y + 1)
+    pipe_tiles = route_tiles + counts.get("pipe", 0) + counts.get("pipe-to-ground", 0)
+    pole_count = counts.get("medium-electric-pole", 0) + counts.get("substation", 0)
+    return pipe_tiles, pole_count, len(claimed), seam
+
+
 def oriented_fluid_row_candidates(
     recipe: str, machine_count: int, center: Point,
     terminals: Mapping[str, Iterable[Point]], *,
@@ -292,45 +333,14 @@ def oriented_fluid_row_candidates(
                 )["attach"]
                 for fluid in terminals
             }
-            non_pipe = {
-                tile
-                for action in actions(plan)
-                if action.get("entity") not in {"pipe", "pipe-to-ground"}
-                for tile in occupied_tile_indices([
-                    ("action", {"phases": [{"actions": [action]}]}),
-                ])
-            }
-            route_tiles = 0
-            legal = True
-            for fluid, endpoints in terminals.items():
-                for endpoint in endpoints:
-                    goal = (math.floor(endpoint[0]), math.floor(endpoint[1]))
-                    distance = _shortest_distance(
-                        attachments[fluid], goal, set(blocked_tiles) | non_pipe,
-                    )
-                    if distance is None:
-                        legal = False
-                        break
-                    route_tiles += distance
-                if not legal:
-                    break
-            if not legal:
-                continue
-            counts: dict[str, int] = {}
-            for action in actions(plan):
-                entity = action.get("entity", "")
-                counts[entity] = counts.get(entity, 0) + 1
-            min_x, min_y, max_x, max_y = _plan_bounds(plan)
-            # Short side is the cheapest place to reserve a parallel mirrored
-            # row; retaining it distinguishes equally routed candidates.
-            seam = min(max_x - min_x + 1, max_y - min_y + 1)
-            pipe_tiles = route_tiles + counts.get("pipe", 0) + counts.get("pipe-to-ground", 0)
-            pole_count = counts.get("medium-electric-pole", 0) + counts.get("substation", 0)
-            land = len(claimed)
-            score = (
-                pipe_tiles, pole_count, land, seam,
-                1, direction_index, mirror_index,
+            cost = _score_candidate(
+                plan, terminals, attachments, claimed, blocked_tiles,
+                reject_missing_attachment=False,
             )
+            if cost is None:
+                continue
+            pipe_tiles, pole_count, land, seam = cost
+            score = (*cost, 1, direction_index, mirror_index)
             candidates.append(FluidLayoutCandidate(
                 shape="row", plan=plan, origin=origin,
                 direction=direction, mirror=mirror,
@@ -591,46 +601,14 @@ def fluid_block_candidates(
                 fluid: tile for fluid, tile in block.attachments.items()
                 if fluid in terminals
             }
-            non_pipe = {
-                tile
-                for action in actions(plan)
-                if action.get("entity") not in {"pipe", "pipe-to-ground"}
-                for tile in occupied_tile_indices([
-                    ("action", {"phases": [{"actions": [action]}]}),
-                ])
-            }
-            route_tiles = 0
-            legal = True
-            for fluid, endpoints in terminals.items():
-                if fluid not in attachments:
-                    legal = False
-                    break
-                for endpoint in endpoints:
-                    goal = (math.floor(endpoint[0]), math.floor(endpoint[1]))
-                    distance = _shortest_distance(
-                        attachments[fluid], goal, set(blocked_tiles) | non_pipe,
-                    )
-                    if distance is None:
-                        legal = False
-                        break
-                    route_tiles += distance
-                if not legal:
-                    break
-            if not legal:
-                continue
-            counts: dict[str, int] = {}
-            for action in actions(plan):
-                entity = action.get("entity", "")
-                counts[entity] = counts.get(entity, 0) + 1
-            min_x, min_y, max_x, max_y = _plan_bounds(plan)
-            seam = min(max_x - min_x + 1, max_y - min_y + 1)
-            pipe_tiles = route_tiles + counts.get("pipe", 0) + counts.get("pipe-to-ground", 0)
-            pole_count = counts.get("medium-electric-pole", 0) + counts.get("substation", 0)
-            land = len(claimed)
-            score = (
-                pipe_tiles, pole_count, land, seam,
-                0, direction_index, mirror_index,
+            cost = _score_candidate(
+                plan, terminals, attachments, claimed, blocked_tiles,
+                reject_missing_attachment=True,
             )
+            if cost is None:
+                continue
+            pipe_tiles, pole_count, land, seam = cost
+            score = (*cost, 0, direction_index, mirror_index)
             candidates.append(FluidLayoutCandidate(
                 shape="paired", plan=plan, origin=origin,
                 direction=direction, mirror=mirror,

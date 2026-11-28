@@ -2,47 +2,11 @@
 -- Purpose: Validate and execute authorized deterministic deconstruction plans.
 
 
-
+local command_support = require("command_support")
 local shared = require("sandbox_shared")
 local get_or_create_sandbox_surface = shared.get_or_create_sandbox_surface
 local get_or_create_planner_force = shared.get_or_create_planner_force
 local find_exact_entity = shared.find_exact_entity
-
-local function parse_deconstruction_payload(json_text)
-  if not json_text or json_text == "" then
-    return nil, "Missing deconstruction payload JSON"
-  end
-
-  local ok, payload = pcall(function()
-    return helpers.json_to_table(json_text)
-  end)
-  if not ok or type(payload) ~= "table" then
-    return nil, "Invalid deconstruction payload JSON"
-  end
-
-  if type(payload.authorization) ~= "table" then
-    return nil, "Deconstruction payload must include authorization"
-  end
-  if type(payload.deconstruction_plan) ~= "table" then
-    return nil, "Deconstruction payload must include deconstruction_plan"
-  end
-
-  return payload, nil
-end
-
-local function validate_deconstruction_payload(payload)
-  local authorization = payload.authorization
-  local plan = payload.deconstruction_plan
-
-  if type(authorization.approved_actions) ~= "table" then
-    return nil, "Authorization must include approved_actions"
-  end
-  if type(plan.actions) ~= "table" then
-    return nil, "DeconstructionPlan must include actions"
-  end
-
-  return { authorization = authorization, deconstruction_plan = plan }, nil
-end
 
 local function execute_deconstruction(authorization, plan, surface, force)
   local approved = {}
@@ -148,29 +112,11 @@ local function execute_deconstruction(authorization, plan, surface, force)
 end
 
 commands.add_command("execute_deconstruction_plan", "Execute authorized deterministic deconstruction via construction bots.", function(command)
-  local payload, err = parse_deconstruction_payload(command.parameter)
+  local payload, err = command_support.parse_authorized_payload(
+    command.parameter, "Deconstruction", "deconstruction_plan", "actions", "DeconstructionPlan must include actions"
+  )
   if err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("Deconstruction error: " .. err)
-      end
-    else
-      game.print("Deconstruction error: " .. err)
-    end
-    return
-  end
-
-  local validated, validation_err = validate_deconstruction_payload(payload)
-  if validation_err then
-    if command.player_index then
-      local player = game.get_player(command.player_index)
-      if player then
-        player.print("Deconstruction error: " .. validation_err)
-      end
-    else
-      game.print("Deconstruction error: " .. validation_err)
-    end
+    command_support.feedback(command, "Deconstruction error: " .. err)
     return
   end
 
@@ -185,7 +131,7 @@ commands.add_command("execute_deconstruction_plan", "Execute authorized determin
   surface = surface or get_or_create_sandbox_surface()
   force = force or get_or_create_planner_force()
   local results = execute_deconstruction(
-    validated.authorization, validated.deconstruction_plan, surface, force
+    payload.authorization, payload.deconstruction_plan, surface, force
   )
 
   local report = {
@@ -198,12 +144,5 @@ commands.add_command("execute_deconstruction_plan", "Execute authorized determin
   local path = "factorio_mod/execution_reports/deconstruction_report_" .. game.tick .. ".json"
   helpers.write_file(path, json, false)
 
-  if command.player_index then
-    local player = game.get_player(command.player_index)
-    if player then
-      player.print("Deconstruction report written to script-output/" .. path)
-    end
-  else
-    game.print("Deconstruction report written to script-output/" .. path)
-  end
+  command_support.feedback(command, "Deconstruction report written to script-output/" .. path)
 end)

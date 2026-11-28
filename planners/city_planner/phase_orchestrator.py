@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from jsonschema import Draft7Validator, RefResolver
 
+from core.schema_validation import load_json, require_no_schema_errors, validate_schema
 from planners.city_planner.phases.transport_strategy_phase import evaluate_transport_strategy
 from planners.city_planner.phases.interface_definition_phase import evaluate_interface_definition
 from planners.city_planner.phases.block_boundary_definition_phase import (
@@ -46,34 +46,15 @@ _PHASE_PLANNERS = {
 }
 
 
-def _load_schema(schema_path: Path) -> dict:
-    with schema_path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
-
-
 def _validate_phase_result(result: dict, schema_path: Path) -> None:
-    schema = _load_schema(schema_path)
-    validator = Draft7Validator(schema)
-    errors = list(validator.iter_errors(result))
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError("Phase result validation FAILED:\n" + "\n".join(messages))
+    validate_schema(result, schema_path, "Phase result")
 
 
 def _validate_bundle(bundle: PlanningBundle, schema_path: Path) -> None:
-    schema = _load_schema(schema_path)
+    schema = load_json(schema_path)
     resolver = RefResolver(base_uri=schema_path.parent.as_uri() + "/", referrer=schema)
     validator = Draft7Validator(schema, resolver=resolver)
-    errors = list(validator.iter_errors(bundle.to_dict()))
-    if errors:
-        messages = []
-        for error in errors:
-            path = "/".join(str(part) for part in error.path) if error.path else "<root>"
-            messages.append(f"- {path}: {error.message}")
-        raise ValueError("Planning bundle validation FAILED:\n" + "\n".join(messages))
+    require_no_schema_errors(validator.iter_errors(bundle.to_dict()), "Planning bundle")
 
 
 def build_planning_bundle(
