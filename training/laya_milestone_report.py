@@ -18,6 +18,7 @@ c5-v2 measure different things, so a reader must not pool them); None when the j
 from __future__ import annotations
 
 from orchestrator.checkpoint_milestones import MILESTONE_IDS
+from orchestrator.victory_progress import text as victory_text
 
 
 def _ordered(ids):
@@ -71,12 +72,16 @@ def from_contract(contract, loaded_tick=None):
               and (type(loaded_tick) is not int or (type(e.get("tick")) is int and e["tick"] > loaded_tick))]
     events = _by_id(events)
     inherited = contract.get("inherited_start")
-    return {"source": "contract", "earned": [e["id"] for e in events],
-            "holds_now": _passed(contract.get("present")),
-            "inherited": _passed(inherited.get("predicates")) if isinstance(inherited, dict) else None,
-            "events": events, "origin_tick": loaded_tick if type(loaded_tick) is int else None,
-            "origin_basis": "loaded_tick" if type(loaded_tick) is int else None,
-            "predicate_versions": _versions(contract.get("present"))}
+    block = {"source": "contract", "earned": [e["id"] for e in events],
+             "holds_now": _passed(contract.get("present")),
+             "inherited": _passed(inherited.get("predicates")) if isinstance(inherited, dict) else None,
+             "events": events, "origin_tick": loaded_tick if type(loaded_tick) is int else None,
+             "origin_basis": "loaded_tick" if type(loaded_tick) is int else None,
+             "predicate_versions": _versions(contract.get("present"))}
+    if isinstance(contract.get("victory"), dict):
+        # Native victory ladder (orchestrator/victory_progress.py): its own ids and version, never a C milestone.
+        block["victory"] = contract["victory"]
+    return block
 
 
 def _usable(row):
@@ -159,5 +164,6 @@ def text(block):
         return "unknown" if ids is None else ",".join(ids) or "none"
     if not block:
         return "earned=unknown holds_now=unknown inherited=unknown source=none"
-    return (f"earned={part(block['earned'])} holds_now={part(block['holds_now'])} "
+    line = (f"earned={part(block['earned'])} holds_now={part(block['holds_now'])} "
             f"inherited={part(block['inherited'])} source={block['source']}")
+    return f"{line} {victory_text(block['victory'])}" if isinstance(block.get("victory"), dict) else line

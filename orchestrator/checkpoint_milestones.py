@@ -291,6 +291,9 @@ class FactorySnapshot:
     # Not an observation: C5's fold state over the history trimmed before this sample, set only on the
     # oldest sample of a bounded history (``checkpoint_evidence.bounded_history``; see ``c5_ledger``).
     c5_ledger: Any = None
+    # Force-scoped native victory facts (``victory_progress.normalize_sample``) or {"unavailable_reason": ...};
+    # None in snapshots from before the victory ladder. No C0-C9 predicate reads it.
+    victory: Mapping[str, Any] | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "FactorySnapshot":
@@ -334,6 +337,7 @@ class FactorySnapshot:
             ac_consumers=value.get("ac_consumers"),
             plastic=value.get("plastic") if isinstance(value.get("plastic"), Mapping) else None,
             c5_ledger=value.get("c5_ledger") if isinstance(value.get("c5_ledger"), Mapping) else None,
+            victory=value.get("victory") if isinstance(value.get("victory"), Mapping) else None,
         )
 
 

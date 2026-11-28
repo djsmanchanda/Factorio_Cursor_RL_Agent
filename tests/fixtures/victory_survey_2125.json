@@ -1,0 +1,473 @@
+{
+ "captured_at": "2026-11-28T23:32:32+00:00",
+ "engine": "2.1.25 (build 88022, linux64, full, space-age)",
+ "procedure": "tools/victory_engine_probe.py on fresh scratch worlds with shipped mods only",
+ "scenarios": {
+  "base": [
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {},
+      "count": 0,
+      "last_visited": {}
+     },
+     "rockets_launched": 0,
+     "silo": {
+      "finished": false,
+      "no_victory": false,
+      "present": true
+     },
+     "space_finish": {
+      "present": false
+     },
+     "technologies": {
+      "rocket-silo": false,
+      "space-science-pack": false
+     },
+     "tick": 3
+    },
+    "step": "fresh_world"
+   },
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": true
+     },
+     "mods": {
+      "base": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {},
+      "count": 0,
+      "last_visited": {}
+     },
+     "rockets_launched": 1,
+     "silo": {
+      "finished": true,
+      "no_victory": false,
+      "present": true
+     },
+     "space_finish": {
+      "present": false
+     },
+     "technologies": {
+      "rocket-silo": true,
+      "space-science-pack": false
+     },
+     "tick": 2205
+    },
+    "step": "rocket_launched"
+   }
+  ],
+  "space-age": [
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {},
+      "count": 0,
+      "last_visited": {}
+     },
+     "rockets_launched": 0,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": false,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": false,
+      "space-platform": false,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 5
+    },
+    "step": "fresh_world"
+   },
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {},
+      "count": 0,
+      "last_visited": {}
+     },
+     "rockets_launched": 0,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": false,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": true,
+      "space-platform": false,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 7
+    },
+    "step": "rocket_silo_researched"
+   },
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {
+       "nauvis": 1
+      },
+      "count": 1,
+      "last_visited": {
+       "nauvis": 1
+      }
+     },
+     "rockets_launched": 0,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": false,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": true,
+      "space-platform": true,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 9
+    },
+    "step": "platform_created"
+   },
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {
+       "nauvis": 1
+      },
+      "count": 1,
+      "last_visited": {
+       "nauvis": 1
+      }
+     },
+     "rockets_launched": 1,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": false,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": true,
+      "space-platform": true,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 2212
+    },
+    "step": "rocket_launched"
+   },
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": true,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {
+       "solar-system-edge": 1
+      },
+      "count": 1,
+      "last_visited": {
+       "solar-system-edge": 1
+      }
+     },
+     "rockets_launched": 1,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": true,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": true,
+      "space-platform": true,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 2214
+    },
+    "step": "platform_at_solar_system_edge"
+   }
+  ],
+  "space-age-no-victory": [
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {},
+      "count": 0,
+      "last_visited": {}
+     },
+     "rockets_launched": 0,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": false,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": false,
+      "space-platform": false,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 30
+    },
+    "step": "fresh_world"
+   },
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": false
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {
+       "solar-system-edge": 1
+      },
+      "count": 1,
+      "last_visited": {
+       "solar-system-edge": 1
+      }
+     },
+     "rockets_launched": 0,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": false,
+      "no_victory": true,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": false,
+      "space-platform": false,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 36
+    },
+    "step": "platform_at_solar_system_edge_no_victory"
+   }
+  ],
+  "space-age-reloaded": [
+   {
+    "reply": {
+     "force": "player",
+     "game": {
+      "finished": false,
+      "finished_but_continuing": true
+     },
+     "mods": {
+      "base": "2.1.25",
+      "space_age": "2.1.25"
+     },
+     "planet_surfaces": {
+      "nauvis": true
+     },
+     "platforms": {
+      "at": {
+       "solar-system-edge": 1
+      },
+      "count": 1,
+      "last_visited": {
+       "solar-system-edge": 1
+      }
+     },
+     "rockets_launched": 1,
+     "silo": {
+      "present": false
+     },
+     "space_finish": {
+      "finished": true,
+      "no_victory": false,
+      "present": true,
+      "victory_location": "solar-system-edge"
+     },
+     "technologies": {
+      "agricultural-science-pack": false,
+      "cryogenic-science-pack": false,
+      "electromagnetic-science-pack": false,
+      "metallurgic-science-pack": false,
+      "planet-discovery-fulgora": false,
+      "planet-discovery-gleba": false,
+      "planet-discovery-vulcanus": false,
+      "rocket-silo": true,
+      "space-platform": true,
+      "space-science-pack": false,
+      "stellar-discovery-solar-system-edge": false
+     },
+     "tick": 2217
+    },
+    "step": "reloaded_victory_save"
+   }
+  ]
+ }
+}

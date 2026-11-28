@@ -93,3 +93,69 @@ requires explicit migration for older generations. This does not transfer the
 acceptance accumulator or establish live restart equivalence.
 
 Since 19 November 2026 the default C6 is `c6-v4`: `c6-v3`'s machine-pair rule plus a durable consumer-product leg. The observer reads the force production counter of `productivity-module` (`C6_CONSUMER_PRODUCTS`) beside plastic and advanced circuits, and a rise since the baseline proves an advanced-circuit-consuming machine crafted, however briefly it held the recipe. c6-v3 never saw a finite borrowed-cell batch: the cell is restored in 2-3k ticks, strict samples are 10-15k ticks apart (laya-ac-consumer-75-20261119: modules made in 5 runs, C6 0). Snapshots without the counter fall back to the machine leg unchanged; evidence carries `consumer_product_deltas`.
+
+## Native victory ladder (`victory-ladder-v1`)
+
+C9 (`mining-productivity-4`) is the last strict checkpoint; it is not victory.
+`orchestrator/victory_progress.py` measures Factorio's own victory and a ladder
+toward it beside C0–C9, never inside `DEFAULT_MILESTONES`. The rules come from
+the private 2.1.25 runtime's shipped scripts. Both the freeplay scenario
+(training saves) and the sandbox scenario (cohort saves) load one victory
+script:
+
+- **Space Age active** (`core/lualib/space-finish-script.lua`): the force wins
+  when its space platform reaches `victory_location`, which defaults to
+  `solar-system-edge`. The script checks this on
+  `on_space_platform_changed_state` and records it in
+  `storage.space_finish_script.finished[force]`. A rocket launch is not victory.
+- **Space Age inactive** (`core/lualib/silo-script.lua`): the force's first
+  `on_rocket_launched` is victory, recorded in
+  `storage.silo_script.finished[force]`.
+
+The live observer reads one force-scoped survey into `FactorySnapshot.victory`.
+It contains the ladder technologies, `rockets_launched`, platform locations,
+both scenario records with `no_victory`, and `game.finished`.
+
+| Rung | Fact |
+| --- | --- |
+| V1 | `rocket-silo` researched |
+| V2 | `rockets_launched >= 1` |
+| V3 | `space-platform` researched (trigger: create-space-platform) |
+| V4 | `space-science-pack` researched (trigger: build asteroid-collector) |
+| V5 | any `planet-discovery-{vulcanus,fulgora,gleba}` researched |
+| V6 | `metallurgic-science-pack` researched (trigger: craft tungsten-plate) |
+| V7 | `electromagnetic-science-pack` researched (trigger: craft supercapacitor) |
+| V8 | `agricultural-science-pack` researched (trigger: craft 100 bioflux) |
+| V9 | `cryogenic-science-pack` researched (trigger: craft cryogenic-plant) |
+| V10 | `stellar-discovery-solar-system-edge` researched |
+| VICTORY | the scenario script's own win record |
+
+Without Space Age the ladder is V1, V2 and VICTORY. Rungs follow the
+technology tree's partial order. A run may reach some rungs before C9.
+Each script records a win on the same event that tests the condition, so the
+record supplies the victory status. If the scenario has no recognized record, the status is unknown and the physical condition is reported separately. With `no_victory`, a
+platform at the edge reports `condition_met: true`, but VICTORY fails.
+
+Each rung reports three values: `now` (the latest sample), `inherited`
+(already passing at the run's baseline) and `earned` (failed at the baseline
+and passing in a later retained sample). Earned rungs carry an
+`after_tick`/`by_tick` window. The following cases stay unknown, never failed:
+
+- a failed read;
+- a baseline from before this survey, such as an older restart bundle;
+- a changed mod set.
+
+A world reloaded after a recorded win reports it as inherited, not earned.
+
+The block appears as `_contract.victory` for both the runner and the strict
+sidecar. It also appears as `summary.milestones.victory` and as a
+`victory=… ladder_now=… ladder_earned=…` token on the runner's SUMMARY line.
+Restart bundles carry the survey as an optional snapshot field, and older
+bundles still import.
+
+`tools/victory_engine_probe.py` reproduces the engine evidence on scratch
+worlds that use shipped mods only. Its replies are stored in
+`tests/fixtures/victory_survey_2125.json` and replayed by
+`tests/test_victory_progress.py`. The probe sets up some states by script
+(research, platform location, silo parts). The victory scripts, launch counts
+and saves run natively.

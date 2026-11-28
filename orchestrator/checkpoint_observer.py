@@ -17,7 +17,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from orchestrator.checkpoint_milestones import FactorySnapshot, ITEM_PRODUCTION_BASIS, OBSERVED_PRODUCTION_ITEMS
 from tools.rcon_client import RconError
-from orchestrator import live_base
+from orchestrator import live_base, victory_progress
 from orchestrator.baseline_production import BASELINE_MACHINES
 from orchestrator.bootstrap_district import (
     BootstrapDistrictLedger, BootstrapDistrictState, BootstrapLifecycleError,
@@ -554,6 +554,7 @@ class LiveCheckpointObservationAdapter:
             "science": self._science(client),
             "ac_consumers": self._ac_consumers(client),
             "plastic": self._plastic(client),
+            "victory": self._victory(client),
         }
         return _normalize(snapshot, source="live-rcon-structured")
 
@@ -670,6 +671,18 @@ class LiveCheckpointObservationAdapter:
         if not isinstance(result, Mapping) or not isinstance(result.get("packs"), Mapping):
             return {"unavailable_reason": "science_read_malformed"}
         return dict(result)
+
+    def _victory(self, client: Any) -> Mapping[str, Any]:
+        """Native victory facts and ladder technologies for the force (``orchestrator/victory_progress.py``).
+
+        One read beside the strict checkpoints. A failed read leaves the ladder unknown and never fails
+        the observation or any C0-C9 predicate.
+        """
+        try:
+            result = json.loads(live_base.run_silent_command(client, victory_progress.survey_lua(self.force)))
+        except (ValueError, TypeError, OSError, RconError) as error:
+            return {"unavailable_reason": f"victory_read_failed: {type(error).__name__}"}
+        return victory_progress.normalize_sample(result)
 
 
 def normalize_plastic(result: Any) -> dict[str, Any] | None:

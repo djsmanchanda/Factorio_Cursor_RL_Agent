@@ -39,7 +39,7 @@ _OPTIONAL_V5_ROLES = {"mall_overflow", "scale_oil", "dedicated_science", "scienc
 #: Snapshot fields added after bundles were already captured: absent means "not observed" (None).
 #: Export omits them while None so a restored older bundle re-exports byte-identically.
 #: ``c5_ledger`` is not an observation: C5's state over history trimmed before the first sample.
-_LATER_SNAPSHOT_FIELDS = frozenset({'plastic', 'c5_ledger'})
+_LATER_SNAPSHOT_FIELDS = frozenset({'plastic', 'c5_ledger', 'victory'})
 
 
 def _valid_name(role, name, path):
