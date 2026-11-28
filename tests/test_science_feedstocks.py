@@ -123,3 +123,34 @@ def test_furnace_bends_the_parent_belt_only_after_its_exit(tmp_path):
     _add(data, 'iron-ore', 'inserters/iron-plate', (0.5,0.5))
     with pytest.raises(ValueError, match='Overlapping'):
         feed.decode_feedstock_record(json.dumps(data).encode(), 'turn')
+
+
+def test_mine_smelter_uses_one_funded_ore_clear_substation_for_all_loads(monkeypatch):
+    from orchestrator import autonomous_builder, construction_coverage as power
+    from planners.infrastructure_geometry import footprint_tile_indices
+
+    furnace = (24.5, -6.5)
+    origin = (14.5, -8.5)
+    loads = [(furnace, 3), ((22.5, -6.5), 1), ((26.5, -6.5), 1)]
+    ore = {(x, y) for x in range(20, 29) for y in range(-11, -2)}
+    occupied = ore | footprint_tile_indices(origin, 1) | {(18, -7), (19, -7)}
+    supplied = []
+    monkeypatch.setattr(power, '_PENDING_POWER_BRIDGES', {})
+    monkeypatch.setattr(power.live_base, 'pole_network_id', lambda *_: None)
+    monkeypatch.setattr(power.live_base, 'nearest_powered_pole', lambda *_, **__: (origin, 'medium-electric-pole'))
+    monkeypatch.setattr(power.live_base, 'entity_at', lambda *_: {'name': 'electric-furnace'})
+    monkeypatch.setattr(power.live_base, 'occupied_tiles', lambda *_, **__: set(occupied))
+    monkeypatch.setattr(power.live_base, 'network_generation_kw', lambda *_: 500)
+    monkeypatch.setattr(autonomous_builder, '_top_up_solar_generation', lambda *_, **__: False)
+
+    def submit(_client, _bridge, _surface, plan, _name, _emit, *, require_funded):
+        assert require_funded
+        supplied.extend(plan['phases'][0]['actions'])
+
+    monkeypatch.setattr(power, '_submit', submit)
+    assert power.extend_power(None, None, 'nauvis', 'player', furnace, print, substation_loads=loads)
+    [terminal] = supplied
+    anchor = feed._position(terminal)
+    assert terminal['entity'] == 'substation' and terminal['action_type'] == 'place_ghost'
+    assert footprint_tile_indices(anchor, 2).isdisjoint(occupied)
+    assert all(max(abs(anchor[0] - x), abs(anchor[1] - y)) < 9 + size / 2 for (x, y), size in loads)
