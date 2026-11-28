@@ -30,10 +30,11 @@ def prepare_probe(mods: Path) -> str:
     body, following = branch.split('elseif action.action_type == "place_entity" then', 1)
     if body.count(_GHOST_SUCCESS) != 1:
         raise RuntimeError("Could not identify a newly accepted ghost placement")
-    hook = '            require("managed_drill_binding").observe_created_ghost(ghost)'
+    hook = '            binding_probe.observe_created_ghost(ghost)'
     body = body.replace(_GHOST_SUCCESS, f"{hook}\n{_GHOST_SUCCESS}")
     instrumented = (
-        prefix + _PLACEMENT_BRANCH + body
+        'local binding_probe = require("managed_drill_binding")\n'
+        + prefix + _PLACEMENT_BRANCH + body
         + 'elseif action.action_type == "place_entity" then' + following
         + "\nreturn execute_build_plan\n"
     )

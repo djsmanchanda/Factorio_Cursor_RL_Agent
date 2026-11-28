@@ -95,7 +95,7 @@ local function initialise(execute_build_plan)
     {surface=surface.name, force=force.name, phases={{name="qualify", actions=actions}}}
   )
   assert(report.placed_ghosts == 2 and report.already_present_ghosts == 1)
-  assert(foreign.valid and storage.sources.existing == nil and foreign.tags == nil)
+  assert(foreign.valid and storage.sources.existing == nil and next(foreign.tags or {}) == nil)
   storage.replay_already_present = report.already_present_ghosts
 
   local managed = storage.sources.managed
