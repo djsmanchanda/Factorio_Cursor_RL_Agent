@@ -272,7 +272,6 @@ def test_own_power_scaffolding_never_blocks_the_refinery_survey(monkeypatch) -> 
     monkeypatch.setattr(builder.live_base, "occupied_tile_owner_records",
                         lambda *_a, **_k: owners.items())
     monkeypatch.setattr(builder.live_base, "water_tiles", lambda *_a, **_k: set())
-    monkeypatch.setattr(builder, "_planned_removal_tiles", lambda *_a: set())
     monkeypatch.setattr(builder, "planned_footprint_tiles",
                         lambda *_a: {(11, 5), (30, 30)})
     monkeypatch.setattr(builder, "_tile_bounds",
