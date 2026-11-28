@@ -208,6 +208,34 @@ def test_release_placed_mall_bill_keeps_first_craft_through_submission_and_frees
     assert ghosted.projects[project_id].required == bill and not ghosted.projects[project_id].released_hardware
 
 
+def test_partial_installation_credit_is_conserved_across_repeated_surveys_and_reload(tmp_path):
+    # Installed is a cumulative readback. A partial survey can leave some of
+    # the bill neither installed nor reported owed, for example after replanning.
+    for hardware in range(1, 6):
+        for installed in range(hardware + 1):
+            for owed in range(hardware - installed + 1):
+                case = tmp_path / f"{hardware}-{installed}-{owed}"
+                ledger = _ledger(case)
+                first = {"inserter": 1}
+                bill = {"inserter": hardware + 1}
+                ledger.declare("cell", bill, bill, first_craft=first, hold_until_producing=True)
+                ledger.mark_constructing("cell", bill)
+                survey = ({"inserter": installed}, {"inserter": owed}, bill)
+                credit = {"inserter": installed} if installed else {}
+                assert ledger.release_placed_hardware("cell", *survey) == credit
+                restarted = _ledger(case)
+                assert restarted.release_placed_hardware("cell", *survey) == {}
+                project = restarted.projects["cell"]
+                assert project.full_bill == bill
+                assert project.required["inserter"] == hardware + 1 - installed
+                assert project.released_hardware == credit
+
+                # A later complete observation may release the remaining hardware.
+                restarted.release_placed_hardware("cell", {"inserter": hardware}, {}, bill)
+                assert restarted.projects["cell"].required == first
+                assert restarted.projects["cell"].full_bill == bill
+
+
 def test_dependency_depth_funds_sulfur_before_the_chemical_pack_at_equal_priority(tmp_path):
     ledger = _ledger(tmp_path)
     stock = {"passive-provider-chest": 1, "assembling-machine-2": 1, "chemical-plant": 2}

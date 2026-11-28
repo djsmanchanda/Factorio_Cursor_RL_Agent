@@ -723,7 +723,8 @@ class MaterialReservationLedger:
         released: dict[str, int] = {}
         for item, held in project.required.items():
             hardware = held - project.first_craft.get(item, 0)
-            count = min(hardware - max(0, int(owed.get(item, 0))), max(0, int(installed.get(item, 0))))
+            uncredited = int(installed.get(item, 0)) - project.released_hardware.get(item, 0)
+            count = min(hardware - max(0, int(owed.get(item, 0))), uncredited)
             if count > 0:
                 released[item] = count
         if not released:
