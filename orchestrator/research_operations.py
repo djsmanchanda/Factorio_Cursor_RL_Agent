@@ -167,9 +167,168 @@ def select_research(bridge, *, force: str, technology: str, expected_queue: list
             "idempotent": already, "replaced_queue": replaces, "before": before, "observed": after}
 
 
+def _physical_pack_sources(session, packs, expected):
+    from orchestrator.dedicated_science import physical_science_output
+    from planners.research_labs import valid_pack_outlet
+
+    sources = {}
+    for pack in sorted(packs):
+        outlet = physical_science_output(session, pack)
+        if not valid_pack_outlet(outlet) or (pack in expected and list(outlet) != expected[pack]):
+            raise WorkStateSignal(
+                f"Dedicated lab lane needs its verified {pack} output",
+                code="research_lab_source_wait", state="supply_wait", classification="intended_difficulty",
+                details={"item": pack, "expected_source": expected.get(pack)},
+            )
+        sources[pack] = list(outlet)
+    return sources
+
+
+def _check_lab_placement_space(client, actions):
+    from planners.plan_validation import entity_footprint_tiles
+
+    tiles = set().union(*(entity_footprint_tiles(a) for a in actions))
+    if not tiles:
+        return
+    xs, ys = zip(*tiles)
+    occupied = live_base.occupied_tiles(client, "nauvis", (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1))
+    collisions = sorted(tiles & occupied)
+    if collisions:
+        raise WorkStateSignal("Physical lab footprint or corridor is occupied", code="research_lab_collision_wait",
+                              state="planned", classification="intended_difficulty", details={"tile": collisions[0]})
+
+
+def _physical_lab_plan(session, packet, previous, packs):
+    c = session.client
+    old_sources = packet.get("sources", {})
+    sources = _physical_pack_sources(session, old_sources.keys() | packs.keys(), old_sources)
+    amount = packet["count"]
+    if "origin" in packet:
+        origins = [tuple(packet["origin"])]
+    else:
+        if previous:
+            near = (previous["origin"][0] + 3 * previous["count"], previous["origin"][1])
+        else:
+            near = tuple(round(sum(p[axis] for p in sources.values()) / len(sources)) for axis in (0, 1))
+        anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (12, 0), (0, 12), (0, -12))]
+        sites = live_base.find_clear_areas(c, "nauvis", anchors, amount * 3, 9,
+                                          avoid_resources=True, resource_clearance=5)
+        origins = list(dict.fromkeys(tuple(map(round, sites[a])) for a in anchors if sites[a] is not None))
+    last_error = None
+    for origin in origins:
+        try:
+            return _route_lab_packet(c, packet, previous, sources, origin)
+        except WorkStateSignal as error:
+            if error.code not in {"dedicated_belt_route_wait", "research_lab_collision_wait"}:
+                raise
+            last_error = error
+    if last_error:
+        raise last_error
+    raise WorkStateSignal("No clear physical lab row", code="research_lab_site_wait", state="planned",
+                          classification="intended_difficulty")
+
+
+def _route_lab_packet(client, packet, previous, sources, origin):
+    from orchestrator.stage_transport import plan_new_belt_link
+    from planners.research_labs import PACK_LANES, belt_lab_row, lab_lane_connection, lane_head, validate_belt_lab_packet
+
+    old_sources = packet.get("sources", {})
+    amount = packet["count"]
+    plan = belt_lab_row(amount, dict.fromkeys(sources, 1), origin=origin)
+    plan.update(surface="nauvis", force="player")
+    plan["phases"].extend(packet.get("plan", {}).get("phases", [])[1:])
+    # Allow later research to add a missing lane without routing today's links over its row.
+    all_lanes = (belt_lab_row(amount, dict.fromkeys(PACK_LANES, 1), origin=origin)["phases"][0]
+                 if set(sources) != PACK_LANES.keys() else plan["phases"][0])
+    for pack in sorted(sources.keys() - old_sources.keys()):
+        head_x, head_y = lane_head(origin, pack)
+        # Keep the entry to each other lane open, including future pack additions.
+        entrances = [{"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
+                      "position": {"x": head_x - distance, "y": lane_head(origin, other)[1]}}
+                     for other in PACK_LANES if other != pack for distance in (1, 2)]
+        reserved = [all_lanes, *plan["phases"][1:], {"name": "lab_lane_entrances", "actions": entrances}]
+        kwargs = dict(destination=(head_x - 1, head_y), heading="east", owner=packet["id"],
+                      reserved_plan={"phases": reserved})
+        _, start, direction = lab_lane_connection(pack, sources[pack], previous)
+        if start == (head_x, head_y):
+            continue
+        route = plan_new_belt_link(client, "nauvis", source=start, source_heading=direction, **kwargs)
+        plan["phases"].append({"name": "supply_" + pack, "actions": route})
+    updated = {**packet, "plan": plan, "origin": list(origin), "sources": sources}
+    validate_belt_lab_packet(updated, previous)
+    existing = {(a["entity"], a["position"]["x"], a["position"]["y"])
+                for phase in packet.get("plan", {}).get("phases", []) for a in phase["actions"]}
+    additions = [a for phase in plan["phases"] for a in phase["actions"]
+                 if (a["entity"], a["position"]["x"], a["position"]["y"]) not in existing]
+    _check_lab_placement_space(client, additions)
+    return updated
+
+
+_LAB_TRANSPORT_SURVEY = """
+local s,f=game.surfaces.nauvis,game.forces.player
+local bad,protected,belts={},{},{}
+local function same(e,p) return e and p and e.position.x==p[1] and e.position.y==p[2] end
+local function tile(p,q) return p and math.floor(p.x)==math.floor(q[1]) and math.floor(p.y)==math.floor(q[2]) end
+local function key(p) return math.floor(p.x)..','..math.floor(p.y) end
+local west,north,east,south
+for _,a in ipairs(targets) do
+  local e=s.find_entities_filtered{name=a.name,force=f,position=a.pos,radius=0.01}[1]
+  local ok=same(e,a.pos) and not e.to_be_deconstructed()
+  if ok and a.dir then ok=e.direction==defines.direction[a.dir] end
+  if ok and a.role then ok=e.belt_to_ground_type==a.role and same(e.underground_belt_neighbour,a.peer) end
+  if ok and a.out then
+    local outputs=e.belt_neighbours.outputs
+    ok=#outputs==1 and same(outputs[1],a.out) and outputs[1].force==f
+  end
+  if ok and a.lab then ok=same(e.drop_target,a.lab) and tile(e.pickup_position,a.pickup) end
+  if ok and a.belt and a.role~='output' then
+    local seen=0
+    for _,v in pairs(e.belt_neighbours.inputs) do seen=seen+1;if v.force~=f or not same(v,a.up) then ok=false end end
+    if seen~=(a.up and 1 or 0) then ok=false end
+  end
+  if not ok then bad[#bad+1]=a.pos
+  elseif a.loaders then
+    protected[e.unit_number]=a
+    if a.belt then belts[key(e.position)]=a end
+    local x,y=a.pos[1],a.pos[2]
+    west=math.min(west or x,x);north=math.min(north or y,y)
+    east=math.max(east or x,x);south=math.max(south or y,y)
+  end
+end
+if west then
+  for _,arm in pairs(s.find_entities_filtered{area={{west-4,north-4},{east+4,south+4}},type={'inserter','mining-drill'}}) do
+    local target=arm.drop_target and protected[arm.drop_target.unit_number]
+    if not target and arm.drop_position then target=belts[key(arm.drop_position)] end
+    if target then
+      local allowed=false
+      for _,pos in ipairs(target.loaders) do if arm.force==f and same(arm,pos) then allowed=true end end
+      if not allowed then bad[#bad+1]=target.pos end
+    end
+  end
+end
+rcon.print(helpers.table_to_json({bad=bad}))
+"""
+
+
+def _check_lab_transport(client, packet, previous):
+    """Read back native pack sources, inserter targets, tunnel pairings and all incoming feeds."""
+    from planners.research_labs import lab_transport_targets
+
+    targets = lab_transport_targets(packet, previous)
+    for offset in range(0, len(targets), 48):
+        payload = json.dumps(targets[offset:offset + 48], separators=(",", ":"))
+        lua = "local targets=helpers.json_to_table(" + json.dumps(payload) + "); " + " ".join(_LAB_TRANSPORT_SURVEY.splitlines())
+        survey = json.loads(live_base.run_silent_command(client, lua))
+        if survey["bad"]:
+            raise WorkStateSignal("Owned lab feed differs from its verified route",
+                                  code="research_lab_belt_readback_wait", state="constructing",
+                                  classification="intended_difficulty",
+                                  details={"owner": packet["id"], "positions": survey["bad"]})
+
+
 def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     """One funded, persisted lab packet; retries reconcile the same geometry."""
-    from planners.research_labs import logistic_lab_row
+    from planners.research_labs import BELT_LAB_PHASE, PACK_LANES, logistic_lab_row
     from orchestrator import autonomous_builder as ab
     from orchestrator.construction_coverage import (
         _await_bot_built_infrastructure, _construction_ghost_diagnostics,
@@ -180,10 +339,14 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         raise ValueError("explicit lab target must be 1..256")
     c, b, emit = session.client, session.bridge, session.emit
     surface, force = "nauvis", "player"
+    physical = getattr(session, "ops_dedicated_science_lines", False)
+    if physical and (not packs or set(packs) - PACK_LANES.keys()
+                     or any(not _number(v, minimum=0.000001) for v in packs.values())):
+        raise ValueError("Dedicated lab supply requires observed MP4 science packs")
     ledger = ab._MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         raise ValueError("lab construction requires an owned episode ledger")
-    path = ledger.path.with_suffix(".research-labs.json")
+    path = ledger.path.with_suffix(".belt-research-labs.json" if physical else ".research-labs.json")
 
     def save():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +355,11 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         temporary.replace(path)
 
     if path.exists():
-        record = json.loads(path.read_text())
+        raw = path.read_bytes()
+        if physical:
+            from orchestrator.checkpoint_restart_state import _validate_research_labs
+            _validate_research_labs(raw, dedicated=physical)
+        record = json.loads(raw)
     else:
         baseline_labs = 0
         if callable(getattr(b, "science_status", None)):
@@ -204,32 +371,60 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
             if type(baseline_labs) is not int or baseline_labs < 0:
                 raise ValueError("lab baseline unavailable")
         record = {"packets": [], "baseline_labs": baseline_labs}
-    committed = sum(p["count"] for p in record["packets"])
+    owned = record["packets"]
+    if any((p["plan"]["phases"][0]["name"] == BELT_LAB_PHASE) != physical for p in owned):
+        raise ValueError("Owned lab packet supply mode differs from this episode")
+    committed = sum(p["count"] for p in owned)
     owned_target = max(0, count - record.get("baseline_labs", 0))
     packet = next((p for p in record["packets"] if not p.get("complete") or p.get("coverage_target")), None)
+    if physical and packet is None:
+        packet = next((p for p in owned if packs.keys() - p["sources"].keys()), None)
+        if packet is not None:
+            index = owned.index(packet)
+            updated = _physical_lab_plan(session, packet, owned[index - 1] if index else None, packs)
+            updated.pop("construction_ack", None)
+            updated.pop("complete", None)
+            owned[index] = packet = updated
+            save()
     new_packet = None
     if packet is None and committed < owned_target:
         amount = min(6, owned_target - committed)
-        area = live_base.find_clear_area(c, surface, session.reference_point, amount * 3 + 2, 7,
-                                         avoid_resources=True, resource_clearance=5)
-        if area is None:
-            raise WorkStateSignal("No legal lab site", code="research_lab_site_wait", state="planned", classification="intended_difficulty")
-        origin = (round(area[0]) + 1, round(area[1]) + 1)
-        packet = {"count": amount, "id": f"research_labs_{committed}", "plan": logistic_lab_row(amount, packs, origin=origin)}
-        packet["plan"].update(surface=surface, force=force)
+        owner_prefix = "belt_research_labs" if physical else "research_labs"
+        packet = {"count": amount, "id": f"{owner_prefix}_{committed}"}
+        if physical:
+            packet = _physical_lab_plan(session, packet, owned[-1] if owned else None, packs)
+        else:
+            area = live_base.find_clear_area(c, surface, session.reference_point, amount * 3 + 2, 7,
+                                             avoid_resources=True, resource_clearance=5)
+            if area is None:
+                raise WorkStateSignal("No legal lab site", code="research_lab_site_wait", state="planned",
+                                      classification="intended_difficulty")
+            origin = (round(area[0]) + 1, round(area[1]) + 1)
+            packet["plan"] = logistic_lab_row(amount, packs, origin=origin)
+            packet["plan"].update(surface=surface, force=force)
         new_packet = packet
         record["packets"].append(packet)
         save()
     if packet is None:
         # Re-submit owned plans to reconcile damage/configuration, never choose a new site.
         packets = record["packets"]
+    elif physical:
+        # A belt extension draws through every preceding row. Repair upstream gaps first.
+        packets = owned[:owned.index(packet) + 1]
     else:
         packets = [packet]
+    verified_sources = {}
     for packet in packets:
         plan = packet["plan"]
         owner = packet["id"]
         plan_hash = plan_sha256(plan)
-        actions = plan["phases"][0]["actions"]
+        actions = [a for phase in plan["phases"] for a in phase["actions"]]
+        if physical:
+            expected = packet["sources"]
+            unchecked = {p for p in expected if verified_sources.get(p) != expected[p]}
+            verified_sources.update(_physical_pack_sources(session, unchecked, expected))
+            index = owned.index(packet)
+            previous = owned[index - 1] if index else None
         placements = [(a["entity"], (a["position"]["x"], a["position"]["y"])) for a in actions]
         reserved_tiles = planned_footprint_tiles(plan)
         scope = {"owner": owner, "plan_sha256": plan_hash, "surface": surface, "force": force}
@@ -243,7 +438,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                 recorded_ack = packet["construction_ack"] = plan_hash
                 save()
         missing = actions
-        if hasattr(c, "command") and (recorded_ack or packet.get("complete")):
+        if hasattr(c, "command") and (physical or recorded_ack or packet.get("complete")):
             states = live_base.construction_entity_states(c, surface, force, placements)
             missing = [a for a, key in zip(actions, placements, strict=True) if states[key] == "unplaced"]
             coverage_target = packet.get("coverage_target")
@@ -262,7 +457,12 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                         error.details.update(scope)
                         raise
         if missing:
-            delta = {**plan, "phases": [{**plan["phases"][0], "actions": missing}]}
+            if physical:
+                _check_lab_placement_space(c, missing)
+            missing_ids = {id(a) for a in missing}
+            phases = [{**phase, "actions": [a for a in phase["actions"] if id(a) in missing_ids]}
+                      for phase in plan["phases"]]
+            delta = {**plan, "phases": [phase for phase in phases if phase["actions"]]}
             report = ab._submit(
                 c, b, surface, delta, owner, emit, reservation_priority=50, require_funded=True,
                 stage_coverage=lambda: ab._ensure_plan_construction_coverage(
@@ -285,32 +485,40 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                 save()
             raise
         ledger.complete(owner)
-        # Current live ingredient requirements refresh existing requester configuration.
-        template = logistic_lab_row(packet["count"], packs)
-        requests = next(a["logistic_sections"] for a in template["phases"][0]["actions"]
-                        if a["entity"] == "requester-chest")
-        configuration = [{**a, "action_type": "configure_entity", "logistic_sections": requests}
-                         for a in actions if a["entity"] == "requester-chest"]
-        ab._submit(c, b, surface, {"surface": surface, "force": force,
-                   "phases": [{"name": "configure_owned_labs", "actions": configuration}]},
-                   owner + "_requests", emit)
-        for entity, position in placements:
-            if entity == "medium-electric-pole":
-                ab.extend_power(c, b, surface, force, position, emit)
-        ab.ensure_logistic_coverage(c, b, surface, force,
-                                   [p for name, p in placements if name == "requester-chest"], emit)
-        if hasattr(c, "command"):
-            power_plan = {"phases": [{"actions": [a for a in actions if a["entity"] in {"lab", "inserter"}]}]}
-            health = live_base.plan_entity_health(c, surface, force, power_plan)
-            unpowered = [row["expected"]["position"] for row in health["entities"]
-                         if not row["found"] or row.get("electric_network_id") is None
-                         or (row.get("energy") or 0) <= 0]
-            if unpowered:
-                raise WorkStateSignal(
-                    "Owned lab equipment is waiting for power",
-                    code="research_lab_power_wait", state="power_wait",
-                    classification="intended_difficulty", details={**scope, "pending": unpowered},
-                )
+        if not physical:
+            # Current live ingredient requirements refresh existing requester configuration.
+            template = logistic_lab_row(packet["count"], packs)
+            requests = next(a["logistic_sections"] for a in template["phases"][0]["actions"]
+                            if a["entity"] == "requester-chest")
+            configuration = [{**a, "action_type": "configure_entity", "logistic_sections": requests}
+                             for a in actions if a["entity"] == "requester-chest"]
+            ab._submit(c, b, surface, {"surface": surface, "force": force,
+                       "phases": [{"name": "configure_owned_labs", "actions": configuration}]},
+                       owner + "_requests", emit)
+        def unpowered_equipment():
+            powered = [a for a in actions if a["entity"] in {"lab", "inserter", "long-handed-inserter"}]
+            health = live_base.plan_entity_health(c, surface, force, {"phases": [{"actions": powered}]})
+            return [row["expected"]["position"] for row in health["entities"]
+                    if not row["found"] or row.get("electric_network_id") is None or (row.get("energy") or 0) <= 0]
+
+        if physical:
+            _check_lab_transport(c, packet, previous)
+        if not physical or unpowered_equipment():
+            for entity, position in placements:
+                if entity == "medium-electric-pole":
+                    ab.extend_power(c, b, surface, force, position, emit)
+            if not physical:
+                ab.ensure_logistic_coverage(c, b, surface, force,
+                                           [p for name, p in placements if name == "requester-chest"], emit)
+            if hasattr(c, "command"):
+                unpowered = unpowered_equipment()
+                if unpowered:
+                    raise WorkStateSignal(
+                        "Owned lab equipment is waiting for power",
+                        code="research_lab_power_wait", state="power_wait",
+                        classification="intended_difficulty", details={**scope, "pending": unpowered},
+                    )
+        if hasattr(c, "command") and not physical:
             requester_positions = [p for name, p in placements if name == "requester-chest"]
             networks = live_base.logistic_network_ids(c, surface, requester_positions)
             uncovered = [p for p in requester_positions if networks.get(p) is None]
@@ -323,8 +531,15 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         packet.pop("coverage_target", None)
         packet["complete"] = True
         save()
-    return {"ok": True, "code": "research_labs_submitted", "target_count": count,
-            "committed": sum(p["count"] for p in record["packets"])}
+    result = {"ok": True, "code": "research_labs_submitted", "target_count": count,
+              "committed": sum(p["count"] for p in owned)}
+    if physical:
+        result.update(baseline_labs=record["baseline_labs"], feed_mode="belt")
+        if not owned:
+            result.update(ok=False, code="research_lab_unowned")
+        elif result["committed"] < owned_target or any(packs.keys() - p["sources"].keys() for p in owned):
+            result.update(ok=False, code="research_lab_feed_pending")
+    return result
 
 
 def scale_production(session, *, item: str, machines: int, stock_target: int) -> object:

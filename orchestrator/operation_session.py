@@ -74,6 +74,8 @@ def _journal_scalar(value: object) -> bool:
 
 def receipt(operation: str, params: dict, result: object) -> dict:
     """A normal return as a typed receipt: ``ok`` only when the operation's own postcondition holds."""
+    if operation == "scale_production" and isinstance(result, dict) and "ok" in result and "code" in result:
+        return {"operation": operation, "params": params, **result}
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
@@ -158,6 +160,7 @@ class DeterministicSession:
 
     growable = ab.GROWABLE_PRODUCERS  # producers the "grow" operation may add a cell to
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
+    ops_dedicated_science_lines = False
     consumer_choices_enabled = False
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
@@ -264,6 +267,8 @@ class DeterministicSession:
         from orchestrator.mall_construction import resume
         from orchestrator.finite_mall import execute as finite_batch
         from orchestrator.stage_chemical import scale_oil
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_line as scale_production
         c, b, ref, emit = self.client, self.bridge, self.reference_point, self.emit
         return {
             "research_select": lambda **params: select_research(b, force=FORCE, **params),

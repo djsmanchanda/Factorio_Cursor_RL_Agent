@@ -1716,6 +1716,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.reconcile_superseded_pipe_claim_enabled = settings.ops_reconcile_superseded_pipe_claim
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
+    session.ops_dedicated_science_lines = settings.ops_dedicated_science_lines
     session.conversion_input_resume_enabled = settings.ops_conversion_input_resume
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
@@ -1748,6 +1749,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_district_clearance", settings.ops_district_clearance),
             ("ops_loan_input_recovery", settings.ops_loan_input_recovery),
             ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
+            ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
@@ -2002,7 +2004,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         economics["utilization"] = assembler_utilization(facts, economics)
         economics["starters"] = getattr(session, "starter_facts", None)
         supply_report, supply_requests = None, None
-        if objective and settings.ops_research_supply_deficit and not measurement_only:
+        if objective and settings.ops_research_supply_deficit and not settings.ops_dedicated_science_lines and not measurement_only:
             supply_report, supply_requests = research_supply_deficits(research, facts, objective, measurement)
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
@@ -2020,7 +2022,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if settings.cable_capacity:
             menu = add_cable_capacity_option(menu, board, phase, facts, results, stock)
         if objective:
-            menu = add_research_options(menu, board, research, facts, objective)
+            if settings.ops_dedicated_science_lines:
+                lab_receipt = next((r for r in reversed(results) if r["operation"] == "research_labs"), None)
+                menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
+                                            lab_receipt=lab_receipt)
+            else:
+                menu = add_research_options(menu, board, research, facts, objective)
         if hasattr(session, "preview_options"):
             menu = session.preview_options(menu, economics)
         from training.laya_decision_pacing import apply_waits, multiplier
@@ -2041,6 +2048,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         add_service_kit_facts(menu, results, stock)
         if settings.ops_plate_capacity_gate:
             menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
+        if settings.ops_dedicated_science_lines:
+            from training.laya_research import dedicated_science_options
+            menu = dedicated_science_options(menu, board, facts, results, research if objective else None,
+                                             measurement_only=measurement_only)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         if settings.ops_hard_filter_terminal_extension_block:

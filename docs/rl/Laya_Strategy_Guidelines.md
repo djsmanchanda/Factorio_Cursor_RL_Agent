@@ -159,6 +159,25 @@ sink just to advance a target. Persist the rung and evidence across coherent
 recovery. Completion means the requested research level actually finished;
 science-pack production alone establishes readiness.
 
+### Dedicated science lines
+
+The dedicated science variant exposes a choice among the unlocked packs required
+for Mining Productivity 4. After selecting a pack, Laya continues that chain
+through its first verified crafts before choosing another. Each assembler recipe
+has a production row. Splitters distribute shared intermediates directly to the
+consumers. Solids travel by belts and inserters, and fluids travel by pipe.
+Construction robots may place funded hardware. Ingredients and science packs
+move without logistic deliveries, requester chests or intermediate chest transfers.
+
+Dedicated lab construction starts once all required pack outlets have been
+verified. When labs are idle, inspect their feeds. Add capacity when all labs
+are working and measured demand calls for more. With inherited labs and no
+owned belt-fed row, the first owned lab establishes the new feed. Pack crafts,
+pack consumption and completed research remain separate observations.
+
+Select the [dedicated science variant](laya_variants/ops-dedicated-science-lines.json)
+in a fresh disposable runner.
+
 ## Mall utilization experiments
 
 The [October 23 candidates](Laya_Mall_Utilization_2026-10-23.md) expose selected

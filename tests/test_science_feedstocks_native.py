@@ -1,0 +1,145 @@
+# Path: tests/test_science_feedstocks_native.py | Purpose: Exercise physical MP4 source certification in an isolated Factorio map.
+import json
+import os
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from orchestrator import science_feedstocks as sources
+
+
+@pytest.mark.integration
+@pytest.mark.lua
+@pytest.mark.skipif(shutil.which('factorio') is None, reason='requires a local Factorio 2.1 executable')
+def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monkeypatch):
+    # The standalone benchmark uses fixture placement and power. Supply is mined or pumped.
+    cells = {}
+    def cell(item, x, y, direction='east', pipes=()):
+        parent = {i: cells[i] for i in sources._inputs(item)}
+        route = [sources._ghost('pipe', p) for p in pipes]
+        m = sources._manifest(item, '', (x, y), direction, route)
+        sources._validate_links(m, parent, route)
+        cells[item] = m
+    cell('iron-ore', -29.5, 10.5)
+    cell('iron-plate', -23.5, 10.5)
+    cell('steel-plate', -16.5, 10.5)
+    cell('stone', -29.5, 19.5)
+    cell('stone-brick', -23.5, 19.5)
+    cell('copper-ore', -29.5, 28.5)
+    cell('copper-plate', -23.5, 28.5)
+    cell('water', -7.5, -10.5, 'south')
+    cell('crude-oil', 2.5, 8.5, 'north')
+    cell('petroleum-gas', 0.5, 0.5, pipes=[(1.5, 4.5), (1.5, 5.5)])
+    cell('coal', 16.5, -1.5, 'west')
+    cell('plastic-bar', 10.5, -1.5, 'west', [(x + .5, -3.5) for x in range(2, 9)])
+    # Route to a different face of the refinery's gas port, away from the plastic branch.
+    gas = [(1.5,-2.5),(1.5,-3.5),(1.5,-4.5),(1.5,-5.5),(2.5,-5.5)]
+    gas += [(3.5,-5.5),(4.5,-5.5),(3.5,-11.5),(2.5,-11.5)]
+    gas += [(4.5, y+.5) for y in range(-12,-6)]
+    water = [(x+.5, -11.5) for x in range(-7, -1)]
+    cell('sulfur', 0.5, -9.5, pipes=gas+water)
+    rows = []
+    monkeypatch.setattr(sources.live_base, 'construction_entity_states',
+                        lambda client, surface, force, batch: dict.fromkeys(batch, 'installed'))
+    captures = {}
+    def capture(name, reply):
+        def command(lua):
+            captures[name] = lua.removeprefix(sources.live_base.SILENT_COMMAND_PREFIX)
+            return reply
+        return SimpleNamespace(command=command)
+    for item, m in cells.items():
+        sources._observe(capture(item, 'verified'), m, {i: cells[i] for i in sources._inputs(item)})
+        rows += m['plan']['phases'][0]['actions']
+    sources._foreign_ports(capture('ports', '[]'), (-10,-15), (12,10), (2.5,-2.5))
+    sources._solid_raw_site(capture('raw-site', '[-36.5,-13.5,"east"]'), 'stone', (-36.5,-13.5), {})
+    sources._placeable(capture('legal-site', 'clear'), sources._cell('stone',(-36.5,-13.5),'east')[0])
+    write = tmp_path/'write'
+    write.mkdir()
+    package = tmp_path/'mods'/'physical-test_1.0.0'
+    package.mkdir(parents=True)
+    (tmp_path/'config.ini').write_text('[path]\nread-data='+os.environ.get('FACTORIO_READ_DATA', '__PATH__system-read-data__')+'\nwrite-data='+str(write)+'\n')
+    (package/'info.json').write_text(json.dumps({'name':'physical-test','version':'1.0.0',
+        'title':'Physical feedstock test','author':'test','factorio_version':'2.1','dependencies':['base']}))
+    def literal(value):
+        return sources.live_base.lua_string(json.dumps(value))
+    (package/'data.lua').write_text("data.raw['electric-pole'].substation.supply_area_distance=64\n")
+    setup = """
+script.on_init(function()
+  local s=game.surfaces.nauvis
+  s.request_to_generate_chunks({0,0},2)
+  s.force_generate_chunk_requests()
+  for _,e in pairs(s.find_entities_filtered{area={{-45,-25},{35,40}}}) do
+    if e.type~='character' then e.destroy() end
+  end
+  local tiles={}
+  for x=-45,35 do for y=-25,40 do
+    local lake=x>=-11 and x<=-5 and y>=-10 and y<=-7
+    tiles[#tiles+1]={name=lake and 'water' or 'landfill',position={x,y}}
+  end end
+  s.set_tiles(tiles)
+  local f=game.forces.player
+  f.research_all_technologies()
+  for _,r in pairs(resources) do s.create_entity{name=r[1],position=r[2],amount=1000000} end
+  for _,a in pairs(actions) do
+    local e=assert(s.create_entity{name=a.entity,position=a.position,direction=defines.direction[a.direction or 'north'],
+                                   force=f,mirroring=a.mirroring,recipe=a.recipe})
+    if a.mirroring~=nil then e.mirroring=a.mirroring end
+    if a.recipe then e.set_recipe(a.recipe) end
+  end
+  local e=s.create_entity{name='electric-energy-interface',position={32,32},force=f}
+  e.power_production=1000000
+  s.create_entity{name='substation',position={31,35},force=f}
+end)
+"""
+    setup = 'local actions=helpers.json_to_table('+literal(rows)+')\n' + setup
+    resources = [[i,cells[i]['centre']] for i in [*sorted(sources.ORES),'crude-oil']]
+    resources.append(['stone',[-36.5,-13.5]])
+    setup = 'local resources=helpers.json_to_table('+literal(resources)+')\n' + setup
+    checks = '\n'.join('local function inspect_'+i.replace('-','_')+'() '+c+' end' for i,c in captures.items())
+    checks = "local result local rcon={print=function(v) result=v end}\n"+checks
+    checks += "\nscript.on_nth_tick(3000,function(e) if e.tick==0 then return end local s=game.surfaces.nauvis\n"
+    for i in cells:
+        checks += 'inspect_'+i.replace('-','_')+"() log('SCIENCE "+i+" '..tostring(result))\n"
+    checks += """
+inspect_ports()
+local ports=helpers.json_to_table(result)
+local blocked=false
+for _,p in pairs(ports) do if p[1]==1 and p[2]==4 then blocked=true end end
+log('SCIENCE surveyed_fluids '..tostring(blocked))
+inspect_raw_site()
+local site=helpers.json_to_table(result)
+log('SCIENCE surveyed_ore '..site[1]..' '..site[2]..' '..site[3])
+inspect_legal_site() log('SCIENCE buildable '..result)
+local belt=s.find_entity('transport-belt',{-27.5,10.5})
+belt.get_transport_line(1).clear()
+belt.get_transport_line(2).clear()
+inspect_iron_ore() log('SCIENCE empty '..tostring(result))
+belt.get_transport_line(1).insert_at_back{name='copper-ore',count=1}
+inspect_iron_ore() log('SCIENCE mixed '..tostring(result))
+belt.get_transport_line(1).clear()
+s.create_entity{name='inserter',position={-27.5,9.5},direction=defines.direction.north,force='player'}
+s.create_entity{name='requester-chest',position={-27.5,8.5},force='player'}
+end)
+script.on_nth_tick(3001,function(e) if e.tick==0 then return end local s=game.surfaces.nauvis
+inspect_iron_ore() log('SCIENCE injected '..tostring(result))
+local pipe=s.find_entity('pipe',{1.5,4.5}) if pipe then pipe.destroy() end
+inspect_petroleum_gas() log('SCIENCE broken '..tostring(result))
+s.find_entity('substation',{31,35}).destroy()
+end)
+script.on_nth_tick(3300,function(e) if e.tick==0 then return end
+inspect_crude_oil() log('SCIENCE unpowered '..tostring(result))
+end)
+"""
+    (package/'control.lua').write_text(setup+checks)
+    base = ['factorio','--config',str(tmp_path/'config.ini'),'--mod-directory',str(package.parent)]
+    for args in (['--create', str(tmp_path/'fixture.zip'), '--map-gen-seed','1'],
+                 ['--benchmark', str(tmp_path/'fixture.zip'), '--benchmark-ticks','3301']):
+        run = subprocess.run(base+args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
+        assert run.returncode == 0, run.stdout[-4000:]
+    readbacks = [line.split('SCIENCE ',1)[1] for line in run.stdout.splitlines() if 'SCIENCE ' in line]
+    assert sorted(readbacks) == sorted([i+' verified' for i in cells] +
+                                      ['injected foreign item feed', 'broken disconnected upstream pipe', 'empty verified',
+                                       'mixed mixed belt', 'unpowered power 2.5 8.5', 'surveyed_fluids true',
+                                       'surveyed_ore -36.5 -13.5 east', 'buildable clear']), readbacks

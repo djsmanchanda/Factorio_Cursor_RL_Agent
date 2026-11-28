@@ -137,6 +137,7 @@ class Settings:
     ops_loan_input_recovery: bool = False
     ops_conversion_input_resume: bool = False
     ops_research_supply_deficit: bool = False
+    ops_dedicated_science_lines: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
     # building the extraction stage in place of the chosen operation.
     ops_no_hidden_extend_substitution: bool = False

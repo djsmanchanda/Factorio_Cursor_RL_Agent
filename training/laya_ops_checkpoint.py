@@ -157,24 +157,23 @@ def restore_session(session, state):
 
 def _sidecars(root, episode_id):
     # Register authoritative state only, never credentials or stale report exports.
-    from orchestrator.checkpoint_restart_state import _no_symlinks
+    from orchestrator.checkpoint_restart_state import _no_symlinks, _read_sidecars, sidecar_registry
+    registry = sidecar_registry(root / "server/script-output", episode_id)
     for folder in ("server/logs/deterministic-material-reservations", "server/logs/deterministic-bootstrap-districts",
                    "server/logs/deterministic-bootstrap-work", "server/script-output/logs", "evidence"):
         for p in (root / folder).rglob("*"):
-            if p.is_file() and p.suffix in {".json", ".jsonl"}:
+            if p.is_file() and p.suffix in {".json", ".jsonl"} and p != registry["belt_research_labs"]:
                 _no_symlinks(p)
                 yield p
     # Transfer the bounded invocation journal and any owned additive oil intent.
-    from orchestrator.checkpoint_restart_state import sidecar_registry, _read_sidecars
-    registry = sidecar_registry(root / "server/script-output", episode_id)
     journal, scale = registry["operation_invocations"], registry["scale_oil"]
-    roles = dict(operation_invocations=journal, scale_oil=scale)
+    roles = {role: registry[role] for role in ("operation_invocations", "scale_oil", "dedicated_science", "science_feedstocks", "belt_research_labs")}
     if scale.exists():
         roles["oil_transaction"] = registry["oil_transaction"]
     entries = _read_sidecars(roles, episode_id)
     for name in entries["operation_invocations"]:
         yield journal / name
-    for role in ("scale_oil", "oil_transaction"):
+    for role in ("scale_oil", "oil_transaction", "dedicated_science", "science_feedstocks", "belt_research_labs"):
         if entries.get(role):
             yield registry[role]
     # Gate repair budgets are durable episode state, never Python cache state.
@@ -339,10 +338,9 @@ def restore_context(bundle, root):
     registry = sidecar_registry(root / "server/script-output", episode)
     journal = registry["operation_invocations"]
     retry = registry["loan_gate_retries"]
-    scale = registry["scale_oil"]
-    oil = {registry[role]: role for role in ("scale_oil", "oil_transaction")}
+    owned = {registry[role]: role for role in ("scale_oil", "oil_transaction", "dedicated_science", "science_feedstocks", "belt_research_labs")}
     if (_files(journal, 'operation_invocations') or _files(retry, 'loan_gate_retries')
-            or _files(scale, 'scale_oil')):
+            or any(_files(path, role) for path, role in owned.items() if role != "oil_transaction")):
         raise ValueError('restore would replace existing controller context')
     pending = []
     destinations = set()
@@ -366,7 +364,7 @@ def restore_context(bundle, root):
         )
         ordinary = (relative.suffix in {".json", ".jsonl"} and
                     any(relative.is_relative_to(folder) and relative != folder for folder in permitted_folders))
-        if not ordinary and target != retry and target.parent != journal and target not in oil:
+        if not ordinary and target != retry and target.parent != journal and target not in owned:
             raise ValueError("unregistered controller context path")
         _no_symlinks(target)
         if target.exists():
@@ -374,7 +372,7 @@ def restore_context(bundle, root):
         source = bundle / name
         is_invocation = (relative.parts[:2] == ("server", "script-output") and any(
             part.startswith("operation-invocations-") for part in relative.parts))
-        if (is_invocation or target in oil) and source.stat().st_size > MAX_BYTES - total:
+        if (is_invocation or target in owned) and source.stat().st_size > MAX_BYTES - total:
             raise ValueError("owned controller context exceeds size limits")
         data = source.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest:
@@ -387,8 +385,8 @@ def restore_context(bundle, root):
             total += len(data)
         elif target == retry:
             decode_state(data, episode)
-        elif target in oil:
-            _validate_sidecar(oil[target], data, target.name, episode)
+        elif target in owned:
+            _validate_sidecar(owned[target], data, target.name, episode)
             count += 1
             total += len(data)
         if count > MAX_FILES or total > MAX_BYTES:

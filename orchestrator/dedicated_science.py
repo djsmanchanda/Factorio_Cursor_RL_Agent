@@ -1,0 +1,839 @@
+# Path: orchestrator/dedicated_science.py | Purpose: Build and verify permanent, physically fed Nauvis science rows.
+"""One additive construction step per selection, with an episode-owned source graph."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from pathlib import Path
+
+from orchestrator import live_base
+from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
+from orchestrator.construction_coverage import _submit, extend_power
+from orchestrator.game_bridge import load_json
+from orchestrator.material_reservations import active_material_ledger
+from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
+from orchestrator.stage_chemical import _ensure_plan_construction_coverage
+from orchestrator.stage_transport import belt_discharges, plan_new_belt_link
+from orchestrator.work_state import WorkStateSignal
+from planners.assembler_tiers import BaseCapability, line_machine
+from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH
+from planners.local_layout_planner import LocalLayoutPlanner
+from planners.plan_validation import actions, entity_footprint_tiles, validate_build_plan
+from planners.recipe_data import (
+    CHAIN_NORTH_JUNCTION_COL,
+    CHAIN_SOUTH_JUNCTION_COL,
+    CHAINED_BELT_WEST,
+    LINE_RECIPES,
+    MACHINE_WIDTH,
+    install_catalog_line_recipes,
+    install_catalog_machines,
+)
+
+SURFACE, FORCE = "nauvis", "player"
+PACKS = (*MINING_PRODUCTIVITY_PACKS, "military-science-pack")
+ROW_ENTITIES = {
+    "assembling-machine-1",
+    "assembling-machine-2",
+    "assembling-machine-3",
+    "transport-belt",
+    "underground-belt",
+    "inserter",
+    "fast-inserter",
+    "long-handed-inserter",
+    "medium-electric-pole",
+    "splitter",
+}
+
+
+def _wait(code, item, state, **details):
+    raise WorkStateSignal(
+        f"{item}: {code}",
+        code=code,
+        state=state,
+        classification="intended_difficulty",
+        details={"item": item, **details},
+    )
+
+
+def _point(value):
+    return (
+        isinstance(value, list) and len(value) == 2 and all(type(n) in (int, float) and math.isfinite(n) for n in value)
+    )
+
+
+def _outlet(value):
+    return (
+        isinstance(value, list)
+        and len(value) == 3
+        and _point(value[:2])
+        and all(v % 1 == 0.5 for v in value[:2])
+        and isinstance(value[2], str) and value[2] in DIRECTION_VECTORS
+    )
+
+
+def _after(outlet, distance=1):
+    x, y, heading = outlet
+    dx, dy = DIRECTION_VECTORS[heading]
+    return x + dx * distance, y + dy * distance
+
+
+def _position(a):
+    return (a["position"]["x"], a["position"]["y"])
+
+
+def _plan(phases):
+    return {"surface": SURFACE, "force": FORCE, "phases": phases}
+
+
+def _path(session):
+    from orchestrator.checkpoint_restart_state import validate_episode_id
+
+    return (
+        Path(session.script_output)
+        / "dedicated-science"
+        / validate_episode_id(session.episode_id)
+        / "nauvis-player.json"
+    )
+
+
+def _save(session, record):
+    path = _path(session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(record, allow_nan=False, separators=(",", ":")))
+    temp.replace(path)
+
+
+def _load(session):
+    path = _path(session)
+    if path.exists():
+        return decode_science_record(path.read_bytes(), session.episode_id)
+    return {"version": 2, "episode_id": session.episode_id, "rows": {}}
+
+
+def _name(value):
+    return isinstance(value, str) and re.fullmatch("[a-z0-9][a-z0-9-]{0,99}", value) is not None
+
+
+def decode_science_record(raw: bytes, episode_id: str) -> dict:
+    """Reject foreign scope, unbound ports, mutable settings and non-construction actions."""
+    record = json.loads(raw)
+    if (
+        not isinstance(record, dict)
+        or set(record) != {"version", "episode_id", "rows"}
+        or type(record["version"]) is not int
+        or record["version"] != 2
+        or record["episode_id"] != episode_id
+        or not isinstance(record["rows"], dict)
+    ):
+        raise ValueError("Invalid dedicated science scope")
+    for item, row in record["rows"].items():
+        if (
+            not _name(item)
+            or not isinstance(row, dict)
+            or set(row) != {"origin", "sources", "ports", "packets"}
+            or not _point(row["origin"])
+            or not all(type(n) is int for n in row["origin"])
+            or not isinstance(row["sources"], dict)
+            or not 1 <= len(row["sources"]) <= 3
+            or not isinstance(row["ports"], dict)
+            or not row["ports"]
+            or any(
+                not _name(k) or not _outlet(v) for mapping in (row["sources"], row["ports"]) for k, v in mapping.items()
+            )
+            or len({tuple(v[:2]) for v in row["ports"].values()}) != len(row["ports"])
+            or len({tuple(v[:2]) for v in row["sources"].values()}) != len(row["sources"])
+            or not isinstance(row["packets"], list)
+            or not row["packets"]
+        ):
+            raise ValueError("Invalid dedicated science row")
+        count = 0
+        for index, packet in enumerate(row["packets"]):
+            if (
+                not isinstance(packet, dict)
+                or set(packet) != {"plan", "count", "ack"}
+                or type(packet["count"]) is not int
+                or not 1 <= packet["count"] <= 6
+            ):
+                raise ValueError("Invalid dedicated science packet")
+            plan = packet["plan"]
+            if (
+                not isinstance(plan, dict)
+                or set(plan) != {"surface", "force", "phases"}
+                or plan["surface"] != SURFACE
+                or plan["force"] != FORCE
+                or not isinstance(plan["phases"], list)
+                or not all(
+                    isinstance(p, dict)
+                    and set(p) == {"name", "actions"}
+                    and isinstance(p["actions"], list)
+                    and isinstance(p["name"], str)
+                    for p in plan["phases"]
+                )
+                or packet["ack"] not in (None, plan_sha256(plan))
+                or (index + 1 < len(row["packets"]) and not packet["ack"])
+            ):
+                raise ValueError("Invalid dedicated science packet identity")
+            machines = []
+            for a in actions(plan):
+                if (
+                    not isinstance(a, dict)
+                    or set(a) - {"action_type", "entity", "position", "recipe", "direction", "underground_type"}
+                    or a.get("action_type") != "place_ghost"
+                    or a.get("entity") not in ROW_ENTITIES
+                    or not isinstance(a.get("position"), dict)
+                    or set(a["position"]) != {"x", "y"}
+                    or not _point(list(_position(a)))
+                    or ("direction" in a and a["direction"] not in {"north", "south", "east", "west"})
+                    or ("underground_type" in a and a["underground_type"] not in {"input", "output"})
+                ):
+                    raise ValueError("Invalid dedicated science placement")
+                if a["entity"].startswith("assembling-machine"):
+                    if a.get("recipe") != item:
+                        raise ValueError("Dedicated science recipe mismatch")
+                    machines.append(_position(a))
+                elif "recipe" in a:
+                    raise ValueError("Unexpected dedicated science recipe")
+                if (a["entity"] == "underground-belt") != ("underground_type" in a):
+                    raise ValueError("Invalid underground endpoint role")
+                if a["entity"].endswith(("inserter", "belt", "splitter")) and "direction" not in a:
+                    raise ValueError("Physical transport needs a heading")
+            x, y = row["origin"]
+            expected = [(x + MACHINE_WIDTH * i + 1.5, y + 3.5) for i in range(count, count + packet["count"])]
+            if machines != expected:
+                raise ValueError("Dedicated science geometry does not own its machines")
+            phase_names = [p["name"] for p in plan["phases"]]
+            if index == 0 and (
+                phase_names[:1] != ["row"] or sorted(phase_names[1:]) != sorted("feed_" + n for n in row["sources"])
+            ):
+                raise ValueError("Dedicated science ingredient links missing")
+            if index and [p["name"] for p in plan["phases"]] != ["row"]:
+                raise ValueError("Invalid dedicated science extension")
+            count += packet["count"]
+        _hardware(row, item)
+        if count > 256:
+            raise ValueError("Dedicated science machine limit exceeded")
+    return record
+
+
+def _graph(catalog, feedstocks):
+    recipes = {r["name"]: r for r in catalog["recipes"]}
+    inputs, consumers = {}, {}
+
+    def visit(item, active):
+        if item in active:
+            raise ValueError(f"Cycle in dedicated science graph at {item}")
+        if item in inputs or item in feedstocks:
+            return
+        recipe = recipes.get(item)
+        if recipe is None:
+            return
+        parts = [p["name"] for p in recipe["ingredients"]]
+        inputs[item] = parts
+        for ingredient in parts:
+            consumers.setdefault(ingredient, set()).add(item)
+            visit(ingredient, active | {item})
+
+    for pack in PACKS:
+        visit(pack, set())
+    return recipes, inputs, consumers
+
+
+def _ghost(entity, pos, direction=None):
+    result = {"action_type": "place_ghost", "entity": entity, "position": dict(zip(("x", "y"), pos))}
+    if direction:
+        result["direction"] = direction
+    return result
+
+
+def _row_layout(item, origin, offset, count, consumers):
+    """Extend the vanilla three-lane chained row eastward, keeping its western output ports fixed."""
+    x, y = origin
+    spec = LINE_RECIPES[item]
+    machine = line_machine(item, BaseCapability())
+    # Reuse the planner's single machine slice. Capacity additions share the existing input
+    # lanes and westbound collection belt, so a running lab never loses its pack endpoint.
+    template = LocalLayoutPlanner().generate_line_layout(item, 1, feed_style="chained", terminal_collector=False)
+    core = template["phases"][1]["actions"]
+    ghosts = []
+    for i in range(offset, offset + count):
+        for a in core:
+            cx, cy = _position(a)
+            if cx < 0 and i > 0:
+                continue
+            pos = (x + i * MACHINE_WIDTH + cx, y + cy)
+            placed = {**a, "position": {"x": pos[0], "y": pos[1]}}
+            if "recipe" in a:
+                placed["entity"] = machine
+            if a["entity"] == "transport-belt" and cy == 6.5:
+                placed["direction"] = "west"
+            ghosts.append(placed)
+    ports = {}
+    if not offset:
+        # Dedicated splitter branches give every distinct consuming recipe access to
+        # the item even when an earlier consumer backs up. Branch tails point away from the trunk.
+        destinations = sorted(consumers) or [item]
+        col = -1
+        for target in destinations[:-1]:
+            while col > -7:
+                ghosts.append(_ghost("transport-belt", (x + col + 0.5, y + 6.5), "west"))
+                col -= 1
+            ghosts.append(_ghost("splitter", (x + col + 0.5, y + 7), "west"))
+            ports[target] = [x + col - 0.5, y + 7.5, "south"]
+            ghosts.append(_ghost("transport-belt", ports[target][:2], "south"))
+            for shift in (1, 2):
+                ghosts.append(_ghost("transport-belt", (x + col - shift + 0.5, y + 6.5), "west"))
+            col -= 3
+        ports[destinations[-1]] = [x + col + 0.5, y + 6.5, "west"]
+        ghosts.append(_ghost("transport-belt", ports[destinations[-1]][:2], "west"))
+    ingredients = spec["ingredients"]
+    feeds = {ingredients[0]: ((x + CHAIN_NORTH_JUNCTION_COL + 0.5, y - 0.5), "south")}
+    if len(ingredients) >= 2:
+        feeds[ingredients[-1]] = ((x + CHAIN_SOUTH_JUNCTION_COL + 0.5, y + 1.5), "north")
+    if len(ingredients) == 3:
+        feeds[ingredients[1]] = ((x + CHAINED_BELT_WEST - 0.5, y + 7.5), "east")
+    return _plan([{"name": "row", "actions": ghosts}]), ports, feeds
+
+
+def _footprint(plan):
+    return {tile for a in actions(plan) for tile in entity_footprint_tiles(a)}
+
+
+def _exit_tiles(ports, distances=(1, 2)):
+    return {tuple(map(math.floor, _after(port, d))) for port in ports.values() for d in distances}
+
+
+def _exit_conflict(client, ports):
+    if not ports:
+        return False
+    apron = _exit_tiles(ports, (0, 1, 2))
+    low = (min(x for x, y in apron) - 2, min(y for x, y in apron) - 2)
+    high = (max(x for x, y in apron) + 3, max(y for x, y in apron) + 3)
+    occupants = live_base.transport_occupancy_snapshot(client, SURFACE, low, high).occupancy.occupants
+    return any(apron & o.tiles for o in occupants) or any(p in apron for p, _ in belt_discharges(occupants))
+
+
+def _build_packet(session, item, row, sources, consumers, needed, record):
+    offset = sum(p["count"] for p in row["packets"]) if row else 0
+    count = min(6, needed - offset)
+    owner = f"dedicated_science_{item}_{offset}"
+    owned = [a for other in record["rows"].values() for p in other["packets"] for a in actions(p["plan"])]
+    # An earlier row may have a future consumer. Its first two outlet tiles must stay
+    # available even while no downstream ghosts occupy them.
+    ports_in_use = set(map(tuple, sources.values()))
+    for other in record["rows"].values():
+        for port in other["ports"].values():
+            if tuple(port) not in ports_in_use:
+                owned.extend(_ghost("transport-belt", _after(port, d)) for d in (1, 2))
+    if row:
+        origins = [tuple(row["origin"])]
+    else:
+        template, _, _ = _row_layout(item, (0, 0), 0, count, consumers)
+        tiles = _footprint(template)
+        left = min(x for x, _ in tiles) - 3
+        width = max(x for x, _ in tiles) - left + 5
+        near = (
+            round(sum(p[0] for p in sources.values()) / len(sources)),
+            round(sum(p[1] for p in sources.values()) / len(sources)),
+        )
+        anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (15, 0), (-15, 0), (0, 15), (0, -15))]
+        sites = live_base.find_clear_areas(session.client, SURFACE, anchors, width, 17, avoid_resources=True)
+        origins = list(dict.fromkeys((round(site[0]) - left, round(site[1]) + 3) for site in sites.values() if site))
+    trouble = "No clear row site"
+    for origin in origins:
+        plan, ports, feeds = _row_layout(item, origin, offset, count, consumers)
+        tiles = _footprint(plan) | _exit_tiles(ports)
+        if _exit_conflict(session.client, ports) or (not offset and tiles & _exit_tiles(sources, (0, 1, 2))):
+            trouble = "The output belt lacks a clear continuation or receives foreign items"
+            continue
+        corners = (
+            (min(x for x, y in tiles), min(y for x, y in tiles)),
+            (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1),
+        )
+        if tiles & live_base.occupied_tiles(session.client, SURFACE, *corners) or any(
+            tiles & entity_footprint_tiles(a) for a in owned
+        ):
+            trouble = "Owned expansion corridor is occupied"
+            continue
+        if not offset:
+            # Preserve the two-tile straight exit every future consumer will need at its source.
+            outgoing = [_ghost("transport-belt", _after(port, d)) for port in ports.values() for d in (1, 2)]
+            # Keep one extra machine slice free of our own feed routes where feasible.
+            future = _row_layout(item, origin, count, 1, consumers)[0]["phases"][0]["actions"]
+            try:
+                for ingredient, source in sources.items():
+                    # Route ordering cannot consume another ingredient's inlet or source exit.
+                    approaches = [
+                        _ghost("transport-belt", _after((*pos, face), -d))
+                        for part, (pos, face) in feeds.items()
+                        if part != ingredient
+                        for d in (0, 1)
+                    ]
+                    approaches.extend(
+                        _ghost("transport-belt", _after(port, d))
+                        for part, port in sources.items()
+                        if part != ingredient
+                        for d in (1, 2)
+                    )
+                    reserve = {"name": "other_claims", "actions": [*owned, *future, *outgoing, *approaches]}
+                    destination, heading = feeds[ingredient]
+                    link = plan_new_belt_link(
+                        session.client,
+                        SURFACE,
+                        source=_after(source),
+                        source_heading=source[2],
+                        destination=destination,
+                        heading=heading,
+                        owner=owner,
+                        reserved_plan=_plan([*plan["phases"], reserve]),
+                    )
+                    plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
+            except WorkStateSignal as exc:
+                if exc.code != "dedicated_belt_route_wait":
+                    raise
+                trouble = str(exc)
+                continue
+        packet = {"count": count, "plan": plan, "ack": None}
+        candidate = dict(row) if row else {"origin": list(origin), "sources": sources, "ports": ports}
+        candidate["packets"] = [*(row["packets"] if row else []), packet]
+        try:
+            validate_build_plan(plan)
+            _hardware(candidate, item)
+        except ValueError as exc:
+            trouble = str(exc)
+            continue
+        record["rows"][item] = candidate
+        _save(session, record)
+        return packet
+    _wait("dedicated_science_site_wait", item, "planned", reason=trouble)
+
+
+def _hardware(row, item):
+    """Trace the planned belts, tunnels and inserter transfers for native readback."""
+
+    def step(pos, direction, distance=1):
+        dx, dy = DIRECTION_VECTORS[direction]
+        return pos[0] + dx * distance, pos[1] + dy * distance
+
+    def tile(pos):
+        return math.floor(pos[0]), math.floor(pos[1])
+
+    belt_types = {"transport-belt", "underground-belt", "splitter"}
+    targets, by_tile, edges = {}, {}, {}
+    sources = {tuple(v[:2]): v[2] for v in row["sources"].values()}
+    machine_points = set()
+    source_tiles = {tile(p) for p in sources}
+    for packet in row["packets"]:
+        for a in actions(packet["plan"]):
+            pos, name = _position(a), a["entity"]
+            targets[pos] = {"p": pos, "n": name}
+            t = targets[pos]
+            for field, key in (("direction", "d"), ("underground_type", "u"), ("recipe", "recipe")):
+                if field in a:
+                    t[key] = a[field]
+            if name in belt_types:
+                t["up"] = []
+            if "recipe" in a:
+                machine_points.add(pos)
+            for cell in entity_footprint_tiles(a):
+                if cell in by_tile or cell in source_tiles:
+                    raise ValueError("Overlapping dedicated science routes")
+                by_tile[cell] = pos
+
+    def edge(start, end):
+        edges.setdefault(start, set()).add(end)
+
+    # The producer owns the previous belt tile. This row's first new tile must receive
+    # directly from that exact native belt, including after a checkpoint transfer.
+    for pos, heading in sources.items():
+        head = step(pos, heading)
+        t = targets.get(head, {})
+        if (t.get("n") != "transport-belt" and t.get("u") != "input") or t.get("d") != heading:
+            raise ValueError("Disconnected dedicated source belt")
+        t["up"].append(pos)
+        edge(pos, head)
+    output_points = set()
+    for x, y, heading in row["ports"].values():
+        p = (x, y)
+        if targets.get(p, {}).get("n") != "transport-belt" or targets[p].get("d") != heading:
+            raise ValueError("Missing dedicated output belt")
+        output_points.add(p)
+    for pos, t in targets.items():
+        name = t["n"]
+        if name.endswith("inserter"):
+            reach = 2 if name == "long-handed-inserter" else 1
+            pick = by_tile.get(tile(step(pos, t["d"], reach)))
+            drop = by_tile.get(tile(step(pos, t["d"], -reach)))
+            if pick is None or drop not in targets:
+                raise ValueError("Disconnected dedicated science inserter")
+            t["pick"], t["drop"] = pick, drop
+            targets[drop].setdefault("feeders", []).append(pos)
+            edge(pick, drop)
+        if name not in belt_types:
+            continue
+        if t.get("u") == "input":
+            for span in range(1, UNDERGROUND_REACH["transport-belt"] + 1):
+                peer = step(pos, t["d"], span)
+                other = targets.get(peer)
+                if other and other.get("u") == "output" and other["d"] == t["d"]:
+                    if "peer" in other:
+                        raise ValueError("Ambiguous dedicated underground belt")
+                    t["peer"], other["peer"] = peer, pos
+                    edge(pos, peer)
+                    break
+            else:
+                raise ValueError("Unpaired dedicated underground belt")
+            continue
+        for here in entity_footprint_tiles(
+            {"entity": name, "position": dict(zip(("x", "y"), pos)), "direction": t["d"]}
+        ):
+            downstream = by_tile.get(tile(step((here[0] + 0.5, here[1] + 0.5), t["d"])))
+            other = targets.get(downstream, {})
+            if (
+                other.get("n") in belt_types
+                and other.get("u") != "output"
+                and step((0, 0), t["d"]) != step((0, 0), other["d"], -1)
+            ):
+                if pos not in other["up"]:
+                    other["up"].append(pos)
+                edge(pos, downstream)
+    if any(t.get("u") and "peer" not in t for t in targets.values()):
+        raise ValueError("Unpaired dedicated underground exit")
+
+    def reachable(start):
+        seen, todo = {start}, [start]
+        while todo:
+            p = todo.pop()
+            for dest in edges.get(p, ()):
+                if dest not in seen:
+                    seen.add(dest)
+                    if dest not in machine_points:
+                        todo.append(dest)
+        return seen
+
+    if (
+        not machine_points
+        or any(not machine_points <= reachable(p) for p in sources)
+        or any(not output_points <= reachable(p) for p in machine_points)
+    ):
+        raise ValueError(f"Disconnected dedicated science graph for {item}")
+    return list(targets.values())
+
+
+_OBSERVE = """
+local s=game.surfaces.nauvis
+local function finish(reason,p) rcon.print(helpers.table_to_json({reason=reason,p=p})) end
+local function same(e,p) return e and e.position.x==p[1] and e.position.y==p[2] end
+local function arm_end(arm,side,p)
+  local actual=arm[side..'_target']
+  if same(actual,p) then return true end
+  local pos=arm[side..'_position']
+  local belt=s.find_entities_filtered{type={'transport-belt','underground-belt'},position=pos,force='player'}[1]
+  return same(belt,p)
+end
+local protect={}
+local crafts,working,crafted_machines=0,0,0
+for _,a in ipairs(q) do
+  local e=s.find_entities_filtered{position=a.p,radius=0.01,force='player',name=a.n}[1]
+  if not same(e,a.p) or e.to_be_deconstructed() then return finish('hardware',a.p) end
+  protect[e.unit_number]=a.feeders or {}
+  if a.d and e.direction~=defines.direction[a.d] then return finish('direction',a.p) end
+  if a.u and (e.belt_to_ground_type~=a.u or not same(e.underground_belt_neighbour,a.peer)) then
+    return finish('tunnel',a.p)
+  end
+  if a.up and a.u~='output' then
+    local found={}
+    for _,other in pairs(e.belt_neighbours.inputs) do
+      local expected=false
+      for i,p in ipairs(a.up) do if same(other,p) then found[i]=true expected=true end end
+      if not expected then return finish('foreign_belt',a.p) end
+    end
+    for i,_ in ipairs(a.up) do if not found[i] then return finish('disconnected_belt',a.p) end end
+  end
+  if a.pick and (not arm_end(e,'pickup',a.pick) or not arm_end(e,'drop',a.drop)) then
+    return finish('inserter',a.p)
+  end
+  if a.pick or a.recipe then
+    if e.status==defines.entity_status.no_power or e.status==defines.entity_status.not_connected_to_electric_network then
+      return finish('power',a.p)
+    end
+  end
+  if a.recipe then
+    local r=e.get_recipe()
+    if not r or r.name~=a.recipe then return finish('recipe',a.p) end
+    local matched=0
+    for _,part in pairs(r.ingredients) do
+      if part.type~='item' or not inputs[part.name] then return finish('recipe_inputs',a.p) end
+      matched=matched+1
+    end
+    for _ in pairs(inputs) do matched=matched-1 end
+    if matched~=0 then return finish('recipe_inputs',a.p) end
+    if e.products_finished>0 then crafted_machines=crafted_machines+1 end
+    if e.status==defines.entity_status.working then working=working+1 end
+    crafts=crafts+e.products_finished
+  end
+end
+for _,e in pairs(s.find_entities_filtered{area=box,type={'inserter','mining-drill'}}) do
+  local allowed=e.drop_target and protect[e.drop_target.unit_number]
+  if not allowed and not e.drop_target and e.drop_position then
+    local belt=s.find_entities_filtered{position=e.drop_position,type={'transport-belt','underground-belt','splitter'}}[1]
+    allowed=belt and protect[belt.unit_number]
+  end
+  if allowed then
+    local ours=false
+    for _,p in ipairs(allowed) do if e.force==game.forces.player and same(e,p) then ours=true break end end
+    if not ours then return finish('foreign_item_feed',{e.position.x,e.position.y}) end
+  end
+end
+rcon.print(helpers.table_to_json({reason='verified',crafts=crafts,working=working,crafted_machines=crafted_machines}))
+"""
+
+
+def _observe(session, row, item):
+    targets = _hardware(row, item)
+
+    def payload(value):
+        return "helpers.json_to_table(" + json.dumps(json.dumps(value, separators=(",", ":"))) + ")"
+
+    proof = {"reason": "verified", "crafts": 0, "working": 0, "crafted_machines": 0}
+    # Keep readback bounded when an existing outlet row is expanded to hundreds of machines.
+    for offset in range(0, len(targets), 96):
+        group = targets[offset : offset + 96]
+        positions = [t["p"] for t in group]
+        box = [[min(p[i] for p in positions) - 4 for i in (0, 1)], [max(p[i] for p in positions) + 4 for i in (0, 1)]]
+        lua = (
+            "local q="
+            + payload(group)
+            + ";local box="
+            + payload(box)
+            + ";local inputs="
+            + payload(dict.fromkeys(row["sources"], True))
+            + ";"
+            + " ".join(_OBSERVE.splitlines())
+        )
+        data = json.loads(live_base.run_silent_command(session.client, lua))
+        if not isinstance(data, dict) or not isinstance(data.get("reason"), str):
+            raise live_base.TelemetryError("Incomplete dedicated science observation")
+        if data["reason"] != "verified":
+            return data
+        for key in ("crafts", "working", "crafted_machines"):
+            if type(data.get(key)) is not int or data[key] < 0:
+                raise live_base.TelemetryError("Invalid dedicated science craft readback")
+            proof[key] += data[key]
+    return proof if proof["crafts"] else {"reason": "first_craft"}
+
+
+def _reconcile(session, item, row, record):
+    """Reconcile the saved packet before considering more machines or a replacement site."""
+    for index, packet in enumerate(row["packets"]):
+        plan = packet["plan"]
+        offset = sum(p["count"] for p in row["packets"][:index])
+        owner = f"dedicated_science_{item}_{offset}"
+        if packet["ack"] is None:
+            digest = plan_sha256(plan)
+            journal = getattr(session.bridge, "operation_invocations", None)
+            if journal and any(
+                acknowledged_layout(e["report"]) and plan_sha256(e["plan"]) == digest for e in journal.returned_plans()
+            ):
+                packet["ack"] = digest
+                _save(session, record)
+        placements = [(a["entity"], _position(a)) for a in actions(plan)]
+        states = live_base.construction_entity_states(session.client, SURFACE, FORCE, placements)
+        absent = [a for a, key in zip(actions(plan), placements, strict=True) if states[key] == "unplaced"]
+        if packet["ack"] is None and len(absent) != len(placements):
+            _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+        if absent:
+            tiles = {tile for a in absent for tile in entity_footprint_tiles(a)}
+            low = (min(x for x, y in tiles), min(y for x, y in tiles))
+            high = (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1)
+            blocked = tiles & live_base.occupied_tiles(session.client, SURFACE, low, high)
+            closed_exit = index == 0 and packet["ack"] is None and _exit_conflict(session.client, row["ports"])
+            if blocked or closed_exit:
+                if packet["ack"] is None:
+                    # No placement was acknowledged or observed. Release an invalidated site so the
+                    # next selection can choose another; a partially installed row retains ownership.
+                    row["packets"].pop()
+                    if not row["packets"]:
+                        del record["rows"][item]
+                    _save(session, record)
+                _wait("dedicated_science_occupied", item, "planned", owner=owner)
+            remaining = plan if packet["ack"] is None else _plan([{"name": "repair", "actions": absent}])
+            reply = _submit(
+                session.client,
+                session.bridge,
+                SURFACE,
+                remaining,
+                owner,
+                session.emit,
+                require_funded=True,
+                stage_coverage=lambda plan=plan: _ensure_plan_construction_coverage(
+                    session.client,
+                    session.bridge,
+                    SURFACE,
+                    FORCE,
+                    plan,
+                    session.emit,
+                    reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]),
+                ),
+            )
+            if not acknowledged_layout(reply):
+                _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+            packet["ack"] = plan_sha256(plan)
+            _save(session, record)
+            _wait("dedicated_science_construction", item, "constructing", owner=owner)
+        if "pending" in states.values():
+            _ensure_plan_construction_coverage(
+                session.client,
+                session.bridge,
+                SURFACE,
+                FORCE,
+                plan,
+                session.emit,
+                reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]),
+            )
+            _wait("dedicated_science_construction", item, "constructing", owner=owner)
+        ledger = active_material_ledger()
+        if ledger is not None:
+            ledger.complete(owner)
+
+
+def physical_science_output(session, item):
+    """Read a pack's physical output, verifying every upstream line and feedstock without mutation."""
+    from orchestrator.science_feedstocks import FEEDSTOCKS, science_feedstock_endpoint
+
+    if item not in PACKS:
+        return None
+    record = _load(session)
+    checked = {}
+
+    def inspect(product, consumer, active):
+        if product in FEEDSTOCKS:
+            return science_feedstock_endpoint(
+                session.client, session.bridge, SURFACE, FORCE, product, source_key=consumer
+            )
+        row = record["rows"].get(product)
+        if not row or product in active or any(p["ack"] is None for p in row["packets"]):
+            return None
+        if product not in checked:
+            checked[product] = (
+                all(
+                    inspect(part, product, active | {product}) == tuple(point) for part, point in row["sources"].items()
+                )
+                and _observe(session, row, product)["reason"] == "verified"
+            )
+        port = row["ports"].get(consumer)
+        return tuple(port) if checked[product] and port else None
+
+    return inspect(item, item, set())
+
+
+def advance_science_line(session, *, item, machines=1, stock_target=1):
+    """Advance the selected recipe through its recursive graph. Stock target records demand only."""
+    import fcntl
+
+    from orchestrator.science_feedstocks import FEEDSTOCKS, ensure_science_feedstock
+
+    if type(machines) is not int or not 1 <= machines <= 256 or type(stock_target) is not int or stock_target < 1:
+        raise ValueError("Invalid dedicated science capacity")
+    catalog = load_json(session.bridge.export_recipe_catalog(force=FORCE))
+    if catalog.get("force") != FORCE:
+        raise ValueError("Wrong force recipe catalog")
+    install_catalog_line_recipes(catalog)
+    install_catalog_machines(catalog)
+    recipes, inputs, consumers = _graph(catalog, FEEDSTOCKS)
+    if item not in inputs:
+        _wait("dedicated_science_unsupported", item, "planned")
+    path = _path(session)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        record = _load(session)
+        checked = {}
+
+        def advance(product, requested, active):
+            if product in checked:
+                return checked[product]
+            recipe = recipes.get(product, {})
+            spec = LINE_RECIPES.get(product, {})
+            if not recipe.get("enabled"):
+                _wait("dedicated_science_recipe_locked", product, "supply_wait")
+            if (
+                product in active
+                or not recipe.get("supported")
+                or not spec.get("machine", "").startswith("assembling-machine-")
+                or not 1 <= len(inputs[product]) <= 3
+                or set(inputs[product]) != set(spec["ingredients"])
+                or any(p["type"] != "item" for p in recipe["ingredients"])
+                or len(recipe["products"]) != 1
+                or recipe["products"][0]["name"] != product
+            ):
+                _wait("dedicated_science_unsupported", product, "planned")
+            sources = {}
+            for part in spec["ingredients"]:
+                if part in FEEDSTOCKS:
+                    pos = ensure_science_feedstock(
+                        session.client,
+                        session.bridge,
+                        SURFACE,
+                        FORCE,
+                        part,
+                        session.reference_point,
+                        session.emit,
+                        source_key=product,
+                    )
+                else:
+                    if part not in inputs:
+                        _wait("dedicated_science_unsupported", part, "planned")
+                    upstream, _ = advance(part, 1, active | {product})
+                    pos = upstream["ports"][product]
+                sources[part] = list(pos)
+            row = record["rows"].get(product)
+            if row is not None and row["sources"] != sources:
+                _wait("dedicated_science_source_changed", product, "supply_wait")
+            count = 0
+            if row:
+                _reconcile(session, product, row, record)
+                count = sum(p["count"] for p in row["packets"])
+            if count < requested:
+                _build_packet(session, product, row, sources, consumers.get(product, set()), requested, record)
+                row = record["rows"][product]
+                _reconcile(session, product, row, record)
+            observed = _observe(session, row, product)
+            reason = observed["reason"]
+            if reason != "verified":
+                if reason == "power":
+                    reserved = _exit_tiles(row["ports"]).union(*(_footprint(p["plan"]) for p in row["packets"]))
+                    extend_power(
+                        session.client,
+                        session.bridge,
+                        SURFACE,
+                        FORCE,
+                        tuple(observed["p"]),
+                        session.emit,
+                        reserved_tiles=reserved,
+                    )
+                _wait(
+                    "dedicated_science_" + reason,
+                    product,
+                    "power_wait" if reason == "power" else "supply_wait",
+                    position=observed.get("p"),
+                )
+            checked[product] = row, observed
+            return checked[product]
+
+        row, observed = advance(item, machines, set())
+        return {
+            "ok": True,
+            "code": "producing",
+            "details": {
+                "item": item,
+                "machines": sum(p["count"] for p in row["packets"]),
+                "stock_target": stock_target,
+                "crafts": observed["crafts"],
+                "working_machines": observed["working"],
+                "machines_with_crafts": observed["crafted_machines"],
+                "physical_outputs": row["ports"],
+            },
+        }

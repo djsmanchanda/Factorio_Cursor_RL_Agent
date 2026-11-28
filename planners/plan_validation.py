@@ -22,6 +22,7 @@ ENTITY_FOOTPRINTS = {
     "electric-furnace": 3,
     "electric-mining-drill": 3,
     "chemical-plant": 3,
+    "lab": 3,
     "oil-refinery": 5,
     "pumpjack": 3,
     "offshore-pump": 2,
