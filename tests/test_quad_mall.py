@@ -555,6 +555,14 @@ def test_quad_replaces_old_regular_vertical_supports(monkeypatch) -> None:
         mall_builder.live_base, "entity_at",
         lambda _c, _s, position: positions.get(position),
     )
+    monkeypatch.setattr(
+        mall_builder.live_base, "area_entity_records",
+        lambda *_args: [dict(data, position=pos, force="player") for pos, data in positions.items()],
+    )
+    monkeypatch.setattr(
+        mall_builder.live_base, "occupied_tile_owner_records",
+        lambda *_args: [((int(x), int(y)), ("inserter", x, y)) for x, y in positions],
+    )
     submitted: list[dict] = []
     monkeypatch.setattr(
         mall_builder, "_submit",
