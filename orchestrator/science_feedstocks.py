@@ -16,7 +16,7 @@ from orchestrator.operation_invocations import _strict_json, plan_sha256
 from planners.belt_bridge import opposite
 from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
 from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link
-from planners.plan_validation import entity_footprint_tiles, validate_build_plan
+from planners.plan_validation import ENTITY_FOOTPRINTS, entity_footprint_tiles, validate_build_plan
 from planners.pumpjack_siting import pumpjack_site_nearest
 from planners.resource_layouts import verified_offshore_pump_output_tile, verified_pumpjack_output_tile
 
@@ -687,7 +687,12 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
         if result.startswith('power '):
             _, x, y = result.split()
             p = float(x), float(y)
-            extend_power(client, bridge, 'nauvis', 'player', p, emit, reserved_tiles=reserved)
+            loads = ()
+            if SMELTING.get(item) in ORES:
+                loads = tuple((_position(a), ENTITY_FOOTPRINTS.get(a['entity'], 1)) for a in actions
+                              if a['entity'] in {'electric-furnace', 'inserter'})
+            extend_power(client, bridge, 'nauvis', 'player', p, emit,
+                         reserved_tiles=reserved, substation_loads=loads)
             raise StuckError(f'Dedicated {item} source awaits power at {p}',
                              code='science_source_power', state='power_wait', classification='intended_difficulty')
         # Every built target was checked above. A mismatched recipe, source or direction

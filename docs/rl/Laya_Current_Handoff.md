@@ -4,6 +4,14 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 05:27 IST — Miniship mine-side power replay closed
+
+The ore-safe perimeter substation powered the dedicated iron furnace and both inserters with one funded bot placement. The native sample counted 233 iron plates and 90 dedicated gear crafts. The red-pack row reached its construction bill before the tick limit and crafted zero packs. The disposable unit exited, its sockets closed, and both global gates read zero. [Survey, native samples, and cleanup](../handoffs/2026-11-29-dedicated-science-autonomous-pilot.md#2026-11-29-0527-ist--mine-side-power-replay)
+
+## 2026-11-29 05:09 IST — Miniship dedicated red-science diagnostic
+
+The refinery journal replay reproduced the accepted mall configuration. A fresh C6 run then exposed an inherited drill that the dedicated source had mistaken for its own. A second disposable run with the siting fix mined iron onto its own belt. The installed iron smelter lacked power, and four retries found all 81 medium-pole candidate anchors blocked under the ore-preservation survey. No packs were crafted. Both units and sockets cleared, and global admission stayed at zero. [Replay, native evidence, and cleanup](../handoffs/2026-11-29-dedicated-science-autonomous-pilot.md#2026-11-29-0509-ist--miniship-red-chain-follow-up)
+
 ## 2026-11-29 04:52 IST — dedicated science C6 pilot closed on both hosts
 
 Four disposable Factorio 2.1.25 worlds ran from C6-v4 tick 528350 at `383549c3`, with the same inputs and policy seed `101029`. Both treatments selected blue science, recovered from a one-drill shortage, and mined coal onto the dedicated belt. Miniship also extracted crude and reached a one-refinery shortage. Starship reached a one-pumpjack shortage. Only the Miniship control crafted science during the sampled window, with 41 green packs crafted and 12 in labs at tick 582205. No pack consumption, MP4 progress, or strict C7–C9 was observed. Three worlds reached the game-tick limit and the Miniship control hit its wall limit before writing a final summary. All reservations and pilot sockets were released. Both global gates stayed at zero. [Pilot handoff](../handoffs/2026-11-29-dedicated-science-autonomous-pilot.md)

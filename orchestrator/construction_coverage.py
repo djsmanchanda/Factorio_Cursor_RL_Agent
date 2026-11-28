@@ -1269,6 +1269,7 @@ def _hookup_pole_position(
 def _hookup_pole_candidates(
     client: RconClient, surface: str, consumer: Point,
     blocked: set[tuple[int, int]], toward: Point, pole_name: str,
+    *, also_supply: Sequence[tuple[Point, int]] = (),
 ) -> list[Point]:
     """Return legal terminal-pole positions covering ``consumer``.
 
@@ -1279,7 +1280,8 @@ def _hookup_pole_candidates(
     """
     entity = live_base.entity_at(client, surface, consumer)
     footprint = ENTITY_FOOTPRINTS.get(entity["name"], 1) if entity else 1
-    reach = POLE_SPECS[pole_name]["supply"] + footprint / 2
+    supply = POLE_SPECS[pole_name]["supply"]
+    reach = supply + footprint / 2
     span = math.ceil(reach)
     pole_size = int(POLE_SPECS[pole_name]["size"])
     candidates = [
@@ -1292,6 +1294,8 @@ def _hookup_pole_candidates(
         ]
         if max(abs(spot[0] - consumer[0]), abs(spot[1] - consumer[1])) < reach
         and footprint_tile_indices(spot, pole_size).isdisjoint(blocked)
+        and all(max(abs(spot[0] - point[0]), abs(spot[1] - point[1])) < supply + size / 2
+                for point, size in also_supply)
     ]
     return candidates
 
@@ -1339,6 +1343,7 @@ def extend_power(
     reserved_tiles: set[tuple[int, int]] | None = None,
     detailed: bool = False,
     avoid_resources: bool = True,
+    substation_loads: Sequence[tuple[Point, int]] = (),
     _retried: bool = False,
 ) -> bool | PowerExtensionResult:
     """Connect `near_position` to a network that actually generates power.
@@ -1362,6 +1367,9 @@ def extend_power(
     hookup: its planned poles intentionally stand on the same disposable ore
     patch and are leaf-pruned when the starter retires. Persistent power
     corridors continue to preserve mineable resource tiles.
+
+    Mine-side smelting may supply its full cell from one perimeter substation
+    when no ore-safe medium-pole hookup exists. Relays keep their usual tier.
     """
     bridge_key = (surface, force)
     pending_since = _PENDING_POWER_BRIDGES.pop(bridge_key, None)
@@ -1453,7 +1461,7 @@ def extend_power(
          max(target_position[1], near_position[1]) + margin),
         include_resources=avoid_resources,
     )
-    if avoid_resources and hasattr(client, "command"):
+    if avoid_resources and not substation_loads and hasattr(client, "command"):
         corridor_min = (
             min(target_position[0], near_position[0]) - margin,
             min(target_position[1], near_position[1]) - margin,
@@ -1498,6 +1506,17 @@ def extend_power(
             client, surface, near_position, hookup_blocked, target_position,
             bridge_pole,
         )
+        if endpoint is None and substation_loads and avoid_resources and bridge_pole == "medium-electric-pole":
+            name = "substation"
+            sites = _hookup_pole_candidates(
+                client, surface, near_position, hookup_blocked, target_position, name,
+                also_supply=substation_loads,
+            )
+            if sites:
+                endpoint = min(sites, key=lambda point: distance(point, target_position))
+                endpoint_pole = name
+                blocked.update(footprint_tile_indices(endpoint, int(POLE_SPECS[name]["size"])))
+                emit(f"  POWER HOOKUP: perimeter substation at {endpoint} covers the mine-side smelter")
         if endpoint is None:
             blocked_candidates = len(geometric_candidates)
             owner_sample: list[dict[str, object]] = []
@@ -1547,10 +1566,15 @@ def extend_power(
     # still require their complete footprints to clear the district claims.
     blocked.update(district_tiles)
     try:
-        hops = _power_bridge_hops(
-            target_position, endpoint, spacing, blocked,
-            orthogonal=avoid_resources,
-        )
+        if endpoint_pole == "substation" and distance(target_position, endpoint) <= min(
+            target_wire, POLE_SPECS[endpoint_pole]["wire"],
+        ):
+            hops = []
+        else:
+            hops = _power_bridge_hops(
+                target_position, endpoint, spacing, blocked,
+                orthogonal=avoid_resources,
+            )
     except ValueError as error:
         district_details = {"district_reserved_tiles": {
             recipe: len(tiles) for recipe, tiles in district_claims.items()
@@ -1568,7 +1592,7 @@ def extend_power(
     if own_network is None:
         hops = [*hops, endpoint]
         action_names.append(endpoint_pole)
-    if bridge_pole == "medium-electric-pole" and hasattr(client, "command"):
+    if bridge_pole == "medium-electric-pole" and endpoint_pole != "substation" and hasattr(client, "command"):
         stock = live_base.transferable_items(client, surface, force)
         alternatives = []
         # Transmission uses big poles; substations belong to local machine
@@ -1665,6 +1689,7 @@ def extend_power(
             reserved_tiles=reserved_tiles,
             detailed=detailed,
             avoid_resources=avoid_resources,
+            substation_loads=substation_loads,
             _retried=True,
         )
     generation = live_base.network_generation_kw(
@@ -1681,6 +1706,7 @@ def extend_power(
                 reserved_tiles=reserved_tiles,
                 detailed=detailed,
                 avoid_resources=avoid_resources,
+                substation_loads=substation_loads,
                 _retried=True,
             )
         raise StuckError(
