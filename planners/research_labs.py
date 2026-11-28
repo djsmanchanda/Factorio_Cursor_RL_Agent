@@ -1,8 +1,9 @@
-# Path: planners/research_labs.py | Purpose: Reuse deterministic lab-row geometry for funded logistic supply.
+# Path: planners/research_labs.py | Purpose: Plan funded logistic and physically belt-fed lab rows.
 from __future__ import annotations
 import math
+from planners.belt_bridge import DIRECTION_VECTORS
 from planners.local_layout_planner import LocalLayoutPlanner
-from planners.plan_validation import validate_build_plan
+from planners.plan_validation import actions, entity_footprint_tiles, validate_build_plan
 
 
 def logistic_lab_row(count: int, packs: dict[str, float], *, origin=(0, 0), buffer_units=30) -> dict:
@@ -24,3 +25,168 @@ def logistic_lab_row(count: int, packs: dict[str, float], *, origin=(0, 0), buff
     result = {"phases": [{"name": "funded_research_labs", "actions": actions}]}
     validate_build_plan(result)
     return result
+
+
+# (belt row, arm row, pickup facing, reach). The inner belts are each
+# accessible to an ordinary inserter. The outer belts cross them by arm reach.
+PACK_LANES = {
+    "automation-science-pack": (1, 2, "north", 1),
+    "logistic-science-pack": (7, 6, "south", 1),
+    "chemical-science-pack": (0, 2, "north", 2),
+    "production-science-pack": (8, 6, "south", 2),
+}
+BELT_LAB_PHASE = "belt_fed_research_labs"
+
+
+def lane_head(origin, pack):
+    return origin[0] + 0.5, origin[1] + PACK_LANES[pack][0] + 0.5
+
+
+def _ghost(name, x, y, direction=None):
+    action = {"action_type": "place_ghost", "entity": name, "position": {"x": x, "y": y}}
+    if direction:
+        action["direction"] = direction
+    return action
+
+
+def belt_lab_row(count, packs, *, origin=(0, 0)):
+    if (type(count) is not int or not 1 <= count <= 6 or not packs or set(packs) - PACK_LANES.keys()
+            or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in packs.values())):
+        raise ValueError("physical lab row requires 1..6 labs and positive MP4 pack coefficients")
+    ox, oy = origin
+    template = LocalLayoutPlanner().generate_lab_row(count, ox, oy + 1, inserter_type="inserter")
+    labs = [a for p in template["phases"] for a in p["actions"] if a["entity"] == "lab"]
+    actions = list(labs)
+    for pack, (belt_y, arm_y, facing, reach) in PACK_LANES.items():
+        if pack not in packs:
+            continue
+        actions.extend(_ghost("transport-belt", ox + x + 0.5, oy + belt_y + 0.5, "east")
+                       for x in range(3 * count))
+        arm = "long-handed-inserter" if reach == 2 else "inserter"
+        for lab in labs:
+            actions.append(_ghost(arm, lab["position"]["x"] + reach - 1, oy + arm_y + 0.5, facing))
+    for arm_y in sorted({PACK_LANES[pack][1] for pack in packs}):
+        for first in range(0, count, 2):
+            pole_x = ox + 3 * min(first + 1, count - 1) + 0.5
+            actions.append(_ghost("medium-electric-pole", pole_x, oy + arm_y + 0.5))
+    plan = {"phases": [{"name": BELT_LAB_PHASE, "actions": actions}]}
+    validate_build_plan(plan)
+    return plan
+
+
+def _position(action):
+    return action["position"]["x"], action["position"]["y"]
+
+
+def _step(point, direction, distance=1):
+    dx, dy = DIRECTION_VECTORS[direction]
+    return point[0] + distance * dx, point[1] + distance * dy
+
+
+def valid_pack_outlet(outlet):
+    return (isinstance(outlet, (list, tuple)) and len(outlet) == 3
+            and all(type(v) in (int, float) and math.isfinite(v) and v % 1 == 0.5 for v in outlet[:2])
+            and isinstance(outlet[2], str) and outlet[2] in DIRECTION_VECTORS)
+
+
+def lab_lane_connection(pack, outlet, previous):
+    """Return the installed upstream belt, its discharge tile, and its flow direction."""
+    if previous is None:
+        x, y, direction = outlet
+    else:
+        x, y = lane_head(previous["origin"], pack)
+        x += 3 * previous["count"] - 1
+        direction = "east"
+    return (x, y), _step((x, y), direction), direction
+
+
+def validate_belt_lab_packet(packet, previous=None):
+    """Reject records whose source belt, lane and lab geometry cannot deliver every declared pack."""
+    lab_transport_targets(packet, previous)
+
+
+def lab_transport_targets(packet, previous=None):
+    """Trace each belt run and identify the exact upstream neighbours for native readback."""
+    from planners.belt_bridge import UNDERGROUND_REACH
+    origin, sources = packet.get("origin"), packet.get("sources")
+    if (not isinstance(origin, (list, tuple)) or len(origin) != 2 or any(type(v) is not int for v in origin)
+            or not isinstance(sources, dict) or not sources or set(sources) - PACK_LANES.keys()
+            or not all(valid_pack_outlet(p) for p in sources.values())
+            or len({tuple(p[:2]) for p in sources.values()}) != len(sources)):
+        raise ValueError("Invalid physical lab origin or pack sources")
+    plan = packet["plan"]
+    row = belt_lab_row(packet["count"], dict.fromkeys(sources, 1), origin=origin)
+    phases = plan["phases"]
+    if not phases or phases[0] != row["phases"][0]:
+        raise ValueError("Invalid physical lab row geometry")
+    validate_build_plan(plan)
+    outlets = {(math.floor(x), math.floor(y)) for x, y, _ in sources.values()}
+    if any(outlets & entity_footprint_tiles(a) for a in actions(plan)):
+        raise ValueError("Physical lab packet overlaps a producing belt outlet")
+    routes = {phase["name"]: phase["actions"] for phase in phases[1:]}
+    if len(routes) != len(phases) - 1 or set(routes) - {"supply_" + pack for pack in sources}:
+        raise ValueError("Invalid physical lab supply phases")
+    targets = []
+
+    def target(action, **kwargs):
+        return {"name": action["entity"], "pos": _position(action), "dir": action["direction"], **kwargs}
+
+    lab_loaders = {}
+    for action in row["phases"][0]["actions"]:
+        if action["entity"].endswith("inserter"):
+            point, facing = _position(action), action["direction"]
+            reach = 2 if action["entity"] == "long-handed-inserter" else 1
+            lab_y = point[1] + (2 if facing == "north" else -2)
+            lab = point[0] - (reach - 1), lab_y
+            lab_loaders.setdefault(lab, []).append(point)
+            targets.append(target(action, pickup=_step(point, facing, reach), lab=lab))
+    targets.extend({"name": "lab", "pos": lab, "loaders": loaders} for lab, loaders in lab_loaders.items())
+    for pack, source in sources.items():
+        head = lane_head(origin, pack)
+        route = routes.get("supply_" + pack, [])
+        if any(a.get("action_type") != "place_ghost"
+               or set(a) - {"action_type", "position", "direction", "entity", "underground_type"}
+               or a.get("direction") not in DIRECTION_VECTORS for a in route):
+            raise ValueError("Invalid physical lab route actions")
+        belts = {_position(a): a for a in route if a["entity"] in {"transport-belt", "underground-belt"}}
+        if len(belts) != len(route):
+            raise ValueError("Invalid physical lab route hardware")
+        if previous is not None and previous.get("sources", {}).get(pack) != source:
+            raise ValueError("Invalid physical lab upstream lane")
+        upstream, point, direction = lab_lane_connection(pack, source, previous)
+        targets.append({"name": "transport-belt", "pos": upstream, "dir": direction, "out": point})
+        while point != head:
+            belt = belts.pop(point, None)
+            if belt is None:
+                raise ValueError("Disconnected physical lab pack route")
+            facing = belt["direction"]
+            if belt["entity"] == "underground-belt":
+                if belt.get("underground_type") != "input":
+                    raise ValueError("Unexpected physical lab underground output")
+                for distance in range(1, UNDERGROUND_REACH["transport-belt"] + 1):
+                    endpoint = _step(point, facing, distance)
+                    exit_belt = belts.get(endpoint, {})
+                    if exit_belt.get("underground_type") == "output" and exit_belt["direction"] == facing:
+                        del belts[endpoint]
+                        targets.append(target(belt, belt=True, up=upstream, role="input", peer=endpoint))
+                        targets.append(target(exit_belt, belt=True, role="output", peer=point))
+                        point = endpoint
+                        break
+                else:
+                    raise ValueError("Disconnected physical lab underground belt")
+            elif "underground_type" in belt:
+                raise ValueError("Invalid physical lab surface belt")
+            else:
+                targets.append(target(belt, belt=True, up=upstream))
+            upstream = point
+            point = _step(point, facing)
+        for n in range(packet["count"] * 3):
+            point = head[0] + n, head[1]
+            targets.append({"name": "transport-belt", "dir": "east", "pos": point, "belt": True, "up": upstream})
+            upstream = point
+        if belts:
+            raise ValueError("Unused belts on physical lab pack route")
+    for a in targets:
+        if a.get("belt"):
+            a["loaders"] = []
+    return targets

@@ -35,7 +35,7 @@ _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z", re.ASCII)
 _INVOCATION_FILE = re.compile(r"[0-9a-f]{32}\.json\Z", re.ASCII)
 _DISTRICT_FILE = re.compile(r"[0-9a-f]{16}\.json\Z", re.ASCII)
 _DIRECTORY_ROLES = {'bootstrap_district', 'operation_invocations'}
-_OPTIONAL_V5_ROLES = {"mall_overflow", "scale_oil"}
+_OPTIONAL_V5_ROLES = {"mall_overflow", "scale_oil", "dedicated_science", "science_feedstocks", "belt_research_labs"}
 #: Snapshot fields added after bundles were already captured: absent means "not observed" (None).
 #: Export omits them while None so a restored older bundle re-exports byte-identically.
 #: ``c5_ledger`` is not an observation: C5's state over history trimmed before the first sample.
@@ -77,6 +77,9 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
             "steel_seed": material.with_suffix(".steel-seed.json"),
             "steel_district": material.with_suffix(".steel-district.json"),
             "research_labs": material.with_suffix(".research-labs.json"),
+            "belt_research_labs": material.with_suffix(".belt-research-labs.json"),
+            "dedicated_science": Path(script_output) / "dedicated-science" / episode_id / "nauvis-player.json",
+            "science_feedstocks": Path(script_output) / "science-feedstocks" / episode_id / "nauvis-player.json",
             "bootstrap_work": logs / "deterministic-bootstrap-work" / f"{episode_id}.json",
             "bootstrap_district": logs / "deterministic-bootstrap-districts" / episode_id,
             "loan_gate_retries": retry_path(script_output, episode_id),
@@ -108,7 +111,7 @@ def _files(path: Path, role: str) -> list[Path]:
     return result
 
 
-def _validate_research_labs(data: bytes) -> None:
+def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
     from orchestrator.operation_invocations import plan_sha256
     from planners.plan_validation import validate_build_plan
 
@@ -118,29 +121,35 @@ def _validate_research_labs(data: bytes) -> None:
     baseline, packets = record["baseline_labs"], record["packets"]
     if type(baseline) is not int or baseline < 0 or not isinstance(packets, list):
         raise ValueError("Invalid owned research lab baseline or packets")
+    prefix = "belt_research_labs" if dedicated else "research_labs"
     committed = 0
-    for packet in packets:
-        if not isinstance(packet, dict) or set(packet) - {
-            "id", "count", "plan", "complete", "construction_ack", "coverage_target",
-        }:
+    for index, packet in enumerate(packets):
+        if not isinstance(packet, dict):
             raise ValueError("Invalid owned research lab packet")
         count, plan = packet.get("count"), packet.get("plan")
         if (type(count) is not int or not 1 <= count <= 6
-                or packet.get("id") != f"research_labs_{committed}"
+                or packet.get("id") != f"{prefix}_{committed}"
                 or type(packet.get("complete", False)) is not bool
                 or not isinstance(plan, dict)
                 or (plan.get("surface"), plan.get("force")) != (SURFACE, FORCE)):
             raise ValueError("Invalid owned research lab packet identity or scope")
         validate_build_plan(plan)
         phases = plan["phases"]
-        if len(phases) != 1 or phases[0]["name"] != "funded_research_labs":
-            raise ValueError("Invalid owned research lab build phase")
-        actions = phases[0]["actions"]
-        allowed = {"lab", "inserter", "requester-chest", "medium-electric-pole"}
-        if (any(a["action_type"] != "place_ghost" or a.get("entity") not in allowed for a in actions)
-                or any(sum(a["entity"] == entity for a in actions) != count
-                       for entity in ("lab", "inserter", "requester-chest"))):
-            raise ValueError("Invalid owned research lab placements")
+        actions = [action for phase in phases for action in phase["actions"]]
+        allowed_keys = {"id", "count", "plan", "complete", "construction_ack", "coverage_target"}
+        if dedicated:
+            if set(packet) - (allowed_keys | {"origin", "sources"}):
+                raise ValueError("Invalid belt-fed lab packet fields")
+            from planners.research_labs import validate_belt_lab_packet
+            validate_belt_lab_packet(packet, previous=packets[index - 1] if index else None)
+        else:
+            if set(packet) - allowed_keys or len(phases) != 1 or phases[0]["name"] != "funded_research_labs":
+                raise ValueError("Invalid owned research lab build phase or fields")
+            allowed = {"lab", "inserter", "requester-chest", "medium-electric-pole"}
+            if (any(a["action_type"] != "place_ghost" or a.get("entity") not in allowed for a in actions)
+                    or any(sum(a["entity"] == entity for a in actions) != count
+                           for entity in ("lab", "inserter", "requester-chest"))):
+                raise ValueError("Invalid owned research lab placements")
         ack = packet.get("construction_ack")
         if "construction_ack" in packet and ack != plan_sha256(plan):
             raise ValueError("Invalid owned research lab acknowledgement")
@@ -175,8 +184,14 @@ def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> Non
         decode_record(data, name, episode_id)
     elif role == "loan_gate_retries":
         decode_gate_retries(data, episode_id)
-    elif role == "research_labs":
-        _validate_research_labs(data)
+    elif role in {"research_labs", "belt_research_labs"}:
+        _validate_research_labs(data, dedicated=role == "belt_research_labs")
+    elif role == "dedicated_science":
+        from orchestrator.dedicated_science import decode_science_record
+        decode_science_record(data, episode_id)
+    elif role == "science_feedstocks":
+        from orchestrator.science_feedstocks import decode_feedstock_record
+        decode_feedstock_record(data, episode_id)
     elif role == "mall_overflow":
         _validate_mall_overflow(data, episode_id)
     elif role == "scale_oil":

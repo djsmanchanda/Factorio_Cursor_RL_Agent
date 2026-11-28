@@ -197,3 +197,53 @@ def test_research_supply_inactive_outside_idle_scoped_target(research_supply_rep
         obs["labs"].update(total=0, working=0)
     report, requests = research_supply_deficits(obs, facts, objective, None)
     assert report["state"] == expected and not report["packs"] and not requests
+
+
+def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_time(research_supply_replay):
+    from training.laya_research import SCIENCE_PACKS, add_research_options, dedicated_science_options
+    from training.laya_variants import apply, load_variant
+
+    frozen, facts, observation, objective, _ = research_supply_replay
+    variants = Path(__file__).resolve().parents[1] / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(variants / "ops-ladder-post-ac-finite-batch.json"))
+    assert apply(load_variant(variants / "ops-dedicated-science-lines.json")) == (
+        replace(control, ops_dedicated_science_lines=True), policy, runtime)
+    menu = add_research_options({"options": [], "needs": []}, frozen["board"], observation, facts, objective,
+                                dedicated=True)
+    assert [o["option_id"] for o in menu["options"] if o["family"] == "research_labs"] == [
+        "op.research_labs.reconcile"]
+    inherited = add_research_options({"options": []}, frozen["board"], observation, facts, objective,
+                                     dedicated=True, lab_receipt={"code": "research_lab_unowned"})
+    lab = next(o for o in inherited["options"] if "row_bill" in o)
+    assert lab["row_bill"]["lab"] == 1 and lab["row_bill"]["transport-belt"] > 0
+    assert "requester-chest" not in lab["row_bill"] and "bill" not in lab
+    menu["options"].append({"family": "produce", "option_id": "mall-red", "need_id": "red",
+                            "product": PACK, "params": {"item": PACK}})
+    menu["needs"].append({"need_id": "red", "options": ["mall-red"]})
+
+    def offered(history, *, measurement_only=False):
+        result = dedicated_science_options(menu, frozen["board"], facts, history, observation,
+                                           measurement_only=measurement_only)
+        assert all("mall-red" not in row["options"] for row in result["needs"])
+        assert not any(o["option_id"] == "mall-red" for o in result["options"])
+        return [o["product"] for o in result["options"] if o["family"] == "scale_production"]
+
+    assert not any(o["family"] == "research_labs" for o in dedicated_science_options(
+        inherited, frozen["board"], facts, [], observation, measurement_only=False)["options"])
+    assert set(offered([])) == set(SCIENCE_PACKS)
+    attempt = {"operation": "scale_production", "params": {"item": PACK},
+               "ok": False, "need_id": "science-line:" + PACK, "code": "material_shortage"}
+    assert offered([attempt]) == [PACK]
+    assert set(offered([attempt, {**attempt, "ok": True, "code": "producing"}])) == set(SCIENCE_PACKS) - {PACK}
+    assert not offered([], measurement_only=True)
+    completed = [{**attempt, "params": {"item": pack}, "need_id": "science-line:" + pack, "ok": True}
+                 for pack in SCIENCE_PACKS]
+    def lab_choices(board_menu):
+        board_menu = dedicated_science_options(board_menu, frozen["board"], facts, completed, observation,
+                                              measurement_only=False)
+        return [o for o in board_menu["options"] if o["family"] == "research_labs"]
+
+    assert [o["option_id"] for o in lab_choices(menu)] == ["op.research_labs.reconcile"]
+    observation["labs"].update(total=1, working=1)
+    growing = add_research_options({"options": []}, frozen["board"], observation, facts, objective, dedicated=True)
+    assert any(o["params"]["count"] > 1 for o in lab_choices(growing))

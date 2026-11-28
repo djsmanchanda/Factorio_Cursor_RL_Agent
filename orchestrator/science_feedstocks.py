@@ -1,0 +1,714 @@
+# Path: orchestrator/science_feedstocks.py | Purpose: Build and reobserve physical MP4 science feedstocks.
+"""Dedicated, episode-owned mining, smelting, and basic oil production on Nauvis."""
+from __future__ import annotations
+
+import fcntl
+import json
+import math
+from pathlib import Path
+
+from core.fluid_systems import validate_pipeline_span
+from orchestrator import chemical_survey, live_base
+from orchestrator.construction_coverage import StuckError, _submit, extend_power
+from orchestrator.mission_state import _atomic_write
+from orchestrator.material_reservations import active_material_ledger
+from orchestrator.operation_invocations import _strict_json, plan_sha256
+from planners.belt_bridge import opposite
+from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
+from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link
+from planners.plan_validation import entity_footprint_tiles, validate_build_plan
+from planners.pumpjack_siting import pumpjack_site_nearest
+from planners.resource_layouts import verified_offshore_pump_output_tile, verified_pumpjack_output_tile
+
+Point = tuple[float, float]
+Endpoint = Point | tuple[float, float, str]
+ORES = frozenset({'coal', 'stone', 'iron-ore', 'copper-ore'})
+FLUIDS = frozenset({'water', 'crude-oil', 'petroleum-gas'})
+SMELTING = {'iron-plate': 'iron-ore', 'copper-plate': 'copper-ore',
+            'steel-plate': 'iron-plate', 'stone-brick': 'stone'}
+CHEMICAL = {'petroleum-gas': 'basic-oil-processing', 'plastic-bar': 'plastic-bar', 'sulfur': 'sulfur'}
+FEEDSTOCKS = frozenset(ORES | FLUIDS | SMELTING.keys() | CHEMICAL.keys())
+_VECTORS = {'east': (1, 0), 'west': (-1, 0), 'north': (0, -1), 'south': (0, 1)}
+
+
+def _inputs(item):
+    if item in SMELTING:
+        return (SMELTING[item],)
+    if item in CHEMICAL:
+        recipe = FLUID_RECIPES[CHEMICAL[item]]
+        return (*recipe['item_ingredients'], *recipe['fluid_ingredients'])
+    return ()
+
+
+def _key(item, consumer):
+    # A common fluid header can branch freely. Each solid stream has one downstream belt continuation.
+    if item not in FEEDSTOCKS or not isinstance(consumer, str) or len(consumer) > 512:
+        raise ValueError(f'Invalid science feedstock or consumer {item!r}, {consumer!r}')
+    return json.dumps([item, '' if item in FLUIDS else consumer], separators=(',', ':'))
+
+
+def _dependency_key(item, consumer, ingredient):
+    return _key(ingredient, consumer + '/' + item)
+
+
+def _shift(p, direction, distance):
+    dx, dy = _VECTORS[direction]
+    return (p[0] + dx * distance, p[1] + dy * distance)
+
+
+def _tile(p):
+    return math.floor(p[0]), math.floor(p[1])
+
+
+def _centre(tile):
+    return tile[0] + 0.5, tile[1] + 0.5
+
+
+def _ghost(entity, point, **settings):
+    return dict(action_type='place_ghost', entity=entity,
+                position={'x': point[0], 'y': point[1]}, **settings)
+
+
+def _position(action):
+    return action['position']['x'], action['position']['y']
+
+
+def _plan(actions):
+    return {'surface': 'nauvis', 'force': 'player',
+            'phases': [{'name': 'physical_science_feedstock', 'actions': actions}]}
+
+
+def _cell(item, centre, direction):
+    """A drill drops onto its terminal belt. A smelter or plant discharges onto its own belt."""
+    centre = tuple(centre)
+    ports = {}
+    if item in ORES:
+        producer = _ghost('electric-mining-drill', centre, direction=direction)
+        belt = _shift(centre, direction, 2)
+        output = (*belt, direction)
+        actions = [producer, _ghost('transport-belt', belt, direction=direction)]
+    elif item in {'water', 'crude-oil'}:
+        water = item == 'water'
+        producer = _ghost('offshore-pump' if water else 'pumpjack', centre, direction=direction)
+        if not water:
+            producer['mirroring'] = True
+        connector = verified_offshore_pump_output_tile if water else verified_pumpjack_output_tile
+        output = _centre(connector({'position': centre, 'direction': direction}))
+        ports[item] = output
+        actions = [producer, _ghost('pipe', output)]
+    else:
+        chemical = CHEMICAL.get(item)
+        if chemical:
+            producer = _ghost(FLUID_RECIPES[chemical]['machine'], centre,
+                              direction='north', recipe=chemical, mirroring=False)
+        else:
+            # An electric furnace automatically selects the recipe from its actual input.
+            producer = _ghost('electric-furnace', centre)
+        actions = [producer]
+        if chemical:
+            for role in VERIFIED_PIPE_TILES[chemical].values():
+                for fluid, (dx, dy) in role.items():
+                    ports[fluid] = centre[0] + dx, centre[1] + dy
+                    actions.append(_ghost('pipe', ports[fluid]))
+        if any(ingredient not in FLUIDS for ingredient in _inputs(item)):
+            # The first new belt continues the upstream terminal in its observed heading.
+            actions.extend([
+                _ghost('transport-belt', _shift(centre, direction, -3), direction=direction),
+                _ghost('inserter', _shift(centre, direction, -2), direction=opposite(direction)),
+            ])
+        if item in FLUIDS:
+            output = ports[item]
+        else:
+            output = (*_shift(centre, direction, 3), direction)
+            actions.extend([
+                _ghost('inserter', _shift(centre, direction, 2), direction=opposite(direction)),
+                _ghost('transport-belt', output, direction=direction),
+            ])
+    return actions, output, ports
+
+
+def _identity(bridge, surface, force):
+    from orchestrator.checkpoint_restart_state import validate_episode_id
+    if (surface, force) != ('nauvis', 'player'):
+        raise ValueError('Science feedstocks require the dedicated Nauvis/player episode')
+    episode = validate_episode_id(getattr(bridge, 'episode_id', None))
+    path = Path(bridge.script_output) / 'science-feedstocks' / episode / 'nauvis-player.json'
+    if any(p.is_symlink() for p in (path, *path.parents)):
+        raise ValueError('Symlink in science feedstock record path')
+    return episode, path
+
+
+def _manifest(item, consumer, centre, direction, pipes):
+    layout, output, ports = _cell(item, centre, direction)
+    return {'item': item, 'consumer': consumer, 'centre': list(centre), 'direction': direction,
+            'endpoint': list(output), 'ports': {i: list(p) for i, p in ports.items()},
+            'dependencies': {i: _dependency_key(item, consumer, i) for i in _inputs(item)},
+            'plan': _plan(layout + pipes)}
+
+
+def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
+    """Validate checkpoint identity, exact deterministic cells, routes and precursor bindings."""
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError('Oversize science feedstock record')
+    data = _strict_json(raw)
+    if (not isinstance(data, dict) or set(data) != {'version', 'episode_id', 'surface', 'force', 'sources'}
+            or type(data['version']) is not int or data['version'] != 1
+            or (data['episode_id'], data['surface'], data['force']) != (episode_id, 'nauvis', 'player')
+            or not isinstance(data['sources'], dict) or len(data['sources']) > 512):
+        raise ValueError('Invalid science feedstock scope or version')
+    occupied = set()
+    try:
+        for key, record in data['sources'].items():
+            m = record['manifest']
+            if set(record) != {'manifest', 'sha256'} or record['sha256'] != plan_sha256(m):
+                raise ValueError('Changed science feedstock manifest')
+            item, consumer, point, direction = m['item'], m['consumer'], m['centre'], m['direction']
+            if (key != _key(item, consumer) or (item in FLUIDS and consumer) or direction not in _VECTORS or len(point) != 2
+                    or any(type(n) not in (float, int) or not math.isfinite(n)
+                           or n != math.floor(n) + 0.5 for n in point)):
+                raise ValueError('Invalid science feedstock cell identity')
+            cells, _, _ = _cell(item, point, direction)
+            actions = m['plan']['phases'][0]['actions']
+            pipes = actions[len(cells):]
+            if any(a != _ghost('pipe', _position(a)) for a in pipes):
+                raise ValueError('Unexpected science feedstock route hardware')
+            tiles = set().union(*(entity_footprint_tiles(a) for a in actions))
+            if occupied & tiles:
+                raise ValueError('Overlapping science feedstock reservations')
+            occupied.update(tiles)
+            if m != _manifest(item, consumer, point, direction, pipes):
+                raise ValueError('Unexpected science feedstock cell hardware')
+            # The route builder uses surface pipes exclusively. Verify its whole chain on import.
+            parents = {i: data['sources'][k]['manifest'] for i, k in m['dependencies'].items()}
+            _validate_links(m, parents, pipes)
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError('Malformed science feedstock certificate') from exc
+    return data
+
+
+def _validate_links(m, parents, pipes):
+    item = m['item']
+    for ingredient in _inputs(item):
+        parent = parents[ingredient]
+        if parent['item'] != ingredient:
+            raise ValueError('Wrong science feedstock parent')
+        if ingredient not in FLUIDS:
+            source = parent['endpoint']
+            if (m['direction'] == opposite(source[2]) or
+                    _shift(source, source[2], 1) != _shift(m['centre'], m['direction'], -3)):
+                raise ValueError('Disconnected solid feedstock input')
+    route = {_tile(_position(a)) for a in pipes}
+    cells, _, _ = _cell(item, m['centre'], m['direction'])
+    occupied = set().union(*(entity_footprint_tiles(a) for a in cells))
+    occupied.update(_tile(parent['endpoint']) for parent in parents.values())
+    if route & occupied:
+        raise ValueError('Science route overlaps an endpoint or machine')
+    if len(route) != len(pipes) or any(_centre(_tile(_position(a))) != _position(a) for a in pipes):
+        raise ValueError('Invalid pipe tile')
+    networks = {}
+    for fluid, port in m['ports'].items():
+        network = {_tile(port)}
+        if fluid in parents:
+            network.add(_tile(parents[fluid]['endpoint']))
+        networks[fluid] = network
+    for fluid, ends in networks.items():
+        start = _tile(m['ports'][fluid])
+        seen = {start}
+        todo = [start]
+        while todo:
+            p = todo.pop()
+            for d in _VECTORS:
+                q = _shift(p, d, 1)
+                if (q in route or q in ends) and q not in seen:
+                    seen.add(q)
+                    todo.append(q)
+        if not ends <= seen:
+            raise ValueError(f'Disconnected pipe for {fluid}')
+        for other, other_ends in networks.items():
+            if other != fluid and any(_shift(p, d, 1) in other_ends or p in other_ends
+                                      for p in seen for d in _VECTORS):
+                raise ValueError(f'Merged pipes for {fluid} and {other}')
+        validate_pipeline_span(list(seen))
+        route -= seen
+    if route:
+        raise ValueError('Unbound science feedstock pipes')
+
+
+def _load(path, episode):
+    if path.exists():
+        return decode_feedstock_record(path.read_bytes(), episode)
+    return {'version': 1, 'episode_id': episode, 'surface': 'nauvis', 'force': 'player', 'sources': {}}
+
+
+def _bounds(points, margin):
+    return ((min(x for x, _ in points) - margin, min(y for _, y in points) - margin),
+            (max(x for x, _ in points) + margin, max(y for _, y in points) + margin))
+
+
+def _placeable(client, actions):
+    lua = """
+local s=game.surfaces.nauvis
+for _,a in ipairs(placements) do
+  if not s.can_place_entity{name=a.entity,position=a.position,force='player',
+      direction=defines.direction[a.direction or 'north'],build_check_type=defines.build_check_type.manual} then
+    rcon.print('blocked') return
+  end
+end
+rcon.print('clear')
+"""
+    return _query(client, 'placements', actions, lua) == 'clear'
+
+
+def _query(client, name, value, lua):
+    payload = json.dumps(value, separators=(',', ':'), allow_nan=False)
+    return live_base.run_silent_command(
+        client, 'local ' + name + '=helpers.json_to_table(' + live_base.lua_string(payload) + ');' + ' '.join(lua.splitlines())).strip()
+
+
+def _solid_raw_site(client, item, near, reserved):
+    # Try all cardinal drill orientations on the nearest pure resource sites.
+    offsets = {d: _cell(item, (0.5, 0.5), d)[0]
+               + [_ghost('transport-belt', _shift((0.5, 0.5), d, 3), direction=d)] for d in _VECTORS}
+    blocked = {f'{x},{y}': True for x, y in reserved if abs(x-near[0]) < 406 and abs(y-near[1]) < 406}
+    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets, 'blocked': blocked}, """
+local s=game.surfaces.nauvis
+local rs=s.find_entities_filtered{type='resource',name=q.item,position=q.near,radius=400}
+local function cost(e) return (e.position.x-q.near[1])^2+(e.position.y-q.near[2])^2 end
+table.sort(rs,function(a,b) return cost(a)<cost(b) end)
+for _,r in ipairs(rs) do
+  local p=r.position
+  local pure=true
+  for _,v in pairs(s.find_entities_filtered{type='resource',area={{p.x-2.49,p.y-2.49},{p.x+2.49,p.y+2.49}}}) do
+    if v.name~=q.item then pure=false break end
+  end
+  if pure then for _,d in ipairs({'east','west','north','south'}) do
+    local ok=true
+    for _,a in ipairs(q.layouts[d]) do
+      local tile={p.x+a.position.x-0.5,p.y+a.position.y-0.5}
+      local radius=a.entity=='electric-mining-drill' and 1 or 0
+      for x=math.floor(tile[1])-radius,math.floor(tile[1])+radius do
+        for y=math.floor(tile[2])-radius,math.floor(tile[2])+radius do
+          if q.blocked[x..','..y] then ok=false end
+        end
+      end
+      if not ok or not s.can_place_entity{name=a.entity,position=tile,direction=defines.direction[a.direction or 'north'],
+          force='player',build_check_type=defines.build_check_type.manual} then ok=false break end
+    end
+    if ok then rcon.print(helpers.table_to_json({p.x,p.y,d})) return end
+  end end
+end
+rcon.print('null')
+""")
+    result = json.loads(raw)
+    if result is None:
+        raise StuckError(f'No legal pure {item} mining site')
+    return tuple(result[:2]), result[2]
+
+
+def _raw_site(client, item, near, reserved):
+    if item in ORES:
+        return _solid_raw_site(client, item, near, reserved)
+    if item == 'water':
+        site = chemical_survey.nearest_offshore_pump_site(client, 'nauvis', near)
+    else:
+        from orchestrator.stage_chemical import _crude_patch_tiles
+        well = live_base.nearest_resource(client, 'nauvis', item, near)
+        site = None
+        if well is not None:
+            candidates = set(_crude_patch_tiles(client, 'nauvis', well[0])) | {well[0]}
+            occupied = live_base.occupied_tiles(client, 'nauvis', *_bounds(candidates, 4), include_clutter=True)
+            for p in sorted(candidates, key=lambda p: (math.dist(near, p), p)):
+                site = pumpjack_site_nearest(p, near, blocked_tiles=occupied | set(reserved))
+                if site:
+                    break
+    if site is None:
+        raise StuckError(f'No legal {item} pump site')
+    return tuple(site['position']), site['direction']
+
+
+def _foreign_ports(client, low, high, source):
+    # Reserve every tile at which any other fluid box could physically connect.
+    raw = _query(client, 'q', {'area': [low, high], 'source': source}, """
+local s=game.surfaces.nauvis
+local seen,out={},{}
+local function add(p)
+  local x,y=math.floor(p.x),math.floor(p.y)
+  local k=x..','..y
+  if not seen[k] then out[#out+1]={x,y} seen[k]=true end
+end
+for _,e in pairs(s.find_entities_filtered{area=q.area}) do
+  if not (e.name=='pipe' and e.force.name=='player' and e.position.x==q.source[1] and e.position.y==q.source[2]) then
+    if e.type=='entity-ghost' then
+      if e.ghost_type=='pipe' or e.ghost_type=='pipe-to-ground' or e.ghost_prototype.fluidbox_prototypes[1] then
+        local b=e.bounding_box
+        for x=math.floor(b.left_top.x)-1,math.ceil(b.right_bottom.x) do
+          for y=math.floor(b.left_top.y)-1,math.ceil(b.right_bottom.y) do add({x=x,y=y}) end
+        end
+      end
+    else
+      for i=1,e.fluids_count do
+        for _,c in pairs(e.get_fluid_box_pipe_connections(i) or {}) do add(c.target_position) end
+      end
+    end
+  end
+end
+rcon.print(helpers.table_to_json(out))
+""")
+    result = json.loads(raw)
+    return {tuple(p) for p in result}
+
+
+def _pipe_routes(client, m, parents, reserved=None):
+    reserved = reserved or {}
+    base = m['plan']['phases'][0]['actions']
+    bodies = set().union(*(entity_footprint_tiles(a) for a in base))
+    pipes = []
+    installed = set()
+    for fluid, port in m['ports'].items():
+        if fluid not in parents:
+            p = _tile(port)
+            if p in _foreign_ports(client, *_bounds([p], 5), port) or any(
+                reserved.get(_shift(p, d, 1)) == 'pipe' for d in _VECTORS
+            ):
+                raise ValueError(f'{fluid} output would join an existing pipeline')
+            continue
+        source = parents[fluid]['endpoint']
+        a, b = _tile(source), _tile(port)
+        low, high = _bounds([a, b], ROUTE_SEARCH_MARGIN + 4)
+        obstacles = live_base.occupied_tiles(client, 'nauvis', low, high) | bodies
+        obstacles.update(reserved)
+        blocked_ports = _foreign_ports(client, low, high, source)
+        for p, name in reserved.items():
+            if name == 'pipe' and p != a:
+                blocked_ports.update(_shift(p, d, 1) for d in _VECTORS)
+        for other, point in m['ports'].items():
+            if other != fluid:
+                p = _tile(point)
+                blocked_ports.add(p)
+                blocked_ports.update(_shift(p, d, 1) for d in _VECTORS)
+        for p in installed:
+            blocked_ports.add(p)
+            blocked_ports.update(_shift(p, d, 1) for d in _VECTORS)
+        if b in blocked_ports:
+            raise ValueError(f'{fluid} port would connect to another pipeline')
+        # Routing begins at the certified pipe. Its upstream producer also faces this tile.
+        obstacles = (obstacles | blocked_ports) - {a, b}
+        link, segments = plan_shortest_fluid_chain_link(
+            a, [b], fluid, hard_tiles=obstacles, existing_tiles=[a, b], clearance=0)
+        pipes.extend(link['phases'][0]['actions'])
+        installed.update(segments[0]['tiles'])
+    return pipes
+
+
+def _choose_manifest(client, item, consumer, near, parents, reserved):
+    solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
+    if not parents:
+        candidates = [_raw_site(client, item, near, reserved)]
+    elif solid:
+        source = parents[solid]['endpoint']
+        entry = _shift(source, source[2], 1)
+        headings = dict.fromkeys((source[2], *_VECTORS))
+        candidates = [(_shift(entry, d, 3), d) for d in headings if d != opposite(source[2])]
+    else:
+        points = [p['endpoint'] for p in parents.values()]
+        mid = tuple(sum(p[i] for p in points) / len(points) for i in (0, 1))
+        anchors = [(math.floor(mid[0]) + dx, math.floor(mid[1]) + dy)
+                   for dx, dy in ((0, 0), (-12, 0), (0, -12), (12, 0), (0, 12))]
+        areas = live_base.find_clear_areas(client, 'nauvis', anchors, 9, 9, avoid_resources=True)
+        candidates = [(tuple(v + 4.5 for v in a), 'east') for a in dict.fromkeys(areas.values()) if a]
+    reason = 'all candidate cells occupied'
+    for centre, direction in candidates:
+        m = _manifest(item, consumer, centre, direction, [])
+        actions = m['plan']['phases'][0]['actions']
+        footprint = list(actions)
+        if item not in FLUIDS:
+            footprint.append(_ghost('transport-belt', _shift(m['endpoint'], direction, 1), direction=direction))
+        if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
+            continue
+        try:
+            pipes = _pipe_routes(client, m, parents, reserved)
+            m = _manifest(item, consumer, centre, direction, pipes)
+            validate_build_plan(m['plan'])
+            _validate_links(m, parents, pipes)
+        except ValueError as error:
+            reason = str(error)
+            continue
+        return m
+    raise StuckError(f'No physical {item} source could be placed and routed: {reason}')
+
+
+_RECIPE_CHECK = """local function check_recipe(q)
+local r=game.forces.player.recipes[q.recipe]
+if not r or not r.enabled then return 'locked' end
+local count=0
+for _,i in pairs(r.ingredients) do
+  if q.inputs[i.name]~=i.type then return 'unexpected input' end
+  count=count+1
+end
+for _ in pairs(q.inputs) do count=count-1 end
+local p=r.products
+if count==0 and #p==1 and p[1].name==q.product then return 'ready' else return 'unsupported' end
+end """
+
+
+def _recipe_facts(item):
+    return {'recipe': CHEMICAL.get(item, item), 'product': item,
+            'inputs': {i: 'fluid' if i in FLUIDS else 'item' for i in _inputs(item)}}
+
+
+def _recipe_ready(client, item):
+    if not _inputs(item):
+        return
+    facts = _recipe_facts(item)
+    result = _query(client, 'q', facts,
+                    _RECIPE_CHECK + " rcon.print(check_recipe(q))")
+    if result != 'ready':
+        raise StuckError(f'Dedicated science recipe {facts["recipe"]}: {result}',
+                         code='science_source_recipe_unavailable', state='supply_wait')
+
+
+_OBSERVE = _RECIPE_CHECK + """
+local s=game.surfaces.nauvis
+local function at(p,name)
+  for _,e in pairs(s.find_entities_filtered{position=p,radius=0.05,name=name,force='player'}) do
+    local x,y=p.x or p[1],p.y or p[2]
+    if e.position.x==x and e.position.y==y and not e.to_be_deconstructed() then return e end
+  end
+end
+local function point(x,y) return x..','..y end
+local function pid(p) return point(p.x or p[1],p.y or p[2]) end
+local owned,bypos,protected={},{},{}
+local machine
+for i,a in ipairs(q.cell) do
+  local e=at(a.position,a.entity)
+  if not e or (a.direction and e.direction~=defines.direction[a.direction])
+    or (a.mirroring~=nil and e.mirroring~=a.mirroring) then rcon.print('hardware') return end
+  if e.status==defines.entity_status.no_power or e.status==defines.entity_status.not_plugged_in_electric_network then
+    rcon.print('power '..e.position.x..' '..e.position.y) return
+  end
+  if i==1 then machine=e end
+  bypos[pid(e.position)]=e
+  owned[e.unit_number]=true
+  if e.type~='pipe' then protected[e.unit_number]=true end
+  if e.type=='transport-belt' then
+    local input=e.belt_neighbours.inputs
+    local is_intake=q.intake and pid(a.position)==pid(q.intake)
+    if is_intake then
+      local src=at(q.solid_source,'transport-belt')
+      if not src or #input~=1 or input[1]~=src then rcon.print('disconnected upstream belt') return end
+    elseif #input>0 then rcon.print('foreign belt feed') return end
+    local item=is_intake and q.belt_item or q.item
+    for lane=1,2 do for _,v in pairs(e.get_transport_line(lane).get_contents()) do
+      if v.name~=item then rcon.print('mixed belt') return end
+    end end
+  end
+end
+for _,a in ipairs(q.transfers) do
+  local arm=bypos[pid(a.arm)]
+  local pick=at(a.pick[2],a.pick[1])
+  local drop=at(a.drop[2],a.drop[1])
+  if not pick or not drop or not arm or arm.pickup_target~=pick or arm.drop_target~=drop then
+    rcon.print('disconnected inserter') return
+  end
+end
+for _,e in pairs(s.find_entities_filtered{area=q.area,type={'inserter','mining-drill','assembling-machine','loader','loader-1x1'}}) do
+  local target=e.drop_target
+  if (e.type=='loader' or e.type=='loader-1x1') and e.loader_type=='input' then target=e.loader_container end
+  if not owned[e.unit_number] and target and protected[target.unit_number] then
+    rcon.print('foreign item feed') return
+  end
+end
+if q.ore then
+  if not machine.mining_area then rcon.print('no mining area') return end
+  local rs=s.find_entities_filtered{type='resource',area=machine.mining_area}
+  local found=false
+  for _,r in pairs(rs) do
+    if r.name~=q.item then rcon.print('mixed mining area') return end
+    if r.amount>0 then found=true end
+  end
+  if not found or machine.drop_target~=bypos[pid(q.raw_belt)] then rcon.print('disconnected drill') return end
+elseif q.item=='water' then
+  if machine.get_fluid_source_fluid()~='water' then rcon.print('no water') return end
+elseif q.item=='crude-oil' then
+  if not s.find_entities_filtered{type='resource',name='crude-oil',position=machine.position}[1] then
+    rcon.print('no crude oil') return
+  end
+else
+  if check_recipe(q.recipe_facts)~='ready' then rcon.print('unsupported recipe') return end
+  local recipe=machine.get_recipe()
+  if not recipe and machine.type=='furnace' and machine.previous_recipe then recipe=machine.previous_recipe.name end
+  if not recipe or recipe.name~=q.recipe or machine.products_finished<1 then rcon.print('await craft') return end
+end
+for fluid,p in pairs(q.ports) do
+  local port=at(p,'pipe')
+  local current=port.get_fluid_segment_fluid(1)
+  local segment=port.get_fluid_segment_id(1)
+  local filter=port.get_fluid_segment_filter(1)
+  if (current and current.name~=fluid) or (filter and filter.name~=fluid) or segment==0 then
+    rcon.print('mixed or disconnected pipe') return
+  end
+  if not current and (q.item=='water' or q.item=='crude-oil') then rcon.print('await extraction') return end
+  local attached=false
+  for _,n in pairs(port.get_fluid_box_neighbours(1) or {}) do if n.entity==machine then attached=true end end
+  if not attached then rcon.print('disconnected machine fluid port') return end
+  if q.inputs[fluid] then
+    local source=at(q.inputs[fluid],'pipe')
+    if not source or source.get_fluid_segment_id(1)~=segment then rcon.print('disconnected upstream pipe') return end
+  end
+  if q.output_fluid==fluid then
+    local seen={[port.unit_number]=true}
+    local todo={port}
+    for i=1,4096 do
+      local pipe=todo[i]
+      if not pipe then break end
+      for _,n in pairs(pipe.get_fluid_box_neighbours(1) or {}) do
+        local e=n.entity
+        if e~=machine and not seen[e.unit_number] then
+          if e.type=='pipe' or e.type=='pipe-to-ground' then
+            if e.force~=machine.force then rcon.print('foreign fluid network') return end
+            seen[e.unit_number]=true todo[#todo+1]=e
+          else
+            local input=false
+            for _,c in pairs(e.get_fluid_box_pipe_connections(n.index) or {}) do
+              if c.target==pipe and c.flow_direction=='input' then input=true end
+            end
+            if not input then rcon.print('foreign fluid supplier') return end
+          end
+        end
+      end
+    end
+    if #todo>4096 then rcon.print('fluid network exceeds survey') return end
+  end
+end
+rcon.print('verified')
+"""
+
+
+def _states(client, actions):
+    # A long pair of water/gas pipelines can exceed a single RCON response packet.
+    observed = {}
+    for first in range(0, len(actions), 128):
+        batch = [(a['entity'], _position(a)) for a in actions[first:first + 128]]
+        observed.update(live_base.construction_entity_states(client, 'nauvis', 'player', batch))
+    return observed
+
+
+def _observe(client, m, parents):
+    item, direction, centre = m['item'], m['direction'], m['centre']
+    cell, _, _ = _cell(item, centre, direction)
+    # Long routes use the engine's native segment identity for continuity. Every selected
+    # individual pipe is also installed before this source may be handed on.
+    count = len(cell)
+    route = m['plan']['phases'][0]['actions'][count:]
+    if route and any(state != 'installed' for state in _states(client, route).values()):
+        return 'incomplete pipe route'
+    solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
+    offsets = []
+    if item not in FLUIDS and item not in ORES:
+        offsets = [(2, cell[0]['entity'], 0, 'transport-belt', 3)]
+        if solid:
+            offsets.append((-2, 'transport-belt', -3, cell[0]['entity'], 0))
+    def pos(d):
+        return _shift(centre, direction, d)
+    transfers = [{'arm': pos(arm), 'pick': [p_name, pos(p)], 'drop': [d_name, pos(d)]}
+                 for arm, p_name, p, d_name, d in offsets]
+    q = {'cell': cell, 'item': item, 'ports': m['ports'], 'ore': item in ORES,
+         'recipe': CHEMICAL.get(item, item),
+         'recipe_facts': _recipe_facts(item),
+         'raw_belt': pos(2), 'belt_item': solid or item,
+         'solid_source': parents[solid]['endpoint'][:2] if solid else None,
+         'intake': pos(-3) if solid else None,
+         'output_fluid': item if item in FLUIDS else None,
+         'transfers': transfers, 'inputs': {i: p['endpoint'] for i, p in parents.items()},
+         'area': _bounds([_position(a) for a in cell], 5)}
+    return _query(client, 'q', q, _OBSERVE)
+
+
+def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
+    if key in checked:
+        return checked[key]
+    item, consumer = json.loads(key)
+    record = data['sources'].get(key)
+    if record is None and not build:
+        return None
+    parents = {}
+    for ingredient in _inputs(item):
+        k = _dependency_key(item, consumer, ingredient)
+        parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked)
+        if parent is None:
+            return None
+        parents[ingredient] = parent
+    if record is None:
+        _recipe_ready(client, item)
+        reserved = {tile: a['entity'] for src in data['sources'].values()
+                    for a in src['manifest']['plan']['phases'][0]['actions']
+                    for tile in entity_footprint_tiles(a)}
+        m = _choose_manifest(client, item, consumer, near, parents, reserved)
+        record = {'sha256': plan_sha256(m), 'manifest': m}
+        data['sources'][key] = record
+        # Write the whole immutable order before the first funded ghost. A retry always
+        # reconciles these same positions, including a partially dispatched order.
+        _atomic_write(path, data)
+    m = record['manifest']
+    result = _observe(client, m, parents)
+    if result != 'verified' and build:
+        actions = m['plan']['phases'][0]['actions']
+        targets = [(a['entity'], _position(a)) for a in actions]
+        states = _states(client, actions)
+        unplaced = [a for a, t in zip(actions, targets, strict=True) if states[t] == 'unplaced']
+        reserved = set().union(*(entity_footprint_tiles(a) for a in actions))
+        if item not in FLUIDS:
+            reserved.add(_tile(_shift(m['endpoint'], m['direction'], 1)))
+        if unplaced:
+            from orchestrator.stage_chemical import _ensure_plan_construction_coverage
+            remaining = _plan(unplaced)
+            _submit(client, bridge, 'nauvis', remaining, f'science_source_{item}_{record["sha256"][:12]}',
+                    emit, require_funded=True, stage_coverage=lambda: _ensure_plan_construction_coverage(
+                        client, bridge, 'nauvis', 'player', m['plan'], emit, reserved_tiles=reserved))
+        if unplaced or 'pending' in states.values():
+            raise StuckError(f'Dedicated {item} source awaits installed hardware',
+                             code='science_source_construction', state='constructing', classification='intended_difficulty')
+        if result.startswith('power '):
+            _, x, y = result.split()
+            p = float(x), float(y)
+            extend_power(client, bridge, 'nauvis', 'player', p, emit, reserved_tiles=reserved)
+            raise StuckError(f'Dedicated {item} source awaits power at {p}',
+                             code='science_source_power', state='power_wait', classification='intended_difficulty')
+        # Every built target was checked above. A mismatched recipe, source or direction
+        # stays unverified and cannot authorize new siting or logistics fallback.
+        if result in {'await craft', 'await extraction'}:
+            raise StuckError(f'Dedicated {item} source awaits physical production: {result}',
+                             code='science_source_first_output', state='producing',
+                             classification='intended_difficulty')
+        raise StuckError(f'Dedicated {item} source failed physical readback: {result}',
+                         code='science_source_unverified')
+    if result != 'verified':
+        return None
+    if build:
+        ledger = active_material_ledger()
+        owner = f'science_source_{item}_{record["sha256"][:12]}'
+        if ledger is not None and ledger.project_is_active(owner):
+            ledger.complete(owner)
+    checked[key] = m
+    return m
+
+
+def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None) -> Endpoint:
+    """Advance funded construction and hand out only a recursively verified physical source."""
+    episode, path = _identity(bridge, surface, force)
+    key = _key(item, '' if source_key is None else source_key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = _load(path, episode)
+        m = _walk(client, bridge, data, key, reference_point, emit, build=True, path=path, checked={})
+    return tuple(m['endpoint'])
+
+
+def science_feedstock_endpoint(client, bridge, surface, force, item, *, source_key=None) -> Endpoint | None:
+    """Return a certified (x, y, heading) solid belt or (x, y) fluid pipe, without mutation."""
+    episode, path = _identity(bridge, surface, force)
+    data = _load(path, episode)
+    key = _key(item, '' if source_key is None else source_key)
+    m = _walk(client, bridge, data, key, None, None, build=False, path=path, checked={})
+    return tuple(m['endpoint']) if m else None

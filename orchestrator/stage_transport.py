@@ -1133,3 +1133,124 @@ def _publish_output_chest(plan: dict, limit: int | None = None) -> None:
                 continue
             action["entity"] = "passive-provider-chest"
             published += 1
+
+
+def belt_discharges(occupants):
+    """Tiles receiving surface items, including the two lanes of a splitter."""
+    for occupant in occupants:
+        if occupant.direction not in DIRECTION_VECTORS or not occupant.name:
+            continue
+        if (
+            occupant.name.endswith(("transport-belt", "splitter"))
+            or occupant.name.endswith("underground-belt")
+            and occupant.underground_type != "input"
+        ):
+            dx, dy = DIRECTION_VECTORS[occupant.direction]
+            for x, y in occupant.tiles:
+                yield (int(x + dx), int(y + dy)), occupant.direction
+
+
+def _underground_conflicts(spans, occupants, reach):
+    """New entrances and exits must not steal a same-tier, same-heading underground pair."""
+    old = {
+        (tile, o.direction): o.underground_type
+        for o in occupants
+        if o.name == "underground-belt" and o.direction in DIRECTION_VECTORS
+        for tile in o.tiles
+    }
+    conflicts = set()
+    for start, end in spans:
+        heading = _toward(start, end)
+        dx, dy = DIRECTION_VECTORS[heading]
+        for pos, sign, role in ((start, 1, "output"), (end, -1, "input")):
+            # The new pair must see each other before a compatible old endpoint.
+            for distance in range(1, int(math.dist(start, end))):
+                peer = (int(pos[0] + sign * dx * distance), int(pos[1] + sign * dy * distance))
+                if (peer, heading) in old and old[peer, heading] in {None, role}:
+                    conflicts.add(pos)
+                    break
+            # Conversely an existing endpoint must already have a nearer, compatible
+            # partner before the new one. Ghosts without a known role are ambiguous.
+            for distance in range(1, reach + 1):
+                peer = (int(pos[0] + sign * dx * distance), int(pos[1] + sign * dy * distance))
+                if (peer, heading) not in old:
+                    continue
+                if old[peer, heading] in {None, role}:
+                    conflicts.add(pos)
+                break
+    return conflicts
+
+
+def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan):
+    """Continue an owned belt using only new tiles, with fixed headings at both ends."""
+    from planners.belt_bridge import RouteFailure, plan_belt_route
+    from planners.plan_validation import actions, entity_footprint_tiles
+    from planners.transport_occupancy import Occupant, RouteOccupancy
+
+    belt = "transport-belt"
+    # The planner may detour. Keep its whole search within surveyed terrain.
+    margin = 18
+    west = math.floor(min(source[0], destination[0])) - margin
+    north = math.floor(min(source[1], destination[1])) - margin
+    east = math.ceil(max(source[0], destination[0])) + margin
+    south = math.ceil(max(source[1], destination[1])) + margin
+    occupants = list(
+        live_base.transport_occupancy_snapshot(
+            client,
+            surface,
+            (west, north),
+            (east + 1, south + 1),
+        ).occupancy.occupants
+    )
+    for a in actions(reserved_plan):
+        occupants.append(
+            Occupant(
+                "pending_plan",
+                entity_footprint_tiles(a),
+                name=a["entity"],
+                direction=a.get("direction"),
+                underground_type=a.get("underground_type"),
+            )
+        )
+    perimeter = {(x, y) for x in range(west, east + 1) for y in (north, south)}
+    perimeter.update((x, y) for y in range(north, south + 1) for x in (west, east))
+    occupants.append(Occupant("terrain", frozenset(perimeter)))
+    # Unclaimed belt ends must not side-load another product onto this route.
+    # Only the explicitly continued belt may deliver to its new first tile.
+    first_tile = (math.floor(source[0]), math.floor(source[1]))
+    discharge = {
+        tile for tile, direction in belt_discharges(occupants) if tile != first_tile or direction != source_heading
+    }
+    if discharge:
+        occupants.append(Occupant("terrain", frozenset(discharge)))
+    reach = live_base.belt_underground_reach(client, "underground-belt")
+    failure = "no route preserves nearby underground pairs"
+    for _ in range(3):
+        route = plan_belt_route(
+            source,
+            destination,
+            belt_type=belt,
+            occupancy=RouteOccupancy(tuple(occupants)),
+            district_id=owner,
+            source_heading=source_heading,
+            destination_heading=heading,
+            underground_reach=reach,
+            max_search_nodes=12000,
+        )
+        if isinstance(route, RouteFailure):
+            failure = route.detail
+            break
+        if any(not (west < x < east and north < y < south) for x, y in route.route_tiles):
+            failure = "route leaves surveyed area"
+            break
+        conflicts = _underground_conflicts(route.underground_spans, occupants, reach)
+        if not conflicts:
+            return list(route.actions)
+        occupants.append(Occupant("terrain", frozenset(conflicts)))
+    raise StuckError(
+        f"{owner}: {failure}",
+        code="dedicated_belt_route_wait",
+        state="planned",
+        classification="intended_difficulty",
+        details={"source": list(source), "destination": list(destination)},
+    )

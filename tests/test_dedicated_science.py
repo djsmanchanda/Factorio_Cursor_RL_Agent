@@ -1,0 +1,232 @@
+# Path: tests/test_dedicated_science.py | Purpose: Verify dedicated row reachability, fan-out, resumption and physical output proof.
+import copy
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from orchestrator import dedicated_science as science
+from orchestrator import live_base, science_feedstocks
+from orchestrator.work_state import WorkStateSignal
+from planners.belt_bridge import DIRECTION_VECTORS
+from planners.plan_validation import actions, validate_build_plan
+from planners.recipe_data import LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS
+from planners.transport_occupancy import Occupant, RouteOccupancy
+
+pytestmark = pytest.mark.deterministic
+CATALOG = Path(__file__).parent / "fixtures/player_recipe_catalog.json"
+
+
+@pytest.fixture
+def graph(monkeypatch):
+    # The deterministic session normally installs its force's assembler capabilities.
+    dictionaries = (LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS)
+    snapshots = [copy.deepcopy(data) for data in dictionaries]
+    try:
+        catalog = json.loads(CATALOG.read_text())
+        science.install_catalog_line_recipes(catalog)
+        science.install_catalog_machines(catalog)
+        yield science._graph(catalog, science_feedstocks.FEEDSTOCKS)
+    finally:
+        for data, snapshot in zip(dictionaries, snapshots, strict=True):
+            data.clear()
+            data.update(snapshot)
+
+
+def fake_survey(monkeypatch, occupied):
+    def survey(*_, **kwargs):
+        return SimpleNamespace(occupancy=RouteOccupancy(tuple(occupied)))
+
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot", survey)
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
+
+
+def test_four_pack_closure_real_routes_and_fanout(monkeypatch, graph):
+    _, inputs, consumers = graph
+    built = set()
+
+    def visit(item):
+        if item in science_feedstocks.FEEDSTOCKS or item in built:
+            return
+        for predecessor in inputs[item]:
+            visit(predecessor)
+        origin = (0, 0)
+        plan, ports, feeds = science._row_layout(item, origin, 0, 2, consumers.get(item, set()))
+        assert set(ports) == (consumers.get(item) or {item})
+        assert len(ports) == len(set(map(tuple, ports.values())))
+        sources = {}
+        occupied = []
+        fake_survey(monkeypatch, occupied)
+        for ingredient, (p, heading) in feeds.items():
+            dx, dy = DIRECTION_VECTORS[heading]
+            # The producer belt outlet sits four tiles back along its supply lane.
+            source = (p[0] - dx * 4, p[1] - dy * 4)
+            if len(feeds) == 3 and heading == "east":
+                source = (p[0] - 7, p[1] + 6)
+            sources[ingredient] = [*source, heading]
+            occupied.append(
+                Occupant(
+                    "live_entity",
+                    frozenset({(int(source[0] // 1), int(source[1] // 1))}),
+                    name="transport-belt",
+                    direction=heading,
+                )
+            )
+            link = science.plan_new_belt_link(
+                None,
+                "nauvis",
+                source=(source[0] + dx, source[1] + dy),
+                source_heading=heading,
+                destination=p,
+                heading=heading,
+                owner=item,
+                reserved_plan=plan,
+            )
+            plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
+        assert all("chest" not in a["entity"] for a in actions(plan))
+        validate_build_plan(plan)
+        extension, _, _ = science._row_layout(item, origin, 2, 1, set())
+        row = {
+            "origin": list(origin),
+            "sources": sources,
+            "ports": ports,
+            "packets": [
+                {"count": 2, "plan": plan, "ack": science.plan_sha256(plan)},
+                {"count": 1, "plan": extension, "ack": None},
+            ],
+        }
+        science._hardware(row, item)
+        record = {"version": 2, "episode_id": "fixture", "rows": {item: row}}
+        assert science.decode_science_record(json.dumps(record, sort_keys=True).encode(), "fixture") == record
+        # Drop the first connecting belt while leaving all the producer identities in place.
+        damaged = copy.deepcopy(record)
+        damaged["rows"][item]["packets"][0]["plan"]["phases"][1]["actions"].pop(0)
+        damaged["rows"][item]["packets"][0]["ack"] = science.plan_sha256(damaged["rows"][item]["packets"][0]["plan"])
+        with pytest.raises(ValueError):
+            science.decode_science_record(json.dumps(damaged).encode(), "fixture")
+        built.add(item)
+
+    for pack in science.MINING_PRODUCTIVITY_PACKS:
+        visit(pack)
+    assert {
+        "rail",
+        "electric-furnace",
+        "engine-unit",
+        "productivity-module",
+        "copper-cable",
+        "electronic-circuit",
+    } <= built
+
+
+def test_public_operation_advances_one_prerequisite_then_resumes(monkeypatch, tmp_path, graph):
+    session = SimpleNamespace(
+        script_output=tmp_path,
+        episode_id="fixture",
+        emit=lambda _: None,
+        reference_point=(0, 0),
+        client=object(),
+        bridge=SimpleNamespace(export_recipe_catalog=lambda **kw: CATALOG),
+    )
+    installed = set()
+    occupied = []
+    sources = {
+        ("iron-plate", "iron-gear-wheel"): (0.5, -6.5, "east"),
+        ("copper-plate", "automation-science-pack"): (0.5, -18.5, "east"),
+    }
+    monkeypatch.setattr(
+        science_feedstocks,
+        "ensure_science_feedstock",
+        lambda c, b, s, f, item, ref, emit, source_key: sources[item, source_key],
+    )
+    monkeypatch.setattr(
+        science_feedstocks,
+        "science_feedstock_endpoint",
+        lambda c, b, s, f, item, source_key: sources.get((item, source_key)),
+    )
+    fake_survey(monkeypatch, occupied)
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set().union(*(o.tiles for o in occupied)))
+
+    def find_sites(c, s, anchors, *args, **kwargs):
+        return {a: (10, len(installed) // 3) for a in anchors}
+
+    monkeypatch.setattr(live_base, "find_clear_areas", find_sites)
+    monkeypatch.setattr(
+        live_base,
+        "construction_entity_states",
+        lambda c, s, f, points: {p: "installed" if p in installed else "unplaced" for p in points},
+    )
+    monkeypatch.setattr(science, "active_material_ledger", lambda: None)
+
+    def submit(c, b, s, plan, owner, emit, **kw):
+        assert kw["require_funded"]
+        for a in actions(plan):
+            assert a["action_type"] == "place_ghost"
+            installed.add((a["entity"], science._position(a)))
+            occupied.append(
+                Occupant(
+                    "live_entity",
+                    science.entity_footprint_tiles(a),
+                    name=a["entity"],
+                    direction=a.get("direction"),
+                    underground_type=a.get("underground_type"),
+                )
+            )
+        return {"ok": True, "tick": 1, "failed_placements": 0, "recipe_failures": 0}
+
+    monkeypatch.setattr(science, "_submit", submit)
+    observed = {"reason": "verified", "crafts": 5, "working": 1, "crafted_machines": 1}
+    monkeypatch.setattr(science, "_observe", lambda *args: observed)
+    root = "automation-science-pack"
+    for expected in ("iron-gear-wheel", root):
+        with pytest.raises(WorkStateSignal) as exc:
+            science.advance_science_line(session, item=root, stock_target=50000)
+        assert (exc.value.code, exc.value.details["item"]) == ("dedicated_science_construction", expected)
+    receipt = science.advance_science_line(session, item=root, stock_target=50000)
+    assert receipt["ok"] and receipt["details"]["crafts"] == 5
+    assert list(science.physical_science_output(session, root)) == receipt["details"]["physical_outputs"][root]
+    observed.update(reason="first_craft")
+    assert science.physical_science_output(session, root) is None
+    observed.update(reason="verified")
+    sources.clear()
+    assert science.physical_science_output(session, root) is None
+
+
+@pytest.mark.parametrize("obstacle", ["belt_at_first_tile", "belt_points_into_second_tile", "owned_future_outlet"])
+def test_unconnectable_output_retries_another_clear_site(monkeypatch, tmp_path, graph, obstacle):
+    item = "automation-science-pack"
+    # The planner interprets sites as the top-left corner of its surveyed box.
+    # The first clear box yields origin (0,0); the second yields (20,0).
+    monkeypatch.setattr(
+        live_base, "find_clear_areas", lambda c, s, anchors, *a, **kw: {anchors[0]: (-6, -3), anchors[1]: (14, -3)}
+    )
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    occupied = []
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    if obstacle == "owned_future_outlet":
+        # No underlying ghost or entity. The other row's future consumer owns its apron.
+        record["rows"]["other"] = {"ports": {"future": [-2.5, 8.5, "north"]}, "packets": []}
+    else:
+        tile = (-2, 6) if obstacle == "belt_at_first_tile" else (-3, 7)
+        occupied.append(Occupant("live_entity", frozenset({tile}), name="transport-belt", direction="north"))
+    fake_survey(monkeypatch, occupied)
+    sources = {"copper-plate": [18.5, -9.5, "south"], "iron-gear-wheel": [3.5, 2.5, "east"]}
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None)
+    science._build_packet(session, item, None, sources, set(), 1, record)
+    assert record["rows"][item]["origin"] == [20, 0]
+
+
+def test_underground_crossings_preserve_existing_pairs():
+    from orchestrator.stage_transport import _underground_conflicts
+
+    old = [
+        Occupant(
+            "live_entity", frozenset({(0, 0)}), name="underground-belt", direction="east", underground_type="input"
+        ),
+        Occupant(
+            "live_entity", frozenset({(5, 0)}), name="underground-belt", direction="east", underground_type="output"
+        ),
+    ]
+    assert _underground_conflicts([((1, 0), (4, 0))], old, 5) == {(1, 0), (4, 0)}
+    assert not _underground_conflicts([((2, -2), (2, 2))], old, 5)
+    assert not _underground_conflicts([((6, 0), (9, 0))], old, 5)

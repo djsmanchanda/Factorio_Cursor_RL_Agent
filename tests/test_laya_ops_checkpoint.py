@@ -89,6 +89,38 @@ def test_ops_generation_transfers_episode_retry_budget_as_durable_sidecar(tmp_pa
     assert '_LOAN_GATE_REFRESH_ATTEMPTS' not in restored_controller['session']['runtime']['orchestrator.autonomous_builder']
 
 
+@pytest.mark.integration
+def test_dedicated_science_context_survives_restore_and_rejects_foreign_episode(tmp_path, monkeypatch):
+    from orchestrator.checkpoint_restart_state import sidecar_registry
+
+    adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
+    records = {
+        "dedicated_science": {"version": 2, "episode_id": "logical", "rows": {}},
+        "science_feedstocks": {"version": 1, "episode_id": "logical", "surface": "nauvis",
+                              "force": "player", "sources": {}},
+        "belt_research_labs": {"baseline_labs": 5, "packets": []},
+    }
+    original = sidecar_registry(adapter.root / "server/script-output", session.episode_id)
+    for role, record in records.items():
+        original[role].parent.mkdir(parents=True, exist_ok=True)
+        original[role].write_text(json.dumps(record))
+    bundle = tmp_path / "data/bundle"
+    meta = checkpoint.capture(adapter, GuidedPolicy(7), session, bundle, state)
+    target = tmp_path / "data/restored"
+    target.mkdir()
+    (target / "manifest.json").write_text(json.dumps({
+        "source_sha256": meta["files"]["source.zip"], "mod_hashes": meta["mod_hashes"]}))
+    monkeypatch.setattr(checkpoint, "owned_root", lambda path: Path(path))
+    checkpoint.restore_context(bundle, target)
+    restored = sidecar_registry(target / "server/script-output", session.episode_id)
+    for role in records:
+        assert restored[role].read_bytes() == original[role].read_bytes()
+
+    original["science_feedstocks"].write_text(json.dumps({**records["science_feedstocks"], "episode_id": "foreign"}))
+    with pytest.raises(ValueError, match="scope"):
+        checkpoint.capture(adapter, GuidedPolicy(7), session, tmp_path / "data/invalid", state)
+
+
 class World:
     root = None
     extra_recipes = ()
