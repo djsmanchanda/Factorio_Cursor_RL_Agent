@@ -30,7 +30,7 @@ def test_real_extension_validator_reports_only_the_tested_candidate(monkeypatch,
         'iron-plate', 30, 36, origin_x=origin[0], origin_y=origin[1],
         current_variant=state.variant, target_variant=state.variant,
         vertical_mirror=state.vertical_mirror)
-    tile = sorted(builder.planned_footprint_tiles(plan) - builder._planned_removal_tiles(plan))[0]
+    tile = sorted(builder.planned_footprint_tiles(plan))[0]
     owners = {tile: ('medium-electric-pole', tile[0] + .5, tile[1] + .5)}
     before = copy.deepcopy(owners)
     monkeypatch.setattr(builder, 'assert_refinery_removals_owned', lambda *a: None)
@@ -152,7 +152,7 @@ def test_geometry_reuse_keeps_preflight_surveys_and_bills_live(monkeypatch, orig
         'iron-plate', 30, 36, origin_x=origin[0], origin_y=origin[1],
         current_variant=state.variant, target_variant=state.variant,
         vertical_mirror=state.vertical_mirror)
-    tile = sorted(builder.planned_footprint_tiles(delta) - builder._planned_removal_tiles(delta))[0]
+    tile = sorted(builder.planned_footprint_tiles(delta))[0]
     smelter_block._managed_extension_geometry.cache_clear()
     counts = {'ownership': 0, 'survey': 0}
     owner = ('medium-electric-pole', tile[0] + .5, tile[1] + .5)

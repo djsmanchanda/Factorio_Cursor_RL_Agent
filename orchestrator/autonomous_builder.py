@@ -1754,20 +1754,6 @@ def _tile_bounds(tiles: set[tuple[int, int]]) -> tuple[Point, Point]:
     return (float(min(xs)), float(min(ys))), (float(max(xs) + 1), float(max(ys) + 1))
 
 
-def _planned_removal_tiles(plan: dict) -> set[tuple[int, int]]:
-    """Tiles the same authorized delta retires before replacement placement."""
-    removed: set[tuple[int, int]] = set()
-    for phase in plan["phases"]:
-        for action in phase["actions"]:
-            if action.get("action_type") != "remove_entity":
-                continue
-            removed.update(footprint_tile_indices(
-                (action["position"]["x"], action["position"]["y"]),
-                ENTITY_FOOTPRINTS.get(action["entity"], 1),
-            ))
-    return removed
-
-
 def _planned_entity_positions(*plans: dict) -> set[tuple[str, float, float]]:
     """(entity, centre) identity of every entity a plan places.
 
