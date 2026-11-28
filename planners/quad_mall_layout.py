@@ -47,6 +47,7 @@ def generate_quad_mall_layout(
     inserter_type: str | None = None,
     support_inserter_type: str | None = None,
     include_substation: bool = True,
+    vertical_only: bool = False,
 ) -> dict:
     """Build one two-machine half of the four-machine cross module.
 
@@ -66,7 +67,7 @@ def generate_quad_mall_layout(
         ),
     }
     actions: list[dict] = []
-    if group == "top" and include_substation:
+    if not vertical_only and group == "top" and include_substation:
         actions.append({
             "action_type": "place_entity", "entity": "substation",
             "position": _position(center, (3.5, 2.5)),
@@ -77,18 +78,21 @@ def generate_quad_mall_layout(
             "logistic_sections": [section],
         })
     provider = _position(center, QUAD_MALL_PROVIDER_OFFSETS[group])
-    actions.append({
-        "action_type": "place_entity", "entity": "passive-provider-chest",
-        "position": provider,
-        "clear_inventory_limit": True,
-    })
+    if not vertical_only:
+        actions.append({
+            "action_type": "place_entity", "entity": "passive-provider-chest",
+            "position": provider,
+            "clear_inventory_limit": True,
+        })
     input_inserter = inserter_type or compact_input_inserter(
         machine, ingredients, amounts, craft_time,
     )
     output_inserter = inserter_type or compact_output_inserter(
         machine, product_amount, craft_time,
     )
-    for index, side in enumerate(QUAD_MALL_GROUP_MACHINES[group]):
+    for side in QUAD_MALL_GROUP_MACHINES[group]:
+        if vertical_only and side in {"west", "east"}:
+            continue
         machine_position = _position(center, QUAD_MALL_MACHINE_OFFSETS[side])
         machine_action = {
             "action_type": "place_ghost", "entity": machine,

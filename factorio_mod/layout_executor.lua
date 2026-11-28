@@ -555,10 +555,20 @@ local function configuration_precondition_error(surface, force, action)
     local function positive_integer(value)
       return type(value) == "number" and value > 0 and value < math.huge and value == math.floor(value)
     end
+    if exact_keys(expected, {unit_number=true}) then
+      if not positive_integer(expected.unit_number)
+        or (action.entity ~= "requester-chest" and action.entity ~= "passive-provider-chest") then
+        return "invalid_shape"
+      end
+      local target = find_exact_entity(surface, force, action.entity, action.position)
+      if not target or not target.valid then return "target_missing" end
+      if target.unit_number ~= expected.unit_number then return "unit_number_mismatch" end
+      return nil
+    end
     local comparators = { ["<"]=true, [">"]=true, ["="]=true, ["≥"]=true,
       ["≤"]=true, ["≠"]=true, [">="]=true, ["<="]=true, ["!="]=true }
     if not exact_keys(expected, {unit_number=true, recipe=true, logistic_condition=true,
-      circuit_enabled=true, requester=true}, {loan_retarget=true}) then return "invalid_shape" end
+      circuit_enabled=true, requester=true}, {loan_retarget=true, provider=true}) then return "invalid_shape" end
     local gate, requester = expected.logistic_condition, expected.requester
     if not positive_integer(expected.unit_number) or type(expected.recipe) ~= "string"
       or type(expected.circuit_enabled) ~= "boolean"
@@ -591,9 +601,11 @@ local function configuration_precondition_error(surface, force, action)
       or (expected.recipe ~= "" and (not recipe or recipe.name ~= expected.recipe)) then return "recipe_mismatch" end
     local behavior = entity.get_control_behavior()
     if gate ~= false and (not behavior or behavior.connect_to_logistic_network ~= true) then return "logistic_disabled" end
-    if not behavior or behavior.circuit_enable_disable ~= expected.circuit_enabled then return "circuit_enabled_mismatch" end
+    local circuit_enabled = false
+    if behavior then circuit_enabled = behavior.circuit_enable_disable end
+    if circuit_enabled ~= expected.circuit_enabled then return "circuit_enabled_mismatch" end
     if gate == false then
-      if behavior.connect_to_logistic_network ~= false then return "logistic_condition_mismatch" end
+      if behavior and behavior.connect_to_logistic_network ~= false then return "logistic_condition_mismatch" end
     else
       local condition = behavior.logistic_condition
       condition = condition and (condition.condition or condition)
@@ -619,6 +631,23 @@ local function configuration_precondition_error(surface, force, action)
     if #groups ~= #requester.groups then return "requester_groups_mismatch" end
     for index, group in ipairs(groups) do
       if group ~= requester.groups[index] then return "requester_groups_mismatch" end
+    end
+    local provider = expected.provider
+    if provider ~= nil then
+      if not exact_keys(provider, {position=true, unit_number=true})
+        or not positive_integer(provider.unit_number)
+        or not exact_keys(provider.position, {x=true, y=true})
+        or type(provider.position.x) ~= "number" or type(provider.position.y) ~= "number" then
+        return "invalid_shape"
+      end
+      local output = find_exact_entity(surface, force, "passive-provider-chest", provider.position)
+      if not output or not output.valid or output.unit_number ~= provider.unit_number then
+        return "provider_mismatch"
+      end
+      local wired = action.chest_gate and action.chest_gate.chest
+      if wired and (wired.x ~= provider.position.x or wired.y ~= provider.position.y) then
+        return "provider_mismatch"
+      end
     end
     local loan = expected.loan_retarget
     if loan ~= nil then
@@ -1253,7 +1282,7 @@ local function execute_build_plan(authorization, build_plan)
   return counts
 end
 commands.add_command("layout_executor_capabilities", "Read executor protocol capabilities.", function()
-  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1}')
+  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1}')
 end)
 
 commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with explicit positions on planner-sandbox.", function(command)

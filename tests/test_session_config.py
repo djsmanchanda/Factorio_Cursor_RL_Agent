@@ -13,7 +13,7 @@ from training.laya_clean_runner import Settings
 # Every lever wired from Settings.ops_<name> into the session, all default-off.
 HEAD_LEVERS = (
     "ac_loan_unlocks_slots", "oil_kit_caps", "kit_loan_promotion", "ac_consumer_batch", "engine_batch",
-    "ladder_placed_rungs", "ac_kit_promotion", "fast_loan_poll", "post_ac_finite_batch",
+    "ladder_placed_rungs", "ac_kit_promotion", "fast_loan_poll", "post_ac_finite_batch", "quad_mall_packing",
     "loan_input_recovery", "no_hidden_extend_substitution", "expose_chemical_ladder_rungs",
     "power_shortfall_unlocks_power_district", "steel_demand_unlocks_promotion", "expandable_mall_grid",
     "release_placed_mall_bill", "dependency_depth_reservations", "per_packet_oil_precheck",

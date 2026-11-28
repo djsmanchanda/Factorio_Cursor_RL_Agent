@@ -83,13 +83,17 @@ class CompactCellClaim:
     def __post_init__(self) -> None:
         position, group = self.allocation
         if (len(position) != 2 or not all(type(value) in (int, float) and math.isfinite(value) for value in position)
-                or group not in {"top", "bottom", "left", "right"}
+                or group not in {"top", "bottom", "left", "right", "north", "south"}
                 or type(self.demand_slot) is not bool or type(self.dispatch_started) is not bool):
             raise MaterialReservationError("Invalid compact mall cell claim")
 
     @property
     def quad(self) -> bool:
         return self.allocation[1] in {"top", "bottom"}
+
+    @property
+    def packed_quad(self) -> bool:
+        return self.allocation[1] in {"north", "south"}
 
     def to_dict(self) -> dict:
         position, group = self.allocation

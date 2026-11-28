@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-ladder-post-ac-finite-batch-quad-mall-packing",
+  "description": "Adds only ops_quad_mall_packing to the post-AC finite-batch control. Fund and place individual vertical producers around the two seed requester centers when their exact horizontal transfers, shared provider headroom and footprint are verified.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_quad_mall_packing": true
+  }
+}

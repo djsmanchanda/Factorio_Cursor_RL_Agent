@@ -729,7 +729,7 @@ def restore_bootstrap_loan_plan(
 
 def promote_bootstrap_loan_plan(
     loan: MallBootstrapLoan, *, stock_target: int,
-    clear_original_groups: bool = False,
+    clear_original_groups: bool = False, chest_gate_target: int | None = None,
 ) -> dict:
     """Keep a completed borrowed cell as the permanent target producer.
 
@@ -784,6 +784,8 @@ def promote_bootstrap_loan_plan(
                 "logistic_condition": stock_gate(
                     loan.target_item, max(1, stock_target),
                 ),
+                **({"chest_gate": chest_gate(loan.target_item, loan.provider_position, chest_gate_target)}
+                   if chest_gate_target is not None else {}),
             },
             _as_configuration(provider),
         ],

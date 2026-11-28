@@ -12,16 +12,19 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from orchestrator import live_base, resource_patches
+from orchestrator.configuration_preconditions import supports_guarded_configuration
+from orchestrator.construction_stock import FALLBACK_STACK_SIZE
 from orchestrator.extraction_transport import planned_footprint_tiles
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import active_material_ledger, plan_material_bill
 from orchestrator.stage_services import StuckError, _submit, extend_power
 from planners.infrastructure_geometry import footprint_tile_indices
-from planners.mall_layout import generate_paired_mall_layout, recipe_group_name
+from planners.mall_layout import generate_paired_mall_layout, recipe_group_name, recipe_logistic_section
 from planners.plan_validation import ENTITY_FOOTPRINTS
 from planners.quad_mall_layout import (
     DENSE_MALL_MODULE_OFFSETS,
     QUAD_MALL_GROUP_MACHINES, QUAD_MALL_MACHINE_OFFSETS,
+    QUAD_MALL_PROVIDER_OFFSETS,
     generate_quad_mall_layout,
 )
 from planners.infrastructure import POLE_SPECS
@@ -29,11 +32,14 @@ from planners.infrastructure_geometry import footprint_tile_indices
 from planners.plan_validation import (
     ENTITY_FOOTPRINTS, actions, occupied_tile_indices, validate_no_collisions,
 )
-from planners.recipe_data import LINE_RECIPES
-from planners.stock_gating import stock_gate
+from planners.recipe_data import ITEM_STACK_SIZES, LINE_RECIPES
+from planners.stock_gating import COMPARATORS, chest_gate, stock_gate
 from tools.rcon_client import RconClient, RconError
 
 Point = tuple[float, float]
+_PACKED_QUAD_SIDES = {"north": ("top", "left"), "south": ("bottom", "right")}
+_PACKED_QUAD_PRODUCT_STACKS = 10
+_PACKED_QUAD_FREE_STACKS = _PACKED_QUAD_PRODUCT_STACKS + 2  # output already in flight
 # Keep two tiles between adjacent machine footprints while removing the old
 # five-tile horizontal and four-tile vertical dead space.  The 2x2 substation
 # still clears the next row at six tiles; five would overlap the lower-row
@@ -184,7 +190,28 @@ def mall_slot_count(
         for left, right, _requester in states.values()
         for recipe in (left, right)
     )
-    return paired + quad_mall_slot_count(client, surface, reference_point)
+    from orchestrator.autonomous_builder import _session_lever
+
+    if not _session_lever("quad_mall_packing"):
+        return paired + quad_mall_slot_count(client, surface, reference_point)
+    # The first two modules' horizontal positions are already in the paired
+    # survey. Count their individual vertical additions, and old standalone
+    # quads, once each.
+    if not callable(getattr(client, "command", None)):
+        return paired
+    extra = [
+        compact_cell_machine_positions((center, side))[0]
+        for center in dense_mall_module_centers(reference_point)[:2] for side in _PACKED_QUAD_SIDES
+    ]
+    standalone = dense_mall_module_centers(reference_point)[2]
+    extra.extend((standalone[0] + dx, standalone[1] + dy) for dx, dy in QUAD_MALL_MACHINE_OFFSETS.values())
+    xs, ys = zip(*extra)
+    records = live_base.area_entity_records(
+        client, surface, "player", (min(xs) - 1, min(ys) - 1), (max(xs) + 1, max(ys) + 1),
+    )
+    occupied = {tuple(entity["position"]) for entity in records
+                if (entity.get("ghost_name") or entity["name"]) in live_base.ASSEMBLER_TIERS}
+    return paired + len(occupied.intersection(extra))
 
 
 def quad_mall_center(reference_point: Point) -> Point:
@@ -440,6 +467,11 @@ def mall_slot_uses_shared_provider(
     reference_point: Point,
 ) -> bool:
     """Whether this slot belongs to a cell whose two halves share output."""
+    from orchestrator.autonomous_builder import _session_lever
+    if _session_lever("quad_mall_packing") and packed_quad_partner(
+        client, surface, machine_position, reference_point,
+    ):
+        return True
     located = locate_mall_cell(machine_position, reference_point)
     if located is None:
         return False
@@ -995,8 +1027,13 @@ def mall_grid_reserved_tiles(reference_point: Point) -> set[tuple[int, int]]:
     """
     from orchestrator import session_semantics
     if session_semantics.integrate_behavior("mall_grid_reserved_tiles"):
-        # Operation-session semantics: integrate reserves nothing for future
-        # slots; its coverage and power route only around built entities.
+        from orchestrator.autonomous_builder import _session_lever
+        if _session_lever("quad_mall_packing"):
+            return set().union(*(
+                planned_footprint_tiles(_packed_quad_hardware("iron-gear-wheel", (center, side),
+                                                             "assembling-machine-1"))
+                for center in dense_mall_module_centers(reference_point)[:2] for side in _PACKED_QUAD_SIDES
+            ))
         return set()
     reserved = set(seed_expansion_reserved_tiles(reference_point))
     reserved |= footprint_tile_indices(seed_shared_substation(reference_point), 2)
@@ -1188,12 +1225,306 @@ def _slot_position(origin: tuple[int, int], side: str) -> Point:
 
 def compact_cell_machine_positions(allocation: tuple[Point, str]) -> tuple[Point, ...]:
     position, group = allocation
+    if group in _PACKED_QUAD_SIDES:
+        dx, dy = QUAD_MALL_MACHINE_OFFSETS[group]
+        return ((position[0] + dx, position[1] + dy),)
     if group in QUAD_MALL_GROUP_MACHINES:
         x, y = position
         return tuple((x + dx, y + dy) for dx, dy in (
             QUAD_MALL_MACHINE_OFFSETS[side] for side in QUAD_MALL_GROUP_MACHINES[group]
         ))
     return (_slot_position(position, group),)
+
+
+def packed_quad_chest_cap(recipe: str) -> int:
+    """Give each product its own ten-stack budget in the 48-slot provider."""
+    return min(1000, _PACKED_QUAD_PRODUCT_STACKS * ITEM_STACK_SIZES.get(recipe, FALLBACK_STACK_SIZE))
+
+
+def packed_quad_provider(allocation: tuple[Point, str]) -> Point:
+    center, side = allocation
+    dx, dy = QUAD_MALL_PROVIDER_OFFSETS[_PACKED_QUAD_SIDES[side][0]]
+    return (center[0] + dx, center[1] + dy)
+
+
+def packed_quad_allocation(machine_position: Point, reference_point: Point) -> tuple[Point, str] | None:
+    for center in dense_mall_module_centers(reference_point)[:2]:
+        for side in _PACKED_QUAD_SIDES:
+            allocation = (center, side)
+            if compact_cell_machine_positions(allocation) == (machine_position,):
+                return allocation
+    return None
+
+
+def owned_packed_quad_allocation(client, surface, recipe, machine_position, reference_point):
+    allocation = packed_quad_allocation(machine_position, reference_point)
+    if allocation is None:
+        return None
+    center, side = allocation
+    if recipe_group_name(recipe, side) in live_base.requester_logistic_groups(client, surface, center):
+        return allocation
+    return None
+
+
+def packed_quad_partner(
+    client: RconClient, surface: str, machine_position: Point, reference_point: Point,
+) -> bool:
+    """Protect a seed horizontal provider when a vertical transfer uses it."""
+    for origin in _cell_origins(reference_point)[:2]:
+        for vertical, (_group, horizontal) in _PACKED_QUAD_SIDES.items():
+            if _slot_position(origin, horizontal) == machine_position:
+                point = (origin[0] + 4.5, origin[1] + 1.5 + (-3 if vertical == "north" else 3))
+                entity = live_base.entity_at(client, surface, point)
+                return bool(entity and (entity.get("ghost_name") or entity["name"]) == "long-handed-inserter")
+    return False
+
+
+def _packed_quad_hardware(recipe: str, allocation: tuple[Point, str], machine: str) -> dict:
+    center, side = allocation
+    spec = LINE_RECIPES[recipe]
+    plan = generate_quad_mall_layout(
+        recipe, machine, spec["ingredients"], spec["amounts"], center,
+        _PACKED_QUAD_SIDES[side][0], craft_time=spec["craft_time"],
+        product_amount=spec.get("product_amount", 1), set_recipe=False, vertical_only=True,
+    )
+    phase = plan["phases"][0]
+    phase["name"] = f"packed_quad_mall_{recipe}_{side}"
+    for action in phase["actions"]:
+        action["action_type"] = "place_ghost"
+    return plan
+
+
+def packed_quad_project_bill(recipe: str, allocation: tuple[Point, str], machine: str) -> dict[str, int]:
+    bill = Counter(plan_material_bill(_packed_quad_hardware(recipe, allocation, machine)))
+    bill.update(compact_mall_first_craft(recipe))
+    return dict(sorted(bill.items()))
+
+
+def _packed_quad_host(client, surface, force, allocation, *, installed_machine=None) -> dict | None:
+    """Read the built horizontal transfer, request ownership and physical provider stock."""
+    center, side = allocation
+    _, horizontal = _PACKED_QUAD_SIDES[side]
+    x, y = center
+    dx = -1 if horizontal == "left" else 1
+    p = packed_quad_provider(allocation)
+    sign = -1 if side == "north" else 1
+    targets = json.dumps([center, p, (x + dx * 3, y), (x + dx, y), (x + dx, p[1]),
+                          (x, y + 5 * sign), (x, y + 2 * sign), (x, y + 3 * sign)])
+    vertical = (
+        "local v,vi,vo=at(6),at(7),at(8);"
+        f"if not (v and v.name=={json.dumps(installed_machine)} and not v.get_recipe() "
+        "and vi and vi.name=='long-handed-inserter' and vi.pickup_target==c and vi.drop_target==v "
+        "and vo and vo.name=='long-handed-inserter' and vo.pickup_target==v and vo.drop_target==p) "
+        "then rcon.print('{}');return end;"
+        if installed_machine is not None else ""
+    )
+    guard_snapshot = (
+        "local function snapshot(e) "
+        "local b=e.get_control_behavior();local circuit=false;local gate=false;"
+        "if b then circuit=b.circuit_enable_disable;"
+        "if b.connect_to_logistic_network==true then "
+        "local c=b.logistic_condition;c=c and (c.condition or c);local sig=c and c.first_signal;"
+        "if not sig or (sig.type and sig.type~='item') or (sig.quality and sig.quality~='normal') "
+        "or c.second_signal then return nil end;"
+        "gate={signal=sig.name,comparator=c.comparator,constant=c.constant};"
+        "elseif b.connect_to_logistic_network~=false then return nil end end;"
+        "return {unit_number=e.unit_number,circuit_enabled=circuit,logistic_condition=gate} end;"
+        "out.standing=snapshot(m);out.vertical=snapshot(v);"
+        "out.requester_unit=c.unit_number;out.provider_unit=p.unit_number;"
+        if installed_machine is not None else ""
+    )
+    lua = (
+        f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
+        f"local points=helpers.json_to_table([=[{targets}]=]);"
+        "local function at(i) for _,e in pairs(s.find_entities_filtered{"
+        "position=points[i],radius=0.01,force=f}) do "
+        "if e.type~='entity-ghost' and e.type~='logistic-robot' and e.type~='construction-robot' "
+        "and not e.to_be_deconstructed() then return e end end end;"
+        "local c,p,m,i,o=at(1),at(2),at(3),at(4),at(5);local out={};"
+        "if c and c.name=='requester-chest' and p and p.name=='passive-provider-chest' "
+        "and m and m.type=='assembling-machine' and i and i.type=='inserter' "
+        "and o and o.type=='inserter' and i.pickup_target==c and i.drop_target==m "
+        "and o.pickup_target==m and o.drop_target==p then "
+        + vertical +
+        "local r=m.get_recipe();if r then "
+        "local inv=p.get_inventory(defines.inventory.chest);"
+        "out={recipe=r.name,machine=m.name,position={m.position.x,m.position.y},"
+        "groups={},contents={},free=inv.count_empty_stacks()};local sections=c.get_logistic_sections();"
+        "if sections then for _,section in pairs(sections.sections) do "
+        "if section.valid and section.group and section.group~='' then "
+        "out.groups[#out.groups+1]=section.group end end end;"
+        "for _,item in pairs(inv.get_contents()) do "
+        "out.contents[item.name]=(out.contents[item.name] or 0)+item.count end;"
+        + guard_snapshot +
+        "end end;"
+        "rcon.print(helpers.table_to_json(out))"
+    )
+    try:
+        host = json.loads(live_base.run_silent_command(client, lua))
+    except (ValueError, RconError):
+        return None
+    if not isinstance(host, dict):
+        return None
+    groups = host.get("groups")
+    contents = host.get("contents") or {}
+    if (isinstance(host.get("recipe"), str) and host["recipe"] in LINE_RECIPES
+            and host.get("machine") in live_base.ASSEMBLER_TIERS
+            and isinstance(groups, list) and all(isinstance(group, str) for group in groups)
+            and isinstance(contents, dict) and all(type(n) is int and n > 0 for n in contents.values())
+            and type(host.get("free")) is int and host["free"] >= _PACKED_QUAD_FREE_STACKS
+            and host.get("position") == [x + dx * 3, y]
+            and recipe_group_name(host["recipe"], horizontal) in groups
+            and not any(group.startswith("mall-bootstrap:") for group in groups)):
+        return {**host, "contents": contents}
+    return None
+
+
+def preview_packed_quad_allocation(
+    client: RconClient, surface: str, force: str, recipe: str, reference_point: Point,
+    machine: str, *, required_allocation: tuple[Point, str] | None = None,
+) -> tuple[Point, str] | None:
+    """Prefer additive, legal expansions of the two seed requesters."""
+    if not supports_guarded_configuration(client, "container_configuration_preconditions"):
+        return None
+    ledger = active_material_ledger()
+    for center in dense_mall_module_centers(reference_point)[:2]:
+        for side in _PACKED_QUAD_SIDES:
+            candidate = (center, side)
+            if required_allocation not in (None, candidate):
+                continue
+            if ledger is not None and any(
+                ledger.project_is_active(project.project_id) and project.target_item != recipe
+                and project.compact_cell is not None and project.compact_cell.allocation == candidate
+                for project in ledger.projects.values()
+            ):
+                continue
+            plan = _packed_quad_hardware(recipe, candidate, machine)
+            if any(live_base.entity_at(
+                client, surface, (action["position"]["x"], action["position"]["y"]),
+            ) is not None for action in actions(plan)):
+                continue
+            if not _mall_footprints_clear(client, surface, force, plan):
+                continue
+            tiles = planned_footprint_tiles(plan)
+            xs, ys = zip(*tiles)
+            if resource_patches.box_has_reserved_patch(
+                client, surface, (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1),
+            ):
+                continue
+            host = _packed_quad_host(client, surface, force, candidate)
+            if (host is not None and host["recipe"] != recipe
+                    and set(host["contents"]) <= {host["recipe"]}
+                    and host["contents"].get(host["recipe"], 0) <= packed_quad_chest_cap(host["recipe"])
+                    and not any(group.endswith(f":{side}") for group in host["groups"])):
+                return candidate
+    return None
+
+
+def _configure_packed_quad(
+    client, bridge, surface, force, recipe, allocation, machine, stock_gate_target,
+    request_multiplier_override, emit,
+) -> bool:
+    """Configure only built transfers and both producers on the same provider."""
+    host = _packed_quad_host(client, surface, force, allocation, installed_machine=machine)
+    if host is None or host["recipe"] == recipe or set(host["contents"]) - {host["recipe"]}:
+        return False
+    if not all(type(host.get(name)) is int and host[name] > 0 for name in ("requester_unit", "provider_unit")):
+        return False
+    for name in ("standing", "vertical"):
+        observed = host.get(name)
+        if (not isinstance(observed, dict) or type(observed.get("unit_number")) is not int
+                or observed["unit_number"] < 1 or type(observed.get("circuit_enabled")) is not bool):
+            return False
+        gate = observed.get("logistic_condition")
+        if gate is not False and (not isinstance(gate, dict) or not gate.get("signal")
+                                  or gate.get("comparator") not in COMPARATORS
+                                  or type(gate.get("constant")) is not int):
+            return False
+    center, side = allocation
+    provider = packed_quad_provider(allocation)
+    (position,) = compact_cell_machine_positions(allocation)
+    point = lambda xy: dict(zip(("x", "y"), xy))
+    spec = LINE_RECIPES[recipe]
+    section = recipe_logistic_section(
+        recipe, spec["ingredients"], spec["amounts"], machine=machine,
+        craft_time=spec["craft_time"], consumer=side, multiplier_override=request_multiplier_override,
+    )
+    if any(group.endswith(f":{side}") and group != section["group"] for group in host["groups"]):
+        return False
+    requester_guard = {"entity": "requester-chest", "position": point(center),
+                       "unit_number": host["requester_unit"], "groups": sorted(host["groups"])}
+    provider_guard = {"position": point(provider), "unit_number": host["provider_unit"]}
+    vertical_action = {
+        "action_type": "configure_entity", "entity": machine, "position": point(position),
+        "recipe": recipe, "chest_gate": chest_gate(recipe, provider, packed_quad_chest_cap(recipe)),
+        "configuration_preconditions": {**host["vertical"], "recipe": "",
+                                        "requester": requester_guard, "provider": provider_guard},
+    }
+    if stock_gate_target is not None:
+        vertical_action["logistic_condition"] = stock_gate(recipe, stock_gate_target)
+    phase = f"packed_quad_mall_configure_{recipe}_{side}"
+    plan = {"surface": surface, "force": force, "phases": [{"name": phase, "actions": [
+        {"action_type": "configure_entity", "entity": host["machine"], "position": point(host["position"]),
+         "chest_gate": chest_gate(host["recipe"], provider, packed_quad_chest_cap(host["recipe"])),
+         "configuration_preconditions": {**host["standing"], "recipe": host["recipe"],
+                                         "requester": requester_guard, "provider": provider_guard}},
+        {"action_type": "configure_entity", "entity": "passive-provider-chest", "position": point(provider),
+         "clear_inventory_limit": True, "configuration_preconditions": {"unit_number": host["provider_unit"]}},
+        vertical_action,
+        # Both assembler guards describe the pre-write requester sections.
+        {"action_type": "configure_entity", "entity": "requester-chest", "position": point(center),
+         "logistic_sections": [section], "configuration_preconditions": {"unit_number": host["requester_unit"]}},
+    ]}]}
+    try:
+        _submit(client, bridge, surface, plan, phase, emit)
+    except StuckError as error:
+        blockers = (error.details or {}).get("blockers", ())
+        if blockers and all(str(blocker.get("reason", "")).startswith(
+            "configuration_precondition_failed:"
+        ) for blocker in blockers):
+            return False
+        raise
+    emit(f"  QUAD MALL PACKED (ops_quad_mall_packing): {recipe} at {position} "
+         f"shares requester {center} and provider {provider} with {host['recipe']}")
+    return True
+
+
+def build_packed_quad_stage(
+    client, bridge, surface, force, recipe, ingredient_sources, reference_point, bring_stage_up, emit,
+    *, allocation, machine, stock_gate_target, request_multiplier_override, reservation_owner,
+    resuming=False,
+) -> Point:
+    """Place the three funded ghosts, then configure the live shared cell."""
+    center, _side = allocation
+    plan = _packed_quad_hardware(recipe, allocation, machine)
+    plan["surface"], plan["force"] = surface, force
+    if resuming:
+        if (not supports_guarded_configuration(client, "container_configuration_preconditions")
+                or _packed_quad_host(client, surface, force, allocation) is None
+                or not _mall_footprints_clear(client, surface, force, plan)):
+            _defer_compact_allocation(recipe, allocation)
+        status = live_base.plan_construction_status(client, surface, force, plan)
+        if status["unplaced"]:
+            _submit(client, bridge, surface, plan, plan["phases"][0]["name"], emit,
+                    reservation_owner=reservation_owner, require_funded=True)
+    else:
+        if preview_packed_quad_allocation(client, surface, force, recipe, reference_point, machine,
+                                         required_allocation=allocation) is None:
+            _defer_compact_allocation(recipe, allocation)
+        _submit(client, bridge, surface, plan, plan["phases"][0]["name"], emit,
+                reservation_owner=reservation_owner, require_funded=True)
+    (position,) = compact_cell_machine_positions(allocation)
+    provider = packed_quad_provider(allocation)
+    area = ((position[0] - 2, min(position[1], provider[1]) - 2),
+            (position[0] + 2, max(position[1], provider[1]) + 2))
+    bring_stage_up(client, bridge, surface, force, plan["phases"][0]["name"],
+                   center, area, seed_shared_substation(reference_point), [position], emit,
+                   logistic_chest_positions=[*ingredient_sources.values(), center, provider],
+                   reserved_tiles=mall_grid_reserved_tiles(reference_point))
+    if not _configure_packed_quad(client, bridge, surface, force, recipe, allocation, machine,
+                                  stock_gate_target, request_multiplier_override, emit):
+        _defer_compact_allocation(recipe, allocation)
+    return provider
 
 
 def _related(existing_recipe: str | None, recipe: str) -> bool:
@@ -1478,9 +1809,29 @@ def refresh_paired_mall_requests(
     machine_name: str | None = None,
 ) -> bool:
     """Migrate complete paired cells to one request section per machine."""
+    from orchestrator.autonomous_builder import _session_lever
+
     spec = LINE_RECIPES[recipe]
     requesters: dict[Point, dict] = {}
     for machine_position in machine_positions:
+        packed = (_session_lever("quad_mall_packing") and owned_packed_quad_allocation(
+            client, surface, recipe, machine_position, reference_point,
+        ))
+        if packed:
+            position, side = packed
+            action = {
+                "action_type": "configure_entity", "entity": "requester-chest",
+                "position": {"x": position[0], "y": position[1]},
+                "logistic_sections": [recipe_logistic_section(
+                    recipe, spec["ingredients"], spec["amounts"],
+                    machine=machine_name or spec["machine"], craft_time=spec["craft_time"],
+                    consumer=side, multiplier_override=request_multiplier_override,
+                )],
+            }
+            requesters.setdefault(position, {**action, "logistic_sections": []})[
+                "logistic_sections"
+            ].extend(action["logistic_sections"])
+            continue
         located = locate_mall_cell(machine_position, reference_point)
         if located is None:
             continue
