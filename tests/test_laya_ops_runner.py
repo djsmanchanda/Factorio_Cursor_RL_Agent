@@ -835,3 +835,35 @@ def test_rocket_progression_variants_offer_the_shared_operation(tmp_path, family
                   measure_ticks=300, seed=1, run_id="rocket", session=session, settings=settings)
     assert session.calls == [(family, {"silo_unit": 7, **({"selection": "live-selection"} if family == "rocket_feed" else {})})]
     assert family in summary["effective_mission"]["optional_operations"]
+
+def test_output_pressure_variant_preserves_options_and_only_reweights_the_blocked_plate():
+    from training.laya_clean_runner import ROOT
+    from training.laya_guided_policy import load_preferences
+    from training.laya_variants import apply, load_variant
+
+    arms = ROOT / "docs/rl/laya_variants"
+    control = load_variant(arms / "ops-dedicated-science-lines.json")
+    treatment = load_variant(arms / "ops-dedicated-science-output-pressure.json")
+    assert control["settings"] == treatment["settings"]
+    base_rule = next(r for r in json.loads((ROOT / control["catalog"]).read_text())["rules"]
+                     if r["rule_id"] == "mission.ops-extend")
+    changed = treatment["catalog_patch"][base_rule["rule_id"]]["prefer"]
+    assert changed[:-1] == base_rule["prefer"]
+    def policy(arm):
+        settings, _, _ = apply(arm)
+        return GuidedPolicy(5, preferences=load_preferences(ROOT / settings.catalog))
+
+    policies = [policy(arm) for arm in (control, treatment)]
+    foundations = [{"ok": True, "operation": "foundation", "params": {"recipe": p}}
+                   for p in ("iron-plate", "copper-plate")]
+    for condition in ("output_blocked", "under_capacity", "input_starved", "unmeasured"):
+        board = {"needs": [{"item": "iron-plate", "condition": condition},
+                           {"item": "copper-plate", "condition": "short"}]}
+        menu = compile_options(board, foundations)
+        state = {"guidelines": [base_rule], "observation_digest": {"factory_status": {"needs": []}}}
+        before, after = [{row["option_id"]: row["weight"] for row in arm.distribution(state, menu)}
+                         for arm in policies]
+        expected = dict(before)
+        if condition == "output_blocked":
+            expected["op.extend.iron-plate"] *= 0.2
+        assert after == expected
