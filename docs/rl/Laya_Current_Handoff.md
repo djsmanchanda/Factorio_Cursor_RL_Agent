@@ -27,8 +27,8 @@
 - **Disposable host and inputs.** Controller A owns future Miniship cohorts.
   At 05:16 IST it verified one qualified local 2.1.25 build 88022
   C6-v4 factory, `laya-59c53c0c75f041c987e56e2680c9c205`, at tick
-  528350. Four reloads are evidence for that one factory. Starship is on
-  hold. Check the controller queue, physical predecessor closure and each
+  528350. Four reloads are evidence for that one factory. Starship was on
+  hold at the audit cutoff. Check the controller queue, physical predecessor closure and each
   validation decision before interpreting any continuation as released.
   [Controller input and queue receipt](../../data/laya-orchestration/miniship-2125-20261128/purple-science-planning-handoff-20261128.md)
 - **Cohort sizing.** A two-arm comparison uses 120 jobs, three arms 150,
@@ -61,6 +61,20 @@ working status by lab ID and tick, with force-wide consumption recorded
 separately. The queue has one qualified C6 factory. A second independent
 capture and exact reload are documented for the next authorized C0 opportunity.
 [Controller follow-up](../../data/laya-orchestration/miniship-2125-20261128/purple-science-planning-handoff-20261128.md#follow-up-for-the-first-different-c6-factory)
+
+## Starship resumed on 2026-11-28
+
+The user authorized up to 30 concurrent disposable worlds. Controller B
+verified the adaptive ceiling and independently reloaded C6-v4 generation
+`laya-424e4455968e45fa92325800a4434c08` on build 88022 at tick 592087.
+Its creator seed 97100 differs from Miniship's 97102. Both factories share
+the same C0 starter map.
+
+At 12:22 IST four of the 18 purple pipe-transfer validation jobs were
+running and 14 were queued. The arms share revision `849c7133` and use
+nine matched seed pairs, 98501–98509. Controller B owns the terminal
+native review before continuation. Controller A retains the Miniship
+freezes and reviews. [Qualification and launch receipt](../../data/laya-orchestration/weekly-structural-20261128/starship-independent-origin/purple-independent-origin-receipt-20261128.json)
 
 ## Where to read
 
