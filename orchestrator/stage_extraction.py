@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections import OrderedDict
 from copy import deepcopy
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -159,15 +160,29 @@ def route_budget_failure(
     return None
 NEW_MINE_MAX_CANDIDATES = 300
 SECOND_COLLECTOR_MAX_ROWS = 8
+_SECOND_COLLECTOR_RECHECK_SECONDS = 60
+_SECOND_COLLECTOR_FAILURE_LIMIT = 16
 RESERVED_ADDITIONAL_DRILLS = 20
 RESERVED_PAIR_COLUMNS = extraction_state.RESERVED_PAIR_COLUMNS
 REFINERY_SITE_CLEARANCE_TILES = 10.0
 _NEW_DIRECT_MINE_CACHE: dict[tuple[object, ...], tuple[Point, int, dict, Point]] = {}
 
 
+@dataclass(frozen=True)
+class _CollectorRowFailure:
+    inputs: tuple[object, ...]
+    geometry: str
+    reason: str
+    checked_at: float
+
+
+_SECOND_COLLECTOR_ROW_FAILURES: OrderedDict[tuple[int, str, str], _CollectorRowFailure] = OrderedDict()
+
+
 def clear_new_mine_cache() -> None:
     """Forget read-only site surveys at the start of an episode controller."""
     _NEW_DIRECT_MINE_CACHE.clear()
+    _SECOND_COLLECTOR_ROW_FAILURES.clear()
     extraction_state.clear_growth_limits()
 
 
@@ -176,13 +191,10 @@ def invalidate_new_mine_cache(
 ) -> None:
     """Invalidate site choices after construction changes extraction occupancy."""
     client_id = id(client)
-    stale = [
-        key for key in _NEW_DIRECT_MINE_CACHE
-        if key[0] == client_id and key[1] == surface
-        and (ore is None or key[2] == ore)
-    ]
-    for key in stale:
-        _NEW_DIRECT_MINE_CACHE.pop(key, None)
+    for cache in (_NEW_DIRECT_MINE_CACHE, _SECOND_COLLECTOR_ROW_FAILURES):
+        for key in list(cache):
+            if key[:2] == (client_id, surface) and (ore is None or key[2] == ore):
+                cache.pop(key)
 
 
 class PendingSystemDeferred(WorkStateSignal):
@@ -311,14 +323,27 @@ def adjacent_mine_row_state(
     return "missing"
 
 
+def _mining_origin_bounds(
+    patch_min: Point, patch_max: Point, machine_count: int,
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    return (
+        (math.floor(patch_min[0]) - 3 * machine_count + 1, math.floor(patch_min[1]) + 1),
+        (math.floor(patch_max[0]), math.floor(patch_max[1]) + 3),
+    )
+
+
+def _mining_row_box(origin: Point, columns: int) -> tuple[Point, Point]:
+    x, y = origin
+    return (x - 6, y - 5), (x + columns * 3 + 4, y + 7)
+
+
 def candidate_mining_origins(
     preferred: Point, patch_min: Point, patch_max: Point, machine_count: int,
 ) -> list[Point]:
     """Integer row origins whose drill footprints can overlap the patch box."""
-    min_x = math.floor(patch_min[0]) - (3 * machine_count) + 1
-    max_x = math.floor(patch_max[0])
-    min_y = math.floor(patch_min[1]) + 1
-    max_y = math.floor(patch_max[1]) + 3
+    (min_x, min_y), (max_x, max_y) = _mining_origin_bounds(
+        patch_min, patch_max, machine_count,
+    )
     origins = [
         (float(x), float(y))
         for x in range(min_x, max_x + 1)
@@ -353,14 +378,11 @@ def choose_mining_origin(
     ):
         if allowed_origins is not None and origin not in allowed_origins:
             continue
-        ox, oy = origin
         total_columns = machine_count + reserved_pair_columns
         probes += 1
         if probes > max_area_probes:
             return None
-        if not area_is_clear(
-            (ox - 6, oy - 5), (ox + total_columns * 3 + 4, oy + 7)
-        ):
+        if not area_is_clear(*_mining_row_box(origin, total_columns)):
             continue
         if footprint_has_resource(
             paired_mining_drill_positions(origin, total_columns)
@@ -376,14 +398,11 @@ def _supported_pair_reserve(
     footprint_has_resource: Callable[[list[Point]], bool],
 ) -> int:
     """Largest contiguous future corridor supported by this exact patch slice."""
-    ox, oy = origin
     low, high, best = 0, maximum, 0
     while low <= high:
         candidate = (low + high) // 2
         total_columns = row_drill_count + candidate
-        fits = area_is_clear(
-            (ox - 6, oy - 5), (ox + total_columns * 3 + 4, oy + 7),
-        ) and footprint_has_resource(
+        fits = area_is_clear(*_mining_row_box(origin, total_columns)) and footprint_has_resource(
             paired_mining_drill_positions(origin, total_columns)
         )
         if fits:
@@ -421,17 +440,13 @@ def choose_mining_origin_with_reserve(
     for origin in candidate_mining_origins(
         preferred, patch_min, patch_max, machine_count,
     ):
-        ox, oy = origin
-        if excluded_box is not None and excluded_box(
-            (ox - 6, oy - 5), (ox + machine_count * 3 + 4, oy + 7),
-        ):
+        box = _mining_row_box(origin, machine_count)
+        if excluded_box is not None and excluded_box(*box):
             continue
         probes += 1
         if probes > max_candidates:
             break
-        if not area_is_clear(
-            (ox - 6, oy - 5), (ox + machine_count * 3 + 4, oy + 7),
-        ):
+        if not area_is_clear(*box):
             continue
         if not footprint_has_resource(
             paired_mining_drill_positions(origin, machine_count),
@@ -651,8 +666,8 @@ def _second_collector(
     def unbuildable(cause: str, reason: str, **extra: object) -> DistrictExpansionUnbuildable:
         return DistrictExpansionUnbuildable(
             f"The owned {ore} resource district at {owned.output} has no "
-            "buildable straight, parallel or second collector in the attempted search for the next "
-            f"six-drill checkpoint: {reason}",
+            "buildable straight, parallel or second collector in the attempted search "
+            f"for {requested} additional drills: {reason}",
             cause=cause,
             details={"causes": {**causes, "second": cause}, **extra},
         )
@@ -665,6 +680,33 @@ def _second_collector(
         raise unbuildable("no_second_site", "no live link planner was supplied")
     owned_tiles = owned_collector_tiles(owned)
     blocked = frozenset(reserved_tiles) | owned_tiles
+    row_pairs = min(
+        max(1, requested // 2),
+        math.floor((patch.maximum[0] - patch.minimum[0]) / 3) + 1,
+    )
+    origin_min, origin_max = _mining_origin_bounds(patch.minimum, patch.maximum, row_pairs)
+    site_min = _mining_row_box(origin_min, row_pairs)[0]
+    site_max = _mining_row_box(origin_max, row_pairs)[1]
+    lower = (math.floor(site_min[0]), math.floor(site_min[1]))
+    upper = (math.ceil(site_max[0]), math.ceil(site_max[1]))
+    site_inputs = (
+        owned.output, patch.nearest, patch.minimum, patch.maximum, requested,
+        frozenset((x, y) for x, y in blocked if (
+            lower[0] <= x <= upper[0] and lower[1] <= y <= upper[1]
+        )),
+    )
+    key = (id(client), surface, ore)
+    geometry = live_base.mining_site_geometry(
+        client, surface, lower, upper,
+    ) if row_pairs > 0 and hasattr(client, "command") else None
+    previous = _SECOND_COLLECTOR_ROW_FAILURES.get(key)
+    reuse_failure = (
+        previous is not None and previous.inputs == site_inputs
+        and previous.geometry == geometry
+        and time.monotonic() - previous.checked_at < _SECOND_COLLECTOR_RECHECK_SECONDS
+    )
+    if not reuse_failure:
+        _SECOND_COLLECTOR_ROW_FAILURES.pop(key, None)
     # Start where the patch is deepest, not beside the exhausted owned edge.
     centre = (
         round((patch.minimum[0] + patch.maximum[0]) / 2),
@@ -673,15 +715,27 @@ def _second_collector(
     tail = (owned.output[0] - 1, owned.shared_belt_y)
     refusals: list[dict[str, object]] = []
     search_blocked = blocked
-    for _ in range(SECOND_COLLECTOR_MAX_ROWS):
+    if reuse_failure:
+        refusals.append({"stage": "row", "reason": previous.reason})
+    for index in range(0 if reuse_failure else SECOND_COLLECTOR_MAX_ROWS):
         try:
-            origin, drill_count, plan, head = _cached_new_direct_mine(
+            origin, drill_count, plan, head = _new_direct_mine(
                 client, surface, ore, patch.nearest, patch.minimum, patch.maximum,
                 max(1, requested // 2), belt_type, inserter_type, belt_stock,
                 blocked_tiles=search_blocked, preferred=centre,
             )
         except (PendingSystemDeferred, ValueError) as error:
             refusals.append({"stage": "row", "reason": str(error)})
+            # Only cache "no first row". A failed link depends on geometry
+            # outside this envelope and must stay eligible for a fresh check.
+            if index == 0 and isinstance(error, PendingSystemDeferred) and geometry is not None:
+                confirmed = live_base.mining_site_geometry(client, surface, lower, upper)
+                if confirmed == geometry:
+                    _SECOND_COLLECTOR_ROW_FAILURES[key] = _CollectorRowFailure(
+                        site_inputs, geometry, str(error), time.monotonic(),
+                    )
+                    if len(_SECOND_COLLECTOR_ROW_FAILURES) > _SECOND_COLLECTOR_FAILURE_LIMIT:
+                        _SECOND_COLLECTOR_ROW_FAILURES.popitem(last=False)
             break
         if drill_count < requested:
             refusals.append({"stage": "row", "site": origin, "reason":
@@ -714,7 +768,10 @@ def _second_collector(
         cause, f"bounded second-collector search exhausted (row limit {SECOND_COLLECTOR_MAX_ROWS}); "
         "overlapping rows and layouts beyond the site survey limit may remain unexplored",
         row_limit=SECOND_COLLECTOR_MAX_ROWS, site_probe_limit=NEW_MINE_MAX_CANDIDATES,
-        attempts=refusals,
+        site_bounds=(lower, upper), requested_drills=requested,
+        rows_surveyed=0 if reuse_failure else len(refusals),
+        attempts=refusals, last_rejection=refusals[-1],
+        **({"recent_survey_reused": True} if reuse_failure else {}),
         # unbounded_post_plastic_extraction: say outright that the bounded search, not the patch, ended.
         **({"search_exhausted": True} if _session_lever("unbounded_post_plastic_extraction") else {}),
     )

@@ -220,7 +220,7 @@ _ISOLATED_MUTABLE_STATE = {
     "orchestrator.mall_builder": ("_OWNED_OVERFLOW_CACHE",),
     "orchestrator.material_reservations": ("_ACTIVE_LEDGER",),
     "orchestrator.session_semantics": ("_operation_session_active", "_main_session_integrate_semantics"),
-    "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE",),
+    "orchestrator.stage_extraction": ("_NEW_DIRECT_MINE_CACHE", "_SECOND_COLLECTOR_ROW_FAILURES"),
     "orchestrator.construction_coverage": (
         "_PENDING_POWER_BRIDGES", "_COVERAGE_PROGRESS",
     ),

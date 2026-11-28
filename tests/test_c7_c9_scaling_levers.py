@@ -223,7 +223,7 @@ def test_bounded_search_preserves_limits_and_attaches_exhaustion_fact(monkeypatc
     def no_site(*_a, **_k):
         raise extraction.PendingSystemDeferred("no disjoint row")
 
-    monkeypatch.setattr(extraction, "_cached_new_direct_mine", no_site)
+    monkeypatch.setattr(extraction, "_new_direct_mine", no_site)
     results = []
     for enabled in (False, True):
         with use_session_config(OperationSessionConfig(unbounded_post_plastic_extraction=enabled)):

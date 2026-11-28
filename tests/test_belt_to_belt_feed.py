@@ -230,7 +230,7 @@ def test_declared_chest_source_can_feed_an_inline_belt(monkeypatch) -> None:
     monkeypatch.setattr(live_base, "occupied_tiles", lambda *_a, **_k: set())
     monkeypatch.setattr(
         live_base, "available_items",
-        lambda *_a, **_k: {"transport-belt": 100, "inserter": 10},
+        lambda *_a, **_k: {"transport-belt": 100, "fast-inserter": 1},
     )
 
     actions, belt_type, reused_belt = stage_transport._plan_belt_transport(

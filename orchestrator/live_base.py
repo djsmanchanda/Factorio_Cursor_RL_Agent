@@ -766,6 +766,37 @@ def area_clear(
     return all(count == 0 for count in counts)
 
 
+def mining_site_geometry(
+    client: RconClient, surface: str, minimum: tuple[int, int], maximum: tuple[int, int],
+) -> str | None:
+    """Snapshot the blockers, ore geometry and terrain used by the row probes."""
+    min_x, min_y = minimum
+    max_x, max_y = maximum
+    # This read only saves work for local patches. Larger searches still use
+    # their ordinary candidate budget.
+    if (max_x - min_x + 1) * (max_y - min_y + 1) > 10_000:
+        return None
+    lua = (
+        "local s=game.surfaces[" + lua_string(surface) + "];local out={};"
+        f"local area={{{{{min_x},{min_y}}},{{{max_x},{max_y}}}}};"
+        "for _,e in pairs(s.find_entities_filtered{area=area}) do "
+        "local b=e.bounding_box;local kind=e.type=='resource' and e.name or '#';"
+        "out[#out+1]=table.concat({kind,b.left_top.x,b.left_top.y,"
+        "b.right_bottom.x,b.right_bottom.y},',') end;"
+        f"for x={min_x},{max_x} do for y={min_y},{max_y} do "
+        "local t=s.get_tile(x,y);if not t.valid or t.name:find('water') then "
+        "out[#out+1]=x..','..y end end end;"
+        # The RCON client reads one response packet. Compress the complete
+        # signature before sending it and decline caching if it still won't fit.
+        "table.sort(out);local key=helpers.encode_string(table.concat(out,';'));"
+        "if #key<=3900 then rcon.print('mine-site|'..key..'|end') end"
+    )
+    result = _sc(client, lua)
+    if result.startswith("mine-site|") and result.endswith("|end"):
+        return result
+    return None
+
+
 def find_clear_area(
     client: RconClient, surface: str, near: Point, width: float, height: float, *,
     max_radius: float = 200.0, step: float = 10.0,
