@@ -24,7 +24,7 @@ from orchestrator.roboport_placement import clear_chain_positions
 from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
-from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route, native_power_position
+from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route, native_construction_position
 from planners.plan_validation import ENTITY_FOOTPRINTS
 from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
 from planners.sandbox_infrastructure import build_layout_authorization
@@ -212,7 +212,7 @@ def _construction_ghost_diagnostics(
 ) -> list[dict[str, object]]:
     if not pending:
         return []
-    requested = {(name, native_power_position(name, *pos)): pos for name, pos in pending}
+    requested = {(name, native_construction_position(name, *pos)): pos for name, pos in pending}
     xs, ys = zip(*(pos for _, pos in requested), strict=True)
     area = ((min(xs) - 1.0, min(ys) - 1.0), (max(xs) + 1.0, max(ys) + 1.0))
     diagnostics = []
@@ -241,7 +241,7 @@ def _await_bot_built_infrastructure(
     client: RconClient, surface: str, force: str,
     placements: Sequence[tuple[str, Point]], emit: Callable[[str], None],
     *, owner: str, plan_hash: str | None = None, reservation_owner: str | None = None,
-    submitted_hash: str | None = None,
+    submitted_hash: str | None = None, yield_while_pending: bool = False,
 ) -> None:
     """Wait for exact force-owned placements while construction can advance."""
     if not placements or not hasattr(client, "command"):
@@ -330,7 +330,9 @@ def _await_bot_built_infrastructure(
         # to advance, so return that readback to the director at diagnosis.
         unplaced_tail = (conversion_resume and not pending and built
                          and now - last_progress >= _INFRASTRUCTURE_DIAGNOSIS_SECONDS)
-        if coverage_blocked or shortages or unplaced_tail or now >= deadline:
+        background = (yield_while_pending and submitted_hash is not None and pending == outstanding
+                      and now - started >= _INFRASTRUCTURE_DIAGNOSIS_SECONDS)
+        if coverage_blocked or shortages or unplaced_tail or background or now >= deadline:
             by_target = {(record["entity"], tuple(record["position"])): record for record in diagnostics}
             entities = []
             for entity, position in outstanding:
@@ -380,15 +382,77 @@ def _await_bot_built_infrastructure(
                 shortage = MaterialShortage(material_owner, shortages, available)
                 shortage.details.update(details)
                 raise shortage
+            if unplaced_tail:
+                message = "acknowledged conversion has missing exact construction targets"
+            elif background:
+                details["background_construction"] = True
+                message = "acknowledged funded infrastructure is still pending; yielding to other work"
+            else:
+                message = "bot-built infrastructure did not finish inside the construction window"
             raise StuckError(
-                ("acknowledged conversion has missing exact construction targets: " if unplaced_tail
-                 else "bot-built infrastructure did not finish inside the construction window: ") + ", ".join(
-                    f"{entity}@{position}" for entity, position in outstanding[:8]
-                ),
+                f"{message}: " + ", ".join(f"{entity}@{position}" for entity, position in outstanding[:8]),
                 code="infrastructure_construction_wait", classification="intended_difficulty",
                 state="constructing", details=details,
             )
         time.sleep(2.0)
+
+
+def funded_stage_delivery_provider(
+    client: RconClient, bridge: GameBridge, surface: str, force: str, stage: str,
+    origin: Point, anchor: Point, emit: Callable[[str], None],
+    *, yield_while_pending: bool,
+) -> Point | None:
+    """Finish or yield one stage's owned delivery chest before moving stock."""
+    from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
+
+    entity = "passive-provider-chest"
+    # A repair can relabel the same physical stage after the first submission.
+    owner = "stage_delivery_" + plan_sha256([surface, force, list(map(float, origin))])[:24]
+    owned = {}
+    for entry in bridge.operation_invocations.returned_plans():
+        plan = entry["plan"]
+        phases = plan["phases"]
+        if (plan["surface"] != surface or plan["force"] != force or len(phases) != 1
+                or phases[0]["name"] != owner or len(phases[0]["actions"]) != 1
+                or not acknowledged_layout(entry["report"])):
+            continue
+        action = phases[0]["actions"][0]
+        if action["action_type"] == "place_ghost" and action["entity"] == entity:
+            position = action["position"]
+            owned[(position["x"], position["y"])] = plan_sha256(plan)
+    if len(owned) > 1:
+        raise StuckError(f"{stage}: conflicting delivery provider placements", code="readback_required",
+                         state="unknown", details={"owner": owner})
+    if owned:
+        position, submitted_hash = next(iter(owned.items()))
+    else:
+        existing = live_base.nearest_container(client, surface, force, anchor, names=(entity,), max_distance=8.0)
+        if existing is not None:
+            return existing
+        spots = live_base.chained_clear_spots(client, surface, [(entity, 1)], anchor)
+        if not spots:
+            return None
+        position = native_construction_position(*spots[0])
+
+    placement = (entity, position)
+    state = live_base.construction_entity_states(client, surface, force, [placement])[placement]
+    if state == "pending" and not owned:
+        return None  # A live ghost alone does not establish ownership of a funded submission.
+    selected = {"surface": surface, "force": force, "phases": [{"name": owner, "actions": [
+        {"action_type": "place_entity", "entity": entity, "position": {"x": position[0], "y": position[1]}},
+    ]}]}
+    if state == "pending":
+        _await_bot_built_infrastructure(
+            client, surface, force, [placement], emit, owner=owner, plan_hash=plan_sha256(selected),
+            submitted_hash=submitted_hash, yield_while_pending=yield_while_pending,
+        )
+    elif state == "unplaced":
+        _submit(client, bridge, surface, selected, owner, emit, require_funded=True,
+                yield_while_pending=yield_while_pending)
+    ledger = active_material_ledger()
+    if ledger is not None:
+        ledger.complete(owner)
+    return position
 
 
 def _reservation_supply_estimates(
@@ -647,6 +711,7 @@ def _submit(
     require_funded: bool = False,
     reservation_owner: str | None = None,
     defer_infrastructure_wait: bool = False,
+    yield_while_pending: bool = False,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -666,6 +731,8 @@ def _submit(
     ``require_funded`` is for infrastructure that the caller must observe
     synchronously: waiting inside that call would otherwise prevent the outer
     controller from producing a known shortage.
+    ``yield_while_pending`` lets a caller that can resume its exact funded
+    submission return to the director while its ghosts are still pending.
     """
     material_owner = reservation_owner or name
     if not any(phase.get("actions") for phase in plan.get("phases", [])):
@@ -686,7 +753,7 @@ def _submit(
                 )
     direct_actions = [a for phase in plan.get("phases", []) for a in phase.get("actions", [])
                       if a.get("action_type") == "place_entity"]
-    from orchestrator.operation_invocations import plan_sha256
+    from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
     selected_hash = plan_sha256(selected_plan) if direct_actions else None
     if direct_actions and hasattr(client, "command"):
         force = plan.get("force", "player")
@@ -713,7 +780,7 @@ def _submit(
             if existing[target] == "installed":
                 action["action_type"] = "configure_entity"
                 pos = action["position"]
-                pos["x"], pos["y"] = native_power_position(target[0], *target[1])
+                pos["x"], pos["y"] = native_construction_position(target[0], *target[1])
     # Chest inventories/request sections may not exist on ghosts. Apply those
     # settings only after bots build the actual entity; never revive it here.
     pending_configuration = []
@@ -849,6 +916,7 @@ def _submit(
                     converted_infrastructure, emit, owner=name,
                     plan_hash=selected_hash, reservation_owner=material_owner,
                     submitted_hash=plan_sha256(plan),
+                    yield_while_pending=yield_while_pending and require_funded and acknowledged_layout(report),
                 )
             if pending_configuration:
                 configuration_plan = {

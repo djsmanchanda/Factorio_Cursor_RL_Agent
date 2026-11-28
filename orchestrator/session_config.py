@@ -44,6 +44,7 @@ class OperationSessionConfig:
     reconcile_superseded_pipe_claim: bool = False
     loan_input_recovery: bool = False
     conversion_input_resume: bool = False
+    stage_delivery_yield: bool = False
     # Clean operation boundary: the steel-capacity, promotion and fast-belt gates refuse with a
     # typed ``needs_extend`` instead of building the extraction stage in place of the request.
     no_hidden_extend_substitution: bool = False

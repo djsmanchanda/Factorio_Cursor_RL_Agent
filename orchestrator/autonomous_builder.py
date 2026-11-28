@@ -43,6 +43,7 @@ from orchestrator.bootstrap_steam_power import maybe_ensure_bootstrap_steam_powe
 from orchestrator.construction_stock import (
     BULK_CONSTRUCTION_ITEMS, FALLBACK_STACK_SIZE, MallReserve, mall_reserve,
 )
+from orchestrator.construction_coverage import funded_stage_delivery_provider
 from orchestrator.baseline_production import (
     BASELINE_MACHINES, BASELINE_PLATES, BOOTSTRAP_FURNACE_CAPS,
     BOOTSTRAP_MALL_SLOT_TARGET,
@@ -206,7 +207,7 @@ from planners.bootstrap_smelting import (
     retire_logistic_smelter_plan,
 )
 from planners.infrastructure import strip_local_power
-from planners.infrastructure_geometry import footprint_tile_indices
+from planners.infrastructure_geometry import footprint_tile_indices, native_construction_position
 from planners.local_layout_planner import LocalLayoutPlanner
 from planners.mall_layout import (
     generate_compact_mall_request_update, generate_mall_provider_limit_update,
@@ -1180,36 +1181,36 @@ def _apply_remedy(
             _TRANSFERABLE_WAITS.pop((surface, force, name, item), None)
             key = (surface, force, name, origin)
             delivery_anchor = _stage_delivery_anchor(name, origin, area)
-            delivery = _STAGE_DELIVERY_PROVIDERS.get(key)
-            if delivery is None:
-                delivery = live_base.nearest_container(
-                    client, surface, force, delivery_anchor,
-                    names=("passive-provider-chest",), max_distance=8.0,
+            config = active_session_config()
+            if hasattr(client, "command") and getattr(bridge, "operation_invocations", None) is not None:
+                delivery = funded_stage_delivery_provider(
+                    client, bridge, surface, force, name, origin, delivery_anchor, emit,
+                    yield_while_pending=bool(config and config.stage_delivery_yield),
                 )
-            if delivery is None:
-                spots = live_base.chained_clear_spots(
-                    client, surface, [("passive-provider-chest", 1)],
-                    delivery_anchor,
-                )
-                chest_spot = next(
-                    (spot for spot in spots if spot[0] == "passive-provider-chest"),
-                    None,
-                )
-                if chest_spot is None:
+                if delivery is None:
                     return False
-                delivery = (chest_spot[1], chest_spot[2])
-                plan = {"phases": [{
-                    "name": f"deliver_{item}",
-                    "actions": [
-                        {"action_type": "place_entity",
-                         "entity": "passive-provider-chest",
-                         "position": {"x": delivery[0], "y": delivery[1]}},
-                    ],
-                }]}
-                plan["surface"], plan["force"] = surface, force
-                _submit(client, bridge, surface, plan,
-                        f"deliver_{item}", emit)
-            _STAGE_DELIVERY_PROVIDERS[key] = delivery
+            else:
+                delivery = _STAGE_DELIVERY_PROVIDERS.get(key)
+                if delivery is None:
+                    delivery = live_base.nearest_container(
+                        client, surface, force, delivery_anchor,
+                        names=("passive-provider-chest",), max_distance=8.0,
+                    )
+                if delivery is None:
+                    spots = live_base.chained_clear_spots(
+                        client, surface, [("passive-provider-chest", 1)], delivery_anchor,
+                    )
+                    if not spots:
+                        return False
+                    delivery = native_construction_position(*spots[0])
+                    plan = {"surface": surface, "force": force, "phases": [{
+                        "name": f"deliver_{item}", "actions": [
+                            {"action_type": "place_entity", "entity": "passive-provider-chest",
+                             "position": {"x": delivery[0], "y": delivery[1]}},
+                        ],
+                    }]}
+                    _submit(client, bridge, surface, plan, f"deliver_{item}", emit)
+                _STAGE_DELIVERY_PROVIDERS[key] = delivery
             # The provider must be in the stage's actual logistic network.
             # Construction coverage alone only lets bots place the chest; it
             # does not let them take items from it. Reusing this one provider
@@ -13411,7 +13412,7 @@ def _deliver_cell_ingredients(
                         "cannot feed an unreachable cell"
                     )
                     continue
-                destination = (spot[1], spot[2])
+                destination = native_construction_position(*spot)
                 pole = next(
                     (s for s in spots if s[0] == "medium-electric-pole"), None,
                 )

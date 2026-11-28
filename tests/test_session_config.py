@@ -19,7 +19,7 @@ HEAD_LEVERS = (
     "release_placed_mall_bill", "dependency_depth_reservations", "per_packet_oil_precheck",
     "scale_oil", "unbounded_post_plastic_extraction", "measured_belt_furnace_gates",
     "hard_filter_terminal_extension_block", "reconcile_superseded_pipe_claim",
-    "district_clearance", "conversion_input_resume",
+    "district_clearance", "conversion_input_resume", "stage_delivery_yield",
 )
 # Wave 2C merged-main selection (session_semantics): by default every behaviour follows integrate.
 MAIN_SEMANTICS_DEFAULTS = {"main_geometry_safety": False, "main_full_semantics": False, "main_behavior_overrides": ()}
@@ -52,6 +52,7 @@ def test_defaults_match_head_and_every_builder_lever_has_a_module_fallback():
     assert all(getattr(Settings(), f"ops_{lever}") is False for lever in HEAD_LEVERS)
     assert set(ab._SESSION_LEVER_GLOBALS) == set(HEAD_LEVERS) - {
         "district_clearance", "scale_oil", "hard_filter_terminal_extension_block", "conversion_input_resume",
+        "stage_delivery_yield",
     }
     assert set(_builder_globals().values()) == {False}
     assert (ab._BOOTSTRAP_LOAN_POLL_SECONDS, ab._FAST_BOOTSTRAP_LOAN_POLL_SECONDS) == (5.0, 0.75)

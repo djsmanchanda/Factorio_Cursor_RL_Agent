@@ -95,6 +95,14 @@ What a variant may change:
   its existing service options. Steel feeds require a connected route and
   loading inserter. An existing requester feed requires an active request, a
   serving logistic network and observed input or delivery to count as delivering.
+- **`settings.ops_stage_delivery_yield`** controls how long a selected operation holds
+  the decision loop for a funded stage delivery provider. If the chest is pending after
+  the first construction diagnosis, the operation returns a typed construction wait. An observed
+  coverage or material requirement takes precedence. Both arms use the same native
+  placement centre, journalled owner, and reservation. The stage transfers items only
+  after reading back the chest and matching its network. Measure time from submission
+  to bot build, selected operation wall time, and the first independent operation
+  that makes observed progress during the pending interval. [Control](ops-ladder-post-ac-finite-batch.json) · [Treatment](ops-ladder-post-ac-finite-batch-stage-delivery-yield.json)
 - **`settings.ops_quad_mall_packing` ([treatment](ops-ladder-post-ac-finite-batch-quad-mall-packing.json)).**
   Compare with [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json).
   Starship seed 99408 had eight horizontal assemblers using five requesters and

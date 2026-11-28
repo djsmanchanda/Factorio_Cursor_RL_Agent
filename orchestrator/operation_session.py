@@ -187,6 +187,7 @@ class DeterministicSession:
     district_clearance_enabled = False
     loan_input_recovery_enabled = False
     conversion_input_resume_enabled = False
+    stage_delivery_yield_enabled = False
     no_hidden_extend_substitution_enabled = False
     expose_chemical_ladder_rungs_enabled = False
     power_shortfall_unlocks_power_district_enabled = False
