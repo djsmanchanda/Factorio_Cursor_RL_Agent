@@ -76,7 +76,7 @@ def receipt(operation: str, params: dict, result: object) -> dict:
     """A normal return as a typed receipt: ``ok`` only when the operation's own postcondition holds."""
     if operation == "scale_production" and isinstance(result, dict) and "ok" in result and "code" in result:
         return {"operation": operation, "params": params, **result}
-    if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil"}:
+    if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs", "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil", "rocket_feed"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
         submitted = isinstance(result, dict) and result.get("submitted") is True
@@ -161,6 +161,7 @@ class DeterministicSession:
     growable = ab.GROWABLE_PRODUCERS  # producers the "grow" operation may add a cell to
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
     ops_dedicated_science_lines = False
+    rocket_feed_enabled = False
     consumer_choices_enabled = False
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
@@ -274,6 +275,7 @@ class DeterministicSession:
             "research_select": lambda **params: select_research(b, force=FORCE, **params),
             "research_labs": lambda **params: build_labs(self, **params),
             "scale_production": lambda **params: scale_production(self, **params),
+            **({"rocket_feed": self._advance_rocket_feed} if self.rocket_feed_enabled else {}),
             "reconcile_mall_loan": lambda **params: reconcile(self, **params),
             "resume_mall_cell": lambda **params: resume(c, b, self.invocations, ref, emit, **params),
             "produce_finite": lambda **params: finite_batch(self, **params),
@@ -335,6 +337,14 @@ class DeterministicSession:
         }
 
     def _reserve_steel_seed(self) -> dict:
+    def rocket_feed_observation(self) -> dict:
+        from orchestrator.rocket_feed import observe
+        return observe(self.client)
+
+    def _advance_rocket_feed(self, **params) -> dict:
+        from orchestrator.rocket_feed import advance
+        return advance(self, **params)
+
         """Verify this selected seed fence against current, allocated stock."""
         if ab._production_started(self.client, SURFACE, FORCE, "steel-plate"):
             # Not a build receipt: nothing was placed by this call.

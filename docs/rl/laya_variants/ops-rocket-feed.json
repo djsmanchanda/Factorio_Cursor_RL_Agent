@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-rocket-feed",
+  "description": "Offers a funded direct chest-to-silo inserter feed for the first native rocket part on eligible Space Age disposable worlds.",
+  "settings": {
+    "ops_rocket_feed": true
+  }
+}

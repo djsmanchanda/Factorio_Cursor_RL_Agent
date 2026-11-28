@@ -798,3 +798,32 @@ def test_an_observed_ready_foundation_offers_its_starter_retirement_after_a_wait
     # Unknown or not-ready observations never invent a foundation.
     assert not any(i.endswith(".copper-plate") for i in ids(foundations={"copper-plate": None}))
     assert not any(i.endswith(".copper-plate") for i in ids(foundations={"copper-plate": False}))
+
+
+@pytest.mark.integration
+def test_rocket_feed_variant_offers_the_shared_operation(tmp_path):
+    from orchestrator.rocket_feed import _construction_plan
+    from training.laya_variants import apply, load_variant
+
+    class Session(FakeSession):
+        def rocket_feed_observation(self):
+            assert self.rocket_feed_enabled
+            feeds = [{"position": {"x": .5, "y": -4.5}, "direction": "north", "source": 8}]
+            return {"tick": 1000, "silos": [{
+                "unit": 7, "code": "rocket_feed_available", "selection": "live-selection",
+                "plan": _construction_plan(feeds), "feeds": [[.5, -4.5, "north", 8]],
+                "missing": {"rocket-fuel": 1},
+            }]}
+
+    class ChooseFeed(GuidedPolicy):
+        def choose(self, state, menu):
+            assert state["observation_digest"]["rocket_feed"]["silos"][0]["code"] == "rocket_feed_available"
+            feed, = [o for o in menu["options"] if o["family"] == "rocket_feed"]
+            return {"option_id": feed["option_id"], "need_id": feed["need_id"], "probability": 1, "rules": []}
+
+    settings, _, _ = apply(load_variant("docs/rl/laya_variants/ops-rocket-feed.json"))
+    session = Session()
+    summary = run(FakeWorld(), ChooseFeed(1), journal=tmp_path / "journal.jsonl", decisions=1,
+                  measure_ticks=300, seed=1, run_id="rocket", session=session, settings=settings)
+    assert session.calls == [("rocket_feed", {"silo_unit": 7, "selection": "live-selection"})]
+    assert summary["effective_mission"]["optional_operations"] == ["rocket_feed"]
