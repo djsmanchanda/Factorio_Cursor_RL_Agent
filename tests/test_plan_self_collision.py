@@ -210,3 +210,32 @@ def test_the_substation_still_reaches_the_line(machines: int) -> None:
     )
 
     assert nearest <= 18, f"{machines} machines: nearest pole {nearest} tiles away"
+
+
+def test_tile_index_reports_the_first_conflicting_pair_in_plan_order() -> None:
+    from itertools import product
+    from planners.plan_validation import validate_no_collisions
+
+    entities = [
+        ("offshore-pump", 0.5, 0.5), ("pipe", 0.5, -0.5),
+        ("splitter", -1.0, -0.5), ("substation", 3, 3),
+        ("transport-belt", 2.5, 2.5),
+    ]
+    placements = [
+        {"action_type": "place_ghost", "entity": name, "position": {"x": x, "y": y},
+         "direction": "south"} for name, x, y in entities
+    ]
+    for sequence in product(placements, repeat=4):
+        plans = [(str(i), {"phases": [{"actions": [action]}]}) for i, action in enumerate(sequence)]
+        conflict = next(((i, j) for i, left in enumerate(sequence)
+                         for j, right in enumerate(sequence) if j > i
+                         and entity_footprint_tiles(left) & entity_footprint_tiles(right)
+                         and not is_verified_offshore_attachment(left, right)), None)
+        if conflict is None:
+            validate_no_collisions(plans)
+        else:
+            i, j = conflict
+            with pytest.raises(ValueError) as exc:
+                validate_no_collisions(plans)
+            assert str(exc.value).startswith(f"Plan collision: {i} {sequence[i]['entity']} at ")
+            assert f" overlaps {j} {sequence[j]['entity']} at " in str(exc.value)
