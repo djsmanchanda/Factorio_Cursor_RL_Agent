@@ -46,12 +46,10 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Dict, Iterable, List, Sequence, Tuple
 
-from jsonschema import Draft7Validator
 
+from planners.plan_validation import validate_electric_plan_schema as _validate
 from planners.infrastructure_geometry import (
     FootprintPlacer,
     boxes_overlap,
@@ -62,7 +60,6 @@ from planners.infrastructure_geometry import (
     minimum_spanning_tree_edges,
     step_points,
 )
-from planners.local_layout_planner import _reject_fuel_entities
 
 Point = Tuple[float, float]
 
@@ -90,7 +87,6 @@ ROBOPORT_CONSTRUCTION_RADIUS = 55.0
 ROBOPORT_LINK_DISTANCE = 46.0  # conservative; the hard game limit is 2*25 = 50
 ROBOPORT_SPACING = 40
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 _PLACEMENTS = {"place_entity", "place_ghost"}
 
 
@@ -102,21 +98,6 @@ def _point(action: dict) -> Point:
 def _actions(plan: dict) -> Iterable[dict]:
     for phase in plan.get("phases", []):
         yield from phase.get("actions", [])
-
-
-def _validate(plan: dict) -> None:
-    """Schema-validate a BuildPlan and enforce the electric-only invariant."""
-    schema_path = _REPO_ROOT / "schemas" / "build_plan.schema.json"
-    with schema_path.open("r", encoding="utf-8") as handle:
-        schema = json.load(handle)
-    errors = list(Draft7Validator(schema).iter_errors(plan))
-    if errors:
-        joined = "\n".join(
-            f"- {'/'.join(str(part) for part in error.path) or '<root>'}: {error.message}"
-            for error in errors
-        )
-        raise ValueError("BuildPlan validation FAILED:\n" + joined)
-    _reject_fuel_entities(plan)
 
 
 # --- power ------------------------------------------------------------------

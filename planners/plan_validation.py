@@ -114,7 +114,10 @@ def _build_plan_schema() -> dict:
     )
 
 
-def _validate_build_plan(plan: dict, validator: Draft7Validator) -> None:
+def validate_electric_plan_schema(plan: dict, validator: Draft7Validator | None = None) -> None:
+    """Check BuildPlan structure and electric-only construction at generator entry points."""
+    if validator is None:
+        validator = Draft7Validator(_build_plan_schema())
     errors = list(validator.iter_errors(plan))
     if errors:
         details = "\n".join(
@@ -123,6 +126,10 @@ def _validate_build_plan(plan: dict, validator: Draft7Validator) -> None:
         )
         raise ValueError("BuildPlan validation FAILED:\n" + details)
     _reject_fuel_entities(plan)
+
+
+def _validate_build_plan(plan: dict, validator: Draft7Validator) -> None:
+    validate_electric_plan_schema(plan, validator)
     # A plan must not collide with ITSELF. validate_no_collisions existed but
     # was only ever called with separate plans, so a generator that put a 2x2
     # substation over its own feed chest produced a plan nothing rejected: the

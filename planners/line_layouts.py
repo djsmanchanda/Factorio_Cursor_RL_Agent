@@ -3,13 +3,10 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import List
 
-from jsonschema import Draft7Validator
-
 from planners.infrastructure_geometry import native_power_position
+from planners.plan_validation import validate_electric_plan_schema
 from planners.recipe_data import (
     BELT_TIERS,
     feeder_rate,
@@ -25,7 +22,6 @@ from planners.recipe_data import (
     MACHINE_WIDTH,
     SIDELOAD_NORTH_COL,
     SIDELOAD_SOUTH_COL,
-    _reject_fuel_entities,
 )
 
 
@@ -376,15 +372,7 @@ class LineLayoutMixin:
                 pos["x"], pos["y"] = native_power_position(action["entity"], pos["x"], pos["y"])
         plan = {"phases": phases}
 
-        repo_root = Path(__file__).resolve().parents[1]
-        schema_path = repo_root / "schemas" / "build_plan.schema.json"
-        with schema_path.open("r", encoding="utf-8") as handle:
-            schema = json.load(handle)
-        errors = list(Draft7Validator(schema).iter_errors(plan))
-        if errors:
-            messages = [f"- {self._format_error_path(e)}: {e.message}" for e in errors]
-            raise ValueError("BuildPlan validation FAILED:\n" + "\n".join(messages))
-        _reject_fuel_entities(plan)
+        validate_electric_plan_schema(plan)
         return plan
 
     def generate_mining_feed(
@@ -417,15 +405,7 @@ class LineLayoutMixin:
             })
         plan = {"phases": [{"name": "mining_feed", "actions": actions}]}
 
-        repo_root = Path(__file__).resolve().parents[1]
-        schema_path = repo_root / "schemas" / "build_plan.schema.json"
-        with schema_path.open("r", encoding="utf-8") as handle:
-            schema = json.load(handle)
-        errors = list(Draft7Validator(schema).iter_errors(plan))
-        if errors:
-            messages = [f"- {self._format_error_path(e)}: {e.message}" for e in errors]
-            raise ValueError("BuildPlan validation FAILED:\n" + "\n".join(messages))
-        _reject_fuel_entities(plan)
+        validate_electric_plan_schema(plan)
         return plan
 
     def _feeders_needed(self, recipe: str, machine_count: int, inserter_type: str) -> List[int]:
@@ -495,12 +475,4 @@ class LineLayoutMixin:
 
     def _validate_and_reject_fuel(self, plan: dict) -> None:
         """Schema-validate a BuildPlan then enforce the electric-only invariant."""
-        repo_root = Path(__file__).resolve().parents[1]
-        schema_path = repo_root / "schemas" / "build_plan.schema.json"
-        with schema_path.open("r", encoding="utf-8") as handle:
-            schema = json.load(handle)
-        errors = list(Draft7Validator(schema).iter_errors(plan))
-        if errors:
-            messages = [f"- {self._format_error_path(e)}: {e.message}" for e in errors]
-            raise ValueError("BuildPlan validation FAILED:\n" + "\n".join(messages))
-        _reject_fuel_entities(plan)
+        validate_electric_plan_schema(plan)
