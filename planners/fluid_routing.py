@@ -319,16 +319,22 @@ def _pipeline_windows(low: int, high: int, a: int, b: int) -> list[tuple[int, in
     return [(start, start + distance) for start in starts]
 
 
-def _bounded_pipeline_path(source, target, blocked, bounds, discouraged):
-    validate_pipeline_span([source, target])
+def _bounded_pipeline_path(source, target, blocked, bounds, discouraged, attached):
+    occupied = [source, target, *attached]
+    validate_pipeline_span(occupied)
+    distance = MAX_PIPELINE_SPAN - 1
+    xs, ys = zip(*occupied)
+    min_x, max_x, min_y, max_y = bounds
+    bounds = (max(min_x, max(xs) - distance), min(max_x, min(xs) + distance),
+              max(min_y, max(ys) - distance), min(max_y, min(ys) + distance))
     path = _bounded_shortest_path({source}, target, blocked, bounds, discouraged=discouraged)
     try:
-        validate_pipeline_span(path)
+        validate_pipeline_span([*path, *attached])
     except ValueError as span_error:
         # A shorter detour can exceed the segment's extent even when a longer route fits.
         min_x, max_x, min_y, max_y = bounds
-        x_windows = _pipeline_windows(min_x, max_x, source[0], target[0])
-        y_windows = _pipeline_windows(min_y, max_y, source[1], target[1])
+        x_windows = _pipeline_windows(min_x, max_x, min(xs), max(xs))
+        y_windows = _pipeline_windows(min_y, max_y, min(ys), max(ys))
         for x_window, y_window in product(x_windows, y_windows):
             try:
                 return _bounded_shortest_path({source}, target, blocked, (*x_window, *y_window),
@@ -542,7 +548,7 @@ def _chain_network(
     if respect_pipeline_span:
         if len(targets) != 1 or allow_tunnels or allow_dives:
             raise ValueError("Pipeline span routing requires one surface-only link")
-        path = _bounded_pipeline_path(source, targets[0], blocked - network, bounds, discouraged)
+        path = _bounded_pipeline_path(source, targets[0], blocked - network, bounds, discouraged, surface_reserved)
         return sorted(path), [], []
     remaining = set(targets)
     tunnels: list[tuple[tuple[int, int], tuple[int, int]]] = []
@@ -691,8 +697,8 @@ def plan_shortest_fluid_chain_link(
     With `allow_dives`, blocked hard tiles are additionally bridged with
     landfill-free pipe-to-ground spans (see _split_dive_run).
 
-    `respect_pipeline_span` constrains a single surface link to the maximum
-    engine pipeline extent, searching for a longer detour when necessary.
+    `respect_pipeline_span` constrains a single surface link and its connected
+    same-fluid segment from `foreign` to the maximum engine pipeline extent.
     """
     foreign = list(foreign)
     segment, tunnels, landfill = _route_segment_with_tunnels(

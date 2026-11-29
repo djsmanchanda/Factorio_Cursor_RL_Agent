@@ -93,12 +93,72 @@ def test_sulfur_route_uses_disjoint_water_and_gas_pipelines_around_live_foreign_
     forbidden = {(8,-2), (8,-3), (8,-4), (0,-1)}
     monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *a, **k: {(5,-1),(5,-2)})
     monkeypatch.setattr(feed, '_foreign_ports', lambda *a: set(forbidden))
-    pipes = feed._pipe_routes(None, sulfur, parents)
+    pipes, taps = feed._pipe_routes(None, sulfur, parents)
+    assert not taps
     feed._validate_links(sulfur, parents, pipes)
     assert pipes and {a['entity'] for a in pipes} == {'pipe'}
     assert {feed._tile(feed._position(a)) for a in pipes}.isdisjoint(forbidden)
     with pytest.raises(ValueError, match='Merged pipes'):
         feed._validate_links(sulfur, parents, pipes + [feed._ghost('pipe', (4.5, 2.5))])
+
+
+def test_sulfur_retries_sites_on_the_source_side_of_terrain(monkeypatch):
+    parents = {fluid: {'item': fluid, 'endpoint': point} for fluid, point in (
+        ('water', (0.5, 0.5)), ('petroleum-gas', (100.5, 0.5)))}
+    surveys = []
+
+    def clear_areas(_client, _surface, anchors, *_shape, **_options):
+        surveys.append(anchors)
+        return {anchors[0]: (50, -65) if len(surveys) == 1 else (10, 6)}
+
+    monkeypatch.setattr(feed.live_base, 'find_clear_areas', clear_areas)
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_: {(x, -45) for x in range(-80, 150)})
+    monkeypatch.setattr(feed, '_foreign_ports', lambda *_: set())
+    monkeypatch.setattr(feed, '_placeable', lambda *_: True)
+
+    plant = feed._choose_manifest(None, 'sulfur', 'chemical-science-pack', (0, 0), parents, {})
+    assert len(surveys) == 2 and surveys[0][0] == (50, 0) and surveys[1][0] == (10, 0)
+    assert plant['centre'] == [14.5, 10.5]
+
+
+def test_branch_uses_the_connected_trunks_remaining_span():
+    from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
+
+    trunk = {(x, 0) for x in range(MAX_PIPELINE_SPAN)}
+    wall = {(x, 3) for x in range(8)}
+    link, segments = feed.plan_shortest_fluid_chain_link(
+        (0, 0), [(2, 5)], 'petroleum-gas', foreign=[{'fluid': 'petroleum-gas', 'tiles': sorted(trunk)}],
+        hard_tiles=(trunk - {(0, 0)}) | wall, clearance=0, respect_pipeline_span=True,
+    )
+    added = {feed._tile(feed._position(action)) for action in link['phases'][0]['actions']}
+    assert added.isdisjoint(trunk | wall)
+    assert (8, 3) in added
+    validate_pipeline_span([*trunk, *segments[0]['tiles']])
+
+
+def test_petroleum_branch_requires_the_owned_tap_and_rechecks_it_before_dispatch(monkeypatch):
+    item = 'sulfur'
+    tap = (5, -5)
+    parents = {'water': {'item': 'water', 'endpoint': [0.5, 2.5]},
+               'petroleum-gas': {'item': 'petroleum-gas', 'endpoint': [20.5, -4.5]}}
+    trunk = {(x, -5) for x in range(5, 21)}
+    branch = {(5, y) for y in range(-4, 2)} | {(1, 2), (2, 2)}
+    pipes = [feed._ghost('pipe', feed._centre(p)) for p in sorted(branch)]
+    plant = feed._manifest(item, 'chemical-science-pack', (4.5, 4.5), 'east', pipes,
+                           {'petroleum-gas': list(feed._centre(tap))})
+    feed._validate_links(plant, parents, pipes, owned_pipes=trunk)
+    with pytest.raises(ValueError, match='outside the owned source segment'):
+        feed._validate_links(plant, parents, pipes, owned_pipes=trunk - {(10, -5)})
+
+    actions = plant['plan']['phases'][0]['actions']
+    monkeypatch.setattr(feed, '_petroleum_segment', lambda *_: ({tap}, trunk))
+    feed._check_petroleum_tap(None, plant, parents, actions)
+    monkeypatch.setattr(feed, '_petroleum_segment', lambda *_: (set(), trunk))
+    with pytest.raises(feed.StuckError, match='no longer connected'):
+        feed._check_petroleum_tap(None, plant, parents, actions)
+    monkeypatch.setattr(feed, '_petroleum_segment', lambda *_: ({tap}, trunk | {(5, -319)}))
+    with pytest.raises(feed.StuckError, match='bounding box'):
+        feed._check_petroleum_tap(None, plant, parents, actions)
 
 
 def test_plastic_route_takes_a_longer_detour_when_the_shortest_exceeds_pipeline_span(monkeypatch):
@@ -113,7 +173,8 @@ def test_plastic_route_takes_a_longer_detour_when_the_shortest_exceeds_pipeline_
     monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_: set(blocked))
     monkeypatch.setattr(feed, '_foreign_ports', lambda *_: set())
 
-    pipes = feed._pipe_routes(None, plastic, parents)
+    pipes, taps = feed._pipe_routes(None, plastic, parents)
+    assert not taps
     feed._validate_links(plastic, parents, pipes)
     tiles = {feed._tile(feed._position(pipe)) for pipe in pipes}
     assert all(0 <= x < MAX_PIPELINE_SPAN for x, _ in tiles)

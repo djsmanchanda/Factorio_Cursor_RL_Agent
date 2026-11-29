@@ -7,7 +7,7 @@ import json
 import math
 from pathlib import Path
 
-from core.fluid_systems import validate_pipeline_span
+from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
 from orchestrator import chemical_survey, live_base
 from orchestrator.construction_coverage import StuckError, _submit, extend_power
 from orchestrator.mission_state import _atomic_write
@@ -138,11 +138,12 @@ def _identity(bridge, surface, force):
     return episode, path
 
 
-def _manifest(item, consumer, centre, direction, pipes):
+def _manifest(item, consumer, centre, direction, pipes, taps=None):
     layout, output, ports = _cell(item, centre, direction)
     return {'item': item, 'consumer': consumer, 'centre': list(centre), 'direction': direction,
             'endpoint': list(output), 'ports': {i: list(p) for i, p in ports.items()},
             'dependencies': {i: _dependency_key(item, consumer, i) for i in _inputs(item)},
+            **({'taps': taps} if taps else {}),
             'plan': _plan(layout + pipes)}
 
 
@@ -156,7 +157,7 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             or (data['episode_id'], data['surface'], data['force']) != (episode_id, 'nauvis', 'player')
             or not isinstance(data['sources'], dict) or len(data['sources']) > 512):
         raise ValueError('Invalid science feedstock scope or version')
-    occupied = set()
+    occupied, pipe_tiles, layouts = set(), set(), []
     try:
         for key, record in data['sources'].items():
             m = record['manifest']
@@ -176,17 +177,34 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             if occupied & tiles:
                 raise ValueError('Overlapping science feedstock reservations')
             occupied.update(tiles)
-            if m != _manifest(item, consumer, point, direction, pipes):
+            if m != _manifest(item, consumer, point, direction, pipes, m.get('taps')):
                 raise ValueError('Unexpected science feedstock cell hardware')
-            # The route builder uses surface pipes exclusively. Verify its whole chain on import.
+            own_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
+            pipe_tiles.update(own_pipes)
+            layouts.append((m, pipes, own_pipes))
+        for m, pipes, own_pipes in layouts:
             parents = {i: data['sources'][k]['manifest'] for i, k in m['dependencies'].items()}
-            _validate_links(m, parents, pipes, legacy_point_extent=True)
+            other_pipes = pipe_tiles - own_pipes if m.get('taps') else frozenset()
+            _validate_links(m, parents, pipes, legacy_point_extent=True, owned_pipes=other_pipes)
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError('Malformed science feedstock certificate') from exc
     return data
 
 
-def _validate_links(m, parents, pipes, *, legacy_point_extent=False):
+def _connected_pipes(start, tiles):
+    seen = {start}
+    todo = [start]
+    while todo:
+        current = todo.pop()
+        for direction in _VECTORS:
+            neighbor = _shift(current, direction, 1)
+            if neighbor in tiles and neighbor not in seen:
+                seen.add(neighbor)
+                todo.append(neighbor)
+    return seen
+
+
+def _validate_links(m, parents, pipes, *, legacy_point_extent=False, owned_pipes=frozenset()):
     item = m['item']
     for ingredient in _inputs(item):
         parent = parents[ingredient]
@@ -206,29 +224,33 @@ def _validate_links(m, parents, pipes, *, legacy_point_extent=False):
     if len(route) != len(pipes) or any(_centre(_tile(_position(a))) != _position(a) for a in pipes):
         raise ValueError('Invalid pipe tile')
     networks = {}
+    taps = m.get('taps', {})
+    if not isinstance(taps, dict) or not taps.keys() <= (parents.keys() & {'petroleum-gas'}):
+        raise ValueError('Invalid science feedstock taps')
     for fluid, port in m['ports'].items():
         network = {_tile(port)}
         if fluid in parents:
-            network.add(_tile(parents[fluid]['endpoint']))
+            point = taps.get(fluid, parents[fluid]['endpoint'])
+            if fluid in taps and (not isinstance(point, list) or len(point) != 2
+                    or any(type(n) not in (float, int) or not math.isfinite(n) or n % 1 != .5 for n in point)):
+                raise ValueError('Invalid science feedstock tap position')
+            network.add(_tile(point))
         networks[fluid] = network
     for fluid, ends in networks.items():
-        start = _tile(m['ports'][fluid])
-        seen = {start}
-        todo = [start]
-        while todo:
-            p = todo.pop()
-            for d in _VECTORS:
-                q = _shift(p, d, 1)
-                if (q in route or q in ends) and q not in seen:
-                    seen.add(q)
-                    todo.append(q)
+        seen = _connected_pipes(_tile(m['ports'][fluid]), route | ends)
         if not ends <= seen:
             raise ValueError(f'Disconnected pipe for {fluid}')
         for other, other_ends in networks.items():
             if other != fluid and any(_shift(p, d, 1) in other_ends or p in other_ends
                                       for p in seen for d in _VECTORS):
                 raise ValueError(f'Merged pipes for {fluid} and {other}')
-        validate_pipeline_span(list(seen), legacy_point_extent=legacy_point_extent)
+        if fluid in taps:
+            existing = _connected_pipes(_tile(parents[fluid]['endpoint']), owned_pipes)
+            if _tile(taps[fluid]) not in (existing & owned_pipes):
+                raise ValueError('Science feedstock tap is outside the owned source segment')
+            validate_pipeline_span(list(seen | existing))
+        else:
+            validate_pipeline_span(list(seen), legacy_point_extent=legacy_point_extent)
         route -= seen
     if route:
         raise ValueError('Unbound science feedstock pipes')
@@ -374,11 +396,21 @@ rcon.print(helpers.table_to_json(out))
     return {tuple(p) for p in result}
 
 
+def _petroleum_segment(client, parent):
+    source = _tile(parent['endpoint'])
+    low, high = _bounds([source], MAX_PIPELINE_SPAN)
+    taps, segment, _ = chemical_survey.petroleum_pipes(
+        client, 'nauvis', 'player', [parent['centre']], [source], low, high,
+    )
+    return taps, segment
+
+
 def _pipe_routes(client, m, parents, reserved=None):
     reserved = reserved or {}
     base = m['plan']['phases'][0]['actions']
     bodies = set().union(*(entity_footprint_tiles(a) for a in base))
-    pipes = []
+    owned_pipes = {tile for tile, name in reserved.items() if name == 'pipe'}
+    pipes, taps = [], {}
     installed = set()
     for fluid, port in m['ports'].items():
         if fluid not in parents:
@@ -388,33 +420,61 @@ def _pipe_routes(client, m, parents, reserved=None):
             ):
                 raise ValueError(f'{fluid} output would join an existing pipeline')
             continue
-        source = parents[fluid]['endpoint']
-        a, b = _tile(source), _tile(port)
-        low, high = _bounds([a, b], ROUTE_SEARCH_MARGIN + 4)
-        obstacles = live_base.occupied_tiles(client, 'nauvis', low, high) | bodies
-        obstacles.update(reserved)
-        blocked_ports = _foreign_ports(client, low, high, source)
-        for p, name in reserved.items():
-            if name == 'pipe' and p != a:
-                blocked_ports.update(_shift(p, d, 1) for d in _VECTORS)
-        for other, point in m['ports'].items():
-            if other != fluid:
-                p = _tile(point)
-                blocked_ports.add(p)
-                blocked_ports.update(_shift(p, d, 1) for d in _VECTORS)
-        for p in installed:
-            blocked_ports.add(p)
-            blocked_ports.update(_shift(p, d, 1) for d in _VECTORS)
-        if b in blocked_ports:
-            raise ValueError(f'{fluid} port would connect to another pipeline')
-        # Routing begins at the certified pipe. Its upstream producer also faces this tile.
-        obstacles = (obstacles | blocked_ports) - {a, b}
-        link, segments = plan_shortest_fluid_chain_link(
-            a, [b], fluid, hard_tiles=obstacles, existing_tiles=[a, b], clearance=0,
-            prefer_spacing=True, respect_pipeline_span=True)
+        a, b = _tile(parents[fluid]['endpoint']), _tile(port)
+        attached = _connected_pipes(a, owned_pipes)
+
+        def route(start, segment):
+            low, high = _bounds([start, b], ROUTE_SEARCH_MARGIN + 4)
+            obstacles = live_base.occupied_tiles(client, 'nauvis', low, high) | bodies | reserved.keys()
+            blocked_ports = _foreign_ports(client, low, high, _centre(start))
+            other_ports = {_tile(point) for other, point in m['ports'].items() if other != fluid}
+            blocked_ports.update(installed | other_ports)
+            blocked_ports.update(_shift(p, d, 1) for p in (owned_pipes | installed | other_ports) - {start}
+                                 for d in _VECTORS)
+            if b in blocked_ports:
+                raise ValueError(f'{fluid} port would connect to another pipeline')
+            return plan_shortest_fluid_chain_link(
+                start, [b], fluid, hard_tiles=(obstacles | blocked_ports) - {start, b},
+                existing_tiles=[start, b], clearance=0, foreign=[{'fluid': fluid, 'tiles': sorted(segment)}],
+                prefer_spacing=True, respect_pipeline_span=True)
+
+        try:
+            link, segments = route(a, attached)
+        except ValueError:
+            if fluid != 'petroleum-gas' or len(attached) == 1:
+                raise
+            live_taps, live_segment = _petroleum_segment(client, parents[fluid])
+            candidate_taps = (live_taps & attached) - {a}
+            for tap in sorted(candidate_taps, key=lambda p: (math.dist(p, b), p))[:12]:
+                try:
+                    link, segments = route(tap, attached | live_segment)
+                except ValueError:
+                    continue
+                taps[fluid] = list(_centre(tap))
+                break
+            else:
+                raise
         pipes.extend(link['phases'][0]['actions'])
         installed.update(segments[0]['tiles'])
-    return pipes
+    return pipes, taps
+
+
+def _fluid_cell_candidates(client, parents):
+    points = [parent['endpoint'] for parent in parents.values()]
+    midpoint = tuple(sum(p[axis] for p in points) / len(points) for axis in range(2))
+    # A shoreline or occupied district can cut off all midpoint approaches.
+    # Retry on the source sides while keeping the same route and purity checks.
+    centers = [(midpoint, 12)]
+    centers.extend((tuple((mid + 4 * p) / 5 for mid, p in zip(midpoint, point, strict=True)), 16) for point in points)
+    seen = set()
+    for center, offset in centers:
+        x, y = map(math.floor, center)
+        anchors = [(x, y), (x - offset, y), (x, y - offset), (x + offset, y), (x, y + offset)]
+        areas = live_base.find_clear_areas(client, 'nauvis', anchors, 9, 9, avoid_resources=True)
+        for site in areas.values():
+            if site and site not in seen:
+                seen.add(site)
+                yield (site[0] + 4.5, site[1] + 4.5), 'east'
 
 
 def _choose_manifest(client, item, consumer, near, parents, reserved):
@@ -427,12 +487,7 @@ def _choose_manifest(client, item, consumer, near, parents, reserved):
         headings = dict.fromkeys((source[2], *_VECTORS))
         candidates = [(_shift(entry, d, 3), d) for d in headings if d != opposite(source[2])]
     else:
-        points = [p['endpoint'] for p in parents.values()]
-        mid = tuple(sum(p[i] for p in points) / len(points) for i in (0, 1))
-        anchors = [(math.floor(mid[0]) + dx, math.floor(mid[1]) + dy)
-                   for dx, dy in ((0, 0), (-12, 0), (0, -12), (12, 0), (0, 12))]
-        areas = live_base.find_clear_areas(client, 'nauvis', anchors, 9, 9, avoid_resources=True)
-        candidates = [(tuple(v + 4.5 for v in a), 'east') for a in dict.fromkeys(areas.values()) if a]
+        candidates = _fluid_cell_candidates(client, parents)
     reason = 'all candidate cells occupied'
     for centre, direction in candidates:
         m = _manifest(item, consumer, centre, direction, [])
@@ -443,15 +498,16 @@ def _choose_manifest(client, item, consumer, near, parents, reserved):
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
         try:
-            pipes = _pipe_routes(client, m, parents, reserved)
-            m = _manifest(item, consumer, centre, direction, pipes)
+            pipes, taps = _pipe_routes(client, m, parents, reserved)
+            m = _manifest(item, consumer, centre, direction, pipes, taps)
             validate_build_plan(m['plan'])
-            _validate_links(m, parents, pipes)
+            _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
         except ValueError as error:
             reason = str(error)
             continue
         return m
-    raise StuckError(f'No physical {item} source could be placed and routed: {reason}')
+    raise StuckError(f'No physical {item} source could be placed and routed: {reason}',
+                     code='science_source_site_wait', state='planned', classification='intended_difficulty')
 
 
 _RECIPE_CHECK = """local function check_recipe(q)
@@ -669,6 +725,21 @@ def _observe(client, m, parents):
     return _query(client, 'q', q, _OBSERVE)
 
 
+def _check_petroleum_tap(client, manifest, parents, actions):
+    fluid = 'petroleum-gas'
+    tap = _tile(manifest['taps'][fluid])
+    taps, segment = _petroleum_segment(client, parents[fluid])
+    new_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
+    branch = _connected_pipes(_tile(manifest['ports'][fluid]), new_pipes)
+    try:
+        if tap not in taps:
+            raise ValueError('planned tap is no longer connected to the verified source')
+        validate_pipeline_span(list(segment | branch))
+    except ValueError as error:
+        raise StuckError(f'Petroleum branch waits on its owned tap: {error}', code='science_source_tap_wait',
+                         state='supply_wait', classification='intended_difficulty') from error
+
+
 def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
     if key in checked:
         return checked[key]
@@ -705,6 +776,8 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
         if item not in FLUIDS:
             reserved.add(_tile(_shift(m['endpoint'], m['direction'], 1)))
         if unplaced:
+            if m.get('taps'):
+                _check_petroleum_tap(client, m, parents, actions)
             from orchestrator.stage_chemical import _ensure_plan_construction_coverage
             remaining = _plan(unplaced)
             _submit(client, bridge, 'nauvis', remaining, f'science_source_{item}_{record["sha256"][:12]}',
