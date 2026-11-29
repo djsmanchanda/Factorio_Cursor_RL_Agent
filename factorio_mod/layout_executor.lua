@@ -8,9 +8,9 @@ local get_or_create_sandbox_surface = shared.get_or_create_sandbox_surface
 local get_or_create_planner_force = shared.get_or_create_planner_force
 local find_exact_entity = shared.find_exact_entity
 
-local function find_exact_ghost(surface, force, inner_name, position)
+local function find_exact_ghost(surface, force, name, inner_name, position)
   local ghosts = surface.find_entities_filtered({
-    name = "entity-ghost",
+    name = name,
     area = {
       { position.x - 0.01, position.y - 0.01 },
       { position.x + 0.01, position.y + 0.01 }
@@ -20,24 +20,6 @@ local function find_exact_ghost(surface, force, inner_name, position)
   for _, ghost in pairs(ghosts) do
     if ghost.position.x == position.x and ghost.position.y == position.y
       and ghost.ghost_name == inner_name then
-      return ghost
-    end
-  end
-  return nil
-end
-
-local function find_exact_tile_ghost(surface, force, tile_name, position)
-  local ghosts = surface.find_entities_filtered({
-    name = "tile-ghost",
-    area = {
-      { position.x - 0.01, position.y - 0.01 },
-      { position.x + 0.01, position.y + 0.01 }
-    },
-    force = force
-  })
-  for _, ghost in pairs(ghosts) do
-    if ghost.position.x == position.x and ghost.position.y == position.y
-      and ghost.ghost_name == tile_name then
       return ghost
     end
   end
@@ -155,7 +137,7 @@ local function exact_removal_targets(surface, force, action)
   local targets = {}
   local entity = find_exact_entity(surface, force, action.entity, action.position)
   if entity and entity.valid then targets[entity] = true end
-  local ghost = find_exact_ghost(surface, force, action.entity, action.position)
+  local ghost = find_exact_ghost(surface, force, "entity-ghost", action.entity, action.position)
   if ghost and ghost.valid then targets[ghost] = true end
   return targets
 end
@@ -221,7 +203,7 @@ local function atomic_placement_blocked(surface, force, action, removals)
   if find_exact_entity(surface, force, action.entity, position) ~= nil then
     return false
   end
-  if find_exact_ghost(surface, force, action.entity, position) ~= nil then
+  if find_exact_ghost(surface, force, "entity-ghost", action.entity, position) ~= nil then
     return false
   end
   local check_type = defines.build_check_type.manual
@@ -950,6 +932,52 @@ local function ensure_pole_wiring(surface, force, area)
   return connected
 end
 
+local function place_entity_or_ghost(surface, force, action, position, direction, place_ghost)
+  local existing = find_exact_entity(surface, force, action.entity, position)
+  if place_ghost then
+    -- Query ghosts even when the built entity takes precedence.
+    local ghost = find_exact_ghost(surface, force, "entity-ghost", action.entity, position)
+    existing = existing or ghost
+  end
+  if existing then
+    local failure
+    if needs_reconfiguration(action, existing) then
+      failure = configure_created_entity(existing, action)
+    end
+    failure = failure or configuration_error(existing, action, direction)
+    return "already_present", repair_existing_inserter_direction(existing, action, direction, failure)
+  end
+  if not place_ghost and force.name == "player" then
+    return nil, "direct_construction_forbidden"
+  end
+  if #exact_position_occupants(surface, force, position) > 0 then
+    return nil, "exact_position_occupied_by_different_entity"
+  end
+
+  local params = {
+    name = action.entity,
+    position = { position.x, position.y },
+    direction = direction,
+    type = action.underground_type,
+    force = force
+  }
+  if place_ghost then
+    params.name = "entity-ghost"
+    params.inner_name = action.entity
+  else
+    -- Only sandbox direct creation adds requester-specific creation parameters.
+    for key, value in pairs(trash_requesters.creation_params(action.entity)) do
+      params[key] = value
+    end
+  end
+  local created = surface.create_entity(params)
+  if not created or not created.valid then
+    return nil, "create_entity_returned_nil"
+  end
+  local failure = configure_created_entity(created, action) or configuration_error(created, action, direction)
+  return "placed", failure, created
+end
+
 local function execute_build_plan(authorization, build_plan)
   local approved = {}
   for _, action in ipairs(authorization.approved_actions or {}) do
@@ -966,6 +994,15 @@ local function execute_build_plan(authorization, build_plan)
     configure_entity = "place_core_infrastructure",
     remove_entity = "remove_entities"
   }
+  local function check_authorization(action)
+    local permission = required_authorization[action.action_type]
+    if not permission then
+      error("Unsupported build plan action: " .. tostring(action.action_type), 2)
+    end
+    if not approved[permission] then
+      error("Authorization does not permit " .. permission .. " for " .. action.action_type, 2)
+    end
+  end
   -- Optional: target an existing surface/force (e.g. "nauvis"/"player") instead
   -- of the isolated sandbox, for building directly onto a real base.
   local surface = get_or_create_sandbox_surface(build_plan.surface)
@@ -1046,13 +1083,7 @@ local function execute_build_plan(authorization, build_plan)
   if build_plan.atomic == true then
     for _, phase in ipairs(build_plan.phases) do
       for _, action in ipairs(phase.actions or {}) do
-        local permission = required_authorization[action.action_type]
-        if not permission then
-          error("Unsupported build plan action: " .. tostring(action.action_type))
-        end
-        if not approved[permission] then
-          error("Authorization does not permit " .. permission .. " for " .. action.action_type)
-        end
+        check_authorization(action)
         local position = action.position
         if type(position) ~= "table" or type(position.x) ~= "number"
           or type(position.y) ~= "number" then
@@ -1096,13 +1127,7 @@ local function execute_build_plan(authorization, build_plan)
 
   for _, phase in ipairs(build_plan.phases) do
     for _, action in ipairs(phase.actions or {}) do
-      local permission = required_authorization[action.action_type]
-      if not permission then
-        error("Unsupported build plan action: " .. tostring(action.action_type))
-      end
-      if not approved[permission] then
-        error("Authorization does not permit " .. permission .. " for " .. action.action_type)
-      end
+      check_authorization(action)
 
       local position = action.position
       if type(position) ~= "table" or position.x == nil or position.y == nil then
@@ -1154,10 +1179,8 @@ local function execute_build_plan(authorization, build_plan)
       elseif action.action_type == "place_tile_ghost" then
         counts.attempted_ghosts = counts.attempted_ghosts + 1
         local tile = surface.get_tile(position.x, position.y)
-        local existing = find_exact_tile_ghost(surface, force, action.tile, position)
-        if tile and tile.valid and tile.name == action.tile then
-          counts.already_present_ghosts = counts.already_present_ghosts + 1
-        elseif existing then
+        local existing = find_exact_ghost(surface, force, "tile-ghost", action.tile, position)
+        if (tile and tile.valid and tile.name == action.tile) or existing then
           counts.already_present_ghosts = counts.already_present_ghosts + 1
         elseif not tile or not tile.valid or not tile.collides_with("water_tile") then
           counts.failed_ghosts = counts.failed_ghosts + 1
@@ -1176,101 +1199,17 @@ local function execute_build_plan(authorization, build_plan)
             record_failure(phase, action, "create_tile_ghost_returned_nil")
           end
         end
-      elseif action.action_type == "place_ghost" then
-        counts.attempted_ghosts = counts.attempted_ghosts + 1
-        local built = find_exact_entity(surface, force, action.entity, position)
-        local ghost = find_exact_ghost(surface, force, action.entity, position)
-        local existing = built or ghost
-        if existing then
-          local configure_error = nil
-          if needs_reconfiguration(action, existing) then
-            configure_error = configure_created_entity(existing, action)
-          end
-          local mismatch = configure_error or configuration_error(existing, action, direction)
-          mismatch = repair_existing_inserter_direction(existing, action, direction, mismatch)
-          if mismatch then
-            counts.failed_ghosts = counts.failed_ghosts + 1
-            record_failure(phase, action, mismatch)
-          else
-            counts.already_present_ghosts = counts.already_present_ghosts + 1
-          end
-        elseif #exact_position_occupants(surface, force, position) > 0 then
-          counts.failed_ghosts = counts.failed_ghosts + 1
-          record_failure(phase, action, "exact_position_occupied_by_different_entity")
-        else
-          ghost = surface.create_entity({
-            name = "entity-ghost",
-            inner_name = action.entity,
-            position = { position.x, position.y },
-            direction = direction,
-            type = action.underground_type,
-            force = force
-          })
-          if ghost and ghost.valid then
-            local configure_error = configure_created_entity(ghost, action)
-            local verify_error = configure_error or configuration_error(ghost, action, direction)
-            if verify_error then
-              counts.failed_ghosts = counts.failed_ghosts + 1
-              record_failure(phase, action, verify_error)
-              ghost.destroy()
-            else
-              counts.placed_ghosts = counts.placed_ghosts + 1
-            end
-          else
-            counts.failed_ghosts = counts.failed_ghosts + 1
-            record_failure(phase, action, "create_entity_returned_nil")
-          end
-        end
-      elseif action.action_type == "place_entity" then
-        counts.attempted_entities = counts.attempted_entities + 1
-        local existing = find_exact_entity(surface, force, action.entity, position)
-        if existing then
-          local configure_error = nil
-          if needs_reconfiguration(action, existing) then
-            configure_error = configure_created_entity(existing, action)
-          end
-          local mismatch = configure_error or configuration_error(existing, action, direction)
-          mismatch = repair_existing_inserter_direction(existing, action, direction, mismatch)
-          if mismatch then
-            counts.failed_entities = counts.failed_entities + 1
-            record_failure(phase, action, mismatch)
-          else
-            counts.already_present_entities = counts.already_present_entities + 1
-          end
-        elseif force.name == "player" then
-          counts.failed_entities = counts.failed_entities + 1
-          record_failure(phase, action, "direct_construction_forbidden")
-        elseif #exact_position_occupants(surface, force, position) > 0 then
-          counts.failed_entities = counts.failed_entities + 1
-          record_failure(phase, action, "exact_position_occupied_by_different_entity")
-        else
-          local params = {
-            name = action.entity,
-            position = { position.x, position.y },
-            direction = direction,
-            type = action.underground_type,
-            force = force
-          }
-          -- Sandbox-only direct creation; production reaches this branch only
-          -- through ghosts and never replaces bot-built chests for settings.
-          for key, value in pairs(trash_requesters.creation_params(action.entity)) do
-            params[key] = value
-          end
-          local entity = surface.create_entity(params)
-          if entity and entity.valid then
-            local configure_error = configure_created_entity(entity, action)
-            local verify_error = configure_error or configuration_error(entity, action, direction)
-            if verify_error then
-              counts.failed_entities = counts.failed_entities + 1
-              record_failure(phase, action, verify_error)
-              entity.destroy()
-            else
-              counts.placed_entities = counts.placed_entities + 1
-            end
-          else
-            counts.failed_entities = counts.failed_entities + 1
-            record_failure(phase, action, "create_entity_returned_nil")
-          end
+      elseif action.action_type == "place_ghost" or action.action_type == "place_entity" then
+        local place_ghost = action.action_type == "place_ghost"
+        local suffix = place_ghost and "_ghosts" or "_entities"
+        local attempted = "attempted" .. suffix
+        counts[attempted] = counts[attempted] + 1
+        local status, failure, created = place_entity_or_ghost(surface, force, action, position, direction, place_ghost)
+        local outcome = (failure and "failed" or status) .. suffix
+        counts[outcome] = counts[outcome] + 1
+        if failure then
+          record_failure(phase, action, failure)
+          if created then created.destroy() end
         end
       else
         for entity in pairs(exact_removal_targets(surface, force, action)) do

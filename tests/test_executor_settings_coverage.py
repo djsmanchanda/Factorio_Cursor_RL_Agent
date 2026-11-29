@@ -82,7 +82,7 @@ def test_logistic_sections_is_gated() -> None:
 def test_existing_entity_paths_use_the_shared_gate() -> None:
     """Both place_ghost and place_entity must ask needs_reconfiguration rather
     than re-listing fields inline, which is how the omission happened."""
-    assert _EXECUTOR.count("needs_reconfiguration(action, existing)") == 2
+    assert _EXECUTOR.count("needs_reconfiguration(action, existing)") == 1
     assert "action.logistic_request or action.logistic_requests" not in _EXECUTOR
 
 
