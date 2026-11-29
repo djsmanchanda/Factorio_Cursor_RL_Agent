@@ -35,23 +35,30 @@ def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monk
     cell('coal', 16.5, -1.5, 'west')
     cell('plastic-bar', 10.5, -1.5, 'west', [(x + .5, -3.5) for x in range(2, 9)])
     # Route to a different face of the refinery's gas port, away from the plastic branch.
-    gas = [(1.5,-2.5),(1.5,-3.5),(1.5,-4.5),(1.5,-5.5),(2.5,-5.5)]
-    gas += [(3.5,-5.5),(4.5,-5.5),(3.5,-11.5),(2.5,-11.5)]
-    gas += [(4.5, y+.5) for y in range(-12,-6)]
+    gas = [(1.5,-2.5),(1.5,-3.5),(1.5,-4.5),(1.5,-5.5),(2.5,-5.5),(2.5,-6.5)]
+    gas += [(3.5,-6.5),(3.5,-11.5),(2.5,-11.5)]
+    gas += [(4.5, y+.5) for y in range(-12,-5)]
     water = [(x+.5, -11.5) for x in range(-7, -1)]
     cell('sulfur', 0.5, -9.5, pipes=gas+water)
     rows = []
-    monkeypatch.setattr(sources.live_base, 'construction_entity_states',
-                        lambda client, surface, force, batch: dict.fromkeys(batch, 'installed'))
     captures = {}
     def capture(name, reply):
         def command(lua):
             captures[name] = lua.removeprefix(sources.live_base.SILENT_COMMAND_PREFIX)
             return reply
         return SimpleNamespace(command=command)
-    for item, m in cells.items():
-        sources._observe(capture(item, 'verified'), m, {i: cells[i] for i in sources._inputs(item)})
-        rows += m['plan']['phases'][0]['actions']
+    sulfur = cells['sulfur']
+    sulfur_parents = {i: cells[i] for i in sources._inputs('sulfur')}
+    route_size = len(gas + water)
+    route = sulfur['plan']['phases'][0]['actions'][-route_size:]
+    installed = ['installed'] * route_size
+    sources._states(capture('sulfur_route', json.dumps(installed)), route)
+    with monkeypatch.context() as patch:
+        patch.setattr(sources.live_base, 'construction_entity_states',
+                      lambda client, surface, force, batch: dict.fromkeys(batch, 'installed'))
+        for item, m in cells.items():
+            sources._observe(capture(item, 'verified'), m, {i: cells[i] for i in sources._inputs(item)})
+            rows += m['plan']['phases'][0]['actions']
     sources._foreign_ports(capture('ports', '[]'), (-10,-15), (12,10), (2.5,-2.5))
     sources._solid_raw_site(capture('raw-site', '[-36.5,-13.5,"east"]'), 'stone', (-36.5,-13.5), {})
     sources._placeable(capture('legal-site', 'clear'), sources._cell('stone',(-36.5,-13.5),'east')[0])
@@ -130,9 +137,46 @@ inspect_iron_ore() log('SCIENCE mixed '..tostring(result))
 belt.get_transport_line(1).clear()
 s.create_entity{name='inserter',position={-27.5,9.5},direction=defines.direction.north,force='player'}
 s.create_entity{name='requester-chest',position={-27.5,8.5},force='player'}
+
+-- Translate the retained Starship elbow: an installed pipe to the west,
+-- one pending connector and the installed onward pipe to its north.
+assert(s.find_entity('pipe',{2.5,-5.5}).destroy())
+assert(s.create_entity{name='entity-ghost',inner_name='pipe',position={2.5,-5.5},force='player'})
+local supplier=assert(s.create_entity{name='infinity-pipe',position={5.5,-8.5},force='player'})
+supplier.set_infinity_pipe_filter{name='petroleum-gas',percentage=1,mode='at-least'}
 end)
 script.on_nth_tick(3001,function(e) if e.tick==0 then return end local s=game.surfaces.nauvis
 inspect_iron_ore() log('SCIENCE injected '..tostring(result))
+local west=s.find_entity('pipe',{1.5,-5.5})
+local north=s.find_entity('pipe',{2.5,-6.5})
+local ghost=s.find_entity('entity-ghost',{2.5,-5.5})
+local ghost_edge, onward_edge=false,false
+for _,n in pairs(west.get_fluid_box_neighbours(1)) do
+  if n.entity==ghost then ghost_edge=true end
+end
+for _,c in pairs(ghost.get_fluid_box_pipe_connections(1)) do
+  if c.target==north and c.flow_direction=='input-output' then onward_edge=true end
+end
+log('SCIENCE ghost_elbow '..tostring(ghost_edge and onward_edge))
+inspect_sulfur_route() log('SCIENCE pending_route '..result)
+inspect_petroleum_gas() log('SCIENCE source_beside_ghost '..result)
+inspect_sulfur() log('SCIENCE downstream_beyond_ghost '..result)
+assert(ghost.destroy())
+assert(s.create_entity{name='pipe',position={2.5,-5.5},force='player'})
+end)
+script.on_nth_tick(3002,function(e) if e.tick==0 then return end local s=game.surfaces.nauvis
+inspect_petroleum_gas() log('SCIENCE connected_foreign_supplier '..result)
+assert(s.find_entity('infinity-pipe',{5.5,-8.5}).destroy())
+end)
+script.on_nth_tick(3003,function(e) if e.tick==0 then return end local s=game.surfaces.nauvis
+inspect_sulfur_route() log('SCIENCE installed_route '..result)
+inspect_petroleum_gas() log('SCIENCE reconnected_source '..result)
+inspect_sulfur() log('SCIENCE reconnected_downstream '..result)
+assert(s.create_entity{name='pipe',position={5.5,-8.5},force='neutral'})
+end)
+script.on_nth_tick(3004,function(e) if e.tick==0 then return end local s=game.surfaces.nauvis
+inspect_petroleum_gas() log('SCIENCE foreign_force_pipe '..result)
+assert(s.find_entity('pipe',{5.5,-8.5}).destroy())
 local pipe=s.find_entity('pipe',{1.5,4.5}) if pipe then pipe.destroy() end
 inspect_petroleum_gas() log('SCIENCE broken '..tostring(result))
 s.find_entity('substation',{31,35}).destroy()
@@ -153,11 +197,27 @@ end)
     for args in (['--create', str(tmp_path/'fixture.zip'), '--map-gen-seed','1'],
                  ['--benchmark', str(tmp_path/'fixture.zip'), '--benchmark-ticks','3301']):
         run = subprocess.run(base+args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
+        (tmp_path/f'{args[0][2:]}.log').write_text(run.stdout)
         assert run.returncode == 0, run.stdout[-4000:]
     readbacks = [line.split('SCIENCE ',1)[1] for line in run.stdout.splitlines() if 'SCIENCE ' in line]
+    def route_readback(label):
+        row, = [row for row in readbacks if row.startswith(label + ' ')]
+        readbacks.remove(row)
+        return row.split(' ', 1)[1]
+    pending = route_readback('pending_route')
+    expected = installed.copy()
+    expected[gas.index((2.5, -5.5))] = 'pending'
+    assert json.loads(pending) == expected
+    assert json.loads(route_readback('installed_route')) == installed
+    assert sources._observe(SimpleNamespace(command=lambda _: pending), sulfur, sulfur_parents) == 'incomplete pipe route'
     assert sorted(readbacks) == sorted([i+' verified' for i in cells] +
                                       ['pipe_distance 319 overextended false', 'pipe_distance 320 overextended true',
                                        'injected foreign item feed', 'broken disconnected upstream pipe', 'empty verified',
                                        'mixed mixed belt', 'unpowered power 2.5 8.5', 'surveyed_fluids true',
                                        'surveyed_ore -36.5 -13.5 east', 'buildable clear',
-                                       'free_mine -36.5 10.5', 'occupied_drill blocked']), readbacks
+                                       'free_mine -36.5 10.5', 'occupied_drill blocked',
+                                       'ghost_elbow true', 'source_beside_ghost verified',
+                                       'downstream_beyond_ghost disconnected upstream pipe',
+                                       'connected_foreign_supplier foreign fluid supplier',
+                                       'foreign_force_pipe foreign fluid network',
+                                       'reconnected_source verified', 'reconnected_downstream verified']), readbacks
