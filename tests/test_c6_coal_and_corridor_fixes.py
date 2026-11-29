@@ -226,3 +226,27 @@ def test_planned_placement_tiles_reserves_12_furnace_expansion_corridor(
         for name, point in poles:
             assert not footprint_tile_indices(point, int(POLE_SPECS[name]["size"])) & claims["stone-brick"]
             assert math.hypot(point[0] - 76.5, point[1] - (-82.5)) >= 1.0
+
+
+def test_planned_placement_tiles_retains_the_persisted_refinery_growth(tmp_path):
+    """Miniship 205002: the site reservation already covered the pole that blocked 6→18 growth."""
+    ledger = BootstrapDistrictLedger(
+        tmp_path / "script-output", episode_id="ep-205002", surface="nauvis",
+        force="player", bootstrap_profile="reduced-v1",
+    )
+    furnace = {
+        "action_type": "place_ghost", "entity": "electric-furnace",
+        "position": {"x": -59.5, "y": -12.5},
+    }
+    growth = frozenset((x, y) for x in range(-62, -8) for y in range(-35, -10))
+    reservations = {role: frozenset({(200, 200)}) for role in REQUIRED_RESERVATION_ROLES}
+    reservations["refinery_growth"] = growth
+    ledger.record_pioneer("iron-plate", "iron-ore", [furnace])
+    ledger.provision(
+        "iron-plate", reservations=reservations, replacement_origin=(-61.0, -10.0),
+        replacement_provider=(-45.5, -24.5), replacement_furnaces=6, replacement_actions=[furnace],
+    )
+
+    claims = ledger.planned_placement_tiles()["iron-plate"]
+    assert footprint_tile_indices((-34.0, -16.0), 2) <= claims
+    assert growth <= claims
