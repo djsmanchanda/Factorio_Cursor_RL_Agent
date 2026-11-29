@@ -2,7 +2,7 @@
 from __future__ import annotations
 import copy
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 
 VERSION = "laya-research-consumption-v1"
@@ -459,6 +459,58 @@ def dedicated_pack_commissioned(result, earlier):
     return not any(r.get("code") == "producing" for r in previous) and any(
         r.get("code") == "dedicated_science_construction" and (r.get("details") or {}).get("item") == item
         for r in previous)
+
+
+def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowledged):
+    """Expose an upstream row when an owned consumer repeatedly lacks its sole input."""
+    from training.laya_chain_facts import _repeated_shortages
+    from training.laya_factory_status import machine_rate, observed_recipes
+
+    if (not acknowledged or not previous or (facts.get("surface"), facts.get("force")) != ("nauvis", "player")
+            or type(facts.get("tick")) is not int):
+        return
+
+    def scoped(world):
+        machines = []
+        for machine in world.get("machines", ()):
+            pos = machine.get("position")
+            if isinstance(pos, Mapping):
+                identity = (machine.get("recipe"), machine.get("name"), (pos.get("x"), pos.get("y")))
+                if identity in acknowledged:
+                    machines.append(machine)
+        return {"surface": world.get("surface"), "force": world.get("force"),
+                "tick": world.get("tick"), "machines": machines}
+
+    current = scoped(facts)
+    shortages = _repeated_shortages(current, scoped(previous))
+    if not shortages:
+        return
+    needs = {n["item"]: n["goal_required_per_s"] for n in research_board["needs"] if n["goal_required_per_s"] > 0}
+    recipes = observed_recipes(facts)
+    owned = defaultdict(list)
+    for machine in current["machines"]:
+        owned[machine["recipe"]].append(machine["name"])
+    candidates = (shortages.keys() & needs.keys() & owned.keys()) - set(SCIENCE_PACKS)
+    for item in sorted(candidates):
+        consumers = {consumer: quantity for consumer, quantity in shortages[item].items() if consumer in needs}
+        recipe = recipes.get(item)
+        rates = [machine_rate(name, item, recipe) for name in owned[item]]
+        if not consumers or not rates or any(rate is None or rate <= 0 for rate in rates):
+            continue
+        needed = needs[item]
+        installed = len(rates)
+        capacity = sum(rates)
+        if capacity >= needed or installed >= 256:
+            continue
+        count = min(256, max(installed + 1, math.ceil(needed * installed / capacity - 1e-9)))
+        need_id = f"science-line:{item}"
+        option_id = f"op.scale_production.dedicated.{item}.{count}"
+        menu["options"].append({"option_id": option_id, "family": "scale_production", "product": item,
+            "need_id": need_id, "summary": f"expand dedicated {item} for its short-fed consumers",
+            "params": {"item": item, "machines": count, "stock_target": max(1, math.ceil(needed * 300))},
+            "features": {"goal_need": True, "in_bottleneck": True, "dedicated_science_line": True,
+                         "required_per_s": needed, "capacity_per_s": capacity, "starved_consumers": consumers}})
+        menu["needs"].append({"need_id": need_id, "condition": "available", "options": [option_id]})
 
 
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,

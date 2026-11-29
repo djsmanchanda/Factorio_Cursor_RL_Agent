@@ -534,3 +534,7 @@ The paid checkpoint loaded on Miniship with 34 verified feedstocks, 16 rows and 
 ## 2026-11-30 00:40 IST — first MP4 iteration retained 129.25 units
 
 Miniship consumed 32 of each pack and moved MP4 from 94.58 to 129.25 of 2,000 units. The owned lab packet stayed ready in all 111 decisions, with zero repair offers. The private unit released its world, sockets and host slot. The same-origin, same-seed pack-capacity continuation started on `b4dd0fd0`. [First run evidence](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-paid-mp4-20261130-Ryu9Zq/iteration-summary.json)
+
+## 2026-11-30 00:51 IST — expose verified dedicated research precursor shortages
+
+The second Miniship MP4 pilot gained 38.46 research units and consumed 35 of each pack, up from 34.67 units and 32 of each with the first pilot. The purple line had three assemblers at shutdown with module and furnace shortages, and the module producer lacked advanced circuits. The verified checkpoint retained 59 payloads and released its unit, sockets and reservation. Show a precursor expansion when the same acknowledged consumer twice lacks it as its only solid input and its owned row is below the research capacity requirement. Focused checks passed 94 of 94. The fast gate passed 2,201 with two skips. Lifecycle requires a fresh frozen runner. [Run comparison](docs/rl/Laya_Current_Handoff.md#2026-11-30-0051-ist--pack-capacity-trial-closed-and-precursor-choices-verified)

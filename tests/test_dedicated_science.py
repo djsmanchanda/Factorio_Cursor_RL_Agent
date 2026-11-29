@@ -345,3 +345,38 @@ def test_mall_pipe_order_uses_its_own_cell_while_belt_row_feeds_engines(tmp_path
         produce("pipe", stock_target=4)
     assert serviced == ["pipe"]
     assert science._load(session) == record
+
+
+def test_dedicated_precursor_growth_requires_owned_repeated_shortage_and_low_capacity():
+    from training.laya_research import add_dedicated_input_capacity
+
+    item, pack = "productivity-module", "production-science-pack"
+    machine = "assembling-machine-1"
+    precursor = {"unit_number": 12, "recipe": item, "name": machine, "position": {"x": 1.5, "y": 3.5}}
+    consumer = {"unit_number": 13, "recipe": pack, "name": machine, "position": {"x": 7.5, "y": 3.5},
+                "missing_solid_ingredients": {item: 1}}
+    facts = {"surface": "nauvis", "force": "player", "tick": 200, "machines": [precursor, consumer],
+             "recipes": {item: {"product_amount": 1, "energy_ticks": 900}}}
+    prior = {**facts, "tick": 100}
+    owned = {(item, machine, (1.5, 3.5)), (pack, machine, (7.5, 3.5))}
+
+    def menu(previous=prior, acknowledged=owned, current=facts, demand=0.08):
+        options = {"options": [], "needs": []}
+        board = {"targets": {pack: 0.25}, "needs": [
+            {"item": pack, "goal_required_per_s": 0.25}, {"item": item, "goal_required_per_s": demand}]}
+        add_dedicated_input_capacity(options, board, current, previous, acknowledged)
+        return options
+
+    option, = menu()["options"]
+    assert option["option_id"] == "op.scale_production.dedicated.productivity-module.3"
+    assert option["features"]["starved_consumers"] == {pack: 1}
+    assert menu()["needs"][0]["options"] == [option["option_id"]]
+    assert not menu(acknowledged={(item, machine, (1.5, 3.5))})["options"]
+    assert not menu(acknowledged={(pack, machine, (7.5, 3.5))})["options"]
+    assert not menu(previous=facts)["options"]
+    assert not menu(previous={**prior, "machines": [precursor, {**consumer, "unit_number": 99}]})["options"]
+    assert not menu(previous={**prior, "machines": [precursor, {**consumer, "missing_solid_ingredients": None}]})["options"]
+    assert not menu(previous={**prior, "machines": [precursor, {**consumer,
+                    "missing_solid_ingredients": {item: 1, "rail": 1}}]})["options"]
+    assert not menu(current={**facts, "recipes": {}})["options"]
+    assert not menu(demand=0.03)["options"]

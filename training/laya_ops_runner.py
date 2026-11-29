@@ -2143,6 +2143,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 lab_receipt = next((r for r in reversed(results) if r["operation"] == "research_labs"), None)
                 if research.get("available") and not measurement_only and hasattr(session, "owned_lab_observation"):
                     research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
+                    # Collect the extra native inventory facts on the next observation.
+                    adapter.observe_ingredient_shortages = (
+                        settings.ops_shared_intermediate_lines or research["owned_labs"]["state"] == "ready"
+                    )
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
                                             lab_receipt=lab_receipt, research_board=support_board)
             else:
@@ -2173,9 +2177,13 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if settings.ops_plate_capacity_gate:
             menu = apply_plate_capacity_gate(menu, board, facts.get("recipes"), enabled=True, emit=emit)
         if settings.ops_dedicated_science_lines:
-            from training.laya_research import dedicated_science_options
+            from training.laya_research import add_dedicated_input_capacity, dedicated_science_options
             menu = dedicated_science_options(menu, board, facts, results, research if objective else None,
                                              measurement_only=measurement_only)
+            if (objective and support_board and research.get("owned_labs", {}).get("state") == "ready"
+                    and hasattr(session, "acknowledged_science_machines")):
+                add_dedicated_input_capacity(menu, support_board, facts, prior_facts,
+                                             session.acknowledged_science_machines())
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         if settings.ops_hard_filter_terminal_extension_block:

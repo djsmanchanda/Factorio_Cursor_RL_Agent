@@ -498,6 +498,11 @@ class DeterministicSession:
 
         return observe_owned_belt_labs(self, packs)
 
+    def acknowledged_science_machines(self):
+        from orchestrator.dedicated_science import acknowledged_science_machines
+
+        return acknowledged_science_machines(self)
+
     def _resume_conversion_inputs(self, item: str, layout_sha256: str):
         from orchestrator.stage_recovery import resume_conversion_inputs
         return resume_conversion_inputs(
