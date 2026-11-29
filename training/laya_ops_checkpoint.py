@@ -13,6 +13,7 @@ import uuid
 from jsonschema import Draft7Validator
 from pathlib import Path
 from orchestrator import live_base
+from orchestrator.checkpoint_evidence import new_evidence_state, validate_evidence_state
 from orchestrator.checkpoint_milestones import PredicateStatus
 from training.laya_guided_policy import LEGACY_ENCODER_VERSION
 from training.laya_policy_artifact import PolicyArtifact, model_pin, read_artifact
@@ -144,7 +145,7 @@ def session_state(session):
     return {"episode_id": session.episode_id, "reference_point": session.reference_point,
             "runtime": runtime_state(),
             "evaluation": {name: getattr(session, name) for name in (
-                "_baseline", "_history", "starter_facts", "foundation_facts", "acceptance_fresh", "acceptance_checks",
+                "_baseline", "_history", "_evidence_state", "starter_facts", "foundation_facts", "acceptance_fresh", "acceptance_checks",
                 "foundation_observations") if hasattr(session, name)},
             "accepted": set(session._evaluator.reached) if hasattr(session, "_evaluator") else set()}
 
@@ -153,9 +154,15 @@ def restore_session(session, state):
     from orchestrator.checkpoint_milestones import CheckpointEvaluator
     if session.episode_id != state["episode_id"] or session.reference_point != state["reference_point"]:
         raise ValueError("checkpoint logical session scope changed")
+    evaluation = dict(state["evaluation"])
+    if "_evidence_state" in evaluation:
+        validate_evidence_state(evaluation["_evidence_state"])
+    elif "_history" in evaluation:
+        # Older ops bundles retained samples but omitted gaps and earned transition evidence.
+        evaluation["_evidence_state"] = new_evidence_state(origin="unknown")
     restore_runtime(state["runtime"])
-    for name, value in state["evaluation"].items(): setattr(session, name, value)
-    if state["evaluation"]:
+    for name, value in evaluation.items(): setattr(session, name, value)
+    if "_history" in evaluation:
         session._evaluator = CheckpointEvaluator()
         session._evaluator.reached = set(state["accepted"])
 

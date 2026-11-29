@@ -382,3 +382,7 @@ Three mall properties failed on the parent of c79605f5 and passed on the fix. A 
 ## 2026-11-29 07:25 IST — BuildPlan placement consolidation
 
 Direct sandbox placements and funded ghosts now share their configuration, verification, and cleanup logic. The Lua executor shrank by 61 lines. On Lua 5.4 and 5.5, the prior and consolidated executor matched on 1,038 offline scenarios with instrumented native calls, including 762 failed reports. All 130 focused checks passed. Rebuild both runtime mod variants and reload the disposable engine to activate. [Differential and scope](docs/handoffs/2026-11-29-layout-executor-consolidation.md)
+
+## 2026-11-29 07:29 IST — paid Starship plastic and strict acceptance recovery
+
+Starship funded 377 placements. Bots installed all 372 pipes and the dedicated plant made 16 plastic bars in eight crafts. The resumed controller funded a copper drill and belt. Four-pack consumption and MP4 gains were zero. Its checkpoint omitted the strict evidence accumulator. Ops captures now preserve that state, including gaps and events. An offline replay of its retained tick-996716 observation restored a current result for every predicate with zero fabricated earned events. Older bundles keep unknown provenance. All 47 checkpoint and evidence tests passed. Activation requires a fresh compatible disposable runner. [Gameplay and cleanup](docs/handoffs/2026-11-29-starship-paid-plastic.md) · [Controller replay](data/laya-starship-paid-plastic-20261129-31M4sB/replayed-strict-session.json)
