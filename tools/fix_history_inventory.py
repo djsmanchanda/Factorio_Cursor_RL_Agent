@@ -150,6 +150,16 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "tests/test_dedicated_science.py::"
     "test_outlet_depends_on_acknowledged_hardware_at_every_stage": ("811dacaa",),
     "tests/test_property_material_ledger.py::"
+    "test_dependency_budget_and_multi_claimant_allocation_match_reference": ("12cd4519", "a6568b75", "3f79d9e4", "599474b9"),
+    "tests/test_property_material_ledger.py::"
+    "test_compact_cell_booking_supersession_and_dispatch_fence_match_reference": ("0658c5f1", "2594b75a"),
+    "tests/test_laya_ops_slot_claim_demand.py::"
+    "test_shortfall_menu_aggregation_and_retirements_match_reference": (
+        "515b5db1", "93ca905c", "06fe4ca0", "4e433f62", "56eb3d5f", "8ccdbfbd", "7284b4e0",
+    ),
+    "tests/test_laya_ops_slot_claim_demand.py::"
+    "test_imported_standing_mall_exposure_matches_reference": ("167f8e5d",),
+    "tests/test_property_material_ledger.py::"
     "test_material_ledger_lifecycle_matches_reference": ("9de56e38", "2c478bdb"),
     "tests/test_property_material_ledger.py::"
     "test_fundable_bill_survives_foreign_partial_demand": ("03bbf7d2",),

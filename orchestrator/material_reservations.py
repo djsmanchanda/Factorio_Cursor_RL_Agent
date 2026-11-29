@@ -681,7 +681,7 @@ class MaterialReservationLedger:
             if compact_cell is not None:
                 for other in self.projects.values():
                     claim = other.compact_cell
-                    if (other.project_id != project_id and other.target_item == target_item and self._active(other)
+                    if (other.project_id != project_id and other.target_item == project.target_item and self._active(other)
                             and other.state != "constructing" and claim is not None
                             and claim.demand_slot == compact_cell.demand_slot and not claim.dispatch_started):
                         self.projects[other.project_id] = replace(

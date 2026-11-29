@@ -339,9 +339,10 @@ def material_results(results: list[dict], transactions: Mapping | None) -> list[
         if r.get("code") != "material_shortage":
             return False
         stage = (r.get("details") or {}).get("stage")
-        item = (r.get("params") or {}).get("item")
+        params = r.get("params") or {}
+        item = params.get("recipe") or params.get("item")
         for stages, target_item in superseded:
-            if stage in stages and (target_item is None or item is None or item == target_item):
+            if stage in stages and (target_item is None or item == target_item):
                 return True
         return False
 
@@ -1369,11 +1370,26 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     # foundation ahead of its starter (bootstrap_lifecycle_conflict): not legal yet.
     # Nor an item whose chain needs something nothing can make yet (requester chests need advanced circuits,
     # so plastic): its loan never finishes and blocks every other batch (chemical_capability_handoff).
-    producible = {i: m for i, m in short.items() if plates_in(i, recipes or {}) <= started
-                  and obtainable(recipes, i, stock or {})} if recipes else short
+    provider_stock = stock or {}
+    supplied_plates = started | {plate for plate in PLATES if provider_stock.get(plate, 0) > 0}
+
+    def from_started_plates(item):
+        return not recipes or (plates_in(item, recipes) <= started and obtainable(recipes, item, provider_stock))
+
+    def imported_craft(item):
+        if not (imported_mall_observed and recipes and enabled_recipes and provider_stock):
+            return False
+        return (enabled_recipes.get(item) is True and craftable(recipes, item)
+                and item not in FLUIDS and recipes[item].get("product_type") != "fluid"
+                and plates_in(item, recipes) <= supplied_plates and obtainable(recipes, item, provider_stock))
+
+    def billed_craft(item):
+        return (slots and from_started_plates(item)) or imported_craft(item)
+
+    bill_shortages = {i: m for i, m in short.items() if billed_craft(i)}
     if filter_fluid_shortages:
-        producible = {item: missing for item, missing in producible.items()
-                      if item not in FLUIDS and (recipes or {}).get(item, {}).get("product_type") != "fluid"}
+        bill_shortages = {item: missing for item, missing in bill_shortages.items()
+                          if item not in FLUIDS and (recipes or {}).get(item, {}).get("product_type") != "fluid"}
     levels = shortage_levels(current_materials)
     # The same ghost can appear in several roboports' networks. A single network's
     # gross bill is a lower bound on distinct ghosts; summing the bills can overbuy.
@@ -1383,25 +1399,14 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         for item, required in (network.get("reserved") or {}).items():
             if (type(required) is int and required > (stock or {}).get(item, 0)
                     and item in (recipes or {}) and (enabled_recipes is None or enabled_recipes.get(item))
-                    and item not in PLATES and plates_in(item, recipes) <= started
-                    and obtainable(recipes, item, stock or {})):
+                    and item not in PLATES and (from_started_plates(item) or imported_craft(item))):
                 ghost_targets[item] = max(required, ghost_targets.get(item, 0))
     for item, target in ghost_targets.items():
         # Historical bills without a stock snapshot still keep their own implied level.
         have = int((stock or {}).get(item, 0))
-        levels[item] = max(target, levels.get(item, have + producible.get(item, 0)))
-        producible[item] = max(producible.get(item, 0), target - have)
-    # Expose billed crafts when a raw import shows standing cells and stocked plates.
-    # Execution still checks lender eligibility, reservations and material delivery.
-    bill_shortages = producible if slots else {}
-    if imported_mall_observed and recipes and enabled_recipes and stock:
-        supplied_plates = started | {plate for plate in PLATES if stock.get(plate, 0) > 0}
-        for item, missing in short.items():
-            if (enabled_recipes.get(item) is True
-                    and craftable(recipes, item) and recipes[item].get("product_type") != "fluid"
-                    and plates_in(item, recipes) <= supplied_plates
-                    and obtainable(recipes, item, stock)):
-                bill_shortages.setdefault(item, missing)
+        if slots or imported_craft(item):
+            levels[item] = max(target, levels.get(item, have + bill_shortages.get(item, 0)))
+            bill_shortages[item] = max(bill_shortages.get(item, 0), target - have)
     # A small construction blocker is still a legal choice beside larger unrelated bills.
     demands = {item: {"target": levels.get(item, int((stock or {}).get(item, 0)) + missing),
                       "missing": missing, "capability": False, "parents": []}
@@ -1421,11 +1426,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     # A persisted selected bill supplies current demand before another operation has to fail.
     # Every missing bill item is a choice; neither proxy phase nor larger unrelated shortages hide it.
     for tid, transaction in (transactions or {}).items():
-        if transaction.get("error") or transaction.get("complete") or not slots:
+        if transaction.get("error") or transaction.get("complete"):
             continue
         for item, missing in (transaction.get("missing") or {}).items():
-            if (item in PLATES or not plates_in(item, recipes or {}) <= started
-                    or (recipes and not obtainable(recipes, item, stock or {}))
+            if (item in PLATES or not billed_craft(item)
                     or (enabled_recipes is not None and not enabled_recipes.get(item))):
                 continue
             target = transaction["stock_levels"][item]
