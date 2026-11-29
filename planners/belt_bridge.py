@@ -6,6 +6,7 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Sequence
 
 from planners.infrastructure_geometry import choose_clear_l_route
@@ -223,6 +224,29 @@ def _typed_direction_order(incoming: str | None) -> tuple[str, ...]:
         for direction in fixed
         if direction != incoming and direction != _OPPOSITE[incoming]
     )
+
+
+def _quarter_turns(start: str, end: str) -> int:
+    if start == end:
+        return 0
+    return 2 if _OPPOSITE[start] == end else 1
+
+
+@lru_cache(maxsize=144)
+def _minimum_route_turns(
+    incoming: str, arrival: str, horizontal: str | None, vertical: str | None,
+) -> int:
+    """Lower-bound turns by visiting the headings required for net displacement."""
+    if horizontal is not None and vertical is not None:
+        # Net motion needs both headings in some order, with a turn between them.
+        return 1 + min(
+            _quarter_turns(incoming, horizontal) + _quarter_turns(vertical, arrival),
+            _quarter_turns(incoming, vertical) + _quarter_turns(horizontal, arrival),
+        )
+    required = horizontal or vertical
+    if required is None:
+        return _quarter_turns(incoming, arrival)
+    return _quarter_turns(incoming, required) + _quarter_turns(required, arrival)
 
 
 def _label_is_dominated(
@@ -466,8 +490,10 @@ def plan_belt_route(
     action_pruned = False
     goal_id: int | None = None
 
-    def may_route_into(tile: Tile) -> bool:
+    def may_route_into(tile: Tile, heading: str) -> bool:
         at_destination = tile == destination_tile
+        if at_destination and heading != destination_heading:
+            return False
         return occupancy.may_enter_surface(
             tile,
             district_id=district_id,
@@ -478,6 +504,7 @@ def plan_belt_route(
 
     def queue_candidate(candidate: _TypedRouteLabel) -> bool:
         nonlocal next_id
+        assert candidate.incoming is not None
         state = (candidate.tile, candidate.incoming)
         state_labels = frontier.setdefault(state, [])
         if _label_is_dominated(state_labels, candidate):
@@ -492,10 +519,17 @@ def plan_belt_route(
         ]
         frontier[state].append(candidate)
         labels[next_id] = candidate
-        heuristic = abs(candidate.tile[0] - destination_tile[0]) + abs(
-            candidate.tile[1] - destination_tile[1]
+        dx = destination_tile[0] - candidate.tile[0]
+        dy = destination_tile[1] - candidate.tile[1]
+        turns = _minimum_route_turns(
+            candidate.incoming,
+            destination_heading,
+            "east" if dx > 0 else "west" if dx < 0 else None,
+            "south" if dy > 0 else "north" if dy < 0 else None,
         )
-        heapq.heappush(queue, (candidate.cost + heuristic, candidate.cost, next_id))
+        heuristic = abs(dx) + abs(dy) + turns * _TYPED_ROUTE_TURN_COST
+        # Explore the more advanced label first among equal lower bounds.
+        heapq.heappush(queue, (candidate.cost + heuristic, -candidate.cost, next_id))
         next_id += 1
         return True
 
@@ -543,7 +577,7 @@ def plan_belt_route(
             if disposition == "blocked":
                 continue
             next_tile = _advance(label.tile, direction)
-            if not may_route_into(next_tile):
+            if not may_route_into(next_tile, direction):
                 continue
             route_count = label.route_count + 1
             if route_count > max_route_tiles:
@@ -607,7 +641,7 @@ def plan_belt_route(
                 if _tunnel_changes_pairing(occupancy, input_tile, output_tile, belt_type, tunnel_direction, live_reach):
                     continue
                 next_tile = _advance(output_tile, tunnel_direction)
-                if not may_route_into(next_tile):
+                if not may_route_into(next_tile, tunnel_direction):
                     continue
                 route_count = label.route_count + span + 2
                 if route_count > max_route_tiles:
@@ -671,7 +705,7 @@ def plan_belt_route(
             if _tunnel_changes_pairing(occupancy, label.tile, exit_tile, belt_type, tunnel_direction, live_reach):
                 continue
             next_tile = _advance(exit_tile, tunnel_direction)
-            if not may_route_into(next_tile):
+            if not may_route_into(next_tile, tunnel_direction):
                 continue
             route_count = label.route_count + span + 1
             if route_count > max_route_tiles:
