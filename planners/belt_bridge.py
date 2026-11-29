@@ -870,10 +870,11 @@ def _route_or_detour(
     route: Sequence[Point], belt_type: str, blocked: set[tuple[int, int]],
     *, initial_direction: str | None = None,
     final_direction: str | None = None,
+    source_feed_direction: str | None = None,
 ) -> tuple[list[dict], list[Point]]:
     """Belt the chosen route, or search a clear one when it cannot be belted."""
     try:
-        return _belt_run(route, belt_type, blocked), list(route)
+        return _belt_run(route, belt_type, blocked, source_feed_direction=source_feed_direction), list(route)
     except ValueError as blocked_route:
         detour = search_clear_route(
             route[0], route[-1], blocked,
@@ -951,14 +952,19 @@ def bridge_belt_to_belt(
     exit_direction: str | None = None,
     add_turn_buffer: bool = False,
     destination_direction: str | None = None,
+    source_feed_direction: str | None = None,
 ) -> list[dict]:
     """Continue one belt into another without inserting a chest hop."""
+    # Reserve the destination bus even when the caller has yet to build it.
+    bus_tiles = {_tile(dest_belt)}
     if destination_direction is not None:
         if destination_direction not in _FACING_TO_VECTOR:
             raise ValueError(
                 f"Unknown destination belt direction: {destination_direction!r}"
             )
         dest_belt = _add(dest_belt, _FACING_TO_VECTOR[destination_direction])
+        bus_tiles.add(_tile(dest_belt))
+    blocked_tiles = (blocked_tiles or set()) | bus_tiles
     entry_vector = _FACING_TO_VECTOR[entry_direction]
     belt_end = _add(dest_belt, entry_vector)
     route = _aligned_final_route(
@@ -996,7 +1002,10 @@ def bridge_belt_to_belt(
         route, belt_type, blocked,
         initial_direction=exit_direction,
         final_direction=opposite(entry_direction),
+        source_feed_direction=source_feed_direction,
     )
+    # A detour can outgrow the checked route; the cap applies to what is built.
+    _check_chest_bridge_route_limit(built, max_route_tiles)
     if add_turn_buffer:
         actions.extend(_turn_buffer_actions(built, blocked, actions))
     return actions
@@ -1028,16 +1037,19 @@ def bridge_chest_to_belt(
         "position": {"x": source_inserter[0], "y": source_inserter[1]},
         "direction": opposite(exit_direction),
     }]
+    # Reserve the chest and inserter even when the caller has yet to build them.
+    blocked = (blocked_tiles or set()) | {_tile(source_position), _tile(source_inserter)}
     actions.extend(
         bridge_belt_to_belt(
             belt_start,
             dest_belt,
             entry_direction=entry_direction,
             belt_type=belt_type,
-            blocked_tiles=blocked_tiles,
+            blocked_tiles=blocked,
             max_route_tiles=max_route_tiles,
             exit_direction=exit_direction,
             destination_direction=destination_direction,
+            source_feed_direction=exit_direction,
         )
     )
     return actions
@@ -1145,13 +1157,31 @@ def bridge_chest_to_chest(
 
     # The new inserters are absent from the world survey but still occupy
     # surface tiles that the belt must route around or tunnel under.
-    blocked = (blocked_tiles or set()) | {
+    endpoints = {
         _tile(position) for position in (source_position, source_inserter, dest_position, dest_inserter)
     }
+    if len(endpoints) < 4:
+        raise ValueError(
+            f"Chest bridge endpoints overlap: {source_position} {exit_direction} -> "
+            f"{dest_position} {entry_direction}"
+        )
+    blocked = (blocked_tiles or set()) | endpoints
+    if _tile(belt_start) == _tile(belt_end):
+        # Chests four tiles apart share one belt tile: the source inserter
+        # drops where the destination inserter picks up.
+        if _tile(belt_end) in blocked or (max_route_tiles is not None and max_route_tiles < 1):
+            raise ValueError(f"The shared belt tile {belt_end} is unavailable")
+        return actions + [{
+            "action_type": "place_ghost", "entity": belt_type,
+            "position": {"x": belt_end[0], "y": belt_end[1]},
+            "direction": opposite(entry_direction),
+        }]
     route = choose_clear_l_route(belt_start, belt_end, belt_spacing, 1.0, blocked)
     _check_chest_bridge_route_limit(route, max_route_tiles)
     # The inserter picks up from the final belt tile at any arrival heading.
-    belt_actions, built = _route_or_detour(route, belt_type, blocked)
+    belt_actions, built = _route_or_detour(
+        route, belt_type, blocked, source_feed_direction=exit_direction,
+    )
     _check_chest_bridge_route_limit(built, max_route_tiles)
     return actions + belt_actions
 
@@ -1207,6 +1237,7 @@ def _tunnelled_points(
 
 def _belt_run(
     route: Sequence[Point], belt_type: str, blocked: set[tuple[int, int]],
+    *, source_feed_direction: str | None = None,
 ) -> list[dict]:
     """Surface belt over free ground, tunnelling under anything in the way.
 
@@ -1223,6 +1254,9 @@ def _belt_run(
     reach = UNDERGROUND_REACH[belt_type]
     points = _route_points(route)
     tunnelled = _tunnelled_points(points, blocked)
+    # A chest inserter drops on the far lane when perpendicular and the
+    # right lane when parallel. An existing belt can carry items on both.
+    loaded_left = None if source_feed_direction is None else _turns_right(source_feed_direction, points[0][1])
     actions: list[dict] = []
     index = 0
     while index < len(points):
@@ -1250,6 +1284,15 @@ def _belt_run(
                 f"Blocked tiles at {point} sit on a corner of the belt route; an "
                 "underground belt cannot turn"
             )
+        if index > 1:
+            incoming = points[index - 2][1]
+            if incoming != entry_direction:
+                # The hood blocks the outer lane of a side feed. The inner
+                # lane side-loads onto the near lane of the tunnel.
+                accepted_left = _turns_right(incoming, entry_direction)
+                if incoming == opposite(entry_direction) or loaded_left != accepted_left:
+                    raise ValueError(f"Underground entrance at {entry_point} blocks a loaded belt lane")
+                loaded_left = not accepted_left
         distance = int(round(abs(exit_point[0] - entry_point[0]) + abs(exit_point[1] - entry_point[1])))
         if distance > reach:
             raise ValueError(
@@ -1272,6 +1315,12 @@ def _belt_run(
     if len(bridge_blocked_tiles(actions)) != len(actions):
         raise ValueError("Belt route places multiple entities on the same tile")
     return actions
+
+
+def _turns_right(before: str, after: str) -> bool:
+    bx, by = _FACING_TO_VECTOR[before]
+    ax, ay = _FACING_TO_VECTOR[after]
+    return bx * ay > by * ax
 
 
 def bridge_blocked_tiles(actions: Sequence[dict]) -> set[tuple[int, int]]:

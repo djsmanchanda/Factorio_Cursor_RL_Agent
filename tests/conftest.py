@@ -108,6 +108,7 @@ _SLOW_FILES = {
 _SLOW_NODE_FRAGMENTS = {
     "test_infrastructure.py::test_composed_processing_bundle",
     "test_infrastructure.py::test_composed_bundle_validator",
+    "test_property_belt_bridges.py::test_chest_to_chest_bounded_obstacle_proof",
     "test_training_scenarios.py::test_curriculum_generates_one_hundred",
     "test_training_scenarios.py::test_staged_obstacles_are_seeded",
 }
@@ -121,7 +122,7 @@ _EXHAUSTIVE_NODE_FRAGMENTS = {
     *_SLOW_NODE_FRAGMENTS,
 }
 _LUA_FILES = {
-    "test_production_startup_lua.py",
+    "test_production_startup_lua.py", "test_property_collision_rotation_lua.py",
     "test_atomic_removal_preflight.py", "test_logistic_sections_lua.py",
     "test_recipe_catalog_lua.py", "test_research_lua.py",
     "test_science_telemetry_lua.py", "test_training_lab_validation_lua.py",
