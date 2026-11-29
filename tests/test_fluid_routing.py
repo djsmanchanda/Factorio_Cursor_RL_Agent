@@ -11,6 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 from planners.fluid_routing import (
     MAX_TERRAIN_TUNNEL_TILES,
     generate_shortest_fluid_chain_link,
+    plan_shortest_fluid_chain_link,
     shortest_fluid_chain_tiles,
 )
 
@@ -29,6 +30,23 @@ def test_shortest_fluid_router_is_deterministic_and_shares_a_compact_tree():
     assert {(x, 0) for x in range(9)} <= set(first)
     assert {(8, 1), (8, 2)} <= set(first)
     assert len(first) == 11
+
+
+def test_pipe_spacing_preserves_narrow_aisles_and_avoids_long_machine_walls():
+    for origin in [(-35, -24), (0, 0), (13, 8)]:
+        x, y = origin
+        bank = {(x + dx, y + dy) for dx in range(2, 18) for dy in range(1, 4)}
+        args = (origin, [(x + 20, y)], "water")
+        plain, _ = plan_shortest_fluid_chain_link(*args, hard_tiles=bank, clearance=0)
+        spaced, _ = plan_shortest_fluid_chain_link(*args, hard_tiles=bank, clearance=0, prefer_spacing=True)
+        adjacent = {(x + dx, y) for dx in range(2, 18)}
+        assert adjacent <= _tiles(plain)
+        assert not adjacent & _tiles(spaced)
+        assert len(_tiles(spaced)) == len(_tiles(plain)) + 2
+        aisle, _ = plan_shortest_fluid_chain_link(
+            *args, hard_tiles=bank, clearance=0, prefer_spacing=True, search_margin=0,
+        )
+        assert _tiles(aisle) == _tiles(plain)
 
 
 def test_shortest_fluid_router_preserves_fixed_clearance_from_hard_tiles():
