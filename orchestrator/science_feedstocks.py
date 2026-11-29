@@ -581,9 +581,10 @@ for fluid,p in pairs(q.ports) do
       if not pipe then break end
       for _,n in pairs(pipe.get_fluid_box_neighbours(1) or {}) do
         local e=n.entity
-        if e~=machine and not seen[e.unit_number] then
+        --[[Factorio also reports planned ghost connections in this neighbour list.]]
+        if e.valid and e.type~='entity-ghost' and e~=machine and not seen[e.unit_number] then
+          if e.force~=machine.force or e.surface~=s then rcon.print('foreign fluid network') return end
           if e.type=='pipe' or e.type=='pipe-to-ground' then
-            if e.force~=machine.force then rcon.print('foreign fluid network') return end
             seen[e.unit_number]=true todo[#todo+1]=e
           else
             local input=false
