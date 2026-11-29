@@ -10,14 +10,14 @@ The game objective is a force reaching the solar-system edge and recording a nat
 
 Strict C7 and C8 have been earned on both starter and checkpoint worlds. Seed 98005 on Miniship finished with 16.5 of 2,000 research units. No audited autonomous run completed C9 or the game. [Cohort evidence](rl/Laya_Current_Handoff.md)
 
-1. Supply four working pack lines continuously. Miniship built a funded dedicated red line and crafted 24 packs. Starship recovered from the missing pumpjack, delivered crude and ran five refinery cycles. The next campaign measurements are sustained plastic, sulfur, blue and purple production, followed by lab consumption. [Native trials](rl/Laya_Current_Handoff.md#2026-11-29-0556-ist--first-dedicated-red-packs-and-paid-crude-recovery)
+1. Supply four working pack lines continuously. Miniship built a funded dedicated red line and crafted 27 packs by the saved tick, with zero consumed. Starship recovered from the missing pumpjack, delivered crude and ran five refinery cycles. The next campaign measurements are sustained plastic, sulfur, blue and purple production, followed by lab consumption. [Native trials](rl/Laya_Current_Handoff.md#2026-11-29-0556-ist--first-dedicated-red-packs-and-paid-crude-recovery)
 2. **C8–C9:** production science, then the four-pack `mining-productivity-4` research bill, using the research mission and recovery contracts in the [runner contract](rl/Laya_Clean_Runner.md).
 3. Add missing option facts and operations before new rules (see `AGENTS.md`). Test each change as a single-factor arm under the arm-scaled cohort sizes (120/150/180/200 jobs for 2–5 arms).
 4. Faithful replay labels from `decision-states.jsonl`, then compatible policy training.
 
 October findings and their evidence: [Laya system audit](archive/rl/Laya_System_Audit_2026-10-08.md), [workflow audit](archive/rl/Laya_Workflow_Audit_2026-09-30.md).
 
-In a prepared Factorio 2.1.25 fixture, two paid rockets established a platform and delivered a crafted asteroid collector. The new opt-in collector operation verifies the delivery, construction and native unlock, observed at tick 23944. Producing a space science pack in orbit, returning it to Nauvis and reaching the planetary technologies remain open. [Space Age fixture and supplied inputs](deterministic/rocket_feed.md#paid-asteroid-collector-and-v4)
+In a prepared Factorio 2.1.25 fixture, two paid rockets established a platform and delivered a crafted asteroid collector. The fixture drove the shared actions and observed the native unlock at tick 23944. Separate replay and simulated-menu tests exercised the opt-in Python operation. Producing a space science pack in orbit, returning it to Nauvis and reaching the planetary technologies remain open. [Space Age fixture and supplied inputs](deterministic/rocket_feed.md#paid-asteroid-collector-and-v4)
 
 ## Showcase: deterministic runtime
 

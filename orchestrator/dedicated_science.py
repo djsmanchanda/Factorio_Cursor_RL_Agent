@@ -714,14 +714,17 @@ def physical_science_output(session, item):
                 session.client, session.bridge, SURFACE, FORCE, product, source_key=consumer
             )
         row = record["rows"].get(product)
-        if not row or product in active or any(p["ack"] is None for p in row["packets"]):
+        if not row or product in active:
             return None
         if product not in checked:
+            # An unfunded extension shares the existing outlet. Survey all acknowledged hardware.
+            packets = [packet for packet in row["packets"] if packet["ack"] is not None]
             checked[product] = (
-                all(
+                bool(packets)
+                and all(
                     inspect(part, product, active | {product}) == tuple(point) for part, point in row["sources"].items()
                 )
-                and _observe(session, row, product)["reason"] == "verified"
+                and _observe(session, {**row, "packets": packets}, product)["reason"] == "verified"
             )
         port = row["ports"].get(consumer)
         return tuple(port) if checked[product] and port else None
