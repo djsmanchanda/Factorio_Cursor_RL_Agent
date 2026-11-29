@@ -487,6 +487,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
             for origin in ordered:
                 if origin in seen_origins:
                     continue
+                seen_origins.add(origin)
                 base_plan, _, _ = _row_layout(item, origin, 0, count, consumers, continuation=True)
                 if not _space_clear(_footprint(base_plan)):
                     trouble = "Owned expansion corridor is occupied"
@@ -515,6 +516,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
                                 owner=owner,
                                 reserved_plan=_plan([*plan["phases"], reserve]),
                                 max_search_nodes=48000,
+                                allow_destination_turn=phase_name == "bridge_output",
                             )
                             plan["phases"].append({"name": phase_name, "actions": link})
                         return _commit(plan, packet_origin=origin)

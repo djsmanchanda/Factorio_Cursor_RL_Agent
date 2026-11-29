@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Sequence
 
@@ -384,6 +384,7 @@ def plan_belt_route(
     max_search_nodes: int = _ROUTE_SEARCH_LIMIT,
     underground_reach: int | float | None = None,
     fresh_occupancy: RouteOccupancy | None = None,
+    allow_destination_turn: bool = False,
 ) -> RoutePlan | RouteFailure:
     """Plan one legal belt route with surface and underground graph edges.
 
@@ -464,6 +465,30 @@ def plan_belt_route(
             f"direct route needs {direct_tiles} tiles, beyond limit {max_route_tiles}",
         )
 
+    destination_arrivals = (destination_heading,)
+    if allow_destination_turn and destination_disposition == "place" and source_tile != destination_tile:
+        # A fresh surface belt can curve into its fixed outlet heading. Check
+        # the last tile of each possible approach before exploring that route.
+        arrivals = []
+        for heading in _FACING_TO_VECTOR:
+            if heading == _OPPOSITE[destination_heading]:
+                continue
+            previous = _advance(destination_tile, _OPPOSITE[heading])
+            if (occupancy.surface_disposition(
+                    previous, district_id=district_id, belt_type=belt_type, direction=heading,
+                    interface="source" if previous == source_tile else None,
+                ) != "blocked"
+                or occupancy.underground_endpoint_is_clear(previous, district_id=district_id, belt_type=belt_type)
+                or occupancy.owned_underground_endpoint(
+                    previous, district_id=district_id, belt_type=belt_type,
+                    direction=heading, underground_type="output",
+                )):
+                arrivals.append(heading)
+        if not arrivals:
+            return RouteFailure("blocked_destination_approach", f"no legal approach to {destination_tile}")
+        if destination_heading not in arrivals:
+            destination_arrivals = tuple(arrivals)
+
     labels: dict[int, _TypedRouteLabel] = {
         0: _TypedRouteLabel(
             tile=source_tile,
@@ -492,7 +517,7 @@ def plan_belt_route(
 
     def may_route_into(tile: Tile, heading: str) -> bool:
         at_destination = tile == destination_tile
-        if at_destination and heading != destination_heading:
+        if at_destination and heading not in destination_arrivals:
             return False
         return occupancy.may_enter_surface(
             tile,
@@ -505,6 +530,10 @@ def plan_belt_route(
     def queue_candidate(candidate: _TypedRouteLabel) -> bool:
         nonlocal next_id
         assert candidate.incoming is not None
+        final_turn = candidate.tile == destination_tile and candidate.incoming != destination_heading
+        if final_turn:
+            candidate = replace(candidate, turns=candidate.turns + 1,
+                                cost=candidate.cost + _TYPED_ROUTE_TURN_COST)
         state = (candidate.tile, candidate.incoming)
         state_labels = frontier.setdefault(state, [])
         if _label_is_dominated(state_labels, candidate):
@@ -521,12 +550,18 @@ def plan_belt_route(
         labels[next_id] = candidate
         dx = destination_tile[0] - candidate.tile[0]
         dy = destination_tile[1] - candidate.tile[1]
-        turns = _minimum_route_turns(
-            candidate.incoming,
-            destination_heading,
-            "east" if dx > 0 else "west" if dx < 0 else None,
-            "south" if dy > 0 else "north" if dy < 0 else None,
-        )
+        x_heading = "east" if dx > 0 else "west" if dx < 0 else None
+        y_heading = "south" if dy > 0 else "north" if dy < 0 else None
+        if len(destination_arrivals) == 1:
+            arrival = destination_arrivals[0]
+            turns = _minimum_route_turns(candidate.incoming, arrival, x_heading, y_heading)
+            if candidate.tile != destination_tile:
+                turns += arrival != destination_heading
+        else:
+            turns = 0 if candidate.tile == destination_tile else min(
+                _minimum_route_turns(candidate.incoming, arrival, x_heading, y_heading)
+                + (arrival != destination_heading) for arrival in destination_arrivals
+            )
         heuristic = abs(dx) + abs(dy) + turns * _TYPED_ROUTE_TURN_COST
         # Explore the more advanced label first among equal lower bounds.
         heapq.heappush(queue, (candidate.cost + heuristic, -candidate.cost, next_id))
@@ -545,7 +580,7 @@ def plan_belt_route(
             )
 
         if label.tile == destination_tile:
-            if label.incoming == destination_heading or (
+            if label.incoming in destination_arrivals or (
                 label.incoming is None and source_heading == destination_heading
             ):
                 final_action_count = label.action_count + (
