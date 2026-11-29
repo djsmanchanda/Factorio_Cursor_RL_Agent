@@ -161,6 +161,10 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "test_owned_science_feedstock_installs_reset_stall_guard_without_false_progress": ("b563ef83",),
     "tests/test_transport_occupancy.py::"
     "test_typed_route_replays_the_required_side_lane_under_a_small_search_budget": ("bb79ce67",),
+    "tests/test_checkpoint_milestones.py::"
+    "test_c9_is_never_earned_from_a_level_already_complete_at_the_baseline": ("cbe4d1a6",),
+    "tests/test_laya_research.py::"
+    "test_repeatable_level_transition_counts_real_progress_across_reset": ("cbe4d1a6",),
     "tests/test_property_material_ledger.py::"
     "test_dependency_budget_and_multi_claimant_allocation_match_reference": ("12cd4519", "a6568b75", "3f79d9e4", "599474b9"),
     "tests/test_property_material_ledger.py::"
