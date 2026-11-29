@@ -518,3 +518,7 @@ Seed 204107's unfunded copper-feed plan collided with the starter's north-facing
 ## 2026-11-30 00:02 IST — first regressions under matched gameplay validation
 
 Miniship is comparing overhaul Python with the archived C6 controller under common policy, evaluator and historical mods. Starship is replaying the dedicated feedstock repair. Both cohorts have nine matched pairs, a full trial admission window and one read-only Terra observer. The next MP4 scaling pass starts from a confirmed concentration of 194 lab-reconciliation selections in the 312-decision paid lab run. The active units are already frozen from the verified revision. [Cohort and MP4 handoff](docs/rl/Laya_Current_Handoff.md#2026-11-30-0002-ist--c6-regression-and-dedicated-source-validations-active)
+
+## 2026-11-30 00:05 IST — native replay moves an unfunded copper source
+
+Starship sentinel `204107` resited its unfunded dedicated source after the starter took the old tile. The executor acknowledged both funded ghosts at tick 268247. The source advanced to the power gate after both targets installed. Dedicated red output remained unverified through decision 71. The frozen cohort continues. [Scoped native evidence](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/c6-regression-20261129-pk88vF/starship-source-s204107-live.json)
