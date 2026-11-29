@@ -458,3 +458,11 @@ The 1427b50d continuation funded and installed the revised 287-target sulfur pla
 ## 2026-11-29 16:33 IST — drill surveys include both outlet tiles
 
 The first outlet repair checked two tiles during final placement while the drill survey still chose sites from one. The paused blue checkpoint reproduced a refusal for a purple-chain drill whose second tile held an underground belt. The shared footprint picks a north-facing drill at the same ore tile and leaves a legal smelter intake. The focused suite passed 135 checks and the fast gate passed 2,201 with two skips. A fresh frozen Python runner activates the change. [Refusal and corrected native replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/science-outlet-apron-JWyof2/)
+
+## 2026-11-29 18:39 IST — Starship earns the first purple prerequisites
+
+The paid blue import produced six electric furnaces and four productivity modules in dedicated rows. The rail iron smelter was installed inside the ore patch. All 81 medium-pole anchors were blocked, and a paused replay found no ore-safe substation site. Purple packs, lab consumption and MP4 progress stayed at zero. The tick-1513506 checkpoint verified 97 payloads and the private listeners closed at zero global admission. [Paid results](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-purple-20261129-Sw7eOA/summary.json)
+
+## 2026-11-29 18:47 IST — power space joins mine-and-smelter siting
+
+The dedicated mine survey now checks its adjacent smelter layout and pole space before selecting the drill. The smelter rechecks the fresh survey before placing ghosts. Replaying the paid tick-1484445 geometry moves the rail drill to a south-facing site with a compatible ore-safe smelter. The focused suite passed 65 checks. A fresh frozen Python runner uses the corrected siting. [Paused replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/smelter-probe.json)

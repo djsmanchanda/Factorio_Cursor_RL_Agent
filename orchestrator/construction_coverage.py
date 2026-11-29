@@ -1280,6 +1280,14 @@ def _hookup_pole_candidates(
     """
     entity = live_base.entity_at(client, surface, consumer)
     footprint = ENTITY_FOOTPRINTS.get(entity["name"], 1) if entity else 1
+    return hookup_pole_sites(consumer, footprint, blocked, pole_name, also_supply=also_supply)
+
+
+def hookup_pole_sites(
+    consumer: Point, footprint: int, blocked: set[tuple[int, int]], pole_name: str,
+    *, also_supply: Sequence[tuple[Point, int]] = (),
+) -> list[Point]:
+    """Find terminal pole footprints for either live or planned electric loads."""
     supply = POLE_SPECS[pole_name]["supply"]
     reach = supply + footprint / 2
     span = math.ceil(reach)

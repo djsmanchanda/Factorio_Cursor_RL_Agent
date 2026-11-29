@@ -9,13 +9,14 @@ from pathlib import Path
 
 from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
 from orchestrator import chemical_survey, live_base
-from orchestrator.construction_coverage import StuckError, _submit, extend_power
+from orchestrator.construction_coverage import StuckError, _submit, extend_power, hookup_pole_sites
 from orchestrator.mission_state import _atomic_write
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import _strict_json, plan_sha256
 from planners.belt_bridge import opposite
 from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
 from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link
+from planners.infrastructure import POLE_SPECS
 from planners.plan_validation import ENTITY_FOOTPRINTS, entity_footprint_tiles, validate_build_plan
 from planners.pumpjack_siting import pumpjack_site_nearest
 from planners.resource_layouts import verified_offshore_pump_output_tile, verified_pumpjack_output_tile
@@ -316,14 +317,55 @@ def _query(client, name, value, lua):
         client, 'local ' + name + '=helpers.json_to_table(' + live_base.lua_string(payload) + ');' + ' '.join(lua.splitlines())).strip()
 
 
-def _solid_raw_site(client, item, near, reserved):
+def _solid_raw_site(client, item, near, reserved, smelting=None):
     # Try all cardinal drill orientations on the nearest pure resource sites.
     offsets = {d: _site_placements(_manifest(item, '', (0.5, 0.5), d, [])) for d in _VECTORS}
     blocked = {f'{x},{y}': True for x, y in reserved if abs(x-near[0]) < 406 and abs(y-near[1]) < 406}
-    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets, 'blocked': blocked}, _FRESH_PLACEMENT + """
+    previews = _smelting_previews(item, smelting) if smelting else None
+    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets,
+                              'blocked': blocked, 'smelters': previews}, _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
 local rs=s.find_entities_filtered{type='resource',name=q.item,position=q.near,radius=400}
 local function cost(e) return (e.position.x-q.near[1])^2+(e.position.y-q.near[2])^2 end
+local function free(p, layout)
+  for _,a in ipairs(layout) do
+    local tile={p.x+a.position.x-0.5,p.y+a.position.y-0.5}
+    local radius=(a.entity=='electric-mining-drill' or a.entity=='electric-furnace') and 1 or 0
+    for x=math.floor(tile[1])-radius,math.floor(tile[1])+radius do
+      for y=math.floor(tile[2])-radius,math.floor(tile[2])+radius do
+        if q.blocked[x..','..y] then return false end
+      end
+    end
+    if not can_place_fresh(s,a.entity,tile,a.direction) then return false end
+  end
+  return true
+end
+local function anchor(p, positions, name, size)
+  for _,offset in ipairs(positions) do
+    local point={p.x+offset[1]-0.5,p.y+offset[2]-0.5}
+    local x,y=math.floor(point[1]),math.floor(point[2])
+    local lowx,lowy=x-size+1,y-size+1
+    local ok=true
+    for a=lowx,x do for b=lowy,y do if q.blocked[a..','..b] then ok=false end end end
+    if ok and s.count_entities_filtered{type='resource',area={{lowx,lowy},{x+1,y+1}}}==0
+      and can_place_fresh(s,name,point) then return true end
+  end
+  return false
+end
+local function supports_smelter(p,d)
+  if not q.smelters then return true end
+  for _,plan in ipairs(q.smelters[d]) do
+    if free(p, plan.layout) then
+      if anchor(p,plan.substation,'substation',2) then return true end
+      local fed=true
+      for _,positions in ipairs(plan.medium) do
+        if not anchor(p,positions,'medium-electric-pole',1) then fed=false break end
+      end
+      if fed then return true end
+    end
+  end
+  return false
+end
 table.sort(rs,function(a,b) return cost(a)<cost(b) end)
 for _,r in ipairs(rs) do
   local p=r.position
@@ -332,31 +374,24 @@ for _,r in ipairs(rs) do
     if v.name~=q.item then pure=false break end
   end
   if pure then for _,d in ipairs({'east','west','north','south'}) do
-    local ok=true
-    for _,a in ipairs(q.layouts[d]) do
-      local tile={p.x+a.position.x-0.5,p.y+a.position.y-0.5}
-      local radius=a.entity=='electric-mining-drill' and 1 or 0
-      for x=math.floor(tile[1])-radius,math.floor(tile[1])+radius do
-        for y=math.floor(tile[2])-radius,math.floor(tile[2])+radius do
-          if q.blocked[x..','..y] then ok=false end
-        end
-      end
-      if not ok or not can_place_fresh(s,a.entity,tile,a.direction) then ok=false break end
+    if free(p,q.layouts[d]) and supports_smelter(p,d) then
+      rcon.print(helpers.table_to_json({p.x,p.y,d})) return
     end
-    if ok then rcon.print(helpers.table_to_json({p.x,p.y,d})) return end
   end end
 end
 rcon.print('null')
 """)
     result = json.loads(raw)
     if result is None:
-        raise StuckError(f'No legal pure {item} mining site')
+        suffix = ' with a powerable smelter' if smelting else ''
+        raise StuckError(f'No legal pure {item} mining site{suffix}', code='science_source_site_wait',
+                         state='planned', classification='intended_difficulty')
     return tuple(result[:2]), result[2]
 
 
-def _raw_site(client, item, near, reserved):
+def _raw_site(client, item, near, reserved, smelting=None):
     if item in ORES:
-        return _solid_raw_site(client, item, near, reserved)
+        return _solid_raw_site(client, item, near, reserved, smelting)
     if item == 'water':
         site = chemical_survey.nearest_offshore_pump_site(client, 'nauvis', near)
     else:
@@ -490,15 +525,63 @@ def _fluid_cell_candidates(client, parents):
                 yield (site[0] + 4.5, site[1] + 4.5), 'east'
 
 
-def _choose_manifest(client, item, consumer, near, parents, reserved):
+def _smelter_loads(actions):
+    return tuple((_position(a), ENTITY_FOOTPRINTS.get(a['entity'], 1)) for a in actions
+                 if a['entity'] in {'electric-furnace', 'inserter'})
+
+
+def _solid_cell_candidates(source):
+    entry = _shift(source, source[2], 1)
+    return [(_shift(entry, d, 3), d) for d in dict.fromkeys((source[2], *_VECTORS)) if d != opposite(source[2])]
+
+
+def _smelting_previews(ore, smelting):
+    previews = {}
+    for d in _VECTORS:
+        mine = _manifest(ore, '', (0.5, 0.5), d, [])
+        mine_tiles = {tile for a in mine['plan']['phases'][0]['actions'] for tile in entity_footprint_tiles(a)}
+        previews[d] = []
+        for centre, heading in _solid_cell_candidates(mine['endpoint']):
+            layout = _site_placements(_manifest(smelting, '', centre, heading, []))
+            tiles = {tile for a in layout for tile in entity_footprint_tiles(a)}
+            if tiles & mine_tiles:
+                continue
+            loads = _smelter_loads(layout)
+            furnace, size = loads[0]
+            blocked = mine_tiles | tiles
+            previews[d].append({'layout': layout,
+                'substation': hookup_pole_sites(furnace, size, blocked, 'substation', also_supply=loads),
+                'medium': [hookup_pole_sites(p, size, blocked, 'medium-electric-pole') for p, size in loads]})
+    return previews
+
+
+def _has_smelter_power_site(client, footprint, reserved):
+    loads = _smelter_loads(footprint)
+    low, high = _bounds([point for point, _ in loads], POLE_SPECS['substation']['supply'] + 3)
+    blocked = live_base.occupied_tiles(client, 'nauvis', low, high, include_resources=True) | reserved.keys()
+    blocked.update(tile for a in footprint for tile in entity_footprint_tiles(a))
+    furnace, size = loads[0]
+    if hookup_pole_sites(furnace, size, blocked, 'substation', also_supply=loads):
+        return True
+    for point, size in loads:
+        if hookup_pole_sites(point, size, blocked, 'medium-electric-pole'):
+            continue
+        existing = live_base.nearest_powered_pole(client, 'nauvis', 'player', point)
+        if existing is None:
+            return False
+        pole, name = existing
+        reach = POLE_SPECS.get(name, {}).get('supply', 0) + size / 2
+        if max(abs(x - y) for x, y in zip(point, pole, strict=True)) >= reach:
+            return False
+    return True
+
+
+def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=None):
     solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
     if not parents:
-        candidates = [_raw_site(client, item, near, reserved)]
+        candidates = [_raw_site(client, item, near, reserved, smelting)]
     elif solid:
-        source = parents[solid]['endpoint']
-        entry = _shift(source, source[2], 1)
-        headings = dict.fromkeys((source[2], *_VECTORS))
-        candidates = [(_shift(entry, d, 3), d) for d in headings if d != opposite(source[2])]
+        candidates = _solid_cell_candidates(parents[solid]['endpoint'])
     else:
         candidates = _fluid_cell_candidates(client, parents)
     reason = 'all candidate cells occupied'
@@ -506,6 +589,9 @@ def _choose_manifest(client, item, consumer, near, parents, reserved):
         m = _manifest(item, consumer, centre, direction, [])
         footprint = _site_placements(m)
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
+            continue
+        if SMELTING.get(item) in ORES and not _has_smelter_power_site(client, footprint, reserved):
+            reason = 'no ore-safe power hookup for the smelter and inserters'
             continue
         try:
             pipes, taps = _pipe_routes(client, m, parents, reserved)
@@ -750,7 +836,7 @@ def _check_petroleum_tap(client, manifest, parents, actions):
                          state='supply_wait', classification='intended_difficulty') from error
 
 
-def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
+def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelting=None):
     if key in checked:
         return checked[key]
     item, consumer = json.loads(key)
@@ -760,7 +846,9 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
     parents = {}
     for ingredient in _inputs(item):
         k = _dependency_key(item, consumer, ingredient)
-        parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked)
+        next_smelter = item if ingredient in ORES and SMELTING.get(item) == ingredient else None
+        parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked,
+                       smelting=next_smelter)
         if parent is None:
             return None
         parents[ingredient] = parent
@@ -769,7 +857,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
         reserved = {tile: a['entity'] for src in data['sources'].values()
                     for a in src['manifest']['plan']['phases'][0]['actions']
                     for tile in entity_footprint_tiles(a)}
-        m = _choose_manifest(client, item, consumer, near, parents, reserved)
+        m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting)
         record = {'sha256': plan_sha256(m), 'manifest': m}
         data['sources'][key] = record
         # Write the whole immutable order before the first funded ghost. A retry always
@@ -798,10 +886,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
         if result.startswith('power '):
             _, x, y = result.split()
             p = float(x), float(y)
-            loads = ()
-            if SMELTING.get(item) in ORES:
-                loads = tuple((_position(a), ENTITY_FOOTPRINTS.get(a['entity'], 1)) for a in actions
-                              if a['entity'] in {'electric-furnace', 'inserter'})
+            loads = _smelter_loads(actions) if SMELTING.get(item) in ORES else ()
             extend_power(client, bridge, 'nauvis', 'player', p, emit,
                          reserved_tiles=reserved, substation_loads=loads)
             raise StuckError(f'Dedicated {item} source awaits power at {p}',
