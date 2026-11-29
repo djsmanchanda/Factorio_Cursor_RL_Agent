@@ -474,3 +474,7 @@ On 34d6d0d5, an ore-safe substation powered the rail smelter. Laya funded the ra
 ## 2026-11-29 19:02 IST — admit an owned lab directly after pack commissioning
 
 With all four rows verified, the menu can offer the first dedicated lab alongside inherited labs immediately. The menu retains the larger target while its construction bill is pending. A pack row with a matching recorded construction operation earns one stall-guard reset on its first verified craft. The archived Starship replay exposes a target of ten labs in place of the initial reconcile request and credits only decision 180. A fresh frozen Python runner activates the change. [Menu and stall replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-menu-replay.json)
+
+## 2026-11-29 19:05 IST — route the first four-pack lab from scattered outlets
+
+First lab sites survey the two approach tiles west of each input lane. Lab links use a bounded 48,000-label search. The paused paid checkpoint first refused a blocked approach, then exhausted 12,000 labels with the wider survey. The combined repair produced a validated 361-placement bill for one lab and four independent belt feeds. A fresh frozen Python runner activates both checks. [Paused lab plan](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-budget.json)

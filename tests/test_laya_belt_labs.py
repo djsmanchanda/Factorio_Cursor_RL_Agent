@@ -71,9 +71,10 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
     monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
     blocker = set()
     monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set(blocker))
-    def site(_c, _s, near, *args, **kwargs):
+    def site(_c, _s, near, width, height, **kwargs):
         sites.append(near)
-        return dict.fromkeys(near, (9, 0) if path.exists() else (0, 0))
+        assert (width, height) == ((3, 9) if path.exists() else (11, 9))
+        return dict.fromkeys(near, (9, 0) if path.exists() else (-2, 0))
     monkeypatch.setattr(live_base, "find_clear_areas", site)
     states = {}
     monkeypatch.setattr(live_base, "construction_entity_states",

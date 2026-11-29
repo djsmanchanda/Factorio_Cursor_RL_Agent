@@ -1205,7 +1205,8 @@ def _underground_conflicts(spans, occupants, reach):
     return conflicts
 
 
-def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan):
+def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan,
+                       max_search_nodes=12000):
     """Continue an owned belt using only new tiles, with fixed headings at both ends."""
     from planners.belt_bridge import RouteFailure, plan_belt_route
     from planners.plan_validation import actions, entity_footprint_tiles
@@ -1259,7 +1260,7 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
             source_heading=source_heading,
             destination_heading=heading,
             underground_reach=reach,
-            max_search_nodes=12000,
+            max_search_nodes=max_search_nodes,
         )
         if isinstance(route, RouteFailure):
             failure = route.detail
