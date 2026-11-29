@@ -136,7 +136,7 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "tests/test_property_campaign_accounting.py::"
     "test_waiting_campaign_heartbeats_only_after_interval": ("4c6f6792",),
     "tests/test_property_campaign_accounting.py::"
-    "test_predecessor_closure_matches_ownership_model_exhaustively": ("53047ae1", "23a17d58"),
+    "test_predecessor_closure_matches_ownership_model_exhaustively": ("53047ae1", "23a17d58", "0a29ae4d"),
     "tests/test_property_campaign_accounting.py::"
     "test_legacy_journal_import_preserves_plan_and_blocks_missing_rows": ("e1d5e5bb",),
     "tests/test_property_campaign_accounting.py::"
@@ -147,6 +147,8 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "test_host_slot_accounting_agrees_across_generated_multi_cohort_registries": ("3481fcba",),
     "tests/test_property_campaign_accounting.py::"
     "test_cleaned_dynamic_predecessor_accepts_reused_ports": ("1def9b47",),
+    "tests/test_dedicated_science.py::"
+    "test_outlet_depends_on_acknowledged_hardware_at_every_stage": ("811dacaa",),
     "tests/test_property_material_ledger.py::"
     "test_material_ledger_lifecycle_matches_reference": ("9de56e38", "2c478bdb"),
     "tests/test_property_material_ledger.py::"
