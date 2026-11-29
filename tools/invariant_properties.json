@@ -176,6 +176,78 @@
     "factorio_mod/command_support.lua::parse_authorized_payload"
    ],
    "evidence": []
+  },
+  {
+   "id": "mining.survey_containment",
+   "boundary": "planner",
+   "statement": "Increasing the number of columns preserves every tile of the original mine survey and the full northern substation band.",
+   "status": "proved",
+   "scope": "Unbounded integer origins, positive column counts and nonnegative expansion. The solver calls the runtime box function.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "orchestrator/stage_extraction.py::_mining_row_box"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_mining_site_batch.py::test_mining_survey_bounds_are_monotone_for_all_integer_origins_and_widths"
+    }
+   ]
+  },
+  {
+   "id": "material.hardware_release",
+   "boundary": "material ledger",
+   "statement": "A repeated cumulative readback cannot release an installed construction item twice.",
+   "status": "proved",
+   "scope": "Unbounded nonnegative item counts for the release equation. Bounded ledger tests exercise reload and partial surveys against the implementation.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "orchestrator/material_reservations.py::MaterialReservationLedger.release_placed_hardware"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_reservation_modernization_levers.py::test_hardware_credit_equation_is_idempotent_for_unbounded_counts"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_reservation_modernization_levers.py::test_partial_installation_credit_is_conserved_across_repeated_surveys_and_reload"
+    }
+   ]
+  },
+  {
+   "id": "material.failed_write_retry",
+   "boundary": "material ledger",
+   "statement": "After a failed atomic replace, reloading and retrying from memory agree.",
+   "status": "tested",
+   "scope": "Nine public single-writer transitions under injected replace failure.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "orchestrator/material_reservations.py::MaterialReservationLedger._persist_update"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_material_reservations.py::test_failed_atomic_replace_preserves_the_ledger_and_allows_the_same_retry"
+    }
+   ]
+  },
+  {
+   "id": "material.projection",
+   "boundary": "material ledger",
+   "statement": "A stock preview preserves foreign reservations and leaves the active episode unchanged.",
+   "status": "tested",
+   "scope": "Two stock types, three claimants, one committed project and one dependency budget. Public projection methods only.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "orchestrator/material_reservations.py::MaterialReservationLedger.projection"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_material_reservations.py::test_hypothetical_stock_never_spends_another_projects_hold_or_mutates_the_episode"
+    }
+   ]
   }
  ]
 }
