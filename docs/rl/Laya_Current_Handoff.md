@@ -4,6 +4,10 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 08:13 IST — Starship copper outlet powered
+
+The standard mixed-runner import exposed the two-pole order. The mall funded it, the bots installed it, and the copper outlet began unloading. Guided play produced 429 additional copper plates, 552 dedicated cable, 319 dedicated iron plates and 76 dedicated electronic circuits. The advanced-circuit row's belt route exhausted 12,000 labels in six attempts. All nine labs recorded zero consumption and MP4 stayed at 0 of 2,000. The tick-1084746 checkpoint verified 62 payload hashes. The private unit and both listeners closed, and global admission stayed at zero. [Paid production, route refusal and closure](../handoffs/2026-11-29-starship-pole-outlet.md)
+
 ## 2026-11-29 07:44 IST — Starship copper smelter closed
 
 A compatible import from the paid plastic factory reached tick 1022095 after 44 guided decisions. Bots installed all five copper-smelter targets. Its furnace made 100 plates, which stayed buffered behind an unpowered outlet inserter. Lab consumption and MP4 gains were zero. The copied-save prepare path omitted the import lineage field and excluded an otherwise eligible two-pole order. A menu replay on the same facts restored the order using standard mixed-runner lineage. All 47 payload hashes verified and all four listeners cleared. [Factory, import and cleanup evidence](../handoffs/2026-11-29-starship-paid-plastic-advance.md)

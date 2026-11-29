@@ -151,6 +151,14 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "test_outlet_depends_on_acknowledged_hardware_at_every_stage": ("811dacaa",),
     "tests/test_fluid_systems.py::"
     "test_pipeline_span_matches_occupied_tiles_at_each_axis_boundary": ("371d026e",),
+    "tests/test_science_feedstocks_native.py::"
+    "test_engine_mines_smelts_and_pipes_and_refuses_broken_sources": ("449c4036",),
+    "tests/test_laya_ops_checkpoint.py::"
+    "test_ops_session_recovers_strict_evidence_and_keeps_missing_history_unknown": ("dc0a2f92",),
+    "tests/test_laya_ops_checkpoint.py::"
+    "test_ops_round_trip_retains_more_than_512_invocation_receipts": ("ea2069b0",),
+    "tests/test_laya_ops_runner.py::"
+    "test_owned_science_feedstock_installs_reset_stall_guard_without_false_progress": ("b563ef83",),
     "tests/test_property_material_ledger.py::"
     "test_dependency_budget_and_multi_claimant_allocation_match_reference": ("12cd4519", "a6568b75", "3f79d9e4", "599474b9"),
     "tests/test_property_material_ledger.py::"
