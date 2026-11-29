@@ -280,3 +280,21 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
     observation["owned_labs"].update(state="pending", target_count=11)
     additional, = owned_choices()
     assert additional["option_id"] == "op.research_labs.11"
+
+    purple = "production-science-pack"
+    phase = {"targets": {"copper-plate": .5}, "needs": []}
+    need = {"need_id": f"item:{purple}", "item": purple, "condition": "under_capacity",
+            "machines": {"assembling-machine-2": 1}, "machines_needed": {"assembling-machine-2": 3},
+            "required_per_s": .25, "capacity_per_s": .107}
+    research_board = {"targets": {purple: .25}, "needs": [need, {**need, "item": "iron-plate"}]}
+
+    def science_growth(state):
+        observation["owned_labs"]["state"] = state
+        capacity_menu = add_research_options({"options": []}, phase, observation, facts, objective,
+                                             dedicated=True, research_board=research_board)
+        result = dedicated_science_options(capacity_menu, phase, facts, completed, observation,
+                                           measurement_only=False)
+        return [o["option_id"] for o in result["options"] if o["family"] == "scale_production"]
+
+    assert science_growth("pending") == []
+    assert science_growth("ready") == ["op.scale_production.dedicated.production-science-pack.3"]

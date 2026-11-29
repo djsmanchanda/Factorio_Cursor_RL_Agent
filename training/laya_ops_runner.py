@@ -2144,7 +2144,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 if research.get("available") and not measurement_only and hasattr(session, "owned_lab_observation"):
                     research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
-                                            lab_receipt=lab_receipt)
+                                            lab_receipt=lab_receipt, research_board=support_board)
             else:
                 menu = add_research_options(menu, board, research, facts, objective)
         if hasattr(session, "preview_options"):
@@ -2205,6 +2205,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 "observation": research, "objective": objective.brief(),
                 "feature_sample": decision_research_sample(research, facts, objective),
             }
+            if support_board and research.get("owned_labs", {}).get("state") == "ready":
+                state["observation_digest"]["research"]["pack_capacity"] = {
+                    need["item"]: {key: need[key] for key in (
+                        "condition", "required_per_s", "measured_per_s", "capacity_per_s", "short_inputs")}
+                    for need in support_board["needs"] if need["item"] in support_board["targets"]
+                }
             if supply_report is not None:
                 state["observation_digest"]["research"]["supply_deficit"] = link_research_supply_options(supply_report, menu)
         if settings.decision_wait_schedule != "off":
