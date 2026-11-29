@@ -131,6 +131,22 @@ PROPERTY_FAMILIES: dict[str, tuple[str, ...]] = {
 }
 
 ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
+    "tests/test_property_campaign_accounting.py::"
+    "test_campaign_lifecycle_journal_and_accounting_match_reference": ("53047ae1", "1b2b69c6", "e1d5e5bb", "e7d52c54", "1eb0e9e3"),
+    "tests/test_property_campaign_accounting.py::"
+    "test_waiting_campaign_heartbeats_only_after_interval": ("4c6f6792",),
+    "tests/test_property_campaign_accounting.py::"
+    "test_predecessor_closure_matches_ownership_model_exhaustively": ("53047ae1", "23a17d58"),
+    "tests/test_property_campaign_accounting.py::"
+    "test_legacy_journal_import_preserves_plan_and_blocks_missing_rows": ("e1d5e5bb",),
+    "tests/test_property_campaign_accounting.py::"
+    "test_planned_job_accounting_conserves_denominator_and_tristate_totals": ("06fed000",),
+    "tests/test_property_campaign_accounting.py::"
+    "test_host_slot_accounting_and_world_liveness_exhaust_single_job_table": ("e9893836", "c2ee6a2b", "238a186e", "3481fcba"),
+    "tests/test_property_campaign_accounting.py::"
+    "test_host_slot_accounting_agrees_across_generated_multi_cohort_registries": ("3481fcba",),
+    "tests/test_property_campaign_accounting.py::"
+    "test_cleaned_dynamic_predecessor_accepts_reused_ports": ("1def9b47",),
     "tests/test_property_material_ledger.py::"
     "test_material_ledger_lifecycle_matches_reference": ("9de56e38", "2c478bdb"),
     "tests/test_property_material_ledger.py::"

@@ -333,7 +333,13 @@ def may_admit(registry, now, *, available_gb=None):
 
 def _never_started(job):
     """A job closed out before admission (wind-up or refreeze) never had a world to clean up."""
-    return job.get('status') == 'cancelled_before_start' and not job.get('world')
+    if job.get('world') or job.get('attempts') or job.get('preparation_started') is not None:
+        return False
+    return job.get('status') == 'cancelled_before_start' or (
+        job.get('status') == 'cancelled' and job.get('termination_cause') in {
+            'campaign_deadline_unstarted', laya_manipulation_check.FAILED_CAUSE,
+        }
+    )
 
 
 def predecessors_done(registry, names):
@@ -362,7 +368,14 @@ def predecessors_done(registry, names):
                     world = Path(job['world'])
                     configs.add(str(world/'server/config.ini').encode())
                     manifest = read(world/'manifest.json')
-                    if not ports_free(manifest['game_port'],manifest['rcon_port']):
+                    ports = manifest['game_port'], manifest['rcon_port']
+                    # Dynamic sockets can belong to another world after scoped cleanup.
+                    if freeze.get('dynamic_ports') is True and (job.get('game_port'), job.get('rcon_port')) != (0, 0):
+                        if (ports != (job.get('game_port'), job.get('rcon_port'))
+                                or any(type(port) is not int or not 1 <= port <= 65535 for port in ports)
+                                or (manifest.get('requested_game_port'), manifest.get('requested_rcon_port')) != (0, 0)):
+                            return False
+                    elif not ports_free(*ports):
                         return False
                 for proc in Path('/proc').glob('[0-9]*'):
                     try:
@@ -1270,6 +1283,8 @@ def _execute_job(root, executor, spec, freeze, job):
                 command = (['nice', '-n', str(nice)] if nice else []) + base + arguments
                 receipt = {'phase':arguments[0], 'argv':command, 'cwd':str(code),
                            'started':time.time(), 'child_identity':None, 'runner_identity':None, 'outcome':None}
+                if arguments[0] == 'prepare':
+                    receipt['fresh_world'] = not world.exists()
                 def add(status):
                     row = next(j for j in status['jobs'] if j['id'] == job['id'])
                     next(a for a in row['attempts'] if a['id'] == attempt_id)['invocations'].append(receipt)
@@ -1325,6 +1340,19 @@ def _execute_job(root, executor, spec, freeze, job):
             if int(runtime_cfg.get('nice') or 0) > 0:
                 prepare_runtime += ['--nice', str(runtime_cfg['nice'])]
             mod_set = _mod_set(spec, job['arm'])
+            prior = job.get('attempts') or []
+            if prior and world.is_dir() and job.get('cleanup_completed') is True:
+                previous_prepare = next((inv for attempt in reversed(prior) for inv in attempt.get('invocations', [])
+                                         if inv['phase'] == 'prepare'), {})
+                if not (previous_prepare.get('fresh_world') or previous_prepare.get('outcome') == {'kind':'exit', 'code':0}):
+                    raise ValueError('Previous attempt did not establish ownership of the existing world')
+                # Keep the preceding attempt's evidence and give prepare its required fresh root.
+                archived = world.with_name(f'{world.name}.interrupted-{attempt_id}')
+                world.rename(archived)
+                def record_archive(status):
+                    row = next(j for j in status['jobs'] if j['id'] == job['id'])
+                    next(a for a in row['attempts'] if a['id'] == attempt_id)['archived_world'] = str(archived)
+                _publish(root, record_archive)
             execute(['prepare',*common,'--game-port',str(job['game_port']), '--rcon-port',str(job['rcon_port']),
                      '--mods-source',spec['mods_source'],'--source-save',spec['source_save'],
                      *(['--mod-set', mod_set] if mod_set else []),*prepare_runtime,*restart])
