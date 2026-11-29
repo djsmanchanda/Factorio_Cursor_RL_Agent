@@ -235,3 +235,39 @@ def test_combined_link_reuses_one_route_search(monkeypatch):
     assert len(searches) == 1
     assert segments[0]['fluid'] == 'water'
     assert plan == routing.generate_shortest_fluid_chain_link((0, 0), [(8, 0)], 'water')
+
+
+def test_pipeline_windows_cover_every_feasible_interval(monkeypatch):
+    from itertools import combinations_with_replacement, product
+
+    from planners import fluid_routing as routing
+
+    for low, high in [(-6, 4), (13, 19)]:
+        points = range(low, high + 1)
+        intervals = list(combinations_with_replacement(points, 2))
+        for limit in range(1, len(points) + 2):
+            monkeypatch.setattr(routing, "MAX_PIPELINE_SPAN", limit)
+            for a, b in product(points, repeat=2):
+                windows = routing._pipeline_windows(low, high, a, b)
+                feasible = {(lo, hi) for lo, hi in intervals
+                            if hi - lo + 1 <= limit and lo <= min(a, b) <= max(a, b) <= hi}
+                assert set(windows) <= feasible
+                assert all(any(x <= lo and hi <= y for x, y in windows) for lo, hi in feasible)
+
+
+@pytest.mark.exhaustive
+def test_pipeline_window_formula_contains_any_legal_integer_path_projection():
+    z3 = pytest.importorskip("z3")
+    low, high, a, b, left, right, limit = z3.Ints("low high a b left right limit")
+    # In the short-bounds case the sole window is [low, high]. Otherwise take
+    # the leftmost legal start that also reaches the path's rightmost tile.
+    distance = limit - 1
+    start = z3.If(right - distance > low, right - distance, low)
+    solver = z3.Solver()
+    solver.add(limit > 0, high - low > distance, low <= left, right <= high,
+               left <= a, a <= right, left <= b, b <= right, right - left <= distance)
+    # These are exactly the enumerator's four start bounds plus path containment.
+    solver.add(z3.Or(start < low, start < a - distance, start < b - distance,
+                     start > high - distance, start > a, start > b,
+                     start > left, start + distance < right))
+    assert solver.check() == z3.unsat

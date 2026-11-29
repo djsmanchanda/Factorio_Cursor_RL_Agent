@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 from heapq import heappop, heappush
+from itertools import product
 from typing import List
 
 from core.fluid_systems import (
-    MAX_UNDERGROUND_SPAN, validate_network_purity, validate_underground_span,
+    MAX_PIPELINE_SPAN, MAX_UNDERGROUND_SPAN, validate_network_purity, validate_pipeline_span,
+    validate_underground_span,
 )
 from planners.plan_validation import validate_electric_plan_schema as _validate
 
@@ -306,6 +308,37 @@ def _bounded_shortest_path(
     raise ValueError(f"No clear fluid route to {goal} inside bounded search area")
 
 
+def _pipeline_windows(low: int, high: int, a: int, b: int) -> list[tuple[int, int]]:
+    """All maximal in-bounds intervals that contain both endpoints on this axis."""
+    distance = MAX_PIPELINE_SPAN - 1  # Both endpoint tiles occupy the pipeline window.
+    if high - low <= distance:
+        return [(low, high)]
+    first = max(low, max(a, b) - distance)
+    last = min(min(a, b), high - distance)
+    starts = sorted(range(first, last + 1), key=lambda start: abs(2 * start - first - last))
+    return [(start, start + distance) for start in starts]
+
+
+def _bounded_pipeline_path(source, target, blocked, bounds, discouraged):
+    validate_pipeline_span([source, target])
+    path = _bounded_shortest_path({source}, target, blocked, bounds, discouraged=discouraged)
+    try:
+        validate_pipeline_span(path)
+    except ValueError as span_error:
+        # A shorter detour can exceed the segment's extent even when a longer route fits.
+        min_x, max_x, min_y, max_y = bounds
+        x_windows = _pipeline_windows(min_x, max_x, source[0], target[0])
+        y_windows = _pipeline_windows(min_y, max_y, source[1], target[1])
+        for x_window, y_window in product(x_windows, y_windows):
+            try:
+                return _bounded_shortest_path({source}, target, blocked, (*x_window, *y_window),
+                                              discouraged=discouraged)
+            except ValueError:
+                continue
+        raise ValueError(f"{span_error}. No route to {target} fits within the pipeline span") from span_error
+    return path
+
+
 def _terrain_run_tunnels(
     path: list[tuple[int, int]], start: int, end: int,
 ) -> tuple[list[tuple[tuple[int, int], tuple[int, int]]], set[tuple[int, int]]]:
@@ -471,6 +504,7 @@ def _chain_network(
     diveable_tiles: set[tuple[int, int]] = frozenset(),
     surface_reserved: set[tuple[int, int]] = frozenset(),
     prefer_spacing: bool = False,
+    respect_pipeline_span: bool = False,
 ) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], tuple[int, int]]]]:
     """Join targets to one deterministic network, optionally crossing terrain.
 
@@ -505,6 +539,11 @@ def _chain_network(
         min(y for _, y in points) - search_margin,
         max(y for _, y in points) + search_margin,
     )
+    if respect_pipeline_span:
+        if len(targets) != 1 or allow_tunnels or allow_dives:
+            raise ValueError("Pipeline span routing requires one surface-only link")
+        path = _bounded_pipeline_path(source, targets[0], blocked - network, bounds, discouraged)
+        return sorted(path), [], []
     remaining = set(targets)
     tunnels: list[tuple[tuple[int, int], tuple[int, int]]] = []
     landfill: set[tuple[int, int]] = set()
@@ -605,6 +644,7 @@ def _route_segment_with_tunnels(
     allow_terrain_tunnels: bool,
     allow_dives: bool = False,
     prefer_spacing: bool = False,
+    respect_pipeline_span: bool = False,
 ) -> tuple[dict, list[tuple[tuple[int, int], tuple[int, int]]], list[tuple[int, int]]]:
     """Build the segment and retain the tunnel endpoint pairs for emission."""
     endpoints = {_route_tile(from_point)} | {_route_tile(point) for point in to_points}
@@ -622,7 +662,7 @@ def _route_segment_with_tunnels(
         from_point, to_points, hard, tunnelable_tiles,
         clearance, search_margin, allow_tunnels=allow_terrain_tunnels,
         allow_dives=allow_dives, diveable_tiles=set(hard_tiles),
-        surface_reserved=surface_reserved, prefer_spacing=prefer_spacing,
+        surface_reserved=surface_reserved, prefer_spacing=prefer_spacing, respect_pipeline_span=respect_pipeline_span,
     )
     return {
         "fluid": fluid, "separated_by_pump": False, "tiles": network,
@@ -644,16 +684,21 @@ def plan_shortest_fluid_chain_link(
     allow_terrain_tunnels: bool = False,
     allow_dives: bool = False,
     prefer_spacing: bool = False,
+    respect_pipeline_span: bool = False,
 ) -> tuple[dict, list[dict]]:
     """Return a schema-validated fluid link, tunnelling only narrow terrain.
 
     With `allow_dives`, blocked hard tiles are additionally bridged with
-    landfill-free pipe-to-ground spans (see _split_dive_run)."""
+    landfill-free pipe-to-ground spans (see _split_dive_run).
+
+    `respect_pipeline_span` constrains a single surface link to the maximum
+    engine pipeline extent, searching for a longer detour when necessary.
+    """
     foreign = list(foreign)
     segment, tunnels, landfill = _route_segment_with_tunnels(
         from_point, to_points, fluid, foreign, hard_tiles, tunnelable_tiles,
         clearance, search_margin, mixing_margin, allow_terrain_tunnels,
-        allow_dives, prefer_spacing,
+        allow_dives, prefer_spacing, respect_pipeline_span,
     )
     existing = {_route_tile(point) for point in existing_tiles}
     # A same-fluid link may already own part of this network. Reusing those

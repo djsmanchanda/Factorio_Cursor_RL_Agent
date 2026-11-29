@@ -101,6 +101,26 @@ def test_sulfur_route_uses_disjoint_water_and_gas_pipelines_around_live_foreign_
         feed._validate_links(sulfur, parents, pipes + [feed._ghost('pipe', (4.5, 2.5))])
 
 
+def test_plastic_route_takes_a_longer_detour_when_the_shortest_exceeds_pipeline_span(monkeypatch):
+    from core.fluid_systems import MAX_PIPELINE_SPAN
+
+    plastic = feed._manifest('plastic-bar', 'advanced-circuit', (MAX_PIPELINE_SPAN + 0.5, 2.5), 'east', [])
+    parents = {
+        'coal': {'item': 'coal', 'endpoint': [MAX_PIPELINE_SPAN - 3.5, 2.5, 'east']},
+        'petroleum-gas': {'item': 'petroleum-gas', 'endpoint': [0.5, 0.5]},
+    }
+    blocked = {(1, y) for y in range(-10, 2)} | {(0, 1)}
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_: set(blocked))
+    monkeypatch.setattr(feed, '_foreign_ports', lambda *_: set())
+
+    pipes = feed._pipe_routes(None, plastic, parents)
+    feed._validate_links(plastic, parents, pipes)
+    tiles = {feed._tile(feed._position(pipe)) for pipe in pipes}
+    assert all(0 <= x < MAX_PIPELINE_SPAN for x, _ in tiles)
+    assert (1, -11) in tiles
+    assert tiles.isdisjoint(blocked)
+
+
 def test_no_unsupported_or_foreign_source_even_if_inventory_contains_the_product(tmp_path):
     bridge = SimpleNamespace(script_output=tmp_path, episode_id='a')
     with pytest.raises(ValueError, match='feedstock'):

@@ -180,13 +180,13 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 raise ValueError('Unexpected science feedstock cell hardware')
             # The route builder uses surface pipes exclusively. Verify its whole chain on import.
             parents = {i: data['sources'][k]['manifest'] for i, k in m['dependencies'].items()}
-            _validate_links(m, parents, pipes)
+            _validate_links(m, parents, pipes, legacy_point_extent=True)
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError('Malformed science feedstock certificate') from exc
     return data
 
 
-def _validate_links(m, parents, pipes):
+def _validate_links(m, parents, pipes, *, legacy_point_extent=False):
     item = m['item']
     for ingredient in _inputs(item):
         parent = parents[ingredient]
@@ -228,7 +228,7 @@ def _validate_links(m, parents, pipes):
             if other != fluid and any(_shift(p, d, 1) in other_ends or p in other_ends
                                       for p in seen for d in _VECTORS):
                 raise ValueError(f'Merged pipes for {fluid} and {other}')
-        validate_pipeline_span(list(seen))
+        validate_pipeline_span(list(seen), legacy_point_extent=legacy_point_extent)
         route -= seen
     if route:
         raise ValueError('Unbound science feedstock pipes')
@@ -410,7 +410,8 @@ def _pipe_routes(client, m, parents, reserved=None):
         # Routing begins at the certified pipe. Its upstream producer also faces this tile.
         obstacles = (obstacles | blocked_ports) - {a, b}
         link, segments = plan_shortest_fluid_chain_link(
-            a, [b], fluid, hard_tiles=obstacles, existing_tiles=[a, b], clearance=0, prefer_spacing=True)
+            a, [b], fluid, hard_tiles=obstacles, existing_tiles=[a, b], clearance=0,
+            prefer_spacing=True, respect_pipeline_span=True)
         pipes.extend(link['phases'][0]['actions'])
         installed.update(segments[0]['tiles'])
     return pipes
@@ -502,6 +503,7 @@ for i,a in ipairs(q.cell) do
   if e.status==defines.entity_status.no_power or e.status==defines.entity_status.not_plugged_in_electric_network then
     rcon.print('power '..e.position.x..' '..e.position.y) return
   end
+  if e.type=='pipe' and e.status==defines.entity_status.pipeline_overextended then rcon.print('pipeline overextended') return end
   if i==1 then machine=e end
   bypos[pid(e.position)]=e
   owned[e.unit_number]=true

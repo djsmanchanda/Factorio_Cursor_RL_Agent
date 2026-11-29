@@ -4,6 +4,10 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 07:08 IST — Starship petroleum routing
+
+The compatible import at 0a29ae4d retained the first paid refinery and used a fresh controller. It funded a second installation and reached petroleum. The plastic route then failed 33 times in 84 decisions. Dedicated pack crafts, lab consumption and MP4 progress stayed at zero through tick 916393 and the subsequent 18,000 passive ticks. A span-aware route from the terminal geometry produced plastic on a separate prepared map. [Run and source lineage](../handoffs/2026-11-29-starship-blue.md) · [Prepared native fixture](../../data/laya-plastic-extent-20261129-CIGpZ6/facts.json)
+
 ## 2026-11-29 06:59 IST — native verification of the repaired red outlet
 
 Using the original frozen runtime and mods, both observers read the same paused factory at tick 748569. The original returned no endpoint. The 0a29ae4d observer returned (13.5, 39.5, west), where four packs sat on the belt. Two owned machines had made 16 and 11 packs. Consumption was zero. The comparison executed zero decisions and both probe worlds closed. [Native comparison](../../data/laya-overhaul-native-outlet-20261129-rzhpji/result.json)
