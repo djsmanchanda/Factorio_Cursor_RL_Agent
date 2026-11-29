@@ -1739,7 +1739,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     stall = {"since": 0, "best_gap": math.inf, "tick": None, "machines": 0, "missing": math.inf, "made": {},
              "batches": {}, "installed": {}, "network": None, "rungs": None, "mark": None, "mark_tick": None}
     c6 = LayaC6Acceptance(run_id)
-    from training.laya_research import ResearchObjective, SUPPORT, add_research_options, decision_research_sample
+    from training.laya_research import (ResearchObjective, SUPPORT, add_research_options,
+                                        decision_research_sample, dedicated_pack_commissioned)
     from training.laya_mission import research_phase
     from orchestrator.research_operations import collect_research_reports, research_observation
     objective = (ResearchObjective(settings.research_target, progressive=settings.research_progressive,
@@ -2388,6 +2389,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                             "machines": machines > stall["machines"], "missing_materials": missing < stall["missing"],
                             "goal_gap": gap < stall["best_gap"] * .95, "material_crafts": crafted,
                             "owned_batch": advancing, "installed": delivered, "network": extended, "ladder": climbed}
+        if settings.ops_dedicated_science_lines:
+            progress_signals["pack_commissioned"] = dedicated_pack_commissioned(result, results[:-1])
         progressed = any(progress_signals.values())
         stall["machines"], stall["missing"] = max(stall["machines"], machines), min(stall["missing"], missing)
         stall["best_gap"] = min(stall["best_gap"], gap)
