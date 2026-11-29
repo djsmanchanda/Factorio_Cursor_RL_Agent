@@ -4,6 +4,10 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 08:40 IST — Starship advanced circuits built and crafting
+
+The guided compatible import from tick 1084746 used frozen `bb79ce67` and verified two existing rows and eight feedstock sources. The mall funded and bots installed all 278 advanced-circuit targets. The row made 78 circuits, and new rows made 16 red packs and 20 engine units. Strict C6a passed. The sulfur water source still needed an offshore pump and pipe after 166 decisions. The borrowed pump cell recorded zero reachable pipe. Blue and purple production, lab consumption and MP4 gains remained zero. The tick-1199392 terminal checkpoint verified 142 payloads. Both private units and all four listeners cleared, and global admission remained zero. [Native outcomes and cleanup](../handoffs/2026-11-29-starship-paid-advanced-circuits.md)
+
 ## 2026-11-29 08:13 IST — Starship copper outlet powered
 
 The standard mixed-runner import exposed the two-pole order. The mall funded it, the bots installed it, and the copper outlet began unloading. Guided play produced 429 additional copper plates, 552 dedicated cable, 319 dedicated iron plates and 76 dedicated electronic circuits. The advanced-circuit row's belt route exhausted 12,000 labels in six attempts. All nine labs recorded zero consumption and MP4 stayed at 0 of 2,000. The tick-1084746 checkpoint verified 62 payload hashes. The private unit and both listeners closed, and global admission stayed at zero. [Paid production, route refusal and closure](../handoffs/2026-11-29-starship-pole-outlet.md)
