@@ -378,3 +378,7 @@ On disposable imports with a verified standing mall and stocked plates, the prod
 ## 2026-11-29 07:21 IST — historical replay of the integrated mall and pipe fixes
 
 Three mall properties failed on the parent of c79605f5 and passed on the fix. A translated two-axis boundary sweep likewise reproduced the pipe extent error before 371d026e and passed afterward, including legacy manifest decoding. The saved route counterexample also recovered its detour only after the fix. The census now links both repair groups to these tests. This evidence-only change requires no runtime action. [Mall replay](data/laya-orchestration/overhaul-20261129_helper_runs/historical-replays/mall-shortfalls/integrated-property-replay.json) · [Pipe replay](data/laya-plastic-extent-20261129-CIGpZ6/historical-route-property-replay.json)
+
+## 2026-11-29 07:25 IST — BuildPlan placement consolidation
+
+Direct sandbox placements and funded ghosts now share their configuration, verification, and cleanup logic. The Lua executor shrank by 61 lines. On Lua 5.4 and 5.5, the prior and consolidated executor matched on 1,038 offline scenarios with instrumented native calls, including 762 failed reports. All 130 focused checks passed. Rebuild both runtime mod variants and reload the disposable engine to activate. [Differential and scope](docs/handoffs/2026-11-29-layout-executor-consolidation.md)
