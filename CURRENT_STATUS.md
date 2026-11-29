@@ -550,3 +550,7 @@ The third MP4 pilot installed two more module assemblers and gained 34.15 MP4 un
 ## 2026-11-30 01:22 IST — restore paid iron delivery through the original outlet
 
 On a fresh copy of the depleted MP4 checkpoint, joint power and belt siting found a 20-placement replacement under an existing powered substation. The mall made eight underground belts and funded the complete plan. Native readback traced ore through the original outlet and measured 13 further crafts at its furnace. The save archive passed ZIP integrity and the isolated unit, engine, listeners and reservation cleared. The next runner needs a restartable owned repair before guided MP4 continuation. The separate gear survey found two candidate iron districts of 15 and 11.25 nominal plates per second whose combined delivery remains to be measured. [Native results](docs/rl/Laya_Current_Handoff.md#2026-11-30-0122-ist--paid-replacement-supplies-the-original-iron-outlet)
+
+## 2026-11-30 02:41 IST — close both C6 validation cohorts
+
+All 36 planned jobs completed and released their reservations and 72 ports. In nine Miniship pairs the archived controller earned strict C6 in eight and held it in seven, while the overhaul earned and held C6 in six. Starship's resiting treatment held C6 in one of nine and the reference held none. Two Miniship jobs consumed all four packs and gained 13.2 and 3.3 MP4 units. Neither cohort advances to the continuation. Lifecycle complete. [Matched results](docs/rl/Laya_Current_Handoff.md#2026-11-30-0241-ist--both-c6-validation-cohorts-closed)
