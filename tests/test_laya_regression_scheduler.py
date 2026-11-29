@@ -157,7 +157,9 @@ def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_
     return root, registry
 
 
-def test_freeze_plans_every_job_and_refuses_launch_before_predecessor_or_gate(tmp_path):
+def test_freeze_requires_predecessor_host_budget_and_full_window(tmp_path, monkeypatch):
+    from datetime import datetime
+
     root, registry = frozen_suite(tmp_path)
     assert len(scheduler.read(root/'job-status.json')['jobs']) == 4
     assert scheduler.run_one(root) == 'waiting_for_predecessors'
@@ -165,6 +167,21 @@ def test_freeze_plans_every_job_and_refuses_launch_before_predecessor_or_gate(tm
     assert scheduler.run_one(root) == 'waiting_for_host_budget'
     assert report(root)['planned'] == 4
     assert sum(g['unknown'] for g in report(root)['groups']) == 4
+
+    spec = scheduler.read(root/'regression.json')
+    cutoff = datetime.fromisoformat(spec['until']).timestamp() - spec['trial_wall_seconds']
+    monkeypatch.setattr(scheduler, 'may_admit', lambda *_: True)
+    monkeypatch.setattr(scheduler, 'ports_free', lambda *_: True)
+    monkeypatch.setattr(scheduler.time, 'time', lambda: cutoff)
+    _, _, admitted = scheduler._reserve_job(root)
+    assert admitted['admission_reserved'] is True
+
+    monkeypatch.setattr(scheduler.time, 'time', lambda: cutoff + 1)
+    assert scheduler._reserve_job(root) == 'deadline'
+    jobs = scheduler.read(root/'job-status.json')['jobs']
+    assert jobs[0]['status'] == 'preparing' and jobs[0]['admission_reserved'] is True
+    assert all(job['status'] == 'cancelled' and job['termination_cause'] == 'campaign_deadline_unstarted'
+               and not job['admission_reserved'] for job in jobs[1:])
 
 
 def test_full_origin_cohort_runs_a_control_and_several_variants_on_shared_seeds(tmp_path):
