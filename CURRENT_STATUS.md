@@ -334,3 +334,7 @@ The opt-in Laya operation funds direct inserter ghosts for a researched, powered
 ## 2026-11-29 05:08 IST — first paid Space Age platform candidate
 
 In the bounded native 2.1.25 fixture, funded bot-built inserters physically delivered all 50 ingredient sets and a native assembler built a paid starter pack. The guarded launch at tick 12,720 fired the native launch event at 13,882 and yielded one hub over Nauvis at 14,400. The fixture seeded research, hardware, 49 units per rocket ingredient, and precursor and starter-pack inputs. Enable the [launch variant](docs/rl/laya_variants/ops-platform-starter-launch.json) in a fresh disposable Python runner. [Engine evidence and scope](docs/deterministic/rocket_feed.md#first-paid-platform-launch)
+
+## 2026-11-29 05:27 IST — dedicated smelter perimeter power verified
+
+A Miniship Factorio 2.1.25 replay funded and built one ore-clear substation for the iron furnace and both inserters. Native readback counted 233 iron plates and 90 dedicated gear crafts. The red-pack construction bill was still short at its last check, and the run closed with zero packs. All 73 focused checks passed, and the frozen fast suite passed 2,201 with one skip. Pilot cleanup completed and both global gates read zero. [Run evidence](docs/rl/Laya_Current_Handoff.md#2026-11-29-0527-ist--miniship-mine-side-power-replay-closed)

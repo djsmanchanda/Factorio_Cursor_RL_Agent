@@ -168,6 +168,9 @@ has a production row. Splitters distribute shared intermediates directly to the
 consumers. Solids travel by belts and inserters, and fluids travel by pipe.
 Construction robots may place funded hardware. Ingredients and science packs
 move without logistic deliveries, requester chests or intermediate chest transfers.
+If the ore survey leaves no medium-pole anchor for a mine-side smelter, one
+funded perimeter substation may cover the furnace and both inserters from
+ore-clear ground. Use ordinary relay poles to reach that terminal when needed.
 
 Dedicated lab construction starts once all required pack outlets have been
 verified. When labs are idle, inspect their feeds. Add capacity when all labs

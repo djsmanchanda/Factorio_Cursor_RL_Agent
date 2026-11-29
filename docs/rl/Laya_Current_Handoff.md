@@ -12,6 +12,10 @@ The ore-safe perimeter substation powered the dedicated iron furnace and both in
 
 The refinery journal replay reproduced the accepted mall configuration. A fresh C6 run then exposed an inherited drill that the dedicated source had mistaken for its own. A second disposable run with the siting fix mined iron onto its own belt. The installed iron smelter lacked power, and four retries found all 81 medium-pole candidate anchors blocked under the ore-preservation survey. No packs were crafted. Both units and sockets cleared, and global admission stayed at zero. [Replay, native evidence, and cleanup](../handoffs/2026-11-29-dedicated-science-autonomous-pilot.md#2026-11-29-0509-ist--miniship-red-chain-follow-up)
 
+## 2026-11-29 05:07 IST — Starship speed experiment closed
+
+A 27,000-tick matched pair saw 8× finish the run window 3.80× faster than 2×, with 1.70× as many decisions per wall second and 56% fewer decisions inside the window. The 2× arm installed the coal source, while 8× ended one drill short. Both consumed zero science. The pilot units and ports closed. [Receipts and speed measurements](../handoffs/2026-11-29-starship-native-speed-pilot.md)
+
 ## 2026-11-29 04:52 IST — dedicated science C6 pilot closed on both hosts
 
 Four disposable Factorio 2.1.25 worlds ran from C6-v4 tick 528350 at `383549c3`, with the same inputs and policy seed `101029`. Both treatments selected blue science, recovered from a one-drill shortage, and mined coal onto the dedicated belt. Miniship also extracted crude and reached a one-refinery shortage. Starship reached a one-pumpjack shortage. Only the Miniship control crafted science during the sampled window, with 41 green packs crafted and 12 in labs at tick 582205. No pack consumption, MP4 progress, or strict C7–C9 was observed. Three worlds reached the game-tick limit and the Miniship control hit its wall limit before writing a final summary. All reservations and pilot sockets were released. Both global gates stayed at zero. [Pilot handoff](../handoffs/2026-11-29-dedicated-science-autonomous-pilot.md)
