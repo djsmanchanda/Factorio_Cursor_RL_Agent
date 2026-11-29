@@ -93,6 +93,26 @@ local function masks_overlap(left, right)
   return false
 end
 
+local function placement_position(action, direction)
+  local prototype = prototypes.entity[action.entity]
+  local position = action.position
+  local width, height = prototype and prototype.tile_width, prototype and prototype.tile_height
+  if not width or not height or (prototype.build_grid_size or 1) ~= 1
+    or (prototype.flags and prototype.flags["placeable-off-grid"]) then
+    return position
+  end
+  if direction == defines.direction.east or direction == defines.direction.west then
+    width, height = height, width
+  end
+  -- Normal construction snaps odd dimensions to tile centres and even
+  -- dimensions to their boundaries.
+  local x_offset, y_offset = (width % 2) * 0.5, (height % 2) * 0.5
+  return {
+    x = math.floor(position.x + 0.5 - x_offset) + x_offset,
+    y = math.floor(position.y + 0.5 - y_offset) + y_offset
+  }
+end
+
 local function oriented_collision_area(action, direction)
   local prototype = prototypes.entity[action.entity]
   local box = prototype and prototype.collision_box or nil
@@ -106,17 +126,21 @@ local function oriented_collision_area(action, direction)
   local bottom = right_bottom.y or right_bottom[2]
   if not left or not top or not right or not bottom then return nil end
 
-  if direction == defines.direction.east or direction == defines.direction.west then
+  -- Rotate the north-facing box clockwise; asymmetric boxes (offshore pump) differ per side.
+  if direction == defines.direction.east then
     left, top, right, bottom = -bottom, left, -top, right
+  elseif direction == defines.direction.south then
+    left, top, right, bottom = -right, -bottom, -left, -top
+  elseif direction == defines.direction.west then
+    left, top, right, bottom = top, -right, bottom, -left
   elseif direction ~= nil
-    and direction ~= defines.direction.north
-    and direction ~= defines.direction.south then
+    and direction ~= defines.direction.north then
     local radius = math.max(
       math.abs(left), math.abs(top), math.abs(right), math.abs(bottom)
     )
     left, top, right, bottom = -radius, -radius, radius, radius
   end
-  local position = action.position
+  local position = placement_position(action, direction)
   return {
     { position.x + left + 0.001, position.y + top + 0.001 },
     { position.x + right - 0.001, position.y + bottom - 0.001 }
@@ -192,7 +216,8 @@ local function blocked_only_by_removals(surface, action, direction, removals)
 end
 
 local function atomic_placement_blocked(surface, force, action, removals)
-  local position = action.position
+  local direction = action.direction and defines.direction[action.direction] or nil
+  local position = placement_position(action, direction)
   if find_exact_entity(surface, force, action.entity, position) ~= nil then
     return false
   end
@@ -201,7 +226,6 @@ local function atomic_placement_blocked(surface, force, action, removals)
   end
   local check_type = defines.build_check_type.manual
     or defines.build_check_type.ghost_revive
-  local direction = action.direction and defines.direction[action.direction] or nil
   local ok, can_place = pcall(function()
     return surface.can_place_entity({
       name = action.entity,
@@ -999,10 +1023,13 @@ local function execute_build_plan(authorization, build_plan)
   if force.name == "player" then
     for _, phase in ipairs(build_plan.phases) do
       for _, action in ipairs(phase.actions or {}) do
-        if action.action_type == "place_entity"
-          and not find_exact_entity(surface, force, action.entity, action.position) then
-          counts.attempted_entities = counts.attempted_entities + 1
-          record_failure(phase, action, "direct_construction_forbidden")
+        if action.action_type == "place_entity" then
+          local direction = action.direction and defines.direction[action.direction] or nil
+          local position = placement_position(action, direction)
+          if not find_exact_entity(surface, force, action.entity, position) then
+            counts.attempted_entities = counts.attempted_entities + 1
+            record_failure(phase, action, "direct_construction_forbidden")
+          end
         end
       end
     end
@@ -1081,6 +1108,13 @@ local function execute_build_plan(authorization, build_plan)
       if type(position) ~= "table" or position.x == nil or position.y == nil then
         error("BuildPlan action requires position with x and y")
       end
+      local direction = action.direction and defines.direction[action.direction] or nil
+      if action.direction and direction == nil then
+        error("Unknown direction: " .. tostring(action.direction))
+      end
+      if action.action_type == "place_entity" or action.action_type == "place_ghost" then
+        position = placement_position(action, direction)
+      end
       if action.action_type ~= "remove_entity" and action.configuration_preconditions == nil then
         if not placement_bounds then
           placement_bounds = {
@@ -1100,14 +1134,6 @@ local function execute_build_plan(authorization, build_plan)
           )
         end
       end
-      local direction = nil
-      if action.direction then
-        direction = defines.direction[action.direction]
-        if direction == nil then
-          error("Unknown direction: " .. tostring(action.direction))
-        end
-      end
-
       if action.action_type == "configure_entity" then
         counts.attempted_entities = counts.attempted_entities + 1
         local existing = find_exact_entity(surface, force, action.entity, position)

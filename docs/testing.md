@@ -115,3 +115,37 @@ Research acceptance and coherent ops recovery have curated fast coverage;
 real engine save/reload and funded lab/delivery wiring remain separate,
 explicitly disposable integration evidence. A pre-supplied fixture proves
 mechanics, not factory-earned research or frontier eligibility.
+
+## Fix-history properties
+
+`tools/fix_history_inventory.py` inventories fix commits across every ref
+(explicit denominator, cherry-pick groups by patch id and subject, audited
+categories, and HEAD retention that flags fixes an `-s ours` merge or rewrite
+dropped). Subjects only bound fixes from below. The report is generated on
+demand; do not commit its JSON.
+
+The `tests/test_property_*.py` modules turn clusters of those fixes into
+invariants checked against production APIs with seeded generated cases and
+finite-exhaustive domains (`tests/support/properties.py`):
+
+- belt bridges deliver along a buildable path or raise `ValueError`, judged by
+  an independent item-flow oracle (`tests/support/belt_flow.py`); bounded
+  proof over every obstacle subset of a 10-tile window (32768 inputs, `slow`);
+- the executor's oriented collision box is the rotated north box for every
+  quarter-tile box in [-2, 2] and every facing (Lua, 147968 evaluations);
+- native 2x2 power centres and square footprints agree on finite lattices;
+- cohort port windows are refused exactly when they touch the ephemeral range,
+  proved over every order type of the four interval bounds.
+
+Each module states its assumptions next to its proof. A failure prints the
+shrunk counterexample and its replay command; `FIX_PROPERTY_SEED`,
+`FIX_PROPERTY_SCALE` and `FIX_PROPERTY_CASE` control the seed, depth and the
+single case to rerun.
+
+```bash
+python tools/fix_history_inventory.py --list lost --json /tmp/fixes.json
+python -m pytest tests/test_property_belt_bridges.py tests/test_property_collision_rotation_lua.py \
+  tests/test_property_footprints.py tests/test_property_port_ranges.py
+FIX_PROPERTY_SCALE=10 python -m pytest tests/test_property_belt_bridges.py   # deeper sweep
+python -m tests.test_property_belt_bridges 3000   # census of every violation class
+```
