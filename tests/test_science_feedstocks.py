@@ -66,6 +66,16 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     assert feed.science_feedstock_endpoint(*args, source_key='gears') == actual
     assert feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore') == ((0.5, 0.5),)
     assert feed.science_feedstock_endpoint(*args, source_key='inserter') is None
+    monkeypatch.setattr(feed, '_observe', lambda client, m, parents:
+                        'depleted ore' if m['item'] == 'iron-ore' else observe(client, m, parents))
+    with pytest.raises(feed.StuckError) as err:
+        feed.ensure_science_feedstock(*args, (999, 999), source_key='gears')
+    assert err.value.code == 'science_source_depleted'
+    assert err.value.state == 'supply_wait'
+    assert err.value.details['drill'] == [0.5, 0.5]
+    assert err.value.details['outlet'] == [2.5, 0.5, 'east']
+    assert len(submitted) == 3
+    monkeypatch.setattr(feed, '_observe', observe)
     installed -= old
     assert feed.science_feedstock_endpoint(*args, source_key='gears') is None
     assert not feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore')
