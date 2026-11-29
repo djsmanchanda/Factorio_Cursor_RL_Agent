@@ -3219,3 +3219,31 @@ def test_failed_atomic_replace_preserves_the_ledger_and_allows_the_same_retry(tm
         operation(ledger)
         assert ledger.path.read_bytes() != initial
         assert state(ledger) == state(_ledger(path)), index
+
+
+def test_hypothetical_stock_never_spends_another_projects_hold_or_mutates_the_episode(tmp_path):
+    ledger = _ledger(tmp_path)
+    bill = {"pipe": 3, "inserter": 2}
+    owners = ("upstream", "cell", "unrelated")
+    ledger.declare("cell", bill, {}, hold_until_producing=True)
+    ledger.declare("upstream", {"pipe": 2}, {}, priority=99)
+    ledger.mark_constructing("cell", {})
+    ledger.set_dependency_budget({"inserter": 1}, claimants=("upstream",))
+    original = ledger.path.read_bytes()
+    for pipes in range(6):
+        for inserters in range(4):
+            stock = {"pipe": pipes, "inserter": inserters}
+            for claimant in owners:
+                projection = ledger.projection()
+                projected = projection.allocatable_stock(stock, claimant=claimant)
+                assert ledger.preview_allocatable_stock(stock, claimant=claimant) == projected
+                for item, available in stock.items():
+                    held = {p.project_id: p.reserved.get(item, 0) for p in projection.projects.values()}
+                    foreign = sum(n for owner, n in held.items() if owner != claimant)
+                    assert sum(held.values()) <= available
+                    assert 0 <= projected[item] <= available - foreign
+                projection.record_bootstrap_supply("simulated", {"pipe": 1}, {"pipe": 1})
+                projection.complete("cell")
+                assert not ledger.bootstrap_supply_applied("simulated")
+                assert ledger.projects == _ledger(tmp_path).projects
+                assert ledger.path.read_bytes() == original
