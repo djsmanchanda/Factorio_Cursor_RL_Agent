@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orchestrator import science_feedstocks as feed
+from orchestrator import science_feedstocks as feed, stage_chemical
 
 pytestmark = pytest.mark.deterministic
 
@@ -23,6 +23,7 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     monkeypatch.setattr(feed, '_placeable', lambda *a: True)
     monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *a, **k: set())
     monkeypatch.setattr(feed, '_recipe_ready', lambda *a: None)
+    monkeypatch.setattr(stage_chemical, '_ensure_plan_construction_coverage', lambda *a, **k: None)
     def targets(m):
         return {(a['entity'], feed._position(a)) for a in m['phases'][0]['actions']}
     def state(client, surface, force, placements):
@@ -30,6 +31,7 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     def submit(client, bridge, surface, plan, name, emit, **kwargs):
         assert kwargs['require_funded'] and callable(kwargs['stage_coverage'])
         assert all(a['action_type'] == 'place_ghost' for a in plan['phases'][0]['actions'])
+        kwargs['stage_coverage']()
         pending.update(targets(plan))
         submitted.append(plan)
     def observe(client, manifest, parents):
@@ -67,6 +69,55 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     installed -= old
     assert feed.science_feedstock_endpoint(*args, source_key='gears') is None
     assert not feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore')
+
+
+def test_unfunded_draft_moves_when_another_plan_builds_its_drill(tmp_path, monkeypatch):
+    bridge = SimpleNamespace(episode_id='test', script_output=tmp_path)
+    old, new = (57.5, 26.5), (60.5, 24.5)
+    occupied, released, submissions = set(), [], []
+    args = (None, bridge, 'nauvis', 'player', 'copper-ore')
+    key = feed._key('copper-ore', 'automation-science-pack/copper-plate')
+    _, path = feed._identity(bridge, 'nauvis', 'player')
+
+    def current():
+        return feed._load(path, 'test')['sources'][key]
+
+    def submit(_client, _bridge, _surface, plan, _name, _emit, *, stage_coverage, **kwargs):
+        assert kwargs['require_funded']
+        submissions.append(plan['phases'][0]['actions'])
+        if len(submissions) == 1:
+            raise feed.StuckError('missing transport belt', code='material_shortage')
+        stage_coverage()
+
+    monkeypatch.setattr(feed, '_solid_raw_site', lambda *_: (new if old in occupied else old, 'east'))
+    monkeypatch.setattr(feed, '_placeable', lambda _, actions: all(feed._position(a) not in occupied for a in actions))
+    monkeypatch.setattr(feed, '_observe', lambda *_: 'hardware')
+    monkeypatch.setattr(feed, '_states', lambda _, actions: {
+        (a['entity'], feed._position(a)): 'installed' if feed._position(a) in occupied else 'unplaced'
+        for a in actions
+    })
+    monkeypatch.setattr(feed, '_recipe_ready', lambda *_: None)
+    monkeypatch.setattr(feed, 'active_material_ledger', lambda: SimpleNamespace(fail=released.append))
+    monkeypatch.setattr(feed, '_submit', submit)
+    monkeypatch.setattr(stage_chemical, '_ensure_plan_construction_coverage', lambda *a, **k: None)
+
+    def advance():
+        return feed.ensure_science_feedstock(*args, (0, 0), source_key='automation-science-pack/copper-plate')
+
+    with pytest.raises(feed.StuckError, match='missing transport belt'):
+        advance()
+    draft = current()
+    assert tuple(draft['manifest']['centre']) == old
+
+    occupied.add(old)
+    assert feed.science_feedstock_endpoint(*args, source_key='automation-science-pack/copper-plate') is None
+    with pytest.raises(feed.StuckError, match='awaits installed hardware'):
+        advance()
+    assert [feed._position(a) for a in submissions[-1]] == [new, (62.5, 24.5)]
+    assert draft['dispatch_started'] is False
+    assert current()['manifest']['centre'] == list(new)
+    assert current()['dispatch_started'] is True
+    assert released == [f"science_source_copper-ore_{draft['sha256'][:12]}"]
 
 
 def test_rehashed_requester_disconnect_and_scope_laundering_are_rejected(tmp_path):

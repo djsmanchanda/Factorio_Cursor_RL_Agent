@@ -174,7 +174,9 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
     try:
         for key, record in data['sources'].items():
             m = record['manifest']
-            if set(record) != {'manifest', 'sha256'} or record['sha256'] != plan_sha256(m):
+            if (set(record) - {'manifest', 'sha256', 'dispatch_started'}
+                    or type(record.get('dispatch_started', True)) is not bool
+                    or record['sha256'] != plan_sha256(m)):
                 raise ValueError('Changed science feedstock manifest')
             item, consumer, point, direction = m['item'], m['consumer'], m['centre'], m['direction']
             if (key != _key(item, consumer) or (item in FLUIDS and consumer) or direction not in _VECTORS or len(point) != 2
@@ -776,6 +778,8 @@ def installed_feedstock_counts(session, high_water):
         return {}
     counts = {}
     for source, record in sources.items():
+        if record.get('dispatch_started') is False:
+            continue
         key = ('science_feedstock', source, record['sha256'])
         actions = record['manifest']['plan']['phases'][0]['actions']
         if high_water.get(key, -1) >= len(actions):
@@ -841,7 +845,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         return checked[key]
     item, consumer = json.loads(key)
     record = data['sources'].get(key)
-    if record is None and not build:
+    if not build and (record is None or record.get('dispatch_started') is False):
         return None
     parents = {}
     for ingredient in _inputs(item):
@@ -852,34 +856,51 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         if parent is None:
             return None
         parents[ingredient] = parent
+    if (record is not None and record.get('dispatch_started') is False
+            and not _placeable(client, _site_placements(record['manifest']))):
+        ledger = active_material_ledger()
+        if ledger is not None:
+            ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
+        record = None
     if record is None:
         _recipe_ready(client, item)
-        reserved = {tile: a['entity'] for src in data['sources'].values()
+        reserved = {tile: a['entity'] for source_key, src in data['sources'].items() if source_key != key
                     for a in src['manifest']['plan']['phases'][0]['actions']
                     for tile in entity_footprint_tiles(a)}
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting)
-        record = {'sha256': plan_sha256(m), 'manifest': m}
+        record = {'sha256': plan_sha256(m), 'manifest': m, 'dispatch_started': False}
         data['sources'][key] = record
-        # Write the whole immutable order before the first funded ghost. A retry always
-        # reconciles these same positions, including a partially dispatched order.
         _atomic_write(path, data)
     m = record['manifest']
-    result = _observe(client, m, parents)
+    unsubmitted = record.get('dispatch_started') is False
+    result = 'hardware' if unsubmitted else _observe(client, m, parents)
     if result != 'verified' and build:
         actions = m['plan']['phases'][0]['actions']
-        targets = [(a['entity'], _position(a)) for a in actions]
-        states = _states(client, actions)
-        unplaced = [a for a, t in zip(actions, targets, strict=True) if states[t] == 'unplaced']
+        states = {} if unsubmitted else _states(client, actions)
+        unplaced = actions if unsubmitted else [
+            a for a in actions if states[a['entity'], _position(a)] == 'unplaced'
+        ]
         reserved = set().union(*(entity_footprint_tiles(a) for a in actions))
         reserved.update(map(_tile, _outlet_apron(m)))
         if unplaced:
             if m.get('taps'):
                 _check_petroleum_tap(client, m, parents, actions)
             from orchestrator.stage_chemical import _ensure_plan_construction_coverage
+
+            def prepare_dispatch():
+                _ensure_plan_construction_coverage(client, bridge, 'nauvis', 'player', m['plan'],
+                                                   emit, reserved_tiles=reserved)
+                if unsubmitted:
+                    if not _placeable(client, _site_placements(m)):
+                        raise StuckError(f'Dedicated {item} source site changed while awaiting construction',
+                                         code='science_source_site_wait', state='planned', classification='intended_difficulty')
+                    # Once dispatch is possible, preserve this identity across uncertain calls and recovery.
+                    record['dispatch_started'] = True
+                    _atomic_write(path, data)
+
             remaining = _plan(unplaced)
             _submit(client, bridge, 'nauvis', remaining, f'science_source_{item}_{record["sha256"][:12]}',
-                    emit, require_funded=True, stage_coverage=lambda: _ensure_plan_construction_coverage(
-                        client, bridge, 'nauvis', 'player', m['plan'], emit, reserved_tiles=reserved))
+                    emit, require_funded=True, stage_coverage=prepare_dispatch)
         if unplaced or 'pending' in states.values():
             raise StuckError(f'Dedicated {item} source awaits installed hardware',
                              code='science_source_construction', state='constructing', classification='intended_difficulty')
