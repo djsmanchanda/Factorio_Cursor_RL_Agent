@@ -530,3 +530,7 @@ The dedicated lab menu uses the native route and equipment readback for episode-
 ## 2026-11-30 00:38 IST — keep pack capacity visible after a paid import
 
 The paid checkpoint loaded on Miniship with 34 verified feedstocks, 16 rows and one complete owned lab packet. The new observation suppressed lab reconciliation. After decisions 0–5 reverified the inherited pack rows, the C1 phase board offered only waits. A regression now checks that verified owned labs also expose under-capacity pack choices from the independent research demand board. Decisions retain per-pack capacity and short inputs. All 88 focused checks passed, and the second fast suite passed 2,201 with two skips. The change takes effect in the next frozen continuation. [Live validation job](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-paid-mp4-20261130-Ryu9Zq/job-status.json)
+
+## 2026-11-30 00:40 IST — first MP4 iteration retained 129.25 units
+
+Miniship consumed 32 of each pack and moved MP4 from 94.58 to 129.25 of 2,000 units. The owned lab packet stayed ready in all 111 decisions, with zero repair offers. The private unit released its world, sockets and host slot. The same-origin, same-seed pack-capacity continuation started on `b4dd0fd0`. [First run evidence](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-paid-mp4-20261130-Ryu9Zq/iteration-summary.json)
