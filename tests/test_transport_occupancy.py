@@ -355,15 +355,37 @@ def test_required_source_exit_and_destination_entry_headings_are_honored() -> No
     assert actions[(8, 4)]["direction"] == "south"
 
 
-def test_identical_inputs_produce_identical_route_plans() -> None:
-    occupancy = _occupancy(*(
-        _occupant((x, 0), "live_entity", name="pipe") for x in range(3, 9)
-    ))
+def test_typed_route_replays_the_required_side_lane_under_a_small_search_budget() -> None:
+    west, east, north, south = -6, 19, -6, 22
+    perimeter = frozenset(
+        {(x, y) for x in range(west, east + 1) for y in (north, south)}
+        | {(x, y) for y in range(north, south + 1) for x in (west, east)}
+    )
+    pipes = frozenset((x, 5) for x in range(west, east + 1))
+    belts = frozenset((x, 10) for x in range(west, east + 1))
+    occupancy = _occupancy(
+        Occupant("terrain", perimeter),
+        Occupant("live_entity", pipes, name="pipe"),
+        Occupant("pending_plan", belts, name="transport-belt", direction="east"),
+    )
+    args = dict(
+        destination=(12.5, 16.5), destination_heading="west", max_search_nodes=128,
+    )
 
-    results = [_plan(occupancy, destination=(12.5, 0.5)) for _ in range(5)]
+    result = _plan(occupancy, **args)
 
-    assert all(isinstance(result, RoutePlan) for result in results)
-    assert all(result == results[0] for result in results[1:])
+    assert isinstance(result, RoutePlan)
+    assert result == _plan(occupancy, **args)
+    assert result.total_cost == 50
+    assert len(result.route_tiles) == 31
+    assert result.route_tiles[:2] == ((0, 0), (1, 0))
+    assert result.route_tiles[-2:] == ((13, 16), (12, 16))
+    assert result.actions[-1]["direction"] == "west"
+    assert len(result.underground_spans) == 2
+    for boundary_y, ((ix, iy), (ox, oy)) in zip((5, 10), result.underground_spans, strict=True):
+        assert ix == ox and iy < boundary_y < oy
+        assert oy - iy <= result.underground_reach
+    assert not (pipes | belts) & {_action_tile(action) for action in result.actions}
 
 
 def test_fresh_occupancy_conflict_invalidates_the_plan_before_actions_escape() -> None:
