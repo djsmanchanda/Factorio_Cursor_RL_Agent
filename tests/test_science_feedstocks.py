@@ -62,9 +62,11 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     actual = feed.ensure_science_feedstock(*args, (999, 999), source_key='gears')
     assert actual == (9.5, 0.5, 'east')
     assert feed.science_feedstock_endpoint(*args, source_key='gears') == actual
+    assert feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore') == ((0.5, 0.5),)
     assert feed.science_feedstock_endpoint(*args, source_key='inserter') is None
     installed -= old
     assert feed.science_feedstock_endpoint(*args, source_key='gears') is None
+    assert not feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore')
 
 
 def test_rehashed_requester_disconnect_and_scope_laundering_are_rejected(tmp_path):

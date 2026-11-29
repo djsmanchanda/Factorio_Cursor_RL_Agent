@@ -4,6 +4,10 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 19:15 IST — one paid Starship lab consumes all four packs
+
+Revision 9b8499d7 used the tick-1655666 checkpoint and funded the 361-placement belt-fed lab. At tick 1702894, native counters showed 24 of each pack consumed and 26.37 of 2,000 units of MP4. The sample verifies the four-pack connection during gameplay. The private run retained its frozen deadline and automatic cleanup when work moved to Miniship for the gear comparison. [Session handoff](../handoffs/2026-11-29-starship-purple-and-lab-commissioning.md)
+
 ## 2026-11-29 18:57 IST — Starship has four dedicated pack outlets
 
 Revision 34d6d0d5 funded and built the ore-safe rail feed and the 213-target purple row. The row made 15 packs and had four on the outlet. The native observation certified 34 feedstock records and 16 production rows. The nine inherited labs consumed zero packs and MP4 stayed at 0 of 2,000. The tick-1620423 checkpoint verified 152 payloads. The unit and both listeners closed at zero global admission. A fresh compatible continuation can attempt the first funded belt-fed lab. [Paid outcome](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-purple-20261129-ZjNzGK/summary.json) · [Lab admission replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-menu-replay.json)

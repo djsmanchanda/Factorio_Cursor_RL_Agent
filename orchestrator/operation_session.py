@@ -278,6 +278,18 @@ class DeterministicSession:
             **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
         )
 
+    def _mine(self, recipe, *, expand):
+        options = {}
+        if self.ops_dedicated_science_lines:
+            from orchestrator.science_feedstocks import ORES, SMELTING, verified_ore_drill_positions
+
+            ore = SMELTING.get(recipe)
+            if ore in ORES:
+                options["dedicated_drill_positions"] = verified_ore_drill_positions(
+                    self.client, self.bridge, SURFACE, FORCE, ore)
+        return ab.build_mining_stage(self.client, self.bridge, SURFACE, FORCE, recipe, self.reference_point,
+                                     self.emit, expand=expand, earmark_unfunded=True, **options)
+
     def _operations(self) -> dict[str, Callable[..., object]]:
         from orchestrator.research_operations import build_labs, select_research, scale_production
         from orchestrator.mall_reconciliation import reconcile
@@ -304,11 +316,9 @@ class DeterministicSession:
             # earmark_unfunded: place the ghosts even while items are missing; the persisted bill reserves
             # them and steers the mall, and the submitted refinery is what lets the steel seed break the
             # pole cycle (poles need steel, steel waits for the iron refinery).
-            "foundation": lambda recipe: ab.build_mining_stage(c, b, SURFACE, FORCE, recipe, ref, emit, expand=False,
-                                                               earmark_unfunded=True),
+            "foundation": lambda recipe: self._mine(recipe, expand=False),
             # One more six-furnace module with its mine growth, in place.
-            "extend": lambda recipe, force_extend=False: ab.build_mining_stage(
-                c, b, SURFACE, FORCE, recipe, ref, emit, expand=True, earmark_unfunded=True),
+            "extend": lambda recipe, force_extend=False: self._mine(recipe, expand=True),
             # Build one missing stage toward stocking ``item`` (deepest unmet ingredient first). Before the
             # independent mall, pre-core items are rotational mall batches (upgrade_bootstrap=False), not lines.
             # stock_target is the network level wanted; the cell is capped there, so it stops when the need is met.

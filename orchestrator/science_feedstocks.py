@@ -910,6 +910,16 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
     return m
 
 
+def verified_ore_drill_positions(client, bridge, surface, force, ore):
+    """Identify the dedicated drills that must stay outside the shared mine census."""
+    episode, path = _identity(bridge, surface, force)
+    data = _load(path, episode)
+    checked = {}
+    return tuple(sorted(tuple(entry['manifest']['centre']) for key, entry in data['sources'].items()
+                        if entry['manifest']['item'] == ore and
+                        _walk(client, bridge, data, key, None, None, build=False, path=path, checked=checked)))
+
+
 def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None) -> Endpoint:
     """Advance funded construction and hand out only a recursively verified physical source."""
     episode, path = _identity(bridge, surface, force)

@@ -482,3 +482,11 @@ First lab sites survey the two approach tiles west of each input lane. Lab links
 ## 2026-11-29 19:11 IST — retain the funded lab target while its bill fills
 
 The first lab trial exposed a real bill but spent repeated selections rechecking unchanged pack rows. Completed rows now reappear for extra capacity or a named lab-source repair. The pending lab addition keeps its original count through funding waits. Replaying the last Starship menu removed four no-op pack actions and kept the initial ten-lab target from its shortage receipt. The tick-1655666 checkpoint verified 62 payloads and both private sockets closed at zero admission. A fresh Python runner activates the change. [Journal replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-action-replay.json)
+
+## 2026-11-29 19:15 IST — first native four-pack research on Starship
+
+Frozen 9b8499d7 funded and submitted the 361-placement lab packet. The live native sample at tick 1702894 measured 24 of each pack consumed and 26.37 of 2,000 MP4 units. One of ten labs was working. The private run owned its existing deadline and cleanup. The next gear study moved to Miniship. [Session handoff](docs/handoffs/2026-11-29-starship-purple-and-lab-commissioning.md)
+
+## 2026-11-29 19:22 IST — scope the mine census before the paid gear comparison
+
+Miniship's copied checkpoint had 9.375 iron plates/s of ready capacity against 18/s required for six gear assemblers. The shared mine scan treated dedicated science drills as unfinished collectors. Removing the nine verified owned drills from the paused census retained two complete six-drill shared mines and cleared five false waits. The dedicated ops foundation and extension now pass those exact drill exclusions to the shared planner. A fresh disposable Python runner activates the scope check. [Native census](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-miniship-mine-scope-20261129-soBq8K/evidence.json)
