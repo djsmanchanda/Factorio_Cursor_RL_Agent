@@ -120,6 +120,23 @@ def test_sulfur_pipes_leave_a_straight_belt_exit(monkeypatch):
     assert tiles.isdisjoint({(8, 4), (9, 4)})
 
 
+def test_drill_survey_skips_sites_with_a_blocked_second_outlet_tile(monkeypatch):
+    occupied = (4, 0)
+
+    def query(_client, name, geometry, _lua):
+        if name == 'placements':
+            return 'blocked' if any(feed._tile(feed._position(a)) == occupied for a in geometry) else 'clear'
+        if any(feed._tile(feed._position(a)) == occupied for a in geometry['layouts']['east']):
+            return '[10.5, 0.5, "east"]'
+        return '[0.5, 0.5, "east"]'
+
+    monkeypatch.setattr(feed, '_query', query)
+
+    drill = feed._choose_manifest(None, 'iron-ore', 'rail/steel-plate/iron-plate', (0, 0), {}, {})
+
+    assert drill['centre'] == [10.5, 0.5]
+
+
 def test_sulfur_retries_sites_on_the_source_side_of_terrain(monkeypatch):
     parents = {fluid: {'item': fluid, 'endpoint': point} for fluid, point in (
         ('water', (0.5, 0.5)), ('petroleum-gas', (100.5, 0.5)))}
