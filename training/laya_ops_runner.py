@@ -2055,6 +2055,30 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     cached_after_shortages: bool = False
     cached_economics: dict | None = None
 
+    def observe_research(reports, facts):
+        research = research_observation(reports, tick=facts["tick"], surface="nauvis", force="player",
+                                        requested=settings.research_target)
+        targets = objective.targets(research)
+        support_board = compile_status(facts, targets, measurement) if targets else None
+        service_ok = bool(support_board and all(n["condition"] == "satisfied" for n in support_board["needs"]
+                                               if n["item"] in SUPPORT))
+        first, eligibility, evidence = observe_start_and_research(
+            objective, research, facts, target=settings.research_target, service_ok=service_ok,
+            clean=not results or results[-1].get("classification") not in {"bug", "safety"})
+        summary["effective_mission"]["initial_eligibility"] = eligibility
+        summary["research_acceptance"] = evidence
+        return research, support_board, first, eligibility, evidence
+
+    def finish_research(tick, evidence):
+        if "R1" not in reached:
+            reached.append("R1")
+            summary.setdefault("phase_ticks", {})["R1"] = tick - samples[0][0]
+            append_journal(journal, {"run_id": run_id, "event": "phase_reached", "phase": "R1",
+                                    "tick": tick, "acceptance_version": evidence["version"]})
+        append_journal(journal, {"run_id": run_id, "event": "research_acceptance", **evidence})
+        emit(f"RESEARCH COMPLETE: {settings.research_target} at tick {tick}")
+        summary["stop"] = "research_complete"
+
     while decisions is None or index + 1 < decisions:
         index += 1
         if strict_target and summary.get('strict_current_at_end', {}).get(strict_target) is True:
@@ -2097,18 +2121,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 append_journal(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
                         "operation_id": operation_id, "tick": facts["tick"], "outcome": observation})
         if objective:
-            research = research_observation(reports, tick=facts["tick"], surface="nauvis", force="player", requested=settings.research_target)
-            support_board = compile_status(facts, objective.targets(research), measurement) if objective.targets(research) else None
-            service_ok = bool(support_board and all(n["condition"] == "satisfied" for n in support_board["needs"]
-                                                   if n["item"] in SUPPORT))
-            first, eligibility, evidence = observe_start_and_research(
-                objective, research, facts, target=settings.research_target, service_ok=service_ok,
-                clean=not results or results[-1].get("classification") not in {"bug", "safety"})
+            research, support_board, first, eligibility, evidence = observe_research(reports, facts)
             if first:
                 append_journal(journal, {"run_id": run_id, "event": "mission_start", **summary["effective_mission"],
                                         "initial_eligibility": eligibility})
-            summary["effective_mission"]["initial_eligibility"] = eligibility
-            summary["research_acceptance"] = evidence
             if first and eligibility["state"] == "inherited":
                 # A target the save already completed can never be earned: refuse before any decision.
                 import json
@@ -2125,14 +2141,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 summary["refusal"] = message
                 break
             if evidence["earned"]:
-                if "R1" not in reached:
-                    reached.append("R1")
-                    summary.setdefault("phase_ticks", {})["R1"] = facts["tick"] - samples[0][0]
-                    append_journal(journal, {"run_id": run_id, "event": "phase_reached", "phase": "R1",
-                                            "tick": facts["tick"], "acceptance_version": evidence["version"]})
-                append_journal(journal, {"run_id": run_id, "event": "research_acceptance", **evidence})
-                emit(f"RESEARCH COMPLETE: {settings.research_target} at tick {facts['tick']}")
-                summary["stop"] = "research_complete"
+                finish_research(facts["tick"], evidence)
                 break
         prior_facts = previous_service_facts
         summary["production_service"] = item_service_observation(facts, prior_facts, "plastic-bar")
@@ -2502,6 +2511,18 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                             "owned_batch": advancing, "installed": delivered, "network": extended, "ladder": climbed}
         if settings.ops_dedicated_science_lines:
             progress_signals["pack_commissioned"] = dedicated_pack_commissioned(result, results[:-1])
+        research_completed = None
+        if (objective and stall["tick"] is not None and after["tick"] - stall["tick"] >= STALL_TICKS
+                and not any(progress_signals.values())):
+            # A long operation can span the stall window while the labs are still working.
+            # Pair fresh reports with a fresh factory snapshot before declaring a stall.
+            reports = collect_research_reports(session.bridge, surface="nauvis", force="player",
+                                               requested=settings.research_target)
+            after = cached_after_facts = query()
+            _, _, _, _, evidence = observe_research(reports, after)
+            progress_signals["research_units"] = evidence["progressed"]
+            if evidence["earned"]:
+                research_completed = evidence
         progressed = any(progress_signals.values())
         stall["machines"], stall["missing"] = max(stall["machines"], machines), min(stall["missing"], missing)
         stall["best_gap"] = min(stall["best_gap"], gap)
@@ -2511,6 +2532,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   "material_obligations": finite_credits}
         summary["progress_guard"] = {"last_reset": stall.get("last_reset"), "observed_tick": after["tick"],
                                      "stall_after_ticks": STALL_TICKS, "remaining_shortages": short}
+        if research_completed is not None:
+            finish_research(after["tick"], research_completed)
+            break
         # Operations decide in seconds of game time, so the stall limit is game time, not a decision count.
         if after["tick"] - stall["tick"] >= STALL_TICKS:
             summary["stop"] = "stalled"
