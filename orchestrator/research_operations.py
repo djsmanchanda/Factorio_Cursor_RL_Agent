@@ -210,10 +210,13 @@ def _physical_lab_plan(session, packet, previous, packs):
             near = (previous["origin"][0] + 3 * previous["count"], previous["origin"][1])
         else:
             near = tuple(round(sum(p[axis] for p in sources.values()) / len(sources)) for axis in (0, 1))
-        anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (12, 0), (0, 12), (0, -12))]
-        sites = live_base.find_clear_areas(c, "nauvis", anchors, amount * 3, 9,
+        # The first packet's four input routes need two approach tiles outside
+        # the lab rectangle. Extensions may join the previous packet directly.
+        apron = 0 if previous else 2
+        anchors = [(near[0] - apron + dx, near[1] + dy) for dx, dy in ((0, 0), (12, 0), (0, 12), (0, -12))]
+        sites = live_base.find_clear_areas(c, "nauvis", anchors, amount * 3 + apron, 9,
                                           avoid_resources=True, resource_clearance=5)
-        origins = list(dict.fromkeys(tuple(map(round, sites[a])) for a in anchors if sites[a] is not None))
+        origins = list(dict.fromkeys((round(x) + apron, round(y)) for x, y in filter(None, sites.values())))
     last_error = None
     for origin in origins:
         try:
@@ -248,7 +251,7 @@ def _route_lab_packet(client, packet, previous, sources, origin):
                      for other in PACK_LANES if other != pack for distance in (1, 2)]
         reserved = [all_lanes, *plan["phases"][1:], {"name": "lab_lane_entrances", "actions": entrances}]
         kwargs = dict(destination=(head_x - 1, head_y), heading="east", owner=packet["id"],
-                      reserved_plan={"phases": reserved})
+                      reserved_plan={"phases": reserved}, max_search_nodes=48000)
         _, start, direction = lab_lane_connection(pack, sources[pack], previous)
         if start == (head_x, head_y):
             continue

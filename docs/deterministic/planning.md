@@ -26,6 +26,9 @@ These names describe intended responsibilities, not permission to build speculat
   When a dedicated drill feeds an adjacent smelter, its site survey also checks
   the prospective furnace, inserters and ore-safe supply anchors. The smelter
   resamples that clearance before spending its construction bill.
+  The first belt-fed lab packet surveys two clear approach tiles west of each
+  inlet. Its individual supply routes have a larger bounded search budget
+  because the four producer outlets may stand in different districts.
   An exhausted belt-route search reports `belt_bridge_unroutable` with source/
   destination and surveyed belt endpoints, direction constraints, attempted
   tiers, route limit, and planner reason. These details survive mission-blocker
