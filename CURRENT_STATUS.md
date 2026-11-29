@@ -522,3 +522,7 @@ Miniship is comparing overhaul Python with the archived C6 controller under comm
 ## 2026-11-30 00:05 IST — native replay moves an unfunded copper source
 
 Starship sentinel `204107` resited its unfunded dedicated source after the starter took the old tile. The executor acknowledged both funded ghosts at tick 268247. The source advanced to the power gate after both targets installed. Dedicated red output remained unverified through decision 71. The frozen cohort continues. [Scoped native evidence](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/c6-regression-20261129-pk88vF/starship-source-s204107-live.json)
+
+## 2026-11-30 00:32 IST — observe owned lab packets before offering repair
+
+The dedicated lab menu uses the native route and equipment readback for episode-owned packets. At archived decision 311, a verified packet removes the repeated reconciliation choice. Power loss, a changed belt or unreadable telemetry exposes it again. The existing pending bill retains its target. All 88 focused checks passed, and the fast suite passed 2,201 with two skips. A fresh frozen Python runner activates the observation. [Archived menu replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-paid-mp4-20261130-Ryu9Zq/lab-menu-replay.json)

@@ -329,6 +329,65 @@ def _check_lab_transport(client, packet, previous):
                                   details={"owner": packet["id"], "positions": survey["bad"]})
 
 
+def _read_belt_lab_record(path):
+    from orchestrator.checkpoint_restart_state import _validate_research_labs
+
+    raw = path.read_bytes()
+    _validate_research_labs(raw, dedicated=True)
+    return json.loads(raw)
+
+
+def _lab_equipment_health(client, actions):
+    powered = [a for a in actions if a["entity"] in {"lab", "inserter", "long-handed-inserter"}]
+    return live_base.plan_entity_health(client, "nauvis", "player", {"phases": [{"actions": powered}]})["entities"]
+
+
+def _unpowered_lab_equipment(health):
+    return [row["expected"]["position"] for row in health
+            if not row["found"] or row.get("electric_network_id") is None or (row.get("energy") or 0) <= 0]
+
+
+def observe_owned_belt_labs(session, packs):
+    """Read the current service state of the episode's exact lab packets."""
+    from orchestrator import autonomous_builder as ab
+    from tools.rcon_client import RconError
+
+    ledger = ab._MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return {"state": "unknown"}
+    path = ledger.path.with_suffix(".belt-research-labs.json")
+    try:
+        record = _read_belt_lab_record(path)
+    except FileNotFoundError:
+        return {"state": "unowned"}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"state": "unknown"}
+    packets = record["packets"]
+    if not packets:
+        return {"state": "unowned"}
+    committed = sum(packet["count"] for packet in packets)
+    facts = {"committed": committed, "target_count": min(256, record["baseline_labs"] + committed)}
+    if any(not p.get("complete") or p.get("coverage_target") for p in packets):
+        return {**facts, "state": "pending", "reason": "construction"}
+    if any(packs.keys() - p["sources"].keys() for p in packets):
+        return {**facts, "state": "repair", "reason": "missing_lane"}
+    working = 0
+    try:
+        for index, packet in enumerate(packets):
+            previous = packets[index - 1] if index else None
+            _check_lab_transport(session.client, packet, previous)
+            equipment = [a for phase in packet["plan"]["phases"] for a in phase["actions"]]
+            health = _lab_equipment_health(session.client, equipment)
+            if _unpowered_lab_equipment(health):
+                return {**facts, "state": "repair", "reason": "equipment_or_power"}
+            working += sum(row["expected"]["name"] == "lab" and row.get("status") == "working" for row in health)
+    except WorkStateSignal as error:
+        return {**facts, "state": "repair", "reason": error.code}
+    except (OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
+        return {**facts, "state": "unknown"}
+    return {**facts, "state": "ready", "working": working}
+
+
 def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     """One funded, persisted lab packet; retries reconcile the same geometry."""
     from planners.research_labs import BELT_LAB_PHASE, PACK_LANES, logistic_lab_row
@@ -358,11 +417,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         temporary.replace(path)
 
     if path.exists():
-        raw = path.read_bytes()
-        if physical:
-            from orchestrator.checkpoint_restart_state import _validate_research_labs
-            _validate_research_labs(raw, dedicated=physical)
-        record = json.loads(raw)
+        record = _read_belt_lab_record(path) if physical else json.loads(path.read_bytes())
     else:
         baseline_labs = 0
         if callable(getattr(b, "science_status", None)):
@@ -499,10 +554,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                        "phases": [{"name": "configure_owned_labs", "actions": configuration}]},
                        owner + "_requests", emit)
         def unpowered_equipment():
-            powered = [a for a in actions if a["entity"] in {"lab", "inserter", "long-handed-inserter"}]
-            health = live_base.plan_entity_health(c, surface, force, {"phases": [{"actions": powered}]})
-            return [row["expected"]["position"] for row in health["entities"]
-                    if not row["found"] or row.get("electric_network_id") is None or (row.get("energy") or 0) <= 0]
+            return _unpowered_lab_equipment(_lab_equipment_health(c, actions))
 
         if physical:
             _check_lab_transport(c, packet, previous)

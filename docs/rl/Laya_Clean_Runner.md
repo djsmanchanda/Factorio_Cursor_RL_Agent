@@ -507,6 +507,11 @@ current demand, windows and prior rungs are separate persisted facts.
 `--fixed-science-target` freezes the initial 0.25 target for a matched contrast.
 Lab capacity uses live research energy, normal lab speed and force speed bonus;
 measured consumption, rather than theoretical capacity, controls advancement.
+The dedicated belt-fed mode observes episode-owned lab packets independently of
+the surface lab census. Readback verifies route geometry and powered equipment.
+The menu offers reconciliation for unfinished packets or known damage and keeps
+the operation available when ownership or telemetry is unreadable. A complete,
+verified packet does not require another reconciliation decision.
 Research progress handles repeatable-level resets. The research objective also
 bounds craft progress by owned finite material/batch obligations; background
 production cannot perpetually credit the same bill. Summaries identify the last

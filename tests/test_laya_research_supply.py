@@ -265,3 +265,18 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
     observation["labs"].update(total=1, working=1)
     growing = add_research_options({"options": []}, frozen["board"], observation, facts, objective, dedicated=True)
     assert any(o["params"]["count"] > 1 for o in lab_choices(growing))
+
+    observation["labs"].update(total=10, working=1)
+    observation["owned_labs"] = {"state": "ready", "target_count": 10, "committed": 1, "working": 1}
+    def owned_choices():
+        return lab_choices(add_research_options({"options": []}, frozen["board"], observation, facts,
+                                                objective, dedicated=True))
+
+    assert owned_choices() == []  # A compatible import can lack a historical lab receipt.
+    observation["owned_labs"].update(state="repair", reason="research_lab_belt_readback_wait")
+    observation["labs"].update(total=9, working=0)
+    repair, = owned_choices()
+    assert repair["option_id"] == "op.research_labs.reconcile" and repair["params"]["count"] == 10
+    observation["owned_labs"].update(state="pending", target_count=11)
+    additional, = owned_choices()
+    assert additional["option_id"] == "op.research_labs.11"

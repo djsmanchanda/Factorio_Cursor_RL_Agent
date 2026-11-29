@@ -493,6 +493,11 @@ class DeterministicSession:
         from orchestrator.stage_recovery import observe_conversion_inputs
         return observe_conversion_inputs(self.client, self.bridge, SURFACE, FORCE, machines)
 
+    def owned_lab_observation(self, packs):
+        from orchestrator.research_operations import observe_owned_belt_labs
+
+        return observe_owned_belt_labs(self, packs)
+
     def _resume_conversion_inputs(self, item: str, layout_sha256: str):
         from orchestrator.stage_recovery import resume_conversion_inputs
         return resume_conversion_inputs(
