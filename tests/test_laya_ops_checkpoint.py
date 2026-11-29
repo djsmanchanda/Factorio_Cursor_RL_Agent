@@ -57,6 +57,60 @@ def test_atomic_generation_binds_save_sidecars_rng_and_source(tmp_path, monkeypa
         checkpoint.load_bundle(destination)
 
 
+def test_ops_session_recovers_strict_evidence_and_keeps_missing_history_unknown(tmp_path, monkeypatch):
+    from orchestrator import checkpoint_observer
+    from orchestrator.checkpoint_milestones import FactorySnapshot
+    from orchestrator.checkpoint_observer import ObservationUnsupported
+    from orchestrator.operation_session import DeterministicSession
+    from training.laya_segment_evidence import current_predicates
+
+    adapter, scope, controller = _capture_fixture(tmp_path, monkeypatch)
+
+    def session():
+        value = DeterministicSession.__new__(DeterministicSession)
+        value.client, value.bridge = None, adapter.bridge
+        value.episode_id, value.reference_point = scope.episode_id, scope.reference_point
+        return value
+
+    samples = iter([FactorySnapshot(tick=1), ObservationUnsupported("gap"),
+                    FactorySnapshot(tick=3), FactorySnapshot(tick=3), FactorySnapshot(tick=3)])
+    def observe():
+        sample = next(samples)
+        if isinstance(sample, Exception):
+            raise sample
+        return SimpleNamespace(snapshot=sample)
+
+    monkeypatch.setattr(checkpoint_observer, "LiveCheckpointObservationAdapter",
+                        lambda *a, **k: SimpleNamespace(observe=observe))
+    original = session()
+    original.acceptance()
+    original.acceptance()
+    path = tmp_path / "data/bundle"
+    checkpoint.capture(adapter, GuidedPolicy(7), original, path, controller)
+    _, saved = checkpoint.load_bundle(path)
+    restored = session()
+    checkpoint.restore_session(restored, saved["session"])
+    assert current_predicates(restored) == current_predicates(original)
+    assert restored._evidence_state["failed_polls"] == 1
+    expected = original.acceptance()
+    assert restored.acceptance() == expected
+    assert current_predicates(restored) == current_predicates(original)
+
+    legacy = copy.deepcopy(saved["session"])
+    del legacy["evaluation"]["_evidence_state"]
+    reopened = session()
+    checkpoint.restore_session(reopened, legacy)
+    assert not reopened._evidence_state["current_available"]
+    assert reopened.acceptance() == expected
+    contract = current_predicates(reopened)[1]["_contract"]
+    assert contract["origin"] == "unknown" and contract["current_available"]
+    assert contract["inherited_start"] is None and contract["observed_events"] == []
+
+    legacy["evaluation"]["_evidence_state"] = {}
+    with pytest.raises(ValueError, match="Invalid checkpoint evidence state"):
+        checkpoint.restore_session(session(), legacy)
+
+
 def test_failed_save_generation_never_publishes_a_checkpoint(tmp_path, monkeypatch):
     adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
     destination = tmp_path / "data/bundle"
