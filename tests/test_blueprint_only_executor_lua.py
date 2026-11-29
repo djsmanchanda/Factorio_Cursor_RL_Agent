@@ -24,7 +24,12 @@ def test_player_direct_placement_rejected_before_other_actions(atomic, entity):
         helpers = {json_to_table = function() return payload end,
             table_to_json = function(report) result = report; return '{}' end,
             write_file = function() end}
-        defines = {direction = {north = 0}}
+        defines = {direction = {north = 0, east = 4, south = 8, west = 12}}
+        prototypes = {entity = {}}
+        for name, width in pairs({inserter=1, ['passive-provider-chest']=1,
+                substation=2, ['assembling-machine-2']=3, ['transport-belt']=1}) do
+            prototypes.entity[name] = {tile_width=width, tile_height=width}
+        end
     ''')
     scripts.append((ROOT / 'factorio_mod/layout_executor.lua').read_text())
     scripts.append(f"atomic = {str(atomic).lower()}; entity_name = '{entity}'")
