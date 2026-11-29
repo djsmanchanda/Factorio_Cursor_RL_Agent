@@ -102,6 +102,24 @@ def test_sulfur_route_uses_disjoint_water_and_gas_pipelines_around_live_foreign_
         feed._validate_links(sulfur, parents, pipes + [feed._ghost('pipe', (4.5, 2.5))])
 
 
+def test_sulfur_pipes_leave_a_straight_belt_exit(monkeypatch):
+    sulfur = feed._manifest('sulfur', 'chemical-science-pack', (4.5, 4.5), 'east', [])
+    parents = {'water': {'item': 'water', 'endpoint': (0.5, -5.5)},
+               'petroleum-gas': {'item': 'petroleum-gas', 'endpoint': (8.5, 8.5)}}
+    # Like the Starship sulfur plant, the gas port can only be reached around
+    # the output side of the plant from this part of the trunk.
+    wall = {(x, 1) for x in range(5, 11)} | {(7, y) for y in range(5, 10)}
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_: wall)
+    monkeypatch.setattr(feed, '_foreign_ports', lambda *_: set())
+
+    pipes, taps = feed._pipe_routes(None, sulfur, parents)
+
+    assert not taps
+    feed._validate_links(sulfur, parents, pipes)
+    tiles = {feed._tile(feed._position(a)) for a in pipes}
+    assert tiles.isdisjoint({(8, 4), (9, 4)})
+
+
 def test_sulfur_retries_sites_on_the_source_side_of_terrain(monkeypatch):
     parents = {fluid: {'item': fluid, 'endpoint': point} for fluid, point in (
         ('water', (0.5, 0.5)), ('petroleum-gas', (100.5, 0.5)))}
