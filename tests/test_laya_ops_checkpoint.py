@@ -13,10 +13,12 @@ from training.laya_ops_runner import run
 
 
 def test_checkpoint_encoding_preserves_tuple_keys_sets_and_evaluator_types():
-    from orchestrator.checkpoint_milestones import FactorySnapshot, CounterEvidence
+    from orchestrator.checkpoint_milestones import CounterEvidence, FactorySnapshot, PredicateStatus
     value = {("intent", 2): {1, 3}, "history": [FactorySnapshot(tick=20, production={"iron": CounterEvidence(produced=4)})],
-             "gap": float("inf")}
-    assert checkpoint.decode(json.loads(json.dumps(checkpoint.encode(value), allow_nan=False))) == value
+             "gap": float("inf"), "predicates": list(PredicateStatus)}
+    restored = checkpoint.decode(json.loads(json.dumps(checkpoint.encode(value), allow_nan=False)))
+    assert restored == value
+    assert all(observed is expected for observed, expected in zip(restored["predicates"], PredicateStatus, strict=True))
     with pytest.raises(ValueError, match="unsupported"):
         checkpoint.decode({"type": "executable", "value": "anything"})
 
