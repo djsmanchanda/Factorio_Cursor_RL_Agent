@@ -248,6 +248,74 @@
      "ref": "tests/test_material_reservations.py::test_hypothetical_stock_never_spends_another_projects_hold_or_mutates_the_episode"
     }
    ]
+  },
+  {
+   "id": "material.fundable_bill",
+   "boundary": "material ledger",
+   "statement": "The default allocator funds a complete feasible hardware bill before allocating partial stock to an infeasible rival.",
+   "status": "tested",
+   "scope": "Two projects competing for shared stock. A higher-priority waiter lacking a second item is declared first.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "orchestrator/material_reservations.py::MaterialReservationLedger._rebalance"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_property_material_ledger.py::test_fundable_bill_survives_foreign_partial_demand"
+    }
+   ]
+  },
+  {
+   "id": "checkpoint.predicate_status",
+   "boundary": "controller checkpoint",
+   "statement": "Serializing and restoring a research predicate preserves its enum identity.",
+   "status": "tested",
+   "scope": "Every PredicateStatus member through the JSON encoder and decoder used by the ops runner.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "training/laya_ops_checkpoint.py::decode"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_laya_ops_checkpoint.py::test_checkpoint_encoding_preserves_tuple_keys_sets_and_evaluator_types"
+    }
+   ]
+  },
+  {
+   "id": "fluid.surface_spacing",
+   "boundary": "planner",
+   "statement": "A preferred margin around machinery leaves the only legal surface aisle usable.",
+   "status": "tested",
+   "scope": "Translated machine walls and constrained surface corridors with actual BuildPlan emission. The preference is active for oil and science land routes.",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "planners/fluid_routing.py::_bounded_shortest_path"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_fluid_routing.py::test_pipe_spacing_preserves_narrow_aisles_and_avoids_long_machine_walls"
+    }
+   ]
+  },
+  {
+   "id": "geometry.placement_identity",
+   "boundary": "executor",
+   "statement": "Retrying a grid-snapped construction action resolves its installed entity or ghost. Explicit modification actions use exact coordinates.",
+   "status": "tested",
+   "scope": "Aligned and off-grid cardinal pump placements and adjacent entities on Factorio 2.1.25, with a separate Lua executor regression.",
+   "fidelity": "native-verified",
+   "enforced_by": [
+    "factorio_mod/layout_executor.lua::placement_position"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_property_collision_rotation_lua.py::test_atomic_placement_reuses_snapped_identity_and_explicit_actions_keep_exact_positions"
+    }
+   ]
   }
  ]
 }
