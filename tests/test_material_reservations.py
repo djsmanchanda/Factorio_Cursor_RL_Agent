@@ -2770,7 +2770,8 @@ def test_standing_finite_cell_uses_the_same_durable_loan_and_actual_machine_tier
     assert next(a for a in plans[0]["phases"][0]["actions"] if a.get("recipe"))["entity"] == "assembling-machine-2"
 
 
-@pytest.mark.parametrize("item", ["advanced-circuit", "passive-provider-chest", "requester-chest"])
+@pytest.mark.parametrize("item", ["advanced-circuit", "passive-provider-chest", "requester-chest",
+                                  pytest.param("long-handed-inserter", marks=pytest.mark.integration)])
 def test_standing_capability_and_core_cells_are_never_finite_tagged_for_vacation(monkeypatch, item):
     # Live s94924: produce_to_demand finite-tagged permanent advanced-circuit cell (61.5, 45.5),
     # which hid it from _production_started and later vacated its recipe on a transient steel dip.
@@ -2886,21 +2887,24 @@ def test_restore_bootstrap_loan_preserves_legacy_non_vacatable_self_loan_without
     # _restore_bootstrap_loan must drop the loan tag via restore/acknowledge without vacating its recipe.
     from orchestrator.mall_bootstrap import MallBootstrapLoan
 
-    loan = MallBootstrapLoan(
-        original_recipe="advanced-circuit", target_item="advanced-circuit",
-        target_count=12, side="right", requester_position=(36.5, 33.5),
-        current_recipe="advanced-circuit",
-    )
+    monkeypatch.setitem(builder.LINE_RECIPES, "long-handed-inserter", {
+        "machine": "assembling-machine-1", "ingredients": ["inserter", "iron-gear-wheel", "iron-plate"],
+        "amounts": [1, 1, 1], "product_amount": 1, "craft_time": 0.5,
+    })
     submitted: list[str] = []
     monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, _p, name, _e: submitted.append(name))
     monkeypatch.setattr(builder, "mall_slot_uses_shared_provider", lambda *_a: False)
     client = SimpleNamespace(command=lambda *_a: "")
-    builder._restore_bootstrap_loan(
-        client, object(), "nauvis", "player", loan, lambda _m: None, reason="finite bill stocked",
-    )
-    assert "vacate_finite_cell_advanced-circuit" not in submitted
-    assert "restore_bootstrap_loan_advanced-circuit" in submitted
-    assert "acknowledge_loan_restore_advanced-circuit" in submitted
+    for item in ("advanced-circuit", "long-handed-inserter"):
+        submitted.clear()
+        loan = MallBootstrapLoan(original_recipe=item, target_item=item, target_count=12, side="right",
+                                 requester_position=(36.5, 33.5), current_recipe=item)
+        builder._restore_bootstrap_loan(
+            client, object(), "nauvis", "player", loan, lambda _m: None, reason="finite bill stocked",
+        )
+        assert f"vacate_finite_cell_{item}" not in submitted
+        assert f"restore_bootstrap_loan_{item}" in submitted
+        assert f"acknowledge_loan_restore_{item}" in submitted
 
 
 def test_pipe_permanent_promotion_protects_sole_electronic_circuit_cell(monkeypatch):

@@ -6801,6 +6801,7 @@ def refresh_feedstock_chest_caps(
 
 # Standing feedstock anchors, core self-sufficiency producers, and foundational
 # mall intermediates (advanced-circuit, electronic-circuit, transport-belt)
+# and the long-handed inserter seed that enables dense mall construction
 # must never be tagged into a self-loan that vacates their cell on bill
 # completion or transient ladder handoff (s94924 vacated AC; s95041 vacated
 # transport-belt and cannibalized the sole EC cell).
@@ -6810,6 +6811,7 @@ _NON_VACATABLE_STANDING_CELLS = frozenset({
     "advanced-circuit",
     "electronic-circuit",
     "transport-belt",
+    "long-handed-inserter",
 })
 
 
