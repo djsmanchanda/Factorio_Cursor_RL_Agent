@@ -316,6 +316,37 @@
      "ref": "tests/test_property_collision_rotation_lua.py::test_atomic_placement_reuses_snapped_identity_and_explicit_actions_keep_exact_positions"
     }
    ]
+  },
+  {
+   "id": "fluids.surface_pipe_span_windows",
+   "boundary": "planner -> engine",
+   "statement": "For a single surface pipe link, the routing windows include the projection of every in-bounds path whose occupied span fits on both axes.",
+   "formal": "Every integer interval of length at most L containing both endpoints within the search bounds is contained by an enumerated window on its axis.",
+   "status": "proved",
+   "scope": "Interval coverage over integer coordinates and positive integer limits. The two-dimensional search takes the Cartesian product. Existing fluid segments, machine fluidbox extent, undergrounds, pump-separated networks and throughput are outside the interval proof.",
+   "fidelity": "native-verified",
+   "assumptions": [
+    "Normal vanilla surface pipes use the 320-tile extent in Factorio 2.1.25. The native fixture checks centre separations of 319 and 320 tiles."
+   ],
+   "enforced_by": [
+    "planners/fluid_routing.py::_pipeline_windows",
+    "planners/fluid_routing.py::_bounded_pipeline_path",
+    "core/fluid_systems.py::validate_pipeline_span"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_fluid_routing.py::test_pipeline_windows_cover_every_feasible_interval"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_fluid_routing.py::test_pipeline_window_formula_contains_any_legal_integer_path_projection"
+    },
+    {
+     "kind": "native-test",
+     "ref": "tests/test_science_feedstocks_native.py::test_engine_mines_smelts_and_pipes_and_refuses_broken_sources"
+    }
+   ]
   }
  ]
 }

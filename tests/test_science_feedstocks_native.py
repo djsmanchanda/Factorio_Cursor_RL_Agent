@@ -139,6 +139,13 @@ s.find_entity('substation',{31,35}).destroy()
 end)
 script.on_nth_tick(3300,function(e) if e.tick==0 then return end
 inspect_crude_oil() log('SCIENCE unpowered '..tostring(result))
+local s=game.surfaces.nauvis
+for _,distance in ipairs({319,320}) do
+  local y=(distance-319)*2+45.5
+  for x=0,distance do assert(s.create_entity{name='pipe',position={x+0.5,y},force='player'}) end
+  local pipe=s.find_entity('pipe',{0.5,y})
+  log('SCIENCE pipe_distance '..distance..' overextended '..tostring(pipe.status==defines.entity_status.pipeline_overextended))
+end
 end)
 """
     (package/'control.lua').write_text(setup+checks)
@@ -149,7 +156,8 @@ end)
         assert run.returncode == 0, run.stdout[-4000:]
     readbacks = [line.split('SCIENCE ',1)[1] for line in run.stdout.splitlines() if 'SCIENCE ' in line]
     assert sorted(readbacks) == sorted([i+' verified' for i in cells] +
-                                      ['injected foreign item feed', 'broken disconnected upstream pipe', 'empty verified',
+                                      ['pipe_distance 319 overextended false', 'pipe_distance 320 overextended true',
+                                       'injected foreign item feed', 'broken disconnected upstream pipe', 'empty verified',
                                        'mixed mixed belt', 'unpowered power 2.5 8.5', 'surveyed_fluids true',
                                        'surveyed_ore -36.5 -13.5 east', 'buildable clear',
                                        'free_mine -36.5 10.5', 'occupied_drill blocked']), readbacks

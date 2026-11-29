@@ -224,17 +224,19 @@ def validate_network_purity(segments: list[dict]) -> None:
         )
 
 
-def validate_pipeline_span(tiles: list[tuple], pumps: list[tuple] | None = None) -> None:
+def validate_pipeline_span(tiles: list[tuple], pumps: list[tuple] | None = None, *, legacy_point_extent: bool = False) -> None:
     """Raise ValueError if the bounding box of `tiles` exceeds
     MAX_PIPELINE_SPAN on either axis. A non-empty `pumps` list means the run
     is broken into pump-separated segments, so the span check does not
-    apply."""
+    apply. The v1 manifest reader uses point extents to
+    authenticate records written before occupied pipe tiles were counted."""
     if pumps:
         return
     xs = [t[0] for t in tiles]
     ys = [t[1] for t in tiles]
-    width = max(xs) - min(xs)
-    height = max(ys) - min(ys)
+    tile_size = 0 if legacy_point_extent else 1
+    width = max(xs) - min(xs) + tile_size
+    height = max(ys) - min(ys) + tile_size
     if width > MAX_PIPELINE_SPAN or height > MAX_PIPELINE_SPAN:
         raise ValueError(
             f"Pipeline bounding box {width}x{height} exceeds MAX_PIPELINE_SPAN "
