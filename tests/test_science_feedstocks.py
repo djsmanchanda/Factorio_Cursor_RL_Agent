@@ -21,6 +21,7 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     installed, pending, submitted = set(), set(), []
     monkeypatch.setattr(feed, '_solid_raw_site', lambda *a: ((0.5, 0.5), 'east'))
     monkeypatch.setattr(feed, '_placeable', lambda *a: True)
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *a, **k: set())
     monkeypatch.setattr(feed, '_recipe_ready', lambda *a: None)
     def targets(m):
         return {(a['entity'], feed._position(a)) for a in m['phases'][0]['actions']}
@@ -135,6 +136,27 @@ def test_drill_survey_skips_sites_with_a_blocked_second_outlet_tile(monkeypatch)
     drill = feed._choose_manifest(None, 'iron-ore', 'rail/steel-plate/iron-plate', (0, 0), {}, {})
 
     assert drill['centre'] == [10.5, 0.5]
+
+
+def test_ore_smelter_siting_requires_power_space_before_funding(monkeypatch):
+    ore = feed._manifest('iron-ore', 'iron-stick/iron-plate', (0.5, 0.5), 'east', [])
+    deposit = {(x, y) for x in range(-30, 31) for y in range(-8, 31)}
+
+    def occupied(_client, _surface, _low, _high, *, include_resources):
+        assert include_resources
+        return deposit.copy()
+
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', occupied)
+    monkeypatch.setattr(feed.live_base, 'nearest_powered_pole', lambda *_: None)
+    monkeypatch.setattr(feed, '_placeable', lambda *_: True)
+
+    def site():
+        return feed._choose_manifest(None, 'iron-plate', 'iron-stick', (0, 0), {'iron-ore': ore}, {})
+
+    assert site()['direction'] == 'north'
+    deposit.update((x, y) for x in range(-30, 31) for y in range(-30, -8))
+    with pytest.raises(feed.StuckError, match='no ore-safe power hookup'):
+        site()
 
 
 def test_sulfur_retries_sites_on_the_source_side_of_terrain(monkeypatch):
