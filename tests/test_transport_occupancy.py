@@ -247,6 +247,23 @@ def test_within_reach_obstacle_is_crossed_by_one_legal_underground_pair() -> Non
     assert not {(3, 0), (4, 0)} & {_action_tile(action) for action in result.actions}
 
 
+def test_new_tunnel_never_spans_a_same_tier_underground_on_its_line() -> None:
+    """A foreign same-tier exit inside the obstacle would capture the new entrance."""
+    occupancy = _occupancy(
+        _occupant((3, 0), "live_entity", name="pipe"),
+        _occupant(
+            (4, 0), "live_entity", name="underground-belt", direction="east",
+            underground_type="output", identity=_identity("copper-exit", "copper"),
+        ),
+    )
+
+    result = _plan(occupancy)
+
+    assert isinstance(result, RoutePlan)
+    for entrance, exit_ in result.underground_spans:
+        assert not (entrance[1] == exit_[1] == 0 and entrance[0] < 4 < exit_[0])
+
+
 @pytest.mark.parametrize("reach", [0, -1, float("inf"), float("-inf"), float("nan")])
 def test_unusable_injected_underground_reach_fails_closed(reach: float) -> None:
     result = _plan(underground_reach=reach)
