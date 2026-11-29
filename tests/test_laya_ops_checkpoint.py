@@ -67,6 +67,44 @@ def test_failed_save_generation_never_publishes_a_checkpoint(tmp_path, monkeypat
     assert list(destination.parent.glob(".bundle.pending-*"))  # retained crash evidence
 
 
+def test_exact_restore_requires_the_capture_observer_scope_and_unchanged_recipes(tmp_path, monkeypatch):
+    adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
+    state["extra_recipes"] = ("chemical-science-pack",)
+    recipes = {"big-electric-pole": {"energy_ticks": 30},
+               "chemical-science-pack": {"energy_ticks": 1440}}
+
+    def observe(extra_recipes, defaults):
+        names = {*extra_recipes, *defaults}
+        return {"tick": 123, "enabled_recipes": dict.fromkeys(names, True),
+                "recipes": {name: dict(recipes[name]) for name in names}}
+
+    adapter.query = lambda: observe(state["extra_recipes"], ("big-electric-pole",))
+    save = adapter.checkpoint
+    adapter.checkpoint = lambda: {**save(), "facts": adapter.query()}
+    destination = tmp_path / "data/bundle"
+    meta = checkpoint.capture(adapter, GuidedPolicy(7), session, destination, state)
+    target = tmp_path / "data/restored"
+    target.mkdir()
+    (target / "manifest.json").write_text(json.dumps({
+        "source_sha256": meta["files"]["source.zip"], "mod_hashes": meta["mod_hashes"],
+        "ops_recovery": {"bundle": str(destination)},
+    }))
+    monkeypatch.setattr(checkpoint, "owned_root", lambda path: Path(path))
+    checkpoint.restore_context(destination, target)
+    restored = SimpleNamespace(root=target, bridge=adapter.bridge, extra_recipes=(), defaults=())
+    restored.query = lambda: observe(restored.extra_recipes, restored.defaults)
+
+    with pytest.raises(ValueError, match="restored world/tick differs"):
+        checkpoint.verify_restored(restored, destination)
+    restored.defaults = ("big-electric-pole",)
+    assert checkpoint.verify_restored(restored, destination)[0] == meta
+    assert restored.extra_recipes == state["extra_recipes"]
+
+    recipes["big-electric-pole"]["energy_ticks"] = 31
+    with pytest.raises(ValueError, match="restored world/tick differs"):
+        checkpoint.verify_restored(restored, destination)
+
+
 def test_ops_generation_transfers_episode_retry_budget_as_durable_sidecar(tmp_path, monkeypatch):
     from orchestrator.loan_gate_retries import GateRetries
     adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
