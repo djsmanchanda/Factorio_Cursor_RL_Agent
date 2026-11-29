@@ -361,6 +361,35 @@ def test_ops_capture_restores_invocation_fence_to_real_constructor(tmp_path, mon
         assert restored.bridge.operation_invocations is restored.invocations
 
 
+def test_ops_round_trip_retains_more_than_512_invocation_receipts(tmp_path, monkeypatch):
+    from orchestrator.operation_invocations import Invocations
+
+    adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
+    invocations = Invocations(adapter.root / "server/script-output", session.episode_id)
+    for index in range(513):
+        operation_id = f"{index:032x}"
+        (invocations.directory / f"{operation_id}.json").write_text(json.dumps({
+            "version": 1, "episode_id": session.episode_id, "operation_id": operation_id,
+            "operation": "starter", "params": {}, "finished": True, "submissions": [],
+            "scope": {"surface": "nauvis", "force": "player"},
+        }))
+
+    destination = tmp_path / "data/bundle"
+    meta = checkpoint.capture(adapter, GuidedPolicy(7), session, destination, state)
+    target = tmp_path / "data/restored"
+    target.mkdir()
+    (target / "manifest.json").write_text(json.dumps({
+        "source_sha256": meta["files"]["source.zip"], "mod_hashes": meta["mod_hashes"],
+    }))
+    monkeypatch.setattr(checkpoint, "owned_root", lambda path: Path(path))
+    checkpoint.restore_context(destination, target)
+    restored = Invocations(target / "server/script-output", session.episode_id)
+    assert len(list(restored.directory.iterdir())) == 513
+    assert {p.name: p.read_bytes() for p in restored.directory.iterdir()} == {
+        p.name: p.read_bytes() for p in invocations.directory.iterdir()
+    }
+
+
 @pytest.mark.fast
 @pytest.mark.parametrize('failure', ['semantic', 'malformed', 'symlink', 'overwrite', 'other_journal',
                                    'fsync', 'directory_fsync', 'interrupted', 'write'])

@@ -26,8 +26,9 @@ from orchestrator.loan_gate_retries import (
 
 VERSION = 5
 _READABLE_VERSIONS = (1, 2, 3, 4, VERSION)
-# A recorded C6 source has 250 invocation receipts and seven other sidecars.
-MAX_FILES = 512
+# The Miniship tick-842476 continuation had 656 invocation receipts.
+# Preserve the complete journal while retaining the aggregate byte limit.
+MAX_FILES = 2048
 MAX_BYTES = 16 * 1024 * 1024
 MAX_HISTORY = 20
 SURFACE, FORCE, PROFILE = "nauvis", "player", "reduced-v1"
