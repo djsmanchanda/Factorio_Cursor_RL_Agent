@@ -612,6 +612,32 @@ def _states(client, actions):
     return observed
 
 
+def installed_feedstock_counts(session, high_water):
+    """Observe installed positions for incomplete immutable plans in this episode."""
+    client, bridge = getattr(session, 'client', None), getattr(session, 'bridge', None)
+    if client is None or getattr(bridge, 'script_output', None) is None:
+        return {}
+    try:
+        episode, path = _identity(bridge, 'nauvis', 'player')
+        sources = _load(path, episode)['sources']
+    except (OSError, ValueError, TypeError):
+        return {}
+    counts = {}
+    for source, record in sources.items():
+        key = ('science_feedstock', source, record['sha256'])
+        actions = record['manifest']['plan']['phases'][0]['actions']
+        if high_water.get(key, -1) >= len(actions):
+            continue
+        try:
+            states = _states(client, actions)
+        except Exception:  # An unavailable survey cannot establish progress.
+            continue
+        targets = {(a['entity'], _position(a)) for a in actions}
+        if set(states) == targets and set(states.values()) <= {'installed', 'pending', 'unplaced'}:
+            counts[key] = sum(state == 'installed' for state in states.values())
+    return counts
+
+
 def _observe(client, m, parents):
     item, direction, centre = m['item'], m['direction'], m['centre']
     cell, _, _ = _cell(item, centre, direction)

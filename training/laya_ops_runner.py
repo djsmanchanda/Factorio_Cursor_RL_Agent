@@ -1928,6 +1928,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         reached[:] = recovery["reached"]
         results, samples, measurement, summary, stall = (recovery[k] for k in ("results", "samples", "measurement", "summary", "stall"))
         summary["phases_reached"] = reached
+        summary["stop"] = "decision_budget"
         c6.evidence = recovery["c6"]
         if c6.evidence.get("run_id") != run_id:
             raise ValueError("C6 recovery belongs to a different logical run")
@@ -1939,6 +1940,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                           "cumulative_wall_seconds": elapsed_before})
         summary["effective_mission"] = effective_mission
         summary["runtime_components"] = manifest_ref
+
+    from orchestrator.science_feedstocks import installed_feedstock_counts
+
+    stall_installed = stall["installed"]
+    if settings.ops_dedicated_science_lines:
+        # Take a baseline for inherited plans without assigning installation credit.
+        for key, count in installed_feedstock_counts(session, stall_installed).items():
+            stall_installed.setdefault(key, count)
 
     def save_checkpoint(tick, *, final=False):
         nonlocal last_checkpoint
@@ -2317,10 +2326,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         stall["batches"] = batches
         installed = {(tid, tx["intent_sha256"]): sum(tx["installed"].values())
                      for tid, tx in after_transactions.items() if not tx.get("error") and "installed" in tx}
-        delivered = batch_advanced(stall["installed"], installed)
+        if settings.ops_dedicated_science_lines:
+            installed.update(installed_feedstock_counts(session, stall_installed))
+        delivered = batch_advanced(stall_installed, installed)
         # Keep a high-water mark per immutable intent: demolition/rebuild cycles cannot reset the guard.
         for key, count in installed.items():
-            stall["installed"][key] = max(stall["installed"].get(key, 0), count)
+            stall_installed[key] = max(stall_installed.get(key, 0), count)
         # Poles and roboports the tooling chains out to a distant site (outside the facts' bounds) are
         # construction progress; a high-water mark keeps demolition/rebuild from counting twice.
         network = session.built_network() if hasattr(session, "built_network") else None

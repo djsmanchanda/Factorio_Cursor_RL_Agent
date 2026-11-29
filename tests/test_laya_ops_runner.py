@@ -701,6 +701,53 @@ def test_required_construction_delivery_is_progress_but_rebuild_cycles_are_bound
         assert summary["stop"] == ("stalled" if cycling else "decision_budget")
 
 
+def test_owned_science_feedstock_installs_reset_stall_guard_without_false_progress(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from orchestrator import live_base, science_feedstocks as feed
+    from training.laya_clean_runner import Settings
+    import training.laya_ops_runner as runner
+
+    monkeypatch.setattr(runner, "STALL_TICKS", 1500)
+
+    def _run_case(name, install_schedule):
+        script_output = tmp_path / name / "script-output"
+        path = script_output / "science-feedstocks" / f"ep-{name}" / "nauvis-player.json"
+        path.parent.mkdir(parents=True)
+        record = {"version": 1, "episode_id": f"ep-{name}", "surface": "nauvis", "force": "player", "sources": {}}
+        for index in range(12):
+            consumer = f"stage-{index}"
+            manifest = feed._manifest("coal", consumer, (20.5 * 2 * index + 0.5, 0.5), "east", [])
+            record["sources"][feed._key("coal", consumer)] = {"manifest": manifest, "sha256": feed.plan_sha256(manifest)}
+        path.write_text(json.dumps(record))
+        targets = [(a["entity"], feed._position(a))
+                   for entry in record["sources"].values() for a in entry["manifest"]["plan"]["phases"][0]["actions"]]
+        step = {"n": 0}
+        class FeedstockSession(FakeSession):
+            client = object()
+            bridge = SimpleNamespace(episode_id=f"ep-{name}", script_output=script_output)
+            def run(self, operation, **params):
+                step["n"] += 1
+                return {"ok": False, "operation": operation, "params": params,
+                        "code": "science_source_construction", "state": "constructing"}
+        class StepWorld(_ClockWorld):
+            def advance(self, ticks):
+                step["n"] += 1
+                super().advance(ticks)
+        def states(_client, _surface, _force, placements):
+            count = install_schedule[min(step["n"], len(install_schedule) - 1)]
+            built = set(targets[:count])
+            return {p: "installed" if p in built else "pending" for p in placements}
+        monkeypatch.setattr(live_base, "construction_entity_states", states)
+        return run(StepWorld(), GuidedPolicy(3), journal=tmp_path / f"{name}.jsonl", decisions=12,
+                   measure_ticks=600, seed=3, run_id=name, session=FeedstockSession(),
+                   settings=Settings(ops_dedicated_science_lines=True))
+
+    assert _run_case("progress", list(range(0, 24, 2)))["stop"] == "decision_budget"
+    assert _run_case("ghosts_only", [0] * 15)["stop"] == "stalled"
+    assert _run_case("unchanged", [5] * 15)["stop"] == "stalled"
+    assert _run_case("rebuild_cycle", [5, 5, 2, 5, 2, 5, 2, 5, 2, 5, 2, 5])["stop"] == "stalled"
+
+
 def test_selected_parent_option_carries_its_current_owned_bill():
     from training.laya_ops_runner import with_economics
     board = {"needs": [{"item": "plastic-bar", "condition": "unbuilt", "goal_required_per_s": .5}]}
