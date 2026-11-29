@@ -777,6 +777,7 @@ class MaterialReservationLedger:
         """An isolated what-if copy for the real allocator: same projects, never saved."""
         projected = copy.copy(self)
         projected.projects = dict(self.projects)
+        projected.bootstrap_supply = dict(self.bootstrap_supply)
         projected._save = lambda: None  # type: ignore[method-assign]
         return projected
 
