@@ -39,9 +39,8 @@ from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
 from training.laya_factory_status import STATUS_BUCKETS, compact_status, compile_status
-from training.laya_mall_slots import obtainable
+from training.laya_mall_slots import FLUIDS, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
-from training.laya_mall_slots import FLUIDS
 from training.laya_research import link_research_supply_options, research_supply_deficits
 from training.laya_chain_facts import (ConsumerObservation, consumer_choices,
                                       committed_chain_facts, production_service_items)
@@ -1195,6 +1194,20 @@ def steel_promotion_option(results: list[dict], last_code: str, stock: Mapping[s
                          "steel_missing": missing, "resuming": resuming}}
 
 
+def observed_imported_mall(manifest: Mapping, facts: Mapping, economics: Mapping) -> bool:
+    """An imported world can have a standing mall before this controller holds any receipts."""
+    return ((manifest.get("checkpoint_lineage") or {}).get("origin") == "unverified"
+            and manifest.get("production_authority") is False
+            and facts.get("observation_scope") == "deterministic_operations"
+            and (facts.get("surface"), facts.get("force")) == ("nauvis", "player")
+            and type(facts.get("tick")) is int and bool(facts.get("mods"))
+            and any(isinstance(cell, Mapping) and cell.get("standing") is True
+                    and cell.get("anchor") is False and cell.get("loaned") is False
+                    and (cell.get("surface"), cell.get("force")) == ("nauvis", "player")
+                    and cell.get("unit_number") and cell.get("requester_unit_number")
+                    for cell in economics.get("cells") or ()))
+
+
 def compile_options(board: Mapping, results: list[dict], tick: int | None = None, recipes: Mapping | None = None,
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
@@ -1202,7 +1215,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
                     scale_oil: bool = False, force_extend: bool = False,
                     research_supply_requests: Mapping | None = None,
-                    construction_networks: Mapping | None = None) -> dict:
+                    construction_networks: Mapping | None = None,
+                    imported_mall_observed: bool = False) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1377,10 +1391,21 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         have = int((stock or {}).get(item, 0))
         levels[item] = max(target, levels.get(item, have + producible.get(item, 0)))
         producible[item] = max(producible.get(item, 0), target - have)
+    # Expose billed crafts when a raw import shows standing cells and stocked plates.
+    # Execution still checks lender eligibility, reservations and material delivery.
+    bill_shortages = producible if slots else {}
+    if imported_mall_observed and recipes and enabled_recipes and stock:
+        supplied_plates = started | {plate for plate in PLATES if stock.get(plate, 0) > 0}
+        for item, missing in short.items():
+            if (enabled_recipes.get(item) is True
+                    and craftable(recipes, item) and recipes[item].get("product_type") != "fluid"
+                    and plates_in(item, recipes) <= supplied_plates
+                    and obtainable(recipes, item, stock)):
+                bill_shortages.setdefault(item, missing)
     # A small construction blocker is still a legal choice beside larger unrelated bills.
     demands = {item: {"target": levels.get(item, int((stock or {}).get(item, 0)) + missing),
                       "missing": missing, "capability": False, "parents": []}
-               for item, missing in (sorted(producible.items(), key=lambda kv: -kv[1]) if slots else ())}
+               for item, missing in sorted(bill_shortages.items(), key=lambda kv: -kv[1])}
     # Typed prerequisites remain selectable alongside construction shortages.
     # They can establish upstream capability that obtainable() cannot yet prove (e.g. plastic before oil).
     for item, demand in prerequisites.items():
@@ -2052,7 +2077,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
-                                                  if settings.ops_supply_construction_ghosts else None)),
+                                                  if settings.ops_supply_construction_ghosts else None),
+                                              imported_mall_observed=observed_imported_mall(
+                                                  getattr(adapter, "manifest", None) or {}, facts, economics)),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
         if settings.production_service:
             menu = add_c6_consumer_options(menu, phase, facts)
