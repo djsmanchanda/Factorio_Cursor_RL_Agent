@@ -40,6 +40,55 @@ def pair(tick, *, made=0, consumed=0, progress=0, complete=False, inventory=10, 
 
 
 @pytest.mark.integration
+def test_runner_checks_research_after_an_operation_spans_the_stall_window(tmp_path, monkeypatch):
+    from orchestrator import research_operations
+    from training.laya_clean_runner import Settings
+    from training.laya_guided_policy import GuidedPolicy
+    from training.laya_ops_runner import run
+
+    class WaitPolicy(GuidedPolicy):
+        def choose(self, state, menu):
+            waits = [option for option in menu["options"] if option["option_id"] == "wait.300"]
+            return super().choose(state, {**menu, "options": waits})
+
+    for outcome, expected in (("unchanged", "stalled"), ("progress", "decision_budget"),
+                              ("complete", "research_complete")):
+        world = SimpleNamespace(root=None, tick=100, advances=0)
+
+        def advance(ticks):
+            world.advances += 1
+            world.tick += ticks if world.advances == 1 else 24_000
+
+        def query():
+            packs = 12 if world.advances == 2 and outcome != "unchanged" else 0
+            _, facts = pair(world.tick, made=packs, consumed=packs)
+            return {**facts, "machines": [], "ports": [], "resources": [], "recipes": {}}
+
+        def read_reports(*_args, **_kwargs):
+            complete = world.advances == 2 and outcome == "complete"
+            raw = reports(world.tick, complete=complete, level=5 if complete else 4)
+            if world.advances == 2 and outcome == "progress":
+                raw["research"]["research_progress"] = 0.012
+            return raw
+
+        monkeypatch.setattr(research_operations, "collect_research_reports", read_reports)
+        world.query, world.advance = query, advance
+        summary = run(world, WaitPolicy(7), journal=tmp_path / outcome / "clean-decisions.jsonl",
+                      decisions=2, measure_ticks=600, seed=7, run_id=outcome,
+                      session=SimpleNamespace(bridge=object(), close=lambda: None),
+                      settings=Settings(research_target="mining-productivity-4"),
+                      objective_mode="research_completion")
+        assert summary["stop"] == expected
+        assert summary["research_acceptance"]["research_units"] == {
+            "unchanged": 0, "progress": 12, "complete": 1000,
+        }[outcome]
+        assert summary["research_acceptance"]["earned"] is (outcome == "complete")
+        if outcome != "unchanged":
+            assert summary["progress_guard"]["last_reset"]["reasons"] == ["research_units"]
+            assert summary["progress_guard"]["last_reset"]["tick"] == world.tick
+
+
+@pytest.mark.integration
 def test_decision_encoder_matches_the_journal_and_native_report(tmp_path, monkeypatch):
     import math
     import numpy as np
