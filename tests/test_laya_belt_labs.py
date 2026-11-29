@@ -104,11 +104,15 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
     monkeypatch.setattr(construction_coverage, "_await_bot_built_infrastructure", wait)
     monkeypatch.setattr(ab, "extend_power", lambda *_: True)
     monkeypatch.setattr(ab, "ensure_logistic_coverage", lambda *_: pytest.fail("bot-fed lab"))
+    power, broken = 100, []
     monkeypatch.setattr(live_base, "plan_entity_health", lambda *_args: {"entities": [
-        {"expected": a, "found": True, "electric_network_id": 1, "energy": 100}
+        {"expected": {"name": a["entity"], "position": a["position"]}, "found": True,
+         "electric_network_id": 1, "energy": power, "status": "working"}
         for a in actions(_args[-1])]})
-    session = SimpleNamespace(client=SimpleNamespace(command=lambda _: '{"bad":[]}'), bridge=SimpleNamespace(science_status=lambda *_: native),
+    session = SimpleNamespace(client=SimpleNamespace(command=lambda _: json.dumps({"bad": broken})),
+                              bridge=SimpleNamespace(science_status=lambda *_: native),
                               reference_point=(0, 0), emit=lambda _: None, ops_dedicated_science_lines=True)
+    assert ops.observe_owned_belt_labs(session, PACKS) == {"state": "unowned"}
     assert ops.build_labs(session, count=1, packs=PACKS)["code"] == "research_lab_unowned"
     with pytest.raises(WorkStateSignal, match="verified"):
         ops.build_labs(session, count=4, packs=PACKS)
@@ -123,6 +127,8 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
         ops.build_labs(session, count=4, packs=PACKS)
     assert quoted_bill["lab"] == 3 and quoted_bill["transport-belt"] > 3 * 3 * 4
     assert not plans and not states and path.exists()
+    assert ops.observe_owned_belt_labs(session, PACKS) == {
+        "state": "pending", "reason": "construction", "committed": 3, "target_count": 4}
     selected = json.loads(path.read_text())["packets"][0]["plan"]
     funded = True
     with pytest.raises(WorkStateSignal, match="building"):
@@ -159,6 +165,18 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
     receipt = ops.build_labs(session, count=5, packs=PACKS)
     assert receipt == {"ok": True, "code": "research_labs_submitted", "committed": 4, "target_count": 5,
                        "baseline_labs": 1, "feed_mode": "belt"}
+    before_observation = path.read_bytes()
+    def observed():
+        return ops.observe_owned_belt_labs(session, PACKS)
+
+    assert observed() == {"state": "ready", "committed": 4, "target_count": 5, "working": 4}
+    power = 0
+    assert observed()["reason"] == "equipment_or_power"
+    power = 100
+    broken.append([2.5, 4.5])
+    assert observed()["reason"] == "research_lab_belt_readback_wait"
+    broken.clear()
+    assert path.read_bytes() == before_observation
     assert legacy.read_text() == inherited and packet["id"] == "belt_research_labs_0"
     _validate_research_labs(path.read_bytes(), dedicated=True)
     assert len(plans) == 3 and len(plans[-1]["phases"]) == 1

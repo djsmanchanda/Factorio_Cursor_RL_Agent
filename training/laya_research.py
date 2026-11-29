@@ -483,17 +483,24 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     lab_supported = not dedicated or bool(packs) and set(packs) <= set(SCIENCE_PACKS)
     working = observation["labs"]["working"]
     count = None
-    first_owned_lab = dedicated and (lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned")
-    pending = ((lab_receipt or {}).get("params") or {}).get("count")
-    pending_addition = dedicated and type(pending) is int and pending > labs and not lab_receipt.get("ok")
+    owned = (observation.get("owned_labs") or {}) if dedicated else {}
+    owned_state = owned.get("state", "unknown")
+    legacy_unowned = lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned"
+    first_owned_lab = dedicated and (owned_state == "unowned" or (owned_state == "unknown" and legacy_unowned))
+    pending = None
+    if owned_state == "pending":
+        pending = owned["target_count"]
+    elif owned_state == "unknown" and lab_receipt and not lab_receipt.get("ok"):
+        pending = (lab_receipt.get("params") or {}).get("count")
+    pending_addition = dedicated and type(pending) is int and pending > labs
     if dedicated:
         # Existing labs in a compatible world import establish the baseline.
         # Keep the selected addition available through any pending bill.
         if pending_addition:
             count = pending
-        elif not labs or first_owned_lab:
+        elif first_owned_lab or (not labs and owned_state == "unknown"):
             count = labs + 1
-        elif working == labs and wanted > labs:
+        elif owned_state in {"ready", "unknown"} and working == labs and wanted > labs:
             count = min(wanted, labs + 6)
     elif labs < wanted or not working:
         count = max(labs + 1, min(labs + 6, wanted))
@@ -506,10 +513,13 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
                         ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(min(6, count - labs), packs)),
                         "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
-    if labs and lab_supported and not (first_owned_lab or pending_addition):
+    reconcile_count = labs if owned_state == "unknown" else 0
+    if owned_state in {"repair", "pending"}:
+        reconcile_count = owned["target_count"]
+    if reconcile_count and lab_supported and not (first_owned_lab or pending_addition):
         options.append({"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
-                        "params": {"count": labs, "packs": packs}, "features": {"goal_need": current_goal}})
+                        "params": {"count": reconcile_count, "packs": packs}, "features": {"goal_need": current_goal}})
     for candidate in observation.get("selection_candidates", []):
         target = candidate["technology"]
         canonical = candidate["canonical_name"]

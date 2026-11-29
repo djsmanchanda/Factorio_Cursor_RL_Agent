@@ -2141,6 +2141,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if objective:
             if settings.ops_dedicated_science_lines:
                 lab_receipt = next((r for r in reversed(results) if r["operation"] == "research_labs"), None)
+                if research.get("available") and not measurement_only and hasattr(session, "owned_lab_observation"):
+                    research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
                                             lab_receipt=lab_receipt)
             else:
