@@ -153,6 +153,14 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "test_pipeline_span_matches_occupied_tiles_at_each_axis_boundary": ("371d026e",),
     "tests/test_science_feedstocks_native.py::"
     "test_engine_mines_smelts_and_pipes_and_refuses_broken_sources": ("449c4036",),
+    "tests/test_science_feedstocks.py::"
+    "test_sulfur_retries_sites_on_the_source_side_of_terrain": ("92991d96",),
+    "tests/test_science_feedstocks.py::"
+    "test_branch_uses_the_connected_trunks_remaining_span": ("92991d96",),
+    "tests/test_science_feedstocks.py::"
+    "test_sulfur_pipes_leave_a_straight_belt_exit": ("1427b50d",),
+    "tests/test_science_feedstocks.py::"
+    "test_drill_survey_skips_sites_with_a_blocked_second_outlet_tile": ("e7d68e46",),
     "tests/test_laya_ops_checkpoint.py::"
     "test_ops_session_recovers_strict_evidence_and_keeps_missing_history_unknown": ("dc0a2f92",),
     "tests/test_laya_ops_checkpoint.py::"
