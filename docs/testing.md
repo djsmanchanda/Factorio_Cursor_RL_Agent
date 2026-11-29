@@ -142,6 +142,14 @@ shrunk counterexample and its replay command; `FIX_PROPERTY_SEED`,
 `FIX_PROPERTY_SCALE` and `FIX_PROPERTY_CASE` control the seed, depth and the
 single case to rerun.
 
+The material-ledger properties compare public operations with an independent
+two-project allocator through partial installation, repeated surveys, reloads
+and injected write failures. Three recorded seeds exercised 360 lifecycle
+traces and 240 funding contests. Historical replays reproduced duplicate
+installation credit, failed-write divergence and a fully fundable job losing
+its stock to a job missing another ingredient. The census lists the test
+references for each linked fix group and counts groups with unknown coverage.
+
 ```bash
 python tools/fix_history_inventory.py --list lost --json /tmp/fixes.json
 python -m pytest tests/test_property_belt_bridges.py tests/test_property_collision_rotation_lua.py \
