@@ -80,6 +80,11 @@ def _outlet_apron(manifest):
     return tuple(_shift(endpoint, endpoint[2], distance) for distance in (1, 2))
 
 
+def _site_placements(manifest):
+    apron = [_ghost('transport-belt', p, direction=manifest['direction']) for p in _outlet_apron(manifest)]
+    return manifest['plan']['phases'][0]['actions'] + apron
+
+
 def _plan(actions):
     return {'surface': 'nauvis', 'force': 'player',
             'phases': [{'name': 'physical_science_feedstock', 'actions': actions}]}
@@ -313,8 +318,7 @@ def _query(client, name, value, lua):
 
 def _solid_raw_site(client, item, near, reserved):
     # Try all cardinal drill orientations on the nearest pure resource sites.
-    offsets = {d: _cell(item, (0.5, 0.5), d)[0]
-               + [_ghost('transport-belt', _shift((0.5, 0.5), d, 3), direction=d)] for d in _VECTORS}
+    offsets = {d: _site_placements(_manifest(item, '', (0.5, 0.5), d, [])) for d in _VECTORS}
     blocked = {f'{x},{y}': True for x, y in reserved if abs(x-near[0]) < 406 and abs(y-near[1]) < 406}
     raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets, 'blocked': blocked}, _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
@@ -500,8 +504,7 @@ def _choose_manifest(client, item, consumer, near, parents, reserved):
     reason = 'all candidate cells occupied'
     for centre, direction in candidates:
         m = _manifest(item, consumer, centre, direction, [])
-        actions = m['plan']['phases'][0]['actions']
-        footprint = [*actions, *(_ghost('transport-belt', p, direction=direction) for p in _outlet_apron(m))]
+        footprint = _site_placements(m)
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
         try:

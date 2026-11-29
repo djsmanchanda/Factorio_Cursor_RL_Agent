@@ -21,7 +21,8 @@ These names describe intended responsibilities, not permission to build speculat
 - Route around established infrastructure. A blocked endpoint should trigger another candidate or a safe failure.
   A dedicated feedstock with a solid output keeps two clear tiles ahead of its
   outlet. Its own pipe routing, construction coverage and power plans share
-  that reservation so the downstream belt can connect later.
+  that reservation so the downstream belt can connect later. The drill survey
+  uses the same footprint as final placement when choosing a site and heading.
   An exhausted belt-route search reports `belt_bridge_unroutable` with source/
   destination and surveyed belt endpoints, direction constraints, attempted
   tiers, route limit, and planner reason. These details survive mission-blocker

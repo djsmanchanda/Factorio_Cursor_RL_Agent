@@ -450,3 +450,11 @@ At 92991d96, bots installed the 283 funded targets. The powered plant completed 
 ## 2026-11-29 16:24 IST — feedstock pipes preserve the next belt connection
 
 Solid feedstock sources check two clear outlet tiles and reserve them through pipe routing, coverage and power planning. The archived sulfur replay routed petroleum around both tiles using four additional pipes and retained the 320 by 160 tile joined extent. The old code failed the new regression. The focused suite passed 82 checks and the fast gate passed 2,201 with two skips. The fix takes effect for new plans made by a fresh frozen Python runner. [Archive replay and checks](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/science-outlet-apron-JWyof2/)
+
+## 2026-11-29 16:29 IST — Starship earns dedicated blue packs
+
+The 1427b50d continuation funded and installed the revised 287-target sulfur plant and all 295 blue-row targets. Native readback traced the sulfur belt into the blue row, which made 12 packs in six crafts and held four at its outlet. Purple output, lab consumption and MP4 gains stayed zero. The tick-1429285 checkpoint verified 109 payloads. The private unit and both listeners closed at zero global admission. [Paid blue science and checkpoint](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-blue-20261129-zqhYTo/summary.json)
+
+## 2026-11-29 16:33 IST — drill surveys include both outlet tiles
+
+The first outlet repair checked two tiles during final placement while the drill survey still chose sites from one. The paused blue checkpoint reproduced a refusal for a purple-chain drill whose second tile held an underground belt. The shared footprint picks a north-facing drill at the same ore tile and leaves a legal smelter intake. The focused suite passed 135 checks and the fast gate passed 2,201 with two skips. A fresh frozen Python runner activates the change. [Refusal and corrected native replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/science-outlet-apron-JWyof2/)
