@@ -3,10 +3,80 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 from orchestrator.live_base import Point, _sc
 from tools.rcon_client import RconClient
+
+
+def petroleum_pipes(
+    client: RconClient, surface: str, force: str,
+    refineries: Sequence[Point], headers: Sequence[Point],
+    minimum: Point, maximum: Point,
+) -> tuple[set[tuple[int, int]], set[tuple[int, int]], set[tuple[int, int]]]:
+    """Find same-force plain pipes on a header joined to a standing refinery output."""
+    lua = (
+        f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
+        "local out={taps={},network={},gas={}};if not s or not f then rcon.print(helpers.table_to_json(out));return end;"
+        "local function segment(e,i) "
+        "local ok,id,fluid,filter=pcall(function() return e.get_fluid_segment_id(i),"
+        "e.get_fluid_segment_fluid(i),e.get_fluid_segment_filter(i) end);"
+        "if ok then return id,fluid and fluid.name,filter and filter.name end end;"
+        "local function pure(fluid,filter) "
+        "return (fluid=='petroleum-gas' or filter=='petroleum-gas') "
+        "and (not fluid or fluid=='petroleum-gas') and (not filter or filter=='petroleum-gas') end;"
+        "local function exact(name,x,y) local e=s.find_entity(name,{x,y});"
+        "if e and e.force==f and e.position.x==x and e.position.y==y then return e end end;"
+        f"local producers=helpers.json_to_table({json.dumps(json.dumps(refineries))});"
+        f"local headers=helpers.json_to_table({json.dumps(json.dumps(headers))});"
+        "local refinery_segments={};for _,p in ipairs(producers) do local e=exact('oil-refinery',p[1],p[2]);"
+        "if e then local r=e.get_recipe();"
+        "if r and (r.name=='basic-oil-processing' or r.name=='advanced-oil-processing') then "
+        "for i=1,e.fluids_count do local box=e.get_fluid_box_prototype(i);"
+        "if type(box)=='table' then box=box[1] end;"
+        "if box and box.production_type=='output' then "
+        "for _,neighbor in pairs(e.get_fluid_box_neighbours(i) or {}) do "
+        "if neighbor.entity.force==f then local n,fluid,filter=segment(neighbor.entity,neighbor.index);"
+        "if n and n>0 and pure(fluid,filter) then refinery_segments[n]=true end end end end end end end end;"
+        "local id=nil;for _,p in ipairs(headers) do local e=exact('pipe',p[1]+0.5,p[2]+0.5);"
+        "if e then local n,fluid,filter=segment(e,1);"
+        "if refinery_segments[n] and pure(fluid,filter) then id=n;break end end end;"
+        f"local area={{{{{minimum[0]},{minimum[1]}}},{{{maximum[0]},{maximum[1]}}}}};"
+        "for _,e in pairs(s.find_entities_filtered{area=area,type={'pipe','pipe-to-ground'}}) do "
+        "local n,fluid,filter=segment(e,1);local same=id~=nil and n==id;"
+        "local point={math.floor(e.position.x),math.floor(e.position.y)};"
+        "if same or fluid=='petroleum-gas' or filter=='petroleum-gas' then out.gas[#out.gas+1]=point end;"
+        "if same then out.network[#out.network+1]=point end;"
+        "if same and e.force==f and e.name=='pipe' and pure(fluid,filter) then out.taps[#out.taps+1]=point end;"
+        "end;rcon.print(helpers.table_to_json(out))"
+    )
+    reply = json.loads(_sc(client, lua))
+    return (
+        {tuple(tile) for tile in reply["taps"]},
+        {tuple(tile) for tile in reply["network"]},
+        {tuple(tile) for tile in reply["gas"]},
+    )
+
+
+def pipeline_pipe_conflict(client: RconClient, surface: str, force: str, fluid: str,
+                           installed: Sequence[dict]) -> str | None:
+    """Return the first installed packet pipe whose native signature is incompatible."""
+    payload = [{k: action[k] for k in ("entity", "position") if k in action}
+               | {"direction": action.get("direction", "north")} for action in installed]
+    lua = (
+        f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
+        f"local fluid={json.dumps(fluid)};local points=helpers.json_to_table({json.dumps(json.dumps(payload))});"
+        "for _,a in ipairs(points) do local p=a.position;local e=s.find_entity(a.entity,p);"
+        "local ok=false;if e and e.force==f and e.position.x==p.x and e.position.y==p.y "
+        "and (e.type=='pipe' or e.direction==defines.direction[a.direction]) then "
+        "local current=e.get_fluid_segment_fluid(1);local filter=e.get_fluid_segment_filter(1);"
+        "ok=(not current or current.name==fluid) and (not filter or filter.name==fluid) end;"
+        "if not ok then rcon.print(a.entity..' at ('..p.x..', '..p.y..')');return end end;"
+        "rcon.print('OK')"
+    )
+    reply = _sc(client, lua)
+    return None if reply == "OK" else reply[:160]
 
 
 def nearest_offshore_pump_site(
