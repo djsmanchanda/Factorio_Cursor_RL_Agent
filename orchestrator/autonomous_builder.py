@@ -3248,6 +3248,7 @@ def build_mining_stage(
     expand: bool = False, earmark_unfunded: bool = False,
     require_direct: bool = False,
     excluded_drill_positions: tuple[Point, ...] = (),
+    dedicated_drill_positions: tuple[Point, ...] = (),
 ) -> Point:
     """Build or expand one cohesive mine-to-smelter system.
 
@@ -3329,6 +3330,8 @@ def build_mining_stage(
                     pass
             if starter_drills:
                 excluded_drill_positions = tuple(sorted(starter_drills))
+        if dedicated_drill_positions:
+            excluded_drill_positions = tuple(sorted(set(excluded_drill_positions) | set(dedicated_drill_positions)))
         owned_smelter_origin = (
             bootstrap.replacement_origin
             if bootstrap is not None
