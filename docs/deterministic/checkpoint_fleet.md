@@ -34,7 +34,7 @@ The ordered registry (`DEFAULT_MILESTONES`; versions exported as
 | `C6` | `c6-v4` | Advanced circuits are newly produced, and a non-chest machine crafts with them (or a consumer product such as `productivity-module` is newly made). |
 | `C7` | `c7-v1` | Chemical science packs are newly produced and labs consume them (force pack statistics; labs present). |
 | `C8` | `c8-v1` | Production science packs are newly produced and labs consume them. |
-| `C9` | `c9-v1` | `mining-productivity-4` is complete (in Space Age, level 4 of the repeatable `mining-productivity-3`), and red, green, blue and purple packs were all made and consumed this run. |
+| `C9` | `c9-v2` | `mining-productivity-4` was incomplete at the baseline and is complete now (in Space Age, level 4 of the repeatable `mining-productivity-3`), and red, green, blue and purple packs were all made and consumed this run. `c9-v1` omitted the baseline level, so an origin that already completed level 4 earned C9 from any four-pack research. |
 
 Versions here describe current source. A frozen run's evidence carries its own
 (`milestone_evidence.inherited_start.predicates[*].version`); read them there.

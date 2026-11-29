@@ -1052,21 +1052,28 @@ def _c8(snapshot: FactorySnapshot, baseline: FactorySnapshot | None, _history: S
 
 
 def _c9(snapshot: FactorySnapshot, baseline: FactorySnapshot | None, _history: Sequence[FactorySnapshot]) -> CheckpointResult:
-    """mining-productivity-4 completed, with every one of its packs made and consumed in this run."""
+    """mining-productivity-4 completed in this run, with every one of its packs made and consumed in this run.
+
+    c9-v1 read only the current level: a run that inherited level 4 and fed labs any four-pack research
+    (Space Age level 5 uses the same packs) reported C9 earned. The baseline must measure it incomplete.
+    """
     inputs = _science_inputs(snapshot, baseline)
     if isinstance(inputs, str):
-        return _all_checks("C9", "c9-v1", {"mining_productivity_level_completed": None}, {"reason": inputs})
+        return _all_checks("C9", "c9-v2", {"mining_productivity_level_completed": None}, {"reason": inputs})
     current, before = inputs
     level = _as_int(current.get("mining_productivity_completed_level"))
+    baseline_level = _as_int(before.get("mining_productivity_completed_level"))
     deltas = {pack: {part: _pack_delta(current, before, pack, part) for part in ("produced", "consumed")}
               for pack in MINING_PRODUCTIVITY_PACKS}
     values = [delta for pack in deltas.values() for delta in pack.values()]
     earned = None if any(delta is None for delta in values) else all(delta > 0 for delta in values)
-    return _all_checks("C9", "c9-v1", {
+    return _all_checks("C9", "c9-v2", {
         "mining_productivity_level_completed": None if level is None else level >= MINING_PRODUCTIVITY_LEVEL,
+        "mining_productivity_level_incomplete_at_baseline": (
+            None if baseline_level is None else baseline_level < MINING_PRODUCTIVITY_LEVEL),
         "packs_made_and_consumed_this_run": earned,
     }, {"completed_level": level, "target_level": MINING_PRODUCTIVITY_LEVEL,
-        "baseline_level": _as_int(before.get("mining_productivity_completed_level")), "pack_deltas": deltas})
+        "baseline_level": baseline_level, "pack_deltas": deltas})
 
 
 DEFAULT_MILESTONES: tuple[MilestoneDefinition, ...] = (
@@ -1080,7 +1087,7 @@ DEFAULT_MILESTONES: tuple[MilestoneDefinition, ...] = (
     MilestoneDefinition("C6", "advanced_circuit_consumption", "c6-v4", _c6_v4),
     MilestoneDefinition("C7", "chemical_science_research", "c7-v1", _c7),
     MilestoneDefinition("C8", "production_science_research", "c8-v1", _c8),
-    MilestoneDefinition("C9", "mining_productivity_4", "c9-v1", _c9),
+    MilestoneDefinition("C9", "mining_productivity_4", "c9-v2", _c9),
 )
 
 #: Ordered strict checkpoint IDs; CLI choices and reports derive from this, never from a fixed range.

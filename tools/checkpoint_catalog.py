@@ -357,7 +357,7 @@ DEFAULT_CHECKPOINT_DEFINITIONS = (
     ("C6", "Advanced circuit consumer", "c6-v1"),
     ("C7", "Chemical science research", "c7-v1"),
     ("C8", "Production science research", "c8-v1"),
-    ("C9", "Mining productivity 4", "c9-v1"),
+    ("C9", "Mining productivity 4", "c9-v2"),
 )
 
 

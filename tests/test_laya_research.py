@@ -27,8 +27,8 @@ def reports(tick=100, *, level=4, complete=False):
                          "research_queue": ["mining-productivity-3"]}, "science": science}
 
 
-def pair(tick, *, made=0, consumed=0, progress=0, complete=False, inventory=10):
-    raw = reports(tick, complete=complete)
+def pair(tick, *, made=0, consumed=0, progress=0, complete=False, inventory=10, level=4):
+    raw = reports(tick, complete=complete, level=level)
     raw["research"]["research_progress"] = progress
     raw["science"]["labs"]["input_inventory"][PACK] = inventory
     observed = research_observation(raw, tick=tick, surface="nauvis", force="player", requested="mining-productivity-4")
@@ -196,9 +196,11 @@ def test_science_production_alone_and_precompleted_start_cannot_earn_research():
     result = objective.observe(*pair(18000, made=10000, consumed=0), service_ok=True)
     assert not result["earned"] and result["target"] == 0.25
     precompleted = ResearchObjective()
-    precompleted.observe(*pair(0, complete=True), service_ok=True)
-    result = precompleted.observe(*pair(18000, made=100, consumed=100, complete=True), service_ok=True)
+    precompleted.observe(*pair(0, complete=True, level=5, progress=.1), service_ok=True)
+    result = precompleted.observe(*pair(18000, made=100, consumed=100, complete=True, level=5, progress=.2),
+                                  service_ok=True)
     assert not result["earned"] and result["ineligible_start"]
+    assert not result["progressed"] and result["research_units"] == 0
 
 
 def test_progressive_target_requires_useful_consumed_window_and_restores_exactly():
@@ -269,7 +271,7 @@ def test_research_selection_is_guarded_idempotent_and_checks_readback(monkeypatc
 
 def test_repeatable_level_transition_counts_real_progress_across_reset():
     objective = ResearchObjective(sustain_ticks=600)
-    observed, facts = pair(0, progress=.9)
+    observed, facts = pair(0, made=100, consumed=100, progress=.9)
     observed["technology"].update(requested_level=4, current_level=3, state="future")
     objective.observe(observed, facts, service_ok=True)
     after, facts = pair(600, progress=.01, made=100, consumed=100)
@@ -277,6 +279,13 @@ def test_repeatable_level_transition_counts_real_progress_across_reset():
     result = objective.observe(after, facts, service_ok=True)
     assert result["progressed"] and result["research_units"] == pytest.approx(120)
     assert not result["earned"]
+    # Complete level 4 with inherited supply. Work on level 5 cannot add level 4 progress.
+    completion = objective.observe(*pair(1200, made=100, consumed=100, progress=.1, complete=True, level=5))
+    assert not completion["earned"] and completion["progressed"]
+    assert completion["research_units"] == pytest.approx(2100)
+    for tick, progress in ((1800, .1), (2400, .3)):
+        after = objective.observe(*pair(tick, made=100, consumed=100, progress=progress, complete=True, level=5))
+        assert not after["progressed"] and after["research_units"] == pytest.approx(2100)
 
 
 def test_fixed_target_keeps_rate_while_recording_sustained_consumption():
