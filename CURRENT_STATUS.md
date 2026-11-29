@@ -526,3 +526,7 @@ Starship sentinel `204107` resited its unfunded dedicated source after the start
 ## 2026-11-30 00:32 IST — observe owned lab packets before offering repair
 
 The dedicated lab menu uses the native route and equipment readback for episode-owned packets. At archived decision 311, a verified packet removes the repeated reconciliation choice. Power loss, a changed belt or unreadable telemetry exposes it again. The existing pending bill retains its target. All 88 focused checks passed, and the fast suite passed 2,201 with two skips. A fresh frozen Python runner activates the observation. [Archived menu replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-paid-mp4-20261130-Ryu9Zq/lab-menu-replay.json)
+
+## 2026-11-30 00:38 IST — keep pack capacity visible after a paid import
+
+The paid checkpoint loaded on Miniship with 34 verified feedstocks, 16 rows and one complete owned lab packet. The new observation suppressed lab reconciliation. After decisions 0–5 reverified the inherited pack rows, the C1 phase board offered only waits. A regression now checks that verified owned labs also expose under-capacity pack choices from the independent research demand board. Decisions retain per-pack capacity and short inputs. All 88 focused checks passed, and the second fast suite passed 2,201 with two skips. The change takes effect in the next frozen continuation. [Live validation job](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-paid-mp4-20261130-Ryu9Zq/job-status.json)

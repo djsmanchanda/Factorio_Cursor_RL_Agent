@@ -461,7 +461,8 @@ def dedicated_pack_commissioned(result, earlier):
         for r in previous)
 
 
-def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None):
+def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,
+                         research_board=None):
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
@@ -531,8 +532,14 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
                         "params": {"technology": target, "expected_queue": observation["queue"],
                                    "expected_current": observation.get("current"), "replace_queue": replaces},
                         "features": {"goal_need": current_goal, "replaces_queue": replaces}})
-    for need in board["needs"]:
+    # A verified belt-fed laboratory can use additional packs while a fresh
+    # controller is still measuring early phase targets on an imported factory.
+    pack_capacity_board = research_board if owned_state == "ready" else None
+    capacity_needs = (pack_capacity_board or board)["needs"]
+    for need in capacity_needs:
         item = need["item"]
+        if pack_capacity_board and item not in packs:
+            continue
         present = sum(need.get("machines", {}).values())
         if not present or need.get("condition") != "under_capacity" or not need.get("machines_needed"):
             continue

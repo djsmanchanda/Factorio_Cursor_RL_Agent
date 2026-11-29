@@ -512,6 +512,11 @@ the surface lab census. Readback verifies route geometry and powered equipment.
 The menu offers reconciliation for unfinished packets or known damage and keeps
 the operation available when ownership or telemetry is unreadable. A complete,
 verified packet does not require another reconciliation decision.
+Once a dedicated lab packet verifies, its research demand board supplies the
+pack capacity options even when a fresh controller is measuring earlier phase
+targets. Earlier phase acceptance still uses its own observed rates. The
+research decision record retains each pack's measured rate, nominal capacity,
+and observed short inputs.
 Research progress handles repeatable-level resets. The research objective also
 bounds craft progress by owned finite material/batch obligations; background
 production cannot perpetually credit the same bill. Summaries identify the last
