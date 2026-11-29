@@ -1181,7 +1181,8 @@ def _reserve_job(root):
         laya_experiment_contract.verify(root, spec, freeze, status, action_path=ACTION_PATH)
         if any(j.get('legacy_status_missing') for j in status['jobs']):
             raise laya_status_journal.JournalUnavailable('legacy job status missing; dispatch unavailable')
-        if time.time() >= datetime.fromisoformat(spec['until']).timestamp():
+        now = time.time()
+        if now + spec['trial_wall_seconds'] > datetime.fromisoformat(spec['until']).timestamp():
             for item in status['jobs']:
                 if item['status'] == 'queued':
                     item.update(status='cancelled', termination_cause='campaign_deadline_unstarted')
@@ -1198,14 +1199,14 @@ def _reserve_job(root):
             game, rcon = spec['game_port_base']+status['jobs'].index(job), spec['rcon_port_base']+status['jobs'].index(job)
             if not (1 <= game <= 65535 and 1 <= rcon <= 65535) or not ports_free(game, rcon):
                 return 'ports_unavailable'
-        if not may_admit(root.parent, time.time()):
+        if not may_admit(root.parent, now):
             return 'waiting_for_host_budget'
-        if time.time()-status.get('last_admit',0) < 10:
+        if now - status.get('last_admit', 0) < 10:
             return 'waiting_for_admission_interval'
         world = root/'arms'/job['arm']/'code/data/laya-saved-world'/root.name/job['id']
         job.update(status='preparing', world=str(world), game_port=game, rcon_port=rcon,
-                   admission_reserved=True, preparation_started=time.time())
-        status['last_admit'] = time.time()
+                   admission_reserved=True, preparation_started=now)
+        status['last_admit'] = now
         return dict(job)
     # All admission records, including this suite, use the host's real lock.
     # Do not queue a cohort's idle workers on the shared lock.
