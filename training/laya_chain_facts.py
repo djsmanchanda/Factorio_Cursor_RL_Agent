@@ -7,8 +7,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
+
+from orchestrator.intermediate_scaling import promoted_line_machine_count, supports_shared_intermediate
+from planners.recipe_data import LINE_RECIPES
+from training.laya_factory_status import machine_rate, observed_recipes
 
 
 class ConsumerObservation:
@@ -269,3 +273,118 @@ def production_service_items(board: Mapping, facts: Mapping, supported: Mapping,
             if dict(bill) == dict(zip(spec.get("ingredients", ()), spec.get("amounts", ()))):
                 items.add(item)
     return sorted(items)
+
+
+DEMAND_WINDOW_TICKS = 600
+
+
+def record_demand_sample(samples: list, facts: Mapping, loans: list | None) -> None:
+    """Retain two complete game-time intervals of same-machine craft counters."""
+    tick = facts.get("tick")
+    if ((facts.get("surface"), facts.get("force")) != ("nauvis", "player")
+            or type(tick) is not int or loans is None or not isinstance(facts.get("machines"), list)):
+        samples.clear()
+        return
+    if samples and tick < samples[-1][0]:
+        samples.clear()
+    borrowed = {loan.get("current_recipe") for loan in loans}
+    if samples and tick - samples[-1][0] < DEMAND_WINDOW_TICKS:
+        # Exclude a finite loan even when it starts and finishes inside this window.
+        samples[-1][2].update(borrowed)
+        return
+    counters = {m["unit_number"]: (m["recipe"], m["products_finished"])
+                for m in facts["machines"] if m.get("recipe") and type(m.get("unit_number")) is int
+                and type(m.get("products_finished")) is int and m["products_finished"] >= 0}
+    samples.append((tick, counters, borrowed))
+    del samples[:-3]
+
+
+def _sustained_crafts(samples: list) -> dict:
+    if len(samples) != 3:
+        return {}
+    (start, first, _), (middle, second, _), (end, last, _) = samples
+    borrowed = set().union(*(sample[2] for sample in samples))
+    rates = Counter()
+    for unit, (recipe, latest) in last.items():
+        a, b = first.get(unit), second.get(unit)
+        if a and b and a[0] == b[0] == recipe and recipe not in borrowed and a[1] < b[1] < latest:
+            rates[recipe] += min((b[1] - a[1]) * 60 / (middle - start), (latest - b[1]) * 60 / (end - middle))
+    return dict(rates)
+
+
+def _repeated_shortages(facts: Mapping, previous: Mapping | None) -> dict:
+    """Require the same installed consumer and sole missing solid input twice."""
+    previous = previous or {}
+    if ((previous.get("surface"), previous.get("force")) != ("nauvis", "player")
+            or type(previous.get("tick")) is not int or previous["tick"] >= facts["tick"]):
+        return {}
+    def missing(world):
+        return {(m["unit_number"], m["recipe"], next(iter(parts))) for m in world.get("machines", ())
+                if type(m.get("unit_number")) is int and m.get("recipe")
+                and isinstance(parts := m.get("missing_solid_ingredients"), Mapping) and len(parts) == 1}
+    counts = defaultdict(Counter)
+    for _, recipe, ingredient in missing(previous) & missing(facts):
+        counts[ingredient][recipe] += 1
+    return counts
+
+
+def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Mapping | None,
+                                   samples: list, stock: Mapping, loans: list | None) -> dict:
+    if ((facts.get("surface"), facts.get("force")) != ("nauvis", "player")
+            or type(facts.get("tick")) is not int or not isinstance(facts.get("machines"), list)):
+        return {}
+    recipes = observed_recipes(facts)
+    rates = _sustained_crafts(samples)
+    starving = _repeated_shortages(facts, previous)
+    if loans is not None:
+        borrowed = {loan.get("current_recipe") for loan in loans}
+    else:
+        # Unknown ownership does not establish ongoing demand from starved cells.
+        starving, borrowed = {}, set()
+    needs = {need["item"]: need for need in board.get("needs", ())}
+    by_recipe = defaultdict(list)
+    for machine in facts["machines"]:
+        by_recipe[machine.get("recipe")].append(machine)
+    consumers = defaultdict(dict)
+    for name in sorted(needs.keys() | rates.keys() | {name for rows in starving.values() for name in rows}):
+        recipe = recipes.get(name) or {}
+        if recipe.get("enabled") is not True or not recipe.get("arithmetic_supported"):
+            continue
+        output = recipe["product_amount"] * (1 + recipe.get("productivity_bonus", 0))
+        for part in recipe["ingredients"]:
+            item, amount = part["name"], part["amount"]
+            if part.get("type") != "item" or not supports_shared_intermediate(item):
+                continue
+            planned = (needs.get(name, {}).get("goal_required_per_s") or 0) * amount / output
+            observed = rates.get(name, 0) * amount
+            # A full provider and a starved machine points to access, rather than output capacity.
+            repeated = (starving.get(item, {}).get(name, 0)
+                        if name not in borrowed and stock.get(item, 0) < amount else 0)
+            if planned or observed or repeated:
+                consumers[item][name] = {"planned_required_per_s": planned or None,
+                    "observed_craft_draw_per_s": observed or None, "repeatedly_starved_machines": repeated}
+    candidates = {}
+    for item, rows in consumers.items():
+        spec, recipe = LINE_RECIPES[item], recipes.get(item) or {}
+        if (recipe.get("enabled") is not True or not recipe.get("arithmetic_supported")
+                or recipe.get("product_type") != "item"
+                or recipe["product_amount"] != spec.get("product_amount", 1)
+                or [(p["name"], p.get("type"), p["amount"]) for p in recipe["ingredients"]]
+                != [(spec["ingredients"][0], "item", spec["amounts"][0])]):
+            continue
+        capacity_rates = [machine_rate(m["name"], item, recipe) for m in by_recipe[item]]
+        capacity = None if None in capacity_rates else sum(capacity_rates)
+        draw = sum(max(row["planned_required_per_s"] or 0, row["observed_craft_draw_per_s"] or 0)
+                   for row in rows.values())
+        repeated = any(row["repeatedly_starved_machines"] for row in rows.values())
+        # Busy producers alone can be filling one finite order or an idle output chest.
+        saturated = bool(by_recipe[item]) and all(m["status"] == "working" for m in by_recipe[item])
+        over_capacity = capacity is not None and draw > capacity + 1e-9
+        if not over_capacity and not (repeated and saturated):
+            continue
+        candidates[item] = {"consumers": rows, "required_per_s": draw or None,
+            "standing_nominal_capacity_per_s": capacity,
+            "measured_force_consumption_per_s": needs.get(item, {}).get("consumed_per_s"),
+            "minimum_machines": promoted_line_machine_count(item, draw, saturated=True),
+            "evidence_tick": facts["tick"], "surface": facts["surface"], "force": facts["force"]}
+    return candidates

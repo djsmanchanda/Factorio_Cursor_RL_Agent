@@ -124,7 +124,7 @@ from orchestrator.intermediate_scaling import (
     live_intermediate_demand, promoted_companion_machine_count,
     PROMOTED_LINE_MIN_MACHINES,
     output_per_machine,
-    promoted_line_belt_type, promoted_line_machine_count,
+    promoted_line_belt_type, promoted_line_machine_count, supports_shared_intermediate,
 )
 from orchestrator.transport_energy import (
     TransportEnergy, observe_transport_energy, prefer_direct_transport,
@@ -373,7 +373,7 @@ def _extraction_gate_substitution(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     reference_point: Point, emit: Callable[[str], None], *, gate: str,
     extraction: str, target_item: str, measured: object, required: object,
-    expand: bool = True, **facts: object,
+    expand: bool = True, require_choice: bool = False, **facts: object,
 ) -> None:
     """A capacity gate's extraction remedy: build it in place (default) or refuse typed.
 
@@ -384,7 +384,7 @@ def _extraction_gate_substitution(
     operation the caller may choose instead.
     """
     family = "extend" if expand else "foundation"
-    if _session_lever("no_hidden_extend_substitution"):
+    if require_choice or _session_lever("no_hidden_extend_substitution"):
         emit(f"  NEEDS EXTEND ({gate}): {target_item} waits for {family} {extraction}; no hidden build")
         raise ProductionPrerequisiteDeferred(
             f"{target_item} needs {family} {extraction} first "
@@ -4457,6 +4457,7 @@ def _conversion_feed_plan(
     allow_logistic_inputs: bool, max_belt_route_tiles: int | None,
     direct_sideload_feeds: Mapping[str, tuple[Point, str]] | None = None,
     force_belt_inputs: bool = False,
+    required_route_belt_type: str | None = None,
 ) -> tuple[dict, dict, dict, bool]:
     """Decide how each ingredient reaches this line, and preflight the routes.
 
@@ -4524,6 +4525,8 @@ def _conversion_feed_plan(
                     ingredient, (None, flow_direction),
                 )[1],
                 allow_chest_source_to_belt=(recipe == "steel-plate"),
+                required_belt_type=required_route_belt_type,
+                defer_required_tier_affordability=required_route_belt_type is not None,
             )
             if route is not None:
                 preflighted[ingredient] = route
@@ -5553,6 +5556,7 @@ def build_conversion_stage(
     side_tap_output: bool = False,
     direct_sideload_ingredients: frozenset[str] = frozenset(),
     full_bus_ingredients: frozenset[str] = frozenset(),
+    required_route_belt_type: str | None = None,
 ) -> Point:
     """Assemble `recipe` from its (already-producing) ingredients. Bridges each
     ingredient's real upstream output chest to this stage's real feed chest
@@ -5635,6 +5639,7 @@ def build_conversion_stage(
         max_belt_route_tiles=max_belt_route_tiles,
         force_belt_inputs=force_belt_inputs,
         direct_sideload_feeds=direct_sideload_feeds,
+        required_route_belt_type=required_route_belt_type,
     )
     machine = LINE_RECIPES[recipe]["machine"]
     machine_positions = [
@@ -10424,6 +10429,7 @@ def _build_assembled_stage(
     machine_count: int = _DEFAULT_MACHINE_COUNT,
     zero_provider: bool = False,
     compact_project: MaterialProject | None = None,
+    require_shared_line: bool = False,
 ) -> None:
     """Build one stage for an assembled item, once its inputs have sources."""
     # The pre-advanced-circuit budget is global. Previously only optional demand cells
@@ -10603,6 +10609,7 @@ def _build_assembled_stage(
                     gate="promotion_upstream", extraction=extraction, target_item=item,
                     measured=round(available_rate, 3), required=round(required_rate, 3),
                     unit="items_per_second", machines=promoted_count,
+                    require_choice=require_shared_line,
                 )
             except (
                 stage_extraction.PendingSystemDeferred,
@@ -10632,19 +10639,35 @@ def _build_assembled_stage(
         single_input = len(spec["ingredients"]) == 1
         direct_inputs = frozenset(spec["ingredients"]) if single_input or item == "electronic-circuit" else frozenset()
         full_lane = direct_inputs if single_input else direct_inputs & {"copper-cable"}
+        belt_type = promoted_line_belt_type(
+            item, promoted_count, live_base.available_items(client, surface, force),
+            full_lane_input=bool(full_lane),
+        )
+        route = {}
+        if require_shared_line:
+            input_rate, = machine_ingredient_rates(item, promoted_count)
+            if BELT_TIERS[belt_type] < max(input_rate, 2 * output_per_machine(item) * promoted_count):
+                raise ProductionPrerequisiteDeferred(
+                    f"{item} shared row exceeds the supported single output lane",
+                    code="intermediate_line_capacity_wait", state="supply_wait",
+                    details={"item": item, "machines": promoted_count, "belt_type": belt_type},
+                )
+            route = {"max_belt_route_tiles": int(LOCAL_MODE_MAX_LINK_TILES),
+                     "required_route_belt_type": next(tier for tier, capacity in BELT_TIERS.items()
+                                                     if capacity >= input_rate)}
         output = build_conversion_stage(
             client, bridge, surface, force, item, sources, line_reference, emit,
             machine_count=promoted_count,
-            belt_type=promoted_line_belt_type(
-                item, promoted_count, live_base.available_items(client, surface, force),
-                full_lane_input=bool(full_lane),
-            ),
+            belt_type=belt_type,
             inserter_type="fast-inserter",
             allow_logistic_inputs=False,
             side_tap_output=True,
             direct_sideload_ingredients=direct_inputs,
             full_bus_ingredients=full_lane,
+            **route,
         )
+        if require_shared_line:
+            return
         MANAGED_INTERMEDIATE_SOURCES[item] = output
         # Retire the old cell only now the line that replaces it exists.
         # Retiring first meant a pass that did not finish the line left the
@@ -11378,6 +11401,43 @@ def _bootstrap_advanced_circuit_batch(
     )
 
 
+def _request_shared_intermediate(client, bridge, surface, force, item, reference_point, emit, minimum_machines):
+    from orchestrator.stage_recovery import shared_intermediate_submission, reconcile_shared_intermediate
+
+    if not supports_shared_intermediate(item):
+        raise ProductionPrerequisiteDeferred(
+            f"{item} has no supported single-input shared row", code="intermediate_line_topology_wait",
+            state="supply_wait", details={"item": item},
+        )
+    count = max(PROMOTED_LINE_MIN_MACHINES, minimum_machines)
+    submission = shared_intermediate_submission(bridge, surface, force, item)
+    if submission is None:
+        plan = _LinePlan(existing=None, spec=LINE_RECIPES[item], production_target=1,
+                         mall_storage_limit=1, fill_provider=False, mall_request_multiplier=None,
+                         demand=0.0, saturated=False, promoted_count=count, promote_to_line=True, at_size=False)
+        try:
+            _build_assembled_stage(client, bridge, surface, force, item, reference_point, emit, plan, None,
+                                   upgrade_bootstrap=True, require_shared_line=True)
+        except WorkStateSignal as error:
+            submission = shared_intermediate_submission(bridge, surface, force, item)
+            if submission is not None:
+                error.details["layout_sha256"] = submission[0]
+            if error.code in {"untyped_stuck", "belt_bridge_unroutable"}:
+                raise ProductionPrerequisiteDeferred(
+                    str(error), code="intermediate_line_planning_wait" if submission is None else
+                    "intermediate_line_supply_wait", state="supply_wait",
+                    details={**error.details, "item": item, "cause": error.code},
+                ) from error
+            raise
+        submission = shared_intermediate_submission(bridge, surface, force, item)
+    if submission is None:
+        raise ProductionPrerequisiteDeferred(
+            f"{item} shared row waits for its upstream source", code="intermediate_line_source_wait",
+            state="supply_wait", details={"item": item, "ingredient": LINE_RECIPES[item]["ingredients"][0]},
+        )
+    return reconcile_shared_intermediate(client, surface, force, item, count, submission)
+
+
 def ensure_produced(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], *,
@@ -11387,10 +11447,14 @@ def ensure_produced(
     fill_provider: bool = False, blocking_stock_target: int | None = None,
     temporary_mall: bool = False, zero_provider: bool = False,
     machine_cap: int | None = None, promote_steel: bool = False,
+    shared_line: bool = False,
 ) -> Point | None:
     """Returns the item's real output chest position if it's already producing;
     otherwise builds exactly ONE missing stage (the deepest unmet ingredient
     first) and returns None so the caller re-surveys and calls again."""
+    if shared_line:
+        return _request_shared_intermediate(client, bridge, surface, force, item, reference_point, emit,
+                                            minimum_machines)
     from orchestrator.mall_construction import resume_for_item
     resume_for_item(client, bridge, surface, force, item, reference_point, emit)
     # Laya's explicit promotion request (steel_demand_unlocks_promotion only) never falls back silently.

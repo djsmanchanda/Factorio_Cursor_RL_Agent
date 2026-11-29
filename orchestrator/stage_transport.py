@@ -794,7 +794,8 @@ def _plan_belt_transport(
         )
     tier_order = _route_belt_tiers(destination_is_belt)
     if required_belt_type is not None:
-        if required_belt_type not in tier_order:
+        if (required_belt_type not in tier_order
+                and not (defer_required_tier_affordability and required_belt_type in BELT_TIERS)):
             raise ValueError(
                 f"{required_belt_type} is not a supported belt tier for this route"
             )

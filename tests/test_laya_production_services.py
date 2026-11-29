@@ -69,8 +69,11 @@ def test_permanent_service_reuses_shared_executor_without_claiming_sustained_out
     # "producer_available" receipt and receipt-level sustained flag were not kept. The option
     # itself still declares sustained_service_verified=False.
     assert calls[0][1]["upgrade_bootstrap"] is True
+    assert "shared_line" not in calls[0][1]
     assert receipt["code"] == "prerequisite_advanced" and receipt["ok"] is False
     assert option["features"]["sustained_service_verified"] is False
+    session.run("production_service", item="iron-gear-wheel", minimum_machines=6, shared_line=True)
+    assert calls[-1][1]["shared_line"] is True and calls[-1][1]["minimum_machines"] == 6
     monkeypatch.setattr(laya_ops.ab, "ensure_produced", lambda *a, **kw: (5, 7))
     receipt = session.run(option["family"], **option["params"])
     assert receipt["code"] == "producing"
