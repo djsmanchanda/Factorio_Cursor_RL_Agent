@@ -267,6 +267,17 @@ class DeterministicSession:
             # The mission's C4-C6 need plastic: fence its one output chest before mall cells spend the kit's.
             ab._reserve_plastic_output_chest(self.client, SURFACE, FORCE, {"plastic-bar": 1}, emit)
 
+    def _produce(self, item, stock_target=1, finite=True):
+        dedicated_positions = frozenset()
+        if self.ops_dedicated_science_lines and finite:
+            from orchestrator.dedicated_science import dedicated_machine_positions
+            dedicated_positions = dedicated_machine_positions(self, item)
+        return ab.produce_to_demand(
+            self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
+            stock_target=stock_target, finite=finite,
+            **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
+        )
+
     def _operations(self) -> dict[str, Callable[..., object]]:
         from orchestrator.research_operations import build_labs, select_research, scale_production
         from orchestrator.mall_reconciliation import reconcile
@@ -301,8 +312,7 @@ class DeterministicSession:
             # Build one missing stage toward stocking ``item`` (deepest unmet ingredient first). Before the
             # independent mall, pre-core items are rotational mall batches (upgrade_bootstrap=False), not lines.
             # stock_target is the network level wanted; the cell is capped there, so it stops when the need is met.
-            "produce": lambda item, stock_target=1, finite=True: ab.produce_to_demand(
-                c, b, SURFACE, FORCE, item, ref, emit, stock_target=stock_target, finite=finite),
+            "produce": self._produce,
             # A permanent production service: the deterministic line builder, with the cell sized for a
             # real consumer line rather than a one-off batch. upgrade_bootstrap=True keeps it outside the
             # bootstrap mall cap.

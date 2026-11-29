@@ -148,6 +148,7 @@ def find_line(
     client: RconClient, surface: str, force: str, recipe: str, machine: str,
     *, exact_machine: bool = False, exclude_upgrade_ordered: bool = False,
     include_ghosts: bool = True,
+    exclude_positions: frozenset[Point] = frozenset(),
 ) -> LineState | None:
     """Every compatible machine with `recipe` set, anywhere on the base.
 
@@ -185,6 +186,13 @@ def find_line(
         "for _,name in pairs(wanted) do if g.ghost_name==name then table.insert(machines,g) end end end;"
         if include_ghosts else ""
     )
+    excluded = ""
+    if exclude_positions:
+        encoded = lua_string(json.dumps(sorted(exclude_positions), separators=(",", ":")))
+        excluded = (
+            "local excluded={};for _,p in ipairs(helpers.json_to_table(" + encoded + ")) do "
+            "local xs=excluded[p[1]] or {};xs[p[2]]=true;excluded[p[1]]=xs end;"
+        )
     lua = (
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
         "local n=0;local w=0;local made=0;local live=0;local blocked=0;local pos={};"
@@ -192,12 +200,12 @@ def find_line(
         "local wanted=" + names + ";local machines={};"
         "for _,name in pairs(wanted) do for _,e in pairs(s.find_entities_filtered{name=name,force=f}) do "
         "machines[#machines+1]=e end end;"
-        + ghost_scan +
+        + ghost_scan + excluded +
         "for _,e in pairs(machines) do "
         "local ok,r=pcall(function() return e.get_recipe() end);"
         "if ok and r and r.name=='" + recipe + "' and ("
         + ("e.type=='entity-ghost' or not e.to_be_upgraded()" if exclude_upgrade_ordered else "true")
-        + ") then n=n+1;"
+        + ")" + (" and not (excluded[e.position.x] or {})[e.position.y]" if excluded else "") + " then n=n+1;"
         "if e.type~='entity-ghost' and e.status==defines.entity_status.working then "
         "w=w+1;bytype[e.name]=(bytype[e.name] or 0)+1;"
         "local oks,v=pcall(function() return e.crafting_speed end);"
@@ -227,6 +235,8 @@ def find_line(
     request = {"surface": surface, "force": force, "recipe": recipe, "machine": machine,
                "exact_machine": exact_machine, "exclude_upgrade_ordered": exclude_upgrade_ordered,
                "include_ghosts": include_ghosts}
+    if exclude_positions:
+        request["exclude_positions"] = sorted(exclude_positions)
     try:
         raw = _sc(client, lua)
     except Exception as error:
