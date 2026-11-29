@@ -73,6 +73,13 @@ def _position(action):
     return action['position']['x'], action['position']['y']
 
 
+def _outlet_apron(manifest):
+    endpoint = manifest['endpoint']
+    if len(endpoint) == 2:
+        return ()
+    return tuple(_shift(endpoint, endpoint[2], distance) for distance in (1, 2))
+
+
 def _plan(actions):
     return {'surface': 'nauvis', 'force': 'player',
             'phases': [{'name': 'physical_science_feedstock', 'actions': actions}]}
@@ -409,6 +416,8 @@ def _pipe_routes(client, m, parents, reserved=None):
     reserved = reserved or {}
     base = m['plan']['phases'][0]['actions']
     bodies = set().union(*(entity_footprint_tiles(a) for a in base))
+    # The funded cell must leave a straight continuation for its consumer.
+    bodies.update(map(_tile, _outlet_apron(m)))
     owned_pipes = {tile for tile, name in reserved.items() if name == 'pipe'}
     pipes, taps = [], {}
     installed = set()
@@ -492,9 +501,7 @@ def _choose_manifest(client, item, consumer, near, parents, reserved):
     for centre, direction in candidates:
         m = _manifest(item, consumer, centre, direction, [])
         actions = m['plan']['phases'][0]['actions']
-        footprint = list(actions)
-        if item not in FLUIDS:
-            footprint.append(_ghost('transport-belt', _shift(m['endpoint'], direction, 1), direction=direction))
+        footprint = [*actions, *(_ghost('transport-belt', p, direction=direction) for p in _outlet_apron(m))]
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
         try:
@@ -773,8 +780,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked):
         states = _states(client, actions)
         unplaced = [a for a, t in zip(actions, targets, strict=True) if states[t] == 'unplaced']
         reserved = set().union(*(entity_footprint_tiles(a) for a in actions))
-        if item not in FLUIDS:
-            reserved.add(_tile(_shift(m['endpoint'], m['direction'], 1)))
+        reserved.update(map(_tile, _outlet_apron(m)))
         if unplaced:
             if m.get('taps'):
                 _check_petroleum_tap(client, m, parents, actions)

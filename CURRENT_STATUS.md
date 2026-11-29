@@ -442,3 +442,11 @@ The 3a06e407 continuation funded the four-pole bridge, finished all 109 green-sc
 ## 2026-11-29 16:13 IST — sulfur search reaches both verified fluids
 
 Dedicated fluid-only plants try source-side sites when the midpoint is cut off. A new petroleum branch can tap an installed pipe on the verified refinery segment. Its plan binds the tap and checks the joined extent before ghost submission. The paused Starship replay found a 283-placement packet with a projected 320 by 160 tile petroleum segment. The naive branch would occupy 325 tiles across it. Both route regressions fail on the old source. The focused suite passed 98 with one skip and the fast suite passed 2,201 with two skips. A fresh frozen Python runner activates the change. [Paused route](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-sulfur-tapped-probe-20261129-H3AkWZ/route-probe.json)
+
+## 2026-11-29 16:17 IST — Starship earns dedicated sulfur
+
+At 92991d96, bots installed the 283 funded targets. The powered plant completed 27 crafts, yielding 54 sulfur with three on the outlet belt. Its petroleum branch occupied the first tile in front of the outlet, blocking the chemical-science link. All 79 checkpoint payloads at tick 1403193 verified. Blue and purple output, lab consumption and MP4 gains stayed zero. The private unit and both listeners closed at zero global admission. [Paid factory and checkpoint](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-sulfur-20261129-NhqdS5/summary.json)
+
+## 2026-11-29 16:24 IST — feedstock pipes preserve the next belt connection
+
+Solid feedstock sources check two clear outlet tiles and reserve them through pipe routing, coverage and power planning. The archived sulfur replay routed petroleum around both tiles using four additional pipes and retained the 320 by 160 tile joined extent. The old code failed the new regression. The focused suite passed 82 checks and the fast gate passed 2,201 with two skips. The fix takes effect for new plans made by a fresh frozen Python runner. [Archive replay and checks](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/science-outlet-apron-JWyof2/)
