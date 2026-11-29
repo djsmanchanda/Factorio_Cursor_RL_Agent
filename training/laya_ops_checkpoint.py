@@ -13,6 +13,7 @@ import uuid
 from jsonschema import Draft7Validator
 from pathlib import Path
 from orchestrator import live_base
+from orchestrator.checkpoint_milestones import PredicateStatus
 from training.laya_guided_policy import LEGACY_ENCODER_VERSION
 from training.laya_policy_artifact import PolicyArtifact, model_pin, read_artifact
 from training.laya_saved_world import ROOT, file_hash, owned_root, verify_instance
@@ -39,6 +40,8 @@ CLASS_MODULES = ("orchestrator.checkpoint_milestones", "orchestrator.constructio
 
 
 def encode(value):
+    if isinstance(value, PredicateStatus):
+        return {"type": "predicate_status", "value": value.value}
     if dataclasses.is_dataclass(value):
         name = type(value).__module__ + "." + type(value).__name__
         if type(value).__module__ not in CLASS_MODULES:
@@ -60,6 +63,8 @@ def decode(value):
     if not isinstance(value, dict):
         return value
     kind, content = value["type"], value["value"]
+    if kind == "predicate_status":
+        return PredicateStatus(content)
     if kind == "map": return {decode(k): decode(v) for k, v in content}
     if kind in {"tuple", "list", "set", "frozenset"}:
         return {"tuple": tuple, "list": list, "set": set, "frozenset": frozenset}[kind](decode(v) for v in content)
