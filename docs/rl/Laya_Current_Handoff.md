@@ -4,6 +4,10 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 07:21 IST — dedicated plastic on Starship
+
+Guided Laya funded 377 placements for a plastic feed from its existing refinery. After 36,000 passive ticks all 372 pipes had installed and the chemical plant had made 16 bars. The exact controller resume funded a copper drill and belt toward advanced circuits. Its latest checkpoint is tick 996942. Four-pack consumption and MP4 gains were zero. Global admission remained closed and all six trial units cleared. [Factory, controller and cleanup evidence](../handoffs/2026-11-29-starship-paid-plastic.md)
+
 ## 2026-11-29 07:08 IST — Starship petroleum routing
 
 The compatible import at 0a29ae4d retained the first paid refinery and used a fresh controller. It funded a second installation and reached petroleum. The plastic route then failed 33 times in 84 decisions. Dedicated pack crafts, lab consumption and MP4 progress stayed at zero through tick 916393 and the subsequent 18,000 passive ticks. A span-aware route from the terminal geometry produced plastic on a separate prepared map. [Run and source lineage](../handoffs/2026-11-29-starship-blue.md) · [Prepared native fixture](../../data/laya-plastic-extent-20261129-CIGpZ6/facts.json)
