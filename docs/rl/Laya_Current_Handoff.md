@@ -4,6 +4,10 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 07:44 IST — Starship copper smelter closed
+
+A compatible import from the paid plastic factory reached tick 1022095 after 44 guided decisions. Bots installed all five copper-smelter targets. Its furnace made 100 plates, which stayed buffered behind an unpowered outlet inserter. Lab consumption and MP4 gains were zero. The copied-save prepare path omitted the import lineage field and excluded an otherwise eligible two-pole order. A menu replay on the same facts restored the order using standard mixed-runner lineage. All 47 payload hashes verified and all four listeners cleared. [Factory, import and cleanup evidence](../handoffs/2026-11-29-starship-paid-plastic-advance.md)
+
 ## 2026-11-29 07:25 IST — Miniship red-science continuation closed
 
 Miniship loaded the earned red-science world at tick 748569 with a fresh controller and seed 101810. It reached tick 842476 after 222 decisions. Red crafts rose from 27 to 36. The second outlet remained unbuilt, six labs consumed zero packs, and MP4 stayed at 0 of 2,000 units. Strict C6 and C6a held.
