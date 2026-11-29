@@ -113,6 +113,17 @@ def _load(session):
     return {"version": 2, "episode_id": session.episode_id, "rows": {}}
 
 
+def acknowledged_science_machines(session):
+    """Read exact assembler identities authorized by the episode's acknowledged packets."""
+    try:
+        rows = _load(session)["rows"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return frozenset()
+    return frozenset((item, a["entity"], _position(a)) for item, row in rows.items()
+                     for packet in row["packets"] if packet["ack"]
+                     for a in actions(packet["plan"]) if a.get("recipe") == item)
+
+
 def _name(value):
     return isinstance(value, str) and re.fullmatch("[a-z0-9][a-z0-9-]{0,99}", value) is not None
 
