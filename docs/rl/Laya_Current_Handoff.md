@@ -4,6 +4,12 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
+## 2026-11-29 07:25 IST — Miniship red-science continuation closed
+
+Miniship loaded the earned red-science world at tick 748569 with a fresh controller and seed 101810. It reached tick 842476 after 222 decisions. Red crafts rose from 27 to 36. The second outlet remained unbuilt, six labs consumed zero packs, and MP4 stayed at 0 of 2,000 units. Strict C6 and C6a held.
+
+The paid refinery completed 40 cycles. Bots installed 194 of 363 pipes for the plastic row. Seventeen retries reported a pending pipe from that row as a foreign supplier. The paused terminal reload reproduced the refusal and confirmed the route was incomplete. It verified 674 checkpoint files. The initial attempt stopped at decision 89 at the 512-sidecar limit, and the successful replay used the 2,048-file limit. All owned instances closed and released their listeners. Global admission remained at zero. [Factory and cleanup evidence](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-miniship-dedicated-progression-20261129-070423/result.json) · [Paused terminal verification](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-miniship-dedicated-progression-20261129-070423/retry-receipt/final-checkpoint.json)
+
 ## 2026-11-29 07:21 IST — dedicated plastic on Starship
 
 Guided Laya funded 377 placements for a plastic feed from its existing refinery. After 36,000 passive ticks all 372 pipes had installed and the chemical plant had made 16 bars. The exact controller resume funded a copper drill and belt toward advanced circuits. Its latest checkpoint is tick 996942. Four-pack consumption and MP4 gains were zero. Global admission remained closed and all six trial units cleared. [Factory, controller and cleanup evidence](../handoffs/2026-11-29-starship-paid-plastic.md)

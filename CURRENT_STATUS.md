@@ -394,3 +394,7 @@ One bounded diagnostic reloaded the tick-748569 C6 factory on integrated source 
 ## 2026-11-29 07:30 IST — petroleum verification during bot construction
 
 An unbuilt pipe appeared in Factorio's fluid neighbor list and caused the dedicated refinery verifier to report a foreign supplier. The verifier now traverses installed entities on the same surface and force. A native fixture based on the Starship elbow verified the existing refinery with 21 of 22 pipes installed, kept the downstream segment disconnected, and rejected a real foreign supplier once the final pipe connected it. All 13 focused tests passed. Use a freshly frozen Python runner to activate. [Native before and after](docs/handoffs/2026-11-29-starship-paid-plastic.md)
+
+## 2026-11-29 07:40 IST — Miniship checkpoint capacity
+
+The paid red-science continuation reached 36 crafts. Its terminal checkpoint at tick 842476 contained 656 invocation receipts totaling 1,345,318 bytes. The original cap refused receipt 513 in replay. The shared capture and restore cap is now 2,048 files with the existing 16 MiB byte bound. Replay verified the hashes of all 671 context files from the retained checkpoint. All 56 focused checks passed, including capture and restore of a 513-receipt generation. Start a fresh disposable Python runner to use the increased limit. [Archive replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-miniship-dedicated-progression-20261129-070423/checkpoint-bound-replay.json)
