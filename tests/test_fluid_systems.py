@@ -201,14 +201,19 @@ def test_network_purity_non_adjacent_different_fluids_ok():
 
 # --- validate_pipeline_span ---------------------------------------------------
 
-def test_pipeline_span_within_limit_ok():
-    validate_pipeline_span([(0, 0), (MAX_PIPELINE_SPAN - 1, 0)])
+def test_pipeline_span_matches_occupied_tiles_at_each_axis_boundary():
+    from itertools import product
 
-
-def test_pipeline_span_over_limit_raises():
-    with pytest.raises(ValueError):
-        validate_pipeline_span([(0, 0), (MAX_PIPELINE_SPAN, 0)])
-    validate_pipeline_span([(0, 0), (MAX_PIPELINE_SPAN, 0)], legacy_point_extent=True)
+    offsets = (0, MAX_PIPELINE_SPAN - 1, MAX_PIPELINE_SPAN, MAX_PIPELINE_SPAN + 1)
+    for legacy in (False, True):
+        options = {"legacy_point_extent": True} if legacy else {}
+        for step, dx, dy in product((-1, 1), offsets, offsets):
+            tiles = [(17, -23), (17 + step * dx, -23 - step * dy)]
+            if max(dx, dy) + int(not legacy) <= MAX_PIPELINE_SPAN:
+                validate_pipeline_span(tiles, **options)
+            else:
+                with pytest.raises(ValueError, match="Pipeline bounding box"):
+                    validate_pipeline_span(tiles, **options)
 
 
 def test_pipeline_span_over_limit_ok_with_pump():
