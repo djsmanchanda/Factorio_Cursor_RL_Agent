@@ -490,3 +490,7 @@ Frozen 9b8499d7 funded and submitted the 361-placement lab packet. The live nati
 ## 2026-11-29 19:22 IST — scope the mine census before the paid gear comparison
 
 Miniship's copied checkpoint had 9.375 iron plates/s of ready capacity against 18/s required for six gear assemblers. The shared mine scan treated dedicated science drills as unfinished collectors. Removing the nine verified owned drills from the paused census retained two complete six-drill shared mines and cleared five false waits. The dedicated ops foundation and extension now pass those exact drill exclusions to the shared planner. A fresh disposable Python runner activates the scope check. [Native census](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-miniship-mine-scope-20261129-soBq8K/evidence.json)
+
+## 2026-11-29 19:28 IST — gear comparison awaits common iron capacity
+
+The corrected Miniship runner passed the false pending-mine gate and reached collector and refinery siting. From both shared-mine reference points it found no off-ore iron refinery within the existing bounds. Ready capacity stayed at 9.375 of the required 18 plates/s. The paired arms remain unlaunched. Both common-preparation saves verified and all Miniship trial engines and ports cleared at zero global admission. [Paid preparation outcomes](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/gear-pair-readiness.json)
