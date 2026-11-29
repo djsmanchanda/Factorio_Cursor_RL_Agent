@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # decision; new breadth belongs in `deterministic_policy`, `slow`, or the
 # complete suite instead of silently lengthening every change.
 # The dedicated science modules and shared schema validator add one import check each.
-FAST_GATE_TEST_BUDGET = 2203
+FAST_GATE_TEST_BUDGET = 2216
 
 # Safety, isolation, contract, and smoke files the fast gate must never drop.
 _REQUIRED_FAST_FILES = {

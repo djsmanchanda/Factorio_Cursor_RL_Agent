@@ -2,6 +2,7 @@
 -- Purpose: Set and report force-specific research state without creating real-base forces.
 
 local shared = require("sandbox_shared")
+local science_telemetry = require("science_telemetry")
 local get_or_create_planner_force = shared.get_or_create_planner_force
 
 local function parse_force(payload)
@@ -59,6 +60,16 @@ local function parse_status_payload(json_text)
   return payload, nil
 end
 
+local function emit_report(path, json, payload)
+  local inline = type(payload) == "table" and payload.inline == true
+  if inline then
+    rcon.print("__RCON_JSON__:" .. json)
+  end
+  if not inline or (type(payload) == "table" and payload.write_file == true) then
+    helpers.write_file(path, json, false)
+  end
+end
+
 local function split_level_name(name)
   local stem, level_text = name:match("^(.*)%-(%d+)$")
   if not stem then
@@ -72,6 +83,56 @@ local function same_level_stem(name, stem)
     return true
   end
   return name:match("^(.*)%-%d+$") == stem
+end
+
+local function stem_candidates(force, stem)
+  -- Cache per-force ranged technology names by stem on Factorio userdata
+  -- tables so repeatable lookups avoid scanning ~250 technologies per call.
+  if type(force.technologies) == "userdata" then
+    local state = shared.ensure_storage()
+    state.research_stem_cache = state.research_stem_cache or {}
+    local ok_len, tech_count = pcall(function() return #force.technologies end)
+    local count_key = ok_len and tech_count or nil
+    local cached = state.research_stem_cache[force.name]
+    if not cached or cached.count ~= count_key then
+      local stems = {}
+      for name, technology in pairs(force.technologies) do
+        local prototype = technology.prototype
+        if prototype and prototype.max_level > prototype.level then
+          local tech_stem = split_level_name(name) or name
+          local bucket = stems[tech_stem]
+          if not bucket then
+            bucket = {}
+            stems[tech_stem] = bucket
+          end
+          table.insert(bucket, name)
+        end
+      end
+      cached = { count = count_key, stems = stems }
+      state.research_stem_cache[force.name] = cached
+    end
+    local names = cached.stems[stem]
+    if not names then
+      return {}
+    end
+    local entries = {}
+    for _, name in ipairs(names) do
+      local technology = force.technologies[name]
+      if technology then
+        table.insert(entries, technology)
+      end
+    end
+    return entries
+  end
+
+  local entries = {}
+  for name, technology in pairs(force.technologies) do
+    local prototype = technology.prototype
+    if same_level_stem(name, stem) and prototype.max_level > prototype.level then
+      table.insert(entries, technology)
+    end
+  end
+  return entries
 end
 
 local function resolve_research(force, requested_name)
@@ -90,10 +151,9 @@ local function resolve_research(force, requested_name)
   end
 
   local matches = {}
-  for name, technology in pairs(force.technologies) do
+  for _, technology in ipairs(stem_candidates(force, stem)) do
     local prototype = technology.prototype
-    if same_level_stem(name, stem)
-      and prototype.max_level > prototype.level
+    if prototype.max_level > prototype.level
       and prototype.level <= requested_level
       and requested_level <= prototype.max_level then
       table.insert(matches, technology)
@@ -203,7 +263,7 @@ commands.add_command("set_research", "Set a research target. Parameter: JSON {te
   end
 
   local json = helpers.table_to_json(report)
-  helpers.write_file("factorio_mod/research_reports/research_" .. game.tick .. ".json", json, false)
+  emit_report("factorio_mod/research_reports/research_" .. game.tick .. ".json", json, payload)
 end)
 
 local function science_packs_for(technology)
@@ -277,12 +337,15 @@ local function split_requested_name(name)
   return stem, level
 end
 
-local function build_research_options(force_name)
+local function build_research_options(force_name, canonical_filter)
   local force = get_or_create_planner_force(force_name)
   local options = {}
   local seen = {}
 
   local function add_option(technology, requested_name, state)
+    if canonical_filter and technology.name ~= canonical_filter then
+      return
+    end
     if seen[requested_name] then
       return
     end
@@ -297,7 +360,12 @@ local function build_research_options(force_name)
     })
   end
 
-  for _, technology in pairs(force.technologies) do
+  local tech_source = force.technologies
+  if canonical_filter then
+    local only = force.technologies[canonical_filter]
+    tech_source = only and { [canonical_filter] = only } or {}
+  end
+  for _, technology in pairs(tech_source) do
     local prototype = technology.prototype
     if technology.enabled then
       if prototype.max_level > prototype.level and technology.level < prototype.max_level then
@@ -388,7 +456,7 @@ commands.add_command("research_status", "Export research state. Parameter: optio
   end
   local suffix = status.request_id or tostring(game.tick)
   local path = "factorio_mod/research_reports/research_status_" .. suffix .. ".json"
-  helpers.write_file(path, json, false)
+  emit_report(path, json, payload)
 end)
 
 commands.add_command("research_options", "List open research targets. Parameter: optional JSON {force?}.", function(command)
@@ -414,5 +482,87 @@ commands.add_command("research_options", "List open research targets. Parameter:
   json = json:gsub('"research_queue":{}', '"research_queue":[]')
   json = json:gsub('"options":{}', '"options":[]')
   local path = "factorio_mod/research_reports/research_options_" .. game.tick .. ".json"
-  helpers.write_file(path, json, false)
+  emit_report(path, json, payload)
+end)
+
+local function parse_bundle_payload(json_text)
+  local payload, err = parse_status_payload(json_text)
+  if err then
+    return nil, err
+  end
+  if type(payload.surface) ~= "string" or payload.surface == "" then
+    return nil, "Research-bundle payload must include a non-empty surface"
+  end
+  if type(payload.force) ~= "string" or payload.force == "" then
+    return nil, "Research-bundle payload must include a non-empty force"
+  end
+  if type(payload.technology) ~= "string" or payload.technology == "" then
+    return nil, "Research-bundle payload must include a non-empty technology"
+  end
+  return payload, nil
+end
+
+local function build_research_bundle(payload)
+  local research = build_research_status(payload.force, payload.technology, payload.request_id)
+  research.ok = true
+  local science = science_telemetry.build_status({
+    surface = payload.surface,
+    force = payload.force,
+  })
+  local canonical = research.technology and research.technology.canonical_name or nil
+  local canonical_filter = (payload.filter_canonical ~= false) and canonical or nil
+  local options = build_research_options(payload.force, canonical_filter)
+  options.ok = true
+  local force = get_or_create_planner_force(payload.force)
+  local tech_proto = canonical and force.technologies[canonical] or nil
+  local lab_proto = prototypes and prototypes.entity and prototypes.entity.lab or nil
+  local lab_speed = lab_proto and lab_proto.get_researching_speed
+    and lab_proto.get_researching_speed("normal") or nil
+  local capacity = {
+    tick = game.tick,
+    force = force.name,
+    canonical = canonical,
+    unit_energy = tech_proto and tech_proto.research_unit_energy or nil,
+    lab_speed = lab_speed,
+    speed_bonus = force.laboratory_speed_modifier,
+  }
+  return {
+    ok = true,
+    tick = game.tick,
+    research = research,
+    science = science,
+    options = options,
+    capacity = capacity,
+  }
+end
+
+commands.add_command("research_bundle", "Export research, science, options, and capacity in one call. Parameter: JSON {surface,force,technology}.", function(command)
+  local payload, parse_err = parse_bundle_payload(command.parameter)
+  local bundle = { tick = game.tick, ok = false }
+  if parse_err then
+    bundle.error = parse_err
+  else
+    local ok, result = pcall(function()
+      return build_research_bundle(payload)
+    end)
+    if ok then
+      bundle = result
+    else
+      bundle.error = tostring(result)
+    end
+  end
+
+  local json = helpers.table_to_json(bundle)
+  if bundle.ok then
+    json = json:gsub('"research_queue":{}', '"research_queue":[]')
+    json = json:gsub('"options":{}', '"options":[]')
+    json = json:gsub('"queue":{}', '"queue":[]')
+    json = json:gsub('"entries":{}', '"entries":[]')
+    if science_telemetry.NULL_CURRENT_SENTINEL then
+      json = json:gsub('"' .. science_telemetry.NULL_CURRENT_SENTINEL .. '"', "null")
+    end
+  end
+  local suffix = (payload and payload.request_id) or tostring(game.tick)
+  local path = "factorio_mod/research_reports/research_bundle_" .. suffix .. ".json"
+  emit_report(path, json, payload)
 end)

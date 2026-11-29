@@ -286,3 +286,34 @@ def test_symlink_cannot_change_invocation_ownership(tmp_path):
     (destination / inv.directory.name).symlink_to(inv.directory, target_is_directory=True)
     with pytest.raises(ReadbackRequired):
         Invocations(destination, 'episode')
+
+
+def test_submit_handles_inline_dict_acknowledgement_and_capture_submissions(tmp_path):
+    inv = Invocations(tmp_path, 'episode')
+    record = inv.begin('starter', {})
+    ack = {'ok': True, 'tick': 777, 'failed_placements': 0, 'recipe_failures': 0, 'placed_entities': 1}
+    returned = inv.submit(record, lambda *_a, **_kw: ack, {'allowed': True}, PLAN)
+    assert returned is ack
+    entry = record['submissions'][0]
+    assert entry['dispatch'] == 'returned'
+    assert entry['receipt'] == 'inline:777'
+    assert entry['report'] == {'ok': True, 'tick': 777, 'failed_placements': 0, 'recipe_failures': 0}
+
+    # Reopening from disk validates via decode_record and preserves compact ack.
+    reopened = Invocations(tmp_path, 'episode')
+    plans = list(reopened.returned_plans())
+    assert len(plans) == 1
+    assert plans[0]['report'] == {'ok': True, 'tick': 777, 'failed_placements': 0, 'recipe_failures': 0}
+
+    # capture_submissions also wraps build_layout_inline when present and restores it.
+    inline_calls = []
+    def build_inline(auth, selected):
+        inline_calls.append(selected)
+        return {'ok': True, 'tick': 888, 'failed_placements': 0, 'recipe_failures': 0}
+    bridge = SimpleNamespace(build_layout=lambda *a: tmp_path / 'x.json', build_layout_inline=build_inline)
+    rec2 = inv.begin('foundation', {})
+    with inv.capture_submissions(rec2, bridge):
+        bridge.build_layout_inline({'allowed': True}, PLAN)
+    assert bridge.build_layout_inline is build_inline
+    assert len(inline_calls) == 1
+    assert rec2['submissions'][0]['report']['tick'] == 888

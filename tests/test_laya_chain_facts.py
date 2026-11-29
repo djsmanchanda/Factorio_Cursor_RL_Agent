@@ -141,3 +141,45 @@ def test_fluid_shortages_do_not_displace_solid_produce_options():
     ids = {option["option_id"] for option in compile_options(board, results, filter_fluid_shortages=True)["options"]}
     assert "op.produce.iron-gear-wheel" in ids
     assert "op.produce.water" not in ids
+
+
+def test_shared_candidates_gate_on_observed_upstream_furnace_capacity():
+    from planners.recipe_data import LINE_RECIPES
+    from training.laya_chain_facts import shared_intermediate_candidates, shared_intermediate_upstream_blocks
+
+    recipes = {}
+    for item in ("iron-plate", "iron-gear-wheel", "transport-belt"):
+        spec = LINE_RECIPES[item]
+        recipes[item] = {
+            "enabled": True,
+            "energy_ticks": int(spec["craft_time"] * 60),
+            "machine_speeds": (
+                {"electric-furnace": 2.0}
+                if spec["machine"] == "electric-furnace"
+                else {"assembling-machine-1": 0.5, "assembling-machine-2": 0.75}
+            ),
+            "products": [{"name": item, "type": "item", "amount": spec.get("product_amount", 1), "probability": 1}],
+            "ingredients": [{"name": ing, "type": "item", "amount": amt}
+                            for ing, amt in zip(spec["ingredients"], spec["amounts"])],
+        }
+    board = {"needs": [{"item": "transport-belt", "goal_required_per_s": 5.0}]}
+    # 6 furnaces = 3.75/s < 18.0/s needed for 6-AM2 iron-gear-wheel -> gated on needs_extend.
+    furnaces_6 = [{"name": "electric-furnace", "recipe": "iron-plate", "unit_number": 100 + i,
+                   "products_finished": 10, "status": "working"} for i in range(6)]
+    gears_1 = [{"name": "assembling-machine-1", "recipe": "iron-gear-wheel", "unit_number": 1,
+                "products_finished": 10, "status": "working"}]
+    facts_short = {"surface": "nauvis", "force": "player", "tick": 1000,
+                   "recipe_observations": recipes, "machines": furnaces_6 + gears_1}
+    assert shared_intermediate_candidates(board, facts_short, None, [], {}, []) == {}
+    blocks = shared_intermediate_upstream_blocks(board, facts_short, None, [], {}, [])
+    assert blocks["iron-gear-wheel"]["reason"] == "needs_extend"
+    assert blocks["iron-gear-wheel"]["available_upstream_per_s"] == pytest.approx(3.75)
+    assert blocks["iron-gear-wheel"]["required_upstream_per_s"] == pytest.approx(18.0)
+
+    # 30 furnaces (working + full_output) = 18.75/s >= 18.0/s -> unblocked!
+    furnaces_30 = [{"name": "electric-furnace", "recipe": "iron-plate", "unit_number": 200 + i,
+                    "products_finished": 10, "status": "full_output" if i < 10 else "working"} for i in range(30)]
+    facts_ready = {**facts_short, "machines": furnaces_30 + gears_1}
+    ready = shared_intermediate_candidates(board, facts_ready, None, [], {}, [])
+    assert "iron-gear-wheel" in ready
+    assert ready["iron-gear-wheel"]["available_upstream_per_s"] == pytest.approx(18.75)

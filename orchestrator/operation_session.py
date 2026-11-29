@@ -31,12 +31,16 @@ from __future__ import annotations
 
 import copy
 import functools
+import hashlib
 from contextlib import nullcontext
 from dataclasses import asdict, fields
 import json
+import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+
+from jsonschema import Draft7Validator, ValidationError
 
 from orchestrator import autonomous_builder as ab
 from orchestrator import construction_coverage, mall_control, operation_facts
@@ -50,11 +54,151 @@ from orchestrator.parts_mall import MaterialShortage
 from orchestrator.work_state import WorkStateSignal
 from orchestrator.operation_invocations import Invocations, ReadbackRequired
 from orchestrator import session_semantics
-from orchestrator.session_config import OperationSessionConfig, active_session_config, use_session_config
+from orchestrator.session_config import (
+    OperationSessionConfig,
+    active_session_config,
+    clamp_game_speed,
+    scaled_wait_seconds,
+    use_session_config,
+)
 from tools.rcon_client import RconClient
 
 SURFACE, FORCE = "nauvis", "player"
 PROFILE = "reduced-v1"  # no seed stock: every construction item is produced in the world
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_OIL_TX_SCHEMA_PATH = _REPO_ROOT / "schemas" / "oil_transaction.schema.json"
+_SCHEMA_VALIDATOR_CACHE: dict[Path, tuple[int, dict, Draft7Validator]] = {}
+_OIL_TX_CACHE: dict[Path, tuple[tuple[int, int, int, tuple[tuple[str, str], ...]], dict]] = {}
+
+
+def load_cached_schema_validator(schema_path: Path) -> tuple[int, dict, Draft7Validator]:
+    """Load and compile one JSON schema once per ``(resolved_path, mtime_ns)``."""
+    resolved = Path(schema_path).resolve()
+    mtime_ns = resolved.stat().st_mtime_ns
+    cached = _SCHEMA_VALIDATOR_CACHE.get(resolved)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached
+    schema = json.loads(resolved.read_text(encoding="utf-8"))
+    validator = Draft7Validator(schema)
+    entry = (mtime_ns, schema, validator)
+    _SCHEMA_VALIDATOR_CACHE[resolved] = entry
+    return entry
+
+
+def _load_oil_transaction_cached(store) -> dict | None:
+    """Load and validate an oil transaction using the cached schema validator."""
+    from orchestrator.oil_transaction import OilTransactionError, OilTransactionStore, _encoded
+
+    if type(store).load is not OilTransactionStore.load:
+        return store.load()
+    path = getattr(store, "path", None)
+    if not isinstance(path, Path):
+        return store.load()
+    if not path.exists():
+        return None
+    try:
+        tx_stat = path.stat()
+        schema_mtime_ns, _schema, validator = load_cached_schema_validator(_OIL_TX_SCHEMA_PATH)
+        identity = dict(store.identity)
+        cache_key = path.resolve()
+        sig = (tx_stat.st_mtime_ns, tx_stat.st_size, schema_mtime_ns, tuple(sorted(identity.items())))
+        cached = _OIL_TX_CACHE.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            return copy.deepcopy(cached[1])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        validator.validate(data)
+        if data["identity"] != identity:
+            raise OilTransactionError("Oil transaction identity mismatch")
+        digest = hashlib.sha256(_encoded(data["intent"]).encode()).hexdigest()
+        if digest != data["intent_sha256"]:
+            raise OilTransactionError("Oil transaction intent checksum mismatch")
+        _OIL_TX_CACHE[cache_key] = (sig, copy.deepcopy(data))
+        return data
+    except OilTransactionError:
+        raise
+    except (OSError, ValueError, TypeError, ValidationError) as error:
+        raise OilTransactionError(f"Invalid oil transaction {path}: {error}") from error
+
+
+def _build_layout_report(bridge, authorization: dict, plan: dict) -> dict:
+    """Dispatch via inline layout when available, falling back cleanly for mock bridges."""
+    dispatch = getattr(bridge, "build_layout_inline", None)
+    report_or_path = dispatch(authorization, plan) if callable(dispatch) else bridge.build_layout(authorization, plan)
+    return load_json(report_or_path)
+
+
+def _pending_construction_items_from_ghosts(
+    ghosts: Sequence[Sequence[object]], exclude: Sequence[tuple[str, tuple[float, float]]] = (),
+) -> dict[str, int]:
+    from planners.infrastructure_geometry import native_construction_position
+
+    excluded = {
+        (name, f"{pos[0]:.6f}:{pos[1]:.6f}")
+        for name, raw_pos in exclude
+        for pos in (native_construction_position(name, *raw_pos),)
+    }
+    counts: dict[str, int] = {}
+    for ghost_name, gx, gy, item_name, count in ghosts:
+        if excluded and (str(ghost_name), f"{float(gx):.6f}:{float(gy):.6f}") in excluded:
+            continue
+        item_key = str(item_name)
+        counts[item_key] = counts.get(item_key, 0) + int(count)
+    return counts
+
+
+def _oil_placement_plan(transaction: Mapping) -> tuple[list[dict], list[tuple[bool, str, float, float]], list[tuple[str, list[tuple[bool, str, float, float]]]]]:
+    from planners.infrastructure_geometry import native_construction_position
+
+    placements: dict[tuple[bool, str, float, float], dict] = {}
+    packet_keys: list[tuple[str, list[tuple[bool, str, float, float]]]] = []
+    for packet_name, packet in transaction["intent"]["packets"]:
+        keys: list[tuple[bool, str, float, float]] = []
+        for phase in packet.get("phases", ()):
+            for action in phase.get("actions", ()):
+                kind = action.get("action_type")
+                if kind not in {"place_entity", "place_ghost", "place_tile_ghost"}:
+                    continue
+                tile = kind == "place_tile_ghost"
+                name = action["tile" if tile else "entity"]
+                x, y = action["position"]["x"], action["position"]["y"]
+                if not tile:
+                    x, y = native_construction_position(name, x, y)
+                key = (tile, name, float(x), float(y))
+                placements[key] = {"tile": tile, "name": name, "x": x, "y": y}
+                keys.append(key)
+        packet_keys.append((packet_name, keys))
+    return list(placements.values()), list(placements.keys()), packet_keys
+
+
+def _status_counts_from_keys(
+    keys: Sequence[tuple[bool, str, float, float]], state_map: Mapping[tuple[bool, str, float, float], str],
+) -> dict[str, dict[str, int]]:
+    result = {key: {} for key in ("required", "installed", "pending", "unplaced", "remaining")}
+    for key in keys:
+        name = key[1]
+        state = state_map[key]
+        for bucket in ("required", state) + (() if state == "installed" else ("remaining",)):
+            result[bucket][name] = result[bucket].get(name, 0) + 1
+    return result
+
+
+class _BundleReadClient:
+    """Serve already-fetched surveys from one batched Lua snapshot without extra RCON calls."""
+
+    def __init__(self, client, bundle: Mapping, loans_raw: str) -> None:
+        self._client = client
+        self._bundle = bundle
+        self._loans_raw = loans_raw
+
+    def command(self, text: str) -> str:
+        if "row.requesters={};for _,dx in ipairs({-3,3})" in text and "if r or false then" in text:
+            return json.dumps(self._bundle["mall_gates"])
+        if "mode==nil or mode=='passive-provider' or mode=='storage'" in text:
+            return ",".join(f"{k}={v}" for k, v in self._bundle["transferable"].items())
+        if "local prefix='mall-bootstrap:'" in text:
+            return self._loans_raw
+        return self._client.command(text)
 
 
 # What each operation promises when it returns normally (training/laya_ops_runner reads ``code``):
@@ -208,6 +352,9 @@ class DeterministicSession:
     main_geometry_safety_enabled = False
     main_full_semantics_enabled = False
     main_behavior_overrides_enabled: tuple[str, ...] = ()
+    # Fast-execution & game-speed controls (session_config); default off / 1.0x.
+    fast_execution_enabled = False
+    game_speed = 1.0
 
     def __init__(self, root: Path, *, goal_item: str = "automation-science-pack",
                  reference_point: tuple[float, float] = (0.0, 0.0), emit: Callable[[str], None] = print,
@@ -215,8 +362,12 @@ class DeterministicSession:
                  capture_capability_facts: bool = False,
                  main_session_integrate_semantics: bool = True,
                  main_geometry_safety: bool = False, main_full_semantics: bool = False,
-                 main_behavior_overrides: Sequence[str] = ()) -> None:
+                 main_behavior_overrides: Sequence[str] = (),
+                 fast_execution: bool = False, game_speed: float = 1.0) -> None:
         import json
+        if not isinstance(fast_execution, bool):
+            raise TypeError(f"expected bool fast_execution, got {type(fast_execution).__name__}")
+        clamped_speed = clamp_game_speed(game_speed)
         if origin_episode_id is not None:  # reject an unsafe restored identity before any session I/O
             from orchestrator.checkpoint_restart_state import validate_episode_id
             validate_episode_id(origin_episode_id)
@@ -234,6 +385,8 @@ class DeterministicSession:
         self.main_geometry_safety_enabled = bool(main_geometry_safety)
         self.main_full_semantics_enabled = bool(main_full_semantics)
         self.main_behavior_overrides_enabled = main_behavior_overrides
+        self.fast_execution_enabled = fast_execution
+        self.game_speed = clamped_speed
         self.stock_networks = lambda: None
         ab._BOOTSTRAP_DISTRICT_LEDGER = BootstrapDistrictLedger(
             self.script_output, episode_id=self.episode_id, surface=SURFACE, force=FORCE, bootstrap_profile=PROFILE)
@@ -252,6 +405,8 @@ class DeterministicSession:
         except ReadbackRequired:
             return  # Keep read-only observation available; no constructor maintenance.
         self.bridge.operation_invocations = self.invocations
+        if clamped_speed != 1.0 and hasattr(self.bridge, "set_game_speed"):
+            self.bridge.set_game_speed(clamped_speed)
         # One seam for the merged-main-only builder behaviours: inside this
         # operation session they follow integrate's semantics (default on, so
         # the decision layer sees the options, batches and construction it was
@@ -432,9 +587,15 @@ class DeterministicSession:
     @property
     def config(self) -> OperationSessionConfig:
         """The ``<field>_enabled`` settings as one frozen value, re-read at each scoped call."""
-        return OperationSessionConfig(**{
-            field.name: (tuple if isinstance(field.default, tuple) else bool)(getattr(self, f"{field.name}_enabled"))
-            for field in fields(OperationSessionConfig)})
+        return OperationSessionConfig(
+            fast_execution=bool(getattr(self, "fast_execution_enabled", False) or getattr(self, "fast_execution", False)),
+            game_speed=clamp_game_speed(getattr(self, "game_speed", 1.0)),
+            **{
+                field.name: (tuple if isinstance(field.default, tuple) else bool)(getattr(self, f"{field.name}_enabled"))
+                for field in fields(OperationSessionConfig)
+                if field.name not in {"fast_execution", "game_speed"}
+            },
+        )
 
     @_scoped
     def run(self, operation: str, **params) -> dict:
@@ -528,7 +689,8 @@ class DeterministicSession:
         if not read_only:
             return True
         last = getattr(self, "_last_chest_cap_refresh", None)
-        if last is None or time.monotonic() - last >= 10.0:
+        interval = scaled_wait_seconds(10.0)
+        if last is None or time.monotonic() - last >= interval:
             return True
         wired = {key[3] for key in ab._MALL_REFRESH_SIGNATURES if len(key) >= 4 and key[0] == "chest_gate"}
         return not (set(ab._MALL_RECIPE_ANCHORS) <= wired)
@@ -583,42 +745,426 @@ class DeterministicSession:
                 option["operation_preview"] = preview
         return menu
 
-    @_scoped
-    def economics(self) -> dict:
-        """Read-only mall facts; failed components stay null, independently of other surveys."""
+    def _query_live_bundle(
+        self, *, oil_placements: Sequence[dict] = (), draw_items: Sequence[str] = (),
+    ) -> dict | None:
+        """Collect all per-decision read-only RCON surveys in a single Lua ``/sc`` call."""
+        if not callable(getattr(self.client, "command", None)):
+            return None
+        from orchestrator.live_base import lua_string, run_silent_command
+        from orchestrator.mall_bootstrap import _LOAN_PREFIX
+
+        placements_json = json.dumps(list(oil_placements), separators=(",", ":"), allow_nan=False)
+        draws_json = json.dumps(list(draw_items), separators=(",", ":"), allow_nan=False)
+        lua = (
+            f"local s=game.surfaces[{lua_string(SURFACE)}];local f=game.forces[{lua_string(FORCE)}];"
+            "if not s or not f then rcon.print('') return end;"
+            "local out={tick=game.tick,"
+            "built_network=s.count_entities_filtered{force=f,type={'electric-pole','roboport'}}};"
+            "local tr,av={},{};"
+            "for _,c in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
+            "local mode=nil;pcall(function() mode=c.prototype.logistic_mode end);"
+            "local is_tr=(mode==nil or mode=='passive-provider' or mode=='storage');"
+            "local inv=c.get_inventory(defines.inventory.chest);"
+            "if inv then for _,it in pairs(inv.get_contents()) do "
+            "av[it.name]=(av[it.name] or 0)+it.count;"
+            "if is_tr then tr[it.name]=(tr[it.name] or 0)+it.count end end end end;"
+            "out.transferable=tr;out.available=av;"
+            "local ghosts={};"
+            "for _,g in pairs(s.find_entities_filtered{type='entity-ghost',force=f}) do "
+            "local items=g.ghost_prototype.items_to_place_this;local item=items and items[1];"
+            "if item then ghosts[#ghosts+1]={g.ghost_name,g.position.x,g.position.y,item.name,item.count or 1} end end;"
+            "out.ghosts=ghosts;"
+            "local gates={};"
+            "for _,e in pairs(s.find_entities_filtered{type='assembling-machine',force=f}) do "
+            "local r=e.get_recipe();local b=e.get_control_behavior();"
+            "if r then "
+            "local row={entity=e.name,unit_number=e.unit_number,recipe=r.name,"
+            "surface=s.name,force=e.force.name,position={e.position.x,e.position.y},circuit_enabled=true};"
+            "if b then local ok,v=pcall(function() return b.circuit_enable_disable end);"
+            "if ok and type(v)=='boolean' then row.circuit_enabled=v end;"
+            "if b.connect_to_logistic_network==false then row.gate=false end;"
+            "local c=b.logistic_condition;c=c and (c.condition or c);"
+            "if b.connect_to_logistic_network==true and c and c.first_signal and "
+            "(not c.first_signal.type or c.first_signal.type=='item') and "
+            "(not c.first_signal.quality or c.first_signal.quality=='normal') and "
+            "not c.second_signal and c.constant then "
+            "row.gate={signal=c.first_signal.name,comparator=c.comparator,constant=c.constant} end end;"
+            "row.requesters={};for _,dx in ipairs({-3,3}) do "
+            "local p={e.position.x+dx,e.position.y};"
+            "local chest=s.find_entities_filtered{position=p,radius=0.01,name='requester-chest',limit=1}[1];"
+            "if chest then local groups={};local sections=chest.get_logistic_sections();"
+            "if sections then for _,section in pairs(sections.sections) do "
+            "if section.valid and section.group and section.group~='' then groups[#groups+1]=section.group end end end;"
+            "table.sort(groups);row.requesters[#row.requesters+1]={position=p,unit_number=chest.unit_number,"
+            "force=chest.force.name,groups=groups} end end;"
+            "gates[#gates+1]=row end end;"
+            "out.mall_gates=gates;"
+            "local status_names={};for k,v in pairs(defines.entity_status) do status_names[v]=k end;"
+            "local function machine_at(x,y) local e=s.find_entities_filtered{position={x,y},"
+            "radius=0.01,force=f,type='assembling-machine',limit=1}[1] "
+            "or s.find_entities_filtered{position={x,y},radius=0.4,force=f,limit=1}[1];"
+            "if not e then return '-', 'missing', nil end;"
+            "local ok,r=pcall(function() return e.get_recipe() end);"
+            "local name=e.type=='entity-ghost' and e.ghost_name or e.name;"
+            "local st=status_names[e.status] or 'unknown';local n=nil;"
+            "local ok1,x1=pcall(function() return e.products_finished end);if ok1 and x1 then n=x1*1000 end;"
+            "local ok2,y1=pcall(function() return e.mining_progress end);if ok2 and y1 then n=(n or 0)+y1 end;"
+            "local ok3,z1=pcall(function() return e.crafting_progress end);if ok3 and z1 then n=(n or 0)+z1 end;"
+            "return name..','..(ok and r and r.name or '-')..','..(e.unit_number or '-'), st, n end;"
+            f"local loans={{}};local prefix={lua_string(_LOAN_PREFIX)};"
+            "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
+            "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
+            "if ok and sections then for _,section in pairs(sections.sections) do "
+            "local g=section.group or '';if string.sub(g,1,#prefix)==prefix then "
+            "local slot=section.get_slot(1);"
+            "local ls,lst,lp=machine_at(c.position.x-3,c.position.y);"
+            "local rs,rst,rp=machine_at(c.position.x+3,c.position.y);"
+            "loans[#loans+1]={raw=g..'|'..c.position.x..'|'..c.position.y..'|'..ls..'|'..rs..'|'.."
+            "(slot and slot.value and 'active' or 'releasing')..'|'..(c.unit_number or '-'),"
+            "ls=lst,lp=lp,rs=rst,rp=rp,x=c.position.x,y=c.position.y} end end end end;"
+            "out.loans=loans;"
+            f"local oil_req=helpers.json_to_table({lua_string(placements_json)});"
+            "if oil_req and #oil_req>0 then local oil_states={};"
+            "for _,a in ipairs(oil_req) do local p={x=a.x,y=a.y};local state='unplaced';"
+            "if a.tile then if s.get_tile(p).name==a.name then state='installed' "
+            "elseif #s.find_entities_filtered{type='tile-ghost',ghost_name=a.name,position=p,force=f}>0 "
+            "then state='pending' end else "
+            "for _,e in pairs(s.find_entities_filtered{name=a.name,position=p,radius=0.05,force=f}) do "
+            "if e.type~='entity-ghost' and math.abs(e.position.x-a.x)<0.01 and math.abs(e.position.y-a.y)<0.01 "
+            "then state='installed';break end end;"
+            "if state~='installed' then for _,g in pairs(s.find_entities_filtered{"
+            "type='entity-ghost',ghost_name=a.name,position=p,radius=0.05,force=f}) do "
+            "if math.abs(g.position.x-a.x)<0.01 and math.abs(g.position.y-a.y)<0.01 "
+            "then state='pending';break end end end end;"
+            "oil_states[#oil_states+1]=state end;out.oil_states=oil_states end;"
+            f"local draw_req=helpers.json_to_table({lua_string(draws_json)});"
+            "if draw_req and #draw_req>0 then local want={};for _,n in ipairs(draw_req) do want[n]=0 end;"
+            "for _,e in pairs(s.find_entities_filtered{name={'requester-chest','buffer-chest'},force=f}) do "
+            "local ok,sections=pcall(function() return e.get_logistic_sections() end);"
+            "if ok and sections then for _,section in pairs(sections.sections) do "
+            "for i=1,section.filters_count do local slot=section.get_slot(i);"
+            "if slot and slot.value then local name=slot.value.name or slot.value;"
+            "if want[name]~=nil then want[name]=want[name]+(tonumber(slot.min) or 0) end end end end end end;"
+            "for k,v in pairs(want) do want[k]=math.ceil(v) end;out.requester_draws=want end;"
+            "rcon.print(helpers.table_to_json(out))"
+        )
+        try:
+            raw = run_silent_command(self.client, lua).strip()
+            if not raw.startswith("{"):
+                return None
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict) or type(parsed.get("tick")) is not int:
+                return None
+        except Exception:
+            return None
+        for array_key in ("ghosts", "mall_gates", "loans", "oil_states"):
+            if parsed.get(array_key) == {}:
+                parsed[array_key] = []
+        for map_key in ("transferable", "available", "requester_draws"):
+            if isinstance(parsed.get(map_key), list):
+                parsed[map_key] = {}
+            elif isinstance(parsed.get(map_key), dict):
+                parsed[map_key] = {str(k): int(v) for k, v in parsed[map_key].items()}
+        return parsed
+
+    def _loans_and_health_from_bundle(self, bundle: Mapping) -> tuple[tuple, dict, dict, str]:
+        from orchestrator.mall_bootstrap import _ASSEMBLER_TIERS, MallBootstrapLoan, parse_bootstrap_loan_group
+
+        loans: list[MallBootstrapLoan] = []
+        statuses: dict[tuple[float, float], str] = {}
+        counters: dict[tuple[float, float], float] = {}
+        raw_entries: list[str] = []
+        for row in bundle.get("loans") or ():
+            record = row["raw"]
+            raw_entries.append(record)
+            parts = record.split("|")
+            group, raw_x, raw_y, left_state, right_state = parts[:5]
+            releasing = len(parts) > 5 and parts[5] == "releasing"
+
+            def _parse_side_state(state: str) -> tuple[str, str, int | None]:
+                if "," in state:
+                    machine, recipe, *units = state.split(",", 2)
+                    if machine in _ASSEMBLER_TIERS:
+                        unit = int(units[0]) if units and units[0].isdigit() else None
+                        return machine, recipe, unit
+                    return "assembling-machine-1", recipe, None
+                return "assembling-machine-1", state, None
+
+            left_machine, left_recipe, left_unit = _parse_side_state(left_state)
+            right_machine, right_recipe, right_unit = _parse_side_state(right_state)
+            parsed = parse_bootstrap_loan_group(group)
+            if parsed is None:
+                continue
+            (
+                original, target, count, spare, side, step, step_target, baseline,
+                required, minimum, completed,
+            ) = parsed
+            current = left_recipe if side == "left" else right_recipe
+            if releasing and current not in {"-", original, step or target}:
+                continue
+            loan = MallBootstrapLoan(
+                original_recipe=original,
+                target_item=target,
+                target_count=count,
+                spare_target_count=spare,
+                side=side,
+                requester_position=(float(raw_x), float(raw_y)),
+                current_recipe=current,
+                step_recipe=step,
+                step_target_count=step_target,
+                step_baseline_finished=baseline,
+                step_required_crafts=required,
+                step_minimum_crafts=minimum,
+                completed_step_targets=completed,
+                machine_name=left_machine if side == "left" else right_machine,
+                releasing=releasing,
+                observed_group=group,
+                machine_unit=left_unit if side == "left" else right_unit,
+                requester_unit=int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
+            )
+            loans.append(loan)
+            pos = loan.machine_position
+            statuses[pos] = row["ls"] if side == "left" else row["rs"]
+            prog = row["lp"] if side == "left" else row["rp"]
+            if prog is not None:
+                counters[pos] = float(prog)
+        return tuple(loans), statuses, counters, ";".join(raw_entries)
+
+    def _observe_loans_from_bundle(self, bundle: Mapping, loans: tuple, statuses: Mapping, counters: Mapping) -> list[dict]:
+        from orchestrator.mall_reconciliation import identity, ready_reason
+        from planners.recipe_data import LINE_RECIPES
+
         ledger = ab._MATERIAL_RESERVATION_LEDGER
-        projects = None if ledger is None else {}
-        if ledger is not None:
-            for project in ledger.projects.values():
-                if ledger._active(project):
-                    missing = {i: n - project.reserved.get(i, 0) for i, n in project.required.items()
-                               if project.reserved.get(i, 0) < n}
-                    projects[project.project_id] = {"state": project.state, "reserved": dict(project.reserved),
-                                                  "missing": missing, "target_item": project.target_item,
-                                                  "required": dict(project.required), "active": True}
-        # Admission's own budget read, with failed telemetry kept unknown: admission
-        # falls back to the pre-AC cap, an observation must not report that as capacity.
-        budget = ab.observe_mall_slot_budget(self.client, SURFACE, FORCE, conservative=False)
+        revision = None if ledger is None else ledger.revision
+        tick = bundle["tick"]
+        actual_base = bundle["available"]
+        spendable = bundle["transferable"]
+        observed = []
+        for loan in loans:
+            counter = counters.get(loan.machine_position)
+            finished = int(counter // 1000) if counter is not None else None
+            crafts = (
+                finished - loan.step_baseline_finished
+                if finished is not None and loan.step_baseline_finished is not None
+                and loan.current_recipe == loan.step_recipe else None
+            )
+            fact = {
+                "lender": loan.original_recipe, "making": loan.target_item, "target": loan.target_count,
+                "owner": ab._material_project_id(loan.target_item),
+                "requester_position": list(loan.requester_position), "side": loan.side,
+                "current_recipe": loan.current_recipe, "production_target": loan.production_target,
+                "step_recipe": loan.step_recipe, "step_target": loan.step_target_count,
+                "step_required_crafts": loan.step_required_crafts,
+                "step_completed_crafts": crafts if crafts is not None and crafts >= 0 else None,
+                "machine_status": statuses.get(loan.machine_position),
+                "completed_step_targets": dict(loan.completed_step_targets),
+                "identity": identity(loan), "releasing": loan.releasing,
+            }
+            fact["ready_reason"] = ready_reason(fact)
+            try:
+                usable = (
+                    ledger.preview_allocatable_stock(actual_base, claimant=ab._material_project_id(loan.target_item))
+                    if ledger is not None else dict(actual_base)
+                )
+                if loan.step_recipe is not None and (
+                    type(finished) is not int or loan.step_baseline_finished is None
+                    or finished < loan.step_baseline_finished
+                ):
+                    raise ValueError("loan progress observation unavailable")
+                actual = {**actual_base, loan.target_item: spendable.get(loan.target_item, 0)}
+                _, minimum, completed, _, step = ab._bootstrap_loan_step_decision(
+                    loan, actual, usable, finished, spendable=spendable,
+                )
+                if loan.releasing or step is None:
+                    fact["step_proposal"] = None
+                else:
+                    spec = LINE_RECIPES[step.recipe]
+                    bill = {
+                        item: math.ceil(float(amount) * step.crafts)
+                        for item, amount in zip(spec["ingredients"], spec["amounts"], strict=True)
+                    }
+                    fact["step_proposal"] = {
+                        "identity": {
+                            "group": loan.live_group, "requester_position": list(loan.requester_position),
+                            "side": loan.side, "recipe": loan.current_recipe, "item": loan.target_item,
+                        },
+                        "observation_window": {"start_tick": tick, "end_tick": tick, "ledger_revision": revision},
+                        "step": {"recipe": step.recipe, "target_count": step.target_count, "crafts": step.crafts},
+                        "ingredient_bill": {
+                            "kind": "gross_step_recipe_inputs", "items": bill,
+                            "includes_request_headroom": False, "allocates_material": False,
+                        },
+                        "minimum_fulfilled": minimum, "completed_prerequisite": completed,
+                    }
+            except Exception:
+                fact["step_proposal"] = None
+            observed.append(fact)
+        return observed
+
+    def _active_batch_crafts_from_bundle(
+        self, bundle: Mapping, loans: tuple, counters: Mapping, *, bounded: bool = False,
+    ) -> dict[tuple, int]:
+        from orchestrator.mall_bootstrap import bootstrap_loan_facts
+
+        available = bundle["transferable"] if loans else {}
+        crafts: dict[tuple, int] = {}
+        for loan in loans:
+            counter = counters.get(loan.machine_position)
+            finished = int(counter // 1000) if counter is not None else None
+            facts = bootstrap_loan_facts(loan, products_finished=finished, available=available)
+            if finished is None or facts.get("bill_met"):
+                continue
+            key = (
+                loan.original_recipe, loan.target_item, facts["step_recipe"],
+                round(loan.machine_position[0], 2), round(loan.machine_position[1], 2),
+            )
+            if bounded:
+                if loan.step_baseline_finished is None or loan.step_required_crafts is None:
+                    continue
+                key += (loan.step_baseline_finished, loan.step_required_crafts)
+                crafts[key] = max(0, min(loan.step_required_crafts, int(finished) - loan.step_baseline_finished))
+            else:
+                crafts[key] = int(finished)
+        return crafts
+
+    def _oil_plan_context(self) -> tuple[object | None, dict | None, list[dict], list[tuple[bool, str, float, float]], list[tuple[str, list[tuple[bool, str, float, float]]]]]:
+        from orchestrator.oil_transaction import OilTransactionStore
+
+        store = OilTransactionStore.for_bridge(self.bridge, SURFACE, FORCE)
+        if store is None:
+            return None, None, [], [], []
+        transaction = _load_oil_transaction_cached(store)
+        if transaction is None or transaction["complete"]:
+            return store, transaction, [], [], []
+        placements, keys, packet_keys = _oil_placement_plan(transaction)
+        return store, transaction, placements, keys, packet_keys
+
+    def _material_transactions_from_bundle(
+        self, store, transaction: dict | None, keys: Sequence[tuple[bool, str, float, float]],
+        packet_keys: Sequence[tuple[str, list[tuple[bool, str, float, float]]]], bundle: Mapping | None,
+    ) -> dict:
+        if store is None:
+            return {}
+        try:
+            if transaction is None:
+                return {}
+            packet_ids = [name for name, _packet in transaction["intent"]["packets"]]
+            base = {
+                "identity": dict(store.identity), "intent_sha256": transaction["intent_sha256"],
+                "target_item": transaction["intent"]["target_output"], "complete": transaction["complete"],
+                "packet_ids": packet_ids,
+                "replaces_shortage_stages": ["chemical_oil_cell_packets", *packet_ids,
+                                             *(f"{name}_foundation" for name in packet_ids)],
+            }
+            if transaction["complete"]:
+                return {"opening_oil": {**base, "remaining": {}, "missing": {}, "stock_levels": {},
+                                        "packets_pending": []}}
+            if bundle is None or "oil_states" not in bundle or len(bundle["oil_states"]) != len(keys):
+                return self._material_transactions_uncached(store)
+            state_map = dict(zip(keys, bundle["oil_states"], strict=True))
+            all_keys = [k for _name, p_keys in packet_keys for k in p_keys]
+            # Deduplicate across packets identically to plan_construction_status.
+            dedup_keys = list(dict.fromkeys(all_keys))
+            observed = _status_counts_from_keys(dedup_keys, state_map)
+            stock = dict(bundle["transferable"])
+            owned = tuple(
+                (action["entity"], (action["position"]["x"], action["position"]["y"]))
+                for _name, packet in transaction["intent"]["packets"]
+                for phase in packet.get("phases", ())
+                for action in phase.get("actions", ())
+                if action.get("action_type") in {"place_entity", "place_ghost"}
+            )
+            pending = _pending_construction_items_from_ghosts(bundle["ghosts"], exclude=owned)
+            uncommitted = {item: max(0, count - pending.get(item, 0)) for item, count in stock.items()}
+            claimants = {name for name, _packet in transaction["intent"]["packets"]} | {
+                f"{name}_foundation" for name, _packet in transaction["intent"]["packets"]
+            }
+            ledger = ab._MATERIAL_RESERVATION_LEDGER
+            ledger_copy = None if ledger is None else copy.deepcopy(ledger)
+            available = ledger_copy.allocatable_stock(uncommitted, claimants=claimants) if ledger_copy else uncommitted
+            missing = {
+                item: count - available.get(item, 0)
+                for item, count in observed["remaining"].items()
+                if count > available.get(item, 0)
+            }
+            packets_pending = [
+                name for name, p_keys in packet_keys
+                if _status_counts_from_keys(list(dict.fromkeys(p_keys)), state_map)["unplaced"]
+            ]
+            return {"opening_oil": {
+                **base, **observed,
+                "transferable_stock": stock, "available_to_owner": available,
+                "foreign_pending": pending, "missing": missing,
+                "stock_levels": {item: stock.get(item, 0) + count for item, count in missing.items()},
+                "packets_pending": packets_pending,
+            }}
+        except Exception as error:
+            return {"opening_oil": {"error": f"{type(error).__name__}: {error}"[:200]}}
+
+    def _material_transactions_uncached(self, store) -> dict:
+        transactions = {}
+        try:
+            ledger = ab._MATERIAL_RESERVATION_LEDGER
+            oil = store.material_facts(self.client, None if ledger is None else copy.deepcopy(ledger))
+            if oil is not None:
+                oil["packets_pending"] = self._packets_pending(store)
+                transactions["opening_oil"] = oil
+        except Exception as error:
+            transactions["opening_oil"] = {"error": f"{type(error).__name__}: {error}"[:200]}
+        return transactions
+
+    def _active_projects(self) -> dict | None:
+        ledger = ab._MATERIAL_RESERVATION_LEDGER
+        if ledger is None:
+            return None
+        projects = {}
+        for project in ledger.projects.values():
+            if ledger._active(project):
+                missing = {
+                    i: n - project.reserved.get(i, 0) for i, n in project.required.items()
+                    if project.reserved.get(i, 0) < n
+                }
+                projects[project.project_id] = {
+                    "state": project.state, "reserved": dict(project.reserved),
+                    "missing": missing, "target_item": project.target_item,
+                    "required": dict(project.required), "active": True,
+                }
+        return projects
+
+    def _build_economics(self, *, bundle: Mapping | None = None, transactions_override: dict | None = None,
+                         loans_raw: str = "", loans_parsed: tuple | None = None,
+                         statuses: Mapping | None = None, counters: Mapping | None = None) -> dict:
+        projects = self._active_projects()
+        read_client = _BundleReadClient(self.client, bundle, loans_raw) if bundle is not None else self.client
+        budget = ab.observe_mall_slot_budget(read_client, SURFACE, FORCE, conservative=False)
         independent = budget.independent
-        slots = {"capacity": budget.cap, "unlimited": budget.unlimited, "occupied": None, "free": None,
-                 "scope": None if independent is None else "demand" if independent else "bootstrap",
-                 "includes_ghosts": True}
+        slots = {
+            "capacity": budget.cap, "unlimited": budget.unlimited, "occupied": None, "free": None,
+            "scope": None if independent is None else "demand" if independent else "bootstrap",
+            "includes_ghosts": True,
+        }
         try:
             if independent is not None:
                 survey = ab.mall_demand_slot_count if independent else ab.mall_slot_count
-                slots["occupied"] = survey(self.client, SURFACE, self.reference_point)
+                slots["occupied"] = survey(read_client, SURFACE, self.reference_point)
                 if slots["capacity"] is not None:
                     slots["free"] = max(0, slots["capacity"] - slots["occupied"])
         except Exception:
             pass
         try:
-            from orchestrator.mall_reconciliation import observe_loans
-            loans = observe_loans(self.client, SURFACE, FORCE, include_planning=True)
+            if bundle is not None and loans_parsed is not None and statuses is not None and counters is not None:
+                loans = self._observe_loans_from_bundle(bundle, loans_parsed, statuses, counters)
+            else:
+                from orchestrator.mall_reconciliation import observe_loans
+                loans = observe_loans(self.client, SURFACE, FORCE, include_planning=True)
         except Exception:
             loans = None
         try:
-            cells = mall_control.observe_cells(self.client, self.script_output, SURFACE, FORCE,
-                                               self.reference_point, ab._MALL_RECIPE_ANCHORS)
+            cells = mall_control.observe_cells(
+                read_client, self.script_output, SURFACE, FORCE,
+                self.reference_point, ab._MALL_RECIPE_ANCHORS,
+            )
         except Exception:
             cells = None
         try:
@@ -632,16 +1178,19 @@ class DeterministicSession:
                     self._guarded_configuration_cache = (self.client, guarded_configuration)
         except Exception:
             guarded_configuration = None
-        try:
-            transactions = self.material_transactions()
-        except Exception:
-            transactions = None
+        if transactions_override is not None:
+            transactions = transactions_override
+        else:
+            try:
+                transactions = self.material_transactions()
+            except Exception:
+                transactions = None
         requester_draws = None
         owned_mall_resume_guarded = False
         try:
             from orchestrator.mall_construction import observe
             from orchestrator.configuration_preconditions import supports_unconfigured_recipe_preconditions
-            pending_mall_cells = observe(self.client, self.invocations, self.reference_point)
+            pending_mall_cells = observe(read_client, self.invocations, self.reference_point)
             if pending_mall_cells:
                 resume_cache = getattr(self, "_unconfigured_recipe_cache", None)
                 if resume_cache is not None and resume_cache[0] is self.client:
@@ -653,17 +1202,123 @@ class DeterministicSession:
         except Exception:
             pending_mall_cells = None
         if self.chain_economics_enabled and projects is not None:
-            items = {item for project in projects.values() for item in project["required"]}
+            items = sorted({item for project in projects.values() for item in project["required"]})
             if len(items) <= 128:
-                try:
-                    requester_draws = {item: ab.live_base.logistic_request_total(
-                        self.client, SURFACE, FORCE, item) for item in sorted(items)}
-                except Exception:
-                    pass
-        return {"version": 1, "projects": projects, "loans": loans, "slots": slots, "cells": cells,
-                "guarded_configuration": guarded_configuration, "transactions": transactions,
-                "requester_draws": requester_draws, "pending_mall_cells": pending_mall_cells,
-                "owned_mall_resume_guarded": owned_mall_resume_guarded}
+                if bundle is not None and "requester_draws" in bundle:
+                    requester_draws = dict(bundle["requester_draws"])
+                else:
+                    try:
+                        requester_draws = {
+                            item: ab.live_base.logistic_request_total(self.client, SURFACE, FORCE, item)
+                            for item in items
+                        }
+                    except Exception:
+                        pass
+        return {
+            "version": 1, "projects": projects, "loans": loans, "slots": slots, "cells": cells,
+            "guarded_configuration": guarded_configuration, "transactions": transactions,
+            "requester_draws": requester_draws, "pending_mall_cells": pending_mall_cells,
+            "owned_mall_resume_guarded": owned_mall_resume_guarded,
+        }
+
+    @_scoped
+    def economics(self) -> dict:
+        """Read-only mall facts; failed components stay null, independently of other surveys."""
+        try:
+            store, transaction, placements, keys, packet_keys = self._oil_plan_context()
+        except Exception as error:
+            store, transaction, placements, keys, packet_keys = None, None, [], [], []
+            tx_override = {"opening_oil": {"error": f"{type(error).__name__}: {error}"[:200]}}
+        else:
+            tx_override = None
+        draw_items: list[str] = []
+        if self.chain_economics_enabled:
+            projects = self._active_projects()
+            if projects is not None:
+                items = sorted({item for project in projects.values() for item in project["required"]})
+                if len(items) <= 128:
+                    draw_items = items
+        tx_overridden = (
+            type(self).material_transactions is not DeterministicSession.material_transactions
+            or "material_transactions" in self.__dict__
+        )
+        bundle = self._query_live_bundle(oil_placements=placements, draw_items=draw_items)
+        if bundle is None:
+            return self._build_economics(transactions_override=tx_override)
+        loans_parsed, statuses, counters, loans_raw = self._loans_and_health_from_bundle(bundle)
+        if tx_override is None and not tx_overridden:
+            tx_override = self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle)
+        return self._build_economics(
+            bundle=bundle, transactions_override=tx_override,
+            loans_raw=loans_raw, loans_parsed=loans_parsed, statuses=statuses, counters=counters,
+        )
+
+    @_scoped
+    def post_decision_bundle(self, *, bounded: bool = False) -> dict:
+        """Collect post-op transactions, batch crafts, built network, and next-decision economics in one /sc call."""
+        tx_overridden = (
+            type(self).material_transactions is not DeterministicSession.material_transactions
+            or "material_transactions" in self.__dict__
+        )
+        crafts_overridden = (
+            type(self).active_batch_crafts is not DeterministicSession.active_batch_crafts
+            or "active_batch_crafts" in self.__dict__
+        )
+        net_overridden = (
+            type(self).built_network is not DeterministicSession.built_network
+            or "built_network" in self.__dict__
+        )
+        econ_overridden = (
+            type(self).economics is not DeterministicSession.economics
+            or "economics" in self.__dict__
+        )
+        try:
+            store, transaction, placements, keys, packet_keys = self._oil_plan_context()
+            oil_error = None
+        except Exception as error:
+            store, transaction, placements, keys, packet_keys = None, None, [], [], []
+            oil_error = {"opening_oil": {"error": f"{type(error).__name__}: {error}"[:200]}}
+        draw_items: list[str] = []
+        if self.chain_economics_enabled:
+            projects = self._active_projects()
+            if projects is not None:
+                items = sorted({item for project in projects.values() for item in project["required"]})
+                if len(items) <= 128:
+                    draw_items = items
+        bundle = self._query_live_bundle(oil_placements=placements, draw_items=draw_items)
+        if bundle is None:
+            return {
+                "material_transactions": self.material_transactions(),
+                "active_batch_crafts": self.active_batch_crafts(bounded=bounded),
+                "built_network": self.built_network(),
+                "economics": None,
+            }
+        loans_parsed, statuses, counters, loans_raw = self._loans_and_health_from_bundle(bundle)
+        if tx_overridden:
+            transactions = self.material_transactions()
+        elif oil_error is not None:
+            transactions = oil_error
+        else:
+            transactions = self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle)
+        batches = (
+            self.active_batch_crafts(bounded=bounded)
+            if crafts_overridden
+            else self._active_batch_crafts_from_bundle(bundle, loans_parsed, counters, bounded=bounded)
+        )
+        network = self.built_network() if net_overridden else int(bundle["built_network"])
+        economics = (
+            None if econ_overridden
+            else self._build_economics(
+                bundle=bundle, transactions_override=transactions,
+                loans_raw=loans_raw, loans_parsed=loans_parsed, statuses=statuses, counters=counters,
+            )
+        )
+        return {
+            "material_transactions": transactions,
+            "active_batch_crafts": batches,
+            "built_network": network,
+            "economics": economics,
+        }
 
     def _raise_stock_gate(self, item: str, preview: dict) -> dict:
         result = mall_control.execute_raise(item, preview, observe=self._stock_control_observation,
@@ -681,7 +1336,7 @@ class DeterministicSession:
         self.invocations.require_clear()
         validate_build_plan(plan)
         authorization = build_layout_authorization([(name, plan)])
-        report = load_json(self.bridge.build_layout(authorization, plan))
+        report = _build_layout_report(self.bridge, authorization, plan)
         if not report.get("ok"):
             raise ValueError(str(report)[:200])
         return report
@@ -693,27 +1348,24 @@ class DeterministicSession:
     @_scoped
     def material_transactions(self) -> dict:
         """Current material delivery facts for selected immutable transactions; unknown stays explicit."""
-        from orchestrator.oil_transaction import OilTransactionStore
-        transactions = {}
-        store = OilTransactionStore.for_bridge(self.bridge, SURFACE, FORCE)
-        if store is not None:
-            try:
-                # A survey must not rebalance the live ledger: allocatable_stock rebalances in place, so
-                # a raise preview and its pre-write recheck disagreed whenever stock moved (review 2026-10-18).
-                ledger = ab._MATERIAL_RESERVATION_LEDGER
-                oil = store.material_facts(self.client, None if ledger is None else copy.deepcopy(ledger))
-                if oil is not None:
-                    oil["packets_pending"] = self._packets_pending(store)
-                    transactions["opening_oil"] = oil
-            except Exception as error:  # An unreadable bill is unknown, never paid or permission to re-site.
-                transactions["opening_oil"] = {"error": f"{type(error).__name__}: {error}"[:200]}
-        return transactions
+        try:
+            store, transaction, placements, keys, packet_keys = self._oil_plan_context()
+        except Exception as error:
+            return {"opening_oil": {"error": f"{type(error).__name__}: {error}"[:200]}}
+        if store is None or transaction is None:
+            return {}
+        if transaction["complete"]:
+            return self._material_transactions_from_bundle(store, transaction, keys, packet_keys, None)
+        bundle = self._query_live_bundle(oil_placements=placements)
+        if bundle is not None:
+            return self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle)
+        return self._material_transactions_uncached(store)
 
     def _packets_pending(self, store) -> list[str] | None:
         """Selected oil packets not yet released (a placement neither ghosted nor built), or None if unreadable."""
         from orchestrator import live_base
         try:
-            transaction = store.load()
+            transaction = _load_oil_transaction_cached(store)
             if transaction["complete"]:
                 return []
             return [name for name, packet in transaction["intent"]["packets"]

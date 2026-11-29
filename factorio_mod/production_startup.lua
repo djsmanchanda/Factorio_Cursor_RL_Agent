@@ -1,6 +1,8 @@
 -- Path: factorio_mod/production_startup.lua
 -- Purpose: Retain game-clock production startup samples for explicitly observed scopes.
 
+local namespace_ok, namespace = pcall(require, "namespace")
+
 local VERSION = "production-startup-v2"
 local PERIOD = 30 * 60
 local WINDOW = 120 * 60
@@ -32,6 +34,9 @@ local function sample(watch, tick)
 end
 
 script.on_nth_tick(60, function(event)
+  if namespace_ok and namespace and not namespace.is_active() then
+    return
+  end
   for _, watch in pairs(watches()) do
     if not watch.complete and not watch.error then sample(watch, event.tick) end
   end

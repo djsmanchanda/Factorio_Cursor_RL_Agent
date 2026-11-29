@@ -105,6 +105,16 @@ local function encode_report(report)
   return json
 end
 
+local function emit_report(path, json, payload)
+  local inline = type(payload) == "table" and payload.inline == true
+  if inline then
+    rcon.print("__RCON_JSON__:" .. json)
+  end
+  if not inline or (type(payload) == "table" and payload.write_file == true) then
+    helpers.write_file(path, json, false)
+  end
+end
+
 commands.add_command(
   "logistic_inventory",
   "Export read-only logistic-network contents. Parameter: JSON {surface,force}.",
@@ -123,9 +133,9 @@ commands.add_command(
       local ok, result = pcall(function() return build_report(payload) end)
       if ok then report = result else report.error = tostring(result) end
     end
-    helpers.write_file(
+    emit_report(
       REPORT_DIRECTORY .. "logistic_inventory_" .. game.tick .. ".json",
-      encode_report(report), false
+      encode_report(report), payload
     )
   end
 )

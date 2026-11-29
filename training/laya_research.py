@@ -518,7 +518,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
-    from planners.research_labs import logistic_lab_row
+    from planners.research_labs import LAB_PACKET_MAX, logistic_lab_row
     from orchestrator.material_reservations import plan_material_bill
     row_plan = logistic_lab_row
     if dedicated:
@@ -546,6 +546,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     elif owned_state == "unknown" and lab_receipt and not lab_receipt.get("ok"):
         pending = (lab_receipt.get("params") or {}).get("count")
     pending_addition = dedicated and type(pending) is int and pending > labs
+    packet_base = labs
     if dedicated:
         # Existing labs in a compatible world import establish the baseline.
         # Keep the selected addition available through any pending bill.
@@ -553,17 +554,29 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
             count = pending
         elif first_owned_lab or (not labs and owned_state == "unknown"):
             count = labs + 1
-        elif owned_state in {"ready", "unknown"} and working == labs and wanted > labs:
-            count = min(wanted, labs + 6)
+        elif owned_state == "ready":
+            owned_committed = owned.get("committed")
+            owned_working = owned.get("working")
+            owned_target = owned.get("target_count")
+            if (type(owned_committed) is int and type(owned_working) is int and type(owned_target) is int
+                    and owned_committed >= 0 and owned_working == owned_committed and wanted > owned_committed):
+                baseline_labs = max(0, owned_target - owned_committed)
+                proposed = min(256, baseline_labs + min(wanted, owned_committed + LAB_PACKET_MAX))
+                if proposed > owned_target:
+                    count = proposed
+                    packet_base = owned_target
+        elif owned_state == "unknown" and working == labs and wanted > labs:
+            count = min(wanted, labs + LAB_PACKET_MAX)
     elif labs < wanted or not working:
-        count = max(labs + 1, min(labs + 6, wanted))
+        count = max(labs + 1, min(labs + LAB_PACKET_MAX, wanted))
     if lab_supported and count is not None and labs < 256:
         count = min(256, count)
+        packet_count = max(1, min(LAB_PACKET_MAX, count - packet_base))
         options.append({"option_id": f"op.research_labs.{count}", "family": "research_labs",
                         "need_id": "research:labs", "product": "lab",
                         "summary": f"fund and supply owned labs through {count} (currently {labs})",
                         "params": {"count": count, "packs": packs},
-                        ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(min(6, count - labs), packs)),
+                        ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(packet_count, packs)),
                         "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
     reconcile_count = labs if owned_state == "unknown" else 0

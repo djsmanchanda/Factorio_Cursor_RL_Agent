@@ -67,6 +67,8 @@ class Settings:
     rate_window_ticks: int = 7200
     until_phase: str | None = None
     max_game_ticks: int | None = None
+    fast_execution: bool = False
+    game_speed: float | None = None
     request_multiplier: int | None = None
     dependency_context: bool = False
     # Gated, rotating mall slots (training/laya_mall_slots.py). Default since 2026-10-05: C2 was
@@ -204,6 +206,9 @@ PAUSED_ASSERTION = 'assert(game.tick_paused and game.ticks_to_run == 0, "saved-w
 Validator = Callable[[Sequence[Mapping]], Mapping[str, Mapping]]
 
 
+MAX_LIVE_SPEED = 64.0
+
+
 class LiveWorld(SavedWorldAdapter):
     """Live play: the game clock runs unpaused while Laya observes and decides.
 
@@ -213,9 +218,9 @@ class LiveWorld(SavedWorldAdapter):
 
     def __init__(self, root: Path, speed: float = 1.0) -> None:
         super().__init__(root)
-        if not 0.25 <= speed <= 8:
-            raise SavedWorldError("live speed must be 0.25..8")
-        self.speed = speed
+        if isinstance(speed, bool) or not 0.25 <= speed <= MAX_LIVE_SPEED:
+            raise SavedWorldError("live speed must be 0.25..64")
+        self.speed = float(speed)
         # The shared helper requires a paused clock for stepped exactness. One
         # /sc command runs inside a single tick, so a live snapshot is still
         # atomic; drop only that assertion and fail closed if it changes.
@@ -286,11 +291,15 @@ class LiveWorld(SavedWorldAdapter):
             raise SavedWorldError("step must be 1..18000 ticks")
         start = self.tick()
         self.go_live()  # Idempotent; restores the clock if anything paused it.
+        target = start + ticks
         deadline = time.monotonic() + ticks / 60 / self.speed + 60
+        poll_cap = min(0.05, max(0.01, 0.5 / self.speed))
         while time.monotonic() < deadline:
-            if self.tick() >= start + ticks:
+            current = self.tick()
+            if current >= target:
                 return
-            time.sleep(0.5)
+            remaining_wall = (target - current) / (60.0 * self.speed)
+            time.sleep(min(poll_cap, max(0.01, remaining_wall)))
         raise SavedWorldError("live game clock did not advance")
 
 

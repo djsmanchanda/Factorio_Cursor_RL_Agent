@@ -79,3 +79,20 @@ def test_counter_reset_stops_sampling_but_preserves_proven_samples():
       local ok = pcall(function() callbacks.production_startup.arm("other", "player", "plastic-bar", "x") end)
       assert(not ok)
     ''')
+
+
+def test_inactive_runtime_skips_tick_sampling_completely():
+    run_lua('''
+      local active = false
+      package.preload["namespace"] = function()
+        return { is_active = function() return active end }
+      end
+      reload_sampler()
+      arm("episode")
+      local before = reads
+      advance(60, 10)
+      assert(reads == before, "inactive runtime must not sample on tick")
+      active = true
+      advance(120, 12)
+      assert(reads == before + 1 and read("episode").start_tick == 120)
+    ''')

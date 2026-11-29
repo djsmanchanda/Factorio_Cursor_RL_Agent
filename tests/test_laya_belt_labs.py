@@ -268,3 +268,104 @@ def test_native_lab_readback_checks_outlet_belt_underground_peer_and_lab_targets
             check()
         lua.execute(restore)
         check()
+
+
+def test_lab_packet_cap_is_twelve_and_backward_compatible(monkeypatch, tmp_path):
+    plan = belt_lab_row(12, PACKS, origin=(0, 0))
+    assert sum(a["entity"] == "lab" for a in actions(plan)) == 12
+    logistic = logistic_lab_row(12, PACKS, origin=(0, 0))
+    assert sum(a["entity"] == "lab" for a in actions(logistic)) == 12
+    with pytest.raises(ValueError, match="1..12"):
+        belt_lab_row(13, PACKS, origin=(0, 0))
+    with pytest.raises(ValueError, match="1..12"):
+        logistic_lab_row(13, PACKS, origin=(0, 0))
+    record = {"baseline_labs": 0, "packets": [
+        {"id": "belt_research_labs_0", "count": 12, "origin": [0, 0], "complete": True,
+         "plan": {**plan, "surface": "nauvis", "force": "player"},
+         "sources": {pack: [-5.5, lane_head((0, 0), pack)[1], "east"] for pack in PACKS}},
+    ]}
+    # Legacy packets with <=6 labs and new packets up to 12 labs validate cleanly.
+    small = {"baseline_labs": 0, "packets": [
+        {"id": "research_labs_0", "count": 6, "complete": True,
+         "plan": {**logistic_lab_row(6, PACKS), "surface": "nauvis", "force": "player"}},
+    ]}
+    _validate_research_labs(json.dumps(small).encode(), dedicated=False)
+    for pack, src in record["packets"][0]["sources"].items():
+        record["packets"][0]["plan"]["phases"].append({"name": "supply_" + pack, "actions": [
+            {"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
+             "position": {"x": src[0] + d, "y": src[1]}} for d in range(1, 6)
+        ]})
+    _validate_research_labs(json.dumps(record).encode(), dedicated=True)
+
+
+def test_off_axis_lab_routing_reserves_source_plus_one_corridor(monkeypatch):
+    # Tick-2102490 geometry: previous 1-lab packet at [8, 42] ends at x=10.5; x=21.5 has a crossing belt.
+    previous = {
+        "id": "belt_research_labs_0",
+        "count": 1,
+        "origin": [8, 42],
+        "sources": {pack: [0.5, lane_head((8, 42), pack)[1], "east"] for pack in PACKS},
+        "plan": {**belt_lab_row(1, PACKS, origin=(8, 42)), "surface": "nauvis", "force": "player"},
+    }
+    occupants = [
+        Occupant("live_entity", frozenset({(math.floor(a["position"]["x"]), math.floor(a["position"]["y"]))}),
+                 name=a["entity"], direction=a.get("direction"))
+        for a in actions(previous["plan"])
+    ]
+    # Vertical iron-plate belt blocking inline expansion at x=21.5.
+    for y in range(40, 53):
+        occupants.append(Occupant("live_entity", frozenset({(21, y)}), name="transport-belt", direction="south"))
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
+                        lambda *_: SimpleNamespace(occupancy=RouteOccupancy(tuple(occupants))))
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
+    monkeypatch.setattr(live_base, "occupied_tiles",
+                        lambda _c, _s, low, high: {t for o in occupants for t in o.tiles
+                                                   if low[0] <= t[0] < high[0] and low[1] <= t[1] < high[1]})
+
+    packet = {"id": "belt_research_labs_1", "count": 4}
+    # Off-axis south (11, 54) and east past x=21.5 (24, 42) must both route without crowding (source + 1).
+    for origin in ((11, 54), (24, 42)):
+        routed = ops._route_lab_packet(None, packet, previous, previous["sources"], origin)
+        validate_belt_lab_packet(routed, previous)
+        source_plus_one = {
+            pack: (12.5, lane_head((8, 42), pack)[1]) for pack in PACKS
+        }
+        for phase in routed["plan"]["phases"][1:]:
+            pack = phase["name"].removeprefix("supply_")
+            positions = {(a["position"]["x"], a["position"]["y"]) for a in phase["actions"]}
+            for other, pt in source_plus_one.items():
+                if other != pack:
+                    assert pt not in positions
+
+
+def test_collect_research_reports_uses_inline_bundle_and_single_rcon_fallback():
+    bundle = {
+        "research": {"ok": True, "tick": 100, "force": "player", "research_queue": []},
+        "science": {"schema_version": "1.0.0", "ok": True, "tick": 100, "surface": "nauvis", "force": "player",
+                    "research": {"current": None, "progress": 0, "queue": [], "current_science_packs": {}},
+                    "labs": {"total": 1, "working": 1, "status_counts": {"working": 1}, "input_inventory": {},
+                             "entries": {}}},
+        "options": {"ok": True, "tick": 100, "force": "player", "research_queue": {}, "options": {}},
+        "capacity": {"tick": 100, "force": "player", "canonical": "mining-productivity-3",
+                     "unit_energy": 3600, "lab_speed": 1, "speed_bonus": 2.5},
+    }
+    calls = []
+    bridge_inline = SimpleNamespace(
+        research_bundle_inline=lambda **kw: (calls.append(kw), bundle)[1],
+        research_status=lambda **_: pytest.fail("should not fall back to file reports"),
+    )
+    out = ops.collect_research_reports(bridge_inline, surface="nauvis", force="player", requested="mining-productivity-4")
+    assert calls == [{"surface": "nauvis", "force": "player", "technology": "mining-productivity-4"}]
+    assert out["options"]["options"] == [] and out["options"]["research_queue"] == []
+    assert out["science"]["labs"]["entries"] == []
+
+    # When research_bundle_inline returns None (archived/older mod), fall back to 1 inline Lua RCON read.
+    rcon_cmds = []
+    bridge_rcon = SimpleNamespace(
+        research_bundle_inline=lambda **_: None,
+        command=lambda text: (rcon_cmds.append(text), json.dumps(bundle))[1],
+        research_status=lambda **_: pytest.fail("should not use 4-file fallback when single RCON succeeds"),
+    )
+    out2 = ops.collect_research_reports(bridge_rcon, surface="nauvis", force="player", requested="mining-productivity-4")
+    assert len(rcon_cmds) == 1 and rcon_cmds[0].startswith("/sc ")
+    assert out2["capacity"]["unit_energy"] == 3600 and out2["options"]["options"] == []

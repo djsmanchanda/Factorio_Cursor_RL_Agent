@@ -75,6 +75,7 @@ from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
 from orchestrator.power_district import append_plan_reservation
 from orchestrator.roboport_placement import clear_chain_positions
+from orchestrator.session_config import scaled_poll_seconds, scaled_wait_seconds
 from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import _ROUTE_SEARCH_MARGIN
 from planners.infrastructure import POLE_SPECS
@@ -173,19 +174,25 @@ def _wait_for_ghosts(client: RconClient, surface: str, force: str, area: tuple[P
         + str(max_point[0]) + "," + str(max_point[1]) + "}};rcon.print("
         + entity_count + "+" + tile_count + ")"
     )
-    deadline = time.monotonic() + timeout_seconds
+    effective_timeout = scaled_wait_seconds(timeout_seconds)
+    effective_poll = scaled_poll_seconds(poll_seconds)
+    effective_stall = scaled_wait_seconds(
+        stall_seconds, fast_seconds=min(stall_seconds, 0.25),
+    )
+    effective_min_wait = scaled_wait_seconds(minimum_wait_seconds, fast_seconds=0.0)
+    deadline = time.monotonic() + effective_timeout
     remaining = int(live_base.run_silent_command(client, lua).strip())
     consume_wait("ghost_construction")
     started = time.monotonic()
     last_change = time.monotonic()
     while remaining and time.monotonic() < deadline:
-        time.sleep(poll_seconds)
+        time.sleep(effective_poll)
         current = int(live_base.run_silent_command(client, lua).strip())
         if current != remaining:
             remaining, last_change = current, time.monotonic()
         elif (
-            time.monotonic() - started >= minimum_wait_seconds
-            and time.monotonic() - last_change >= stall_seconds
+            time.monotonic() - started >= effective_min_wait
+            and time.monotonic() - last_change >= effective_stall
         ):
             return remaining
     return remaining
@@ -225,7 +232,11 @@ def _diagnose_machines(
     the whole of that fault's fix. Repairing beats reporting because a defect
     left in place keeps costing throughput for the rest of the run.
     """
-    deadline = time.monotonic() + grace_seconds
+    effective_grace = scaled_wait_seconds(
+        grace_seconds, fast_seconds=min(grace_seconds, 0.25),
+    )
+    effective_poll = scaled_poll_seconds(poll_seconds)
+    deadline = time.monotonic() + effective_grace
     baseline = live_base.progress_counters(client, surface, positions)
     progressed: set[Point] = set()
     stuck: list[tuple[Point, str]] = []
@@ -258,7 +269,7 @@ def _diagnose_machines(
         ]
         if producing or not stuck or time.monotonic() >= deadline:
             break
-        time.sleep(poll_seconds)
+        time.sleep(effective_poll)
 
     if producing:
         idle = [p for p, s in stuck if s in _SUPPLY_WAIT_STATUSES]

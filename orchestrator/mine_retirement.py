@@ -14,6 +14,12 @@ from orchestrator.recoverable_retirement import (
     RecoverableRetirementStorageWait, require_teardown_storage_room,
 )
 from orchestrator.resource_patches import RETIRE_ACTIVE_PATCH_RESOURCE, nearest_patch
+from orchestrator.session_config import (
+    effective_game_speed,
+    is_fast_execution,
+    scaled_poll_seconds,
+    scaled_wait_seconds,
+)
 from orchestrator import live_base
 from tools.rcon_client import RconClient
 
@@ -121,10 +127,16 @@ def retire_depleted_mines(
     emit: Callable[[str], None],
     *,
     timeout: float = 120.0,
+    excluded_drill_positions: tuple[Point, ...] = (),
 ) -> int:
     """Return the number of qualified mines whose teardown targets are verified gone."""
     retired = 0
-    for mine in find_resource_mines(client, surface, force, resource, near):
+    mines = (
+        find_resource_mines(client, surface, force, resource, near, excluded_drill_positions)
+        if excluded_drill_positions
+        else find_resource_mines(client, surface, force, resource, near)
+    )
+    for mine in mines:
         if mine.pending:
             continue
         drill = (mine.output[0] + 4 * mine.expansion_step, mine.shared_belt_y - 2)
@@ -183,7 +195,13 @@ def retire_depleted_mines(
             (entity["position"]["x"], entity["position"]["y"]): entity["name"]
             for entity in entities
         }
-        deadline = time.monotonic() + timeout
+        effective_timeout = (
+            scaled_wait_seconds(timeout, min_seconds=2.0)
+            if is_fast_execution() or effective_game_speed() > 1.0
+            else timeout
+        )
+        effective_poll = scaled_poll_seconds(2.0)
+        deadline = time.monotonic() + effective_timeout
         while True:
             signatures = live_base.entity_signatures_at(client, surface, force, tuple(targets))
             if all(
@@ -195,7 +213,7 @@ def retire_depleted_mines(
                 raise RuntimeError(
                     f"Timed out waiting for construction bots to retire {resource} mine at {drill}"
                 )
-            time.sleep(2.0)
+            time.sleep(effective_poll)
         emit(f"MINE RETIREMENT: verified {len(targets)} managed entities gone at {drill}")
         retired += 1
     return retired

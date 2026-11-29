@@ -272,7 +272,19 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
         return lab_choices(add_research_options({"options": []}, frozen["board"], observation, facts,
                                                 objective, dedicated=True))
 
-    assert owned_choices() == []  # A compatible import can lack a historical lab receipt.
+    # Tick-2102490 regression: 9 baseline + 1 working owned lab (wanted=5) must scale owned labs to 14.
+    grown, = owned_choices()
+    assert grown["option_id"] == "op.research_labs.14" and grown["row_bill"]["lab"] == 4
+    observation["owned_labs"]["working"] = 0
+    assert owned_choices() == []
+    observation["owned_labs"].update(target_count=14, committed=5, working=5)
+    assert owned_choices() == []
+    # Packet cap raised from 6 to 12: wanted=15 with committed=1 offers +12 labs (target=22).
+    observation["owned_labs"].update(target_count=10, committed=1, working=1)
+    observation["capacity"]["unit_energy"] = 10800
+    capped, = owned_choices()
+    assert capped["option_id"] == "op.research_labs.22" and capped["row_bill"]["lab"] == 12
+    observation["capacity"]["unit_energy"] = 3600
     observation["owned_labs"].update(state="repair", reason="research_lab_belt_readback_wait")
     observation["labs"].update(total=9, working=0)
     repair, = owned_choices()

@@ -63,15 +63,33 @@ def test_six_circuits_get_the_recipe_derived_nine_cable_companion() -> None:
         assert promoted_companion_machine_count("electronic-circuit", 6, other_demand=extra * cable_rate) == 9 + extra
 
 
-def test_direct_circuit_block_requests_an_express_full_lane_bus_when_unstocked() -> None:
+def test_direct_circuit_block_caps_at_fast_belt_until_express_is_unlocked() -> None:
     assert promoted_line_belt_type(
         "electronic-circuit", 6, {}, full_lane_input=True,
+    ) == "fast-transport-belt"
+    assert promoted_line_belt_type(
+        "electronic-circuit", 6, {}, full_lane_input=True,
+        unlocked_tiers=("transport-belt", "fast-transport-belt", "express-transport-belt"),
     ) == "express-transport-belt"
 
 
-def test_nine_cables_use_turbo_for_their_single_lane_output() -> None:
+def test_six_cables_and_sticks_do_not_request_unbuildable_express_belt() -> None:
+    for item in ("copper-cable", "iron-stick"):
+        assert promoted_line_belt_type(
+            item, 6, {"transport-belt": 200, "fast-transport-belt": 50}, full_lane_input=True,
+        ) == "fast-transport-belt"
+        assert promoted_line_belt_type(
+            item, 6, {"express-transport-belt": 20}, full_lane_input=True,
+        ) == "express-transport-belt"
+
+
+def test_nine_cables_cap_at_fast_until_turbo_is_unlocked_or_stocked() -> None:
     assert promoted_line_belt_type(
         "copper-cable", 9, {}, full_lane_input=True,
+    ) == "fast-transport-belt"
+    assert promoted_line_belt_type(
+        "copper-cable", 9, {}, full_lane_input=True,
+        unlocked_tiers=("transport-belt", "fast-transport-belt", "express-transport-belt", "turbo-transport-belt"),
     ) == "turbo-transport-belt"
 
 

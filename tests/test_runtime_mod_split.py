@@ -36,7 +36,8 @@ _BASE_COMMANDS = frozenset({
     "export_recipe_catalog", "execute_upgrade_plan", "execute_deconstruction_plan",
     "ensure_sandbox_scaffolding", "seed_ore_patches", "seed_water_lakes",
     "build_layout_plan", "verify_electronics_execution", "set_research",
-    "research_status", "research_options", "science_status", "logistic_inventory",
+    "research_status", "research_options", "research_bundle", "science_status",
+    "logistic_inventory",
     "create_planner_world", "apply_ghost_plan", "activate_runtime", "deactivate_runtime",
     "spawn_construction_spidertron", "layout_executor_capabilities",
 })

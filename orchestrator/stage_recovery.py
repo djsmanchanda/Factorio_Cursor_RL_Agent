@@ -9,7 +9,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 
 from orchestrator import live_base
-from orchestrator.construction_coverage import extend_power
+from orchestrator.construction_coverage import _submit, extend_power
 from orchestrator.game_bridge import GameBridge
 from orchestrator.operation_invocations import ReadbackRequired, acknowledged_layout, plan_sha256
 from orchestrator.stage_services import StuckError, _diagnose_machines
@@ -19,7 +19,16 @@ from orchestrator.stage_transport import (
     _swap_infinity_chests,
     _through_belt_source,
     _transport_mode,
+    allocate_shared_consumer_port,
+    decode_shared_intermediates_record,
     ensure_ingredient_transport,
+    load_shared_intermediates_record,
+    register_common_source_extension,
+    register_shared_row_supply,
+    resolve_shared_consumer_port,
+    save_shared_intermediates_record,
+    shared_consumer_placements,
+    shared_intermediates_path,
 )
 from orchestrator.work_state import WorkStateSignal
 from planners.local_layout_planner import LocalLayoutPlanner
@@ -290,6 +299,23 @@ def repair_existing_ingredient_transport(
 _ASSEMBLER_WAIT = {"item_ingredient_shortage", "no_power", "low_power", "working"}
 _PLACEMENTS = {"place_entity", "place_ghost"}
 _DIRECTION_VALUES = {name: value for value, name in _CARDINAL_DIRECTION.items()}
+_SUBMISSION_SCOPE_BY_LAYOUT: dict[tuple[str, str, str], tuple] = {}
+
+
+def _bridge_sidecar_scope(bridge) -> tuple | None:
+    if bridge is None:
+        return None
+    script_output = getattr(bridge, "script_output", None)
+    episode_id = getattr(bridge, "episode_id", None)
+    if script_output is not None and episode_id:
+        return script_output, episode_id
+    invocations = getattr(bridge, "operation_invocations", None)
+    if invocations is not None:
+        directory = getattr(invocations, "directory", None)
+        ep = getattr(invocations, "episode_id", None)
+        if directory is not None and ep:
+            return directory.parent, ep
+    return None
 
 
 def _point(action):
@@ -308,6 +334,7 @@ def shared_intermediate_submission(bridge, surface, force, item):
         raise WorkStateSignal(str(error), code="intermediate_line_readback_wait",
                               classification="intended_difficulty", state="supply_wait",
                               details={"item": item}) from error
+    scope = _bridge_sidecar_scope(bridge)
     rows = {}
     for entry in entries:
         plan = entry["plan"]
@@ -321,6 +348,8 @@ def shared_intermediate_submission(bridge, surface, force, item):
         splitters = [a for a in placements if a["entity"].endswith("splitter") and a.get("output_priority")]
         if len(splitters) == 1:
             layout = plan_sha256(plan)
+            if scope is not None:
+                _SUBMISSION_SCOPE_BY_LAYOUT[(surface, force, layout)] = scope
             if layout not in rows or acknowledged_layout(entry.get("report")):
                 rows[layout] = (plan, placements, splitters[0], entry.get("report"))
     if len(rows) > 1:
@@ -330,7 +359,24 @@ def shared_intermediate_submission(bridge, surface, force, item):
     return next(iter(rows.items()), None)
 
 
-def reconcile_shared_intermediate(client, surface, force, item, minimum_machines, submission):
+def _priority_trunk_from_splitter(placements, splitter):
+    heading = splitter["direction"]
+    sx, sy = _point(splitter)
+    dx, dy = DIRECTION_VECTORS[heading]
+    # Priority branch exits north of east/west splitter (sy - 0.5) and extends by 2 tiles.
+    candidates = [
+        _point(a) for a in placements
+        if a["entity"].endswith("transport-belt") and a.get("direction") == heading
+        and _point(a)[1] == sy - 0.5
+        and ((_point(a)[0] - sx) * dx) in (1, 2)
+    ]
+    if candidates:
+        head = max(candidates, key=lambda p: p[0] * dx + p[1] * dy)
+        return [head[0], head[1], heading]
+    return [sx + 2 * dx, sy - 0.5, heading]
+
+
+def reconcile_shared_intermediate(client, surface, force, item, minimum_machines, submission, *, bridge=None):
     """Observe only the recorded row and its fully preflighted feed; keep mall service in place."""
     layout, (plan, placements, splitter, report) = submission
 
@@ -375,7 +421,109 @@ def reconcile_shared_intermediate(client, surface, force, item, minimum_machines
         wait("row_counters_unobserved")
     if not any(counter >= 1000 for counter in counters.values()):
         wait("first_craft_pending", code="intermediate_line_supply_wait")
+    scope = _bridge_sidecar_scope(bridge) or _SUBMISSION_SCOPE_BY_LAYOUT.get((surface, force, layout))
+    script_output, episode_id = scope if scope is not None else (None, None)
+    belt_type = splitter["entity"].replace("splitter", "transport-belt")
+    register_shared_row_supply(
+        script_output,
+        episode_id,
+        item=item,
+        layout_sha256=layout,
+        belt_type=belt_type,
+        flow_direction=splitter["direction"],
+        surplus_provider=providers[0],
+        splitter_position=_point(splitter),
+        output_priority=splitter["output_priority"],
+        priority_trunk=_priority_trunk_from_splitter(placements, splitter),
+        surface=surface,
+        force=force,
+    )
     return providers[0]
+
+
+def ensure_shared_consumer_outlet(client, bridge, surface, force, item, consumer, emit):
+    """Advance one funded consumer tap and return only a live, connected outlet."""
+    scope = _bridge_sidecar_scope(bridge)
+    journal = getattr(bridge, "operation_invocations", None)
+    if scope is None or journal is None:
+        return None
+    row = load_shared_intermediates_record(*scope, surface=surface, force=force)["rows"].get(item)
+    if row is None:
+        return None
+
+    def wait(reason, *, constructing=False):
+        raise WorkStateSignal(f"shared {item} tap for {consumer}: {reason}",
+                              code="shared_consumer_construction" if constructing else "shared_consumer_outlet_wait",
+                              classification="intended_difficulty",
+                              state="constructing" if constructing else "supply_wait",
+                              details={"item": item, "consumer": consumer, "reason": reason})
+
+    entry = resolve_shared_consumer_port(client, bridge, surface, force, item, consumer)
+    if entry is None:
+        wait("shared row splitter is unavailable")
+    actions = shared_consumer_placements(row, entry)
+    x, y, heading = entry["trunk_continuation"]
+    dx, dy = DIRECTION_VECTORS[heading]
+    source = x - 3 * dx, y - 3 * dy
+    plan = {"surface": surface, "force": force, "atomic": True,
+            "phases": [{"name": "shared_consumer_tap", "actions": actions}]}
+    from planners.plan_validation import validate_build_plan
+    validate_build_plan(plan)
+    targets = {(a["entity"], _point(a)) for a in actions}
+    states = live_base.construction_entity_states(client, surface, force, tuple(sorted(targets)))
+    if set(states) != targets or set(states.values()) - {"installed", "pending", "unplaced"}:
+        wait("tap construction state is unavailable")
+    digest = plan_sha256(plan)
+    acknowledged = any(acknowledged_layout(e.get("report")) and plan_sha256(e["plan"]) == digest
+                       for e in journal.returned_plans())
+    if acknowledged and all(v == "installed" for v in states.values()):
+        signatures = live_base.entity_signatures_at(client, surface, force, (source, *map(_point, actions)))
+        if (signatures.get(source, {}).get("name") != row["belt_type"]
+                or _CARDINAL_DIRECTION.get(signatures[source].get("direction")) != heading):
+            wait("source trunk changed")
+        if any(signatures.get(_point(a), {}).get("name") != a["entity"]
+               or _CARDINAL_DIRECTION.get(signatures[_point(a)].get("direction")) != a["direction"]
+               or ("output_priority" in a and signatures[_point(a)].get("output_priority") != a["output_priority"])
+               for a in actions):
+            wait("tap hardware differs from its packet")
+        if not _shared_tap_connected(client, source, actions):
+            wait("tap transport edges are unverified")
+        return tuple(entry["port"][:2])
+    if acknowledged or any(state != "unplaced" for state in states.values()):
+        wait("tap awaits exact owned installation", constructing=acknowledged and "pending" in states.values())
+    if (live_base.transport_belt_direction_at(client, surface, source) != heading
+            or live_base.construction_entity_states(client, surface, force, ((row["belt_type"], source),))
+            != {(row["belt_type"], source): "installed"}):
+        wait("source trunk is not installed")
+    from orchestrator.stage_chemical import _ensure_plan_construction_coverage
+    from orchestrator.extraction_transport import planned_footprint_tiles
+    reserved = planned_footprint_tiles(plan)
+    _submit(client, bridge, surface, plan, f"shared_consumer_{digest[:12]}", emit, require_funded=True,
+            stage_coverage=lambda: _ensure_plan_construction_coverage(
+                client, bridge, surface, force, plan, emit, reserved_tiles=reserved))
+    wait("funded tap submitted", constructing=True)
+
+
+def _shared_tap_connected(client, source, actions):
+    payload = json.dumps([{"position": {"x": source[0], "y": source[1]}, "entity": actions[1]["entity"]},
+                          *actions], separators=(",", ":"))
+    script = """
+local s=game.surfaces.nauvis
+local e={}
+for i,a in ipairs(q) do
+  local found=s.find_entities_filtered{position=a.position,radius=.05,name=a.entity,force='player'}[1]
+  if not found or found.to_be_deconstructed() then rcon.print('missing') return end
+  e[i]=found
+end
+local function input(from,to)
+  local neighbours=e[to].belt_neighbours.inputs
+  return #neighbours==1 and neighbours[1]==e[from]
+end
+rcon.print(input(1,2) and input(2,3) and input(3,4) and input(2,5) and 'connected' or 'unverified')
+"""
+    return live_base.run_silent_command(
+        client, "local q=helpers.json_to_table(" + live_base.lua_string(payload) + "); " + " ".join(script.splitlines())
+    ).strip() == "connected"
 
 
 def _rows(entries):

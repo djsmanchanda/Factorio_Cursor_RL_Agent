@@ -47,6 +47,13 @@ class BridgeError(RuntimeError):
     pass
 
 
+class InlineProtocolUnsupported(BridgeError):
+    """Raised when the loaded Factorio mod does not emit __RCON_JSON__: responses."""
+
+
+_INLINE_JSON_PREFIX = "__RCON_JSON__:"
+
+
 class GameBridge:
     """One live game connection: sends console commands via RCON and
     ingests the JSON files the mod writes into script-output."""
@@ -79,6 +86,8 @@ class GameBridge:
         self._rcon = RconClient(host, port, password, timeout=command_timeout)
         self._poll_interval = poll_interval
         self._retain_reports = retain_reports
+        self._inline_supported: bool | None = None
+        self._research_bundle_supported: bool | None = None
 
     def close(self) -> None:
         self._rcon.close()
@@ -268,6 +277,45 @@ class GameBridge:
             pass
         return collected
 
+    def _run_inline(self, command_text: str) -> dict:
+        response = self.command(command_text)
+        stripped = response.strip()
+        json_text: str | None = None
+        if stripped.startswith(_INLINE_JSON_PREFIX):
+            json_text = stripped[len(_INLINE_JSON_PREFIX):]
+        else:
+            for line in response.splitlines():
+                candidate = line.strip()
+                if candidate.startswith(_INLINE_JSON_PREFIX):
+                    json_text = candidate[len(_INLINE_JSON_PREFIX):]
+                    break
+        if json_text is None:
+            lowered = stripped.lower()
+            if "error" in lowered and "unknown command" not in lowered:
+                raise BridgeError(f"Command {command_text!r} failed: {stripped}")
+            raise InlineProtocolUnsupported(
+                f"Command {command_text!r} did not emit {_INLINE_JSON_PREFIX} response: {stripped[:200]!r}"
+            )
+        try:
+            parsed = json.loads(json_text)
+        except json.JSONDecodeError as error:
+            raise BridgeError(f"Command {command_text!r} emitted invalid inline JSON: {error}") from error
+        if not isinstance(parsed, dict):
+            raise BridgeError(f"Command {command_text!r} inline JSON must be an object")
+        return parsed
+
+    def _collect_report(
+        self, subdir: Path, known: dict[str, tuple[int, int]], timeout: float, *,
+        expected_name: str | None = None,
+    ) -> Path:
+        collected = self._wait_for_new_file(
+            subdir, known, timeout, expected_name=expected_name,
+        )
+        if expected_name is None:
+            collected = self._dedupe_unchanged_report(subdir, collected)
+        self._prune_reports(subdir, collected)
+        return collected
+
     def _run_and_collect(
         self, command_text: str, subdir: Path, timeout: float, *,
         expected_name: str | None = None,
@@ -278,13 +326,7 @@ class GameBridge:
             lowered = response.lower()
             if "error" in lowered or "blocked" in lowered:
                 raise BridgeError(f"Command {command_text!r} failed: {response.strip()}")
-        collected = self._wait_for_new_file(
-            subdir, known, timeout, expected_name=expected_name,
-        )
-        if expected_name is None:
-            collected = self._dedupe_unchanged_report(subdir, collected)
-        self._prune_reports(subdir, collected)
-        return collected
+        return self._collect_report(subdir, known, timeout, expected_name=expected_name)
 
     def request_snapshot(self, timeout: float = 300.0, surface: Optional[str] = None) -> Path:
         suffix = f" {surface}" if surface else ""
@@ -402,6 +444,25 @@ class GameBridge:
             self._report_subdir(LAYOUT_REPORT_SUBDIR), timeout,
         )
 
+    def build_layout_inline(
+        self, authorization: dict, build_plan: dict, timeout: float = 120.0,
+    ) -> dict | Path:
+        if getattr(self, "_inline_supported", None) is False:
+            return self.build_layout(authorization, build_plan, timeout=timeout)
+        subdir = self._report_subdir(LAYOUT_REPORT_SUBDIR)
+        known = self._existing_files(subdir)
+        body_inline = json.dumps(
+            {"authorization": authorization, "build_plan": build_plan, "inline": True},
+            separators=(",", ":"),
+        )
+        try:
+            result = self._run_inline(self._mod_command("build_layout_plan", f" {body_inline}"))
+            self._inline_supported = True
+            return result
+        except InlineProtocolUnsupported:
+            self._inline_supported = False
+            return self._collect_report(subdir, known, timeout)
+
     def verify_electronics_execution(self, timeout: float = 120.0) -> Path:
         return self._run_and_collect(
             self._mod_command("verify_electronics_execution"),
@@ -488,7 +549,56 @@ class GameBridge:
             self._report_subdir(LOGISTIC_INVENTORY_REPORT_SUBDIR), timeout,
         )
 
+    def research_bundle_inline(
+        self, surface: str, force: str, technology: str, timeout: float = 60.0,
+    ) -> dict | None:
+        """Collect research, science, filtered options, and capacity in one RCON call."""
+        if not isinstance(surface, str) or not surface:
+            raise ValueError("surface must be a non-empty string")
+        if not isinstance(force, str) or not force:
+            raise ValueError("force must be a non-empty string")
+        if not isinstance(technology, str) or not technology:
+            raise ValueError("technology must be a non-empty string")
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        if getattr(self, "_research_bundle_supported", None) is False:
+            return None
+        payload = {
+            "surface": surface,
+            "force": force,
+            "technology": technology,
+            "request_id": uuid.uuid4().hex,
+            "inline": True,
+        }
+        body = json.dumps(payload, separators=(",", ":"))
+        command = self._mod_command("research_bundle", f" {body}")
+        try:
+            result = self._run_inline(command)
+        except InlineProtocolUnsupported:
+            self._research_bundle_supported = False
+            return None
+        except BridgeError as error:
+            if "unknown command" in str(error).lower():
+                self._research_bundle_supported = False
+                return None
+            raise
+        self._research_bundle_supported = True
+        if getattr(self, "_inline_supported", None) is None:
+            self._inline_supported = True
+        if result.get("ok") is False:
+            raise BridgeError(str(result.get("error") or "research_bundle failed"))
+        required = ("research", "science", "options", "capacity")
+        if any(not isinstance(result.get(key), dict) for key in required):
+            raise BridgeError("research_bundle returned an incomplete payload")
+        return {key: result[key] for key in required}
 
-def load_json(path: Path) -> dict:
+    @staticmethod
+    def load_json(path: Path | str | dict) -> dict:
+        return load_json(path)
+
+
+def load_json(path: Path | str | dict) -> dict:
+    if isinstance(path, dict):
+        return path
     with Path(path).open("r", encoding="utf-8") as handle:
         return json.load(handle)

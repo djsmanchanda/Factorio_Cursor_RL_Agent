@@ -355,3 +355,368 @@ def test_mine_smelter_uses_one_funded_ore_clear_substation_for_all_loads(monkeyp
     assert terminal['entity'] == 'substation' and terminal['action_type'] == 'place_ghost'
     assert footprint_tile_indices(anchor, 2).isdisjoint(occupied)
     assert all(max(abs(anchor[0] - x), abs(anchor[1] - y)) < 9 + size / 2 for (x, y), size in loads)
+
+
+def _replacement_record(item, centre, direction, route_actions, turn, arrival, *, dispatch_started=True):
+    cell, _, _ = feed._cell(item, centre, direction)
+    to_endpoint = route_actions[-1]['direction'] if not route_actions else None
+    del to_endpoint
+    plan = feed._plan([*cell, *route_actions])
+    return {
+        'centre': list(centre),
+        'direction': direction,
+        'turn': list(turn),
+        'arrival': arrival,
+        'plan': plan,
+        'sha256': feed.plan_sha256(plan),
+        'dispatch_started': dispatch_started,
+    }
+
+
+def test_v1_ore_record_without_replacements_or_dispatch_started_remains_valid_and_owned(tmp_path):
+    bridge = SimpleNamespace(episode_id='v1-ep', script_output=tmp_path)
+    _, path = feed._identity(bridge, 'nauvis', 'player')
+    path.parent.mkdir(parents=True)
+    data = feed._load(path, 'v1-ep')
+    _add(data, 'iron-ore', 'electronic-circuit/iron-plate', (18.5, -6.5), 'east')
+    _add(data, 'iron-plate', 'electronic-circuit', (24.5, -6.5), 'east')
+    path.write_text(json.dumps(data))
+
+    decoded = feed.decode_feedstock_record(path.read_bytes(), 'v1-ep')
+    assert decoded == data
+    assert 'dispatch_started' not in decoded['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]
+    assert 'replacements' not in decoded['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'iron-ore') == ((18.5, -6.5),)
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'copper-ore') == ()
+
+
+def test_decode_feedstock_record_validates_ore_replacements_strictly(tmp_path):
+    data = feed._load(tmp_path / 'missing', 'rep-ep')
+    ore = _add(data, 'iron-ore', 'electronic-circuit/iron-plate', (18.5, -6.5), 'east')
+    _add(data, 'iron-plate', 'electronic-circuit', (24.5, -6.5), 'east')
+    ore_entry = data['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]
+    plate_entry = data['sources'][feed._key('iron-plate', 'electronic-circuit')]
+
+    # Valid routed replacement with an underground-belt jump entering south side of (20.5, -6.5).
+    route = [
+        feed._ghost('transport-belt', (26.5, -15.5), direction='south'),
+        feed._ghost('underground-belt', (26.5, -14.5), direction='south', underground_type='input'),
+        feed._ghost('underground-belt', (26.5, -9.5), direction='south', underground_type='output'),
+        feed._ghost('transport-belt', (26.5, -8.5), direction='west'),
+        feed._ghost('transport-belt', (25.5, -8.5), direction='west'),
+        feed._ghost('transport-belt', (24.5, -8.5), direction='west'),
+        feed._ghost('transport-belt', (23.5, -8.5), direction='west'),
+        feed._ghost('transport-belt', (22.5, -8.5), direction='west'),
+        feed._ghost('transport-belt', (21.5, -8.5), direction='south'),
+        feed._ghost('underground-belt', (21.5, -7.5), direction='south', underground_type='input'),
+        feed._ghost('underground-belt', (21.5, -5.5), direction='south', underground_type='output'),
+        feed._ghost('transport-belt', (21.5, -4.5), direction='west'),
+        feed._ghost('transport-belt', (20.5, -4.5), direction='north'),
+        feed._ghost('transport-belt', (20.5, -5.5), direction='north'),
+    ]
+    valid_rep = _replacement_record('iron-ore', (26.5, -18.5), 'south', route, (20.5, -5.5), 'north')
+    ore_entry['replacements'] = [valid_rep]
+    encoded = json.dumps(data).encode()
+    assert feed.decode_feedstock_record(encoded, 'rep-ep') == data
+    assert ore['endpoint'] == [20.5, -6.5, 'east']
+
+    def expect_invalid(mutator, match):
+        bad = json.loads(json.dumps(data))
+        mutator(bad)
+        with pytest.raises(ValueError, match=match):
+            feed.decode_feedstock_record(json.dumps(bad).encode(), 'rep-ep')
+
+    # Non-ore entries cannot carry replacements.
+    expect_invalid(
+        lambda d: d['sources'][feed._key('iron-plate', 'electronic-circuit')].__setitem__('replacements', [valid_rep]),
+        'Changed science feedstock manifest',
+    )
+    # Unsubmitted primary source cannot carry replacements.
+    expect_invalid(
+        lambda d: d['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')].__setitem__('dispatch_started', False),
+        'Unsubmitted',
+    )
+    # Downstream apron tile (21.5, -6.5) is forbidden as an entry side.
+    expect_invalid(
+        lambda d: d['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]['replacements'].__setitem__(
+            0, _replacement_record('iron-ore', (25.5, -6.5), 'west', [
+                feed._ghost('transport-belt', (22.5, -6.5), direction='west'),
+                feed._ghost('transport-belt', (21.5, -6.5), direction='west'),
+            ], (21.5, -6.5), 'west')
+        ),
+        'entry side',
+    )
+    # Disconnected underground belt or chest insertion is rejected.
+    bad_chest_route = [*route[:-1], feed._ghost('steel-chest', (20.5, -5.5))]
+    expect_invalid(
+        lambda d: d['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]['replacements'].__setitem__(
+            0, _replacement_record('iron-ore', (26.5, -18.5), 'south', bad_chest_route, (20.5, -5.5), 'west')
+        ),
+        'hardware',
+    )
+    bad_ug = list(route)
+    bad_ug[2] = feed._ghost('underground-belt', (26.5, -8.5), direction='south', underground_type='output')
+    del bad_ug[3]
+    expect_invalid(
+        lambda d: d['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]['replacements'].__setitem__(
+            0, _replacement_record('iron-ore', (26.5, -18.5), 'south', bad_ug, (20.5, -5.5), 'north')
+        ),
+        'underground span',
+    )
+    del plate_entry
+
+
+def test_ore_replacement_surveys_batch_in_single_rcon_call_and_routes_around_blocked_sides(monkeypatch):
+    from orchestrator import stage_transport
+    from orchestrator.live_base import TransportOccupancySnapshot
+    from planners.transport_occupancy import Occupant, RouteOccupancy
+
+    m = feed._manifest('iron-ore', 'electronic-circuit/iron-plate', (18.5, -6.5), 'east', [])
+    # Synthetic geometry matching tick-2102490: west=(19,-7) old drill, north=(20,-8) sibling drill,
+    # east=(21,-7) downstream intake, south=(20,-6) clear with ingress=(21,-6) arrival='west'.
+    blocked_tiles = {
+        (17, -8), (18, -8), (19, -8), (17, -7), (18, -7), (19, -7), (17, -6), (18, -6), (19, -6),
+        (20, -10), (21, -10), (22, -10), (20, -9), (21, -9), (22, -9), (20, -8), (21, -8), (22, -8),
+        (21, -7), (22, -7), (20, -5), (19, -6),
+    }
+    reserved = {tile: 'reserved' for tile in blocked_tiles}
+    survey_calls = []
+
+    def fake_query(_client, name, value, _lua):
+        survey_calls.append((name, value))
+        if name == 'placements':
+            return json.dumps([
+                (int(a['position']['x'] - 0.5), int(a['position']['y'] - 0.5)) not in blocked_tiles
+                for a in value
+            ])
+        assert value['item'] == 'iron-ore' and value['near'] == [18.5, -6.5]
+        return json.dumps({
+            'has_grid': True,
+            'candidates': [
+                [36.5, -13.5, 'north', [{'kind': 'existing', 'name': 'substation', 'position': [40.0, -14.0]}]],
+            ],
+        })
+
+    occupants = tuple(Occupant('live_entity', frozenset({tile}), name='electric-mining-drill')
+                      for tile in blocked_tiles)
+    monkeypatch.setattr(feed, '_query', fake_query)
+    monkeypatch.setattr(feed.live_base, 'belt_underground_reach', lambda *_: 5)
+    monkeypatch.setattr(
+        stage_transport.live_base, 'transport_occupancy_snapshot',
+        lambda *_a, **_k: TransportOccupancySnapshot(observations=(), occupancy=RouteOccupancy(occupants)),
+    )
+
+    rep, reason = feed._choose_ore_replacement(object(), 'iron-ore', m, reserved)
+    assert reason is None and rep is not None
+    # Exactly 1 batched entry-side query + 1 batched candidate/power survey query.
+    assert len(survey_calls) == 2
+    assert rep['centre'] == [36.5, -13.5]
+    assert rep['direction'] == 'north'
+    assert rep['turn'] == [20.5, -5.5]
+    assert rep['arrival'] == 'west'
+    assert rep['dispatch_started'] is False
+    assert m['endpoint'] == [20.5, -6.5, 'east']
+    actions = rep['plan']['phases'][0]['actions']
+    assert actions[0]['entity'] == 'electric-mining-drill'
+    assert actions[-1] == feed._ghost('transport-belt', (20.5, -5.5), direction='north')
+    assert actions[-2] == feed._ghost('transport-belt', (21.5, -5.5), direction='west')
+
+
+def test_ore_replacement_verifies_power_after_routing_and_avoids_bootstrap_districts(tmp_path, monkeypatch):
+    from orchestrator import stage_transport
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
+    from orchestrator.live_base import TransportOccupancySnapshot
+    from planners.transport_occupancy import RouteOccupancy
+
+    ledger = BootstrapDistrictLedger(
+        tmp_path / 'script-output', episode_id='dist-ep', surface='nauvis', force='player',
+        bootstrap_profile='reduced-v1',
+    )
+    district_actions = [feed._ghost('transport-belt', (22.5, -5.5), direction='south')]
+    ledger.record_pioneer('iron-plate', 'iron-ore', district_actions)
+    ledger.provision(
+        'iron-plate',
+        reservations={role: frozenset({(200, 200)}) for role in REQUIRED_RESERVATION_ROLES},
+        replacement_origin=(-50.0, -50.0), replacement_provider=(-47.5, -50.5),
+        replacement_furnaces=1, replacement_actions=district_actions,
+    )
+    bridge = SimpleNamespace(episode_id='dist-ep', script_output=tmp_path / 'script-output', bootstrap_districts=ledger)
+
+    m = feed._manifest('iron-ore', 'electronic-circuit/iron-plate', (18.5, -6.5), 'east', [])
+    data = feed._load(tmp_path / 'missing', 'dist-ep')
+    data['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')] = {
+        'manifest': m, 'sha256': feed.plan_sha256(m),
+    }
+    reserved = feed._reserved_tiles(data, bridge=bridge)
+    assert (22, -6) in reserved
+
+    # Candidate A has only one new pole at (22.5, -13.5), which its route steps onto!
+    # Candidate B has an unobstructed new pole at (31.5, -13.5).
+    def fake_query(_client, name, value, lua):
+        if name == 'placements':
+            return json.dumps([True] * len(value)) if 'table_to_json' in lua else 'clear'
+        return json.dumps({
+            'has_grid': True,
+            'candidates': [
+                [24.5, -13.5, 'west', [{'kind': 'new', 'name': 'medium-electric-pole', 'position': [22.5, -13.5]}]],
+                [29.5, -13.5, 'west', [{'kind': 'new', 'name': 'medium-electric-pole', 'position': [31.5, -13.5]}]],
+            ],
+        })
+
+    monkeypatch.setattr(feed, '_query', fake_query)
+    monkeypatch.setattr(feed.live_base, 'belt_underground_reach', lambda *_: 5)
+    monkeypatch.setattr(
+        stage_transport.live_base, 'transport_occupancy_snapshot',
+        lambda *_a, **_k: TransportOccupancySnapshot(observations=(), occupancy=RouteOccupancy(())),
+    )
+    # Candidate A's post-route fallback finds no remaining ore-safe pole.
+    monkeypatch.setattr(feed, '_has_ore_power_hookup', lambda *_a, **_k: None)
+
+    rep, reason = feed._choose_ore_replacement(object(), 'iron-ore', m, reserved)
+    assert reason is None and rep is not None
+    assert rep['centre'] == [29.5, -13.5]
+    # Route must avoid BootstrapDistrictLedger.planned_placement_tiles() at (22, -6).
+    rep_tiles = {tile for a in rep['plan']['phases'][0]['actions'] for tile in feed.entity_footprint_tiles(a)}
+    assert (22, -6) not in rep_tiles
+
+
+def test_depleted_ore_walk_repairs_through_funding_construction_power_and_observation(tmp_path, monkeypatch):
+    from orchestrator import stage_transport
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
+    from orchestrator.live_base import TransportOccupancySnapshot
+    from planners.transport_occupancy import RouteOccupancy
+
+    script_output = tmp_path / 'script-output'
+    ledger = BootstrapDistrictLedger(
+        script_output, episode_id='repair-ep', surface='nauvis', force='player',
+        bootstrap_profile='reduced-v1',
+    )
+    district_belt = feed._ghost('transport-belt', (22.5, -5.5), direction='south')
+    ledger.record_pioneer('iron-plate', 'iron-ore', [district_belt])
+    ledger.provision(
+        'iron-plate',
+        reservations={role: frozenset({(200, 200)}) for role in REQUIRED_RESERVATION_ROLES},
+        replacement_origin=(-50.0, -50.0), replacement_provider=(-47.5, -50.5),
+        replacement_furnaces=1, replacement_actions=[district_belt],
+    )
+    bridge = SimpleNamespace(episode_id='repair-ep', script_output=script_output, bootstrap_districts=ledger)
+    session = SimpleNamespace(client=object(), bridge=bridge)
+
+    _, path = feed._identity(bridge, 'nauvis', 'player')
+    path.parent.mkdir(parents=True)
+    record = feed._load(path, 'repair-ep')
+    ore_m = _add(record, 'iron-ore', 'electronic-circuit/iron-plate', (18.5, -6.5), 'east')
+    path.write_text(json.dumps(record))
+
+    installed, powered, funded = set(), False, False
+    coverage_reserved, power_calls, completed_owners = [], [], []
+    observed_queries = []
+
+    for a in ore_m['plan']['phases'][0]['actions']:
+        installed.add((a['entity'], feed._position(a)))
+
+    def fake_query(_client, name, value, lua):
+        if name == 'placements':
+            return json.dumps([True] * len(value)) if 'table_to_json' in lua else 'clear'
+        if isinstance(value, dict) and 'power_offsets' in value:
+            return json.dumps({
+                'has_grid': True,
+                'candidates': [
+                    [36.5, -13.5, 'north', [{'kind': 'new', 'name': 'medium-electric-pole', 'position': [34.5, -13.5]}]],
+                ],
+            })
+        if isinstance(value, dict) and 'cell' in value:
+            observed_queries.append(value)
+            if not value.get('replacements'):
+                return 'depleted ore'
+            rep_actions = value['replacements'][-1]['actions']
+            if not all((a['entity'], feed._position(a)) in installed for a in rep_actions):
+                return 'hardware'
+            if not powered:
+                return 'power 36.5 -13.5'
+            return 'verified'
+        raise AssertionError(f'Unexpected query: {name}')
+
+    def fake_states(_client, _surface, _force, placements):
+        return {p: 'installed' if p in installed else 'unplaced' for p in placements}
+
+    def fake_coverage(_client, _bridge, _surface, _force, _plan, _emit, *, reserved_tiles):
+        coverage_reserved.append(set(reserved_tiles))
+
+    def fake_submit(_client, _bridge, _surface, plan, _name, _emit, *, require_funded, stage_coverage):
+        assert require_funded
+        if not funded:
+            raise feed.StuckError('short underground belts', code='material_shortage', state='supply_wait')
+        stage_coverage()
+        for a in plan['phases'][0]['actions']:
+            installed.add((a['entity'], feed._position(a)))
+
+    def fake_extend_power(_client, _bridge, _surface, _force, pos, _emit, *, reserved_tiles, substation_loads):
+        nonlocal powered
+        power_calls.append((pos, set(reserved_tiles), substation_loads))
+        powered = True
+        return True
+
+    active_owners = set()
+    fake_ledger = SimpleNamespace(
+        project_is_active=lambda owner: owner in active_owners,
+        complete=lambda owner: (active_owners.discard(owner), completed_owners.append(owner)),
+        fail=lambda owner: active_owners.discard(owner),
+    )
+
+    monkeypatch.setattr(feed, '_query', fake_query)
+    monkeypatch.setattr(feed.live_base, 'construction_entity_states', fake_states)
+    monkeypatch.setattr(feed.live_base, 'belt_underground_reach', lambda *_: 5)
+    monkeypatch.setattr(
+        stage_transport.live_base, 'transport_occupancy_snapshot',
+        lambda *_a, **_k: TransportOccupancySnapshot(observations=(), occupancy=RouteOccupancy(())),
+    )
+    monkeypatch.setattr(stage_chemical, '_ensure_plan_construction_coverage', fake_coverage)
+    monkeypatch.setattr(feed, '_submit', fake_submit)
+    monkeypatch.setattr(feed, 'extend_power', fake_extend_power)
+    monkeypatch.setattr(feed, 'active_material_ledger', lambda: fake_ledger)
+
+    # 1. Depletion triggers replacement siting; shortage leaves dispatch_started=False.
+    with pytest.raises(feed.StuckError) as err:
+        feed.ensure_science_feedstock(session.client, bridge, 'nauvis', 'player', 'iron-ore', (0, 0),
+                                      source_key='electronic-circuit/iron-plate')
+    assert err.value.code == 'material_shortage'
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'iron-ore') == ((18.5, -6.5),)
+    assert feed.installed_feedstock_counts(session, {('science_feedstock', feed._key('iron-ore', 'electronic-circuit/iron-plate'), record['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]['sha256']): 2}) == {}
+
+    # 2. Funded retry dispatches replacement ghosts, marks dispatch_started=True, and awaits build.
+    funded = True
+    with pytest.raises(feed.StuckError) as err:
+        feed.ensure_science_feedstock(session.client, bridge, 'nauvis', 'player', 'iron-ore', (0, 0),
+                                      source_key='electronic-circuit/iron-plate')
+    assert err.value.code == 'science_source_construction'
+    stored = feed.decode_feedstock_record(path.read_bytes(), 'repair-ep')
+    rep = stored['sources'][feed._key('iron-ore', 'electronic-circuit/iron-plate')]['replacements'][0]
+    assert rep['dispatch_started'] is True
+    assert (22, -6) in coverage_reserved[-1]
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'iron-ore') == ((18.5, -6.5), (36.5, -13.5))
+    counts = feed.installed_feedstock_counts(session, {})
+    assert counts[('science_feedstock', feed._key('iron-ore', 'electronic-circuit/iron-plate'), rep['sha256'])] == len(rep['plan']['phases'][0]['actions'])
+
+    # 3. Installed replacement awaits power hookup with reserved district + belt tiles.
+    active_owners.add(f'science_source_iron-ore_{rep["sha256"][:12]}')
+    with pytest.raises(feed.StuckError) as err:
+        feed.ensure_science_feedstock(session.client, bridge, 'nauvis', 'player', 'iron-ore', (0, 0),
+                                      source_key='electronic-circuit/iron-plate')
+    assert err.value.code == 'science_source_power'
+    assert power_calls[0][0] == (36.5, -13.5)
+    assert (22, -6) in power_calls[0][1]
+    assert power_calls[0][2] == (((36.5, -13.5), 3),)
+
+    # 4. Powered replacement verifies through the preserved outlet and updates drill sets.
+    endpoint = feed.ensure_science_feedstock(session.client, bridge, 'nauvis', 'player', 'iron-ore', (0, 0),
+                                             source_key='electronic-circuit/iron-plate')
+    assert endpoint == (20.5, -6.5, 'east')
+    assert observed_queries[-1]['replacements'][0]['centre'] == [36.5, -13.5]
+    assert completed_owners == [f'science_source_iron-ore_{rep["sha256"][:12]}']
+    assert feed.verified_ore_drill_positions(session.client, bridge, 'nauvis', 'player', 'iron-ore') == (
+        (18.5, -6.5), (36.5, -13.5)
+    )
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'iron-ore') == (
+        (18.5, -6.5), (36.5, -13.5)
+    )

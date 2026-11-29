@@ -781,12 +781,59 @@ def _service_coal_mine(
     )
 
 
+def _dedicated_coal_drill_positions(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+) -> tuple[Point, ...]:
+    """Read dedicated science coal drill coordinates without masking real scope errors."""
+    from orchestrator import science_feedstocks
+
+    owned_reader = getattr(science_feedstocks, "owned_ore_drill_positions", None)
+    try:
+        if callable(owned_reader):
+            return tuple(owned_reader(bridge, surface, force, "coal"))
+        return tuple(science_feedstocks.verified_ore_drill_positions(
+            client, bridge, surface, force, "coal",
+        ))
+    except (AttributeError, ValueError):
+        if (
+            not getattr(bridge, "episode_id", None)
+            or not getattr(bridge, "script_output", None)
+            or (surface, force) != ("nauvis", "player")
+        ):
+            return ()
+        raise
+
+
+def _is_orphan_ghostless_coal_drill(
+    mine: object, ghost_records: list | None, raw_component_ghost_count: int | None,
+) -> bool:
+    """Detect a lone uncollectored 1-drill mine with zero nearby ghosts."""
+    if not getattr(mine, "pending", False):
+        return False
+    if getattr(mine, "drill_count", 0) != 1:
+        return False
+    if getattr(mine, "expansion_step", 0) != -1 or getattr(mine, "belt_y", None) is not None:
+        return False
+    if getattr(mine, "missing_components", ()) or getattr(mine, "ghost_components", ()):
+        return False
+    if (getattr(mine, "active_ghost_count", 0) or 0) > 0:
+        return False
+    if (raw_component_ghost_count or 0) > 0:
+        return False
+    return ghost_records is not None and len(ghost_records) == 0
+
+
 def _service_reserved_coal_mine(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     source: Point, service_stage: ServiceStage, emit: Callable[[str], None],
 ) -> None:
     """Resume the owned supply without replacing a transaction's belt source."""
-    mine = extraction_state.find_resource_mine(client, surface, force, "coal", source)
+    excluded_coal = _dedicated_coal_drill_positions(client, bridge, surface, force)
+    mine = (
+        extraction_state.find_resource_mine(client, surface, force, "coal", source, excluded_coal)
+        if excluded_coal
+        else extraction_state.find_resource_mine(client, surface, force, "coal", source)
+    )
     if mine is None or _coal_belt_source(client, surface, mine) != source:
         raise StuckError(f"reserved coal source {source} has no matching owned mine")
     if mine.pending:
@@ -804,95 +851,129 @@ def ensure_coal_mine(
     reference: Point, service_stage: ServiceStage, emit: Callable[[str], None],
     *, prefer_nearest_patch: bool = False,
 ) -> Point | None:
+    excluded_coal = _dedicated_coal_drill_positions(client, bridge, surface, force)
     try:
-        retire_depleted_mines(client, bridge, surface, force, "coal", reference, emit)
+        if excluded_coal:
+            retire_depleted_mines(
+                client, bridge, surface, force, "coal", reference, emit,
+                excluded_drill_positions=excluded_coal,
+            )
+        else:
+            retire_depleted_mines(client, bridge, surface, force, "coal", reference, emit)
     except RuntimeError as error:
         raise StuckError(str(error)) from error
-    existing = extraction_state.find_resource_mine(client, surface, force, "coal", reference)
+    existing = (
+        extraction_state.find_resource_mine(client, surface, force, "coal", reference, excluded_coal)
+        if excluded_coal
+        else extraction_state.find_resource_mine(client, surface, force, "coal", reference)
+    )
     found = None
-    if existing is not None:
-        if existing.pending:
-            # Construction in flight is a typed wait, not a bug: ending the run
-            # here (the old StuckError) killed a mine that bots were finishing.
-            from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+    orphan_exclusions: list[Point] = []
+    for _ in range(4):
+        if existing is None or not existing.pending:
+            break
+        # Construction in flight is a typed wait, not a bug: ending the run
+        # here (the old StuckError) killed a mine that bots were finishing.
+        from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
 
-            # Why its ghosts are not reviving (coverage, bots, material,
-            # collision), so a long wait names its cause in the log.
-            x, y = existing.output
-            ghost_records = None
-            try:
-                ghost_records = live_base.ghost_blockages(
-                    client, surface, force, ((x - 24, y - 24), (x + 24, y + 24)),
-                )
-                reasons = Counter(
-                    str(ghost.get("reason", "pending"))
-                    for ghost in ghost_records
-                )
-                ghosts = ", ".join(f"{r}={n}" for r, n in reasons.most_common(4)) or "none"
-            except Exception as error:  # Diagnostic only; never blocks the wait.
-                ghosts = f"unknown ({type(error).__name__})"
-            component_ghost_count = getattr(existing, "active_ghost_count", None)
-            if component_ghost_count is None:
-                # Compatibility for callers and tests that supply older
-                # ResourceMine records: preserve the wait if the probe failed.
-                component_ghost_count = (
-                    len(ghost_records) if ghost_records is not None else 1
-                )
-            if session_semantics.integrate_behavior("coal_component_diagnosis"):
-                # Operation-session semantics: integrate types every pending
-                # coal mine as construction in flight; component diagnosis is
-                # deterministic-loop behaviour.
-                component_ghost_count = 1
-            observed_nearby_count = (
-                len(ghost_records) if ghost_records is not None else None
+        # Why its ghosts are not reviving (coverage, bots, material,
+        # collision), so a long wait names its cause in the log.
+        x, y = existing.output
+        ghost_records = None
+        try:
+            ghost_records = live_base.ghost_blockages(
+                client, surface, force, ((x - 24, y - 24), (x + 24, y + 24)),
             )
-            missing_components = list(
-                getattr(existing, "missing_components", ())
+            reasons = Counter(
+                str(ghost.get("reason", "pending"))
+                for ghost in ghost_records
             )
-            component_ghosts = list(getattr(existing, "ghost_components", ()))
-            if component_ghost_count == 0:
-                detail = ", ".join(missing_components) or "component details unavailable"
-                emit(
-                    f"  COAL DISTRICT: existing mine at {existing.output} has missing "
-                    f"postconditions ({detail}) but no active component ghosts; "
-                    "coverage and material status unknown, not an in-flight build"
-                )
-                from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
-
-                raise ProductionPrerequisiteDeferred(
-                    f"existing coal mine at {existing.output} has missing components "
-                    "without active construction ghosts; refusing to duplicate it",
-                    code="incomplete_system_missing_ghosts",
-                    classification="bug",
-                    state="failed",
-                    details={
-                        "output": list(existing.output),
-                        "missing_components": missing_components,
-                        "component_ghosts": component_ghosts,
-                        "nearby_ghost_count": observed_nearby_count,
-                        "coverage_status": "unknown",
-                        "material_status": "unknown",
-                    },
-                )
+            ghosts = ", ".join(f"{r}={n}" for r, n in reasons.most_common(4)) or "none"
+        except Exception as error:  # Diagnostic only; never blocks the wait.
+            ghosts = f"unknown ({type(error).__name__})"
+        component_ghost_count = getattr(existing, "active_ghost_count", None)
+        if component_ghost_count is None:
+            # Compatibility for callers and tests that supply older
+            # ResourceMine records: preserve the wait if the probe failed.
+            component_ghost_count = (
+                len(ghost_records) if ghost_records is not None else 1
+            )
+        if _is_orphan_ghostless_coal_drill(existing, ghost_records, component_ghost_count):
+            orphan_drill = (existing.output[0] - 4, existing.output[1] - 2)
+            if orphan_drill in orphan_exclusions:
+                existing = None
+                break
+            orphan_exclusions.append(orphan_drill)
             emit(
-                f"  COAL DISTRICT: existing coal mine at {existing.output} is still "
-                f"constructing (drills={existing.drill_count}, "
-                f"expansion_step={existing.expansion_step}; ghosts nearby: {ghosts}); "
-                "waiting, not duplicating"
+                f"  COAL DISTRICT: ignoring orphan ghostless 1-drill coal mine near "
+                f"{existing.output}; finding or building a complete coal mine"
+            )
+            combined = tuple(dict.fromkeys((*excluded_coal, *orphan_exclusions)))
+            next_existing = extraction_state.find_resource_mine(
+                client, surface, force, "coal", reference, combined,
+            )
+            if next_existing is not None and next_existing.output == existing.output:
+                existing = None
+                break
+            existing = next_existing
+            continue
+        if session_semantics.integrate_behavior("coal_component_diagnosis"):
+            # Operation-session semantics: integrate types every pending
+            # coal mine as construction in flight; component diagnosis is
+            # deterministic-loop behaviour.
+            component_ghost_count = 1
+        observed_nearby_count = (
+            len(ghost_records) if ghost_records is not None else None
+        )
+        missing_components = list(
+            getattr(existing, "missing_components", ())
+        )
+        component_ghosts = list(getattr(existing, "ghost_components", ()))
+        if component_ghost_count == 0:
+            detail = ", ".join(missing_components) or "component details unavailable"
+            emit(
+                f"  COAL DISTRICT: existing mine at {existing.output} has missing "
+                f"postconditions ({detail}) but no active component ghosts; "
+                "coverage and material status unknown, not an in-flight build"
             )
             raise ProductionPrerequisiteDeferred(
-                f"existing coal mine at {existing.output} is incomplete; "
-                "refusing to duplicate it",
-                code="pending_system_construction",
-                classification="intended_difficulty",
-                state="constructing",
+                f"existing coal mine at {existing.output} has missing components "
+                "without active construction ghosts; refusing to duplicate it",
+                code="incomplete_system_missing_ghosts",
+                classification="bug",
+                state="failed",
                 details={
                     "output": list(existing.output),
                     "missing_components": missing_components,
                     "component_ghosts": component_ghosts,
                     "nearby_ghost_count": observed_nearby_count,
+                    "coverage_status": "unknown",
+                    "material_status": "unknown",
                 },
             )
+        emit(
+            f"  COAL DISTRICT: existing coal mine at {existing.output} is still "
+            f"constructing (drills={existing.drill_count}, "
+            f"expansion_step={existing.expansion_step}; ghosts nearby: {ghosts}); "
+            "waiting, not duplicating"
+        )
+        raise ProductionPrerequisiteDeferred(
+            f"existing coal mine at {existing.output} is incomplete; "
+            "refusing to duplicate it",
+            code="pending_system_construction",
+            classification="intended_difficulty",
+            state="constructing",
+            details={
+                "output": list(existing.output),
+                "missing_components": missing_components,
+                "component_ghosts": component_ghosts,
+                "nearby_ghost_count": observed_nearby_count,
+            },
+        )
+    else:
+        if existing is not None and existing.pending:
+            existing = None
+    if existing is not None:
         source = _coal_belt_source(client, surface, existing)
         if prefer_nearest_patch:
             found = resource_patches.nearest_viable_patch(

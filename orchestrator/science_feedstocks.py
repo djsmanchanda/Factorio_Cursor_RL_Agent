@@ -13,10 +13,11 @@ from orchestrator.construction_coverage import StuckError, _submit, extend_power
 from orchestrator.mission_state import _atomic_write
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import _strict_json, plan_sha256
-from planners.belt_bridge import opposite
+from planners.belt_bridge import UNDERGROUND_REACH, opposite
 from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
 from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link
 from planners.infrastructure import POLE_SPECS
+from planners.infrastructure_geometry import footprint_tile_indices
 from planners.plan_validation import ENTITY_FOOTPRINTS, entity_footprint_tiles, validate_build_plan
 from planners.pumpjack_siting import pumpjack_site_nearest
 from planners.resource_layouts import verified_offshore_pump_output_tile, verified_pumpjack_output_tile
@@ -160,6 +161,99 @@ def _manifest(item, consumer, centre, direction, pipes, taps=None):
             'plan': _plan(layout + pipes)}
 
 
+def _valid_half_point(point):
+    return (isinstance(point, list) and len(point) == 2
+            and all(type(n) in (float, int) and math.isfinite(n) and n == math.floor(n) + 0.5 for n in point))
+
+
+def _validate_replacement_record(item, m, rep, occupied, apron):
+    allowed = {'centre', 'direction', 'turn', 'arrival', 'plan', 'sha256', 'dispatch_started'}
+    required = allowed - {'dispatch_started'}
+    if (not isinstance(rep, dict) or not required <= set(rep) or (set(rep) - allowed)
+            or type(rep.get('dispatch_started', True)) is not bool
+            or rep['sha256'] != plan_sha256(rep['plan'])
+            or rep['direction'] not in _VECTORS or rep['arrival'] not in _VECTORS
+            or not _valid_half_point(rep['centre']) or not _valid_half_point(rep['turn'])):
+        raise ValueError('Invalid science ore replacement identity')
+    plan = rep['plan']
+    if (not isinstance(plan, dict) or set(plan) != {'surface', 'force', 'phases'}
+            or (plan['surface'], plan['force']) != ('nauvis', 'player')
+            or not isinstance(plan['phases'], list) or len(plan['phases']) != 1
+            or plan['phases'][0].get('name') != 'physical_science_feedstock'
+            or set(plan['phases'][0]) != {'name', 'actions'}):
+        raise ValueError('Invalid science ore replacement plan scope')
+    actions = plan['phases'][0]['actions']
+    if (not isinstance(actions, list) or len(actions) < 3
+            or any(not isinstance(a, dict) or a.get('action_type') != 'place_ghost' for a in actions)):
+        raise ValueError('Invalid science ore replacement actions')
+    cells, _, _ = _cell(item, rep['centre'], rep['direction'])
+    if actions[:len(cells)] != cells:
+        raise ValueError('Unexpected science ore replacement drill cell')
+    belt_keys = {'action_type', 'entity', 'position', 'direction', 'underground_type'}
+    for action in actions[len(cells):]:
+        entity = action.get('entity')
+        direction = action.get('direction')
+        if (entity not in {'transport-belt', 'underground-belt'} or direction not in _VECTORS
+                or (set(action) - belt_keys)
+                or _centre(_tile(_position(action))) != _position(action)):
+            raise ValueError('Unexpected science ore replacement route hardware')
+        if entity == 'underground-belt':
+            if action.get('underground_type') not in {'input', 'output'}:
+                raise ValueError('Invalid underground belt role in science ore replacement')
+        elif 'underground_type' in action:
+            raise ValueError('Unexpected underground role on surface belt in science ore replacement')
+    endpoint_pos = tuple(m['endpoint'][:2])
+    endpoint_flow = m['endpoint'][2]
+    turn_pos = tuple(rep['turn'])
+    to_endpoint = next(
+        (d for d in _VECTORS if _shift(turn_pos, d, 1) == endpoint_pos and d != opposite(endpoint_flow)),
+        None,
+    )
+    if to_endpoint is None or rep['arrival'] == opposite(to_endpoint):
+        raise ValueError('Invalid science ore replacement entry side')
+    if actions[-1] != _ghost('transport-belt', turn_pos, direction=to_endpoint):
+        raise ValueError('Disconnected science ore replacement turn belt')
+    prev_last = actions[-2]
+    if (_position(prev_last) != _shift(turn_pos, rep['arrival'], -1)
+            or prev_last['direction'] != rep['arrival']
+            or prev_last.get('underground_type') == 'input'):
+        raise ValueError('Disconnected science ore replacement arrival belt')
+    rep_tiles = set()
+    for action in actions:
+        footprint = entity_footprint_tiles(action)
+        if rep_tiles & footprint:
+            raise ValueError('Overlapping science ore replacement hardware')
+        rep_tiles.update(footprint)
+    if (occupied & rep_tiles) or (apron & rep_tiles):
+        raise ValueError('Overlapping science feedstock reservations')
+    underground_reach = UNDERGROUND_REACH['transport-belt']
+    underground_tiles = {
+        (_tile(_position(a)), a['direction'])
+        for a in actions[1:] if a['entity'] == 'underground-belt'
+    }
+    for idx in range(1, len(actions) - 1):
+        cur, nxt = actions[idx], actions[idx + 1]
+        if cur['entity'] == 'underground-belt' and cur.get('underground_type') == 'input':
+            if (nxt['entity'] != 'underground-belt' or nxt.get('underground_type') != 'output'
+                    or nxt['direction'] != cur['direction']):
+                raise ValueError('Unpaired underground belt in science ore replacement')
+            cur_tile, nxt_tile = _tile(_position(cur)), _tile(_position(nxt))
+            dx, dy = _VECTORS[cur['direction']]
+            dist = (nxt_tile[0] - cur_tile[0]) * dx + (nxt_tile[1] - cur_tile[1]) * dy
+            if (nxt_tile != (cur_tile[0] + dx * dist, cur_tile[1] + dy * dist)
+                    or not 1 <= dist <= underground_reach):
+                raise ValueError('Invalid underground span in science ore replacement')
+            if any(((cur_tile[0] + dx * step, cur_tile[1] + dy * step), cur['direction']) in underground_tiles
+                   for step in range(1, dist)):
+                raise ValueError('Interfering underground belt in science ore replacement')
+        else:
+            if (nxt.get('underground_type') == 'output'
+                    or _position(nxt) != _shift(_position(cur), cur['direction'], 1)
+                    or nxt['direction'] == opposite(cur['direction'])):
+                raise ValueError('Disconnected belt chain in science ore replacement')
+    occupied.update(rep_tiles)
+
+
 def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
     """Validate checkpoint identity, exact deterministic cells, routes and precursor bindings."""
     if len(raw) > 4 * 1024 * 1024:
@@ -171,17 +265,18 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             or not isinstance(data['sources'], dict) or len(data['sources']) > 512):
         raise ValueError('Invalid science feedstock scope or version')
     occupied, pipe_tiles, layouts = set(), set(), []
+    pending_replacements = []
     try:
         for key, record in data['sources'].items():
             m = record['manifest']
-            if (set(record) - {'manifest', 'sha256', 'dispatch_started'}
+            item, consumer, point, direction = m['item'], m['consumer'], m['centre'], m['direction']
+            allowed_keys = {'manifest', 'sha256', 'dispatch_started', *({'replacements'} if item in ORES else ())}
+            if (set(record) - allowed_keys
                     or type(record.get('dispatch_started', True)) is not bool
                     or record['sha256'] != plan_sha256(m)):
                 raise ValueError('Changed science feedstock manifest')
-            item, consumer, point, direction = m['item'], m['consumer'], m['centre'], m['direction']
-            if (key != _key(item, consumer) or (item in FLUIDS and consumer) or direction not in _VECTORS or len(point) != 2
-                    or any(type(n) not in (float, int) or not math.isfinite(n)
-                           or n != math.floor(n) + 0.5 for n in point)):
+            if (key != _key(item, consumer) or (item in FLUIDS and consumer) or direction not in _VECTORS
+                    or not _valid_half_point(point)):
                 raise ValueError('Invalid science feedstock cell identity')
             cells, _, _ = _cell(item, point, direction)
             actions = m['plan']['phases'][0]['actions']
@@ -197,6 +292,17 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             own_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
             pipe_tiles.update(own_pipes)
             layouts.append((m, pipes, own_pipes))
+            if 'replacements' in record:
+                if record.get('dispatch_started') is False:
+                    raise ValueError('Unsubmitted science feedstock cannot hold replacements')
+                reps = record['replacements']
+                if not isinstance(reps, list) or not (1 <= len(reps) <= 64):
+                    raise ValueError('Invalid science ore replacements list')
+                pending_replacements.append((item, m, reps))
+        for item, m, reps in pending_replacements:
+            apron = {_tile(p) for p in _outlet_apron(m)}
+            for rep in reps:
+                _validate_replacement_record(item, m, rep, occupied, apron)
         for m, pipes, own_pipes in layouts:
             parents = {i: data['sources'][k]['manifest'] for i, k in m['dependencies'].items()}
             other_pipes = pipe_tiles - own_pipes if m.get('taps') else frozenset()
@@ -313,21 +419,20 @@ rcon.print('clear')
     return _query(client, 'placements', actions, lua) == 'clear'
 
 
+_REAL_PLACEABLE = _placeable
+
+
 def _query(client, name, value, lua):
     payload = json.dumps(value, separators=(',', ':'), allow_nan=False)
     return live_base.run_silent_command(
         client, 'local ' + name + '=helpers.json_to_table(' + live_base.lua_string(payload) + ');' + ' '.join(lua.splitlines())).strip()
 
 
-def _solid_raw_site(client, item, near, reserved, smelting=None):
-    # Try all cardinal drill orientations on the nearest pure resource sites.
-    offsets = {d: _site_placements(_manifest(item, '', (0.5, 0.5), d, [])) for d in _VECTORS}
-    blocked = {f'{x},{y}': True for x, y in reserved if abs(x-near[0]) < 406 and abs(y-near[1]) < 406}
-    previews = _smelting_previews(item, smelting) if smelting else None
-    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets,
-                              'blocked': blocked, 'smelters': previews}, _FRESH_PLACEMENT + """
+_REAL_QUERY = _query
+
+
+_RAW_SITE_HELPERS_LUA = _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
-local rs=s.find_entities_filtered{type='resource',name=q.item,position=q.near,radius=400}
 local function cost(e) return (e.position.x-q.near[1])^2+(e.position.y-q.near[2])^2 end
 local function free(p, layout)
   for _,a in ipairs(layout) do
@@ -342,7 +447,8 @@ local function free(p, layout)
   end
   return true
 end
-local function anchor(p, positions, name, size)
+local function anchor_sites(p, positions, name, size, limit)
+  local found={}
   for _,offset in ipairs(positions) do
     local point={p.x+offset[1]-0.5,p.y+offset[2]-0.5}
     local x,y=math.floor(point[1]),math.floor(point[2])
@@ -350,10 +456,27 @@ local function anchor(p, positions, name, size)
     local ok=true
     for a=lowx,x do for b=lowy,y do if q.blocked[a..','..b] then ok=false end end end
     if ok and s.count_entities_filtered{type='resource',area={{lowx,lowy},{x+1,y+1}}}==0
-      and can_place_fresh(s,name,point) then return true end
+      and can_place_fresh(s,name,point) then
+      found[#found+1]={kind='new',name=name,position=point}
+      if #found>=limit then return found end
+    end
   end
-  return false
+  return found
 end
+local function anchor(p, positions, name, size)
+  return #anchor_sites(p, positions, name, size, 1) > 0
+end
+"""
+
+
+def _solid_raw_site(client, item, near, reserved, smelting=None):
+    # Try all cardinal drill orientations on the nearest pure resource sites.
+    offsets = {d: _site_placements(_manifest(item, '', (0.5, 0.5), d, [])) for d in _VECTORS}
+    blocked = {f'{x},{y}': True for x, y in reserved if abs(x-near[0]) < 406 and abs(y-near[1]) < 406}
+    previews = _smelting_previews(item, smelting) if smelting else None
+    raw = _query(client, 'q', {'item': item, 'near': near, 'layouts': offsets,
+                              'blocked': blocked, 'smelters': previews}, _RAW_SITE_HELPERS_LUA + """
+local rs=s.find_entities_filtered{type='resource',name=q.item,position=q.near,radius=400}
 local function supports_smelter(p,d)
   if not q.smelters then return true end
   for _,plan in ipairs(q.smelters[d]) do
@@ -389,6 +512,122 @@ rcon.print('null')
         raise StuckError(f'No legal pure {item} mining site{suffix}', code='science_source_site_wait',
                          state='planned', classification='intended_difficulty')
     return tuple(result[:2]), result[2]
+
+
+def _ore_candidate_layout(centre, direction):
+    cell, output, _ = _cell('iron-ore', centre, direction)
+    return [*cell, _ghost('transport-belt', _shift(output[:2], direction, 1), direction=direction)]
+
+
+def _ore_replacement_candidates(client, item, near, reserved, *, limit=40):
+    """Survey pure ore sites and ore-safe power terminals in one RCON call."""
+    if _query is _REAL_QUERY and not hasattr(client, 'command'):
+        return True, []
+    layouts = {d: _ore_candidate_layout((0.5, 0.5), d) for d in _VECTORS}
+    power_offsets = {}
+    for d, layout in layouts.items():
+        layout_tiles = {tile for a in layout for tile in entity_footprint_tiles(a)}
+        power_offsets[d] = {
+            pole: [list(pt) for pt in sorted(
+                hookup_pole_sites((0.5, 0.5), 3, layout_tiles, pole),
+                key=lambda pt: (math.dist((0.5, 0.5), pt), pt),
+            )]
+            for pole in ('medium-electric-pole', 'substation')
+        }
+    blocked = {f'{x},{y}': True for x, y in reserved if abs(x - near[0]) < 406 and abs(y - near[1]) < 406}
+    pole_supply = {name: spec['supply'] for name, spec in POLE_SPECS.items()}
+    raw = _query(client, 'q', {
+        'item': item, 'near': list(near), 'layouts': layouts, 'blocked': blocked,
+        'power_offsets': power_offsets, 'pole_supply': pole_supply, 'limit': limit,
+    }, _RAW_SITE_HELPERS_LUA + """
+local generation={}
+for _,e in pairs(s.find_entities_filtered{force='player',
+    type={'electric-energy-interface','generator','solar-panel','burner-generator','fusion-generator'}}) do
+  local ok,id=pcall(function() return e.electric_network_id end)
+  if ok and id then
+    local kw=0
+    if e.type=='electric-energy-interface' then
+      local okw,w=pcall(function() return e.power_production end)
+      if okw and type(w)=='number' and w==w and w~=math.huge and w~=-math.huge then kw=w*60/1000 end
+    end
+    if kw==0 then
+      local okp,p=pcall(function() return e.prototype.get_max_energy_production() end)
+      if okp and type(p)=='number' and p==p and p~=math.huge and p~=-math.huge then kw=p*60/1000 end
+    end
+    generation[id]=(generation[id] or 0)+kw
+  end
+end
+local selected,best_kw=nil,-1
+for id,kw in pairs(generation) do
+  if kw>best_kw or (kw==best_kw and (selected==nil or id<selected)) then selected=id;best_kw=kw end
+end
+local powered_poles={}
+local has_clear_grid=false
+if selected~=nil and best_kw>0 then
+  for _,e in pairs(s.find_entities_filtered{type='electric-pole',force='player'}) do
+    local ok,id=pcall(function() return e.electric_network_id end)
+    local supply=q.pole_supply[e.name]
+    if ok and id==selected and supply then
+      local clear=s.count_entities_filtered{type='resource',area=e.bounding_box}==0
+      if clear then has_clear_grid=true end
+      powered_poles[#powered_poles+1]={x=e.position.x,y=e.position.y,name=e.name,supply=supply,clear=clear}
+    end
+  end
+end
+local function existing_anchor(p)
+  for _,pole in ipairs(powered_poles) do
+    if math.max(math.abs(p.x-pole.x),math.abs(p.y-pole.y))<pole.supply+1.5 then
+      return {kind='existing',name=pole.name,position={pole.x,pole.y}}
+    end
+  end
+  return nil
+end
+local rs=s.find_entities_filtered{type='resource',name=q.item,position=q.near,radius=400}
+table.sort(rs,function(a,b) return cost(a)<cost(b) end)
+local seen,out={},{}
+for _,r in ipairs(rs) do
+  local p=r.position
+  local k=p.x..','..p.y
+  if not seen[k] and r.amount>0 then
+    seen[k]=true
+    local pure=true
+    for _,v in pairs(s.find_entities_filtered{type='resource',area={{p.x-2.49,p.y-2.49},{p.x+2.49,p.y+2.49}}}) do
+      if v.name~=q.item then pure=false break end
+    end
+    if pure then
+      local existing=existing_anchor(p)
+      for _,d in ipairs({'east','west','north','south'}) do
+        if free(p,q.layouts[d]) then
+          local anchors={}
+          if existing then anchors[1]=existing end
+          if existing or has_clear_grid or #powered_poles==0 then
+            for _,a in ipairs(anchor_sites(p,q.power_offsets[d]['medium-electric-pole'],'medium-electric-pole',1,4)) do
+              anchors[#anchors+1]=a
+            end
+            for _,a in ipairs(anchor_sites(p,q.power_offsets[d]['substation'],'substation',2,2)) do
+              anchors[#anchors+1]=a
+            end
+          end
+          if #anchors>0 then
+            out[#out+1]={p.x,p.y,d,anchors}
+            if #out>=q.limit then
+              rcon.print(helpers.table_to_json({has_grid=(selected~=nil and best_kw>0),candidates=out}))
+              return
+            end
+          end
+        end
+      end
+    end
+  end
+end
+rcon.print(helpers.table_to_json({has_grid=(selected~=nil and best_kw>0),candidates=out}))
+""")
+    decoded = json.loads(raw)
+    if isinstance(decoded, list):
+        return True, [(tuple(entry[:2]), entry[2], entry[3]) for entry in decoded]
+    has_grid = bool(decoded.get('has_grid', True))
+    candidates = [(tuple(entry[:2]), entry[2], entry[3]) for entry in decoded.get('candidates', ())]
+    return has_grid, candidates
 
 
 def _raw_site(client, item, near, reserved, smelting=None):
@@ -608,6 +847,205 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
                      code='science_source_site_wait', state='planned', classification='intended_difficulty')
 
 
+def _district_reserved_tiles(bridge):
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
+
+    districts = getattr(bridge, 'bootstrap_districts', None)
+    if not isinstance(districts, BootstrapDistrictLedger):
+        return set()
+    if (districts.episode_id, districts.surface, districts.force) != (
+        getattr(bridge, 'episode_id', None), 'nauvis', 'player'
+    ):
+        return set()
+    try:
+        claims = districts.planned_placement_tiles()
+    except (OSError, BootstrapLifecycleError) as error:
+        raise StuckError(
+            f'cannot read district placements for science feedstock routing: {error}',
+            code='science_source_district_reservations_unreadable',
+        ) from error
+    return set().union(*claims.values()) if claims else set()
+
+
+def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), include_aprons=True):
+    reserved = {
+        tile: a['entity']
+        for source_key, src in data['sources'].items()
+        if source_key != exclude_key
+        for a in src['manifest']['plan']['phases'][0]['actions']
+        for tile in entity_footprint_tiles(a)
+    }
+    for source_key, src in data['sources'].items():
+        if include_aprons and source_key != exclude_key and source_key not in parent_keys:
+            for p in _outlet_apron(src['manifest']):
+                reserved.setdefault(_tile(p), 'outlet_apron')
+        for rep in src.get('replacements', ()):
+            for a in rep['plan']['phases'][0]['actions']:
+                for tile in entity_footprint_tiles(a):
+                    reserved[tile] = a['entity']
+    for tile in _district_reserved_tiles(bridge):
+        reserved.setdefault(tile, 'bootstrap_district')
+    return reserved
+
+
+def _clear_ore_entry_sides(client, endpoint, reserved):
+    ox, oy, flow = endpoint
+    sides = [d for d in dict.fromkeys((opposite(flow), *_VECTORS)) if d != flow]
+    candidates = []
+    for side in sides:
+        to_endpoint = opposite(side)
+        turn_pos = _shift((ox, oy), side, 1)
+        if _tile(turn_pos) in reserved:
+            continue
+        arrivals = [a for a in dict.fromkeys((to_endpoint, *_VECTORS)) if a != opposite(to_endpoint)]
+        for arrival in arrivals:
+            ingress_pos = _shift(turn_pos, arrival, -1)
+            if _tile(ingress_pos) in reserved:
+                continue
+            candidates.append((turn_pos, to_endpoint, arrival, ingress_pos))
+    if not candidates:
+        return []
+    if _placeable is _REAL_PLACEABLE:
+        if _query is _REAL_QUERY and not hasattr(client, 'command'):
+            return []
+        unique = list({
+            (pos, direction): _ghost('transport-belt', pos, direction=direction)
+            for turn_pos, to_endpoint, arrival, ingress_pos in candidates
+            for pos, direction in ((turn_pos, to_endpoint), (ingress_pos, arrival))
+        }.values())
+        raw = _query(client, 'placements', unique, _FRESH_PLACEMENT + """
+local s=game.surfaces.nauvis
+local clear={}
+for _,a in ipairs(placements) do
+  local ok=can_place_fresh(s,a.entity,a.position,a.direction)
+  clear[#clear+1]=ok
+end
+rcon.print(helpers.table_to_json(clear))
+""")
+        flags = json.loads(raw)
+        ok_keys = {
+            ((a['position']['x'], a['position']['y']), a['direction'])
+            for a, flag in zip(unique, flags, strict=True) if flag
+        }
+        return [
+            entry for entry in candidates
+            if (entry[0], entry[1]) in ok_keys and (entry[3], entry[2]) in ok_keys
+        ]
+    return [
+        entry for entry in candidates
+        if _placeable(client, [
+            _ghost('transport-belt', entry[0], direction=entry[1]),
+            _ghost('transport-belt', entry[3], direction=entry[2]),
+        ])
+    ]
+
+
+def _has_ore_power_hookup(client, centre, blocked):
+    radius = POLE_SPECS['substation']['supply'] + 5
+    occupied = live_base.occupied_tiles(
+        client, 'nauvis', (centre[0] - radius, centre[1] - radius),
+        (centre[0] + radius, centre[1] + radius), include_resources=True,
+    )
+    all_blocked = occupied | set(blocked)
+    existing = live_base.nearest_powered_pole(client, 'nauvis', 'player', centre, avoid_resources=True)
+    if existing is not None:
+        pole, name = existing
+        reach = POLE_SPECS.get(name, {}).get('supply', 0) + 1.5
+        if (max(abs(a - b) for a, b in zip(centre, pole, strict=True)) < reach
+                and footprint_tile_indices(pole, int(POLE_SPECS[name]['size'])).isdisjoint(blocked)):
+            return {'kind': 'existing', 'name': name, 'position': list(pole)}
+    for name in ('medium-electric-pole', 'substation'):
+        sites = hookup_pole_sites(centre, 3, all_blocked, name)
+        if existing is not None:
+            sites = sorted(sites, key=lambda p: (math.dist(p, existing[0]), p))
+        for position in sites:
+            if _placeable(client, [_ghost(name, position)]):
+                return {'kind': 'new', 'name': name, 'position': list(position)}
+    return None
+
+
+def _surviving_ore_power_anchor(client, centre, anchors, route_tiles, reserved):
+    occupied = route_tiles | reserved.keys()
+    for anchor in anchors:
+        pos = tuple(anchor['position'])
+        size = int(POLE_SPECS[anchor['name']]['size'])
+        if footprint_tile_indices(pos, size).isdisjoint(occupied):
+            return anchor
+    if hasattr(client, 'command') or _placeable is not _REAL_PLACEABLE:
+        return _has_ore_power_hookup(client, centre, occupied)
+    return None
+
+
+def _choose_ore_replacement(client, item, m, reserved):
+    from orchestrator.stage_transport import plan_new_belt_link
+
+    entries = _clear_ore_entry_sides(client, m['endpoint'], reserved)
+    if not entries:
+        return None, 'no clear entry side at existing ore outlet'
+    has_grid, candidates = _ore_replacement_candidates(client, item, m['centre'], reserved)
+    if not has_grid:
+        return None, 'no generating electric network available'
+    if not candidates:
+        return None, 'no legal pure ore replacement site with ore-safe power'
+    reason = 'no unobstructed route to existing ore outlet'
+    for centre, heading, anchors in candidates:
+        cell, output, _ = _cell(item, centre, heading)
+        source_pos = _shift(output[:2], heading, 1)
+        for turn_pos, to_endpoint, arrival, ingress_pos in entries:
+            turn_ghost = _ghost('transport-belt', turn_pos, direction=to_endpoint)
+            if output[:2] == ingress_pos:
+                if heading != arrival:
+                    continue
+                actions = [*cell, turn_ghost]
+            else:
+                if source_pos == turn_pos:
+                    continue
+                min_x = min(source_pos[0], ingress_pos[0]) - 22
+                max_x = max(source_pos[0], ingress_pos[0]) + 22
+                min_y = min(source_pos[1], ingress_pos[1]) - 22
+                max_y = max(source_pos[1], ingress_pos[1]) + 22
+                nearby_reserved = [
+                    _ghost('stone-wall', _centre(tile))
+                    for tile in reserved
+                    if min_x <= tile[0] <= max_x and min_y <= tile[1] <= max_y
+                ]
+                try:
+                    route = plan_new_belt_link(
+                        client, 'nauvis', source=source_pos, source_heading=heading,
+                        destination=ingress_pos, heading=arrival,
+                        owner=f'science_source_{item}_repair',
+                        reserved_plan=_plan([*cell, turn_ghost, *nearby_reserved]),
+                        max_search_nodes=12000,
+                    )
+                except StuckError as error:
+                    reason = str(error)
+                    continue
+                actions = [*cell, *route, turn_ghost]
+            plan = _plan(actions)
+            try:
+                validate_build_plan(plan)
+            except ValueError as error:
+                reason = str(error)
+                continue
+            route_tiles = {tile for a in actions for tile in entity_footprint_tiles(a)}
+            if route_tiles & reserved.keys():
+                reason = 'intersects owned feedstock reserve'
+                continue
+            if not _surviving_ore_power_anchor(client, centre, anchors, route_tiles, reserved):
+                reason = 'route obstructs all ore-safe power terminals'
+                continue
+            return {
+                'centre': list(centre),
+                'direction': heading,
+                'turn': list(turn_pos),
+                'arrival': arrival,
+                'plan': plan,
+                'sha256': plan_sha256(plan),
+                'dispatch_started': False,
+            }, None
+    return None, reason
+
+
 _RECIPE_CHECK = """local function check_recipe(q)
 local r=game.forces.player.recipes[q.recipe]
 if not r or not r.enabled then return 'locked' end
@@ -648,13 +1086,18 @@ local function at(p,name)
 end
 local function point(x,y) return x..','..y end
 local function pid(p) return point(p.x or p[1],p.y or p[2]) end
+local has_reps=q.ore and q.replacements and #q.replacements>0
+local expected_turns={}
+if has_reps then
+  for _,rep in ipairs(q.replacements) do expected_turns[pid(rep.turn)]=true end
+end
 local owned,bypos,protected={},{},{}
 local machine
 for i,a in ipairs(q.cell) do
   local e=at(a.position,a.entity)
   if not e or (a.direction and e.direction~=defines.direction[a.direction])
     or (a.mirroring~=nil and e.mirroring~=a.mirroring) then rcon.print('hardware') return end
-  if e.status==defines.entity_status.no_power or e.status==defines.entity_status.not_plugged_in_electric_network then
+  if (not has_reps or i>1) and (e.status==defines.entity_status.no_power or e.status==defines.entity_status.not_plugged_in_electric_network) then
     rcon.print('power '..e.position.x..' '..e.position.y) return
   end
   if e.type=='pipe' and e.status==defines.entity_status.pipeline_overextended then rcon.print('pipeline overextended') return end
@@ -668,12 +1111,70 @@ for i,a in ipairs(q.cell) do
     if is_intake then
       local src=at(q.solid_source,'transport-belt')
       if not src or #input~=1 or input[1]~=src then rcon.print('disconnected upstream belt') return end
+    elseif has_reps and pid(a.position)==pid(q.raw_belt) then
+      for _,inp in pairs(input) do
+        if not expected_turns[pid(inp.position)] or inp.to_be_deconstructed() then
+          rcon.print('foreign belt feed') return
+        end
+      end
     elseif #input>0 then rcon.print('foreign belt feed') return end
     local item=is_intake and q.belt_item or q.item
     for lane=1,2 do for _,v in pairs(e.get_transport_line(lane).get_contents()) do
       if v.name~=item then rcon.print('mixed belt') return end
     end end
   end
+end
+local active_drill=machine
+if has_reps then
+  for r_idx,rep in ipairs(q.replacements) do
+    if r_idx < #q.replacements then
+      for _,a in ipairs(rep.actions) do
+        local e=at(a.position,a.entity)
+        if e then owned[e.unit_number]=true end
+      end
+    end
+  end
+  local rep=q.replacements[#q.replacements]
+  local rep_entities={}
+  for j,a in ipairs(rep.actions) do
+    local e=at(a.position,a.entity)
+    if not e or (a.direction and e.direction~=defines.direction[a.direction])
+      or (a.underground_type and e.belt_to_ground_type~=a.underground_type) then
+      rcon.print('hardware') return
+    end
+    if j==1 then
+      if e.status==defines.entity_status.no_power or e.status==defines.entity_status.not_plugged_in_electric_network then
+        rcon.print('power '..e.position.x..' '..e.position.y) return
+      end
+      active_drill=e
+    else
+      for lane=1,2 do for _,v in pairs(e.get_transport_line(lane).get_contents()) do
+        if v.name~=q.item then rcon.print('mixed belt') return end
+      end end
+    end
+    owned[e.unit_number]=true
+    protected[e.unit_number]=true
+    rep_entities[j]=e
+  end
+  if active_drill.drop_target~=rep_entities[2] then rcon.print('disconnected drill') return end
+  if #rep_entities[2].belt_neighbours.inputs>0 then rcon.print('foreign belt feed') return end
+  for j=3,#rep_entities do
+    local prev,cur=rep_entities[j-1],rep_entities[j]
+    if prev.type=='underground-belt' and prev.belt_to_ground_type=='input' then
+      if prev.underground_belt_neighbour~=cur then rcon.print('disconnected replacement belt') return end
+    else
+      local inputs=cur.belt_neighbours.inputs
+      if #inputs>1 then rcon.print('foreign belt feed') return end
+      if #inputs~=1 or inputs[1]~=prev then rcon.print('disconnected replacement belt') return end
+    end
+  end
+  local raw_belt=bypos[pid(q.raw_belt)]
+  local turn_belt=rep_entities[#rep_entities]
+  local linked=false
+  for _,inp in pairs(raw_belt.belt_neighbours.inputs) do
+    if inp==turn_belt then linked=true break end
+  end
+  if not linked then rcon.print('disconnected replacement belt') return end
 end
 for _,a in ipairs(q.transfers) do
   local arm=bypos[pid(a.arm)]
@@ -683,23 +1184,25 @@ for _,a in ipairs(q.transfers) do
     rcon.print('disconnected inserter') return
   end
 end
-for _,e in pairs(s.find_entities_filtered{area=q.area,type={'inserter','mining-drill','assembling-machine','loader','loader-1x1'}}) do
-  local target=e.drop_target
-  if (e.type=='loader' or e.type=='loader-1x1') and e.loader_type=='input' then target=e.loader_container end
-  if not owned[e.unit_number] and target and protected[target.unit_number] then
-    rcon.print('foreign item feed') return
+for _,area in ipairs(q.areas or {q.area}) do
+  for _,e in pairs(s.find_entities_filtered{area=area,type={'inserter','mining-drill','assembling-machine','loader','loader-1x1'}}) do
+    local target=e.drop_target
+    if (e.type=='loader' or e.type=='loader-1x1') and e.loader_type=='input' then target=e.loader_container end
+    if not owned[e.unit_number] and target and protected[target.unit_number] then
+      rcon.print('foreign item feed') return
+    end
   end
 end
 if q.ore then
-  if not machine.mining_area then rcon.print('no mining area') return end
-  local rs=s.find_entities_filtered{type='resource',area=machine.mining_area}
+  if not active_drill.mining_area then rcon.print('no mining area') return end
+  local rs=s.find_entities_filtered{type='resource',area=active_drill.mining_area}
   local found=false
   for _,r in pairs(rs) do
     if r.name~=q.item then rcon.print('mixed mining area') return end
     if r.amount>0 then found=true end
   end
   if not found then rcon.print('depleted ore') return end
-  if machine.drop_target~=bypos[pid(q.raw_belt)] then rcon.print('disconnected drill') return end
+  if not has_reps and machine.drop_target~=bypos[pid(q.raw_belt)] then rcon.print('disconnected drill') return end
 elseif q.item=='water' then
   if machine.get_fluid_source_fluid()~='water' then rcon.print('no water') return end
 elseif q.item=='crude-oil' then
@@ -777,12 +1280,17 @@ def installed_feedstock_counts(session, high_water):
         sources = _load(path, episode)['sources']
     except (OSError, ValueError, TypeError):
         return {}
-    counts = {}
+    plans = []
     for source, record in sources.items():
-        if record.get('dispatch_started') is False:
-            continue
-        key = ('science_feedstock', source, record['sha256'])
-        actions = record['manifest']['plan']['phases'][0]['actions']
+        if record.get('dispatch_started') is not False:
+            plans.append((('science_feedstock', source, record['sha256']),
+                          record['manifest']['plan']['phases'][0]['actions']))
+        for rep in record.get('replacements', ()):
+            if rep.get('dispatch_started') is not False:
+                plans.append((('science_feedstock', source, rep['sha256']),
+                              rep['plan']['phases'][0]['actions']))
+    counts = {}
+    for key, actions in plans:
         if high_water.get(key, -1) >= len(actions):
             continue
         try:
@@ -795,7 +1303,7 @@ def installed_feedstock_counts(session, high_water):
     return counts
 
 
-def _observe(client, m, parents):
+def _observe(client, m, parents, *, replacements=()):
     item, direction, centre = m['item'], m['direction'], m['centre']
     cell, _, _ = _cell(item, centre, direction)
     # Long routes use the engine's native segment identity for continuity. Every selected
@@ -814,6 +1322,14 @@ def _observe(client, m, parents):
         return _shift(centre, direction, d)
     transfers = [{'arm': pos(arm), 'pick': [p_name, pos(p)], 'drop': [d_name, pos(d)]}
                  for arm, p_name, p, d_name, d in offsets]
+    area = _bounds([_position(a) for a in cell], 5)
+    areas = [area]
+    reps_payload = [
+        {'centre': r['centre'], 'turn': r['turn'], 'actions': r['plan']['phases'][0]['actions']}
+        for r in replacements
+    ]
+    if reps_payload:
+        areas.append(_bounds([_position(a) for a in reps_payload[-1]['actions']], 3))
     q = {'cell': cell, 'item': item, 'ports': m['ports'], 'ore': item in ORES,
          'recipe': CHEMICAL.get(item, item),
          'recipe_facts': _recipe_facts(item),
@@ -822,7 +1338,8 @@ def _observe(client, m, parents):
          'intake': pos(-3) if solid else None,
          'output_fluid': item if item in FLUIDS else None,
          'transfers': transfers, 'inputs': {i: p['endpoint'] for i, p in parents.items()},
-         'area': _bounds([_position(a) for a in cell], 5)}
+         'area': area, 'areas': areas,
+         **({'replacements': reps_payload} if reps_payload else {})}
     return _query(client, 'q', q, _OBSERVE)
 
 
@@ -839,6 +1356,45 @@ def _check_petroleum_tap(client, manifest, parents, actions):
     except ValueError as error:
         raise StuckError(f'Petroleum branch waits on its owned tap: {error}', code='science_source_tap_wait',
                          state='supply_wait', classification='intended_difficulty') from error
+
+
+def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, plan, sha, unsubmitted,
+                      reserved, emit, *, parents=None, taps=False, placeable_actions=None,
+                      substation_loads=(), observe_result='hardware', label='source'):
+    actions = plan['phases'][0]['actions']
+    states = {} if unsubmitted else _states(client, actions)
+    unplaced = actions if unsubmitted else [
+        a for a in actions if states[a['entity'], _position(a)] == 'unplaced'
+    ]
+    if unplaced:
+        if taps and parents is not None:
+            _check_petroleum_tap(client, record_entry['manifest'], parents, actions)
+        from orchestrator.stage_chemical import _ensure_plan_construction_coverage
+
+        def prepare_dispatch():
+            _ensure_plan_construction_coverage(client, bridge, 'nauvis', 'player', plan,
+                                               emit, reserved_tiles=reserved)
+            if unsubmitted:
+                if placeable_actions is not None and not _placeable(client, placeable_actions):
+                    raise StuckError(f'Dedicated {item} {label} site changed while awaiting construction',
+                                     code='science_source_site_wait', state='planned', classification='intended_difficulty')
+                # Once dispatch is possible, preserve this identity across uncertain calls and recovery.
+                record_entry['dispatch_started'] = True
+                _atomic_write(path, data)
+
+        remaining = _plan(unplaced)
+        _submit(client, bridge, 'nauvis', remaining, f'science_source_{item}_{sha[:12]}',
+                emit, require_funded=True, stage_coverage=prepare_dispatch)
+    if unplaced or 'pending' in states.values():
+        raise StuckError(f'Dedicated {item} {label} awaits installed hardware',
+                         code='science_source_construction', state='constructing', classification='intended_difficulty')
+    if observe_result.startswith('power '):
+        _, x, y = observe_result.split()
+        p = float(x), float(y)
+        extend_power(client, bridge, 'nauvis', 'player', p, emit,
+                     reserved_tiles=reserved, substation_loads=substation_loads)
+        raise StuckError(f'Dedicated {item} {label} awaits power at {p}',
+                         code='science_source_power', state='power_wait', classification='intended_difficulty')
 
 
 def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelting=None):
@@ -865,54 +1421,86 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         record = None
     if record is None:
         _recipe_ready(client, item)
-        reserved = {tile: a['entity'] for source_key, src in data['sources'].items() if source_key != key
-                    for a in src['manifest']['plan']['phases'][0]['actions']
-                    for tile in entity_footprint_tiles(a)}
+        parent_keys = set(parents.keys())
+        dep_keys = set(
+            _dependency_key(item, consumer, ingredient) for ingredient in parent_keys
+        )
+        reserved = _reserved_tiles(data, bridge=bridge, exclude_key=key, parent_keys=dep_keys, include_aprons=False)
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting)
         record = {'sha256': plan_sha256(m), 'manifest': m, 'dispatch_started': False}
         data['sources'][key] = record
         _atomic_write(path, data)
     m = record['manifest']
     unsubmitted = record.get('dispatch_started') is False
-    result = 'hardware' if unsubmitted else _observe(client, m, parents)
+    reps = record.get('replacements') or []
+    if build and reps and reps[-1].get('dispatch_started') is False:
+        draft_rep = reps[-1]
+        rep_actions = draft_rep['plan']['phases'][0]['actions']
+        district_tiles = _district_reserved_tiles(bridge)
+        if (not _placeable(client, rep_actions)
+                or any(entity_footprint_tiles(a) & district_tiles for a in rep_actions)):
+            ledger = active_material_ledger()
+            if ledger is not None:
+                ledger.fail(f'science_source_{item}_{draft_rep["sha256"][:12]}')
+            reps.pop()
+            if not reps:
+                record.pop('replacements', None)
+            _atomic_write(path, data)
+    reps = record.get('replacements') or []
+    dispatched_reps = [r for r in reps if r.get('dispatch_started') is not False]
+    unsubmitted_rep = bool(reps and reps[-1].get('dispatch_started') is False)
+    active_rep = reps[-1] if reps else None
+    if unsubmitted_rep:
+        result = 'hardware'
+    elif dispatched_reps:
+        result = _observe(client, m, parents, replacements=dispatched_reps)
+    else:
+        result = 'hardware' if unsubmitted else _observe(client, m, parents)
     if result != 'verified' and build:
+        if result == 'depleted ore' and item in ORES and not unsubmitted:
+            active_drill = active_rep['centre'] if active_rep is not None else m['centre']
+            reserved = _reserved_tiles(data, bridge=bridge)
+            new_rep, reason = _choose_ore_replacement(client, item, m, reserved)
+            if new_rep is None:
+                raise StuckError(
+                    f'Dedicated {item} drill at {tuple(active_drill)} exhausted its mining area',
+                    code='science_source_depleted', state='supply_wait',
+                    classification='intended_difficulty',
+                    details={'item': item, 'consumer': consumer, 'drill': active_drill,
+                             'outlet': m['endpoint'], 'manifest_sha256': record['sha256'],
+                             **({'reason': reason} if reason else {})},
+                )
+            record.setdefault('replacements', []).append(new_rep)
+            _atomic_write(path, data)
+            active_rep = new_rep
+            unsubmitted_rep = True
+            result = 'hardware'
+        if active_rep is not None:
+            rep_plan = active_rep['plan']
+            rep_actions = rep_plan['phases'][0]['actions']
+            rep_reserved = _reserved_tiles(data, bridge=bridge)
+            rep_reserved.update({tile: a['entity'] for a in rep_actions for tile in entity_footprint_tiles(a)})
+            for p in _outlet_apron(m):
+                rep_reserved.setdefault(_tile(p), 'outlet_apron')
+            _submit_plan_step(
+                client, bridge, data, path, item, consumer, active_rep, rep_plan, active_rep['sha256'],
+                unsubmitted_rep, set(rep_reserved), emit, placeable_actions=rep_actions,
+                substation_loads=((tuple(active_rep['centre']), 3),),
+                observe_result=result, label='replacement',
+            )
+            raise StuckError(f'Dedicated {item} replacement failed physical readback: {result}',
+                             code='science_source_unverified')
         actions = m['plan']['phases'][0]['actions']
-        states = {} if unsubmitted else _states(client, actions)
-        unplaced = actions if unsubmitted else [
-            a for a in actions if states[a['entity'], _position(a)] == 'unplaced'
-        ]
         reserved = set().union(*(entity_footprint_tiles(a) for a in actions))
         reserved.update(map(_tile, _outlet_apron(m)))
-        if unplaced:
-            if m.get('taps'):
-                _check_petroleum_tap(client, m, parents, actions)
-            from orchestrator.stage_chemical import _ensure_plan_construction_coverage
-
-            def prepare_dispatch():
-                _ensure_plan_construction_coverage(client, bridge, 'nauvis', 'player', m['plan'],
-                                                   emit, reserved_tiles=reserved)
-                if unsubmitted:
-                    if not _placeable(client, _site_placements(m)):
-                        raise StuckError(f'Dedicated {item} source site changed while awaiting construction',
-                                         code='science_source_site_wait', state='planned', classification='intended_difficulty')
-                    # Once dispatch is possible, preserve this identity across uncertain calls and recovery.
-                    record['dispatch_started'] = True
-                    _atomic_write(path, data)
-
-            remaining = _plan(unplaced)
-            _submit(client, bridge, 'nauvis', remaining, f'science_source_{item}_{record["sha256"][:12]}',
-                    emit, require_funded=True, stage_coverage=prepare_dispatch)
-        if unplaced or 'pending' in states.values():
-            raise StuckError(f'Dedicated {item} source awaits installed hardware',
-                             code='science_source_construction', state='constructing', classification='intended_difficulty')
-        if result.startswith('power '):
-            _, x, y = result.split()
-            p = float(x), float(y)
-            loads = _smelter_loads(actions) if SMELTING.get(item) in ORES else ()
-            extend_power(client, bridge, 'nauvis', 'player', p, emit,
-                         reserved_tiles=reserved, substation_loads=loads)
-            raise StuckError(f'Dedicated {item} source awaits power at {p}',
-                             code='science_source_power', state='power_wait', classification='intended_difficulty')
+        reserved.update(_district_reserved_tiles(bridge))
+        _submit_plan_step(
+            client, bridge, data, path, item, consumer, record, m['plan'], record['sha256'],
+            unsubmitted, reserved, emit, parents=parents, taps=bool(m.get('taps')),
+            placeable_actions=_site_placements(m),
+            substation_loads=_smelter_loads(actions) if SMELTING.get(item) in ORES else (),
+            observe_result=result, label='source',
+        )
         # Every built target was checked above. A mismatched recipe, source or direction
         # stays unverified and cannot authorize new siting or logistics fallback.
         if result in {'await craft', 'await extraction'}:
@@ -931,9 +1519,11 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         return None
     if build:
         ledger = active_material_ledger()
-        owner = f'science_source_{item}_{record["sha256"][:12]}'
-        if ledger is not None and ledger.project_is_active(owner):
-            ledger.complete(owner)
+        if ledger is not None:
+            for sha in [record['sha256'], *([active_rep['sha256']] if active_rep is not None else [])]:
+                owner = f'science_source_{item}_{sha[:12]}'
+                if ledger.project_is_active(owner):
+                    ledger.complete(owner)
     checked[key] = m
     return m
 
@@ -943,9 +1533,31 @@ def verified_ore_drill_positions(client, bridge, surface, force, ore):
     episode, path = _identity(bridge, surface, force)
     data = _load(path, episode)
     checked = {}
-    return tuple(sorted(tuple(entry['manifest']['centre']) for key, entry in data['sources'].items()
-                        if entry['manifest']['item'] == ore and
-                        _walk(client, bridge, data, key, None, None, build=False, path=path, checked=checked)))
+    positions = set()
+    for key, entry in data['sources'].items():
+        if entry['manifest']['item'] != ore:
+            continue
+        if _walk(client, bridge, data, key, None, None, build=False, path=path, checked=checked):
+            positions.add((float(entry['manifest']['centre'][0]), float(entry['manifest']['centre'][1])))
+            for rep in entry.get('replacements', ()):
+                if rep.get('dispatch_started') is not False:
+                    positions.add((float(rep['centre'][0]), float(rep['centre'][1])))
+    return tuple(sorted(positions))
+
+
+def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:
+    """Return (x, y) tuples for all dispatched initial + replacement drills owned for ``ore``."""
+    episode, path = _identity(bridge, surface, force)
+    data = _load(path, episode)
+    positions = set()
+    for entry in data['sources'].values():
+        if entry['manifest']['item'] != ore or entry.get('dispatch_started') is False:
+            continue
+        positions.add((float(entry['manifest']['centre'][0]), float(entry['manifest']['centre'][1])))
+        for rep in entry.get('replacements', ()):
+            if rep.get('dispatch_started') is not False:
+                positions.add((float(rep['centre'][0]), float(rep['centre'][1])))
+    return tuple(sorted(positions))
 
 
 def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None) -> Endpoint:

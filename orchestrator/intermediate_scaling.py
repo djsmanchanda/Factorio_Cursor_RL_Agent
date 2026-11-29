@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 import math
 
 from orchestrator import live_base
@@ -233,18 +234,36 @@ def promoted_companion_machine_count(
     cable_demand = machine_ingredient_rates(item, machine_count)[cable_index]
     return math.ceil((cable_demand + other_demand) / output_per_machine("copper-cable"))
 
+_PRE_EXPRESS_BELT_TIERS = ("transport-belt", "fast-transport-belt")
+
+
+def shared_line_output_fits_belt(item: str, machine_count: int, belt_type: str) -> bool:
+    """Whether one belt lane of ``belt_type`` can carry ``machine_count`` output of ``item``."""
+    if item not in LINE_RECIPES or machine_count <= 0 or belt_type not in BELT_TIERS:
+        return False
+    return BELT_TIERS[belt_type] >= 2 * output_per_machine(item) * machine_count
+
+
+def max_single_lane_machines(item: str, belt_type: str) -> int:
+    """Maximum machines whose combined output fits onto one lane of ``belt_type``."""
+    per_machine = output_per_machine(item)
+    if per_machine <= 0 or belt_type not in BELT_TIERS:
+        return 0
+    return int(math.floor((BELT_TIERS[belt_type] / 2.0 + 1e-9) / per_machine))
+
+
 def promoted_line_belt_type(
     item: str, machine_count: int, available: dict[str, int], *,
     full_lane_input: bool = False,
+    unlocked_tiers: Collection[str] | None = None,
 ) -> str:
     """Choose the cheapest belt whose required input topology can sustain.
 
     A full-lane bus carries the aggregate input rate, rather than one side
-    lane's rate. If no suitable belt is stocked, return the smallest capable
-    tier so ordinary construction-shortage handling schedules that tier instead
-    of building a line which cannot ever meet its own throughput.
+    lane's rate. Before ``express-transport-belt`` or ``turbo-transport-belt``
+    is unlocked or stocked, cap unstocked full-lane sizing at
+    ``fast-transport-belt`` instead of requesting unbuildable blue/turbo belts.
     """
-    spec = LINE_RECIPES[item]
     rates = machine_ingredient_rates(item, machine_count)
     demand = sum(rates) if full_lane_input else max(rates, default=0.0)
     if full_lane_input:
@@ -256,16 +275,19 @@ def promoted_line_belt_type(
         "transport-belt", "fast-transport-belt",
         "express-transport-belt", "turbo-transport-belt",
     )
-    # A direct full-lane block names its physically required belt even before
-    # the dynamic catalog has registered its recipe. The material scheduler
-    # then queues that recipe after catalog load instead of silently choosing
-    # an incapable yellow belt. Ordinary promoted lines keep the old
-    # executable-only rule.
-    tiers = (
-        ordered_tiers if full_lane_input else tuple(
-            tier for tier in ordered_tiers if tier in LINE_RECIPES
-        ) or ("transport-belt",)
-    )
+    if full_lane_input:
+        if unlocked_tiers is not None:
+            tiers = tuple(
+                tier for tier in ordered_tiers
+                if tier in unlocked_tiers or tier in LINE_RECIPES or available.get(tier, 0) > 0
+            ) or ("transport-belt",)
+        else:
+            tiers = tuple(
+                tier for tier in ordered_tiers
+                if tier in _PRE_EXPRESS_BELT_TIERS or tier in LINE_RECIPES or available.get(tier, 0) > 0
+            )
+    else:
+        tiers = tuple(tier for tier in ordered_tiers if tier in LINE_RECIPES) or ("transport-belt",)
     for tier in tiers:
         if available.get(tier, 0) > 0 and BELT_TIERS[tier] >= demand:
             return tier
@@ -273,5 +295,9 @@ def promoted_line_belt_type(
         capable = next((tier for tier in tiers if BELT_TIERS[tier] >= demand), None)
         if capable is not None:
             return capable
+        if demand > BELT_TIERS[tiers[0]]:
+            stocked = [tier for tier in tiers if available.get(tier, 0) > 0]
+            return max(stocked, key=lambda tier: BELT_TIERS[tier], default=tiers[-1])
+        return tiers[0]
     stocked = [tier for tier in tiers if available.get(tier, 0) > 0]
     return max(stocked, key=lambda tier: BELT_TIERS[tier], default="transport-belt")

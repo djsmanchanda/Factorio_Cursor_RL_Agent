@@ -31,6 +31,15 @@ def _valid_ack(report):
                     for key in ('tick', 'failed_placements', 'recipe_failures')))
 
 
+def _compact_ack(report):
+    if isinstance(report, dict):
+        compact = {key: report.get(key) for key in
+                   ('ok', 'tick', 'failed_placements', 'recipe_failures')}
+        if _valid_ack(compact):
+            return compact
+    return None
+
+
 def acknowledged_layout(report):
     """An executor acknowledgement of the complete submitted layout."""
     if not isinstance(report, dict):
@@ -155,10 +164,17 @@ class Invocations:
         original = bridge.build_layout
         bridge.build_layout = lambda authorization, plan, *args, **kwargs: self.submit(
             record, original, authorization, plan, *args, **kwargs)
+        has_inline = hasattr(bridge, 'build_layout_inline')
+        original_inline = bridge.build_layout_inline if has_inline else None
+        if has_inline:
+            bridge.build_layout_inline = lambda authorization, plan, *args, **kwargs: self.submit(
+                record, original_inline, authorization, plan, *args, **kwargs)
         try:
             yield
         finally:
             bridge.build_layout = original
+            if has_inline:
+                bridge.build_layout_inline = original_inline
             self._selected_record.reset(token)
 
     @contextmanager
@@ -225,23 +241,25 @@ class Invocations:
         self.save(record)  # Durable before dispatch, including an interrupted call.
         result = call(authorization, plan, *args, **kwargs)
         entry['dispatch'] = 'returned'
-        entry['receipt'] = str(result)
-        entry['report'] = self._report(entry['receipt'])
+        if isinstance(result, dict):
+            tick = result.get('tick')
+            entry['receipt'] = f"inline:{tick}" if type(tick) is int else 'inline'
+            entry['report'] = _compact_ack(result)
+        else:
+            entry['receipt'] = str(result)
+            entry['report'] = self._report(entry['receipt'])
         self.save(record)
         return result
 
     def _report(self, receipt):
         """Retain the returned acknowledgement across checkpoint relocation."""
+        if receipt == 'inline' or receipt.startswith('inline:'):
+            return None
         try:
             path = Path(receipt)
             if path.is_symlink() or not path.resolve().is_relative_to(self.directory.parent.resolve()):
                 return None
-            report = _strict_json(path.read_text())
-            if isinstance(report, dict):
-                compact = {key: report.get(key) for key in
-                           ('ok', 'tick', 'failed_placements', 'recipe_failures')}
-                if _valid_ack(compact):
-                    return compact
+            return _compact_ack(_strict_json(path.read_text()))
         except (OSError, ValueError, TypeError):
             pass
         return None

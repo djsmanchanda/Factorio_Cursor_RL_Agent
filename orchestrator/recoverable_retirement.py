@@ -9,6 +9,11 @@ from datetime import datetime, timezone
 
 from orchestrator import live_base
 from orchestrator.game_bridge import GameBridge, load_json
+from orchestrator.session_config import (
+    is_fast_execution,
+    scaled_poll_seconds,
+    scaled_wait_seconds,
+)
 from orchestrator.work_state import WorkStateSignal
 from tools.rcon_client import RconClient
 
@@ -179,7 +184,18 @@ def retire_entities_via_bots(
             )
         return len(matching)
 
-    deadline = time.monotonic() + timeout
+    if is_fast_execution():
+        remaining = _matching_actions(client, surface, force, matching)
+        if not remaining:
+            return len(matching)
+        raise RecoverableRetirementPending(
+            f"Construction bots are recovering {label}; "
+            f"{len(remaining)} exact entity(s) remain"
+        )
+
+    effective_timeout = scaled_wait_seconds(timeout)
+    effective_poll = scaled_poll_seconds(poll_seconds)
+    deadline = time.monotonic() + effective_timeout
     while True:
         remaining = _matching_actions(client, surface, force, matching)
         if not remaining:
@@ -189,4 +205,4 @@ def retire_entities_via_bots(
                 f"Timed out waiting for construction bots to recover {label}; "
                 f"{len(remaining)} exact entity(s) remain"
             )
-        time.sleep(poll_seconds)
+        time.sleep(effective_poll)

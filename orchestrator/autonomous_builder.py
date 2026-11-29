@@ -132,7 +132,12 @@ from orchestrator.transport_energy import (
 from orchestrator.extraction_route import live_collector_link, live_route_preflight
 from orchestrator.priority_list import PriorityList
 from orchestrator.power_district import ensure_power_capacity, load_reserved_tiles, usable_metrics
-from orchestrator.session_config import active_session_config
+from orchestrator.session_config import (
+    active_session_config,
+    is_fast_execution,
+    scaled_poll_seconds,
+    scaled_wait_seconds,
+)
 from orchestrator.recoverable_retirement import (
     RecoverableRetirementError, RecoverableRetirementPending,
     RecoverableRetirementStorageWait, retire_entities_via_bots,
@@ -344,11 +349,19 @@ def _disarm_lever_fallbacks() -> None:
 
 def _bootstrap_loan_poll_seconds() -> float:
     """Wall-clock wait between loan progress polls (lever ``fast_loan_poll`` shortens it)."""
-    return (
+    base = (
         _FAST_BOOTSTRAP_LOAN_POLL_SECONDS
         if _session_lever("fast_loan_poll")
         else _BOOTSTRAP_LOAN_POLL_SECONDS
     )
+    return scaled_wait_seconds(base, fast_seconds=0.0)
+
+
+def _sleep_wait(seconds: float, *, fast_seconds: float | None = 0.0) -> None:
+    """Sleep only for the scaled wall-clock delay; skip blocking sleeps under fast execution."""
+    delay = scaled_wait_seconds(seconds, fast_seconds=fast_seconds)
+    if delay > 0.0:
+        time.sleep(delay)
 
 
 # Extraction builds a capacity gate ran in place of the requested operation, for
@@ -876,12 +889,17 @@ def _wait_for_logistic_service(
     Returns True once served (the wait was the remedy), False when the bound
     expired -- which the next diagnosis round will classify with evidence
     (a no_power roboport asks for roboport_power, not more waiting)."""
-    deadline = time.monotonic() + _LOGISTIC_CHARGE_WAIT_SECONDS
-    while time.monotonic() < deadline:
+    effective_timeout = scaled_wait_seconds(_LOGISTIC_CHARGE_WAIT_SECONDS, fast_seconds=0.0)
+    effective_poll = scaled_poll_seconds(3.0)
+    deadline = time.monotonic() + effective_timeout
+    while True:
         served = live_base.logistic_network_ids(client, surface, list(chests))
         if served and all(network is not None for network in served.values()):
             return True
-        time.sleep(3.0)
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        time.sleep(min(effective_poll, max(0.0, deadline - now)))
     emit(
         "    covering roboport still has not charged after "
         f"{_LOGISTIC_CHARGE_WAIT_SECONDS:.0f}s -- handing the fault back to "
@@ -897,13 +915,24 @@ def _wait_for_construction_network(
     """Wait once for a geometrically covering roboport to become usable."""
     if area is None:
         return False
+    effective_timeout = scaled_wait_seconds(_LOGISTIC_CHARGE_WAIT_SECONDS, fast_seconds=0.0)
+    if effective_timeout <= 0.0:
+        emit(
+            "    geometrically covering roboport has not finished ghosts yet "
+            "-- returning immediately under fast execution"
+        )
+        return False
     initial = live_base.ghost_blockages(client, surface, force, area)
     initial_outside = sum(
         ghost.get("reason") == "out_of_construction_range" for ghost in initial
     )
-    deadline = time.monotonic() + _LOGISTIC_CHARGE_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        time.sleep(3.0)
+    effective_poll = scaled_poll_seconds(3.0)
+    deadline = time.monotonic() + effective_timeout
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        time.sleep(min(effective_poll, max(0.0, deadline - now)))
         current = live_base.ghost_blockages(client, surface, force, area)
         outside = sum(
             ghost.get("reason") == "out_of_construction_range" for ghost in current
@@ -6332,7 +6361,7 @@ def _repair_stalled_line(
             f"machine(s) after remediation: {sample}"
         )
         consume_wait(f"{item}#repair_settle")
-        time.sleep(5)
+        _sleep_wait(5.0)
     return None
 
 
@@ -8767,12 +8796,25 @@ def _submit_bootstrap_loan(
         except Exception:
             before_tick = None
         consume_wait(f"bootstrap_loan_{loan.target_item}")
-        time.sleep(_bootstrap_loan_poll_seconds())
+        poll_seconds = _bootstrap_loan_poll_seconds()
+        if poll_seconds > 0.0:
+            time.sleep(poll_seconds)
         after = _bootstrap_loan_products_finished(client, surface, loan)
         try:
             after_tick = live_base.game_tick(client)
         except Exception:
             after_tick = None
+        if poll_seconds <= 0.0 and is_fast_execution():
+            if after is not None and products_finished is not None and after > products_finished:
+                _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1
+                emit(
+                    f"  MALL BOOTSTRAP LOAN PROGRESS: {step.recipe} craft count "
+                    f"advanced {products_finished} -> {after}"
+                )
+            return (
+                f"borrowed {loan.original_recipe} cell is producing temporary "
+                f"{step.recipe} for the {loan.target_item} seed"
+            )
         refresh_key = gate_retry_identity(loan, step)
         retry_observation = gate_retries is not None and gate_retries.observe(
             refresh_key, products_finished, after, before_tick, after_tick)
@@ -10297,6 +10339,12 @@ def _ingredient_sources(
     setup_crafts = crafts_needed if promote_to_line else 1
     for ingredient, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
         required = math.ceil(amount * setup_crafts)
+        if promote_to_line and supports_shared_intermediate(ingredient):
+            from orchestrator.stage_recovery import ensure_shared_consumer_outlet
+            port = ensure_shared_consumer_outlet(client, bridge, surface, force, ingredient, item, emit)
+            if port is not None:
+                sources[ingredient] = port
+                continue
         managed_source = MANAGED_INTERMEDIATE_SOURCES.get(ingredient)
         if managed_source is not None:
             sources[ingredient] = managed_source
@@ -11442,7 +11490,7 @@ def _request_shared_intermediate(client, bridge, surface, force, item, reference
             f"{item} shared row waits for its upstream source", code="intermediate_line_source_wait",
             state="supply_wait", details={"item": item, "ingredient": LINE_RECIPES[item]["ingredients"][0]},
         )
-    return reconcile_shared_intermediate(client, surface, force, item, count, submission)
+    return reconcile_shared_intermediate(client, surface, force, item, count, submission, bridge=bridge)
 
 
 def ensure_produced(
@@ -14348,7 +14396,7 @@ def _prep_plate_extraction(
                 f"{deferred}; holding startup instead of advancing the goal"
             )
             consume_wait(f"{deferred.state}_{short_plate}_foundation")
-            time.sleep(_PENDING_FOUNDATION_POLL_SECONDS)
+            _sleep_wait(_PENDING_FOUNDATION_POLL_SECONDS)
             return True
         deferred_targets[short_plate] = wanted_furnaces
         emit(f"  PREP DEFERRED: {short_plate} extraction -- {deferred}")
@@ -14535,7 +14583,7 @@ def _prep_plate_foundation(
                     f"replacement waits: {deferred}; holding startup"
                 )
                 consume_wait(f"submitted_{plate}_foundation")
-                time.sleep(_PENDING_FOUNDATION_POLL_SECONDS)
+                _sleep_wait(_PENDING_FOUNDATION_POLL_SECONDS)
                 return True
             except MaterialShortage as shortage:
                 # A submitted district owns its exact ghosts, but it does not
@@ -14572,7 +14620,7 @@ def _prep_plate_foundation(
                     "complete but has not produced yet; keeping its starter"
                 )
                 consume_wait(f"healthy_{plate}_foundation")
-                time.sleep(_PENDING_FOUNDATION_POLL_SECONDS)
+                _sleep_wait(_PENDING_FOUNDATION_POLL_SECONDS)
                 return True
             _retire_standing_bootstrap_cells(
                 client, bridge, surface, force, plate, ore,
@@ -14610,7 +14658,7 @@ def _prep_plate_foundation(
                 "re-observing the bot-built roboport wave before retrying"
             )
             consume_wait(f"coverage_{plate}_starter")
-            time.sleep(_PENDING_FOUNDATION_POLL_SECONDS)
+            _sleep_wait(_PENDING_FOUNDATION_POLL_SECONDS)
         except MaterialShortage as error:
             add_demands(mall_targets, error)
             emit(
@@ -14910,7 +14958,7 @@ def _core_mall_wait_spent_pass(
     """Yield supply waits to ready peers; re-observe changed cells and coverage."""
     if deferred is not None and deferred.code == "roboport_coverage_construction_wait":
         consume_wait(wait_key)
-        time.sleep(_PENDING_FOUNDATION_POLL_SECONDS)
+        _sleep_wait(_PENDING_FOUNDATION_POLL_SECONDS)
         return True
     return _BOOTSTRAP_LOAN_CONFIGURATION_REVISION != configuration_before
 
@@ -16686,7 +16734,7 @@ def _serve_ready_pass(
             f"({wait_seconds:.0f}s bounded sleep)"
         )
         consume_wait("priority_defer")
-        time.sleep(wait_seconds)
+        _sleep_wait(wait_seconds)
         return _SHORTAGE
     emit(f"--- checking {goal_item} before background reserves ---")
     goal_result = _advance_the_goal(
