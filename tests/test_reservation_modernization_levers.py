@@ -390,6 +390,8 @@ def test_per_packet_oil_precheck_submits_ready_packets_and_types_the_short_one(t
     monkeypatch.setattr(stage_chemical.live_base, "plan_construction_status",
                         lambda _c, _s, _f, plan: {"remaining": construction_coverage._ghost_materials(plan)})
     monkeypatch.setattr(stage_chemical.live_base, "pending_construction_items", lambda *_a, **_k: {"pipe": 3})
+    monkeypatch.setattr(stage_chemical.live_base, "construction_entity_states",
+                        lambda _c, _s, _f, placements: dict.fromkeys(placements, "unplaced"))
     monkeypatch.setattr(construction_coverage, "_reservation_supply_estimates", lambda *_a: ({}, {}))
     attempts: list[str] = []
 

@@ -296,6 +296,10 @@ CHEMICAL_PACKET_RESERVATION_PRIORITY = 110
 #: crude/water sources, refinery, plastic and their crude/petroleum pipelines) are the spine
 #: that per_packet_oil_precheck admits only as a whole.
 _OPENING_DOWNSTREAM_PACKET_PREFIX = "chemical_sulfur_"
+_SULFUR_PACKETS = tuple(f"{_OPENING_DOWNSTREAM_PACKET_PREFIX}{suffix}" for suffix in (
+    "power", "machines", "petroleum_pipeline", "water_pipeline",
+))
+_SULFUR_TAP_RADIUS = 24
 
 
 class OilPacketBlocked(MaterialShortage):
@@ -439,6 +443,10 @@ def _submit_oil_packet(
     emit: Callable[[str], None], reserved: set,
 ) -> bool:
     """Submit one packet (landfill first); False when it has no construction to place."""
+    if (name in {*_SULFUR_PACKETS[2:], "chemical_plastic_petroleum_pipeline"}
+            and hasattr(client, "command")):
+        fluid = "water" if name == _SULFUR_PACKETS[3] else "petroleum-gas"
+        packet = _omit_installed_pipeline_pipes(client, surface, force, fluid, packet)
     landfill, construction = _separate_landfill_ghosts(packet)
     if landfill is not None:
         landfill["surface"], landfill["force"] = surface, force
@@ -477,6 +485,34 @@ def _submit_oil_packet(
         ),
     )
     return True
+
+
+def _omit_installed_pipeline_pipes(
+    client: RconClient, surface: str, force: str, fluid: str, packet: dict,
+) -> dict:
+    """Keep unfinished pieces and their reservations, credit exact installed pipes."""
+    def key(action):
+        return action["entity"], (action["position"]["x"], action["position"]["y"])
+
+    pipes = [action for action in actions(packet)
+             if action.get("action_type") == "place_ghost" and action.get("entity") in {"pipe", "pipe-to-ground"}]
+    if not pipes:
+        return packet
+    statuses = live_base.construction_entity_states(client, surface, force, [key(action) for action in pipes])
+    installed = [action for action in pipes if statuses.get(key(action)) == "installed"]
+    if not installed:
+        return packet
+    conflict = chemical_survey.pipeline_pipe_conflict(client, surface, force, fluid, installed)
+    if conflict is not None:
+        raise StuckError(
+            f"cannot credit an incompatible installed {fluid} pipeline pipe: {conflict}",
+            code="installed_pipeline_pipe_conflict",
+        )
+    credited = {id(action) for action in installed}
+    return {**packet, "phases": [
+        {**phase, "actions": [action for action in phase["actions"] if id(action) not in credited]}
+        for phase in packet["phases"]
+    ]}
 
 
 def _submit_oil_cell_packets(
@@ -1041,7 +1077,7 @@ def _save_scale_oil_record(path: Path, record: dict) -> None:
 
 
 def decode_scale_oil_record(raw: bytes) -> dict:
-    """Validate episode-owned additive refinery geometry before replay or transfer."""
+    """Validate episode-owned oil additions before replay or transfer."""
     record = json.loads(raw)
     if not isinstance(record, dict) or record.get("version") != 1 or not isinstance(record.get("rows"), list):
         raise ValueError("Invalid scale_oil record")
@@ -1071,6 +1107,33 @@ def decode_scale_oil_record(raw: bytes) -> dict:
         claimed.update(positions)
     if len(claimed) > SCALE_OIL_MAX_REFINERIES - OPENING_REFINERY_COUNT:
         raise ValueError("Too many owned scale_oil refineries")
+    if "deferred_sulfur" in record:
+        sulfur = record["deferred_sulfur"]
+        if not isinstance(sulfur, dict) or type(sulfur.get("complete")) is not bool:
+            raise ValueError("Invalid deferred sulfur record")
+        packets = sulfur.get("packets")
+        if (not isinstance(packets, list) or len(packets) != len(_SULFUR_PACKETS)
+                or any(not isinstance(packet, list) or len(packet) != 2 or packet[0] != name
+                       for name, packet in zip(_SULFUR_PACKETS, packets, strict=True))):
+            raise ValueError("Invalid deferred sulfur packets")
+        for name, packet in packets:
+            validate_build_plan(packet)
+            if any(action["action_type"] not in {"place_entity", "place_ghost", "place_tile_ghost"}
+                   for action in actions(packet)):
+                raise ValueError(f"Invalid deferred sulfur placement in {name}")
+        if len(_positions(packets[1][1], "chemical-plant")) != 2:
+            raise ValueError("Invalid deferred sulfur machine positions")
+        feed = sulfur.get("feed")
+        if feed is not None:
+            if (not isinstance(feed, dict) or set(feed) != {"refineries", "headers", "source", "reused"}
+                    or type(feed["reused"]) is not bool):
+                raise ValueError("Invalid deferred sulfur petroleum feed")
+            for points in (feed["refineries"], feed["headers"], [feed["source"]]):
+                if (not isinstance(points, list) or not 1 <= len(points) <= 128
+                        or any(not isinstance(point, list) or len(point) != 2
+                               or any(type(value) not in {int, float} or not abs(value) <= 1_000_000 for value in point)
+                               for point in points)):
+                    raise ValueError("Invalid deferred sulfur petroleum feed coordinates")
     return record
 
 
@@ -1103,12 +1166,11 @@ def _opening_refinery_line(
     return "basic-oil-processing", ()
 
 
-def _extend_sulfur_stage(
+def _plan_deferred_sulfur(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
-    service_stage: ServiceStage, emit: Callable[[str], None],
-    existing: dict[str, Point],
-) -> dict[str, Point] | None:
-    """Attach sulfur to the already-producing plastic oil district."""
+    emit: Callable[[str], None],
+) -> dict:
+    """Plan a branch of the already-producing plastic oil district."""
     refinery_recipe, opening_positions = _opening_refinery_line(
         client, bridge, surface, force, fallback_if_empty=False,
     )
@@ -1131,11 +1193,12 @@ def _extend_sulfur_stage(
     if water["output"] is None:
         raise StuckError("existing offshore pump has an unsupported direction")
 
-    petroleum_from = oriented_header_attachment(
+    petroleum_header = oriented_header_attachment(
         refinery_recipe, "petroleum-gas",
         max(1, len(opening_positions)), (ox, oy),
         direction=refinery_direction, mirror=refinery_mirror,
-    )["attach"]
+    )
+    petroleum_from = petroleum_header["attach"]
     refinery_foreign = [
         {"fluid": "water", "separated_by_pump": False, "tiles": [water["output"]]},
         # The keepout must cover the WHOLE built row: a 1-machine phantom
@@ -1147,6 +1210,11 @@ def _extend_sulfur_stage(
             (ox, oy), direction=refinery_direction, mirror=refinery_mirror,
         ),
     ]
+    petroleum_headers = [petroleum_header["west"]]
+    for segment in refinery_foreign:
+        if segment["fluid"] == "petroleum-gas":
+            underground = {tile for pair in segment.get("tunnel_endpoints", ()) for tile in pair}
+            petroleum_headers.extend(sorted(set(segment["tiles"]) - underground - set(petroleum_headers)))
     default_origin = (ox + 18, oy + 16)
     offsets = sorted(
         ((dx, dy) for dx in (-16, -8, 0, 8, 16, 24) for dy in (-16, -8, 0, 8, 16, 24)),
@@ -1155,7 +1223,10 @@ def _extend_sulfur_stage(
     survey_bounds: tuple[Point, Point] | None = None
     base_occupied: set[tuple[int, int]] = set()
     base_water: set[tuple[int, int]] = set()
-    selected: tuple[float, float, dict, list[tuple[str, dict]], list[tuple[str, int]]] | None = None
+    taps: set[tuple[int, int]] = set()
+    trunk: set[tuple[int, int]] = set()
+    live_gas: set[tuple[int, int]] = set()
+    selected = None
     last_error: str = "no clear site near the oil refinery"
 
     for idx, (dx, dy) in enumerate(offsets):
@@ -1173,7 +1244,9 @@ def _extend_sulfur_stage(
         )["attach"]
         endpoints = [petroleum_from, sulfur_gas, water["output"], sulfur_water]
         cand_hard = _planned_hard_tiles(cand_sulfur)
-        margin = 24
+        # Cover the furthest legal branch and its water detour, including
+        # the gas adjacency ring at the outermost possible route tile.
+        margin = max(attempt[0] for attempt in _OIL_FLUID_ROUTE_ATTEMPTS) + _SULFUR_TAP_RADIUS + 2
         need_lo = (
             min(*(x for x, _ in endpoints), *(t[0] for t in cand_hard)) - margin,
             min(*(y for _, y in endpoints), *(t[1] for t in cand_hard)) - margin,
@@ -1200,6 +1273,15 @@ def _extend_sulfur_stage(
             base_water = live_base.water_tiles(
                 client, surface, survey_bounds[0], survey_bounds[1],
             )
+            if hasattr(client, "command"):
+                taps, trunk, live_gas = chemical_survey.petroleum_pipes(
+                    client, surface, force, opening_positions, petroleum_headers, *survey_bounds,
+                )
+                if not taps:
+                    raise StuckError(
+                        "sulfur requires a standing petroleum header joined to the scoped refinery",
+                        code="sulfur_petroleum_header_unverified",
+                    )
         if cand_hard & (base_occupied | base_water):
             # A retry finds this site's own earlier placements and ghosts: those keep the
             # site (idempotent replay, as before the fallback), only foreign entities move it.
@@ -1226,38 +1308,33 @@ def _extend_sulfur_stage(
         ]
         cand_links: list[tuple[str, dict]] = []
         cand_dives: list[tuple[str, int]] = []
-        routed = True
-        for name, source, target, fluid, existing_tiles in (
-            (
-                "chemical_sulfur_petroleum_pipeline", petroleum_from,
-                [sulfur_gas], "petroleum-gas", [],
-            ),
-            (
-                "chemical_sulfur_water_pipeline", water["output"],
-                [sulfur_water], "water", [water["output"]],
-            ),
-        ):
-            try:
-                link, segments, _crossed_water = _route_oil_fluid_link(
-                    source, target, fluid, foreign=foreign, hard=hard,
-                    terrain_water=terrain_water, existing_tiles=existing_tiles,
-                )
-            except ValueError as error:
-                last_error = f"{fluid} cannot be routed to the deferred sulfur stage: {error}"
-                routed = False
-                break
+        try:
+            source, routes = _route_sulfur_links(
+                petroleum_from, sulfur_gas, water["output"], sulfur_water,
+                taps={tile for tile in taps if math.dist(tile, sulfur_gas) <= _SULFUR_TAP_RADIUS}
+                | ({petroleum_from} & taps),
+                trunk=trunk, other_gas=live_gas - trunk,
+                foreign=foreign, hard=hard, terrain_water=terrain_water,
+                header_allowed=(
+                    petroleum_from in taps
+                    or ((not hasattr(client, "command") or petroleum_header["west"] in taps)
+                        and petroleum_from not in (base_occupied | base_water))
+                ),
+            )
+        except ValueError as error:
+            last_error = f"fluids cannot be routed to the deferred sulfur stage: {error}"
+            continue
+        for name, link, segments, _crossed_water in routes:
             cand_links.append((name, link))
-            foreign.extend(segments)
             dives = _link_dive_tiles(segments, hard)
             if dives:
-                cand_dives.append((fluid, len(dives)))
-        if routed:
-            selected = (cand_x, cand_y, cand_sulfur, cand_links, cand_dives)
-            break
+                cand_dives.append((segments[0]["fluid"], len(dives)))
+        selected = (cand_x, cand_y, cand_sulfur, cand_links, cand_dives, source)
+        break
 
     if selected is None:
         raise StuckError(last_error)
-    sulfur_x, sulfur_y, sulfur, links, dive_notes = selected
+    sulfur_x, sulfur_y, sulfur, links, dive_notes, source = selected
     if (sulfur_x, sulfur_y) != default_origin:
         emit(
             f"  SULFUR SITE: relocated deferred sulfur stage from "
@@ -1271,11 +1348,34 @@ def _extend_sulfur_stage(
         )
 
     power, machines = _split_plan_power(sulfur)
-    packets = [
-        ("chemical_sulfur_power", power),
-        ("chemical_sulfur_machines", machines),
-        *links,
-    ]
+    return {
+        "complete": False,
+        "packets": [(_SULFUR_PACKETS[0], power), (_SULFUR_PACKETS[1], machines), *links],
+        "feed": {"refineries": opening_positions, "headers": petroleum_headers,
+                 "source": source, "reused": source in taps} if hasattr(client, "command") else None,
+    }
+
+
+def _extend_sulfur_stage(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    service_stage: ServiceStage, emit: Callable[[str], None],
+    existing: dict[str, Point],
+) -> dict[str, Point] | None:
+    """Attach sulfur, retrying the same reserved packets after a partial build."""
+    path = _scale_oil_record_path(bridge, surface, force)
+    record = _load_scale_oil_record(path)
+    branch = record.get("deferred_sulfur")
+    if branch is None:
+        branch = record["deferred_sulfur"] = _plan_deferred_sulfur(
+            client, bridge, surface, force, emit,
+        )
+        if path is not None:
+            _save_scale_oil_record(path, record)
+    elif branch.get("feed") and hasattr(client, "command"):
+        _verify_deferred_sulfur_feed(client, surface, force, branch["feed"])
+    packets = branch["packets"]
+    sulfur = _merge(packets[0][1], packets[1][1])
+    links = packets[2:]
     _submit_oil_cell_packets(
         client, bridge, surface, force, packets, emit,
         after_packet=lambda name: (
@@ -1298,7 +1398,35 @@ def _extend_sulfur_stage(
     )
     if stuck:
         raise StuckError(f"sulfur stage built but not healthy: {stuck}")
+    if path is not None:
+        branch["complete"] = True
+        _save_scale_oil_record(path, record)
     return {**existing, "sulfur": _provider(sulfur)}
+
+
+def _verify_deferred_sulfur_feed(client: RconClient, surface: str, force: str, feed: dict) -> None:
+    source = tuple(feed["source"])
+    xs, ys = zip(source, *feed["headers"], strict=True)
+    taps, _, _ = chemical_survey.petroleum_pipes(
+        client, surface, force, feed["refineries"], feed["headers"],
+        (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1),
+    )
+    if source in taps:
+        return
+    if tuple(feed["headers"][0]) in taps and not feed["reused"]:
+        # An originally empty attachment remains legal while its own ghost is pending.
+        key = ("pipe", (source[0] + 0.5, source[1] + 0.5))
+        state = live_base.construction_entity_states(client, surface, force, [key]).get(key)
+        occupied = live_base.occupied_tiles(
+            client, surface, source, (source[0] + 1, source[1] + 1),
+            ignore_exact={key: force} if state == "pending" else None,
+        )
+        if source not in occupied:
+            return
+    raise StuckError(
+        f"deferred sulfur petroleum attachment at {source} is no longer on its verified segment",
+        code="sulfur_petroleum_tap_unverified",
+    )
 
 
 def _nearest_crude_tile(foreign: list[dict], source: Point) -> tuple[int, int]:
@@ -1369,6 +1497,46 @@ def _route_oil_fluid_link(
         except ValueError as error:
             failures.append(f"margin={margin} dives={allow_dives} water={allow_water_crossing}: {error}")
     raise ValueError("No bounded fluid route found; " + "; ".join(failures))
+
+
+def _route_sulfur_links(
+    petroleum_from: Point, sulfur_gas: Point, water_from: Point, sulfur_water: Point, *,
+    taps: set[tuple[int, int]], trunk: set[tuple[int, int]],
+    other_gas: set[tuple[int, int]], foreign: list[dict],
+    hard: set[tuple[int, int]], terrain_water: set[tuple[int, int]],
+    header_allowed: bool = True,
+) -> tuple[Point, list[tuple[str, dict, list[dict], bool]]]:
+    """Try nearby exposed taps, keeping the original header as a paired-route fallback."""
+    def gas_segment(tiles):
+        return {"fluid": "petroleum-gas", "separated_by_pump": False, "tiles": sorted(tiles)}
+
+    sources = sorted(taps - {petroleum_from}, key=lambda tile: (math.dist(tile, sulfur_gas), tile))
+    other_keepout = other_gas | {
+        (x + dx, y + dy) for x, y in other_gas for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))
+    }
+    # Bound repeated searches when a nearby trunk is separated from sulfur by obstacles.
+    last_error = "no legal plain petroleum tap or clear refinery attachment"
+    for source in [*sources[:8], *([petroleum_from] if header_allowed else [])]:
+        gas_hard = (hard | trunk | other_keepout) - {source, sulfur_gas}
+        try:
+            gas, gas_segments, gas_water = _route_oil_fluid_link(
+                source, [sulfur_gas], "petroleum-gas", foreign=[*foreign, gas_segment(trunk)],
+                hard=gas_hard, terrain_water=terrain_water,
+                existing_tiles=[source] if source in taps else [],
+            )
+            water, water_segments, water_crossing = _route_oil_fluid_link(
+                water_from, [sulfur_water], "water",
+                foreign=[*foreign, *gas_segments, gas_segment(trunk | other_gas)],
+                hard=hard, terrain_water=terrain_water, existing_tiles=[water_from],
+            )
+        except ValueError as error:
+            last_error = str(error)
+            continue
+        return source, [
+            (_SULFUR_PACKETS[2], gas, gas_segments, gas_water),
+            (_SULFUR_PACKETS[3], water, water_segments, water_crossing),
+        ]
+    raise ValueError(last_error)
 
 
 def _district_pumpjacks(
@@ -1644,6 +1812,10 @@ def ensure_oil_cell(
         )
     existing = _existing_outputs(client, surface, force) or {}
     if target_output in existing:
+        if target_output == "sulfur":
+            record = _load_scale_oil_record(_scale_oil_record_path(bridge, surface, force))
+            if record.get("deferred_sulfur", {}).get("complete") is False:
+                return _extend_sulfur_stage(client, bridge, surface, force, service_stage, emit, existing)
         # A built output chest outside every logistic network supplies
         # nothing no matter how healthy its machines are (2026-09-04: the
         # plastic provider sat 28 tiles from its port). Re-check on every
@@ -1957,17 +2129,6 @@ def _plan_opening_oil_cell(
             [plastic_gas], "petroleum-gas", [],
         ),
     ]
-    if include_sulfur:
-        requested_links.extend((
-            (
-            "chemical_sulfur_petroleum_pipeline", petroleum_from,
-            [sulfur_gas], "petroleum-gas", [],
-            ),
-            (
-            "chemical_sulfur_water_pipeline", water["output"],
-            [sulfur_water], "water", [water["output"]],
-            ),
-        ))
     for link_name, source, targets, fluid, existing_tiles in requested_links:
         if targets is None:
             targets = [_nearest_crude_tile(foreign, source)]
@@ -1998,6 +2159,27 @@ def _plan_opening_oil_cell(
             raise StuckError(
                 f"{fluid} cannot be routed from {source} to {targets}: {error}"
             ) from error
+    if include_sulfur:
+        # The preceding plastic packet is one connected route. Only the
+        # plain pipes it actually places expose a new branch connection.
+        plastic_link = links[-1][1]
+        taps = {(math.floor(x), math.floor(y)) for x, y in _positions(plastic_link, "pipe")}
+        trunk = _link_corridor_tiles([links[-1]])
+        try:
+            _, sulfur_routes = _route_sulfur_links(
+                petroleum_from, sulfur_gas, water["output"], sulfur_water,
+                taps=taps, trunk=trunk, other_gas=set(), foreign=foreign,
+                hard=hard, terrain_water=terrain_water,
+            )
+        except ValueError as error:
+            raise StuckError(f"fluids cannot be routed to the opening sulfur stage: {error}") from error
+        for name, link, segments, crossed_water in sulfur_routes:
+            links.append((name, link))
+            dives = _link_dive_tiles(segments, hard)
+            if dives:
+                emit(f"  FLUID ROUTE: {segments[0]['fluid']} dives under {len(dives)} blocked tile(s) with pipe-to-ground instead of detouring")
+            if crossed_water:
+                emit(f"  FLUID ROUTE: {segments[0]['fluid']} has no bounded land detour; using a water crossing with landfill endpoints")
     route = preflight_ingredient_transport(
         client, surface, force, "plastic-bar", "coal", coal, plastic_feed, 2,
         max_belt_route_tiles=_CHEMICAL_BELT_ROUTE_LIMIT,
