@@ -793,7 +793,6 @@ def _supplemental_hardware(feed, row, targets, by_tile, reachable):
     validate_build_plan(plan)
     for previous, current in zip(route, [*route[1:], targets[end]], strict=True):
         p, heading = previous["p"], previous["d"]
-        previous["next"] = current["p"]
         previous["ingredient"] = feed["ingredient"]
         if previous.get("u") == "input":
             if (current.get("u") != "output" or current["d"] != heading
@@ -801,10 +800,14 @@ def _supplemental_hardware(feed, row, targets, by_tile, reachable):
                                             for n in range(1, UNDERGROUND_REACH["transport-belt"] + 1)}):
                 raise ValueError("Invalid supplemental underground pair")
             previous["peer"], current["peer"] = current["p"], p
-        elif (current.get("u") == "output" or current["p"] != _after((*p, heading))
-              or _after((*current["p"], current["d"])) == p
-              or (current.get("u") == "input" and current["d"] != heading)):
+            # Factorio exposes this hop as underground_belt_neighbour, outside
+            # the surface outputs in belt_neighbours.
+            continue
+        if (current.get("u") == "output" or current["p"] != _after((*p, heading))
+                or _after((*current["p"], current["d"])) == p
+                or (current.get("u") == "input" and current["d"] != heading)):
             raise ValueError("Disconnected supplemental belt")
+        previous["next"] = current["p"]
     return end, route
 
 
