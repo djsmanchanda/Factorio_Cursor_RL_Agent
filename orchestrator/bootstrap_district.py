@@ -362,7 +362,7 @@ class BootstrapDistrictLedger:
         return states
 
     def planned_placement_tiles(self) -> dict[str, set[Tile]]:
-        """Read committed placements plus the 12-furnace expansion envelope."""
+        """Read committed placements and the reserved refinery and transport corridors."""
         from orchestrator.extraction_transport import planned_footprint_tiles
 
         return {
@@ -370,6 +370,7 @@ class BootstrapDistrictLedger:
                 planned_footprint_tiles({"phases": [{
                     "actions": state.replacement_actions + state.transport_actions,
                 }]})
+                | state.reservations.get("refinery_growth", frozenset())
                 | state.reservations.get("transport_service", frozenset())
                 | _refinery_expansion_envelope_tiles(state)
             )
