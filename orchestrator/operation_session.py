@@ -222,7 +222,7 @@ def receipt(operation: str, params: dict, result: object) -> dict:
         return {"operation": operation, "params": params, **result}
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs",
                      "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil",
-                     "rocket_feed", "platform_starter_launch", "platform_collector"}:
+                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
         submitted = isinstance(result, dict) and result.get("submitted") is True
@@ -452,7 +452,11 @@ class DeterministicSession:
         from orchestrator.finite_mall import execute as finite_batch
         from orchestrator.stage_chemical import scale_oil
         if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_input_feed
             from orchestrator.dedicated_science import advance_science_line as scale_production
+            dedicated = {"science_input_feed": lambda **params: advance_science_input_feed(self, **params)}
+        else:
+            dedicated = {}
         c, b, ref, emit = self.client, self.bridge, self.reference_point, self.emit
         return {
             "research_select": lambda **params: select_research(b, force=FORCE, **params),
@@ -462,6 +466,7 @@ class DeterministicSession:
                if self.platform_starter_launch_enabled else {}),
             **({"platform_collector": self._advance_platform_collector} if self.platform_collector_enabled else {}),
             "scale_production": lambda **params: scale_production(self, **params),
+            **dedicated,
             "reconcile_mall_loan": lambda **params: reconcile(self, **params),
             "resume_mall_cell": lambda **params: resume(c, b, self.invocations, ref, emit, **params),
             "produce_finite": lambda **params: finite_batch(self, **params),
