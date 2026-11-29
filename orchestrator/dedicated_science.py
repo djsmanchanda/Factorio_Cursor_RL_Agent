@@ -699,6 +699,15 @@ def _reconcile(session, item, row, record):
             ledger.complete(owner)
 
 
+def dedicated_machine_positions(session, item):
+    """Positions committed to belt delivery by the episode's acknowledged row."""
+    row = _load(session)["rows"].get(item)
+    if row is None:
+        return frozenset()
+    return frozenset(_position(action) for packet in row["packets"] if packet["ack"] is not None
+                     for action in actions(packet["plan"]) if action.get("recipe") == item)
+
+
 def physical_science_output(session, item):
     """Read a pack's physical output, verifying every upstream line and feedstock without mutation."""
     from orchestrator.science_feedstocks import FEEDSTOCKS, science_feedstock_endpoint

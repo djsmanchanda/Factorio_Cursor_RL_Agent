@@ -5795,7 +5795,7 @@ def _plan_line(
     emit: Callable[[str], None], *, upgrade_bootstrap: bool, stock_target: int,
     minimum_machines: int, allow_promotion: bool,
     storage_limit: int | None = None, fill_provider: bool = False,
-    shared_provider: bool = False,
+    shared_provider: bool = False, dedicated_positions: frozenset[Point] = frozenset(),
 ) -> _LinePlan:
     """Survey the item's current line and decide whether it should be promoted."""
     declared_spec = LINE_RECIPES[item]
@@ -5819,7 +5819,8 @@ def _plan_line(
         mall_storage_limit += live_base.logistic_request_total(
             client, surface, force, item,
         )
-    existing = live_base.find_line(client, surface, force, item, spec["machine"])
+    existing = live_base.find_line(client, surface, force, item, spec["machine"],
+                                   **({"exclude_positions": dedicated_positions} if dedicated_positions else {}))
     demand_slot = bool(
         _independent_mall_ready(client, surface, force)
         and existing is not None
@@ -6783,6 +6784,7 @@ _NON_VACATABLE_STANDING_CELLS = frozenset({
 def produce_to_demand(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], *, stock_target: int, finite: bool = True,
+    dedicated_positions: frozenset[Point] = frozenset(),
 ) -> Point | None:
     """Make ``item`` up to an absolute network level and cap its cell there.
 
@@ -6800,6 +6802,7 @@ def produce_to_demand(
         client, bridge, surface, force, item, reference_point, emit,
         upgrade_bootstrap=False, stock_target=target,
         stock_gate_target=None if item in _MALL_RECIPE_ANCHORS else target,
+        **({"dedicated_positions": dedicated_positions, "allow_promotion": False} if dedicated_positions else {}),
     )
     if output is not None and finite and item not in _NON_VACATABLE_STANDING_CELLS and hasattr(client, "command"):
         _tag_finite_mall_cells(client, bridge, surface, force, item, target, reference_point, emit)
@@ -8958,7 +8961,7 @@ def _release_completed_construction_loans(
 def _service_bootstrap_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     target_item: str, reference_point: Point,
-    emit: Callable[[str], None],
+    emit: Callable[[str], None], *, own_only: bool = False,
 ) -> str | None:
     loans = active_bootstrap_loans(client, surface, force)
     if not loans:
@@ -8969,7 +8972,7 @@ def _service_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
             )
-    if _session_lever("loan_input_recovery"):
+    if own_only or _session_lever("loan_input_recovery"):
         # Unrelated standing work can use its own project. Operations that
         # actually need a borrowed slot still go through the loan allocator.
         return None
@@ -11447,7 +11450,7 @@ def ensure_produced(
     fill_provider: bool = False, blocking_stock_target: int | None = None,
     temporary_mall: bool = False, zero_provider: bool = False,
     machine_cap: int | None = None, promote_steel: bool = False,
-    shared_line: bool = False,
+    shared_line: bool = False, dedicated_positions: frozenset[Point] = frozenset(),
 ) -> Point | None:
     """Returns the item's real output chest position if it's already producing;
     otherwise builds exactly ONE missing stage (the deepest unmet ingredient
@@ -11569,7 +11572,9 @@ def ensure_produced(
             )
         upgrade_bootstrap = False
     temporary_precore = False
-    if not upgrade_bootstrap:
+    # An acknowledged dedicated row serves a belt consumer. The explicit mall
+    # stock request can build its own compact cell without servicing that consumer's loan.
+    if not upgrade_bootstrap and not dedicated_positions:
         temporary_precore = _is_pre_core_temporary_mall_item(
             client, surface, force, item,
         )
@@ -11606,12 +11611,14 @@ def ensure_produced(
     if not upgrade_bootstrap and _MATERIAL_RESERVATION_LEDGER is not None:
         loan_wait = _service_bootstrap_loan(
             client, bridge, surface, force, item, reference_point, emit,
+            **({"own_only": True} if dedicated_positions else {}),
         )
         if loan_wait is not None:
             raise ProductionPrerequisiteDeferred(loan_wait)
     if (
         item == "pipe"
         and not upgrade_bootstrap
+        and not dedicated_positions
         and not _pipe_is_temporary_batch(client, surface, force)
         and live_base.find_line(
             client, surface, force, item, LINE_RECIPES[item]["machine"],
@@ -11679,6 +11686,7 @@ def ensure_produced(
         minimum_machines=minimum_machines, allow_promotion=allow_promotion,
         storage_limit=storage_limit, fill_provider=fill_provider,
         shared_provider=False,
+        **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
     )
     mall_provider = _refresh_mall_cell(
         client, bridge, surface, force, item, plan, emit,

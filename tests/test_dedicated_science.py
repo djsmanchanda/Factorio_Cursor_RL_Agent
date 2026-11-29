@@ -261,3 +261,82 @@ def test_underground_crossings_preserve_existing_pairs():
     assert _underground_conflicts([((1, 0), (4, 0))], old, 5) == {(1, 0), (4, 0)}
     assert not _underground_conflicts([((2, -2), (2, 2))], old, 5)
     assert not _underground_conflicts([((6, 0), (9, 0))], old, 5)
+
+
+def test_mall_pipe_order_uses_its_own_cell_while_belt_row_feeds_engines(tmp_path, monkeypatch, graph):
+    from orchestrator import autonomous_builder as builder, mall_construction
+    from orchestrator.operation_session import DeterministicSession
+
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.script_output = tmp_path
+    session.episode_id = "episode"
+    session.ops_dedicated_science_lines = True
+    session.reference_point = (0, 0)
+    session.client = object()
+    session.bridge = object()
+    session.emit = lambda _: None
+
+    plan, ports, feeds = science._row_layout("pipe", (0, 0), 0, 1, {"engine-unit"})
+    intake, heading = feeds["iron-plate"]
+    plan["phases"].append({"name": "feed_iron-plate", "actions": [science._ghost("transport-belt", intake, heading)]})
+    row = {"origin": [0, 0], "sources": {"iron-plate": [intake[0], intake[1] - 1, heading]}, "ports": ports,
+           "packets": [{"plan": plan, "count": 1, "ack": science.plan_sha256(plan)}]}
+    record = {"version": 2, "episode_id": "episode", "rows": {"pipe": row}}
+    science._save(session, record)
+    pipe_row = (1.5, 3.5)
+    mall_machine = (41.5, 40.5)
+    mall_provider = (38.5, 41.5)
+    seen, built, serviced = [], [], []
+    pipe_machines = {pipe_row}
+
+    def find_line(_client, _surface, _force, recipe, _machine, *, exclude_positions=frozenset()):
+        assert recipe == "pipe"
+        assert exclude_positions == {pipe_row}
+        seen.append(exclude_positions)
+        points = tuple(sorted(pipe_machines - exclude_positions))
+        return live_base.LineState(recipe, len(points), len(points), points[0], points) if points else None
+
+    for name in ("_ensure_chemical_ladder_predecessor", "_reserve_compact_mall_project", "_complete_material_producer"):
+        monkeypatch.setattr(builder, name, lambda *args, **kwargs: None)
+    for name in ("_production_started", "_is_pre_core_temporary_mall_item", "_is_post_ac_finite_batch_item"):
+        monkeypatch.setattr(builder, name, lambda *args, **kwargs: False)
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", object())
+    monkeypatch.setattr(builder, "_MALL_STOCK_GATE_FLOORS", {})
+    monkeypatch.setattr(builder, "_RAISED_STOCK_GATE_FLOORS", {})
+    monkeypatch.setattr(builder, "_effective_mall_stock_gate", lambda *args, requested, **kwargs: requested)
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
+    monkeypatch.setattr(builder, "_pipe_is_temporary_batch", lambda *_: True)
+    monkeypatch.setattr(builder, "_mall_request_multiplier", lambda *args, **kwargs: 1)
+    monkeypatch.setattr(builder, "live_intermediate_demand", lambda *_: 10)
+    monkeypatch.setattr(mall_construction, "resume_for_item", lambda *_: None)
+    monkeypatch.setattr(live_base, "available_items", lambda *_: {})
+    monkeypatch.setattr(live_base, "logistic_request_total", lambda *_: 0)
+    monkeypatch.setattr(live_base, "find_line", find_line)
+    monkeypatch.setattr(builder, "_refresh_mall_cell", lambda *args, **kwargs: mall_provider)
+    monkeypatch.setattr(builder, "_serve_healthy_line", lambda *args, **kwargs: mall_provider)
+    pump_loan = SimpleNamespace(target_item="offshore-pump")
+    loans = [pump_loan]
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_: loans)
+
+    def submit_loan(_client, _bridge, _surface, _force, loan, *_a, **_k):
+        serviced.append(loan.target_item)
+        return "active loan"
+
+    def build(_client, _bridge, _surface, _force, item, _ref, _emit, plan, _provider, **kwargs):
+        assert item == "pipe" and plan.existing is None and not plan.promote_to_line
+        assert kwargs["upgrade_bootstrap"] is False
+        built.append(item)
+
+    monkeypatch.setattr(builder, "_submit_bootstrap_loan", submit_loan)
+    monkeypatch.setattr(builder, "_build_assembled_stage", build)
+    produce = session._operations()["produce"]
+    assert produce("pipe", stock_target=4) is None
+    assert built == ["pipe"] and serviced == []
+    pipe_machines.add(mall_machine)
+    assert produce("pipe", stock_target=4) == mall_provider
+    assert len(seen) == 2 and built == ["pipe"] and serviced == []
+    loans.append(SimpleNamespace(target_item="pipe"))
+    with pytest.raises(builder.ProductionPrerequisiteDeferred, match="active loan"):
+        produce("pipe", stock_target=4)
+    assert serviced == ["pipe"]
+    assert science._load(session) == record
