@@ -508,3 +508,51 @@ def test_dedicated_expansion_apron_reservation_and_packet_cap_twelve(monkeypatch
     too_big["rows"][item]["packets"].append({"count": 13, "plan": over_ext, "ack": None})
     with pytest.raises(ValueError, match="packet"):
         science.decode_science_record(json.dumps(too_big).encode(), "apron")
+
+
+def test_supplemental_input_requires_acknowledgement_and_resumes_without_resubmission(monkeypatch, tmp_path, graph):
+    item, ingredient = "iron-gear-wheel", "iron-plate"
+    plan, ports, feeds = science._row_layout(item, (10, 10), 0, 1, {"automation-science-pack"})
+    intake, heading = feeds[ingredient]
+    original = [*science._after((*intake, heading), -1), heading]
+    plan["phases"].append({"name": "feed_" + ingredient, "actions": [science._ghost("transport-belt", intake, heading)]})
+    row = {"origin": [10, 10], "sources": {ingredient: original}, "ports": ports,
+           "packets": [{"count": 1, "plan": plan, "ack": science.plan_sha256(plan)}]}
+    record = {"version": 2, "episode_id": "fixture", "rows": {item: row}}
+    source = [intake[0] - 2, intake[1], "east", 11]
+    endpoint = [*intake, heading, 22]
+    link = science._ghost("transport-belt", (intake[0] - 1, intake[1]), "east")
+    returned = []
+    journal = SimpleNamespace(require_clear=lambda: None, returned_plans=lambda: iter(returned))
+    session = SimpleNamespace(client=None, bridge=SimpleNamespace(operation_invocations=journal),
+                              emit=lambda message: None, script_output=tmp_path, episode_id="fixture")
+    science._save(session, record)
+    monkeypatch.setattr(science, "plan_new_belt_link", lambda *args, **kwargs: [link])
+    monkeypatch.setattr(science, "_observe_targets",
+                        lambda *args: {"reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1})
+
+    def submit(client, bridge, surface, selected, owner, emit, **kwargs):
+        assert kwargs["require_funded"]
+        pending = science._load(session)["rows"][item]
+        assert pending["supplemental_input"]["ack"] is None
+        before = next(t for t in science._hardware(pending, item) if t["p"] == intake)
+        assert before["up"] == [tuple(original[:2])]
+        returned.append({"plan": selected, "report": {"ok": True, "tick": 5,
+                                                       "failed_placements": 0, "recipe_failures": 0}})
+        raise ConnectionError("lost response after the durable acknowledgement")
+
+    monkeypatch.setattr(science, "_submit", submit)
+    params = {"item": item, "ingredient": ingredient, "source": source, "intake": endpoint, "approach": "east"}
+    with pytest.raises(ConnectionError):
+        science.advance_science_input_feed(session, **params)
+    assert science.advance_science_input_feed(session, **params)["ok"]
+    assert science.advance_science_input_feed(session, **params)["ok"]
+    assert len(returned) == 1
+    accepted = science._load(session)["rows"][item]
+    after = next(t for t in science._hardware(accepted, item) if t["p"] == intake)
+    assert after["unit"] == 22 and after["up"] == [tuple(original[:2]), science._position(link)]
+    corrupt = accepted["supplemental_input"]
+    corrupt["plan"]["phases"][0]["actions"][0]["direction"] = "south"
+    corrupt["ack"] = science.plan_sha256(corrupt["plan"])
+    with pytest.raises(ValueError, match="Disconnected supplemental belt"):
+        science._hardware(accepted, item)
