@@ -494,3 +494,11 @@ Miniship's copied checkpoint had 9.375 iron plates/s of ready capacity against 1
 ## 2026-11-29 19:28 IST — gear comparison awaits common iron capacity
 
 The corrected Miniship runner passed the false pending-mine gate and reached collector and refinery siting. From both shared-mine reference points it found no off-ore iron refinery within the existing bounds. Ready capacity stayed at 9.375 of the required 18 plates/s. The paired arms remain unlaunched. Both common-preparation saves verified and all Miniship trial engines and ports cleared at zero global admission. [Paid preparation outcomes](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/gear-pair-readiness.json)
+
+## 2026-11-29 20:00 IST — final readback verifies four-pack delivery on Starship
+
+The paid belt-fed lab run closed after 312 decisions. Native counters recorded 87 of each pack consumed and 94.6 of 2,000 Mining Productivity 4 units, with strict C7 and C8 accepted. The local copy of the tick-1946192 checkpoint passed all 212 payload checks. Both private listeners and the engine cleared. A fresh compatible continuation can use the verified checkpoint. [Terminal outcome](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-labs-20261129-2F0OYQ/summary.json) · [Cleanup](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-labs-20261129-2F0OYQ/cleanup.txt)
+
+## 2026-11-29 20:10 IST — both hosts begin frozen validation
+
+The four `5ddb7ee0` cohorts record 72 planned jobs across matched dedicated-science and shared-intermediate comparisons. Miniship filled 30 slots. Starship filled 12 and lowered its admission target to 10 at 97°C. Both schedulers retain their temperature, memory and UPS limits. The active cohorts use their existing frozen copies. [Campaign window and design](docs/rl/Laya_Current_Handoff.md#2026-11-29-2010-ist--two-validation-cohorts-per-host)

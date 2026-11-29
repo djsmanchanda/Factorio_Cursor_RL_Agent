@@ -4,9 +4,13 @@
 
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
-## 2026-11-29 19:15 IST — one paid Starship lab consumes all four packs
+## 2026-11-29 20:10 IST — two validation cohorts per host
 
-Revision 9b8499d7 used the tick-1655666 checkpoint and funded the 361-placement belt-fed lab. At tick 1702894, native counters showed 24 of each pack consumed and 26.37 of 2,000 units of MP4. The sample verifies the four-pack connection during gameplay. The private run retained its frozen deadline and automatic cleanup when work moved to Miniship for the gear comparison. [Session handoff](../handoffs/2026-11-29-starship-purple-and-lab-commissioning.md)
+Each host owns 36 planned jobs, split between dedicated science and shared intermediate options. Each comparison freezes `5ddb7ee0` and runs nine matched C0 seed pairs at 2× game speed with one update thread. Miniship reached 30 simultaneous runs. Starship filled 12 slots after cooling, then its scheduler lowered admission to 10 at 97°C. Its adaptive ceiling under healthy conditions is 20. The frozen deadlines are 23:04:39 IST on Miniship and 23:04:56 IST on Starship. The shared-intermediate comparison tests option exposure and progression from C0. The separate paid six-machine gear comparison still needs a common iron source. [Miniship cohorts](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/max-host-wave-I3uvmb/cohorts.json) · [Starship cohorts](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/max-host-wave-I3uvmb/starship-cohorts.json)
+
+## 2026-11-29 19:23 IST — paid Starship lab run closes with strict C7 and C8
+
+Revision `9b8499d7` funded the 361-placement belt-fed lab from the tick-1655666 checkpoint. At the end of 312 decisions, native counters recorded 87 of each pack consumed and 94.6 of 2,000 Mining Productivity 4 units. Strict C7 and C8 were accepted. The tick-1946192 checkpoint passed verification for all 212 payloads. The private unit and both sockets cleared. The verified checkpoint is available for MP4 continuation. [Terminal summary](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-labs-20261129-2F0OYQ/summary.json) · [Cleanup](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-labs-20261129-2F0OYQ/cleanup.txt)
 
 ## 2026-11-29 18:57 IST — Starship has four dedicated pack outlets
 
