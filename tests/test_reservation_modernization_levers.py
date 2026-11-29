@@ -450,3 +450,23 @@ def test_lever_wiring_records_first_craft_and_plan_products_only_when_armed(tmp_
             construction_coverage.assert_affordable(object(), "nauvis", "player", sulfur, "chemical_sulfur_machines",
                                                     lambda _m: None, True)
         assert ledger.projects["chemical_sulfur_machines"].produces == expected
+
+
+def test_hardware_credit_equation_is_idempotent_for_unbounded_counts():
+    z3 = pytest.importorskip("z3")
+    held, credited, owed, installed = z3.Ints("held credited owed installed")
+
+    def released(hardware, previous_credit):
+        remaining_room = hardware - owed
+        newly_observed = installed - previous_credit
+        limit = z3.If(remaining_room <= newly_observed, remaining_room, newly_observed)
+        return z3.If(limit > 0, limit, 0)
+
+    delta = released(held, credited)
+    solver = z3.Solver()
+    solver.add(held >= 0, credited >= 0, owed >= 0, installed >= 0)
+    solver.add(z3.Or(delta < 0, delta > held,
+                     z3.And(delta > 0, credited + delta > installed),
+                     z3.And(delta > 0, held - delta < owed),
+                     released(held - delta, credited + delta) != 0))
+    assert solver.check() == z3.unsat
