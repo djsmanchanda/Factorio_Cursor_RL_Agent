@@ -60,9 +60,8 @@ SOURCE_HASH = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
 def process_identity():
-    stat = Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()
     return {"protocol": PROTOCOL, "source_sha256": SOURCE_HASH, "pid": os.getpid(),
-            "start_ticks": int(stat[19]), "script": str(Path(__file__).resolve())}
+            "start_ticks": _process_start_ticks(os.getpid()), "script": str(Path(__file__).resolve())}
 
 DEFAULTS: dict[str, Any] = {
     "start_slots": 24,
@@ -303,6 +302,26 @@ def _stat_sig(path: Path) -> tuple[int, int, int, int] | None:
         return None
 
 
+def _live_coordinator(cohort: Path, now: float, boot_time: float | None) -> bool:
+    """Check liveness separately from the job ledger, which only changes on transitions."""
+    path = cohort / "coordinator-health.json"
+    sig = _stat_sig(path)
+    if sig is None or not 0 <= now - sig[3] / 1e9 <= 30:
+        return False
+    health = _read_json(path, {})
+    if not isinstance(health, dict) or health.get("state") != "running":
+        return False
+    wall, pid, token = (health.get(key) for key in ("wall", "pid", "creation_token"))
+    return (
+        health.get("cohort_root") == str(cohort.resolve())
+        and health.get("clock_regressed") is False
+        and type(wall) in (int, float) and 0 <= now - wall <= 30
+        and (boot_time is None or wall >= boot_time)
+        and type(pid) is int and pid > 0 and type(token) is int and token > 0
+        and _process_start_ticks(pid) == token
+    )
+
+
 def _summarize_status(status_path: Path, sig: tuple[int, int, int, int]) -> dict[str, Any] | None:
     cached = _DISCOVER_CACHE.get(status_path)
     if cached is not None and cached[0] == sig:
@@ -350,19 +369,24 @@ def discover(registry: Path, *, now: float | None = None, stale_seconds: float =
         sig = _stat_sig(status_path)
         if sig is None:
             continue
-        # Historical archived cohorts (hundreds of MB of old job-status.json) have
-        # old mtimes and cannot hold active live worlds; skip parsing them entirely.
+        # Skip archived ledgers without parsing them. A long-running cohort
+        # with no recent job transitions can still have a fresh coordinator pulse.
+        coordinator_live = False
         if real_clock:
             mtime = sig[3] / 1e9
-            if now - mtime > stale_seconds:
-                continue
             if boot_time is not None and now >= boot_time and mtime < boot_time:
                 continue
+            if now - mtime > stale_seconds:
+                coordinator_live = _live_coordinator(status_path.parent, now, boot_time)
+                if not coordinator_live:
+                    continue
         summary = _summarize_status(status_path, sig)
         if summary is None:
             continue
         updated = summary["updated"]
-        if now - updated > stale_seconds:
+        if now - updated > stale_seconds and not (
+            coordinator_live or _live_coordinator(status_path.parent, now, boot_time)
+        ):
             continue
         # A status file written before this Linux boot cannot have live runners;
         # wait for controller recovery instead of flagging dead pre-boot worlds unstable.
@@ -662,10 +686,15 @@ ADMISSION_PORT_BLOCKED_SECONDS = 60.0
 
 def _process_start_epoch(pid: int) -> float | None:
     """Wall-clock start of a live process (/proc/<pid>/stat starttime + boot time)."""
+    ticks = _process_start_ticks(pid)
+    boot = _host_boot_time()
+    return None if boot is None or ticks is None else boot + ticks / os.sysconf("SC_CLK_TCK")
+
+
+def _process_start_ticks(pid: int) -> int | None:
     try:
         fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
-        boot = _host_boot_time()
-        return None if boot is None else boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+        return int(fields[19]) if fields[0] != "Z" else None
     except (OSError, ValueError, IndexError):
         return None
 

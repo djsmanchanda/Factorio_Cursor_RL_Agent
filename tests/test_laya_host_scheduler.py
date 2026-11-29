@@ -684,6 +684,12 @@ def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files
     old = time.time() - 7200
     os.utime(archived_status, (old, old))
 
+    active = registry / "laya-long-running"
+    active.mkdir()
+    status = active / "job-status.json"
+    status.write_text(json.dumps({"updated": old, "jobs": [{"status": "running", "world": str(active / "world")}]}))
+    os.utime(status, (old, old))
+    monkeypatch.setattr(host, "_host_boot_time", lambda: old - 60)
     read_calls = []
     real_read = host._read_json
     def spy_read(path, fallback):
@@ -695,6 +701,19 @@ def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files
     assert archived_status not in read_calls
     assert host.admission_stalls(registry, time.time(), process_start=lambda pid: None) == []
     assert archived_status not in read_calls
+
+    health_path = active / "coordinator-health.json"
+    now = time.time()
+    health = {"state": "running", "wall": now, "clock_regressed": False, "cohort_root": str(active),
+              "pid": os.getpid(), "creation_token": host.process_identity()["start_ticks"]}
+    health_path.write_text(json.dumps(health))
+    cohort, = host.discover(registry, stale_seconds=900)
+    assert cohort.running == 1 and cohort.worlds == [active / "world"]
+    assert archived_status not in read_calls
+
+    health["creation_token"] += 1
+    health_path.write_text(json.dumps(health))
+    assert host.discover(registry, stale_seconds=900) == []
 
 
 def test_package_temp_supports_intel_package_id_and_skips_unreadable_zones(tmp_path, monkeypatch):
