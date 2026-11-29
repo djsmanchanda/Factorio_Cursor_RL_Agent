@@ -200,7 +200,8 @@ def test_research_supply_inactive_outside_idle_scoped_target(research_supply_rep
 
 
 def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_time(research_supply_replay):
-    from training.laya_research import SCIENCE_PACKS, add_research_options, dedicated_science_options
+    from training.laya_research import (SCIENCE_PACKS, add_research_options, dedicated_pack_commissioned,
+                                        dedicated_science_options)
     from training.laya_variants import apply, load_variant
 
     frozen, facts, observation, objective, _ = research_supply_replay
@@ -210,8 +211,9 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
         replace(control, ops_dedicated_science_lines=True), policy, runtime)
     menu = add_research_options({"options": [], "needs": []}, frozen["board"], observation, facts, objective,
                                 dedicated=True)
+    lab_count = observation["labs"]["total"] + 1
     assert [o["option_id"] for o in menu["options"] if o["family"] == "research_labs"] == [
-        "op.research_labs.reconcile"]
+        f"op.research_labs.{lab_count}"]
     inherited = add_research_options({"options": []}, frozen["board"], observation, facts, objective,
                                      dedicated=True, lab_receipt={"code": "research_lab_unowned"})
     lab = next(o for o in inherited["options"] if "row_bill" in o)
@@ -235,6 +237,11 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
                "ok": False, "need_id": "science-line:" + PACK, "code": "material_shortage"}
     assert offered([attempt]) == [PACK]
     assert set(offered([attempt, {**attempt, "ok": True, "code": "producing"}])) == set(SCIENCE_PACKS) - {PACK}
+    verified = {**attempt, "ok": True, "code": "producing", "details": {"crafts": 1}}
+    installed = {**attempt, "code": "dedicated_science_construction", "details": {"item": PACK}}
+    assert not dedicated_pack_commissioned(verified, [attempt])
+    assert dedicated_pack_commissioned(verified, [attempt, installed])
+    assert not dedicated_pack_commissioned(verified, [attempt, installed, verified])
     assert not offered([], measurement_only=True)
     completed = [{**attempt, "params": {"item": pack}, "need_id": "science-line:" + pack, "ok": True}
                  for pack in SCIENCE_PACKS]
@@ -243,7 +250,11 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
                                               measurement_only=False)
         return [o for o in board_menu["options"] if o["family"] == "research_labs"]
 
-    assert [o["option_id"] for o in lab_choices(menu)] == ["op.research_labs.reconcile"]
+    assert [o["option_id"] for o in lab_choices(menu)] == [f"op.research_labs.{lab_count}"]
+    pending = add_research_options({"options": []}, frozen["board"], observation, facts, objective,
+                                    dedicated=True, lab_receipt={"code": "material_shortage",
+                                                                 "params": {"count": lab_count}})
+    assert any(o["params"]["count"] == lab_count for o in lab_choices(pending))
     observation["labs"].update(total=1, working=1)
     growing = add_research_options({"options": []}, frozen["board"], observation, facts, objective, dedicated=True)
     assert any(o["params"]["count"] > 1 for o in lab_choices(growing))

@@ -466,3 +466,11 @@ The paid blue import produced six electric furnaces and four productivity module
 ## 2026-11-29 18:47 IST — power space joins mine-and-smelter siting
 
 The dedicated mine survey now checks its adjacent smelter layout and pole space before selecting the drill. The smelter rechecks the fresh survey before placing ghosts. Replaying the paid tick-1484445 geometry moves the rail drill to a south-facing site with a compatible ore-safe smelter. The focused suite passed 65 checks. A fresh frozen Python runner uses the corrected siting. [Paused replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/smelter-probe.json)
+
+## 2026-11-29 18:57 IST — paid Starship builds all four pack lines
+
+On 34d6d0d5, an ore-safe substation powered the rail smelter. Laya funded the rail and purple rows, and bots installed all 213 purple targets. The row made 15 packs in five crafts with four at the outlet. The nine inherited labs consumed zero and MP4 stayed at 0 of 2,000. The run stopped after a lab reconciliation discovered there was no owned lab packet. The tick-1620423 checkpoint verified 152 payloads and both private sockets cleared. [Native production and checkpoint](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-starship-paid-purple-20261129-ZjNzGK/summary.json)
+
+## 2026-11-29 19:02 IST — admit an owned lab directly after pack commissioning
+
+With all four rows verified, the menu can offer the first dedicated lab alongside inherited labs immediately. The menu retains the larger target while its construction bill is pending. A pack row with a matching recorded construction operation earns one stall-guard reset on its first verified craft. The archived Starship replay exposes a target of ten labs in place of the initial reconcile request and credits only decision 180. A fresh frozen Python runner activates the change. [Menu and stall replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-menu-replay.json)

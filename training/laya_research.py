@@ -429,6 +429,20 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     return {**menu, "needs": needs, "options": kept}
 
 
+def dedicated_pack_commissioned(result, earlier):
+    """A newly built pack row opens its first usable outlet once per episode."""
+    item = (result.get("params") or {}).get("item")
+    need = f"science-line:{item}"
+    if (item not in SCIENCE_PACKS or result.get("need_id") != need or result.get("operation") != "scale_production"
+            or not result.get("ok") or result.get("code") != "producing"
+            or not _observed_count((result.get("details") or {}).get("crafts"))):
+        return False
+    previous = [r for r in earlier if r.get("need_id") == need and r.get("operation") == "scale_production"]
+    return not any(r.get("code") == "producing" for r in previous) and any(
+        r.get("code") == "dedicated_science_construction" and (r.get("details") or {}).get("item") == item
+        for r in previous)
+
+
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None):
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
@@ -451,10 +465,14 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     lab_supported = not dedicated or bool(packs) and set(packs) <= set(SCIENCE_PACKS)
     working = observation["labs"]["working"]
     count = None
+    first_owned_lab = dedicated and (lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned")
     if dedicated:
-        # Establish one fed lab first. Idle installed labs justify fixing a feed,
-        # and extra labs need both working capacity and a measured target above it.
-        if not labs or (lab_receipt or {}).get("code") == "research_lab_unowned":
+        # Existing labs in a compatible world import establish the baseline.
+        # Keep the selected addition available through any pending bill.
+        pending = ((lab_receipt or {}).get("params") or {}).get("count")
+        if type(pending) is int and pending > labs and not lab_receipt.get("ok"):
+            count = pending
+        elif not labs or first_owned_lab:
             count = labs + 1
         elif working == labs and wanted > labs:
             count = min(wanted, labs + 6)
@@ -469,7 +487,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
                         ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(min(6, count - labs), packs)),
                         "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
-    if labs and lab_supported:
+    if labs and lab_supported and not first_owned_lab:
         options.append({"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
                         "params": {"count": labs, "packs": packs}, "features": {"goal_need": current_goal}})
