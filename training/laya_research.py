@@ -393,11 +393,15 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
                  else (facts.get("enabled_recipes") or {}).get(p) is True)]
     # The same history is restored on exact recovery. Counts, network inventory
     # and unrelated crafts do not discharge a selected pack's construction.
-    latest = {}
-    for result in results:
-        item = result.get("params", {}).get("item")
+    latest, latest_index = {}, {}
+    lab_block = None
+    for index, result in enumerate(results):
+        item = (result.get("params") or {}).get("item")
         if result.get("operation") == "scale_production" and result.get("need_id") == f"science-line:{item}":
             latest[item] = result
+            latest_index[item] = index
+        if result.get("operation") == "research_labs":
+            lab_block = (index, (result.get("details") or {}).get("item")) if result.get("code") == "research_lab_source_wait" else None
     active = next((p for p in eligible if p in latest and not latest[p].get("ok")), None)
     remaining = [p for p in eligible if not latest.get(p, {}).get("ok")]
     if not targets or set(targets) - set(eligible) or remaining:
@@ -405,7 +409,21 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
         # The builder rechecks those ports on selection, including after checkpoint restore.
         kept = [o for o in kept if o["family"] != "research_labs"]
     ids_needed = set()
-    for item in ([active] if active else remaining or eligible):
+    if active:
+        candidates = [active]
+    elif remaining:
+        candidates = remaining
+    else:
+        # A verified row keeps its outlet in the world. Offer another operation
+        # when the board needs extra machines or lab readback finds a lost source.
+        candidates = []
+        for item in eligible:
+            last = latest[item]
+            installed = (last.get("details") or {}).get("machines", (last.get("params") or {}).get("machines", 1))
+            wanted = scale.get(item, {}).get("params", {}).get("machines", 1)
+            if wanted > installed or (lab_block and lab_block[1] == item and lab_block[0] > latest_index[item]):
+                candidates.append(item)
+    for item in candidates:
         capacity = scale.get(item, {})
         params = {"item": item, "machines": 1, "stock_target": 1, **capacity.get("params", {})}
         key = f"science-line:{item}"
@@ -466,11 +484,12 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     working = observation["labs"]["working"]
     count = None
     first_owned_lab = dedicated and (lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned")
+    pending = ((lab_receipt or {}).get("params") or {}).get("count")
+    pending_addition = dedicated and type(pending) is int and pending > labs and not lab_receipt.get("ok")
     if dedicated:
         # Existing labs in a compatible world import establish the baseline.
         # Keep the selected addition available through any pending bill.
-        pending = ((lab_receipt or {}).get("params") or {}).get("count")
-        if type(pending) is int and pending > labs and not lab_receipt.get("ok"):
+        if pending_addition:
             count = pending
         elif not labs or first_owned_lab:
             count = labs + 1
@@ -487,7 +506,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
                         ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(min(6, count - labs), packs)),
                         "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
-    if labs and lab_supported and not first_owned_lab:
+    if labs and lab_supported and not (first_owned_lab or pending_addition):
         options.append({"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
                         "params": {"count": labs, "packs": packs}, "features": {"goal_need": current_goal}})

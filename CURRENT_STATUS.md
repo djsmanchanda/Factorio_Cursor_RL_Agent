@@ -478,3 +478,7 @@ With all four rows verified, the menu can offer the first dedicated lab alongsid
 ## 2026-11-29 19:05 IST — route the first four-pack lab from scattered outlets
 
 First lab sites survey the two approach tiles west of each input lane. Lab links use a bounded 48,000-label search. The paused paid checkpoint first refused a blocked approach, then exhausted 12,000 labels with the wider survey. The combined repair produced a validated 361-placement bill for one lab and four independent belt feeds. A fresh frozen Python runner activates both checks. [Paused lab plan](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-budget.json)
+
+## 2026-11-29 19:11 IST — retain the funded lab target while its bill fills
+
+The first lab trial exposed a real bill but spent repeated selections rechecking unchanged pack rows. Completed rows now reappear for extra capacity or a named lab-source repair. The pending lab addition keeps its original count through funding waits. Replaying the last Starship menu removed four no-op pack actions and kept the initial ten-lab target from its shortage receipt. The tick-1655666 checkpoint verified 62 payloads and both private sockets closed at zero admission. A fresh Python runner activates the change. [Journal replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/four-pack-continuation-Em1hoT/lab-action-replay.json)
