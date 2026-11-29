@@ -1,5 +1,7 @@
 # Path: tests/test_checkpoint_milestones.py
 # Purpose: Verify structured, versioned, monotonic checkpoint predicates.
+import pytest
+
 from orchestrator.checkpoint_milestones import (
     C6_V2,
     CheckpointEvaluator,
@@ -36,7 +38,7 @@ def test_default_registry_is_ordered_and_versioned_with_advanced_circuit_milesto
     milestones = default_milestones()
     assert [item.checkpoint_id for item in milestones] == ["C0", "C1", "C2", "C3", "C4", "C5", "C6a", "C6", "C7", "C8", "C9"]
     assert [item.predicate_version for item in milestones] == [f"c{i}-v1" for i in range(5)] + [
-        "c5-v4", "c6a-v1", "c6-v4", "c7-v1", "c8-v1", "c9-v1"]
+        "c5-v4", "c6a-v1", "c6-v4", "c7-v1", "c8-v1", "c9-v2"]
     assert milestones[7].name == "advanced_circuit_consumption"
 
 
@@ -221,6 +223,40 @@ def test_c9_needs_level_four_and_every_pack_made_and_consumed_this_run():
     assert evaluate_milestone("C9", _science(level=3, **earned), baseline=baseline).failed
     no_purple = {**earned, "production_science_pack": (0, 0)}
     assert evaluate_milestone("C9", _science(level=4, **no_purple), baseline=baseline).failed
+
+
+def test_c9_is_never_earned_from_a_level_already_complete_at_the_baseline():
+    # c9-v1 counterexample: an origin that already completed level 4 feeds labs four-pack research
+    # (Space Age level 5 uses the same packs) and reported C9 as a predicate transition earned this run.
+    from orchestrator.checkpoint_evidence import project_evidence
+    made = dict(automation_science_pack=(1, 1), logistic_science_pack=(1, 1),
+                chemical_science_pack=(1, 1), production_science_pack=(1, 1))
+    inherited, later = _science(level=4), {**_science(level=4, **made), "tick": 2}
+    result = evaluate_milestone("C9", later, baseline=inherited)
+    assert result.failed and result.evidence["checks"]["mining_productivity_level_incomplete_at_baseline"] is False
+    evidence = project_evidence(FactorySnapshot.from_mapping(inherited),
+                                [FactorySnapshot.from_mapping(s) for s in (inherited, later)])
+    assert "C9" not in {event["checkpoint"] for event in evidence["observed_events"]}
+    assert evaluate_milestone("C9", later, baseline=_science(level=3)).passed
+    unmeasured = _science(level=3)
+    unmeasured["science"]["mining_productivity_completed_level"] = None
+    assert evaluate_milestone("C9", later, baseline=unmeasured).unknown
+
+
+def test_c9_version_change_only_accepts_restart_without_a_v1_latch(tmp_path):
+    from orchestrator.checkpoint_restart_state import export_restart_state, import_restart_state
+
+    baseline = FactorySnapshot.from_mapping(_science(level=3))
+    bundle = export_restart_state(tmp_path / "old", "episode", "mods", baseline, [baseline], CheckpointEvaluator())
+    c9 = next(item for item in bundle["milestones"] if item["id"] == "C9")
+    c9["predicate_version"] = "c9-v1"
+    restored = import_restart_state(bundle, tmp_path / "unreached", episode_id="episode", mod_scope="mods")
+    assert restored.baseline == baseline and "C9" not in restored.evaluator.reached
+
+    reached = {**bundle, "reached": ["C9"]}
+    with pytest.raises(ValueError, match="Strict milestone definitions differ"):
+        import_restart_state(reached, tmp_path / "reached", episode_id="episode", mod_scope="mods")
+    assert not (tmp_path / "reached").exists()
 
 
 def _ac(tick, produced, machines):

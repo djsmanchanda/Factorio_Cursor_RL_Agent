@@ -146,13 +146,14 @@ class ResearchObjective:
                 if before is not None and now is not None and now < before:
                     raise ValueError("research level regressed")
                 units = 0.0
-                if previous["current"] == sample["canonical"] and previous["units"]:
+                if (not previous["completed"] and previous["current"] == sample["canonical"]
+                        and previous["units"]):
                     if before == now:
                         end = 1.0 if sample["completed"] else sample["progress"] if sample["current"] == sample["canonical"] else previous["progress"]
                         units = max(0, end - previous["progress"]) * previous["units"]
                     elif before is not None and now == before + 1:
                         units = (1 - previous["progress"]) * previous["units"]
-                        if sample["current"] == sample["canonical"] and sample["units"]:
+                        if not sample["completed"] and sample["current"] == sample["canonical"] and sample["units"]:
                             units += sample["progress"] * sample["units"]
                 s["research_units"] += units
                 s["progressed"] = units > 0

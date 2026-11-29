@@ -16,9 +16,13 @@ Current predicate versions (`MILESTONE_VERSIONS` in `orchestrator/checkpoint_mil
 | `C6` | `c6-v4` | Primary |
 | `C7` | `c7-v1` | Primary |
 | `C8` | `c8-v1` | Primary |
-| `C9` | `c9-v1` | Primary (goal) |
+| `C9` | `c9-v2` | Primary (goal) |
 
 Frozen evidence names its own versions (`inherited_start.predicates[*].version`); read them there rather than from this table. The dated paragraphs below record how each version arrived.
+
+2026-11-29 08:37 IST. `c9-v2` requires a measured baseline below level 4. The
+restart importer accepts `c9-v1` bundles with C9 unreached. A `c9-v1` completion
+latch requires a fresh evaluation under the current definition.
 
 `checkpoint-sampling-v2-adjacent-exact-dedup` identifies future rows: exact adjacent equal snapshots collapse to their first object, including equal newly allocated objects; changed same-tick samples remain. Current historical predicate versions are unchanged. Current status, first observed earned transition, inherited baseline and optional explicit proxy phase are distinct. A failed poll makes current status unavailable and establishes a gap; it cannot create an earned transition or consumer delta across that gap. Inherited status is never an earned event. Version 1 restart bundles preserve latches but have unknown origin and gap history; no earned event is inferred from them.
 

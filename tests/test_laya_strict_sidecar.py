@@ -31,7 +31,7 @@ def test_first_sample_is_the_baseline_and_c4_latches_at_its_first_pass(tmp_path)
     assert summary["baseline_tick"] == 100 and summary["strict_reached"]["C4"] == 200
     assert summary["stop"] == "world_unreachable: ConnectionRefusedError"
     assert json.loads(out.read_text())["strict_current"][-1]["statuses"]["C4"] is True
-    assert summary["strict_current"][0]["predicate_evidence"]["C9"]["predicate_version"] == "c9-v1"
+    assert summary["strict_current"][0]["predicate_evidence"]["C9"]["predicate_version"] == "c9-v2"
 
 
 def test_a_world_never_reached_stops_after_the_connect_timeout(tmp_path):

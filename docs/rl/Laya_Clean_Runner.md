@@ -256,7 +256,7 @@ against this table by `tests/test_milestone_version_docs.py`):
 | `C6` | `c6-v4` | New advanced circuits, and a non-chest machine crafts with them (or a consumer product such as a productivity module is made). |
 | `C7` | `c7-v1` | Chemical science packs are newly made and labs consume them. |
 | `C8` | `c8-v1` | Production science packs are newly made and labs consume them. |
-| `C9` | `c9-v1` | `mining-productivity-4` is complete and red, green, blue and purple packs were made and consumed this run. |
+| `C9` | `c9-v2` | `mining-productivity-4` was incomplete at the baseline and is complete now, and red, green, blue and purple packs were made and consumed this run. |
 
 C1 has been `c1-v1` since `53fce7f3`. Cohorts frozen before 2026-11-17 may
 carry the dropped `c1-v2` (which also counted output-full or recently crafting
