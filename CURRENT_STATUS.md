@@ -586,3 +586,7 @@ The opt-in science feed operation funded ten belts and repeated the native throu
 ## 2026-11-30 04:29 IST — reconcile Miniship's historical C6 comparison after deadline
 
 The journal and frozen plan reconcile all 18 completed jobs and nine pairs. Every admission preceded the full-window cutoff and the cohort released all owned engines, ports and reservations. The control earned and held C6 in 8/9 and 7/9, respectively. The overhaul earned and held it in 6/9. Its two C4 misses repeatedly hit the refinery corridor and ghostless coal mine blockers. All 47 focused checks passed, including the two targeted regressions. Adoption remains withheld while the separate validations finish. Lifecycle is complete for the reviewed cohort. [Full reconciliation, native counters and fault traces](docs/rl/Laya_Current_Handoff.md#2026-11-30-0429-ist--reconcile-miniship-c6-after-the-frozen-deadline)
+
+## 2026-11-30 04:40 IST — enforce the saved refinery growth reservation
+
+Miniship seed 205002 reproduced a pole collision at 6→18 iron furnaces. Offline replay showed that all four pole tiles were already reserved in the saved refinery growth area and missing from the placement view. The view now exposes the saved area. The existing collision validator still refused the installed pole. All 182 focused and 2,214 fast checks passed, with two fast skips. Fresh Python runners use the fix. [Replay, tests and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-0440-ist--enforce-the-saved-refinery-growth-reservation)
