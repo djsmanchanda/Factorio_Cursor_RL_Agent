@@ -82,6 +82,12 @@ These names describe intended responsibilities, not permission to build speculat
   downgrade is legal only when the replacement prototype supports the active
   recipe; completion is observed only after the target prototype is live.
 - Keep mall reserves distinct from sustained intermediate demand. Promote intermediates to full lines when measured demand justifies it.
+  Small mall expansions can still cover startup and intermittent equipment
+  orders. A promoted line should serve its sustained downstream production by
+  belt and deliver surplus to a provider in the equipment mall's logistics
+  network. Promote the next intermediate when its own downstream volume grows.
+  For example, transport belts can feed green science and faster belts, and
+  electric furnaces can become a recurring production-science input.
   Observed consumer draw uses the summed effective crafting speed of working
   live machines, retaining counts by prototype. Tier-spanning counts never
   inherit the recipe's planned machine speed. Missing effective speed remains
@@ -525,7 +531,11 @@ gated separately and is not changed by the release.
   facts retain the existing capacity/backlog policy, and an observed capacity
   shortfall cannot be vetoed by cheap transport. These are planning estimates,
   not measured network savings. This applies to gears, cable, circuits and belts. Its
-  inputs use line-to-line belt delivery with logistic requesters disabled. Once
+  inputs use line-to-line belt delivery with logistic requesters disabled.
+  Single-input promoted lines use a direct belt bus. Their funded build bills
+  include the splitter that prioritizes the continuation and sends surplus to
+  the existing provider tap. A circuit block sizes its cable companion for its
+  own draw plus observed working draw from other recipes. Once
   a circuit request exceeds the
   capacity of two circuit cells (by live rate or queued work beyond their
   patience window), it is not assigned a third mall half.  The controller
