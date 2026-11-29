@@ -290,6 +290,9 @@ def test_mall_pipe_order_uses_its_own_cell_while_belt_row_feeds_engines(tmp_path
     pipe_machines = {pipe_row}
 
     def find_line(_client, _surface, _force, recipe, _machine, *, exclude_positions=frozenset()):
+        if recipe == "medium-electric-pole":
+            assert not exclude_positions
+            return live_base.LineState(recipe, 1, 1, mall_machine, (mall_machine,))
         assert recipe == "pipe"
         assert exclude_positions == {pipe_row}
         seen.append(exclude_positions)
@@ -307,7 +310,7 @@ def test_mall_pipe_order_uses_its_own_cell_while_belt_row_feeds_engines(tmp_path
     monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
     monkeypatch.setattr(builder, "_pipe_is_temporary_batch", lambda *_: True)
     monkeypatch.setattr(builder, "_mall_request_multiplier", lambda *args, **kwargs: 1)
-    monkeypatch.setattr(builder, "live_intermediate_demand", lambda *_: 10)
+    monkeypatch.setattr(builder, "live_intermediate_demand", lambda *_a: 10 if _a[-1] == "pipe" else 0)
     monkeypatch.setattr(mall_construction, "resume_for_item", lambda *_: None)
     monkeypatch.setattr(live_base, "available_items", lambda *_: {})
     monkeypatch.setattr(live_base, "logistic_request_total", lambda *_: 0)
@@ -335,6 +338,8 @@ def test_mall_pipe_order_uses_its_own_cell_while_belt_row_feeds_engines(tmp_path
     pipe_machines.add(mall_machine)
     assert produce("pipe", stock_target=4) == mall_provider
     assert len(seen) == 2 and built == ["pipe"] and serviced == []
+    assert produce("medium-electric-pole", stock_target=4) == mall_provider
+    assert serviced == []
     loans.append(SimpleNamespace(target_item="pipe"))
     with pytest.raises(builder.ProductionPrerequisiteDeferred, match="active loan"):
         produce("pipe", stock_target=4)

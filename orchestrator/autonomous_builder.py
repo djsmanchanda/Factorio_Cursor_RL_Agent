@@ -6802,6 +6802,7 @@ def produce_to_demand(
         client, bridge, surface, force, item, reference_point, emit,
         upgrade_bootstrap=False, stock_target=target,
         stock_gate_target=None if item in _MALL_RECIPE_ANCHORS else target,
+        **({"own_loan_only": True} if finite else {}),
         **({"dedicated_positions": dedicated_positions, "allow_promotion": False} if dedicated_positions else {}),
     )
     if output is not None and finite and item not in _NON_VACATABLE_STANDING_CELLS and hasattr(client, "command"):
@@ -11451,6 +11452,7 @@ def ensure_produced(
     temporary_mall: bool = False, zero_provider: bool = False,
     machine_cap: int | None = None, promote_steel: bool = False,
     shared_line: bool = False, dedicated_positions: frozenset[Point] = frozenset(),
+    own_loan_only: bool = False,
 ) -> Point | None:
     """Returns the item's real output chest position if it's already producing;
     otherwise builds exactly ONE missing stage (the deepest unmet ingredient
@@ -11611,7 +11613,7 @@ def ensure_produced(
     if not upgrade_bootstrap and _MATERIAL_RESERVATION_LEDGER is not None:
         loan_wait = _service_bootstrap_loan(
             client, bridge, surface, force, item, reference_point, emit,
-            **({"own_only": True} if dedicated_positions else {}),
+            **({"own_only": True} if own_loan_only else {}),
         )
         if loan_wait is not None:
             raise ProductionPrerequisiteDeferred(loan_wait)
