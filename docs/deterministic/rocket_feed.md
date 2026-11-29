@@ -102,3 +102,35 @@ The platform now needs a delivered and installed asteroid collector to trigger
 `space-science-pack`. Power, asteroid processing, orbital assembly and return
 cargo to a landing pad are still needed for the first delivered space science.
 Activation uses a fresh disposable Python runner with the launch variant.
+
+## Paid asteroid collector and V4
+
+The portless Factorio 2.1.25 `platform-collector` benchmark continues from the
+paid hub. The original fixture has 50 sets of rocket ingredients and spends
+them on its first flight. The continuation starts with 50 additional processing
+units, 50 low-density structures and 50 rocket fuel in its three source chests.
+Its separate collector assembler and two inserters are scaffolded. Its input
+chest begins with 20 low-density structures, eight electric engine units and
+five processing units. These are the only added inputs.
+
+The existing bot-built feeds continue delivering rocket ingredients. After
+native platform research unlocks the collector recipe, the fixture's tick
+driver configures the collector assembler and its inserter loads the finished
+item into the next rocket. The same driver projects three foundation ghosts.
+Native platform construction consumes three of the ten foundation items that
+arrived with the paid starter pack.
+
+The second rocket carried exactly one normal collector when ordered to the
+existing hub at tick 21,720 and launched at tick 22,882. The silo had consumed
+100 sets of rocket ingredients across both flights. At tick 23,880 the hub held
+the collector, the platform had 103 foundation tiles, and space-science research
+was still locked. The shared layout executor accepted one collector ghost.
+At tick 23,944, native platform construction installed collector unit 64 on
+platform 1 and `on_research_finished` reported `by_script=false` for
+`space-science-pack`. The next sample confirmed the collector item had been
+consumed and the recipe was enabled. The unlock took 359.1 game seconds from
+the first feed submission at tick 2,400.
+
+Run `python -m pytest tests/test_rocket_feed.py -k collector` with the private
+2.1.25 engine and matching data. This is fixture evidence for the delivery,
+construction and V4 trigger. The benchmark stops its actions at that gate.

@@ -338,3 +338,7 @@ In the bounded native 2.1.25 fixture, funded bot-built inserters physically deli
 ## 2026-11-29 05:27 IST — dedicated smelter perimeter power verified
 
 A Miniship Factorio 2.1.25 replay funded and built one ore-clear substation for the iron furnace and both inserters. Native readback counted 233 iron plates and 90 dedicated gear crafts. The red-pack construction bill was still short at its last check, and the run closed with zero packs. All 73 focused checks passed, and the frozen fast suite passed 2,201 with one skip. Pilot cleanup completed and both global gates read zero. [Run evidence](docs/rl/Laya_Current_Handoff.md#2026-11-29-0527-ist--miniship-mine-side-power-replay-closed)
+
+## 2026-11-29 05:42 IST — paid orbital collector fixture
+
+A portless Factorio 2.1.25 fixture used two paid rockets to establish a hub and deliver one crafted asteroid collector. Native platform construction spent the collector on a shared-executor ghost and triggered V4 at tick 23,944 with `by_script=false`. The scenario supplied a second rocket's ingredients and the collector bill at initialization. [Fixture evidence and scope](docs/deterministic/rocket_feed.md#paid-asteroid-collector-and-v4)

@@ -74,7 +74,10 @@ script.on_init(function()
   for _, pair in ipairs({{-3.5,'processing-unit'},{0.5,'low-density-structure'},{3.5,'rocket-fuel'}}) do
     local x,name=pair[1],pair[2]
     local chest=create(s,f,'steel-chest',x,-5.5)
-    if flight then assert(chest.insert{name=name,count=49}==49) end
+    if flight then
+      local stock=collector_case and 99 or 49
+      assert(chest.insert{name=name,count=stock}==stock)
+    end
     create(s,f,'inserter',x,-6.5,defines.direction.north)
     local machine=create(s,f,'assembling-machine-3',x,-8.5)
     machine.set_recipe(name)
@@ -98,14 +101,25 @@ script.on_init(function()
     end
     assert(#f.platforms==0 and not f.technologies['space-platform'].researched)
   end
+  if collector_case then
+    create(s,f,'inserter',-4.5,0.5,defines.direction.west)
+    storage.collector_machine=create(s,f,'assembling-machine-3',-6.5,0.5)
+    create(s,f,'fast-inserter',-8.5,0.5,defines.direction.west)
+    local chest=create(s,f,'steel-chest',-9.5,0.5)
+    for _, ingredient in pairs(f.recipes['asteroid-collector'].ingredients) do
+      assert(chest.insert{name=ingredient.name,count=ingredient.amount}==ingredient.amount)
+    end
+    assert(not f.technologies['space-science-pack'].researched)
+  end
 end)
 """
 
 
 @pytest.mark.integration
 @pytest.mark.lua
-@pytest.mark.parametrize('flight', [False, True], ids=['first-part', 'platform-flight'])
-def test_shipped_space_age_engine_bot_builds_feed_and_crafts_rocket(tmp_path, monkeypatch, flight):
+@pytest.mark.parametrize('flight,collector_case', [(False, False), (True, False), (True, True)],
+                         ids=['first-part', 'platform-flight', 'platform-collector'])
+def test_shipped_space_age_engine_bot_builds_feed_and_crafts_rocket(tmp_path, monkeypatch, flight, collector_case):
     runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.25"
     binary = os.getenv("FACTORIO_ROCKET_BINARY", str(runtime / "bin/x64/factorio"))
     if not shutil.which(binary):
@@ -157,11 +171,15 @@ end)
 """
     if flight:
         control += _launch_control()
-    (package / "control.lua").write_text(f'local flight={str(flight).lower()}\n' + control)
+    if collector_case:
+        control += _COLLECTOR_CONTROL
+    fixture_flags = f'local flight={str(flight).lower()};local collector_case={str(collector_case).lower()}\n'
+    (package / "control.lua").write_text(fixture_flags + control)
     base = [binary, "--config", str(tmp_path / "config.ini"), "--mod-directory", str(package.parent)]
     save = str(tmp_path / "fixture.zip")
+    tick_bound = "38401" if collector_case else ("24001" if flight else "3601")
     for args in (["--create", save, "--map-gen-seed", "1"],
-                 ["--benchmark", save, "--benchmark-ticks", "24001" if flight else "3601", "--benchmark-runs", "1"]):
+                 ["--benchmark", save, "--benchmark-ticks", tick_bound, "--benchmark-runs", "1"]):
         run = subprocess.run(base + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, timeout=60)
         assert run.returncode == 0, run.stdout[-5000:]
@@ -195,7 +213,7 @@ end)
     result = rocket_feed.advance(session, silo_unit=live_silo["unit"], selection=row["selection"])
     assert result["code"] == "rocket_parts_advanced" and result["details"]["parts_after"] == finish["silos"][0]["parts"]
     if flight:
-        _assert_platform_flight(records, live_silo['unit'])
+        _assert_platform_flight(records, live_silo['unit'], collector_case)
 
 
 def _launch_control():
@@ -216,11 +234,16 @@ local function consumption(silo)
   end
   return counts
 end
+local continue_to_collector
 script.on_event(defines.events.on_rocket_launched,function(e)
   write('PAID_ROCKET_FLIGHT',{silo=e.rocket_silo.unit_number,tick=e.tick})
 end)
 script.on_nth_tick(60,function(e)
-  if e.tick==0 or storage.finished then return end
+  if e.tick==0 then return end
+  if storage.finished then
+    if continue_to_collector then continue_to_collector(e.tick) end
+    return
+  end
   local silo=storage.silo
   local report=launch_probe(silo.unit_number,false)
   if e.tick==2460 then write('PAID_ROCKET_EARLY',launch_probe(silo.unit_number,true,'too early')) end
@@ -245,16 +268,19 @@ end)
 '''
 
 
-def _assert_platform_flight(records, silo_unit):
+def _assert_platform_flight(records, silo_unit, collector_case):
     early, = records('PAID_ROCKET_EARLY ')
     assert early['code'] == 'platform_rocket_not_ready' and not early['platforms'], early
     assert records('PAID_ROCKET_ORDER '), records('PAID_ROCKET_PROGRESS ')
     order, = records('PAID_ROCKET_ORDER ')
     rocket, = order['silos']
     assert rocket['rockets_built'] == 1 and rocket['required'] == 50 and rocket['pack'] == 1, order
-    assert order['consumed'] == {'processing-unit': 70, 'low-density-structure': 50, 'rocket-fuel': 50,
-                                 'space-platform-foundation': 60, 'steel-plate': 22}, order
-    launched, = records('PAID_ROCKET_FLIGHT ')
+    # In the collector fixture the silo starts its next batch during the first rocket's assembly.
+    rocket_sets = 50 if not collector_case else order['consumed']['rocket-fuel']
+    assert 50 <= rocket_sets <= 51 + rocket['parts'], order
+    assert order['consumed'] == {'processing-unit': 20 + rocket_sets, 'low-density-structure': rocket_sets,
+                                 'rocket-fuel': rocket_sets, 'space-platform-foundation': 60, 'steel-plate': 22}, order
+    launched, *later = records('PAID_ROCKET_FLIGHT ')
     assert launched['silo'] == silo_unit and launched['tick'] > order['tick']
     arrived, = records('PAID_ROCKET_PLATFORM ')
     assert arrived['tick'] >= launched['tick']
@@ -265,3 +291,116 @@ def _assert_platform_flight(records, silo_unit):
     assert receipt['details']['rocket_launches_after'] == 1
     assert receipt['details']['location'] == 'nauvis'
     assert receipt['details']['platform_index'] == order['ordered_platform']
+    if collector_case:
+        _assert_collector(records, silo_unit, later, arrived)
+    else:
+        assert not later
+
+
+_COLLECTOR_CONTROL = """
+local collector='asteroid-collector'
+local foundation='space-platform-foundation'
+local function collector_ghost(platform)
+  local position={x=0.5,y=-5.5}
+  local plan={surface=platform.surface.name,force=platform.force.name,atomic=true,phases={{
+      name='install-paid-collector',actions={{action_type='place_ghost',entity=collector,position=position,direction='north'}}}}}
+  local report=execute({approved_actions={'project_more_ghosts'}},plan)
+  write('COLLECTOR_GHOST',{tick=game.tick,ghosts=report.placed_ghosts,direct=report.placed_entities,
+                           failures=report.placement_failures})
+  assert(report.placed_ghosts==1 and report.placed_entities==0)
+end
+script.on_event(defines.events.on_space_platform_built_entity,function(e)
+  if e.entity.name==collector then
+    write('COLLECTOR_BUILD',{tick=e.tick,platform=e.platform.index,unit=e.entity.unit_number,
+                            surface=e.entity.surface.index,x=e.entity.position.x,y=e.entity.position.y})
+  end
+end)
+script.on_event(defines.events.on_space_platform_built_tile,function(e)
+  if e.tile.name==foundation then
+    write('COLLECTOR_FOUNDATION',{tick=e.tick,platform=e.platform.index,count=#e.tiles})
+  end
+end)
+script.on_event(defines.events.on_research_finished,function(e)
+  if e.research.name=='space-science-pack' then
+    write('COLLECTOR_V4',{tick=e.tick,by_script=e.by_script,force=e.research.force.name})
+  end
+end)
+continue_to_collector=function(tick)
+  if storage.collector_complete then return end
+  local silo=storage.silo
+  local force=silo.force
+  local platform=assert(force.platforms[storage.ordered])
+  local hub=assert(platform.hub)
+  local inventory=hub.get_inventory(defines.inventory.hub_main)
+  if not storage.collector_started then
+    assert(force.recipes[collector].enabled and not force.technologies['space-science-pack'].researched)
+    storage.collector_machine.set_recipe(collector)
+    assert(inventory.get_item_count(foundation)==10)
+    for x=-1,1 do
+      assert(platform.surface.create_entity{name='tile-ghost',inner_name=foundation,position={x,-6},force=force})
+    end
+    storage.collector_started=tick
+  end
+  if not storage.collector_shipped and silo.rocket_silo_status==defines.rocket_silo_status.rocket_ready then
+    local cargo=silo.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()
+    if #cargo==1 and cargo[1].name==collector and cargo[1].count==1 and cargo[1].quality=='normal' then
+      assert(storage.collector_machine.products_finished==1)
+      assert(platform.space_location.name==silo.surface.planet.name)
+      assert(silo.products_finished==2 and force.rockets_launched==1)
+      assert(silo.launch_rocket{type=defines.cargo_destination.station,station=hub})
+      local consumed=consumption(silo)
+      consumed['electric-engine-unit']=force.get_item_production_statistics(silo.surface).get_output_count('electric-engine-unit')
+      write('COLLECTOR_ORDER',{tick=tick,platform=platform.index,hub=hub.unit_number,cargo=cargo,consumed=consumed})
+      storage.collector_shipped=true
+    end
+  end
+  if storage.collector_shipped and not storage.collector_projected and inventory.get_item_count(collector)==1 then
+    assert(not force.technologies['space-science-pack'].researched)
+    assert(platform.surface.count_tiles_filtered{name=foundation}==103)
+    assert(inventory.get_item_count(foundation)==7)
+    write('COLLECTOR_DELIVERY',{tick=tick,platform=platform.index,hub=hub.unit_number,rockets=force.rockets_launched,
+                               stock=inventory.get_item_count(collector),foundation=103,researched=false})
+    collector_ghost(platform)
+    storage.collector_projected=true
+  end
+  if storage.collector_projected and force.technologies['space-science-pack'].researched then
+    local entity=assert(platform.surface.find_entity(collector,{0.5,-5.5}))
+    write('COLLECTOR_DONE',{tick=tick,platform=platform.index,unit=entity.unit_number,surface=entity.surface.index,
+                           stock=inventory.get_item_count(collector),researched=true,
+                           recipe=force.recipes['space-science-pack'].enabled})
+    storage.collector_complete=true
+  end
+  if tick==36000 then
+    write('COLLECTOR_TIMEOUT',{tick=tick,parts=silo.rocket_parts,rockets=force.rockets_launched,
+      crafted=storage.collector_machine.products_finished,collector=inventory.get_item_count(collector),
+      foundation=inventory.get_item_count(foundation),projected=storage.collector_projected==true})
+  end
+end
+"""
+
+
+def _assert_collector(records, silo_unit, launches, first_hub):
+    kinds = ('ORDER', 'DELIVERY', 'GHOST', 'FOUNDATION', 'BUILD', 'V4', 'DONE')
+    evidence = {kind: records(f'COLLECTOR_{kind} ') for kind in kinds}
+    assert all(evidence.values()), (evidence, records('COLLECTOR_TIMEOUT '))
+    order, = evidence['ORDER']
+    assert order['consumed'] == {'processing-unit': 125, 'low-density-structure': 120, 'rocket-fuel': 100,
+                                 'space-platform-foundation': 60, 'steel-plate': 22, 'electric-engine-unit': 8}, order
+    launched, = launches
+    delivery, = evidence['DELIVERY']
+    assert order['tick'] < launched['tick'] <= delivery['tick'] and launched['silo'] == silo_unit
+    platform, = first_hub['platforms']
+    assert order['hub'] == delivery['hub'] == platform['hub']
+    assert order['platform'] == delivery['platform'] == platform['index']
+    assert delivery['rockets'] == 2 and delivery['stock'] == 1 and delivery['foundation'] == 103
+    assert sum(row['count'] for row in evidence['FOUNDATION'] if row['platform'] == platform['index']) == 3
+    ghost, = evidence['GHOST']
+    assert ghost['ghosts'] == 1 and ghost['direct'] == 0 and not ghost['failures']
+    built, = evidence['BUILD']
+    research, = evidence['V4']
+    final, = evidence['DONE']
+    assert delivery['tick'] <= built['tick'] <= final['tick']
+    assert built['unit'] == final['unit'] and built['surface'] == final['surface']
+    assert built['platform'] == final['platform'] == platform['index']
+    assert research['force'] == 'player' and research['by_script'] is False
+    assert research['tick'] == built['tick'] and final['stock'] == 0 and final['recipe'] is True
