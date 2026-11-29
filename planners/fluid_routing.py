@@ -3,17 +3,13 @@
 
 from __future__ import annotations
 
-import json
 from heapq import heappop, heappush
-from pathlib import Path
 from typing import List
-
-from jsonschema import Draft7Validator
 
 from core.fluid_systems import (
     MAX_UNDERGROUND_SPAN, validate_network_purity, validate_underground_span,
 )
-from planners.local_layout_planner import _reject_fuel_entities
+from planners.plan_validation import validate_electric_plan_schema as _validate
 
 LINK_TUNNEL_CLEARANCE = 2
 ROUTE_CLEARANCE = 1
@@ -21,21 +17,7 @@ ROUTE_SEARCH_MARGIN = 24
 # A pipe-to-ground pair can bridge nine water tiles between endpoints. Longer
 # straight crossings add landfill under the next pair of pipe endpoints.
 MAX_TERRAIN_TUNNEL_TILES = MAX_UNDERGROUND_SPAN - 1
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
-
-def _validate(plan: dict) -> None:
-    schema_path = _REPO_ROOT / "schemas" / "build_plan.schema.json"
-    with schema_path.open("r", encoding="utf-8") as handle:
-        schema = json.load(handle)
-    errors = list(Draft7Validator(schema).iter_errors(plan))
-    if errors:
-        joined = "\n".join(
-            f"- {'/'.join(str(part) for part in error.path) or '<root>'}: {error.message}"
-            for error in errors
-        )
-        raise ValueError("BuildPlan validation FAILED:\n" + joined)
-    _reject_fuel_entities(plan)
 
 def _link_legs(from_point: tuple, to_points: List[tuple], trunk_x: int) -> tuple:
     """(horizontal legs as (row, x_a, x_b), trunk tiles) for a Z-shaped route."""

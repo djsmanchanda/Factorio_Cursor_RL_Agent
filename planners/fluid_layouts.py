@@ -6,17 +6,14 @@
 # All geometry remains deterministic planner data; cross-stage links live in fluid_routing.py.
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Dict, List
-
-from jsonschema import Draft7Validator
 
 from core.fluid_systems import (
     validate_network_purity,
     validate_pipeline_span,
     validate_underground_span,
 )
+from planners.plan_validation import validate_electric_plan_schema as _validate
 from planners.local_layout_planner import (
     BELT_TIERS,
     FEEDER_RATES,
@@ -25,7 +22,6 @@ from planners.local_layout_planner import (
     INSERTER_TIERS,
     MACHINE_SPEEDS,
     MEDIUM_POLE_WIRE_REACH,
-    _reject_fuel_entities,
 )
 
 # Crafting speeds, live-verified. MACHINE_SPEEDS already carries the assembler.
@@ -132,19 +128,7 @@ HEADER_WEST = -1  # westmost header column: one tile clear of the machines
 SOURCE_PERCENTAGE = 1.0  # infinity-pipe fill target, mode "at-least"
 FLUID_SOURCES = {"water": "water", "crude-oil": "crude-oil"}
 _MAX_EXTRA_PITCH = 3  # how far generate_* may spread machines to stay pure
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
-def _validate(plan: dict) -> None:
-    """Schema-validate a BuildPlan, then enforce the electric-only invariant."""
-    schema_path = _REPO_ROOT / "schemas" / "build_plan.schema.json"
-    with schema_path.open("r", encoding="utf-8") as handle:
-        schema = json.load(handle)
-    errors = list(Draft7Validator(schema).iter_errors(plan))
-    if errors:
-        joined = "\n".join(f"- {'/'.join(str(p) for p in e.path) or '<root>'}: {e.message}"
-                           for e in errors)
-        raise ValueError("BuildPlan validation FAILED:\n" + joined)
-    _reject_fuel_entities(plan)
 def _stub_row(width: int, dy: int) -> int:
     """Tile row of a pipe tile whose centre offset is dy, machines on rows 2..
     Machine centre sits at y = 2 + width/2, so the north stub row is always 1
