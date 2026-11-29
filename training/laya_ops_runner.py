@@ -43,7 +43,8 @@ from training.laya_mall_slots import FLUIDS, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
 from training.laya_chain_facts import (ConsumerObservation, consumer_choices,
-                                      committed_chain_facts, production_service_items)
+                                      committed_chain_facts, production_service_items, record_demand_sample,
+                                      shared_intermediate_candidates)
 from training.laya_phase_acceptance import LayaC6Acceptance, ops_phase_reached
 
 PLATES = {"iron-plate": "iron-ore", "copper-plate": "copper-ore", "stone-brick": "stone"}
@@ -142,7 +143,7 @@ def last_codes(results: list[dict], tick: int | None = None) -> dict[tuple, str]
     """The latest outcome code per (operation, main parameter); a waiting code expires after WAIT_EXPIRY ticks."""
     codes = {}
     for r in results:
-        key = (r["operation"], (r.get("params") or {}).get("recipe") or (r.get("params") or {}).get("item"))
+        key = _key(r)
         code = "ok" if r.get("ok") else (r.get("code") or "error")
         if tick is not None and in_progress(code) and tick - r.get("tick", tick) >= WAIT_EXPIRY:
             code = "wait_expired"
@@ -189,8 +190,7 @@ def shortages(results: list[dict], sources: dict | None = None) -> dict[str, int
     """Items the latest material shortage of each operation still asks for (``sources``: item -> plates blocked)."""
     latest: dict[tuple, dict] = {}
     for r in results:
-        params = r.get("params") or {}
-        latest[(r["operation"], params.get("recipe") or params.get("item"))] = r
+        latest[_key(r)] = r
     short: Counter = Counter()
     for r in latest.values():
         for details in _demand_bills(r):
@@ -354,8 +354,13 @@ STUCK_DECISIONS = 6  # decisions without a built operation after which Laya coun
 
 
 def _key(r: Mapping) -> tuple:
-    params = r.get("params") or {}
-    return (r["operation"], params.get("recipe") or params.get("item"))
+    return _operation_key(r["operation"], r.get("params") or {})
+
+
+def _operation_key(operation: str, params: Mapping) -> tuple:
+    if operation == "production_service" and params.get("shared_line") is True:
+        operation = "production_service.shared"
+    return operation, params.get("recipe") or params.get("item")
 
 
 MAJOR = {"starter", "foundation", "extend", "steel", "retire_starter"}  # operations that change the factory's shape
@@ -710,6 +715,29 @@ def add_production_service_options(menu: dict, board: Mapping, facts: Mapping) -
     return menu
 
 
+def add_shared_intermediate_options(menu: dict, candidates: Mapping, results: list[dict]) -> None:
+    latest = {r["params"]["item"]: r for r in results
+              if r["operation"] == "production_service" and r.get("params", {}).get("shared_line") is True}
+    for item in sorted(candidates.keys() | latest.keys()):
+        evidence = candidates.get(item)
+        last = latest.get(item, {})
+        params = last.get("params", {})
+        layout = (last.get("details") or {}).get("layout_sha256")
+        if last.get("ok") or (evidence is None and not layout):
+            continue
+        if not layout:
+            params = {"item": item, "shared_line": True, "minimum_machines": evidence["minimum_machines"]}
+        option_id, need_id = f"op.production_service.shared.{item}", f"shared-service:{item}"
+        menu["options"].append({"option_id": option_id, "family": "production_service",
+            "product": item, "need_id": need_id, "params": params,
+            "summary": f"commission shared {item} line ({params['minimum_machines']} machines)",
+            "features": {"goal_need": bool(evidence and any(r["planned_required_per_s"]
+                         for r in evidence["consumers"].values())), "bill_known": False,
+                         "sustained_service_verified": False, "shared_line": True,
+                         "shared_line_demand": evidence, "shared_line_layout_sha256": layout}})
+        menu["needs"].append({"need_id": need_id, "condition": "available", "options": [option_id]})
+
+
 def operation_faults(results: list[dict]) -> dict:
     """Separate expected blocks from hard faults; event counts are not run counts."""
     counts: dict[str, Counter] = {name: Counter() for name in ("blocked", "typed_fault", "untyped_fault")}
@@ -966,7 +994,7 @@ def service_construction_blocks(results: list[dict], stock: Mapping[str, int]) -
     """
     latest = {}
     for result in results:
-        if result.get("operation") == "production_service":
+        if _key(result)[0] == "production_service":
             latest[(result.get("params") or {}).get("item")] = result
     blocked = {}
     for item, result in latest.items():
@@ -1074,7 +1102,7 @@ def add_service_kit_facts(menu: dict, results: list[dict], stock: Mapping[str, i
     for option in menu["options"]:
         if option["family"] != "production_service":
             continue
-        result = latest.get(("production_service", option["product"]))
+        result = latest.get(_operation_key("production_service", option["params"]))
         if (not result or result.get("ok") or result.get("params") != option["params"]
                 or result.get("code") != "material_shortage"):
             continue
@@ -1753,6 +1781,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         main_behavior_overrides=parse_main_behavior_overrides(settings.main_behavior_overrides),
     )
     query_operations = getattr(adapter, "query_operations", None)
+    if settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
+        adapter.observe_ingredient_shortages = settings.ops_shared_intermediate_lines
 
     def query():
         return query_operations() if query_operations is not None else adapter.query()
@@ -1913,6 +1943,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         check_acceptance("start")
         _append(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **c6.snapshot()})
     previous_service_facts = None
+    shared_demand_samples = []
     index = -1
     elapsed_before = recovery_wall_seconds
     last_checkpoint = None
@@ -1933,6 +1964,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if c6.evidence.get("run_id") != run_id:
             raise ValueError("C6 recovery belongs to a different logical run")
         previous_service_facts = recovery["previous_service_facts"]
+        shared_demand_samples = recovery.get("shared_demand_samples", [])
         index = summary["decisions"] - 1
         elapsed_before += recovery["elapsed_wall"]
         last_checkpoint = recovery["checkpoint_tick"]
@@ -1963,6 +1995,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                       "checkpoint_tick": tick, "extra_recipes": tuple(adapter.extra_recipes)}
         if force_extend is True:
             controller["force_extend"] = True
+        if settings.ops_shared_intermediate_lines:
+            controller["shared_demand_samples"] = shared_demand_samples
         destination = Path(checkpoint_dir) / f"tick-{tick}-decision-{summary['decisions']}"
         if destination.exists():
             return
@@ -2034,7 +2068,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 emit(f"RESEARCH COMPLETE: {settings.research_target} at tick {facts['tick']}")
                 summary["stop"] = "research_complete"
                 break
-        summary["production_service"] = item_service_observation(facts, previous_service_facts, "plastic-bar")
+        prior_facts = previous_service_facts
+        summary["production_service"] = item_service_observation(facts, prior_facts, "plastic-bar")
         previous_service_facts = facts
         c6.observe(facts)
         record_c6()
@@ -2121,6 +2156,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        if settings.ops_shared_intermediate_lines:
+            loans = economics.get("loans")
+            record_demand_sample(shared_demand_samples, facts, loans)
+            candidates = shared_intermediate_candidates(board, facts, prior_facts, shared_demand_samples, stock, loans)
+            add_shared_intermediate_options(menu, candidates, results)
         conversion_inputs = []
         if settings.ops_conversion_input_resume and hasattr(session, "conversion_inputs"):
             conversion_inputs = session.conversion_inputs(facts.get("machines"))

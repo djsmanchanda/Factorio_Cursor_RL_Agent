@@ -308,11 +308,12 @@ class DeterministicSession:
             # bootstrap mall cap.
             "production_service": lambda item, stock_target=10, minimum_machines=2,
                 upgrade_bootstrap=True, allow_promotion=True, zero_provider=False,
-                machine_cap=None: ab.ensure_produced(
+                machine_cap=None, shared_line=False: ab.ensure_produced(
                 c, b, SURFACE, FORCE, item, ref, emit, upgrade_bootstrap=bool(upgrade_bootstrap),
                 stock_target=max(1, int(stock_target)), minimum_machines=max(1, int(minimum_machines)),
                 allow_promotion=bool(allow_promotion), zero_provider=bool(zero_provider),
-                machine_cap=None if machine_cap is None else max(1, int(machine_cap))),
+                machine_cap=None if machine_cap is None else max(1, int(machine_cap)),
+                **({"shared_line": True} if shared_line is True else {})),
             # One more gear/cable cell when every existing one runs flat out and other cells starve for it.
             "grow": lambda item, machines: ab.grow_producer(c, b, SURFACE, FORCE, item, ref, emit, machines=machines),
             # A standing slot in the bootstrap mall pool (the deterministic runner's "production prep").

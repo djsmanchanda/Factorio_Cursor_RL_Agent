@@ -386,6 +386,8 @@ class SavedWorldAdapter:
                    "survey_terrain": survey_terrain,
                    "extra_recipes": list(getattr(self, "extra_recipes", ())),
                    "include_catalog_sig": candidates is None and inspect is None}
+        if not survey_terrain and getattr(self, "observe_ingredient_shortages", False):
+            payload["include_ingredient_shortages"] = True
         if candidates is None and inspect is None and cached_sig is not None and cached_products is not None:
             payload["cached_catalog_sig"] = cached_sig
             payload["cached_product_items"] = cached_products

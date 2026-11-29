@@ -17,6 +17,7 @@ from orchestrator.stage_transport import (
     DIRECTION_VECTORS,
     _CARDINAL_DIRECTION,
     _swap_infinity_chests,
+    _through_belt_source,
     _transport_mode,
     ensure_ingredient_transport,
 )
@@ -294,6 +295,87 @@ _DIRECTION_VALUES = {name: value for value, name in _CARDINAL_DIRECTION.items()}
 def _point(action):
     p = action["position"]
     return p["x"], p["y"]
+
+
+def shared_intermediate_submission(bridge, surface, force, item):
+    """Identify a shared row by its episode submission, never by mall machine count."""
+    invocations = getattr(bridge, "operation_invocations", None)
+    try:
+        if invocations is None:
+            raise ReadbackRequired("shared rows require an episode invocation journal")
+        entries = list(invocations.returned_plans())
+    except ReadbackRequired as error:
+        raise WorkStateSignal(str(error), code="intermediate_line_readback_wait",
+                              classification="intended_difficulty", state="supply_wait",
+                              details={"item": item}) from error
+    rows = {}
+    for entry in entries:
+        plan = entry["plan"]
+        if (plan.get("surface"), plan.get("force")) != (surface, force):
+            continue
+        phases = {phase["name"]: phase["actions"] for phase in plan["phases"]}
+        if not phases.get(f"line_{item}"):
+            continue
+        placements = [a for a in (*phases.get("line_scaffolding", ()), *phases[f"line_{item}"])
+                      if a["action_type"] in _PLACEMENTS]
+        splitters = [a for a in placements if a["entity"].endswith("splitter") and a.get("output_priority")]
+        if len(splitters) == 1:
+            layout = plan_sha256(plan)
+            if layout not in rows or acknowledged_layout(entry.get("report")):
+                rows[layout] = (plan, placements, splitters[0], entry.get("report"))
+    if len(rows) > 1:
+        raise WorkStateSignal(f"{item} has multiple shared row submissions",
+                              code="intermediate_line_readback_wait", classification="intended_difficulty",
+                              state="supply_wait", details={"item": item, "layouts": sorted(rows)})
+    return next(iter(rows.items()), None)
+
+
+def reconcile_shared_intermediate(client, surface, force, item, minimum_machines, submission):
+    """Observe only the recorded row and its fully preflighted feed; keep mall service in place."""
+    layout, (plan, placements, splitter, report) = submission
+
+    def wait(status, code="intermediate_line_readback_wait", state="supply_wait", **details):
+        raise WorkStateSignal(f"shared {item} line: {status}", code=code,
+                              classification="intended_difficulty", state=state,
+                              details={"item": item, "layout_sha256": layout, "status": status, **details})
+
+    if not acknowledged_layout(report):
+        wait("submission_unconfirmed")
+    machines = {_point(a) for a in placements if a.get("recipe") == item
+                and a["entity"] in live_base.ASSEMBLER_TIERS}
+    if len(machines) < minimum_machines:
+        wait("owned_row_below_requested_size", machines=len(machines), requested=minimum_machines)
+    providers = [_point(a) for a in placements if a["entity"] == "passive-provider-chest"]
+    if len(providers) != 1:
+        wait("provider_ownership_unknown")
+    ingredient, = LINE_RECIPES[item]["ingredients"]
+    if not any(phase["actions"] for phase in plan["phases"] if phase["name"] == f"bridge_{ingredient}_to_{item}"):
+        wait("feed_ownership_unknown", ingredient=ingredient)
+    hardware = [a for phase in plan["phases"] for a in phase["actions"] if a["action_type"] in _PLACEMENTS]
+    targets = tuple((a["entity"], _point(a)) for a in hardware)
+    states = tuple(live_base.construction_entity_states(client, surface, force, targets).values())
+    if "unplaced" in states:
+        wait("owned_hardware_missing", unplaced=states.count("unplaced"))
+    if "pending" in states:
+        wait("owned_ghosts_pending", code="intermediate_line_construction_wait",
+             state="constructing", pending=states.count("pending"))
+    directed = {_point(a): a for a in hardware if a.get("direction") in DIRECTION_VECTORS}
+    signatures = live_base.entity_signatures_at(client, surface, force, tuple(directed))
+    if any(_CARDINAL_DIRECTION.get(signatures.get(point, {}).get("direction")) != action["direction"]
+           for point, action in directed.items()):
+        wait("owned_hardware_direction_changed")
+    if (signatures.get(_point(splitter), {}).get("output_priority") != splitter["output_priority"]
+            or _through_belt_source(client, surface, item, providers[0]) is None):
+        wait("priority_outlet_unverified")
+    line = live_base.find_line(client, surface, force, item, LINE_RECIPES[item]["machine"], include_ghosts=False)
+    if line is None or not machines <= set(line.machine_positions):
+        wait("owned_recipe_changed")
+    health, counters = live_base.machine_health(client, surface, tuple(sorted(machines)))
+    if health.keys() != machines or counters.keys() != machines:
+        wait("row_counters_unobserved")
+    if not any(counter >= 1000 for counter in counters.values()):
+        wait("first_craft_pending", code="intermediate_line_supply_wait")
+    return providers[0]
 
 
 def _rows(entries):

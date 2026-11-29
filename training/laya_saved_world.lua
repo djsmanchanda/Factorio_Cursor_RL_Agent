@@ -45,6 +45,20 @@ for _, e in pairs(surface.find_entities_filtered{force=force}) do
       local ok, count=pcall(function() return e.products_finished end)
       if ok then m.products_finished=count end
     end
+    if request.include_ingredient_shortages and etype=="assembling-machine" and
+        (m.status=="item_ingredient_shortage" or m.status=="no_ingredients") then
+      local recipe=e.get_recipe()
+      local inv=e.get_inventory(defines.inventory.crafter_input)
+      if recipe and inv then
+        local missing={}
+        for _, part in pairs(recipe.ingredients) do
+          if part.type=="item" and inv.get_item_count({name=part.name, quality="normal"})<part.amount then
+            missing[part.name]=true
+          end
+        end
+        if next(missing) then m.missing_solid_ingredients=missing end
+      end
+    end
     table.insert(facts.machines,m)
   end
 end

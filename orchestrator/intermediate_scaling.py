@@ -100,6 +100,11 @@ def is_promotable(item: str) -> bool:
     return machine in MACHINE_SPEEDS and machine not in STAGE_OWNED_MACHINES
 
 
+def supports_shared_intermediate(item: str) -> bool:
+    """The explicit commissioning path currently owns a single direct input."""
+    return is_promotable(item) and len(LINE_RECIPES[item]["ingredients"]) == 1
+
+
 def live_intermediate_demand(
     client: RconClient, surface: str, force: str, item: str,
     *, exclude_consumers: frozenset[str] = frozenset(),

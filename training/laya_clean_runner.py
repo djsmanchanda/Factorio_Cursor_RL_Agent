@@ -97,6 +97,7 @@ class Settings:
     ops_solid_fluid_filter: bool = False
     ops_chain_economics: bool = False
     ops_production_services: bool = False
+    ops_shared_intermediate_lines: bool = False
     # Operation-session semantics (orchestrator/session_semantics.py). On
     # (default): merged-main-only builder behaviours follow integrate inside an
     # operation session, restoring the options/batches/construction the decision
