@@ -192,6 +192,37 @@ def test_public_operation_advances_one_prerequisite_then_resumes(monkeypatch, tm
     assert science.physical_science_output(session, root) is None
 
 
+def test_outlet_depends_on_acknowledged_hardware_at_every_stage(monkeypatch):
+    from itertools import product
+
+    gear, pack = "iron-gear-wheel", "automation-science-pack"
+    outlet = [13.5, 39.5, "west"]
+    gear_port = [9.5, -25.5, "west"]
+    rows = {
+        gear: {"sources": {}, "ports": {pack: gear_port}},
+        pack: {"sources": {gear: gear_port}, "ports": {pack: outlet}},
+    }
+    monkeypatch.setattr(science, "_load", lambda _: {"rows": rows})
+    counts_by_row = product(range(3), repeat=2)
+    extensions_by_row = product([False, True], repeat=2)
+    for counts, pending, damaged in product(counts_by_row, extensions_by_row, [None, gear, pack]):
+        installed = dict(zip((pack, gear), counts, strict=True))
+        for (item, count), extending in zip(installed.items(), pending, strict=True):
+            rows[item]["packets"] = [{"ack": str(i)} for i in range(count)]
+            if extending or not count:
+                rows[item]["packets"].append({"ack": None})
+        before = copy.deepcopy(rows)
+
+        def observe(session, row, item):
+            assert row["packets"] == before[item]["packets"][: installed[item]]
+            return {"reason": "hardware" if damaged == item else "verified"}
+
+        monkeypatch.setattr(science, "_observe", observe)
+        expected = tuple(outlet) if all(counts) and damaged is None else None
+        assert science.physical_science_output(None, pack) == expected
+        assert rows == before
+
+
 @pytest.mark.parametrize("obstacle", ["belt_at_first_tile", "belt_points_into_second_tile", "owned_future_outlet"])
 def test_unconnectable_output_retries_another_clear_site(monkeypatch, tmp_path, graph, obstacle):
     item = "automation-science-pack"
