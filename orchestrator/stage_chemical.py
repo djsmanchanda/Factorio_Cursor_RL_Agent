@@ -1361,6 +1361,7 @@ def _route_oil_fluid_link(
                 source, targets, fluid, foreign=foreign, hard_tiles=hard,
                 tunnelable_tiles=terrain_water, clearance=0, search_margin=margin,
                 existing_tiles=existing_tiles, mixing_margin=True,
+                prefer_spacing=True,
                 allow_terrain_tunnels=allow_water_crossing,
                 allow_dives=allow_dives,
             )

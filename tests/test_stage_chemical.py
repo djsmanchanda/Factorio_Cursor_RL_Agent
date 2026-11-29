@@ -269,7 +269,7 @@ def test_requested_straight_shoreline_has_adjacent_land_output() -> None:
 
 
 def test_separate_petroleum_packets_share_a_complete_network() -> None:
-    """Plastic first, then sulfur, must retain the missing live corner pipe."""
+    """Both consumers must remain reachable using pipes actually present in the packets."""
     ox, oy = -258, -108
     px, py = -282, -40
     refinery = stage_chemical.generate_fluid_machine_row(
@@ -311,7 +311,22 @@ def test_separate_petroleum_packets_share_a_complete_network() -> None:
         assert not pipe_positions & packet_positions
         pipe_positions |= packet_positions
 
-    assert (-252.5, -107.5) in pipe_positions
+    standing = {
+        (action["position"]["x"], action["position"]["y"])
+        for plan in plans for phase in plan["phases"] for action in phase["actions"]
+        if action.get("entity") == "pipe"
+    }
+    connected = {(source[0] + 0.5, source[1] + 0.5)}
+    pipes = standing | pipe_positions
+    assert connected <= pipes
+    frontier = list(connected)
+    while frontier:
+        x, y = frontier.pop()
+        for neighbor in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if neighbor in pipes and neighbor not in connected:
+                connected.add(neighbor)
+                frontier.append(neighbor)
+    assert {(x + 0.5, y + 0.5) for x, y in targets} <= connected
 
 
 def test_oil_cell_search_is_anchored_to_crude_not_the_base(monkeypatch) -> None:

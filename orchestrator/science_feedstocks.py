@@ -410,7 +410,7 @@ def _pipe_routes(client, m, parents, reserved=None):
         # Routing begins at the certified pipe. Its upstream producer also faces this tile.
         obstacles = (obstacles | blocked_ports) - {a, b}
         link, segments = plan_shortest_fluid_chain_link(
-            a, [b], fluid, hard_tiles=obstacles, existing_tiles=[a, b], clearance=0)
+            a, [b], fluid, hard_tiles=obstacles, existing_tiles=[a, b], clearance=0, prefer_spacing=True)
         pipes.extend(link['phases'][0]['actions'])
         installed.update(segments[0]['tiles'])
     return pipes

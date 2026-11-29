@@ -254,6 +254,7 @@ def _bounded_shortest_path(
     bounds: tuple[int, int, int, int],
     tunnelable: set[tuple[int, int]] = frozenset(),
     diveable: set[tuple[int, int]] = frozenset(),
+    discouraged: set[tuple[int, int]] = frozenset(),
 ) -> list[tuple[int, int]]:
     """Deterministic bounded A* path with straight terrain crossings.
 
@@ -275,7 +276,7 @@ def _bounded_shortest_path(
         costs[state] = 0
         previous[state] = None
         heuristic = abs(start[0] - goal[0]) + abs(start[1] - goal[1])
-        heappush(frontier, (heuristic, 0, *start, "", 0))
+        heappush(frontier, (4 * heuristic, 0, *start, "", 0))
     while frontier:
         _, cost, x, y, heading_value, terrain_run = heappop(frontier)
         current = (x, y)
@@ -308,7 +309,8 @@ def _bounded_shortest_path(
                 next_run += 1
             else:
                 next_heading, next_run = None, 0
-            next_cost = cost + 1
+            # Four tiles alongside infrastructure pay for a one-tile detour.
+            next_cost = cost + 4 + (nxt in discouraged)
             successor = (nxt, next_heading, next_run)
             if next_cost >= costs.get(successor, float("inf")):
                 continue
@@ -316,7 +318,7 @@ def _bounded_shortest_path(
             previous[successor] = state
             heuristic = abs(nxt[0] - goal[0]) + abs(nxt[1] - goal[1])
             heappush(frontier, (
-                next_cost + heuristic, next_cost, *nxt,
+                next_cost + 4 * heuristic, next_cost, *nxt,
                 next_heading or "", next_run,
             ))
     raise ValueError(f"No clear fluid route to {goal} inside bounded search area")
@@ -486,6 +488,7 @@ def _chain_network(
     allow_dives: bool = False,
     diveable_tiles: set[tuple[int, int]] = frozenset(),
     surface_reserved: set[tuple[int, int]] = frozenset(),
+    prefer_spacing: bool = False,
 ) -> tuple[list[tuple[int, int]], list[tuple[tuple[int, int], tuple[int, int]]]]:
     """Join targets to one deterministic network, optionally crossing terrain.
 
@@ -508,6 +511,9 @@ def _chain_network(
         raise ValueError("Fluid endpoints must be on land, not tunnelable terrain")
     network = {source}
     blocked = _route_clearance_tiles(hard, clearance)
+    # A soft margin keeps a route available even at a port or in a narrow aisle.
+    # On tunnel passes the emitter owns leg lengths, facing and endpoint legality.
+    discouraged = _route_clearance_tiles(hard, 1) if prefer_spacing and not (allow_tunnels or allow_dives) else set()
     if not allow_tunnels:
         blocked |= tunnelable
     points = [source, *targets]
@@ -527,6 +533,7 @@ def _chain_network(
             path = _bounded_shortest_path(
                 network, target, blocked - network, bounds,
                 tunnelable if allow_tunnels else set(), diveable=dive,
+                discouraged=discouraged,
             )
             surface, path_tunnels, path_landfill = _surface_path_and_tunnels(
                 path, tunnelable if allow_tunnels else set(), diveable=dive,
@@ -615,6 +622,7 @@ def _route_segment_with_tunnels(
     mixing_margin: bool,
     allow_terrain_tunnels: bool,
     allow_dives: bool = False,
+    prefer_spacing: bool = False,
 ) -> tuple[dict, list[tuple[tuple[int, int], tuple[int, int]]], list[tuple[int, int]]]:
     """Build the segment and retain the tunnel endpoint pairs for emission."""
     endpoints = {_route_tile(from_point)} | {_route_tile(point) for point in to_points}
@@ -632,7 +640,7 @@ def _route_segment_with_tunnels(
         from_point, to_points, hard, tunnelable_tiles,
         clearance, search_margin, allow_tunnels=allow_terrain_tunnels,
         allow_dives=allow_dives, diveable_tiles=set(hard_tiles),
-        surface_reserved=surface_reserved,
+        surface_reserved=surface_reserved, prefer_spacing=prefer_spacing,
     )
     return {
         "fluid": fluid, "separated_by_pump": False, "tiles": network,
@@ -653,6 +661,7 @@ def plan_shortest_fluid_chain_link(
     mixing_margin: bool = False,
     allow_terrain_tunnels: bool = False,
     allow_dives: bool = False,
+    prefer_spacing: bool = False,
 ) -> tuple[dict, list[dict]]:
     """Return a schema-validated fluid link, tunnelling only narrow terrain.
 
@@ -662,7 +671,7 @@ def plan_shortest_fluid_chain_link(
     segment, tunnels, landfill = _route_segment_with_tunnels(
         from_point, to_points, fluid, foreign, hard_tiles, tunnelable_tiles,
         clearance, search_margin, mixing_margin, allow_terrain_tunnels,
-        allow_dives,
+        allow_dives, prefer_spacing,
     )
     existing = {_route_tile(point) for point in existing_tiles}
     # A same-fluid link may already own part of this network. Reusing those
