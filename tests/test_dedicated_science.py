@@ -43,6 +43,28 @@ def fake_survey(monkeypatch, occupied):
     monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
 
 
+@pytest.mark.integration
+def test_return_bridge_turns_into_the_preserved_outlet_when_straight_approach_is_blocked(monkeypatch):
+    occupied = [
+        Occupant("live_entity", frozenset({(1, 3)}), name="transport-belt", direction="south"),
+        Occupant("live_entity", frozenset({(-1, 3)}), name="transport-belt", direction="west"),
+    ]
+    fake_survey(monkeypatch, occupied)
+    kwargs = dict(source=(5.5, 0.5), source_heading="west", destination=(0.5, 3.5), heading="west",
+                  owner="copper-cable", reserved_plan=science._plan([]))
+    bridge = science.plan_new_belt_link(None, "nauvis", allow_destination_turn=True, **kwargs)
+    validate_build_plan(science._plan([{"name": "return", "actions": bridge}]))
+    assert bridge[-1] == science._ghost("transport-belt", (0.5, 3.5), "west")
+    assert (science._position(bridge[-2]), bridge[-2]["direction"]) in {
+        ((0.5, 2.5), "south"), ((0.5, 4.5), "north"),
+    }
+    assert not any(science.entity_footprint_tiles(action) & {(1, 3), (-1, 3)} for action in bridge)
+    for tile in ((0, 2), (0, 4)):
+        occupied.append(Occupant("live_entity", frozenset({tile}), name="pipe"))
+    with pytest.raises(WorkStateSignal, match="no legal approach"):
+        science.plan_new_belt_link(None, "nauvis", allow_destination_turn=True, **kwargs)
+
+
 def test_four_pack_closure_real_routes_and_fanout(monkeypatch, graph):
     _, inputs, consumers = graph
     built = set()

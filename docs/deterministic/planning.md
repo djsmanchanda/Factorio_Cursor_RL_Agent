@@ -23,6 +23,9 @@ These names describe intended responsibilities, not permission to build speculat
   outlet. Its own pipe routing, construction coverage and power plans share
   that reservation so the downstream belt can connect later. The drill survey
   uses the same footprint as final placement when choosing a site and heading.
+  An offset dedicated-row continuation can return to a clear surface corner
+  when the fixed outlet's straight approach is physically blocked. The corner
+  faces the original outlet and reserves its approach away from other feeds.
   When a dedicated drill feeds an adjacent smelter, its site survey also checks
   the prospective furnace, inserters and ore-safe supply anchors. The smelter
   resamples that clearance before spending its construction bill.
