@@ -383,3 +383,30 @@ def test_run_09_iron_replacement_refuses_protected_chests_then_retries(world, mo
     assert districts.load("iron-plate").lifecycle_state == "provisioning"
     assert all(ledger.projects[project].reserved == bill for project, bill in protected.items())
     assert ledger.projects["conversion_steel-plate"].reserved == {"medium-electric-pole": 2}
+
+
+def test_imported_mall_can_offer_a_billed_pumpjack_before_owning_lifecycle_receipts():
+    from training.laya_ops_runner import observed_imported_mall
+
+    manifest = {"production_authority": False, "checkpoint_lineage": {"origin": "unverified"}}
+    facts = {"observation_scope": "deterministic_operations", "surface": "nauvis", "force": "player",
+             "tick": 785512, "mods": {"base": "2.1.25"}}
+    cell = {"surface": "nauvis", "force": "player", "standing": True, "anchor": False, "loaned": False,
+            "unit_number": 41, "requester_unit_number": 45}
+    history = [{"operation": "scale_production", "params": {"item": "production-science-pack"},
+                "code": "material_shortage", "ok": False,
+                "details": {"required": {"pumpjack": 1}, "available": {}}}]
+    recipes = {"pumpjack": {"ingredients": [{"name": "iron-plate"}, {"name": "copper-plate"}]}}
+    stock = {"iron-plate": 4796, "copper-plate": 1670}
+    for change, eligible in (({}, True), ({"anchor": True}, False), ({"loaned": True}, False),
+                             ({"requester_unit_number": None}, False), ({"force": "other"}, False)):
+        standing = observed_imported_mall(manifest, facts, {"cells": [cell | change]})
+        assert standing == eligible
+        for enabled in (True, False):
+            menu = compile_options({"needs": []}, history, recipes=recipes, stock=stock,
+                                   enabled_recipes={"pumpjack": enabled}, imported_mall_observed=standing)
+            options = {o["option_id"]: o for o in menu["options"]}
+            assert ("op.produce.pumpjack" in options) == (eligible and enabled)
+            if eligible and enabled:
+                assert options["op.produce.pumpjack"]["params"] == {"item": "pumpjack", "stock_target": 1}
+    assert not observed_imported_mall(manifest | {"production_authority": True}, facts, {"cells": [cell]})
