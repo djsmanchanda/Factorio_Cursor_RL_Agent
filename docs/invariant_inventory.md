@@ -47,6 +47,15 @@ Generated reports belong in a dated `*_helper_runs/` directory, not in the repos
 A property's `fidelity` states whether its formal predicate itself has been
 checked against the native engine (`native-verified`, `model-only` or `n/a`).
 
+The two unbounded integer proofs use the optional Python package
+`z3-solver`. The November 29 verification used Z3 5.4.1. Run both proof
+tests explicitly to see their pass or skip status.
+
+```bash
+python -m pytest -rs tests/test_mining_site_batch.py::test_mining_survey_bounds_are_monotone_for_all_integer_origins_and_widths \
+  tests/test_reservation_modernization_levers.py::test_hardware_credit_equation_is_idempotent_for_unbounded_counts
+```
+
 Linking favours precision over recall:
 
 - Generic one-word literals do not count as evidence.
