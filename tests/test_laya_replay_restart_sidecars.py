@@ -171,3 +171,47 @@ def test_an_embedded_record_from_another_episode_is_refused(tmp_path):
     with pytest.raises(replay.ReplayError):
         replay.restore_sidecars(bundle, world, loader=loader)
     assert not (world / 'server').exists() or not any(p.is_file() for p in (world / 'server').rglob('*'))
+
+
+def test_replay_restore_preserves_shared_intermediates_sidecar_and_rejects_stolen_ports(tmp_path):
+    from orchestrator.stage_transport import (
+        allocate_shared_consumer_port,
+        decode_shared_intermediates_record,
+        register_shared_row_supply,
+    )
+
+    server = _source_run(tmp_path)
+    output = server / 'script-output'
+    register_shared_row_supply(
+        output, EPISODE,
+        item='iron-gear-wheel',
+        layout_sha256='b' * 64,
+        belt_type='fast-transport-belt',
+        flow_direction='east',
+        surplus_provider=(10.5, 8.5),
+        splitter_position=(9.5, 6.0),
+        output_priority='left',
+        priority_trunk=[11.5, 5.5, 'east'],
+    )
+    allocate_shared_consumer_port(output, EPISODE, item='iron-gear-wheel', consumer_key='electronic-circuit')
+    bundle, loader = _bundle(tmp_path, server)
+    world = tmp_path / 'replay'
+    replay.restore_sidecars(bundle, world, loader=loader)
+    replayed = (world / 'server/script-output/shared-intermediates' / EPISODE / 'nauvis-player.json').read_bytes()
+    decoded = decode_shared_intermediates_record(replayed, EPISODE)
+    assert 'electronic-circuit' in decoded['rows']['iron-gear-wheel']['consumer_ports']
+
+    def steal_port(state):
+        role = state['sidecars']['shared_intermediates']
+        name, = role
+        data = json.loads(base64.b64decode(role[name]['base64']))
+        ec = data['rows']['iron-gear-wheel']['consumer_ports']['electronic-circuit']
+        data['rows']['iron-gear-wheel']['consumer_ports']['inserter'] = copy.deepcopy(ec)
+        raw = json.dumps(data).encode()
+        role[name] = {'sha256': hashlib.sha256(raw).hexdigest(), 'base64': base64.b64encode(raw).decode()}
+
+    bad_bundle, bad_loader = _bundle(tmp_path, server, mutate=steal_port)
+    bad_world = tmp_path / 'bad-replay'
+    with pytest.raises(replay.ReplayError):
+        replay.restore_sidecars(bad_bundle, bad_world, loader=bad_loader)
+    assert not (bad_world / 'server').exists() or not any(p.is_file() for p in (bad_world / 'server').rglob('*'))

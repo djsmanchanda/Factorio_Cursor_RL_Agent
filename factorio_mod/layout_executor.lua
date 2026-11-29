@@ -223,23 +223,90 @@ local function atomic_placement_blocked(surface, force, action, removals)
   return not blocked_only_by_removals(surface, action, direction, removals)
 end
 
-local function atomic_planned_placement_blocked(action, planned_actions)
+local PLANNED_CELL_SIZE = 4
+
+local function new_planned_spatial_index()
+  return { cells = {}, has_nil_area = false }
+end
+
+local function planned_placement_entry(action)
   local direction = action.direction and defines.direction[action.direction] or nil
   local area = oriented_collision_area(action, direction)
-  if not area then return true end
-  local layers = collision_layers(prototypes.entity[action.entity])
-  for _, planned in ipairs(planned_actions) do
-    local planned_direction = planned.direction
-      and defines.direction[planned.direction] or nil
-    local planned_area = oriented_collision_area(planned, planned_direction)
-    if not planned_area then return true end
-    local horizontal_overlap = area[1][1] < planned_area[2][1]
-      and area[2][1] > planned_area[1][1]
-    local vertical_overlap = area[1][2] < planned_area[2][2]
-      and area[2][2] > planned_area[1][2]
-    if horizontal_overlap and vertical_overlap
-      and masks_overlap(layers, collision_layers(prototypes.entity[planned.entity])) then
-      return true
+  if not area then
+    return nil
+  end
+  return {
+    area = area,
+    layers = collision_layers(prototypes.entity[action.entity]),
+  }
+end
+
+local function add_planned_placement(index, entry)
+  if not entry then
+    index.has_nil_area = true
+    return
+  end
+  local area = entry.area
+  local min_cx = math.floor(area[1][1] / PLANNED_CELL_SIZE)
+  local max_cx = math.floor(area[2][1] / PLANNED_CELL_SIZE)
+  local min_cy = math.floor(area[1][2] / PLANNED_CELL_SIZE)
+  local max_cy = math.floor(area[2][2] / PLANNED_CELL_SIZE)
+  local cells = index.cells
+  for cx = min_cx, max_cx do
+    local col = cells[cx]
+    if not col then
+      col = {}
+      cells[cx] = col
+    end
+    for cy = min_cy, max_cy do
+      local bucket = col[cy]
+      if not bucket then
+        bucket = {}
+        col[cy] = bucket
+      end
+      bucket[#bucket + 1] = entry
+    end
+  end
+end
+
+local function atomic_planned_placement_blocked(action, planned_index, precomputed_entry)
+  if planned_index.has_nil_area then
+    return true
+  end
+  local entry = precomputed_entry or planned_placement_entry(action)
+  if not entry then
+    return true
+  end
+  local area = entry.area
+  local layers = entry.layers
+  local min_cx = math.floor(area[1][1] / PLANNED_CELL_SIZE)
+  local max_cx = math.floor(area[2][1] / PLANNED_CELL_SIZE)
+  local min_cy = math.floor(area[1][2] / PLANNED_CELL_SIZE)
+  local max_cy = math.floor(area[2][2] / PLANNED_CELL_SIZE)
+  local cells = planned_index.cells
+  local seen = {}
+  for cx = min_cx, max_cx do
+    local col = cells[cx]
+    if col then
+      for cy = min_cy, max_cy do
+        local bucket = col[cy]
+        if bucket then
+          for _, planned in ipairs(bucket) do
+            if not seen[planned] then
+              seen[planned] = true
+              local planned_area = planned.area
+              local horizontal_overlap = area[1][1] < planned_area[2][1]
+                and area[2][1] > planned_area[1][1]
+              local vertical_overlap = area[1][2] < planned_area[2][2]
+                and area[2][2] > planned_area[1][2]
+              if horizontal_overlap and vertical_overlap
+                and masks_overlap(layers, planned.layers) then
+                return true
+              end
+            end
+          end
+        end
+      end
     end
   end
   return false
@@ -545,8 +612,9 @@ local function return_removed_items(entity, removed)
 end
 
 -- Pure compare-before-write: never create a behavior or requester section here.
-local function configuration_precondition_error(surface, force, action)
+local function configuration_precondition_error(surface, force, action, cache)
   if action.configuration_preconditions == nil then return nil end
+  cache = cache or {}
   local function check()
     if action.action_type ~= "configure_entity" then return "wrong_action_kind" end
     local expected = action.configuration_preconditions
@@ -561,42 +629,52 @@ local function configuration_precondition_error(surface, force, action)
     local function positive_integer(value)
       return type(value) == "number" and value > 0 and value < math.huge and value == math.floor(value)
     end
-    if exact_keys(expected, {unit_number=true}) then
+    local validated = cache.validated_shapes and cache.validated_shapes[action]
+    if not validated and exact_keys(expected, {unit_number=true}) then
       if not positive_integer(expected.unit_number)
         or (action.entity ~= "requester-chest" and action.entity ~= "passive-provider-chest") then
         return "invalid_shape"
       end
+      cache.validated_shapes = cache.validated_shapes or {}
+      cache.validated_shapes[action] = "container"
+      validated = "container"
+    end
+    if validated == "container" then
       local target = find_exact_entity(surface, force, action.entity, action.position)
       if not target or not target.valid then return "target_missing" end
       if target.unit_number ~= expected.unit_number then return "unit_number_mismatch" end
       return nil
     end
-    local comparators = { ["<"]=true, [">"]=true, ["="]=true, ["≥"]=true,
-      ["≤"]=true, ["≠"]=true, [">="]=true, ["<="]=true, ["!="]=true }
-    if not exact_keys(expected, {unit_number=true, recipe=true, logistic_condition=true,
-      circuit_enabled=true, requester=true}, {loan_retarget=true, provider=true}) then return "invalid_shape" end
     local gate, requester = expected.logistic_condition, expected.requester
-    if not positive_integer(expected.unit_number) or type(expected.recipe) ~= "string"
-      or type(expected.circuit_enabled) ~= "boolean"
-      or (gate ~= false and (not exact_keys(gate, {signal=true, comparator=true, constant=true})
-        or type(gate.signal) ~= "string" or gate.signal == "" or not comparators[gate.comparator]
-        or type(gate.constant) ~= "number" or math.abs(gate.constant) == math.huge
-        or gate.constant ~= math.floor(gate.constant)))
-      or not exact_keys(requester, {entity=true, position=true, unit_number=true, groups=true})
-      or requester.entity ~= "requester-chest" or not positive_integer(requester.unit_number)
-      or not exact_keys(requester.position, {x=true, y=true})
-      or type(requester.position.x) ~= "number" or type(requester.position.y) ~= "number"
-      or type(requester.groups) ~= "table" then return "invalid_shape" end
-    local previous, group_count = nil, 0
-    for index, group in pairs(requester.groups) do
-      if not positive_integer(index) or index > #requester.groups
-        or type(group) ~= "string" or group == "" then return "invalid_groups" end
-      group_count = group_count + 1
-    end
-    if group_count ~= #requester.groups then return "invalid_groups" end
-    for _, group in ipairs(requester.groups) do
-      if previous and previous > group then return "invalid_groups" end
-      previous = group
+    if not validated then
+      local comparators = { ["<"]=true, [">"]=true, ["="]=true, ["≥"]=true,
+        ["≤"]=true, ["≠"]=true, [">="]=true, ["<="]=true, ["!="]=true }
+      if not exact_keys(expected, {unit_number=true, recipe=true, logistic_condition=true,
+        circuit_enabled=true, requester=true}, {loan_retarget=true, provider=true}) then return "invalid_shape" end
+      if not positive_integer(expected.unit_number) or type(expected.recipe) ~= "string"
+        or type(expected.circuit_enabled) ~= "boolean"
+        or (gate ~= false and (not exact_keys(gate, {signal=true, comparator=true, constant=true})
+          or type(gate.signal) ~= "string" or gate.signal == "" or not comparators[gate.comparator]
+          or type(gate.constant) ~= "number" or math.abs(gate.constant) == math.huge
+          or gate.constant ~= math.floor(gate.constant)))
+        or not exact_keys(requester, {entity=true, position=true, unit_number=true, groups=true})
+        or requester.entity ~= "requester-chest" or not positive_integer(requester.unit_number)
+        or not exact_keys(requester.position, {x=true, y=true})
+        or type(requester.position.x) ~= "number" or type(requester.position.y) ~= "number"
+        or type(requester.groups) ~= "table" then return "invalid_shape" end
+      local previous, group_count = nil, 0
+      for index, group in pairs(requester.groups) do
+        if not positive_integer(index) or index > #requester.groups
+          or type(group) ~= "string" or group == "" then return "invalid_groups" end
+        group_count = group_count + 1
+      end
+      if group_count ~= #requester.groups then return "invalid_groups" end
+      for _, group in ipairs(requester.groups) do
+        if previous and previous > group then return "invalid_groups" end
+        previous = group
+      end
+      cache.validated_shapes = cache.validated_shapes or {}
+      cache.validated_shapes[action] = "machine"
     end
     local entity = find_exact_entity(surface, force, action.entity, action.position)
     if not entity or not entity.valid then return "target_missing" end
@@ -681,10 +759,25 @@ local function configuration_precondition_error(surface, force, action)
           return "loan_supply_changed"
         end
       end
-      for _,source in pairs(surface.find_entities_filtered{type={"container", "logistic-container"}, force=force}) do
-        local inventory = source.get_inventory(defines.inventory.chest)
-        if inventory and inventory.get_item_count(item) > 0 then return "loan_supply_changed" end
+      cache.container_has_item = cache.container_has_item or {}
+      local has_item = cache.container_has_item[item]
+      if has_item == nil then
+        if not cache.containers then
+          cache.containers = surface.find_entities_filtered{type={"container", "logistic-container"}, force=force}
+        end
+        has_item = false
+        for _,source in pairs(cache.containers) do
+          if source.valid ~= false then
+            local inventory = source.get_inventory(defines.inventory.chest)
+            if inventory and inventory.get_item_count(item) > 0 then
+              has_item = true
+              break
+            end
+          end
+        end
+        cache.container_has_item[item] = has_item
       end
+      if has_item then return "loan_supply_changed" end
     end
     return nil
   end
@@ -900,6 +993,9 @@ end
 
 local function ensure_pole_wiring(surface, force, area)
   local poles = surface.find_entities_filtered({ type = "electric-pole", force = force, area = area })
+  if #poles < 2 then
+    return 0
+  end
   local reach_cache = {}
   local function reach(entity)
     local cached = reach_cache[entity.name]
@@ -908,21 +1004,59 @@ local function ensure_pole_wiring(surface, force, area)
     reach_cache[entity.name] = value
     return value
   end
+  local max_reach = 1
+  local pole_reaches = {}
+  for i = 1, #poles do
+    local p = poles[i]
+    if p.valid then
+      local r = reach(p)
+      pole_reaches[i] = r
+      if r > max_reach then max_reach = r end
+    end
+  end
+  local grid = {}
+  for i = 1, #poles do
+    local p = poles[i]
+    if p.valid then
+      local cx = math.floor(p.position.x / max_reach)
+      local cy = math.floor(p.position.y / max_reach)
+      local col = grid[cx]
+      if not col then col = {}; grid[cx] = col end
+      local bucket = col[cy]
+      if not bucket then bucket = {}; col[cy] = bucket end
+      bucket[#bucket + 1] = i
+    end
+  end
   local connected = 0
   for i = 1, #poles do
     local a = poles[i]
     if a.valid then
-      for j = i + 1, #poles do
-        local b = poles[j]
-        if b.valid and a.electric_network_id ~= b.electric_network_id then
-          local dx = a.position.x - b.position.x
-          local dy = a.position.y - b.position.y
-          local distance = math.sqrt(dx * dx + dy * dy)
-          if distance <= math.min(reach(a), reach(b)) then
-            local wire_a = a.get_wire_connector(defines.wire_connector_id.pole_copper, true)
-            local wire_b = b.get_wire_connector(defines.wire_connector_id.pole_copper, true)
-            if wire_a.connect_to(wire_b, false, defines.wire_origin.script) then
-              connected = connected + 1
+      local reach_a = pole_reaches[i]
+      local cx = math.floor(a.position.x / max_reach)
+      local cy = math.floor(a.position.y / max_reach)
+      for nx = cx - 1, cx + 1 do
+        local col = grid[nx]
+        if col then
+          for ny = cy - 1, cy + 1 do
+            local bucket = col[ny]
+            if bucket then
+              for _, j in ipairs(bucket) do
+                if j > i then
+                  local b = poles[j]
+                  if b.valid and a.electric_network_id ~= b.electric_network_id then
+                    local dx = a.position.x - b.position.x
+                    local dy = a.position.y - b.position.y
+                    local limit = reach_a < pole_reaches[j] and reach_a or pole_reaches[j]
+                    if (dx * dx + dy * dy) <= (limit * limit) then
+                      local wire_a = a.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+                      local wire_b = b.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+                      if wire_a.connect_to(wire_b, false, defines.wire_origin.script) then
+                        connected = connected + 1
+                      end
+                    end
+                  end
+                end
+              end
             end
           end
         end
@@ -1038,9 +1172,10 @@ local function execute_build_plan(authorization, build_plan)
   end
 
   -- Reject the entire submission before mutation when any guarded snapshot is stale.
+  local precondition_cache = {}
   for _, phase in ipairs(build_plan.phases) do
     for _, action in ipairs(phase.actions or {}) do
-      local failure = configuration_precondition_error(surface, force, action)
+      local failure = configuration_precondition_error(surface, force, action, precondition_cache)
       if failure then
         counts.attempted_entities = counts.attempted_entities + 1
         record_failure(phase, action, failure)
@@ -1101,19 +1236,20 @@ local function execute_build_plan(authorization, build_plan)
       end
     end
     local removals = collect_atomic_removals(surface, force, build_plan)
-    local planned_placements = {}
+    local planned_placements = new_planned_spatial_index()
     for _, phase in ipairs(build_plan.phases) do
       for _, action in ipairs(phase.actions or {}) do
         if action.action_type == "place_entity" or action.action_type == "place_ghost" then
           counts.attempted_placements = counts.attempted_placements + 1
+          local planned_entry = planned_placement_entry(action)
           local blocked = atomic_placement_blocked(surface, force, action, removals)
-          if atomic_planned_placement_blocked(action, planned_placements) then
+          if atomic_planned_placement_blocked(action, planned_placements, planned_entry) then
             blocked = true
           end
           if blocked then
             record_failure(phase, action, "atomic_footprint_blocked")
           end
-          table.insert(planned_placements, action)
+          add_planned_placement(planned_placements, planned_entry)
         end
       end
     end
@@ -1166,8 +1302,11 @@ local function execute_build_plan(authorization, build_plan)
           counts.failed_entities = counts.failed_entities + 1
           record_failure(phase, action, "configure_target_missing")
         else
-          local configure_error = configuration_precondition_error(surface, force, action)
-          if not configure_error then configure_error = configure_created_entity(existing, action) end
+          local configure_error = configuration_precondition_error(surface, force, action, precondition_cache)
+          if not configure_error then
+            configure_error = configure_created_entity(existing, action)
+            precondition_cache.container_has_item = nil
+          end
           local mismatch = configure_error or configuration_error(existing, action, direction)
           if mismatch then
             counts.failed_entities = counts.failed_entities + 1
@@ -1205,6 +1344,10 @@ local function execute_build_plan(authorization, build_plan)
         local attempted = "attempted" .. suffix
         counts[attempted] = counts[attempted] + 1
         local status, failure, created = place_entity_or_ghost(surface, force, action, position, direction, place_ghost)
+        if created or status == "already_present" then
+          precondition_cache.containers = nil
+          precondition_cache.container_has_item = nil
+        end
         local outcome = (failure and "failed" or status) .. suffix
         counts[outcome] = counts[outcome] + 1
         if failure then
@@ -1216,6 +1359,8 @@ local function execute_build_plan(authorization, build_plan)
           if entity.valid then
             entity.destroy()
             removed_entities = removed_entities + 1
+            precondition_cache.containers = nil
+            precondition_cache.container_has_item = nil
           end
         end
       end
@@ -1255,7 +1400,12 @@ commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with 
     return helpers.json_to_table(command.parameter or "")
   end)
   if not ok or type(payload) ~= "table" or type(payload.authorization) ~= "table" or type(payload.build_plan) ~= "table" then
-    game.print("BuildPlan error: payload must include authorization and build_plan")
+    local message = "BuildPlan error: payload must include authorization and build_plan"
+    if ok and type(payload) == "table" and payload.inline == true then
+      rcon.print("__RCON_JSON__:" .. helpers.table_to_json({ tick = game.tick, ok = false, error = message }))
+      return
+    end
+    game.print(message)
     return
   end
 
@@ -1280,5 +1430,11 @@ commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with 
   if run_ok and #result.placement_failures == 0 then
     json = json:gsub('"placement_failures":{}', '"placement_failures":[]')
   end
-  helpers.write_file("factorio_mod/layout_reports/layout_" .. game.tick .. ".json", json, false)
+  local inline = payload.inline == true
+  if inline then
+    rcon.print("__RCON_JSON__:" .. json)
+  end
+  if not inline or payload.write_file == true then
+    helpers.write_file("factorio_mod/layout_reports/layout_" .. game.tick .. ".json", json, false)
+  end
 end)

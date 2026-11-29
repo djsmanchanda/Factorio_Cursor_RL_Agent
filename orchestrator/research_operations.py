@@ -61,9 +61,113 @@ def _technology(report: Mapping, force: str, requested: str) -> dict:
     return dict(tech)
 
 
+_RESEARCH_BUNDLE_LUA = (
+    "local f=game.forces[FORCE];local s=game.surfaces[SURFACE];local req=REQ;"
+    "if not f or not s then rcon.print(helpers.table_to_json{error='unknown force or surface'}) return end;"
+    "local exact=f.technologies[req];local stem,lvl_s=req:match('^(.*)%-(%d+)$');"
+    "local req_lvl=lvl_s and tonumber(lvl_s) or nil;local t=nil;"
+    "if exact then t=exact;if t.prototype.max_level<=t.prototype.level then req_lvl=nil end "
+    "elseif stem and req_lvl then for name,tech in pairs(f.technologies) do local p=tech.prototype;"
+    "if (name==stem or name:match('^(.*)%-%d+$')==stem) and p.max_level>p.level and p.level<=req_lvl and req_lvl<=p.max_level then "
+    "if t then rcon.print(helpers.table_to_json{error='ambiguous technology: '..req}) return end;t=tech end end end;"
+    "if not t then rcon.print(helpers.table_to_json{error='unknown technology: '..req}) return end;"
+    "local function packs(tech) local out={};if tech then for _,ing in pairs(tech.research_unit_ingredients) do "
+    "if ing.amount>0 then out[ing.name]=(out[ing.name] or 0)+ing.amount end end end return out end;"
+    "local completed,state=false,'available';"
+    "if req_lvl==nil then completed=t.researched;state=completed and 'completed' or 'available' "
+    "elseif req_lvl<t.level then completed=true;state='completed' "
+    "elseif req_lvl>t.level then completed=false;state=(req_lvl==t.level+1 and t.prototype.max_level>t.prototype.level) and 'available' or 'future' "
+    "elseif t.researched then completed=true;state='completed' else completed=false;state='current' end;"
+    "local cur=f.current_research;local queue={};for _,qt in ipairs(f.research_queue) do queue[#queue+1]=qt.name end;"
+    "local function in_qc(cname) if cur and cur.name==cname then return true end;"
+    "for _,qn in ipairs(queue) do if qn==cname then return true end end return false end;"
+    "local opts={};if t.enabled then local tp=t.prototype;"
+    "if tp.max_level>tp.level and t.level<tp.max_level then local ts=t.name:match('^(.*)%-%d+$');"
+    "if ts then if not t.researched then "
+    "opts[#opts+1]={technology=ts..'-'..t.level,canonical_name=t.name,state=(in_qc(t.name) and 'running' or 'available'),"
+    "current_level=t.level,max_level=tp.max_level,science_packs=packs(t)} else "
+    "opts[#opts+1]={technology=ts..'-'..(t.level+1),canonical_name=t.name,state='available',"
+    "current_level=t.level,max_level=tp.max_level,science_packs=packs(t)} end end "
+    "elseif not t.researched then "
+    "opts[#opts+1]={technology=t.name,canonical_name=t.name,state='available',"
+    "current_level=t.level,max_level=tp.max_level,science_packs=packs(t)} end end;"
+    "local snames={};for k,v in pairs(defines.entity_status) do snames[v]=k end;"
+    "local sc,inv,total,working={},{},0,0;"
+    "for _,lab in pairs(s.find_entities_filtered{type='lab',force=f}) do if lab.valid then total=total+1;"
+    "local ok_s,st=pcall(function() return lab.status end);"
+    "local stname=(ok_s and st~=nil and snames[st]) or 'unknown';"
+    "sc[stname]=(sc[stname] or 0)+1;if stname=='working' then working=working+1 end;"
+    "local li=lab.get_inventory(defines.inventory.lab_input);"
+    "if li and li.valid~=false then for _,item in ipairs(li.get_contents()) do "
+    "if item.count>0 then inv[item.name]=(inv[item.name] or 0)+item.count end end end end end;"
+    "local tick=game.tick;"
+    "rcon.print(helpers.table_to_json{"
+    "research={ok=true,tick=tick,force=f.name,current_research=cur and cur.name or nil,"
+    "research_progress=f.research_progress or 0,research_queue=queue,science_packs=packs(cur),"
+    "technology={name=t.name,canonical_name=t.name,requested_name=req,requested_level=req_lvl,"
+    "current_level=t.level,prototype_level=t.prototype.level,max_level=t.prototype.max_level,"
+    "researched=t.researched,enabled=t.enabled,target_completed=completed,state=state,"
+    "research_unit_count=t.research_unit_count,science_packs=packs(t)}},"
+    "science={schema_version='1.0.0',ok=true,tick=tick,surface=s.name,force=f.name,"
+    "research={current=cur and cur.name or nil,progress=f.research_progress or 0,queue=queue,"
+    "current_science_packs=packs(cur),current_research_unit_count=cur and cur.research_unit_count or 0},"
+    "labs={total=total,working=working,status_counts=sc,input_inventory=inv,entries={}}},"
+    "options={ok=true,tick=tick,force=f.name,research_queue=queue,options=opts},"
+    "capacity={tick=tick,force=f.name,canonical=t.name,unit_energy=t.research_unit_energy,"
+    "lab_speed=prototypes.entity.lab.get_researching_speed('normal'),speed_bonus=f.laboratory_speed_modifier}"
+    "})"
+)
+
+
+def _normalize_research_bundle(bundle: Mapping) -> dict:
+    """Normalize empty Lua tables decoded as dicts for known list fields."""
+    if bundle.get("error"):
+        return {"error": str(bundle["error"])[:240]}
+    out = dict(bundle)
+    research = dict(out.get("research") or {})
+    if research.get("research_queue") == {}:
+        research["research_queue"] = []
+    out["research"] = research
+    science = dict(out.get("science") or {})
+    sci_res = dict(science.get("research") or {})
+    if sci_res.get("queue") == {}:
+        sci_res["queue"] = []
+    science["research"] = sci_res
+    labs = dict(science.get("labs") or {})
+    if labs.get("entries") == {}:
+        labs["entries"] = []
+    science["labs"] = labs
+    out["science"] = science
+    options = dict(out.get("options") or {})
+    if options.get("options") == {}:
+        options["options"] = []
+    if options.get("research_queue") == {}:
+        options["research_queue"] = []
+    out["options"] = options
+    return out
+
+
 def collect_research_reports(bridge, *, surface: str, force: str, requested: str) -> dict:
-    """Read existing GameBridge reports; the caller supplies a later world tick for freshness."""
+    """Read research reports via inline bundle, 1-call Lua RCON fallback, or legacy file reports."""
     try:
+        bundle_fn = getattr(bridge, "research_bundle_inline", None)
+        if callable(bundle_fn):
+            bundle = bundle_fn(surface=surface, force=force, technology=requested)
+            if bundle is not None:
+                return _normalize_research_bundle(bundle)
+        if hasattr(bridge, "command"):
+            lua = (
+                f"local FORCE={json.dumps(force)};local SURFACE={json.dumps(surface)};"
+                f"local REQ={json.dumps(requested)};{_RESEARCH_BUNDLE_LUA}"
+            )
+            raw = live_base.run_silent_command(bridge, lua).strip()
+            if raw:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    if parsed.get("error"):
+                        return {"error": str(parsed["error"])[:240]}
+                    if {"research", "science", "options", "capacity"} <= parsed.keys():
+                        return _normalize_research_bundle(parsed)
         reports = {"research": load_json(bridge.research_status(force=force, technology=requested)),
                 "science": load_json(bridge.science_status(surface, force)),
                 "options": load_json(bridge.research_options(force=force))}
@@ -213,7 +317,7 @@ def _physical_lab_plan(session, packet, previous, packs):
         # The first packet's four input routes need two approach tiles outside
         # the lab rectangle. Extensions may join the previous packet directly.
         apron = 0 if previous else 2
-        anchors = [(near[0] - apron + dx, near[1] + dy) for dx, dy in ((0, 0), (12, 0), (0, 12), (0, -12))]
+        anchors = [(near[0] - apron + dx, near[1] + dy) for dx, dy in ((0, 0), (12, 0), (15, 0), (0, 12), (0, -12))]
         sites = live_base.find_clear_areas(c, "nauvis", anchors, amount * 3 + apron, 9,
                                           avoid_resources=True, resource_clearance=5)
         origins = list(dict.fromkeys((round(x) + apron, round(y)) for x, y in filter(None, sites.values())))
@@ -233,6 +337,7 @@ def _physical_lab_plan(session, packet, previous, packs):
 
 def _route_lab_packet(client, packet, previous, sources, origin):
     from orchestrator.stage_transport import plan_new_belt_link
+    from planners.belt_bridge import DIRECTION_VECTORS
     from planners.research_labs import PACK_LANES, belt_lab_row, lab_lane_connection, lane_head, validate_belt_lab_packet
 
     old_sources = packet.get("sources", {})
@@ -249,7 +354,22 @@ def _route_lab_packet(client, packet, previous, sources, origin):
         entrances = [{"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
                       "position": {"x": head_x - distance, "y": lane_head(origin, other)[1]}}
                      for other in PACK_LANES if other != pack for distance in (1, 2)]
-        reserved = [all_lanes, *plan["phases"][1:], {"name": "lab_lane_entrances", "actions": entrances}]
+        # Reserve each sibling lane's (source, source + 1) discharge corridor so off-axis
+        # routes expanding past obstacles route around rather than crowding adjacent outlets.
+        exits = []
+        for other in sources.keys() - old_sources.keys():
+            if other == pack:
+                continue
+            _, other_start, other_dir = lab_lane_connection(other, sources[other], previous)
+            if other_start == lane_head(origin, other):
+                continue
+            dx, dy = DIRECTION_VECTORS[other_dir]
+            for distance in (0, 1):
+                exits.append({"action_type": "place_ghost", "entity": "transport-belt", "direction": other_dir,
+                              "position": {"x": other_start[0] + dx * distance,
+                                           "y": other_start[1] + dy * distance}})
+        reserved = [all_lanes, *plan["phases"][1:], {"name": "lab_lane_entrances", "actions": entrances},
+                    {"name": "lab_lane_exits", "actions": exits}]
         kwargs = dict(destination=(head_x - 1, head_y), heading="east", owner=packet["id"],
                       reserved_plan={"phases": reserved}, max_search_nodes=48000)
         _, start, direction = lab_lane_connection(pack, sources[pack], previous)
@@ -390,7 +510,7 @@ def observe_owned_belt_labs(session, packs):
 
 def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     """One funded, persisted lab packet; retries reconcile the same geometry."""
-    from planners.research_labs import BELT_LAB_PHASE, PACK_LANES, logistic_lab_row
+    from planners.research_labs import BELT_LAB_PHASE, LAB_PACKET_MAX, PACK_LANES, logistic_lab_row
     from orchestrator import autonomous_builder as ab
     from orchestrator.construction_coverage import (
         _await_bot_built_infrastructure, _construction_ghost_diagnostics,
@@ -446,7 +566,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
             save()
     new_packet = None
     if packet is None and committed < owned_target:
-        amount = min(6, owned_target - committed)
+        amount = min(LAB_PACKET_MAX, owned_target - committed)
         owner_prefix = "belt_research_labs" if physical else "research_labs"
         packet = {"count": amount, "id": f"{owner_prefix}_{committed}"}
         if physical:

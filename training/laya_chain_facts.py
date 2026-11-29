@@ -10,8 +10,13 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 
-from orchestrator.intermediate_scaling import promoted_line_machine_count, supports_shared_intermediate
-from planners.recipe_data import LINE_RECIPES
+from orchestrator.intermediate_scaling import (
+    PROMOTED_LINE_MIN_MACHINES,
+    output_per_machine,
+    promoted_line_machine_count,
+    supports_shared_intermediate,
+)
+from planners.recipe_data import BELT_TIERS, LINE_RECIPES, machine_ingredient_rates
 from training.laya_factory_status import machine_rate, observed_recipes
 
 
@@ -328,11 +333,26 @@ def _repeated_shortages(facts: Mapping, previous: Mapping | None) -> dict:
     return counts
 
 
-def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Mapping | None,
-                                   samples: list, stock: Mapping, loans: list | None) -> dict:
+_READY_PRODUCER_STATUSES = frozenset({
+    "working", "normal", "full_output", "waiting_for_space_in_destination", "disabled_by_control_behavior",
+})
+
+
+def _machine_identity_key(machine: Mapping) -> tuple[str | None, str | None, tuple[float, float]] | None:
+    position = machine.get("position")
+    if isinstance(position, Mapping) and "x" in position and "y" in position:
+        return (machine.get("recipe"), machine.get("name"), (position["x"], position["y"]))
+    return None
+
+
+def _evaluate_shared_intermediate_candidates(
+    board: Mapping, facts: Mapping, previous: Mapping | None,
+    samples: list, stock: Mapping, loans: list | None,
+    *, exclude_machines: frozenset = frozenset(),
+) -> tuple[dict, dict]:
     if ((facts.get("surface"), facts.get("force")) != ("nauvis", "player")
             or type(facts.get("tick")) is not int or not isinstance(facts.get("machines"), list)):
-        return {}
+        return {}, {}
     recipes = observed_recipes(facts)
     rates = _sustained_crafts(samples)
     starving = _repeated_shortages(facts, previous)
@@ -344,6 +364,8 @@ def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Map
     needs = {need["item"]: need for need in board.get("needs", ())}
     by_recipe = defaultdict(list)
     for machine in facts["machines"]:
+        if exclude_machines and _machine_identity_key(machine) in exclude_machines:
+            continue
         by_recipe[machine.get("recipe")].append(machine)
     consumers = defaultdict(dict)
     for name in sorted(needs.keys() | rates.keys() | {name for rows in starving.values() for name in rows}):
@@ -363,7 +385,13 @@ def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Map
             if planned or observed or repeated:
                 consumers[item][name] = {"planned_required_per_s": planned or None,
                     "observed_craft_draw_per_s": observed or None, "repeatedly_starved_machines": repeated}
-    candidates = {}
+    express_spec = recipes.get("express-transport-belt")
+    express_disabled = (
+        isinstance(express_spec, Mapping)
+        and express_spec.get("enabled") is False
+        and stock.get("express-transport-belt", 0) <= 0
+    )
+    candidates, blocked = {}, {}
     for item, rows in consumers.items():
         spec, recipe = LINE_RECIPES[item], recipes.get(item) or {}
         if (recipe.get("enabled") is not True or not recipe.get("arithmetic_supported")
@@ -382,9 +410,69 @@ def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Map
         over_capacity = capacity is not None and draw > capacity + 1e-9
         if not over_capacity and not (repeated and saturated):
             continue
+        minimum_machines = promoted_line_machine_count(item, draw, saturated=True)
+        effective_machines = max(PROMOTED_LINE_MIN_MACHINES, minimum_machines)
+        upstream_item = spec["ingredients"][0]
+        required_upstream = machine_ingredient_rates(item, effective_machines)[0]
+        upstream_recipe = recipes.get(upstream_item)
+        available_upstream: float | None = None
+        if isinstance(upstream_recipe, Mapping) and upstream_recipe.get("arithmetic_supported"):
+            if upstream_recipe.get("enabled") is False:
+                blocked[item] = {
+                    "reason": "upstream_disabled", "upstream_item": upstream_item,
+                    "required_upstream_per_s": required_upstream, "available_upstream_per_s": 0.0,
+                    "minimum_machines": minimum_machines,
+                }
+                continue
+            upstream_rates = [
+                machine_rate(m["name"], upstream_item, upstream_recipe)
+                for m in by_recipe[upstream_item]
+                if m.get("status") in _READY_PRODUCER_STATUSES
+            ]
+            available_upstream = None if None in upstream_rates else sum(upstream_rates)
+            if available_upstream is not None and available_upstream + 1e-9 < required_upstream:
+                blocked[item] = {
+                    "reason": "needs_extend", "upstream_item": upstream_item,
+                    "required_upstream_per_s": required_upstream,
+                    "available_upstream_per_s": available_upstream,
+                    "minimum_machines": minimum_machines,
+                }
+                continue
+        single_lane_output = 2 * output_per_machine(item) * effective_machines
+        if express_disabled and max(required_upstream, single_lane_output) > BELT_TIERS["fast-transport-belt"]:
+            blocked[item] = {
+                "reason": "express_belt_locked", "upstream_item": upstream_item,
+                "required_upstream_per_s": required_upstream,
+                "available_upstream_per_s": available_upstream,
+                "required_belt_capacity_per_s": max(required_upstream, single_lane_output),
+                "minimum_machines": minimum_machines,
+            }
+            continue
         candidates[item] = {"consumers": rows, "required_per_s": draw or None,
             "standing_nominal_capacity_per_s": capacity,
             "measured_force_consumption_per_s": needs.get(item, {}).get("consumed_per_s"),
-            "minimum_machines": promoted_line_machine_count(item, draw, saturated=True),
+            "minimum_machines": minimum_machines,
+            "upstream_item": upstream_item,
+            "required_upstream_per_s": required_upstream,
+            "available_upstream_per_s": available_upstream,
             "evidence_tick": facts["tick"], "surface": facts["surface"], "force": facts["force"]}
+    return candidates, blocked
+
+
+def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Mapping | None,
+                                   samples: list, stock: Mapping, loans: list | None, *,
+                                   exclude_machines: frozenset = frozenset()) -> dict:
+    candidates, _ = _evaluate_shared_intermediate_candidates(
+        board, facts, previous, samples, stock, loans, exclude_machines=exclude_machines,
+    )
     return candidates
+
+
+def shared_intermediate_upstream_blocks(board: Mapping, facts: Mapping, previous: Mapping | None,
+                                        samples: list, stock: Mapping, loans: list | None, *,
+                                        exclude_machines: frozenset = frozenset()) -> dict:
+    """Expose shared-row candidates gated on upstream plate extension or express-belt research."""
+    _, blocked = _evaluate_shared_intermediate_candidates(
+        board, facts, previous, samples, stock, loans, exclude_machines=exclude_machines,
+    )
+    return blocked

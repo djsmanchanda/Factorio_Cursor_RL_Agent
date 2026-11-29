@@ -184,6 +184,16 @@ local function encode_report(report)
   return json
 end
 
+local function emit_report(path, json, payload)
+  local inline = type(payload) == "table" and payload.inline == true
+  if inline then
+    rcon.print("__RCON_JSON__:" .. json)
+  end
+  if not inline or (type(payload) == "table" and payload.write_file == true) then
+    helpers.write_file(path, json, false)
+  end
+end
+
 commands.add_command(
   "science_status",
   "Export read-only lab and research status. Parameter: JSON {surface,force}.",
@@ -210,10 +220,17 @@ commands.add_command(
       end
     end
 
-    helpers.write_file(
+    emit_report(
       REPORT_DIRECTORY .. "science_status_" .. game.tick .. ".json",
       encode_report(report),
-      false
+      payload
     )
   end
 )
+
+return {
+  build_status = build_status,
+  encode_report = encode_report,
+  emit_report = emit_report,
+  NULL_CURRENT_SENTINEL = NULL_CURRENT_SENTINEL,
+}

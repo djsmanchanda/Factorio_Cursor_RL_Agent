@@ -383,6 +383,8 @@ class _FakeMod:
                       "science_packs": NIGHT_VISION["science_packs"]}
             report = {"ok": True, "tick": self.tick, "force": "player", "research_queue": [], "options": [option]}
             path = reports / "research_reports" / f"research_options_{self.tick}.json"
+        elif name == "/research_bundle":
+            return 'Unknown command "research_bundle"'
         elif name == "/sc":
             return json.dumps({"tick": self.tick, "force": "player", "canonical": "night-vision-equipment",
                                "unit_energy": 900, "lab_speed": 1, "speed_bonus": 2.5})

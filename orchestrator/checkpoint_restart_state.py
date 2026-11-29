@@ -36,7 +36,10 @@ _IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z", re.ASCII)
 _INVOCATION_FILE = re.compile(r"[0-9a-f]{32}\.json\Z", re.ASCII)
 _DISTRICT_FILE = re.compile(r"[0-9a-f]{16}\.json\Z", re.ASCII)
 _DIRECTORY_ROLES = {'bootstrap_district', 'operation_invocations'}
-_OPTIONAL_V5_ROLES = {"mall_overflow", "scale_oil", "dedicated_science", "science_feedstocks", "belt_research_labs"}
+_OPTIONAL_V5_ROLES = {
+    "mall_overflow", "scale_oil", "dedicated_science",
+    "science_feedstocks", "belt_research_labs", "shared_intermediates",
+}
 #: Snapshot fields added after bundles were already captured: absent means "not observed" (None).
 #: Export omits them while None so a restored older bundle re-exports byte-identically.
 #: ``c5_ledger`` is not an observation: C5's state over history trimmed before the first sample.
@@ -81,6 +84,7 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
             "belt_research_labs": material.with_suffix(".belt-research-labs.json"),
             "dedicated_science": Path(script_output) / "dedicated-science" / episode_id / "nauvis-player.json",
             "science_feedstocks": Path(script_output) / "science-feedstocks" / episode_id / "nauvis-player.json",
+            "shared_intermediates": Path(script_output) / "shared-intermediates" / episode_id / "nauvis-player.json",
             "bootstrap_work": logs / "deterministic-bootstrap-work" / f"{episode_id}.json",
             "bootstrap_district": logs / "deterministic-bootstrap-districts" / episode_id,
             "loan_gate_retries": retry_path(script_output, episode_id),
@@ -115,6 +119,7 @@ def _files(path: Path, role: str) -> list[Path]:
 def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
     from orchestrator.operation_invocations import plan_sha256
     from planners.plan_validation import validate_build_plan
+    from planners.research_labs import LAB_PACKET_MAX
 
     record = json.loads(data)
     if not isinstance(record, dict) or set(record) != {"baseline_labs", "packets"}:
@@ -128,7 +133,7 @@ def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
         if not isinstance(packet, dict):
             raise ValueError("Invalid owned research lab packet")
         count, plan = packet.get("count"), packet.get("plan")
-        if (type(count) is not int or not 1 <= count <= 6
+        if (type(count) is not int or not 1 <= count <= LAB_PACKET_MAX
                 or packet.get("id") != f"{prefix}_{committed}"
                 or type(packet.get("complete", False)) is not bool
                 or not isinstance(plan, dict)
@@ -193,6 +198,9 @@ def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> Non
     elif role == "science_feedstocks":
         from orchestrator.science_feedstocks import decode_feedstock_record
         decode_feedstock_record(data, episode_id)
+    elif role == "shared_intermediates":
+        from orchestrator.stage_transport import decode_shared_intermediates_record
+        decode_shared_intermediates_record(data, episode_id)
     elif role == "mall_overflow":
         _validate_mall_overflow(data, episode_id)
     elif role == "scale_oil":

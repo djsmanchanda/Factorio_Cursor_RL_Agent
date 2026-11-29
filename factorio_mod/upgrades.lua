@@ -190,22 +190,43 @@ local function execute_upgrades(authorization, upgrade_plan, surface, force)
   return results
 end
 
+local function wants_inline_parameter(raw)
+  if type(raw) ~= "string" or raw == "" then return false end
+  local ok, decoded = pcall(helpers.json_to_table, raw)
+  return ok and type(decoded) == "table" and decoded.inline == true
+end
+
+local function emit_inline_error(message)
+  rcon.print("__RCON_JSON__:" .. helpers.table_to_json({
+    tick = game.tick, ok = false, error = message,
+  }))
+end
+
 commands.add_command("execute_upgrade_plan", "Execute authorized bot-driven entity upgrades.", function(command)
   local payload, err = command_support.parse_authorized_payload(
     command.parameter, "Upgrade", "upgrade_plan", "actions", "UpgradePlan must include actions"
   )
   if err then
+    if wants_inline_parameter(command.parameter) then
+      emit_inline_error("Upgrade error: " .. err)
+      return
+    end
     command_support.feedback(command, "Upgrade error: " .. err)
     return
   end
 
+  local inline = payload.inline == true
   local surface = payload.surface and game.surfaces[payload.surface] or nil
   local force = payload.force and game.forces[payload.force] or nil
   if payload.surface and not surface then
-    error("Unknown upgrade surface: " .. tostring(payload.surface))
+    local msg = "Unknown upgrade surface: " .. tostring(payload.surface)
+    if inline then emit_inline_error(msg); return end
+    error(msg)
   end
   if payload.force and not force then
-    error("Unknown upgrade force: " .. tostring(payload.force))
+    local msg = "Unknown upgrade force: " .. tostring(payload.force)
+    if inline then emit_inline_error(msg); return end
+    error(msg)
   end
   surface = surface or get_or_create_sandbox_surface()
   force = force or get_or_create_planner_force()
@@ -218,6 +239,10 @@ commands.add_command("execute_upgrade_plan", "Execute authorized bot-driven enti
 
   if not ok then
     local message = "Upgrade error: " .. tostring(results)
+    if inline then
+      emit_inline_error(message)
+      return
+    end
     command_support.feedback(command, message)
     return
   end
@@ -230,8 +255,15 @@ commands.add_command("execute_upgrade_plan", "Execute authorized bot-driven enti
   }
 
   local json = helpers.table_to_json(report)
-  local path = "factorio_mod/execution_reports/upgrade_report_" .. game.tick .. ".json"
-  helpers.write_file(path, json, false)
-
-  command_support.feedback(command, "Upgrade report written to script-output/" .. path)
+  if #results == 0 then
+    json = json:gsub('"actions":{}', '"actions":[]')
+  end
+  if inline then
+    rcon.print("__RCON_JSON__:" .. json)
+  end
+  if not inline or payload.write_file == true then
+    local path = "factorio_mod/execution_reports/upgrade_report_" .. game.tick .. ".json"
+    helpers.write_file(path, json, false)
+    command_support.feedback(command, "Upgrade report written to script-output/" .. path)
+  end
 end)

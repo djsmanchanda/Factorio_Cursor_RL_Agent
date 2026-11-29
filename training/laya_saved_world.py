@@ -322,6 +322,17 @@ class SavedWorldAdapter:
         self._cached_catalog_sig: str | None = None
         self._cached_recipe_observations: dict | None = None
         self._cached_product_items: list[str] | None = None
+        self._prepared_lua_key: str | None = None
+        self._prepared_lua_body: str = ""
+
+    def _stripped_lua_source(self) -> str:
+        source = self.lua_source
+        if getattr(self, "_prepared_lua_key", None) != source:
+            self._prepared_lua_body = " ".join(
+                line.split("--", 1)[0] for line in source.splitlines()
+            )
+            self._prepared_lua_key = source
+        return self._prepared_lua_body
 
     def observe_speed(self) -> str:
         """Read game speed back over RCON; 'unknown' on failure (never fails the run)."""
@@ -377,7 +388,6 @@ class SavedWorldAdapter:
         return self._query(survey_terrain=False)
 
     def _query(self, *, survey_terrain: bool, candidates=None, inspect=None):
-        verify_instance(self.root, runtime=self.runtime)
         centers = self.quad_centers() if survey_terrain else None
         name = f"laya_saved_world/{uuid.uuid4().hex}.json"
         cached_sig = getattr(self, "_cached_catalog_sig", None)
@@ -392,15 +402,17 @@ class SavedWorldAdapter:
             payload["cached_catalog_sig"] = cached_sig
             payload["cached_product_items"] = cached_products
         request = json.dumps(payload, separators=(",", ":"))
-        source = self.lua_source
+        strip_fn = getattr(self, "_stripped_lua_source", None)
+        source = (
+            strip_fn()
+            if callable(strip_fn)
+            else " ".join(line.split("--", 1)[0] for line in self.lua_source.splitlines())
+        )
         # JSON is a Lua string via a long-bracket delimiter absent from JSON.
         delimiter = "="
         while f"]{delimiter}]" in request:
             delimiter += "="
         body = f"local request=helpers.json_to_table([{delimiter}[{request}]{delimiter}]); " + source
-        # Strip comments before joining lines; Lua comments otherwise swallow
-        # the rest of the RCON command, including the protected call's closure.
-        body = " ".join(line.split("--", 1)[0] for line in body.splitlines())
         lua = f'local ok,value=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and value or nil,error=not ok and tostring(value) or nil}}),false); rcon.print("saved-world-report")'
         live_base.run_silent_command(self.bridge, lua)
         report_path = self.bridge.script_output / name
@@ -464,7 +476,6 @@ class SavedWorldAdapter:
     def advance(self, ticks):
         if not isinstance(ticks, int) or not 1 <= ticks <= 18000:
             raise SavedWorldError("step must be 1..18000 ticks")
-        verify_instance(self.root, runtime=self.runtime)
         start = self.query()["tick"]
         live_base.run_silent_command(self.bridge, f"game.tick_paused=true; game.speed=16; game.ticks_to_run={ticks}")
         deadline = time.monotonic() + max(30, ticks / 60)

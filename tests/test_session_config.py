@@ -46,7 +46,10 @@ def _session(tmp_path, name: str, operation=None, **enabled) -> DeterministicSes
 
 def test_defaults_match_head_and_every_builder_lever_has_a_module_fallback():
     config = OperationSessionConfig()
-    assert dataclasses.asdict(config) == {**dict.fromkeys(HEAD_LEVERS, False), **MAIN_SEMANTICS_DEFAULTS}
+    assert dataclasses.asdict(config) == {
+        **dict.fromkeys(HEAD_LEVERS, False), **MAIN_SEMANTICS_DEFAULTS,
+        "fast_execution": False, "game_speed": 1.0,
+    }
     assert config.main_behaviors() == frozenset()
     assert DeterministicSession.__new__(DeterministicSession).config == config
     assert all(getattr(Settings(), f"ops_{lever}") is False for lever in HEAD_LEVERS)

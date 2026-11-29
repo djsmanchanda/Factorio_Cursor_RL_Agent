@@ -67,7 +67,9 @@ def main(argv=None) -> int:
     p.add_argument("--measure-ticks", type=int, default=1800)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--stepped", action="store_true", help="Paused fixed-tick stepping instead of live play")
-    p.add_argument("--speed", type=float, default=1.0, help="Live game speed")
+    p.add_argument("--speed", type=float, help="Live game speed (default 1.0)")
+    p.add_argument("--fast-execution", action="store_true", default=None,
+                   help="Yield asynchronous deterministic operations between decisions")
     p.add_argument("--no-helper", action="store_true", help="Skip the post-run Laya Helper review")
     p.add_argument("--actions", choices=["geometry", "deterministic"], default="geometry",
                    help="deterministic: Laya chooses among the deterministic runtime's operations "
@@ -141,18 +143,24 @@ def main(argv=None) -> int:
         p.error("decisions must be >= 0 (0 = no limit) and measure ticks 300..18000")
     variant = load_variant(args.variant)
     settings, policy_options, runtime = apply_variant(variant)
+    fast_execution = runtime.get("fast_execution", settings.fast_execution) if args.fast_execution is None else args.fast_execution
+    if not isinstance(fast_execution, bool):
+        p.error("fast_execution must be a bool")
     settings = dataclasses.replace(settings, until_phase=args.until_phase or settings.until_phase,
                                    max_game_ticks=args.max_game_ticks or settings.max_game_ticks,
                                    research_target=args.research_target,
                                    research_progressive=not args.fixed_science_target,
                                    research_sustain_ticks=args.research_sustain_ticks,
-                                   max_wall_seconds=args.max_wall_seconds)
+                                   max_wall_seconds=args.max_wall_seconds, fast_execution=fast_execution)
     if ops_resume:
         saved_settings = Settings(**ops_resume["settings"])
         if ((args.max_game_ticks is not None and args.max_game_ticks != saved_settings.max_game_ticks)
                 or (args.max_wall_seconds is not None and args.max_wall_seconds != saved_settings.max_wall_seconds)
-                or (args.research_target is not None and args.research_target != saved_settings.research_target)):
-            p.error("ops recovery cannot reset or replace its frozen objective/budgets")
+                or (args.research_target is not None and args.research_target != saved_settings.research_target)
+                or (args.fast_execution is not None and args.fast_execution != saved_settings.fast_execution)
+                or (args.speed is not None and saved_settings.game_speed is not None
+                    and args.speed != saved_settings.game_speed)):
+            p.error("ops recovery cannot replace its frozen objective, budgets or execution settings")
         settings = saved_settings
         if args.decisions and args.decisions != ops_resume["decision_limit"]:
             p.error("ops recovery cannot replace its cumulative decision budget")
@@ -167,7 +175,13 @@ def main(argv=None) -> int:
         p.error("research requires deterministic actions and a sustain window >=300 ticks")
     if args.actions != "deterministic" and (settings.mall_loan_reconciliation or settings.decision_wait_schedule != "off"):
         p.error("loan reconciliation and decision wait schedules require deterministic actions")
-    speed = float(runtime.get("speed", args.speed))
+    if settings.fast_execution and (args.actions != "deterministic" or args.stepped):
+        p.error("fast execution requires live deterministic actions")
+    speed = settings.game_speed
+    if speed is None:
+        speed = float(runtime.get("speed", 1.0 if args.speed is None else args.speed))
+    if args.actions == "deterministic" and not args.stepped and not ops_resume:
+        settings = dataclasses.replace(settings, game_speed=speed)
     tag = {"variant_id": variant["variant_id"], "variant_hash": variant_hash(variant), "experiment": args.experiment}
     try:
         if ops_resume:

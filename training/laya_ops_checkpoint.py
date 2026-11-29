@@ -167,6 +167,10 @@ def restore_session(session, state):
         session._evaluator.reached = set(state["accepted"])
 
 
+_OWNED_CONTEXT_ROLES = ("scale_oil", "oil_transaction", "dedicated_science", "science_feedstocks",
+                        "belt_research_labs", "shared_intermediates")
+
+
 def _sidecars(root, episode_id):
     # Register authoritative state only, never credentials or stale report exports.
     from orchestrator.checkpoint_restart_state import _no_symlinks, _read_sidecars, sidecar_registry
@@ -179,13 +183,14 @@ def _sidecars(root, episode_id):
                 yield p
     # Transfer the bounded invocation journal and any owned additive oil intent.
     journal, scale = registry["operation_invocations"], registry["scale_oil"]
-    roles = {role: registry[role] for role in ("operation_invocations", "scale_oil", "dedicated_science", "science_feedstocks", "belt_research_labs")}
+    roles = {role: registry[role] for role in ("operation_invocations", *_OWNED_CONTEXT_ROLES)
+             if role != "oil_transaction"}
     if scale.exists():
         roles["oil_transaction"] = registry["oil_transaction"]
     entries = _read_sidecars(roles, episode_id)
     for name in entries["operation_invocations"]:
         yield journal / name
-    for role in ("scale_oil", "oil_transaction", "dedicated_science", "science_feedstocks", "belt_research_labs"):
+    for role in _OWNED_CONTEXT_ROLES:
         if entries.get(role):
             yield registry[role]
     # Gate repair budgets are durable episode state, never Python cache state.
@@ -350,7 +355,7 @@ def restore_context(bundle, root):
     registry = sidecar_registry(root / "server/script-output", episode)
     journal = registry["operation_invocations"]
     retry = registry["loan_gate_retries"]
-    owned = {registry[role]: role for role in ("scale_oil", "oil_transaction", "dedicated_science", "science_feedstocks", "belt_research_labs")}
+    owned = {registry[role]: role for role in _OWNED_CONTEXT_ROLES}
     if (_files(journal, 'operation_invocations') or _files(retry, 'loan_gate_retries')
             or any(_files(path, role) for path, role in owned.items() if role != "oil_transaction")):
         raise ValueError('restore would replace existing controller context')

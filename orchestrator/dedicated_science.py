@@ -32,6 +32,8 @@ from planners.recipe_data import (
 )
 
 SURFACE, FORCE = "nauvis", "player"
+DEDICATED_PACKET_MAX = 12
+EXPANSION_APRON_SLICES = 4
 PACKS = (*MINING_PRODUCTIVITY_PACKS, "military-science-pack")
 ROW_ENTITIES = {
     "assembling-machine-1",
@@ -161,14 +163,28 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
         ):
             raise ValueError("Invalid dedicated science row")
         count = 0
+        seg_origin = tuple(row["origin"])
+        seg_count = 0
+        seen_origins = {seg_origin}
         for index, packet in enumerate(row["packets"]):
+            allowed_keys = {"plan", "count", "ack"} | ({"origin"} if index > 0 else set())
             if (
                 not isinstance(packet, dict)
-                or set(packet) != {"plan", "count", "ack"}
+                or not {"plan", "count", "ack"} <= set(packet) <= allowed_keys
                 or type(packet["count"]) is not int
-                or not 1 <= packet["count"] <= 6
+                or not 1 <= packet["count"] <= DEDICATED_PACKET_MAX
             ):
                 raise ValueError("Invalid dedicated science packet")
+            if "origin" in packet:
+                if (
+                    not _point(packet["origin"])
+                    or not all(type(n) is int for n in packet["origin"])
+                    or tuple(packet["origin"]) in seen_origins
+                ):
+                    raise ValueError("Invalid dedicated science continuation origin")
+                seg_origin = tuple(packet["origin"])
+                seg_count = 0
+                seen_origins.add(seg_origin)
             plan = packet["plan"]
             if (
                 not isinstance(plan, dict)
@@ -211,17 +227,33 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
                     raise ValueError("Invalid underground endpoint role")
                 if a["entity"].endswith(("inserter", "belt", "splitter")) and "direction" not in a:
                     raise ValueError("Physical transport needs a heading")
-            x, y = row["origin"]
-            expected = [(x + MACHINE_WIDTH * i + 1.5, y + 3.5) for i in range(count, count + packet["count"])]
+            sx, sy = seg_origin
+            expected = [(sx + MACHINE_WIDTH * i + 1.5, sy + 3.5) for i in range(seg_count, seg_count + packet["count"])]
             if machines != expected:
                 raise ValueError("Dedicated science geometry does not own its machines")
             phase_names = [p["name"] for p in plan["phases"]]
-            if index == 0 and (
+            if "origin" in packet:
+                expected_bridges = {"bridge_main", "bridge_output"} | (
+                    {"bridge_aux"} if len(row["sources"]) == 3 else set()
+                )
+                if (
+                    phase_names[:1] != ["row"]
+                    or len(phase_names[1:]) != len(expected_bridges)
+                    or set(phase_names[1:]) != expected_bridges
+                    or any(
+                        a["entity"] not in {"transport-belt", "underground-belt"}
+                        for phase in plan["phases"][1:]
+                        for a in phase["actions"]
+                    )
+                ):
+                    raise ValueError("Invalid dedicated science continuation links")
+            elif index == 0 and (
                 phase_names[:1] != ["row"] or sorted(phase_names[1:]) != sorted("feed_" + n for n in row["sources"])
             ):
                 raise ValueError("Dedicated science ingredient links missing")
-            if index and [p["name"] for p in plan["phases"]] != ["row"]:
+            elif index and phase_names != ["row"]:
                 raise ValueError("Invalid dedicated science extension")
+            seg_count += packet["count"]
             count += packet["count"]
         _hardware(row, item)
         if count > 256:
@@ -259,7 +291,18 @@ def _ghost(entity, pos, direction=None):
     return result
 
 
-def _row_layout(item, origin, offset, count, consumers):
+def _row_segments(row):
+    """Return ordered segment origins and machine counts for an existing row."""
+    segments = [{"origin": tuple(row["origin"]), "count": 0}]
+    for packet in row["packets"]:
+        if "origin" in packet:
+            segments.append({"origin": tuple(packet["origin"]), "count": packet["count"]})
+        else:
+            segments[-1]["count"] += packet["count"]
+    return segments
+
+
+def _row_layout(item, origin, offset, count, consumers, *, continuation=False):
     """Extend the vanilla three-lane chained row eastward, keeping its western output ports fixed."""
     x, y = origin
     spec = LINE_RECIPES[item]
@@ -272,7 +315,7 @@ def _row_layout(item, origin, offset, count, consumers):
     for i in range(offset, offset + count):
         for a in core:
             cx, cy = _position(a)
-            if cx < 0 and i > 0:
+            if cx < 0 and (i > 0 or continuation):
                 continue
             pos = (x + i * MACHINE_WIDTH + cx, y + cy)
             placed = {**a, "position": {"x": pos[0], "y": pos[1]}}
@@ -282,7 +325,7 @@ def _row_layout(item, origin, offset, count, consumers):
                 placed["direction"] = "west"
             ghosts.append(placed)
     ports = {}
-    if not offset:
+    if not offset and not continuation:
         # Dedicated splitter branches give every distinct consuming recipe access to
         # the item even when an earlier consumer backs up. Branch tails point away from the trunk.
         destinations = sorted(consumers) or [item]
@@ -299,12 +342,14 @@ def _row_layout(item, origin, offset, count, consumers):
             col -= 3
         ports[destinations[-1]] = [x + col + 0.5, y + 6.5, "west"]
         ghosts.append(_ghost("transport-belt", ports[destinations[-1]][:2], "west"))
-    ingredients = spec["ingredients"]
-    feeds = {ingredients[0]: ((x + CHAIN_NORTH_JUNCTION_COL + 0.5, y - 0.5), "south")}
-    if len(ingredients) >= 2:
-        feeds[ingredients[-1]] = ((x + CHAIN_SOUTH_JUNCTION_COL + 0.5, y + 1.5), "north")
-    if len(ingredients) == 3:
-        feeds[ingredients[1]] = ((x + CHAINED_BELT_WEST - 0.5, y + 7.5), "east")
+    feeds = {}
+    if not continuation:
+        ingredients = spec["ingredients"]
+        feeds = {ingredients[0]: ((x + CHAIN_NORTH_JUNCTION_COL + 0.5, y - 0.5), "south")}
+        if len(ingredients) >= 2:
+            feeds[ingredients[-1]] = ((x + CHAIN_SOUTH_JUNCTION_COL + 0.5, y + 1.5), "north")
+        if len(ingredients) == 3:
+            feeds[ingredients[1]] = ((x + CHAINED_BELT_WEST - 0.5, y + 7.5), "east")
     return _plan([{"name": "row", "actions": ghosts}]), ports, feeds
 
 
@@ -326,9 +371,42 @@ def _exit_conflict(client, ports):
     return any(apron & o.tiles for o in occupants) or any(p in apron for p, _ in belt_discharges(occupants))
 
 
+def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRON_SLICES):
+    """Reserve eastward growth slices for active dedicated rows so later routes avoid boxing them in."""
+    reserved = []
+    for other_item, other_row in record["rows"].items():
+        if (
+            other_item == exclude_item
+            or other_item not in LINE_RECIPES
+            or "origin" not in other_row
+            or not other_row.get("packets")
+        ):
+            continue
+        last_seg = _row_segments(other_row)[-1]
+        apron, _, _ = _row_layout(
+            other_item, last_seg["origin"], last_seg["count"], slices, set(), continuation=True
+        )
+        reserved.extend(apron["phases"][0]["actions"])
+    return reserved
+
+
+def _bridge_specs(item, last_seg, new_origin):
+    """Return (phase_name, source, source_heading, destination, heading) specs bridging segments."""
+    lx, ly = last_seg["origin"]
+    end_x = lx + last_seg["count"] * MACHINE_WIDTH
+    nx, ny = new_origin
+    specs = [
+        ("bridge_main", (end_x + 0.5, ly + 0.5), "east", (nx - 0.5, ny + 0.5), "east"),
+        ("bridge_output", (nx - 0.5, ny + 6.5), "west", (end_x + 0.5, ly + 6.5), "west"),
+    ]
+    if len(LINE_RECIPES[item]["ingredients"]) == 3:
+        specs.append(("bridge_aux", (end_x + 0.5, ly + 7.5), "east", (nx - 0.5, ny + 7.5), "east"))
+    return specs
+
+
 def _build_packet(session, item, row, sources, consumers, needed, record):
     offset = sum(p["count"] for p in row["packets"]) if row else 0
-    count = min(6, needed - offset)
+    count = min(DEDICATED_PACKET_MAX, needed - offset)
     owner = f"dedicated_science_{item}_{offset}"
     owned = [a for other in record["rows"].values() for p in other["packets"] for a in actions(p["plan"])]
     # An earlier row may have a future consumer. Its first two outlet tiles must stay
@@ -338,41 +416,152 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
         for port in other["ports"].values():
             if tuple(port) not in ports_in_use:
                 owned.extend(_ghost("transport-belt", _after(port, d)) for d in (1, 2))
-    if row:
-        origins = [tuple(row["origin"])]
-    else:
-        template, _, _ = _row_layout(item, (0, 0), 0, count, consumers)
-        tiles = _footprint(template)
-        left = min(x for x, _ in tiles) - 3
-        width = max(x for x, _ in tiles) - left + 5
-        near = (
-            round(sum(p[0] for p in sources.values()) / len(sources)),
-            round(sum(p[1] for p in sources.values()) / len(sources)),
-        )
-        anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (15, 0), (-15, 0), (0, 15), (0, -15))]
-        sites = live_base.find_clear_areas(session.client, SURFACE, anchors, width, 17, avoid_resources=True)
-        origins = list(dict.fromkeys((round(site[0]) - left, round(site[1]) + 3) for site in sites.values() if site))
-    trouble = "No clear row site"
-    for origin in origins:
-        plan, ports, feeds = _row_layout(item, origin, offset, count, consumers)
-        tiles = _footprint(plan) | _exit_tiles(ports)
-        if _exit_conflict(session.client, ports) or (not offset and tiles & _exit_tiles(sources, (0, 1, 2))):
-            trouble = "The output belt lacks a clear continuation or receives foreign items"
-            continue
+    other_aprons = _expansion_apron_actions(record, exclude_item=item)
+    other_apron_tiles = {tile for a in other_aprons for tile in entity_footprint_tiles(a)}
+
+    def _space_clear(tiles):
         corners = (
             (min(x for x, y in tiles), min(y for x, y in tiles)),
             (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1),
         )
-        if tiles & live_base.occupied_tiles(session.client, SURFACE, *corners) or any(
-            tiles & entity_footprint_tiles(a) for a in owned
-        ):
+        return not (
+            tiles & live_base.occupied_tiles(session.client, SURFACE, *corners)
+            or any(tiles & entity_footprint_tiles(a) for a in owned)
+        )
+
+    def _commit(plan, *, candidate_origin=None, candidate_ports=None, packet_origin=None):
+        packet = {"count": count, "plan": plan, "ack": None}
+        if packet_origin is not None:
+            packet["origin"] = list(packet_origin)
+        candidate = (
+            dict(row)
+            if row
+            else {"origin": list(candidate_origin), "sources": sources, "ports": candidate_ports}
+        )
+        candidate["packets"] = [*(row["packets"] if row else []), packet]
+        validate_build_plan(plan)
+        _hardware(candidate, item)
+        record["rows"][item] = candidate
+        _save(session, record)
+        return packet
+
+    if row:
+        segments = _row_segments(row)
+        last_seg = segments[-1]
+        seg_origin, seg_offset = last_seg["origin"], last_seg["count"]
+        inline_plan, _, _ = _row_layout(
+            item, seg_origin, seg_offset, count, consumers, continuation=len(segments) > 1
+        )
+        if _space_clear(_footprint(inline_plan)):
+            return _commit(inline_plan)
+        # Inline eastward growth is blocked (e.g. an orthogonal cross-belt): open a
+        # parallel/offset continuation segment bridged from the previous segment's east end.
+        lx, ly = seg_origin
+        end_x = lx + seg_count * MACHINE_WIDTH if (seg_count := last_seg["count"]) else lx
+        anchors = [
+            (lx - 2, ly - 12),
+            (lx - 2, ly + 12),
+            (end_x + 4, ly - 1),
+            (end_x + 8, ly - 1),
+            (lx - 2, ly - 24),
+            (lx - 2, ly + 24),
+        ]
+        seen_origins = {s["origin"] for s in segments}
+        trouble = "Owned expansion corridor is occupied"
+        for east_apron in (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0):
+            sites = live_base.find_clear_areas(
+                session.client,
+                SURFACE,
+                anchors,
+                count * MACHINE_WIDTH + 2 + east_apron,
+                10,
+                avoid_resources=True,
+            )
+            candidates = list(
+                dict.fromkeys((round(site[0]) + 2, round(site[1]) + 1) for site in sites.values() if site)
+            )
+            ordered = sorted(
+                candidates,
+                key=lambda pt: bool(_footprint(_row_layout(item, pt, 0, count, consumers, continuation=True)[0]) & other_apron_tiles),
+            )
+            for origin in ordered:
+                if origin in seen_origins:
+                    continue
+                base_plan, _, _ = _row_layout(item, origin, 0, count, consumers, continuation=True)
+                if not _space_clear(_footprint(base_plan)):
+                    trouble = "Owned expansion corridor is occupied"
+                    continue
+                specs = _bridge_specs(item, last_seg, origin)
+                for slices, extra_aprons in ((EXPANSION_APRON_SLICES, other_aprons), (1, [])):
+                    plan = {"surface": base_plan["surface"], "force": base_plan["force"], "phases": [dict(base_plan["phases"][0])]}
+                    future = _row_layout(item, origin, count, slices, consumers, continuation=True)[0]["phases"][0]["actions"]
+                    try:
+                        for phase_name, src, src_dir, dst, dst_dir in specs:
+                            approaches = []
+                            for other_name, o_src, o_src_dir, o_dst, o_dst_dir in specs:
+                                if other_name == phase_name:
+                                    continue
+                                for d in (0, 1):
+                                    approaches.append(_ghost("transport-belt", _after((*o_src, o_src_dir), d)))
+                                    approaches.append(_ghost("transport-belt", _after((*o_dst, o_dst_dir), -d)))
+                            reserve = {"name": "other_claims", "actions": [*owned, *extra_aprons, *future, *approaches]}
+                            link = plan_new_belt_link(
+                                session.client,
+                                SURFACE,
+                                source=src,
+                                source_heading=src_dir,
+                                destination=dst,
+                                heading=dst_dir,
+                                owner=owner,
+                                reserved_plan=_plan([*plan["phases"], reserve]),
+                                max_search_nodes=48000,
+                            )
+                            plan["phases"].append({"name": phase_name, "actions": link})
+                        return _commit(plan, packet_origin=origin)
+                    except (WorkStateSignal, ValueError) as exc:
+                        if isinstance(exc, WorkStateSignal) and exc.code != "dedicated_belt_route_wait":
+                            raise
+                        trouble = str(exc)
+                        continue
+        _wait("dedicated_science_site_wait", item, "planned", reason=trouble)
+
+    template, _, _ = _row_layout(item, (0, 0), 0, count, consumers)
+    tiles = _footprint(template)
+    left = min(x for x, _ in tiles) - 3
+    base_width = max(x for x, _ in tiles) - left + 5
+    near = (
+        round(sum(p[0] for p in sources.values()) / len(sources)),
+        round(sum(p[1] for p in sources.values()) / len(sources)),
+    )
+    anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (15, 0), (-15, 0), (0, 15), (0, -15))]
+    origins = []
+    for apron_extra in (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0):
+        sites = live_base.find_clear_areas(
+            session.client, SURFACE, anchors, base_width + apron_extra, 17, avoid_resources=True
+        )
+        for site in sites.values():
+            if site:
+                pt = (round(site[0]) - left, round(site[1]) + 3)
+                if pt not in origins:
+                    origins.append(pt)
+        if origins:
+            break
+    origins.sort(key=lambda pt: bool(_footprint(_row_layout(item, pt, 0, count, consumers)[0]) & other_apron_tiles))
+    trouble = "No clear row site"
+    for origin in origins:
+        base_plan, ports, feeds = _row_layout(item, origin, 0, count, consumers)
+        tiles = _footprint(base_plan) | _exit_tiles(ports)
+        if _exit_conflict(session.client, ports) or tiles & _exit_tiles(sources, (0, 1, 2)):
+            trouble = "The output belt lacks a clear continuation or receives foreign items"
+            continue
+        if not _space_clear(tiles):
             trouble = "Owned expansion corridor is occupied"
             continue
-        if not offset:
-            # Preserve the two-tile straight exit every future consumer will need at its source.
-            outgoing = [_ghost("transport-belt", _after(port, d)) for port in ports.values() for d in (1, 2)]
-            # Keep one extra machine slice free of our own feed routes where feasible.
-            future = _row_layout(item, origin, count, 1, consumers)[0]["phases"][0]["actions"]
+        # Preserve the two-tile straight exit every future consumer will need at its source.
+        outgoing = [_ghost("transport-belt", _after(port, d)) for port in ports.values() for d in (1, 2)]
+        for slices, extra_aprons in ((EXPANSION_APRON_SLICES, other_aprons), (1, [])):
+            plan = {"surface": base_plan["surface"], "force": base_plan["force"], "phases": [dict(base_plan["phases"][0])]}
+            future = _row_layout(item, origin, count, slices, consumers, continuation=True)[0]["phases"][0]["actions"]
             try:
                 for ingredient, source in sources.items():
                     # Route ordering cannot consume another ingredient's inlet or source exit.
@@ -388,7 +577,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
                         if part != ingredient
                         for d in (1, 2)
                     )
-                    reserve = {"name": "other_claims", "actions": [*owned, *future, *outgoing, *approaches]}
+                    reserve = {"name": "other_claims", "actions": [*owned, *extra_aprons, *future, *outgoing, *approaches]}
                     destination, heading = feeds[ingredient]
                     link = plan_new_belt_link(
                         session.client,
@@ -401,23 +590,12 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
                         reserved_plan=_plan([*plan["phases"], reserve]),
                     )
                     plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
-            except WorkStateSignal as exc:
-                if exc.code != "dedicated_belt_route_wait":
+                return _commit(plan, candidate_origin=origin, candidate_ports=ports)
+            except (WorkStateSignal, ValueError) as exc:
+                if isinstance(exc, WorkStateSignal) and exc.code != "dedicated_belt_route_wait":
                     raise
                 trouble = str(exc)
                 continue
-        packet = {"count": count, "plan": plan, "ack": None}
-        candidate = dict(row) if row else {"origin": list(origin), "sources": sources, "ports": ports}
-        candidate["packets"] = [*(row["packets"] if row else []), packet]
-        try:
-            validate_build_plan(plan)
-            _hardware(candidate, item)
-        except ValueError as exc:
-            trouble = str(exc)
-            continue
-        record["rows"][item] = candidate
-        _save(session, record)
-        return packet
     _wait("dedicated_science_site_wait", item, "planned", reason=trouble)
 
 

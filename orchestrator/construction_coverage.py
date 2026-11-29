@@ -21,7 +21,11 @@ from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
 from orchestrator.power_district import append_plan_reservation
 from orchestrator.roboport_placement import clear_chain_positions
-from orchestrator.session_config import active_session_config
+from orchestrator.session_config import (
+    active_session_config,
+    scaled_poll_seconds,
+    scaled_wait_seconds,
+)
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route, native_construction_position
@@ -256,9 +260,14 @@ def _await_bot_built_infrastructure(
     conversion_resume = bool(config and config.conversion_input_resume
                              and owner.startswith("conversion_") and submitted_hash)
     started = time.monotonic()
-    deadline = started + _INFRASTRUCTURE_BUILD_SECONDS
+    diagnosis_seconds = scaled_wait_seconds(
+        _INFRASTRUCTURE_DIAGNOSIS_SECONDS, fast_seconds=0.0,
+    )
+    build_seconds = scaled_wait_seconds(_INFRASTRUCTURE_BUILD_SECONDS)
+    poll_seconds = scaled_poll_seconds(2.0)
+    deadline = started + build_seconds
     last_progress = started
-    next_diagnosis = started + _INFRASTRUCTURE_DIAGNOSIS_SECONDS
+    next_diagnosis = started + diagnosis_seconds
     installed: set[tuple[str, Point]] = set()
     diagnostics: list[dict[str, object]] = []
     allocatable: dict[str, int] | None = None
@@ -272,7 +281,7 @@ def _await_bot_built_infrastructure(
         now = time.monotonic()
         if built - installed:
             last_progress = now
-            next_diagnosis = now + _INFRASTRUCTURE_DIAGNOSIS_SECONDS
+            next_diagnosis = now + diagnosis_seconds
         if built != installed:
             diagnostics, allocatable = [], None
             installed = built
@@ -329,9 +338,9 @@ def _await_bot_built_infrastructure(
         # An exact, flat unplaced tail has no ghost left for construction bots
         # to advance, so return that readback to the director at diagnosis.
         unplaced_tail = (conversion_resume and not pending and built
-                         and now - last_progress >= _INFRASTRUCTURE_DIAGNOSIS_SECONDS)
+                         and now - last_progress >= diagnosis_seconds)
         background = (yield_while_pending and submitted_hash is not None and pending == outstanding
-                      and now - started >= _INFRASTRUCTURE_DIAGNOSIS_SECONDS)
+                      and now - started >= diagnosis_seconds)
         if coverage_blocked or shortages or unplaced_tail or background or now >= deadline:
             by_target = {(record["entity"], tuple(record["position"])): record for record in diagnostics}
             entities = []
@@ -394,7 +403,7 @@ def _await_bot_built_infrastructure(
                 code="infrastructure_construction_wait", classification="intended_difficulty",
                 state="constructing", details=details,
             )
-        time.sleep(2.0)
+        time.sleep(poll_seconds)
 
 
 def funded_stage_delivery_provider(
@@ -995,13 +1004,14 @@ def _await_built_status(
     A ghost has no status, so polling has to distinguish "not there yet" from
     "not going to be there" by waiting rather than by reading once.
     """
-    deadline = time.monotonic() + timeout_seconds
+    deadline = time.monotonic() + scaled_wait_seconds(timeout_seconds)
+    effective_poll = scaled_poll_seconds(poll_seconds)
     while True:
         status = live_base.entity_status_name(client, surface, position)
         if status is not None or time.monotonic() >= deadline:
             return status
         consume_wait(f"ghost_build@{position}")
-        time.sleep(poll_seconds)
+        time.sleep(effective_poll)
 
 
 def _power_bridge_hops(
@@ -1383,9 +1393,8 @@ def extend_power(
     pending_since = _PENDING_POWER_BRIDGES.pop(bridge_key, None)
     waited_for_pending = pending_since is not None
     if pending_since is not None:
-        remaining = _POWER_BRIDGE_SETTLE_SECONDS - (
-            time.monotonic() - pending_since
-        )
+        settle_seconds = scaled_wait_seconds(_POWER_BRIDGE_SETTLE_SECONDS, fast_seconds=0.0)
+        remaining = settle_seconds - (time.monotonic() - pending_since)
         if remaining > 0:
             consume_wait(f"power_bridge_settle@{near_position}")
             time.sleep(remaining)
@@ -2035,12 +2044,14 @@ def extend_roboport_coverage(
         verified, target_position, square=square,
     ) <= radius:
         return True
-    time.sleep(_COVERAGE_VERIFY_SETTLE_SECONDS)
-    verified = live_base.nearest_roboport(client, surface, force, target_position)
-    if verified is not None and service_distance(
-        verified, target_position, square=square,
-    ) <= radius:
-        return True
+    settle_seconds = scaled_wait_seconds(_COVERAGE_VERIFY_SETTLE_SECONDS, fast_seconds=0.0)
+    if settle_seconds > 0:
+        time.sleep(settle_seconds)
+        verified = live_base.nearest_roboport(client, surface, force, target_position)
+        if verified is not None and service_distance(
+            verified, target_position, square=square,
+        ) <= radius:
+            return True
     raise StuckError(
         f"{target_position} is still outside {purpose} coverage "
         f"(radius {radius:.0f}) after chaining; nearest roboport is "

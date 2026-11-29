@@ -211,11 +211,16 @@ end}
 local network = {network_id=1, all_construction_robots=2, available_construction_robots=1, all_logistic_robots=1}
 local port = {name='roboport', type='roboport', logistic_network=network, energy=100,
   position={x=120,y=0}, prototype={construction_radius=55,logistic_radius=25}}
-local provider = {position={x=119.5,y=0.5}, prototype={logistic_mode='passive-provider'},
+local provider = {name='passive-provider-chest', type='logistic-container',
+  position={x=119.5,y=0.5}, prototype={logistic_mode='passive-provider'},
   get_inventory=function() return {get_contents=function() return {['transport-belt']=3,inserter=1} end} end}
 local belt = {type='transport-belt', items_to_place_this={{name='transport-belt',count=1}}}
-local pending = {position={x=119.5,y=2.5}, ghost_prototype=belt}
+local pending = {name='entity-ghost', type='entity-ghost', ghost_name='transport-belt',
+  position={x=119.5,y=2.5}, ghost_prototype=belt}
 terrain_queries = 0
+entity_scans = 0
+ghost_area_calls = 0
+logistic_pos_calls = 0
 local surface = {
   find_entities_filtered=function(filter)
     if filter.type=='resource' then
@@ -223,13 +228,12 @@ local surface = {
       return {}
     end
     assert(filter.force == force)
-    if filter.position then return {} end
-    if filter.type=='logistic-container' then return {provider} end
-    if filter.type=='entity-ghost' then return {pending} end
-    return {port}
+    entity_scans = entity_scans + 1
+    assert(not filter.position and not filter.type, 'expected single-pass force entity scan')
+    return {port, provider, pending}
   end,
-  find_logistic_network_by_position=function() return network end,
-  find_logistic_networks_by_construction_area=function() return {network} end,
+  find_logistic_network_by_position=function() logistic_pos_calls = logistic_pos_calls + 1; return network end,
+  find_logistic_networks_by_construction_area=function() ghost_area_calls = ghost_area_calls + 1; return {network} end,
   can_place_entity=function(spec) return spec.position.x ~= 120.5 end,
 }
 game = {tick=100, tick_paused=true, ticks_to_run=0, players={}, surfaces={nauvis=surface}, forces={player=force}}
@@ -300,6 +304,9 @@ def test_candidate_query_checks_scope_collision_and_exact_unreserved_stock(saved
         "reserved": {"reason": "item_shortfall:transport-belt"},
     }}
     assert state.terrain_queries > 0
+    assert state.entity_scans == 1
+    assert state.ghost_area_calls == 0
+    assert state.logistic_pos_calls == 0
 
 
 @pytest.mark.lua
@@ -311,9 +318,106 @@ def test_operations_query_reports_factory_facts_without_surveying_terrain(saved_
     assert "resources" not in result
     assert "quad_centers" not in result
     assert state.terrain_queries == 0
+    assert state.entity_scans == 1
+    assert state.ghost_area_calls == 0
+    assert state.logistic_pos_calls == 0
     assert result["pending_ghosts"] == 1
     assert result["networks"]["1"]["reserved"] == {"transport-belt": 1}
     assert result["production"]["iron-ore"] == 9
+
+
+@pytest.mark.lua
+def test_saved_world_lua_caches_catalog_sig_in_storage_and_hoists_verify(tmp_path: Path, monkeypatch):
+    lupa = pytest.importorskip("lupa")
+    lua = lupa.LuaRuntime()
+    lua.execute("""
+storage = {}
+recipe_pairs_scans = 0
+local recipes_backing = {
+  ['iron-plate'] = {enabled=true, productivity_bonus=0, ingredients={{name='iron-ore',type='item',amount=1}},
+    products={{name='iron-plate',type='item',amount=1}}, energy=3.2, categories={'smelting'}},
+}
+local recipes_proxy = setmetatable({}, {
+  __pairs = function()
+    recipe_pairs_scans = recipe_pairs_scans + 1
+    return next, recipes_backing, nil
+  end,
+  __index = recipes_backing,
+})
+local tech_state = {researched=false, level=1}
+local force = {
+  name='player',
+  recipes=recipes_proxy,
+  technologies={automation=tech_state},
+  get_item_production_statistics=function()
+    return {get_input_count=function() return 1 end, get_output_count=function() return 0 end}
+  end,
+}
+local surface = {find_entities_filtered=function() return {} end}
+game = {tick=10, tick_paused=true, ticks_to_run=0, players={}, surfaces={nauvis=surface}, forces={player=force}}
+defines = {entity_status={}, inventory={chest=1, crafter_input=2}, direction={north=0}}
+script = {active_mods={base='2.0.77'}}
+prototypes = {item={['iron-plate']={}}, entity={}}
+rcon = {print=function(value) reply=value end}
+_G._tech_state = tech_state
+""")
+
+    def from_lua(value):
+        if lupa.lua_type(value) != "table":
+            return value
+        if 1 in value:
+            return [from_lua(value[i]) for i in range(1, len(value) + 1)]
+        return {key: from_lua(item) for key, item in value.items()}
+
+    root = tmp_path / "world"
+    server = root / "server"
+    script_out = server / "script-output"
+    script_out.mkdir(parents=True)
+
+    def write_file(name, content, append):
+        assert not append
+        path = script_out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    lua.globals().helpers = lua.table(
+        json_to_table=lambda raw: lua.table_from(json.loads(raw), recursive=True),
+        table_to_json=lambda value: json.dumps(from_lua(value)),
+        write_file=write_file,
+    )
+
+    manifest = {"rcon_port": 27015, "surface": "nauvis", "force": "player"}
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    (server / "rcon-password").write_text("secret")
+    verify_calls: list[Path] = []
+    monkeypatch.setattr(laya_saved_world, "owned_root", lambda p: Path(p).resolve())
+    monkeypatch.setattr(
+        laya_saved_world, "verify_instance",
+        lambda p, **_k: verify_calls.append(p) or manifest,
+    )
+
+    class LuaBridge:
+        script_output = script_out
+
+        def command(self, text):
+            if text.startswith("/sc "):
+                lua.execute(text.removeprefix("/sc "))
+                return lua.globals().reply
+            return ""
+
+    monkeypatch.setattr(laya_saved_world, "GameBridge", lambda *a, **k: LuaBridge())
+    adapter = SavedWorldAdapter(root)
+    assert len(verify_calls) == 1
+
+    first = adapter.query_operations()
+    second = adapter.query_operations()
+    assert len(verify_calls) == 1
+    assert first["tick"] == second["tick"] == 10
+    assert lua.globals().recipe_pairs_scans == 2  # sig + full observation on miss; 0 scans on hit
+    lua.execute("_G._tech_state.researched = true; _G._tech_state.level = 2")
+    adapter.query_operations()
+    assert lua.globals().recipe_pairs_scans == 3  # recomputes sig when research advances
+    assert len(verify_calls) == 1
 
 
 @pytest.mark.lua

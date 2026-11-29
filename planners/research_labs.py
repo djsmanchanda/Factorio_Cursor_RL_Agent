@@ -6,9 +6,12 @@ from planners.local_layout_planner import LocalLayoutPlanner
 from planners.plan_validation import actions, entity_footprint_tiles, validate_build_plan
 
 
+LAB_PACKET_MAX = 12
+
+
 def logistic_lab_row(count: int, packs: dict[str, float], *, origin=(0, 0), buffer_units=30) -> dict:
-    if type(count) is not int or not 1 <= count <= 6 or not packs:
-        raise ValueError("lab packet requires 1..6 labs and observed research packs")
+    if type(count) is not int or not 1 <= count <= LAB_PACKET_MAX or not packs:
+        raise ValueError(f"lab packet requires 1..{LAB_PACKET_MAX} labs and observed research packs")
     if any(not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in packs.values()):
         raise ValueError("invalid research pack coefficients")
     row = LocalLayoutPlanner().generate_lab_row(count, *origin, inserter_type="inserter")
@@ -50,9 +53,9 @@ def _ghost(name, x, y, direction=None):
 
 
 def belt_lab_row(count, packs, *, origin=(0, 0)):
-    if (type(count) is not int or not 1 <= count <= 6 or not packs or set(packs) - PACK_LANES.keys()
+    if (type(count) is not int or not 1 <= count <= LAB_PACKET_MAX or not packs or set(packs) - PACK_LANES.keys()
             or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in packs.values())):
-        raise ValueError("physical lab row requires 1..6 labs and positive MP4 pack coefficients")
+        raise ValueError(f"physical lab row requires 1..{LAB_PACKET_MAX} labs and positive MP4 pack coefficients")
     ox, oy = origin
     template = LocalLayoutPlanner().generate_lab_row(count, ox, oy + 1, inserter_type="inserter")
     labs = [a for p in template["phases"] for a in p["actions"] if a["entity"] == "lab"]

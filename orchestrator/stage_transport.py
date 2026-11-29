@@ -3,7 +3,12 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import re
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Callable
 
 from orchestrator import live_base
@@ -259,12 +264,26 @@ def _through_belt_source(
         live_base.entity_at(client, surface, main_tile),
         live_base.entity_at(client, surface, tail_tile),
     ]
-    if not all(entities[:2]) or entities[0]["type"] != "inserter" or entities[1]["type"] != "transport-belt":
+    if not (
+        _entity_or_ghost_is(entities[0], "inserter")
+        and _entity_or_ghost_is(entities[1], "transport-belt")
+    ):
         return None
     # A priority tap publishes the south branch to logistics. Its continuation
     # exits from the north branch and must have the declared splitter setting.
-    if (direct_belt and direct_belt.get("name") == "passive-provider-chest"
-            and direct_belt.get("force") and hasattr(client, "command")):
+    is_provider_chest = bool(
+        direct_belt
+        and (
+            direct_belt.get("name") == "passive-provider-chest"
+            or (
+                direct_belt.get("type") == "entity-ghost"
+                and direct_belt.get("ghost_name") == "passive-provider-chest"
+            )
+        )
+        and direct_belt.get("force")
+        and hasattr(client, "command")
+    )
+    if is_provider_chest:
         x, y = provider
         head = x, y - 3
         branches = [(heading, priority, (x - step, y - 2.5), (x + step, y - 3))
@@ -273,7 +292,7 @@ def _through_belt_source(
         signatures = live_base.entity_signatures_at(
             client, surface, direct_belt["force"], (sample_tile, main_tile, head, *nearby),
         )
-        belt_name = entities[1]["name"]
+        belt_name = entities[1].get("ghost_name") or entities[1].get("name", "")
         for heading, priority, splitter, tail in branches:
             split = signatures.get(splitter, {})
             if (signatures.get(sample_tile, {}).get("name", "").endswith("inserter")
@@ -285,9 +304,16 @@ def _through_belt_source(
                 if split.get("output_priority") == priority:
                     return _downstream_belt_head(client, surface, tail, heading)
                 return None
-    if entities[2] and entities[2]["type"] == "transport-belt":
+    if _entity_or_ghost_is(entities[2], "transport-belt"):
         return (provider[0] + 2, provider[1] - 2)
-    return None
+    if entities[1].get("type") == "transport-belt" and hasattr(client, "command"):
+        try:
+            observed = live_base.transport_belt_direction_at(client, surface, main_tile)
+        except Exception:
+            observed = None
+        if observed in DIRECTION_VECTORS:
+            return _downstream_belt_head(client, surface, main_tile, observed)
+    return main_tile
 
 
 def _entity_or_ghost_is(entity: dict | None, entity_type: str) -> bool:
@@ -821,6 +847,19 @@ def _plan_belt_transport(
             continue
         if required_belt_type is None and tier == "transport-belt":
             actions = _mixed_belt_actions(actions, stock)
+        if belt_source is not None and len(actions) > 1:
+            source_entity = live_base.entity_at(client, surface, belt_source)
+            if _entity_or_ghost_is(source_entity, "transport-belt"):
+                existing_tier = source_entity.get("ghost_name") or source_entity.get("name")
+                if existing_tier in BELT_TIERS and existing_tier != tier:
+                    actions = [
+                        action for action in actions
+                        if not (
+                            action.get("action_type") in {"place_ghost", "place_entity"}
+                            and action.get("entity") in BELT_TIERS
+                            and (action["position"]["x"], action["position"]["y"]) == belt_source
+                        )
+                    ]
         required = plan_material_bill({"phases": [{"actions": actions}]})
         short = {
             item: count - stock.get(item, 0)
@@ -1278,4 +1317,385 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
         state="planned",
         classification="intended_difficulty",
         details={"source": list(source), "destination": list(destination)},
+    )
+
+
+SHARED_INTERMEDIATES_VERSION = 1
+_EPISODE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z", re.ASCII)
+_ITEM_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z", re.ASCII)
+_CONSUMER_KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z", re.ASCII)
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+_IN_MEMORY_SHARED_INTERMEDIATES: dict[tuple[str, str], dict] = {}
+
+
+def _is_finite_point(value: object, *, half_tile: bool = False) -> bool:
+    if not isinstance(value, list) or len(value) != 2:
+        return False
+    for coord in value:
+        if type(coord) not in (int, float) or not math.isfinite(coord):
+            return False
+        if half_tile and coord % 1 != 0.5:
+            return False
+    return True
+
+
+def _is_outlet(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 3
+        and _is_finite_point(value[:2], half_tile=True)
+        and isinstance(value[2], str)
+        and value[2] in DIRECTION_VECTORS
+    )
+
+
+def _validate_shared_episode_id(episode_id: str) -> str:
+    if not isinstance(episode_id, str) or not _EPISODE_ID_RE.fullmatch(episode_id) or episode_id in {".", ".."}:
+        raise ValueError("Unsafe episode identity")
+    return episode_id
+
+
+def shared_intermediates_path(script_output: Path, episode_id: str) -> Path:
+    """Episode-owned sidecar path for named-consumer shared intermediate supply."""
+    _validate_shared_episode_id(episode_id)
+    return Path(script_output) / "shared-intermediates" / episode_id / "nauvis-player.json"
+
+
+def empty_shared_intermediates_record(episode_id: str) -> dict:
+    _validate_shared_episode_id(episode_id)
+    return {
+        "version": SHARED_INTERMEDIATES_VERSION,
+        "episode_id": episode_id,
+        "surface": "nauvis",
+        "force": "player",
+        "rows": {},
+    }
+
+
+def decode_shared_intermediates_record(raw: bytes, episode_id: str) -> dict:
+    """Strictly validate persisted shared-intermediate supply and splitter-port ownership."""
+    from orchestrator.operation_invocations import _strict_json
+
+    _validate_shared_episode_id(episode_id)
+    record = _strict_json(raw)
+    if (
+        not isinstance(record, dict)
+        or set(record) != {"version", "episode_id", "surface", "force", "rows"}
+        or type(record["version"]) is not int
+        or record["version"] != SHARED_INTERMEDIATES_VERSION
+        or record["episode_id"] != episode_id
+        or record["surface"] != "nauvis"
+        or record["force"] != "player"
+        or not isinstance(record["rows"], dict)
+        or len(record["rows"]) > 64
+    ):
+        raise ValueError("Invalid shared intermediates sidecar scope")
+
+    seen_splitters: set[tuple[float, float]] = set()
+    seen_ports: set[tuple[float, float]] = set()
+    row_keys = {
+        "layout_sha256", "belt_type", "flow_direction", "surplus_provider",
+        "splitter_position", "output_priority", "priority_trunk",
+        "common_sources", "consumer_ports",
+    }
+    port_keys = {"port", "splitter_position", "output_priority", "trunk_continuation", "destination"}
+
+    for item, row in record["rows"].items():
+        if (
+            not isinstance(item, str)
+            or not _ITEM_NAME_RE.fullmatch(item)
+            or not isinstance(row, dict)
+            or set(row) != row_keys
+            or not isinstance(row["layout_sha256"], str)
+            or not _SHA256_RE.fullmatch(row["layout_sha256"])
+            or row["belt_type"] not in BELT_TIERS
+            or row["flow_direction"] not in {"east", "west"}
+            or not _is_finite_point(row["surplus_provider"], half_tile=True)
+            or not _is_finite_point(row["splitter_position"])
+            or row["output_priority"] not in {"left", "right"}
+            or not _is_outlet(row["priority_trunk"])
+            or not isinstance(row["common_sources"], list)
+            or len(row["common_sources"]) > 32
+            or not isinstance(row["consumer_ports"], dict)
+            or len(row["consumer_ports"]) > 64
+        ):
+            raise ValueError(f"Invalid shared intermediate row for {item!r}")
+
+        splitter_pt = (float(row["splitter_position"][0]), float(row["splitter_position"][1]))
+        if splitter_pt in seen_splitters:
+            raise ValueError(f"Duplicate splitter ownership at {splitter_pt}")
+        seen_splitters.add(splitter_pt)
+
+        provider_pt = (float(row["surplus_provider"][0]), float(row["surplus_provider"][1]))
+        trunk_pt = (float(row["priority_trunk"][0]), float(row["priority_trunk"][1]))
+
+        seen_sources: set[tuple[float, float]] = set()
+        for src in row["common_sources"]:
+            if not _is_outlet(src):
+                raise ValueError(f"Invalid common source outlet in {item!r}")
+            src_pt = (float(src[0]), float(src[1]))
+            if src_pt in seen_sources:
+                raise ValueError(f"Duplicate common source outlet {src_pt} in {item!r}")
+            seen_sources.add(src_pt)
+
+        for consumer_key, entry in row["consumer_ports"].items():
+            if (
+                not isinstance(consumer_key, str)
+                or not _CONSUMER_KEY_RE.fullmatch(consumer_key)
+                or not isinstance(entry, dict)
+                or set(entry) != port_keys
+                or not _is_outlet(entry["port"])
+            ):
+                raise ValueError(f"Invalid consumer port {consumer_key!r} in {item!r}")
+            port_pt = (float(entry["port"][0]), float(entry["port"][1]))
+            if port_pt in seen_ports or port_pt == provider_pt or port_pt == trunk_pt:
+                raise ValueError(f"Overlapping consumer port {port_pt} for {consumer_key!r}")
+            seen_ports.add(port_pt)
+
+            port_splitter = entry["splitter_position"]
+            port_priority = entry["output_priority"]
+            if (port_splitter is None) != (port_priority is None):
+                raise ValueError(f"Incomplete port splitter metadata for {consumer_key!r}")
+            if port_splitter is not None:
+                if not _is_finite_point(port_splitter) or port_priority not in {"left", "right"}:
+                    raise ValueError(f"Invalid port splitter for {consumer_key!r}")
+                port_splitter_pt = (float(port_splitter[0]), float(port_splitter[1]))
+                if port_splitter_pt in seen_splitters:
+                    raise ValueError(f"Stolen or duplicate port splitter {port_splitter_pt}")
+                seen_splitters.add(port_splitter_pt)
+
+            if entry["trunk_continuation"] is not None and not _is_outlet(entry["trunk_continuation"]):
+                raise ValueError(f"Invalid trunk continuation for {consumer_key!r}")
+            if entry["destination"] is not None and not _is_finite_point(entry["destination"], half_tile=True):
+                raise ValueError(f"Invalid consumer destination for {consumer_key!r}")
+
+    return record
+
+
+def load_shared_intermediates_record(
+    script_output: Path | None,
+    episode_id: str | None,
+    *,
+    surface: str = "nauvis",
+    force: str = "player",
+) -> dict:
+    """Load validated shared-intermediate ownership, or fallback in-memory state."""
+    if script_output is not None and episode_id:
+        path = shared_intermediates_path(script_output, episode_id)
+        if path.exists():
+            return decode_shared_intermediates_record(path.read_bytes(), episode_id)
+        return empty_shared_intermediates_record(episode_id)
+    cached = _IN_MEMORY_SHARED_INTERMEDIATES.get((surface, force))
+    if cached is not None:
+        return json.loads(json.dumps(cached, allow_nan=False))
+    return empty_shared_intermediates_record("in-memory")
+
+
+def save_shared_intermediates_record(
+    script_output: Path | None,
+    episode_id: str | None,
+    record: dict,
+    *,
+    surface: str = "nauvis",
+    force: str = "player",
+) -> dict:
+    """Validate and atomically persist shared-intermediate ownership."""
+    target_episode = episode_id if (script_output is not None and episode_id) else "in-memory"
+    payload = {**record, "episode_id": target_episode, "surface": surface, "force": force}
+    encoded = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
+    validated = decode_shared_intermediates_record(encoded, target_episode)
+    if script_output is not None and episode_id:
+        path = shared_intermediates_path(script_output, episode_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(".tmp")
+        with temp.open("wb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    else:
+        _IN_MEMORY_SHARED_INTERMEDIATES[(surface, force)] = validated
+    return validated
+
+
+def register_shared_row_supply(
+    script_output: Path | None,
+    episode_id: str | None,
+    *,
+    item: str,
+    layout_sha256: str,
+    belt_type: str,
+    flow_direction: str,
+    surplus_provider: Point,
+    splitter_position: Point,
+    output_priority: str,
+    priority_trunk: list | tuple,
+    common_sources: tuple | list = (),
+    surface: str = "nauvis",
+    force: str = "player",
+) -> dict:
+    """Persist a verified shared intermediate row without resetting existing consumer ports."""
+    record = load_shared_intermediates_record(script_output, episode_id, surface=surface, force=force)
+    existing = record["rows"].get(item)
+    consumer_ports = {}
+    merged_sources: list[list] = []
+    if existing and existing.get("layout_sha256") == layout_sha256:
+        consumer_ports = dict(existing.get("consumer_ports", {}))
+        merged_sources = list(existing.get("common_sources", ()))
+    seen_src = {(float(src[0]), float(src[1])) for src in merged_sources}
+    for src in common_sources:
+        src_list = [float(src[0]), float(src[1]), str(src[2])]
+        src_pt = (src_list[0], src_list[1])
+        if src_pt not in seen_src:
+            seen_src.add(src_pt)
+            merged_sources.append(src_list)
+    row = {
+        "layout_sha256": layout_sha256,
+        "belt_type": belt_type,
+        "flow_direction": flow_direction,
+        "surplus_provider": [float(surplus_provider[0]), float(surplus_provider[1])],
+        "splitter_position": [float(splitter_position[0]), float(splitter_position[1])],
+        "output_priority": output_priority,
+        "priority_trunk": [float(priority_trunk[0]), float(priority_trunk[1]), str(priority_trunk[2])],
+        "common_sources": merged_sources,
+        "consumer_ports": consumer_ports,
+    }
+    record["rows"][item] = row
+    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
+    return saved["rows"][item]
+
+
+def register_common_source_extension(
+    script_output: Path | None,
+    episode_id: str | None,
+    *,
+    item: str,
+    source_outlet: tuple[float, float, str] | list,
+    surface: str = "nauvis",
+    force: str = "player",
+) -> dict:
+    """Persist an extended common plate/source outlet feeding a registered shared row."""
+    record = load_shared_intermediates_record(script_output, episode_id, surface=surface, force=force)
+    if item not in record["rows"]:
+        raise KeyError(f"Shared row for {item!r} is not registered")
+    row = record["rows"][item]
+    outlet = [float(source_outlet[0]), float(source_outlet[1]), str(source_outlet[2])]
+    key = (outlet[0], outlet[1])
+    if not any((float(s[0]), float(s[1])) == key for s in row["common_sources"]):
+        row["common_sources"].append(outlet)
+    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
+    return saved["rows"][item]
+
+
+def allocate_shared_consumer_port(
+    script_output: Path | None,
+    episode_id: str | None,
+    *,
+    item: str,
+    consumer_key: str,
+    destination: Point | None = None,
+    surface: str = "nauvis",
+    force: str = "player",
+) -> dict:
+    """Idempotently allocate a dedicated inline splitter branch port for a named consumer."""
+    record = load_shared_intermediates_record(script_output, episode_id, surface=surface, force=force)
+    if item not in record["rows"]:
+        raise KeyError(f"Shared row for {item!r} is not registered")
+    row = record["rows"][item]
+    if consumer_key in row["consumer_ports"]:
+        return {"already_allocated": True, "actions": [], **row["consumer_ports"][consumer_key]}
+
+    trunk_head = row["priority_trunk"]
+    dx, dy = DIRECTION_VECTORS[trunk_head[2]]
+    continuations = [p["trunk_continuation"] for p in row["consumer_ports"].values()
+                     if p["trunk_continuation"] is not None]
+    trunk_head = max([trunk_head, *continuations], key=lambda p: p[0] * dx + p[1] * dy)
+    tx, ty, heading = float(trunk_head[0]), float(trunk_head[1]), str(trunk_head[2])
+    dx, dy = DIRECTION_VECTORS[heading]
+    if heading in {"east", "west"}:
+        splitter_pos = [tx + dx, ty + 0.5]
+        priority = "left" if heading == "east" else "right"
+        cont_2 = [tx + 3 * dx, ty, heading]
+        port = [tx + 2 * dx, ty + 1, "south"]
+    else:
+        splitter_pos = [tx + 0.5, ty + dy]
+        priority = "left" if heading == "north" else "right"
+        cont_2 = [tx, ty + 3 * dy, heading]
+        port = [tx + 1, ty + 2 * dy, "east"]
+
+    entry = {
+        "port": port,
+        "splitter_position": splitter_pos,
+        "output_priority": priority,
+        "trunk_continuation": cont_2,
+        "destination": [float(destination[0]), float(destination[1])] if destination is not None else None,
+    }
+    row["consumer_ports"][consumer_key] = entry
+    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
+    return {"already_allocated": False, "actions": shared_consumer_placements(row, entry),
+            **saved["rows"][item]["consumer_ports"][consumer_key]}
+
+
+def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
+    """Reconstruct the exact additive packet after a retry or restart."""
+    belt = row["belt_type"]
+    x, y, heading = entry["trunk_continuation"]
+    dx, dy = DIRECTION_VECTORS[heading]
+    px, py, direction = entry["port"]
+    sx, sy = entry["splitter_position"]
+    return [
+        {"action_type": "place_ghost", "entity": belt.replace("transport-belt", "splitter"),
+         "position": {"x": sx, "y": sy}, "direction": heading, "output_priority": entry["output_priority"]},
+        {"action_type": "place_ghost", "entity": belt,
+         "position": {"x": x - dx, "y": y - dy}, "direction": heading},
+        {"action_type": "place_ghost", "entity": belt,
+         "position": {"x": x, "y": y}, "direction": heading},
+        {"action_type": "place_ghost", "entity": belt,
+         "position": {"x": px, "y": py}, "direction": direction},
+    ]
+
+
+def _sidecar_scope_from_bridge(bridge: object | None) -> tuple[Path | None, str | None]:
+    if bridge is None:
+        return None, None
+    script_output = getattr(bridge, "script_output", None)
+    episode_id = getattr(bridge, "episode_id", None)
+    if script_output is not None and episode_id:
+        return Path(script_output), str(episode_id)
+    invocations = getattr(bridge, "operation_invocations", None)
+    if invocations is not None:
+        directory = getattr(invocations, "directory", None)
+        ep = getattr(invocations, "episode_id", None)
+        if directory is not None and ep:
+            return Path(directory).parent, str(ep)
+    return None, None
+
+
+def resolve_shared_consumer_port(
+    client: RconClient | None,
+    bridge: object | None,
+    surface: str,
+    force: str,
+    item: str,
+    consumer_key: str,
+    *,
+    destination: Point | None = None,
+    script_output: Path | None = None,
+    episode_id: str | None = None,
+) -> dict | None:
+    """Resolve and idempotently allocate a named consumer port from verified persistent state."""
+    if script_output is None or not episode_id:
+        script_output, episode_id = _sidecar_scope_from_bridge(bridge)
+    record = load_shared_intermediates_record(script_output, episode_id, surface=surface, force=force)
+    row = record["rows"].get(item)
+    if row is None:
+        return None
+    if client is not None and hasattr(client, "command"):
+        splitter_pt = (float(row["splitter_position"][0]), float(row["splitter_position"][1]))
+        signatures = live_base.entity_signatures_at(client, surface, force, (splitter_pt,))
+        if signatures.get(splitter_pt, {}).get("output_priority") != row["output_priority"]:
+            return None
+    return allocate_shared_consumer_port(
+        script_output, episode_id, item=item, consumer_key=consumer_key,
+        destination=destination, surface=surface, force=force,
     )

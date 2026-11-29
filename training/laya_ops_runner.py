@@ -24,8 +24,10 @@ from training.laya_operation_outcome import normalize, summarize_records
 from training import laya_milestone_report as milestone_report
 
 from orchestrator.operation_observation import economics_observation, item_service_observation
+from orchestrator.session_config import clamp_game_speed
 from orchestrator.session_semantics import parse_main_behavior_overrides
 
+import argparse
 import math
 import time
 import dataclasses
@@ -229,14 +231,26 @@ def shortage_levels(results: list[dict]) -> dict[str, int]:
 
 
 def named_prerequisites(results: list[dict]) -> dict[str, dict]:
-    """Outstanding typed handoffs, retired by the parent's next outcome, independent of proxy phase.
+    """Outstanding typed handoffs, retired by the parent's next outcome or a later producing receipt, independent of proxy phase.
 
     A rung without a quantity names a capability to establish, not a claim that one item pays its bill.
     The toolkit retains its recipe/geometry admission and internal batch sizing.
     """
-    latest = {_key(r): r for r in results}
+    latest: dict[tuple, tuple[int, dict]] = {}
+    producing_events: dict[str, list[tuple[int, int | None]]] = {}
+    for idx, r in enumerate(results):
+        latest[_key(r)] = (idx, r)
+        if r.get("ok") is True and r.get("code") == "producing":
+            op = r.get("operation")
+            params = r.get("params") or {}
+            prod_item = "steel-plate" if op == "steel" else params.get("item")
+            if op in ("produce", "production_service", "mall_slot", "steel") and isinstance(prod_item, str) and prod_item:
+                target_val = params.get("stock_target")
+                producing_events.setdefault(prod_item, []).append(
+                    (idx, int(target_val) if isinstance(target_val, (int, float)) else None),
+                )
     demands: dict[str, dict] = {}
-    for key, r in latest.items():
+    for key, (idx, r) in latest.items():
         if r.get("ok") or r.get("code") not in PREREQUISITE_HANDOFF_CODES:
             continue
         details = r.get("details") or {}
@@ -245,10 +259,17 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
             continue
         quantity = details.get("required")
         target = int(quantity) if isinstance(quantity, (int, float)) and quantity > 0 else None
+        capability = target is None or details.get("completion") == "capability"
+        satisfied = any(
+            p_idx > idx and (capability or target is None or p_target is None or p_target >= target)
+            for p_idx, p_target in producing_events.get(item, ())
+        )
+        if satisfied:
+            continue
         demand = demands.setdefault(item, {"target": 1, "capability": False, "parents": []})
         demand["target"] = max(demand["target"], target or 1)
         # A capability rung (a producer must have run) is not closed by stock at its batch target.
-        demand["capability"] |= target is None or details.get("completion") == "capability"
+        demand["capability"] |= capability
         demand["parents"].append(f"{key[0]}:{key[1]}")
         if r.get("code") == "chemical_rung_required" and isinstance(details.get("ladder_index"), int):
             demand["ladder_index"] = details["ladder_index"]
@@ -1689,7 +1710,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         carried: list[dict] = (), recovery: dict | None = None,
         checkpoint_dir: Path | None = None, checkpoint_ticks: int = 54000,
         recovery_wall_seconds: float = 0, initial_reached=(), strict_target=None, checkpoint_callback=None,
-        loaded_tick=None, objective_mode=None, force_extend: bool | None = None) -> dict:
+        loaded_tick=None, objective_mode=None, force_extend: bool | None = None,
+        fast_execution: bool | None = None, game_speed: float | None = None) -> dict:
     """Observe -> board -> operations -> choose -> run one -> record, until the mission ends or stalls.
 
     ``carried`` seeds the history with an earlier segment's lifecycle receipts when a fresh controller is
@@ -1698,6 +1720,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     """
     from training.laya_mission_capabilities import (ELIGIBILITY_VERSION, FAMILIES, NOT_ATTEMPTED_BY_CONTRACT,
                                                     observe_start_and_research, refusal_message, validate_mode)
+    if fast_execution is not None:
+        if not isinstance(fast_execution, bool):
+            raise TypeError("fast_execution must be a bool")
+        settings = dataclasses.replace(settings, fast_execution=fast_execution)
+    if game_speed is not None:
+        settings = dataclasses.replace(settings, game_speed=clamp_game_speed(game_speed))
     validate_mode(objective_mode, settings.research_target)
     from training.laya_ops import DeterministicSession
     journal.parent.mkdir(parents=True, exist_ok=True)
@@ -1773,6 +1801,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                        runner_contracts={"ops_restart": OPS_RESTART_VERSION, "typed_operation_outcome": OUTCOME_VERSION}),
         legacy=bool(recovery) or (journal.exists() and journal.stat().st_size > 0))
     summary["runtime_components"] = manifest_ref
+    resolved_fast = settings.fast_execution
+    configured_speed = settings.game_speed
+    adapter_speed = getattr(adapter, "speed", 1.0)
+    resolved_speed = clamp_game_speed(configured_speed if configured_speed is not None else adapter_speed)
     session = session or DeterministicSession(
         adapter.root, emit=lambda line: emit(f"  TOOL {line}"),
         logical_episode_id=recovery["session"]["episode_id"] if recovery else None,
@@ -1780,7 +1812,18 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         main_geometry_safety=settings.ops_main_geometry_safety,
         main_full_semantics=settings.ops_main_full_semantics,
         main_behavior_overrides=parse_main_behavior_overrides(settings.main_behavior_overrides),
+        fast_execution=resolved_fast,
+        game_speed=resolved_speed,
     )
+    session.fast_execution_enabled = resolved_fast
+    session.game_speed = resolved_speed
+    if configured_speed is not None and hasattr(adapter, "speed"):
+        if adapter.speed != resolved_speed:
+            adapter.speed = resolved_speed
+            if hasattr(adapter, "go_live") and getattr(adapter, "bridge", None) is not None:
+                adapter.go_live()
+    elif configured_speed is not None and hasattr(getattr(session, "bridge", None), "set_game_speed"):
+        session.bridge.set_game_speed(resolved_speed)
     query_operations = getattr(adapter, "query_operations", None)
     if settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
         adapter.observe_ingredient_shortages = settings.ops_shared_intermediate_lines
@@ -2006,6 +2049,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         summary["latest_checkpoint"] = {"path": str(destination), "tick": meta["tick"],
                                          "capture_seconds": meta["capture_seconds"]}
 
+    default_catalog = Settings().catalog
+    cached_after_facts: dict | None = None
+    cached_after_extra: set[str] = set()
+    cached_after_shortages: bool = False
+    cached_economics: dict | None = None
+
     while decisions is None or index + 1 < decisions:
         index += 1
         if strict_target and summary.get('strict_current_at_end', {}).get(strict_target) is True:
@@ -2018,7 +2067,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             summary["stop"] = "wall_budget"
             break
         loop_timing.begin()
-        economics = session.economics() if hasattr(session, "economics") else None
+        if cached_economics is not None:
+            economics = cached_economics
+            cached_economics = None
+        else:
+            economics = session.economics() if hasattr(session, "economics") else None
         adapter.extra_recipes = recipe_demand(results, economics)
         reports = None
         if objective:
@@ -2026,7 +2079,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              surface="nauvis", force="player", requested=settings.research_target)
             packs = ((reports.get("research") or {}).get("technology") or {}).get("science_packs", {})
             adapter.extra_recipes = (*adapter.extra_recipes, *packs, "lab")
-        facts, observation_seconds = loop_timing.measure("observation", query)
+        need_extra = set(getattr(adapter, "extra_recipes", ()))
+        need_shortages = bool(getattr(adapter, "observe_ingredient_shortages", False))
+        if (
+            index >= 1
+            and cached_after_facts is not None
+            and objective is None
+            and not (need_extra - cached_after_extra)
+            and (not need_shortages or cached_after_shortages)
+        ):
+            facts, observation_seconds = cached_after_facts, 0.0
+        else:
+            facts, observation_seconds = loop_timing.measure("observation", query)
+        cached_after_facts = None
         if hasattr(session, "observe_invocations"):
             for operation_id, observation in session.observe_invocations():
                 append_journal(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
@@ -2163,10 +2228,17 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        science_capacity_ready = (settings.ops_dedicated_science_lines and objective and support_board
+                                  and research.get("owned_labs", {}).get("state") == "ready")
+        owned_science = frozenset()
+        if (settings.ops_dedicated_science_lines and (settings.ops_shared_intermediate_lines or science_capacity_ready)
+                and hasattr(session, "acknowledged_science_machines")):
+            owned_science = session.acknowledged_science_machines()
         if settings.ops_shared_intermediate_lines:
             loans = economics.get("loans")
             record_demand_sample(shared_demand_samples, facts, loans)
-            candidates = shared_intermediate_candidates(board, facts, prior_facts, shared_demand_samples, stock, loans)
+            candidates = shared_intermediate_candidates(board, facts, prior_facts, shared_demand_samples, stock, loans,
+                                                        exclude_machines=owned_science)
             add_shared_intermediate_options(menu, candidates, results)
         conversion_inputs = []
         if settings.ops_conversion_input_resume and hasattr(session, "conversion_inputs"):
@@ -2180,16 +2252,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             from training.laya_research import add_dedicated_input_capacity, dedicated_science_options
             menu = dedicated_science_options(menu, board, facts, results, research if objective else None,
                                              measurement_only=measurement_only)
-            if (objective and support_board and research.get("owned_labs", {}).get("state") == "ready"
-                    and hasattr(session, "acknowledged_science_machines")):
-                add_dedicated_input_capacity(menu, support_board, facts, prior_facts,
-                                             session.acknowledged_science_machines())
+            if science_capacity_ready:
+                add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         if settings.ops_hard_filter_terminal_extension_block:
             menu = apply_terminal_extension_filter(menu, enabled=True, emit=emit)
         compact = compact_status(board)
-        catalog = OPS_CATALOG if settings.catalog == Settings().catalog else settings.catalog
+        catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
         # The brief comes first and has its room reserved; the doc rules fill what is left.
         shown = {g["rule_id"] for g in guidance["guidelines"]}
@@ -2296,13 +2366,28 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             # The blocker's signature: stock of the items the refusal names, to see later whether it changed.
             result["blocker_stock"] = {item: int(stock.get(item, 0)) for item in blocker_items(result)}
         results.append(result)
+        after_extra = set(getattr(adapter, "extra_recipes", ()))
+        after_shortages = bool(getattr(adapter, "observe_ingredient_shortages", False))
         after, after_observation_seconds = loop_timing.measure("observation", query)
         observation_seconds += after_observation_seconds
+        cached_after_facts = after
+        cached_after_extra = after_extra
+        cached_after_shortages = after_shortages
         if c6.explicit_choice(chosen):
             c6.outcome(result)
         c6.observe(after)
         record_c6()
-        after_transactions = session.material_transactions() if hasattr(session, "material_transactions") else {}
+        if hasattr(session, "post_decision_bundle"):
+            post_bundle = session.post_decision_bundle(bounded=bool(objective))
+            after_transactions = post_bundle["material_transactions"]
+            post_batches = post_bundle["active_batch_crafts"]
+            post_network = post_bundle["built_network"]
+            cached_economics = post_bundle.get("economics")
+        else:
+            after_transactions = session.material_transactions() if hasattr(session, "material_transactions") else {}
+            post_batches = None
+            post_network = None
+            cached_economics = None
         substituted = result.get("substituted_operation") or {}
         emit(f"  OUTCOME: {'ok' if result.get('ok') else result.get('code')}"
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else "")
@@ -2359,6 +2444,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                     "authority": policy.authority})
         if checkpoint_callback is not None or summary["decisions"] % 10 == 0:
             check_acceptance(f"decision {index}")
+            if checkpoint_callback is not None:
+                cached_after_facts = None
+                cached_economics = None
         gap = _goal_gap(compile_status(after, phase["targets"], measurement))
         # Progress is measurable change, not a busy signal (a loan that never finishes once kept a run alive for
         # 2 hours): more machines, fewer missing materials, or a closer goal.
@@ -2377,8 +2465,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         stall["made"] = {**stall["made"], **made}
         # An active finite batch whose craft counter rose is progress the shortage map cannot see (internal
         # chemical-ladder batches); a first sighting or an unchanged counter is not.
-        batches = (session.active_batch_crafts(**({"bounded": True} if objective else {}))
-                   if hasattr(session, "active_batch_crafts") else {})
+        batches = (
+            post_batches if post_batches is not None else (
+                session.active_batch_crafts(**({"bounded": True} if objective else {}))
+                if hasattr(session, "active_batch_crafts") else {}
+            )
+        )
         advancing = batch_advanced(stall["batches"], batches)
         stall["batches"] = batches
         installed = {(tid, tx["intent_sha256"]): sum(tx["installed"].values())
@@ -2391,7 +2483,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             stall_installed[key] = max(stall_installed.get(key, 0), count)
         # Poles and roboports the tooling chains out to a distant site (outside the facts' bounds) are
         # construction progress; a high-water mark keeps demolition/rebuild from counting twice.
-        network = session.built_network() if hasattr(session, "built_network") else None
+        network = (
+            post_network if post_network is not None
+            else (session.built_network() if hasattr(session, "built_network") else None)
+        )
         extended = network is not None and stall["network"] is not None and network > stall["network"]
         if network is not None:
             stall["network"] = max(stall["network"] or 0, network)
@@ -2440,7 +2535,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     check_acceptance("end")
     summary['stop_classification'] = stop_classification(summary['stop'])
     if checkpoint_dir is not None and samples:
-        save_checkpoint(query()["tick"], final=True)
+        final_tick = cached_after_facts["tick"] if cached_after_facts is not None else query()["tick"]
+        save_checkpoint(final_tick, final=True)
     summary["cumulative_wall_seconds"] = elapsed_before + time.monotonic() - active_started
     session.close()
     # Typed outcomes, not only caught exceptions: an untyped_stuck is a tool fault even when nothing raised.
@@ -2455,3 +2551,46 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
          f"proxy_phases={','.join(reached) or 'none'} latch_accepted={','.join(summary.get('accepted', [])) or 'none'} "
          f"latch_final={'unknown' if summary.get('accepted_final') is None else ','.join(summary['accepted_final']) or 'none'}")
     return summary
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    """CLI parser for standalone ``training.laya_ops_runner`` invocations."""
+    parser = argparse.ArgumentParser(description="Run Laya over deterministic Factorio operations.")
+    parser.add_argument("--root", type=Path, required=True, help="Owned saved-world root directory")
+    parser.add_argument("--journal", type=Path, help="Decision journal output path")
+    parser.add_argument("--decisions", type=int, default=0, help="Decision budget (0 = unlimited)")
+    parser.add_argument("--measure-ticks", type=int, default=1800)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--run-id", default=None)
+    parser.add_argument("--fast-execution", action="store_true",
+                        help="Enable non-blocking fast yields in deterministic wait loops")
+    parser.add_argument("--game-speed", type=float, default=1.0,
+                        help="Factorio game speed multiplier (clamped to 0.25..64)")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from training.laya_clean_runner import LiveWorld
+    from training.laya_guided_policy import GuidedPolicy
+
+    args = build_arg_parser().parse_args(argv)
+    speed = clamp_game_speed(args.game_speed)
+    world = LiveWorld(args.root, speed=speed)
+    journal = args.journal or (args.root / "evidence" / "clean-decisions.jsonl")
+    run_id = args.run_id or f"{args.root.name}-s{args.seed}-{int(time.time())}"
+    try:
+        world.go_live()
+        summary = run(
+            world, GuidedPolicy(args.seed), journal=journal,
+            decisions=args.decisions or None, measure_ticks=args.measure_ticks,
+            seed=args.seed, run_id=run_id, fast_execution=args.fast_execution,
+            game_speed=speed,
+        )
+        print(summary.get("stop", "done"))
+    finally:
+        world.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

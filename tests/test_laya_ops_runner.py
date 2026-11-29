@@ -92,9 +92,9 @@ def test_loop_runs_operations_and_records_each_outcome(tmp_path):
     world = OpsWorld()
     summary = run(world, GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=6, measure_ticks=600,
                   seed=3, run_id="t", session=session)
-    assert summary["decisions"] == 6 and session.calls and world.queries == 12
+    assert summary["decisions"] == 6 and session.calls and world.queries == 8
     timing = summary["decision_loop_timing"]
-    assert timing["completed_decisions"] == 6 and timing["spans"]["observation"]["calls"] == 12
+    assert timing["completed_decisions"] == 6 and timing["spans"]["observation"]["calls"] == 8
     ref = summary["runtime_components"]
     assert ref["state"] == "known"
     journal_rows = [json.loads(line) for line in (tmp_path / "journal.jsonl").read_text().splitlines()]
@@ -182,9 +182,10 @@ def test_decision_loop_timing_accounts_for_writes_waits_and_early_exit(tmp_path,
     assert json.loads(journal.read_text().splitlines()[-1])["decision_loop_timing"] == timing
     rows = [json.loads(line) for line in journal.with_name("decision-states.jsonl").read_text().splitlines()]
     assert [r["outcome"]["timing"] for r in rows] == [
-        {"policy_wall_seconds": 6, "operation_wall_seconds": seconds, "observation_wall_seconds": 4,
-         "model_client_seconds": None}
-        for seconds in (5, 20)
+        {"policy_wall_seconds": 6, "operation_wall_seconds": 5, "observation_wall_seconds": 4,
+         "model_client_seconds": None},
+        {"policy_wall_seconds": 6, "operation_wall_seconds": 20, "observation_wall_seconds": 4,
+         "model_client_seconds": None},
     ]
 
     skipped = run(FakeWorld(), FixedPolicy(3), journal=tmp_path / "skipped" / "journal.jsonl",

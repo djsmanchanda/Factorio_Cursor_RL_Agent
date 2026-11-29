@@ -19,12 +19,26 @@ alongside this config.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 
 from orchestrator import session_semantics
+
+MIN_GAME_SPEED = 0.25
+MAX_GAME_SPEED = 64.0
+
+
+def clamp_game_speed(speed: float) -> float:
+    """Validate and clamp a Factorio game-speed multiplier to [0.25, 64.0]."""
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+        raise TypeError(f"expected numeric game_speed, got {type(speed).__name__}")
+    value = float(speed)
+    if not math.isfinite(value):
+        raise ValueError(f"game_speed must be finite, got {speed!r}")
+    return max(MIN_GAME_SPEED, min(MAX_GAME_SPEED, value))
 
 
 @dataclass(frozen=True)
@@ -89,8 +103,13 @@ class OperationSessionConfig:
     main_geometry_safety: bool = False
     main_full_semantics: bool = False
     main_behavior_overrides: tuple[str, ...] = ()
+    fast_execution: bool = field(default=False, kw_only=True)
+    game_speed: float = field(default=1.0, kw_only=True)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.fast_execution, bool):
+            raise TypeError("fast_execution must be a bool")
+        object.__setattr__(self, "game_speed", clamp_game_speed(self.game_speed))
         object.__setattr__(self, "main_behavior_overrides",
                            session_semantics.validate_main_behavior_overrides(self.main_behavior_overrides))
 
@@ -107,6 +126,52 @@ _ACTIVE: ContextVar[OperationSessionConfig | None] = ContextVar("operation_sessi
 def active_session_config() -> OperationSessionConfig | None:
     """The config of the innermost open session scope, or None outside any session."""
     return _ACTIVE.get()
+
+
+def is_fast_execution() -> bool:
+    """Whether the active session scope enables non-blocking fast execution."""
+    config = _ACTIVE.get()
+    return bool(config is not None and config.fast_execution)
+
+
+def effective_game_speed() -> float:
+    """Clamped Factorio game speed from the active session scope, defaulting to 1.0."""
+    config = _ACTIVE.get()
+    return config.game_speed if config is not None else 1.0
+
+
+def scaled_wait_seconds(
+    base_seconds: float,
+    *,
+    fast_seconds: float | None = None,
+    min_seconds: float = 0.0,
+) -> float:
+    """Scale a wall-clock timeout or settle window by active fast/speed controls."""
+    config = _ACTIVE.get()
+    if config is None:
+        return base_seconds
+    if config.fast_execution and fast_seconds is not None:
+        return max(min_seconds, fast_seconds)
+    if config.game_speed > 1.0:
+        return max(min_seconds, base_seconds / config.game_speed)
+    return base_seconds
+
+
+def scaled_poll_seconds(
+    base_seconds: float,
+    *,
+    min_seconds: float = 0.01,
+    fast_max_seconds: float = 0.05,
+) -> float:
+    """Scale a polling interval by active fast/speed controls without busy-spinning."""
+    config = _ACTIVE.get()
+    if config is None:
+        return base_seconds
+    if config.fast_execution:
+        return max(min_seconds, min(fast_max_seconds, base_seconds / max(config.game_speed, 16.0)))
+    if config.game_speed > 1.0:
+        return max(min_seconds, base_seconds / config.game_speed)
+    return base_seconds
 
 
 @contextmanager

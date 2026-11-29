@@ -1,6 +1,7 @@
 # Path: tests/test_dedicated_science.py | Purpose: Verify dedicated row reachability, fan-out, resumption and physical output proof.
 import copy
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -380,3 +381,108 @@ def test_dedicated_precursor_growth_requires_owned_repeated_shortage_and_low_cap
                     "missing_solid_ingredients": {item: 1, "rail": 1}}]})["options"]
     assert not menu(current={**facts, "recipes": {}})["options"]
     assert not menu(demand=0.03)["options"]
+
+
+def test_blocked_row_builds_parallel_continuation_past_x99_rail_and_extends_inline(monkeypatch, tmp_path, graph):
+    # Reproduce tick-2102490 advanced-circuit at [94, 53] (count=1) blocked at x=99 (rail:feed_steel-plate)
+    # and x=102 (rail:feed_stone), where even count=1 east collides.
+    item = "advanced-circuit"
+    consumers = {"chemical-science-pack", "electric-furnace", "productivity-module"}
+    sources = {
+        "plastic-bar": [93.5, 51.5, "south"],
+        "copper-cable": [89.5, 60.5, "east"],
+        "electronic-circuit": [92.5, 55.5, "north"],
+    }
+    plan0, ports0, feeds0 = science._row_layout(item, (94, 53), 0, 1, consumers)
+    for ing, (dst, hd) in feeds0.items():
+        plan0["phases"].append({"name": "feed_" + ing, "actions": [science._ghost("transport-belt", dst, hd)]})
+    row0 = {
+        "origin": [94, 53],
+        "sources": sources,
+        "ports": ports0,
+        "packets": [{"count": 1, "plan": plan0, "ack": science.plan_sha256(plan0)}],
+    }
+    record = {"version": 2, "episode_id": "tick2102490", "rows": {item: row0}}
+    occupied = [
+        Occupant("live_entity", science.entity_footprint_tiles(a), name=a["entity"],
+                 direction=a.get("direction"), underground_type=a.get("underground_type"))
+        for a in actions(plan0)
+    ]
+    for ing, src in sources.items():
+        occupied.append(Occupant("live_entity", frozenset({(math.floor(src[0]), math.floor(src[1]))}),
+                                 name="transport-belt", direction=src[2]))
+    for rail_x in (99, 102):
+        for y in range(45, 71):
+            occupied.append(Occupant("live_entity", frozenset({(rail_x, y)}),
+                                     name="transport-belt", direction="south"))
+    fake_survey(monkeypatch, occupied)
+    monkeypatch.setattr(live_base, "occupied_tiles",
+                        lambda _c, _s, low, high: {t for o in occupied for t in o.tiles
+                                                   if low[0] <= t[0] < high[0] and low[1] <= t[1] < high[1]})
+
+    def find_clear(_c, _s, anchors, width, height, **_kw):
+        # Offer an eastern continuation past x=102 with 2-tile western approach (origin=(105, 53)).
+        return {anchors[2]: (103, 52)}
+
+    monkeypatch.setattr(live_base, "find_clear_areas", find_clear)
+    session = SimpleNamespace(script_output=tmp_path, episode_id="tick2102490", client=None)
+
+    pkt1 = science._build_packet(session, item, record["rows"][item], sources, consumers, 15, record)
+    assert pkt1["count"] == 12
+    assert pkt1["origin"] == [105, 53]
+    phase_names = [p["name"] for p in pkt1["plan"]["phases"]]
+    assert phase_names[0] == "row" and set(phase_names[1:]) == {"bridge_main", "bridge_output", "bridge_aux"}
+    # Bridges jump across x=99 and x=102 without colliding with rail feed belts.
+    bridge_tiles = {t for p in pkt1["plan"]["phases"][1:] for a in p["actions"] for t in science.entity_footprint_tiles(a)}
+    assert not (bridge_tiles & {(99, y) for y in range(45, 71)})
+    assert not (bridge_tiles & {(102, y) for y in range(45, 71)})
+
+    # Acknowledge pkt1 and extend the continuation segment inline for the remaining 2 machines.
+    for a in actions(pkt1["plan"]):
+        occupied.append(Occupant("live_entity", science.entity_footprint_tiles(a), name=a["entity"],
+                                 direction=a.get("direction"), underground_type=a.get("underground_type")))
+    pkt1["ack"] = science.plan_sha256(pkt1["plan"])
+    pkt2 = science._build_packet(session, item, record["rows"][item], sources, consumers, 15, record)
+    assert pkt2["count"] == 2 and "origin" not in pkt2
+    assert [p["name"] for p in pkt2["plan"]["phases"]] == ["row"]
+    encoded = json.dumps(record, sort_keys=True).encode()
+    decoded = science.decode_science_record(encoded, "tick2102490")
+    assert sum(p["count"] for p in decoded["rows"][item]["packets"]) == 15
+
+    # Tampered continuation origin or missing bridge must fail decode_science_record.
+    bad_origin = copy.deepcopy(record)
+    bad_origin["rows"][item]["packets"][1]["origin"] = [94, 53]
+    with pytest.raises(ValueError, match="continuation origin"):
+        science.decode_science_record(json.dumps(bad_origin).encode(), "tick2102490")
+    bad_bridge = copy.deepcopy(record)
+    bad_bridge["rows"][item]["packets"][1]["plan"]["phases"].pop()
+    bad_bridge["rows"][item]["packets"][1]["ack"] = science.plan_sha256(bad_bridge["rows"][item]["packets"][1]["plan"])
+    with pytest.raises(ValueError, match="continuation links"):
+        science.decode_science_record(json.dumps(bad_bridge).encode(), "tick2102490")
+
+
+def test_dedicated_expansion_apron_reservation_and_packet_cap_twelve(monkeypatch, tmp_path, graph):
+    # Future expansion apron reserves 4 eastward slices for existing rows when routing later rows.
+    item = "iron-gear-wheel"
+    plan0, ports0, feeds0 = science._row_layout(item, (10, 10), 0, 1, {"automation-science-pack"})
+    intake, heading = feeds0["iron-plate"]
+    sources = {"iron-plate": [intake[0], intake[1] - 1, heading]}
+    plan0["phases"].append({"name": "feed_iron-plate", "actions": [science._ghost("transport-belt", intake, heading)]})
+    record = {"version": 2, "episode_id": "apron", "rows": {
+        item: {"origin": [10, 10], "sources": sources, "ports": ports0,
+               "packets": [{"count": 1, "plan": plan0, "ack": science.plan_sha256(plan0)}]}
+    }}
+    aprons = science._expansion_apron_actions(record)
+    apron_xs = {math.floor(a["position"]["x"]) for a in aprons}
+    assert {13, 16, 19, 22} <= apron_xs
+    assert science._expansion_apron_actions(record, exclude_item=item) == []
+    # Packet cap 12 is allowed, 13 is rejected.
+    big = copy.deepcopy(record)
+    big_ext, _, _ = science._row_layout(item, (10, 10), 1, 12, set())
+    big["rows"][item]["packets"].append({"count": 12, "plan": big_ext, "ack": None})
+    assert science.decode_science_record(json.dumps(big).encode(), "apron") == big
+    too_big = copy.deepcopy(record)
+    over_ext, _, _ = science._row_layout(item, (10, 10), 1, 13, set())
+    too_big["rows"][item]["packets"].append({"count": 13, "plan": over_ext, "ack": None})
+    with pytest.raises(ValueError, match="packet"):
+        science.decode_science_record(json.dumps(too_big).encode(), "apron")

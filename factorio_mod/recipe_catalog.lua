@@ -55,8 +55,28 @@ local function sorted_parts(parts)
   return result, reasons
 end
 
-local function export_force(command)
-  local name = string.match(command.parameter or "", "^%s*(.-)%s*$")
+local function parse_export_options(command)
+  local raw = string.match(command.parameter or "", "^%s*(.-)%s*$")
+  if raw:sub(1, 1) == "{" then
+    local ok, payload = pcall(function() return helpers.json_to_table(raw) end)
+    if not ok or type(payload) ~= "table" then
+      error("Invalid export_recipe_catalog payload JSON")
+    end
+    return payload.force or "", payload.inline == true, payload.write_file == true
+  end
+  local inline = false
+  local tokens = {}
+  for token in raw:gmatch("%S+") do
+    if token == "inline=1" or token == "inline=true" then
+      inline = true
+    else
+      table.insert(tokens, token)
+    end
+  end
+  return table.concat(tokens, " "), inline, false
+end
+
+local function export_force(name)
   if name == "" then return shared.get_or_create_planner_force() end
   local force = game.forces[name]
   if not force then error("force does not exist: " .. name) end
@@ -79,7 +99,8 @@ local function primary_recipe_category(recipe)
 end
 
 commands.add_command("export_recipe_catalog", "Export all recipes with unlock state; optional existing force name.", function(command)
-  local force = export_force(command)
+  local force_name, inline, write_file = parse_export_options(command)
+  local force = export_force(force_name)
   local recipes = {}
   local names = {}
   for name, recipe in pairs(force.recipes) do
@@ -172,6 +193,11 @@ commands.add_command("export_recipe_catalog", "Export all recipes with unlock st
   json = json:gsub('"products":{}', '"products":[]')
   json = json:gsub('"categories":{}', '"categories":[]')
   json = json:gsub('"machines":{}', '"machines":[]')
-  helpers.write_file(path, json, false)
-  rcon.print("recipe_catalog=" .. path)
+  if inline then
+    rcon.print("__RCON_JSON__:" .. json)
+  end
+  if not inline or write_file then
+    helpers.write_file(path, json, false)
+    rcon.print("recipe_catalog=" .. path)
+  end
 end)

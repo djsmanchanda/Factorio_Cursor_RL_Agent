@@ -262,6 +262,50 @@ def _district_id(episode_id: str, surface: str, force: str, recipe: str, ore: st
     return "bootstrap-" + hashlib.sha256(encoded).hexdigest()[:16]
 
 
+def _refinery_expansion_envelope_tiles(state: BootstrapDistrictState) -> set[Tile]:
+    """Reserve the 12-furnace expansion footprint around a provisioned bootstrap refinery."""
+    if (
+        state.replacement_origin is None
+        or state.replacement_furnaces <= 0
+        or state.recipe not in {"iron-plate", "copper-plate", "stone-brick", "steel-plate"}
+    ):
+        return set()
+    from orchestrator.extraction_transport import planned_footprint_tiles
+    from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
+
+    ox, oy = state.replacement_origin
+    vertical_mirror = (
+        state.replacement_provider[1] < oy
+        if state.replacement_provider is not None
+        else any(action["position"]["y"] < oy for action in state.replacement_actions)
+    )
+    variant = None
+    if state.replacement_provider is not None:
+        for candidate in ("basic", "standard"):
+            if (
+                refinery_interfaces(
+                    state.replacement_furnaces, origin_x=ox, origin_y=oy,
+                    variant=candidate, vertical_mirror=vertical_mirror,
+                ).provider == state.replacement_provider
+            ):
+                variant = candidate
+                break
+    if variant is None:
+        variant = (
+            "standard"
+            if any(
+                action.get("entity") in {"fast-transport-belt", "fast-underground-belt"}
+                for action in state.replacement_actions
+            )
+            else "basic"
+        )
+    envelope = generate_managed_refinery_plan(
+        state.recipe, max(12, state.replacement_furnaces),
+        origin_x=ox, origin_y=oy, variant=variant, vertical_mirror=vertical_mirror,
+    )
+    return planned_footprint_tiles(envelope)
+
+
 class BootstrapDistrictLedger:
     """Episode-scoped state store for iron, copper, and stone bootstrap districts."""
 
@@ -318,13 +362,17 @@ class BootstrapDistrictLedger:
         return states
 
     def planned_placement_tiles(self) -> dict[str, set[Tile]]:
-        """Read committed placements separately from general service envelopes."""
+        """Read committed placements plus the 12-furnace expansion envelope."""
         from orchestrator.extraction_transport import planned_footprint_tiles
 
         return {
-            state.recipe: planned_footprint_tiles({"phases": [{
-                "actions": state.replacement_actions + state.transport_actions,
-            }]}) | state.reservations.get("transport_service", frozenset())
+            state.recipe: (
+                planned_footprint_tiles({"phases": [{
+                    "actions": state.replacement_actions + state.transport_actions,
+                }]})
+                | state.reservations.get("transport_service", frozenset())
+                | _refinery_expansion_envelope_tiles(state)
+            )
             for state in self.states() if state.replacement_actions
         }
 

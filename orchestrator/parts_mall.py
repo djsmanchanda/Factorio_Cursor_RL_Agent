@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 
 from orchestrator import live_base
+from orchestrator.session_config import scaled_poll_seconds, scaled_wait_seconds
 from orchestrator.work_state import WorkStateSignal
 from tools.rcon_client import RconClient
 
@@ -160,8 +161,11 @@ def wait_for_stock(
     read_stock = stock_reader or (
         lambda: live_base.available_items(client, surface, force)
     )
+    effective_poll = scaled_poll_seconds(poll_seconds)
+    effective_report = scaled_wait_seconds(report_seconds, fast_seconds=0.0)
+    effective_expansion = scaled_wait_seconds(expansion_seconds, fast_seconds=0.0)
     last_report = 0.0
-    next_expansion = time.monotonic() + expansion_seconds
+    next_expansion = time.monotonic() + effective_expansion
     best_have = -1
     stalled_attempts = 0
     while True:
@@ -172,11 +176,11 @@ def wait_for_stock(
         now = time.monotonic()
         if have > best_have:
             best_have = have
-            next_expansion = now + expansion_seconds
+            next_expansion = now + effective_expansion
         if on_stalled is not None and now >= next_expansion:
             emit(
                 f"  MALL CAPACITY: {item} made no stock progress for "
-                f"{expansion_seconds:.0f}s and remains below {target}; "
+                f"{effective_expansion:.0f}s and remains below {target}; "
                 "requesting the next upstream expansion phase"
             )
             if not on_stalled():
@@ -191,8 +195,8 @@ def wait_for_stock(
                     "re-surveying before another stock wait"
                 )
                 return False
-            next_expansion = time.monotonic() + expansion_seconds
-        if now - last_report >= report_seconds:
+            next_expansion = time.monotonic() + effective_expansion
+        if now - last_report >= effective_report:
             emit(f"  MALL WAIT: {item} stock is {have}/{target}; production continues")
             last_report = now
-        time.sleep(poll_seconds)
+        time.sleep(effective_poll)

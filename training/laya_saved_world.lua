@@ -18,11 +18,19 @@ local facts = {version="saved-world-v1", tick=game.tick, surface="nauvis", force
   player_stock={}, production={}, consumption={}, researched={}, pending_ghosts=0,
   infrastructure_counts={}, recipes={}, recipe_observations={}, enabled_recipes={}}
 local generation = {}
+local containers = {}
+local ghosts = {}
+local track_lookup = (request.candidates ~= nil or request.inspect ~= nil)
+local built_positions = track_lookup and {} or nil
+local ghost_positions = track_lookup and {} or nil
 local status_names = {}
 for name, id in pairs(defines.entity_status) do status_names[id] = name end
 for _, e in pairs(surface.find_entities_filtered{force=force}) do
   facts.infrastructure_counts[e.name]=(facts.infrastructure_counts[e.name] or 0)+1
   local etype = e.type
+  if built_positions and etype ~= "entity-ghost" and e.position then
+    built_positions[e.name .. ":" .. e.position.x .. "," .. e.position.y] = true
+  end
   if etype == "generator" or etype == "solar-panel" or etype == "electric-energy-interface" then
     local ok, id = pcall(function() return e.electric_network_id end)
     if ok and id then generation[tostring(id)] = true end
@@ -60,38 +68,84 @@ for _, e in pairs(surface.find_entities_filtered{force=force}) do
       end
     end
     table.insert(facts.machines,m)
+  elseif etype == "logistic-container" then
+    table.insert(containers, e)
+  elseif etype == "entity-ghost" then
+    facts.pending_ghosts = facts.pending_ghosts + 1
+    if ghost_positions and e.ghost_name and e.position then
+      ghost_positions[e.ghost_name .. ":" .. e.position.x .. "," .. e.position.y] = true
+    end
+    table.insert(ghosts, e)
   end
 end
 for _, pole in ipairs(facts.poles) do
   pole.generated = generation[pole.grid] == true
 end
+local function logistic_network_for(pos)
+  for _, port in ipairs(facts.ports) do
+    if port.energy > 0 and math.abs(pos.x - port.position.x) <= port.logistic_radius
+      and math.abs(pos.y - port.position.y) <= port.logistic_radius then
+      return port.network
+    end
+  end
+  return nil
+end
+local function in_logistic_network(pos, id)
+  for _, port in ipairs(facts.ports) do
+    if port.network == id and port.energy > 0
+      and math.abs(pos.x - port.position.x) <= port.logistic_radius
+      and math.abs(pos.y - port.position.y) <= port.logistic_radius then
+      return true
+    end
+  end
+  return false
+end
 -- Provider/storage inventories are transferable. Requester/buffer inventories,
 -- machine WIP, player inventories and flying-bot cargo stay separate.
-for _, e in pairs(surface.find_entities_filtered{type="logistic-container",force=force}) do
+for _, e in ipairs(containers) do
   local mode=e.prototype.logistic_mode
-  local net=surface.find_logistic_network_by_position(e.position,force)
-  local entry=net and facts.networks[tostring(net.network_id)]
-  if entry and (mode=="passive-provider" or mode=="active-provider" or mode=="storage") then
-    for name,count in pairs(contents(e.get_inventory(defines.inventory.chest))) do
-      entry.items[name]=(entry.items[name] or 0)+count
+  if mode=="passive-provider" or mode=="active-provider" or mode=="storage" then
+    local net=e.logistic_network
+    local net_id=net and tostring(net.network_id) or logistic_network_for(e.position)
+    local entry=net_id and facts.networks[net_id]
+    if entry then
+      for name,count in pairs(contents(e.get_inventory(defines.inventory.chest))) do
+        entry.items[name]=(entry.items[name] or 0)+count
+      end
     end
   end
 end
 -- Iterate ghosts only after collecting every network, independent of entity order.
-for _, e in pairs(surface.find_entities_filtered{type="entity-ghost",force=force}) do
-  facts.pending_ghosts=facts.pending_ghosts+1
-  for _, net in pairs(surface.find_logistic_networks_by_construction_area(e.position,force)) do
-    local entry=facts.networks[tostring(net.network_id)]
-    if entry then for _, item in pairs(e.ghost_prototype.items_to_place_this or {}) do
-      entry.reserved[item.name]=(entry.reserved[item.name] or 0)+item.count
-    end end
+for _, e in ipairs(ghosts) do
+  local gpos = e.position
+  local seen_nets = {}
+  for _, port in ipairs(facts.ports) do
+    if not seen_nets[port.network]
+      and math.abs(gpos.x - port.position.x) <= port.construction_radius
+      and math.abs(gpos.y - port.position.y) <= port.construction_radius then
+      seen_nets[port.network] = true
+      local entry = facts.networks[port.network]
+      if entry then
+        for _, item in pairs(e.ghost_prototype.items_to_place_this or {}) do
+          entry.reserved[item.name] = (entry.reserved[item.name] or 0) + item.count
+        end
+      end
+    end
   end
 end
 for _, p in pairs(game.players) do
   local inv=p.get_main_inventory()
   if inv then facts.player_stock[p.name]=contents(inv) end
 end
-for name, tech in pairs(force.technologies) do if tech.researched then facts.researched[name]=true end end
+local tech_count = 0
+local tech_level_sum = 0
+for name, tech in pairs(force.technologies) do
+  if tech.researched then
+    facts.researched[name]=true
+    tech_count = tech_count + 1
+  end
+  if tech.level then tech_level_sum = tech_level_sum + tech.level end
+end
 local stats=force.get_item_production_statistics(surface)
 local recipe_names={"iron-plate","copper-plate","stone-brick","steel-plate","iron-gear-wheel","copper-cable",
   "electronic-circuit","transport-belt","inserter","long-handed-inserter","medium-electric-pole",
@@ -105,23 +159,38 @@ local recipe_names={"iron-plate","copper-plate","stone-brick","steel-plate","iro
 local use_cached_catalog = false
 local catalog_sig = nil
 if request.include_catalog_sig then
-  local sig_parts = {}
+  local mods_parts = {}
   for mname, mver in pairs(script.active_mods or {}) do
-    table.insert(sig_parts, "m:" .. tostring(mname) .. "=" .. tostring(mver))
+    table.insert(mods_parts, "m:" .. tostring(mname) .. "=" .. tostring(mver))
   end
-  for name, r in pairs(force.recipes) do
-    table.insert(sig_parts, name .. ":" .. (r.enabled and "1" or "0") .. ":" .. tostring(r.productivity_bonus or 0))
-  end
-  table.sort(sig_parts)
-  local h1, h2 = 5381, 2166136261
-  for _, entry in ipairs(sig_parts) do
-    for i = 1, #entry do
-      local b = string.byte(entry, i)
-      h1 = (h1 * 33 + b) % 4294967296
-      h2 = (h2 * 16777619 + b) % 4294967296
+  table.sort(mods_parts)
+  local state_key = table.concat(mods_parts, ";") .. "#" .. tostring(tech_count) .. ":" .. tostring(tech_level_sum)
+  local cached_entry = type(storage) == "table" and storage._laya_saved_world_catalog_sig and storage._laya_saved_world_catalog_sig[force.name or "player"] or nil
+  if cached_entry and cached_entry.state_key == state_key then
+    catalog_sig = cached_entry.catalog_sig
+  else
+    local sig_parts = {}
+    for _, mp in ipairs(mods_parts) do
+      table.insert(sig_parts, mp)
+    end
+    for name, r in pairs(force.recipes) do
+      table.insert(sig_parts, name .. ":" .. (r.enabled and "1" or "0") .. ":" .. tostring(r.productivity_bonus or 0))
+    end
+    table.sort(sig_parts)
+    local h1, h2 = 5381, 2166136261
+    for _, entry in ipairs(sig_parts) do
+      for i = 1, #entry do
+        local b = string.byte(entry, i)
+        h1 = (h1 * 33 + b) % 4294967296
+        h2 = (h2 * 16777619 + b) % 4294967296
+      end
+    end
+    catalog_sig = tostring(#sig_parts) .. ":" .. tostring(h1) .. ":" .. tostring(h2)
+    if type(storage) == "table" then
+      storage._laya_saved_world_catalog_sig = storage._laya_saved_world_catalog_sig or {}
+      storage._laya_saved_world_catalog_sig[force.name or "player"] = {state_key = state_key, catalog_sig = catalog_sig}
     end
   end
-  catalog_sig = tostring(#sig_parts) .. ":" .. tostring(h1) .. ":" .. tostring(h2)
   facts.catalog_sig = catalog_sig
   if request.cached_catalog_sig and request.cached_catalog_sig == catalog_sig and request.cached_product_items then
     use_cached_catalog = true
@@ -251,18 +320,10 @@ end
 if request.inspect then
   local result={built=0,pending=0,missing=0}
   for _, phase in ipairs(request.inspect.phases) do for _, a in ipairs(phase.actions) do
-    local found=false
-    for _,e in pairs(surface.find_entities_filtered{position=a.position,name=a.entity,force=force}) do
-      if e.position.x==a.position.x and e.position.y==a.position.y then found=true end
-    end
-    if found then result.built=result.built+1
-    else
-      local ghost=false
-      for _,e in pairs(surface.find_entities_filtered{position=a.position,type="entity-ghost",force=force}) do
-        if e.ghost_name==a.entity and e.position.x==a.position.x and e.position.y==a.position.y then ghost=true end
-      end
-      if ghost then result.pending=result.pending+1 else result.missing=result.missing+1 end
-    end
+    local key = a.entity .. ":" .. a.position.x .. "," .. a.position.y
+    if built_positions[key] then result.built=result.built+1
+    elseif ghost_positions[key] then result.pending=result.pending+1
+    else result.missing=result.missing+1 end
   end end
   return result
 end
@@ -286,16 +347,12 @@ local function validate(candidate)
       local prototype=prototypes.entity[a.entity]
       if not prototype then return "prototype" end
       if prototype.type=="logistic-container" then
-        local serving=surface.find_logistic_network_by_position(p,force)
-        if not serving or tostring(serving.network_id)~=network then return "logistic_coverage" end
+        if not in_logistic_network(p,network) then return "logistic_coverage" end
         if net.logistic_robots==0 then return "no_logistic_robots" end
       end
       local item=(prototype.items_to_place_this or {})[1]
       if not item then return "unfundable_prototype" end
-      local exists=false
-      for _,e in pairs(surface.find_entities_filtered{position=p,name=a.entity,force=force}) do
-        if e.position.x==p.x and e.position.y==p.y then exists=true end
-      end
+      local exists = built_positions[a.entity .. ":" .. p.x .. "," .. p.y] == true
       if not exists then
         bill[item.name]=(bill[item.name] or 0)+item.count
         if not surface.can_place_entity{name=a.entity,position=p,direction=defines.direction[a.direction or "north"],force=force} then return "collision" end

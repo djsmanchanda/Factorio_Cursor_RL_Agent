@@ -208,12 +208,27 @@ def _parse_entities(raw: str) -> list[ExtractionEntity]:
     return entities
 
 
+def _is_excluded_position(position: Point, excluded: tuple[Point, ...]) -> bool:
+    return any(
+        math.isclose(position[0], ex[0], abs_tol=1e-4)
+        and math.isclose(position[1], ex[1], abs_tol=1e-4)
+        for ex in excluded
+    )
+
+
 def _classify_direct_mines(
     entities: list[ExtractionEntity], near: Point,
+    excluded_drill_positions: tuple[Point, ...] = (),
 ) -> list[ResourceMine]:
     """Classify legacy terminal chests and continuous-belt side taps."""
     by_kind: dict[str, dict[Point, bool]] = {}
     for entity in entities:
+        if (
+            excluded_drill_positions
+            and entity.kind == "drill"
+            and _is_excluded_position(entity.position, excluded_drill_positions)
+        ):
+            continue
         states = by_kind.setdefault(entity.kind, {})
         states[entity.position] = states.get(entity.position, False) or entity.built
 
@@ -349,8 +364,9 @@ def _classify_direct_mines(
 
 def _classify_direct_mine(
     entities: list[ExtractionEntity], near: Point,
+    excluded_drill_positions: tuple[Point, ...] = (),
 ) -> ResourceMine | None:
-    mines = _classify_direct_mines(entities, near)
+    mines = _classify_direct_mines(entities, near, excluded_drill_positions)
     return mines[0] if mines else None
 
 
@@ -422,16 +438,19 @@ def find_resource_mines(
     excluded_drill_positions: tuple[Point, ...] = (),
 ) -> list[ResourceMine]:
     """Find every planner-managed mine for one resource, nearest-first."""
-    excluded = set(excluded_drill_positions)
     entities = [
         entity
         for entity in _resource_mine_entities(
             client, surface, force, resource, near,
         )
-        if entity.kind != "drill" or entity.position not in excluded
+        if not (
+            excluded_drill_positions
+            and entity.kind == "drill"
+            and _is_excluded_position(entity.position, excluded_drill_positions)
+        )
     ]
     return _classify_direct_mines(
-        entities, near,
+        entities, near, excluded_drill_positions,
     )
 
 
