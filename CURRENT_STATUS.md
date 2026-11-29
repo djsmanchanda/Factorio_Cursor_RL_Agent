@@ -502,3 +502,9 @@ The paid belt-fed lab run closed after 312 decisions. Native counters recorded 8
 ## 2026-11-29 20:10 IST — both hosts begin frozen validation
 
 The four `5ddb7ee0` cohorts record 72 planned jobs across matched dedicated-science and shared-intermediate comparisons. Miniship filled 30 slots. Starship filled 12 and lowered its admission target to 10 at 97°C. Both schedulers retain their temperature, memory and UPS limits. The active cohorts use their existing frozen copies. [Campaign window and design](docs/rl/Laya_Current_Handoff.md#2026-11-29-2010-ist--two-validation-cohorts-per-host)
+
+## 2026-11-29 23:07 IST — both-host validation reconciled
+
+Miniship completed 36 of 36 jobs. Starship completed 20 of 36, timed out five at the cohort deadline and cancelled 11 before launch. All 56 completions stopped on the gameplay stall guard. Miniship peaked at 30 active worlds and completed 21.5 jobs per wall-hour. Starship peaked at 12 worlds, held five within scheduler limits for a full measurement window, and completed 6.7 jobs per wall-hour. All four units, 61 world reservations and owned sockets cleared. No runtime restart is needed. [Terminal operations](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/max-host-wave-I3uvmb/terminal-operations-20261129.json)
+
+Dedicated-science treatment reduced strict C6 on both hosts and verified red output in three of 14 observed treatment runs. Shared-intermediate treatment improved Miniship's C4 count from four to eight of nine, with no repeatable pair advantage on Starship and no verified shared-row throughput in 596 choices. No observed run reached strict C7–C9. Both 102-job continuations remain gated. [Matched outcomes and exposure](docs/rl/Laya_Current_Handoff.md#2026-11-29-2307-ist--both-host-validation-closed)
