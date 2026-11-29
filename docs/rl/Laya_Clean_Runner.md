@@ -517,6 +517,10 @@ pack capacity options even when a fresh controller is measuring earlier phase
 targets. Earlier phase acceptance still uses its own observed rates. The
 research decision record retains each pack's measured rate, nominal capacity,
 and observed short inputs.
+The same research board exposes an owned precursor expansion when consecutive
+native observations show the same dedicated consumer missing that ingredient
+alone and the dedicated precursor's nominal capacity is below research demand.
+The recipe, machine position and prototype must match an acknowledged packet.
 Research progress handles repeatable-level resets. The research objective also
 bounds craft progress by owned finite material/batch obligations; background
 production cannot perpetually credit the same bill. Summaries identify the last
