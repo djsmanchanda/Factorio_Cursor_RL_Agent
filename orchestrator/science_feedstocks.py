@@ -698,7 +698,8 @@ if q.ore then
     if r.name~=q.item then rcon.print('mixed mining area') return end
     if r.amount>0 then found=true end
   end
-  if not found or machine.drop_target~=bypos[pid(q.raw_belt)] then rcon.print('disconnected drill') return end
+  if not found then rcon.print('depleted ore') return end
+  if machine.drop_target~=bypos[pid(q.raw_belt)] then rcon.print('disconnected drill') return end
 elseif q.item=='water' then
   if machine.get_fluid_source_fluid()~='water' then rcon.print('no water') return end
 elseif q.item=='crude-oil' then
@@ -918,6 +919,12 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             raise StuckError(f'Dedicated {item} source awaits physical production: {result}',
                              code='science_source_first_output', state='producing',
                              classification='intended_difficulty')
+        if result == 'depleted ore':
+            raise StuckError(f'Dedicated {item} drill at {tuple(m["centre"])} exhausted its mining area',
+                             code='science_source_depleted', state='supply_wait',
+                             classification='intended_difficulty',
+                             details={'item': item, 'consumer': consumer, 'drill': m['centre'],
+                                      'outlet': m['endpoint'], 'manifest_sha256': record['sha256']})
         raise StuckError(f'Dedicated {item} source failed physical readback: {result}',
                          code='science_source_unverified')
     if result != 'verified':
