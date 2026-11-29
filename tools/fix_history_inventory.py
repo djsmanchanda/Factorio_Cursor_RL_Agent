@@ -131,10 +131,28 @@ PROPERTY_FAMILIES: dict[str, tuple[str, ...]] = {
 }
 
 ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
+    "tests/test_property_material_ledger.py::"
+    "test_material_ledger_lifecycle_matches_reference": ("9de56e38", "2c478bdb"),
+    "tests/test_property_material_ledger.py::"
+    "test_fundable_bill_survives_foreign_partial_demand": ("03bbf7d2",),
     "tests/test_reservation_modernization_levers.py::"
     "test_partial_installation_credit_is_conserved_across_repeated_surveys_and_reload": ("9de56e38",),
     "tests/test_material_reservations.py::"
     "test_failed_atomic_replace_preserves_the_ledger_and_allows_the_same_retry": ("2c478bdb",),
+    "tests/test_material_reservations.py::"
+    "test_hypothetical_stock_never_spends_another_projects_hold_or_mutates_the_episode": ("caea047f",),
+    "tests/test_extraction_separation.py::"
+    "test_collector_survey_contains_every_placement_across_the_reserved_strip": ("9811e953",),
+    "tests/test_mining_site_batch.py::"
+    "test_future_reservation_limits_both_search_paths_before_native_obstruction": ("6e4b6f55",),
+    "tests/test_cohesive_smelter_expansion.py::"
+    "test_replacement_and_ore_interface_preserve_every_foreign_occupant": ("bf105203",),
+    "tests/test_underground_pairing_native.py::test_factorio_2125_underground_pairing": ("5ed5efb0",),
+    "tests/test_property_belt_bridges.py::test_bridge_delivers_or_refuses": ("d1835abd",),
+    "tests/test_property_collision_rotation_lua.py::"
+    "test_atomic_placement_reuses_snapped_identity_and_explicit_actions_keep_exact_positions": ("d1835abd",),
+    "tests/test_laya_ops_checkpoint.py::"
+    "test_checkpoint_encoding_preserves_tuple_keys_sets_and_evaluator_types": ("ebb543ed",),
 }
 
 

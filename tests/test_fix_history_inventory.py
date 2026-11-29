@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 from pathlib import Path
 
 from tools import fix_history_inventory as inventory
+
+
+def test_every_curated_history_link_names_an_existing_test():
+    root = Path(__file__).resolve().parents[1]
+    for ref in inventory.PROPERTY_FAMILIES | inventory.ADDITIONAL_PROPERTY_TESTS:
+        path, _, name = ref.partition("::")
+        module = ast.parse((root / path).read_text(encoding="utf-8"))
+        tests = {node.name for node in module.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")}
+        assert tests and (not name or name in tests), ref
 
 
 def _git(repo: Path, *args: str) -> str:
