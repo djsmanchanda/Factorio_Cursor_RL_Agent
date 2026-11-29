@@ -342,3 +342,7 @@ A Miniship Factorio 2.1.25 replay funded and built one ore-clear substation for 
 ## 2026-11-29 05:42 IST — paid orbital collector fixture
 
 A portless Factorio 2.1.25 fixture used two paid rockets to establish a hub and deliver one crafted asteroid collector. Native platform construction spent the collector on a shared-executor ghost and triggered V4 at tick 23,944 with `by_script=false`. The scenario supplied a second rocket's ingredients and the collector bill at initialization. [Fixture evidence and scope](docs/deterministic/rocket_feed.md#paid-asteroid-collector-and-v4)
+
+## 2026-11-29 06:10 IST — opt-in paid orbital collector operation
+
+The collector variant exposes the verified second-rocket delivery and installation steps in the normal deterministic Laya menu. The native save binds an active shipment to its exact destination and an in-flight retry does not reorder it. The prepared 2.1.25 fixture again installed collector unit 64 and recorded native V4 at tick 23,944. Use a fresh disposable Python runner with the [collector variant](docs/rl/laya_variants/ops-platform-collector.json). [Operation and funding scope](docs/deterministic/rocket_feed.md#opt-in-laya-operation)

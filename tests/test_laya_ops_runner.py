@@ -804,6 +804,7 @@ def test_an_observed_ready_foundation_offers_its_starter_retirement_after_a_wait
 @pytest.mark.parametrize("family,variant,code", [
     ("rocket_feed", "ops-rocket-feed", "rocket_feed_available"),
     ("platform_starter_launch", "ops-platform-starter-launch", "platform_launch_available"),
+    ("platform_collector", "ops-platform-collector", "collector_launch_available"),
 ])
 def test_rocket_progression_variants_offer_the_shared_operation(tmp_path, family, variant, code):
     from orchestrator.rocket_feed import _construction_plan
@@ -823,9 +824,17 @@ def test_rocket_progression_variants_offer_the_shared_operation(tmp_path, family
             assert self.platform_starter_launch_enabled
             return {"tick": 1000, "silos": [{"unit": 7, "code": "platform_launch_available"}]}
 
+        def platform_collector_observation(self):
+            assert self.platform_collector_enabled
+            return {"tick": 1000, "targets": [
+                {"platform_index": 1, "hub_unit": 8, "silo_unit": 7, "code": "collector_launch_available"},
+                {"platform_index": 2, "hub_unit": 9, "silo_unit": 10, "code": "collector_shipment_in_transit"},
+            ]}
+
     class ChooseFeed(GuidedPolicy):
         def choose(self, state, menu):
-            assert state["observation_digest"][family]["silos"][0]["code"] == code
+            rows = "targets" if family == "platform_collector" else "silos"
+            assert state["observation_digest"][family][rows][0]["code"] == code
             feed, = [o for o in menu["options"] if o["family"] == family]
             return {"option_id": feed["option_id"], "need_id": feed["need_id"], "probability": 1, "rules": []}
 
@@ -833,7 +842,12 @@ def test_rocket_progression_variants_offer_the_shared_operation(tmp_path, family
     session = Session()
     summary = run(FakeWorld(), ChooseFeed(1), journal=tmp_path / "journal.jsonl", decisions=1,
                   measure_ticks=300, seed=1, run_id="rocket", session=session, settings=settings)
-    assert session.calls == [(family, {"silo_unit": 7, **({"selection": "live-selection"} if family == "rocket_feed" else {})})]
+    params = {"silo_unit": 7}
+    if family == "rocket_feed":
+        params["selection"] = "live-selection"
+    if family == "platform_collector":
+        params.update(platform_index=1, hub_unit=8)
+    assert session.calls == [(family, params)]
     assert family in summary["effective_mission"]["optional_operations"]
 
 def test_output_pressure_variant_preserves_options_and_only_reweights_the_blocked_plate():

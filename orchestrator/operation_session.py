@@ -78,7 +78,7 @@ def receipt(operation: str, params: dict, result: object) -> dict:
         return {"operation": operation, "params": params, **result}
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs",
                      "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil",
-                     "rocket_feed", "platform_starter_launch"}:
+                     "rocket_feed", "platform_starter_launch", "platform_collector"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
         submitted = isinstance(result, dict) and result.get("submitted") is True
@@ -165,6 +165,7 @@ class DeterministicSession:
     ops_dedicated_science_lines = False
     rocket_feed_enabled = False
     platform_starter_launch_enabled = False
+    platform_collector_enabled = False
     consumer_choices_enabled = False
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
@@ -281,6 +282,7 @@ class DeterministicSession:
             **({"rocket_feed": self._advance_rocket_feed} if self.rocket_feed_enabled else {}),
             **({"platform_starter_launch": self._launch_platform_starter}
                if self.platform_starter_launch_enabled else {}),
+            **({"platform_collector": self._advance_platform_collector} if self.platform_collector_enabled else {}),
             "scale_production": lambda **params: scale_production(self, **params),
             "reconcile_mall_loan": lambda **params: reconcile(self, **params),
             "resume_mall_cell": lambda **params: resume(c, b, self.invocations, ref, emit, **params),
@@ -358,6 +360,14 @@ class DeterministicSession:
         from orchestrator.platform_starter_launch import launch
         return launch(self, **params)
 
+    def platform_collector_observation(self) -> dict:
+        from orchestrator.platform_collector import observe
+        return observe(self.client)
+
+    def _advance_platform_collector(self, **params) -> dict:
+        from orchestrator.platform_collector import advance
+        return advance(self, **params)
+
     def _reserve_steel_seed(self) -> dict:
         """Verify this selected seed fence against current, allocated stock."""
         if ab._production_started(self.client, SURFACE, FORCE, "steel-plate"):
@@ -422,7 +432,11 @@ class DeterministicSession:
         def retain_fact(fact):
             record.setdefault("facts", []).append(copy.deepcopy(fact))
             self.invocations.save(record)
-        with self.invocations.capture_submissions(record, self.bridge):
+        # The collector's native journal fences the exact orbital destination.
+        # The existing layout invocation recorder has a fixed Nauvis scope.
+        layout_capture = (nullcontext() if operation == "platform_collector"
+                          else self.invocations.capture_submissions(record, self.bridge))
+        with layout_capture:
             try:
                 with (ab.recording_substituted_operations() as substitutions,
                       operation_facts.capture(retain_fact) if self.capture_capability_facts else nullcontext()):
@@ -439,7 +453,7 @@ class DeterministicSession:
             record["outcome"] = outcome
             self.invocations.save(record)
         outcome["operation_id"] = record["operation_id"]
-        if operation not in {"raise_stock_gate", "reconcile_mall_loan", "platform_starter_launch"}:
+        if operation not in {"raise_stock_gate", "reconcile_mall_loan", "platform_starter_launch", "platform_collector"}:
             self._last_run_read_only = not outcome.get("ok") and not record.get("submissions")
             try:
                 self._maintain_mall()

@@ -134,3 +134,25 @@ the first feed submission at tick 2,400.
 Run `python -m pytest tests/test_rocket_feed.py -k collector` with the private
 2.1.25 engine and matching data. This is fixture evidence for the delivery,
 construction and V4 trigger. The benchmark stops its actions at that gate.
+
+### Opt-in Laya operation
+
+Use [the collector variant](../rl/laya_variants/ops-platform-collector.json)
+in a fresh disposable Python runner with `--actions deterministic`. It also
+enables the existing rocket feed and starter launch. During the normal Laya
+decision window, `platform_collector` offers the next available step for the
+surveyed platform and hub over Nauvis. It spends native hub stock on up to three
+foundation ghosts at the starter hub's north edge, orders a ready rocket with
+exactly one normal collector as cargo, and sends the paid collector ghost to
+the shared layout executor once the hub has received the item. It can also
+install a normal collector already present in the selected hub.
+
+The native save retains the platform, hub, surface and shipment identity.
+Retries observe a pending shipment or ghost before offering another mutation.
+A shipment with missing readback remains fenced, and a mismatched destination,
+mixed cargo, missing stock or obstructed site produces a typed blocker. V4
+verification requires the exact installed collector, the hub-stock debit, and
+the native force unlock. The prepared fixture still supplies the infrastructure,
+the second rocket's ingredients and the collector assembler's input bill.
+The benchmark drives the shared native steps and exercises the session dispatch
+with their captured replies. The normal Laya menu path is tested separately.

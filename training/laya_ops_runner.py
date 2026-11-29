@@ -1720,8 +1720,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     measurement_only = objective_mode == "measurement_only"
     rocket_feed_enabled = settings.ops_rocket_feed and not measurement_only
     platform_launch_enabled = settings.ops_platform_starter_launch and not measurement_only
+    platform_collector_enabled = settings.ops_platform_collector and not measurement_only
     optional_operations = [name for name, enabled in (
         ("rocket_feed", rocket_feed_enabled), ("platform_starter_launch", platform_launch_enabled),
+        ("platform_collector", platform_collector_enabled),
     ) if enabled]
     if optional_operations:
         effective_mission["optional_operations"] = optional_operations
@@ -1791,6 +1793,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         session.rocket_feed_enabled = True
     if platform_launch_enabled:
         session.platform_starter_launch_enabled = True
+    if platform_collector_enabled:
+        session.platform_collector_enabled = True
     _armed = ", ".join(
         lever for lever, on in (
             ("ops_ac_loan_unlocks_slots", settings.ops_ac_loan_unlocks_slots),
@@ -2166,6 +2170,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             launch = session.platform_starter_launch_observation()
             add_platform_launch_options(menu, launch)
             state["observation_digest"]["platform_starter_launch"] = summary["platform_starter_launch"] = launch
+        if platform_collector_enabled:
+            from training.laya_rocket_feed import add_platform_collector_options
+            collector = session.platform_collector_observation()
+            add_platform_collector_options(menu, collector, results)
+            state["observation_digest"]["platform_collector"] = summary["platform_collector"] = collector
         loop_timing.record("menu", menu_started)
         choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
         chosen = next(o for o in menu["options"] if o["option_id"] == choice["option_id"])
