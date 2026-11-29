@@ -245,6 +245,13 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
     assert not offered([], measurement_only=True)
     completed = [{**attempt, "params": {"item": pack}, "need_id": "science-line:" + pack, "ok": True}
                  for pack in SCIENCE_PACKS]
+    assert not offered(completed)
+    blocked = {"operation": "research_labs", "code": "research_lab_source_wait", "details": {"item": PACK}}
+    assert offered([*completed, blocked]) == [PACK]
+    assert not offered([*completed, blocked, verified])
+    menu["options"].append({"family": "scale_production", "option_id": "scale-red", "product": PACK,
+                            "params": {"machines": 2}})
+    assert offered(completed) == [PACK]
     def lab_choices(board_menu):
         board_menu = dedicated_science_options(board_menu, frozen["board"], facts, completed, observation,
                                               measurement_only=False)
@@ -254,7 +261,7 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
     pending = add_research_options({"options": []}, frozen["board"], observation, facts, objective,
                                     dedicated=True, lab_receipt={"code": "material_shortage",
                                                                  "params": {"count": lab_count}})
-    assert any(o["params"]["count"] == lab_count for o in lab_choices(pending))
+    assert [o["params"]["count"] for o in lab_choices(pending)] == [lab_count]
     observation["labs"].update(total=1, working=1)
     growing = add_research_options({"options": []}, frozen["board"], observation, facts, objective, dedicated=True)
     assert any(o["params"]["count"] > 1 for o in lab_choices(growing))
