@@ -58,6 +58,9 @@ def test_queued_circuit_work_beyond_two_cells_promotes_without_live_consumers() 
 
 def test_six_circuits_get_the_recipe_derived_nine_cable_companion() -> None:
     assert promoted_companion_machine_count("electronic-circuit", 6) == 9
+    cable_rate = output_per_machine("copper-cable")
+    for extra in (1, 2, 5):
+        assert promoted_companion_machine_count("electronic-circuit", 6, other_demand=extra * cable_rate) == 9 + extra
 
 
 def test_direct_circuit_block_requests_an_express_full_lane_bus_when_unstocked() -> None:
@@ -70,6 +73,49 @@ def test_nine_cables_use_turbo_for_their_single_lane_output() -> None:
     assert promoted_line_belt_type(
         "copper-cable", 9, {}, full_lane_input=True,
     ) == "turbo-transport-belt"
+
+
+def test_promoted_through_belt_keeps_the_mall_on_the_overflow_branch(monkeypatch) -> None:
+    from orchestrator import stage_transport
+    from planners.plan_validation import validate_build_plan
+
+    client = SimpleNamespace(command=lambda _lua: None)
+    belt = "fast-transport-belt"
+    for heading, step, native_direction, priority in (("east", 1, 4, "left"), ("west", -1, 12, "right")):
+        plan = LocalLayoutPlanner().generate_line_layout(
+            GEARS, 6, 0, 0, belt_type=belt, feed_style="sideload", flow_direction=heading,
+            direct_bus_ingredients={"iron-plate"}, terminal_collector=True,
+        )
+        provider = builder._side_sample_plate_output(plan, (0, 0), 6, belt, heading, priority_through=True)
+        builder._publish_output_chest(plan)
+        validate_build_plan(plan)
+        actions = {tuple(a["position"].values()): a for phase in plan["phases"] for a in phase["actions"]}
+        x, y = provider
+        output, splitter = (x + step, y - 3), (x - step, y - 2.5)
+        assert actions[splitter]["output_priority"] == priority
+        assert actions[output]["entity"] == belt
+
+        def entity_at(_client, _surface, position):
+            action = actions.get(position)
+            if action is None:
+                return None
+            name = action["entity"]
+            kind = next((kind for kind in ("inserter", "transport-belt") if name.endswith(kind)), name)
+            return {"type": kind, "name": name, "force": "player"}
+
+        def signatures(_client, _surface, force, positions):
+            assert force == "player"
+            return {
+                p: {"name": actions[p]["entity"], "output_priority": actions[p].get("output_priority"),
+                    "direction": 0 if actions[p].get("direction") == "north" else native_direction}
+                for p in positions if p in actions
+            }
+
+        monkeypatch.setattr(builder.live_base, "entity_at", entity_at)
+        monkeypatch.setattr(builder.live_base, "entity_signatures_at", signatures)
+        assert stage_transport._through_belt_source(client, "nauvis", GEARS, provider) == output
+        actions[splitter]["output_priority"] = "none"
+        assert stage_transport._through_belt_source(client, "nauvis", GEARS, provider) is None
 
 
 def test_promoted_circuit_block_replaces_sideload_cheats_with_belt_endpoints() -> None:
@@ -324,6 +370,8 @@ def test_post_plastic_six_machine_promotion_has_no_logistic_inputs(
 
     assert built[0]["machine_count"] == 6
     assert built[0]["allow_logistic_inputs"] is False
+    assert built[0]["direct_sideload_ingredients"] == built[0]["full_bus_ingredients"] == {"iron-plate"}
+    assert built[0]["side_tap_output"] is True
 
 
 def test_only_promotable_intermediates_are_scaled_this_way() -> None:

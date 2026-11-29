@@ -22,6 +22,7 @@ def _side_sample_plate_output(
     plan: dict, origin: Point, machine_count: int,
     belt_type: str = _DEFAULT_BELT, flow_direction: str = "east",
     tap_inserter_type: str = "inserter",
+    priority_through: bool = False,
 ) -> Point:
     """Keep one powered side tap while the output belt stays continuous."""
     if flow_direction not in {"east", "west"}:
@@ -88,22 +89,32 @@ def _side_sample_plate_output(
     collector_phase = next(
         phase for phase in plan["phases"] if terminal_chest in phase["actions"]
     )
+    def belt(x, y):
+        return {
+            "action_type": "place_ghost", "entity": belt_type,
+            "position": {"x": x, "y": y},
+            "direction": flow_direction,
+        }
+
+    output = [belt(inserter_x, oy + 6.5), belt(chest_x, oy + 6.5), belt(chest_x + step, oy + 6.5)]
+    if priority_through:
+        for phase in plan["phases"]:
+            for action in phase["actions"]:
+                if action.get("entity") == "medium-electric-pole" and action["position"] == {
+                    "x": inserter_x, "y": oy + 5.5
+                }:
+                    action["position"]["y"] -= 1
+        # Send surplus to the provider when the continuous north lane backs up.
+        output = [
+            {"action_type": "place_ghost", "entity": belt_type.replace("transport-belt", "splitter"),
+             "position": {"x": inserter_x, "y": oy + 6}, "direction": flow_direction,
+             "output_priority": "left" if step == 1 else "right"},
+            belt(chest_x, oy + 6.5),
+            belt(chest_x, oy + 5.5),
+            belt(chest_x + step, oy + 5.5),
+        ]
     collector_phase["actions"].extend([
-        {
-            "action_type": "place_ghost", "entity": belt_type,
-            "position": {"x": inserter_x, "y": oy + 6.5},
-            "direction": flow_direction,
-        },
-        {
-            "action_type": "place_ghost", "entity": belt_type,
-            "position": {"x": chest_x, "y": oy + 6.5},
-            "direction": flow_direction,
-        },
-        {
-            "action_type": "place_ghost", "entity": belt_type,
-            "position": {"x": chest_x + step, "y": oy + 6.5},
-            "direction": flow_direction,
-        },
+        *output,
         {
             "action_type": "place_ghost", "entity": "medium-electric-pole",
             "position": (

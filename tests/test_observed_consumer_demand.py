@@ -81,6 +81,8 @@ def test_tier_counts_and_effective_speed_exclude_ghosts_and_nonworking_consumers
     assert line.working_machine_counts == {'assembling-machine-1': 1, 'assembling-machine-2': 1}
     assert line.working_crafting_speed == pytest.approx(1.4)
     assert scaling.live_intermediate_demand(client, 'nauvis', 'player', 'copper-cable') == pytest.approx(8.4)
+    assert scaling.live_intermediate_demand(client, 'nauvis', 'player', 'copper-cable',
+                                            exclude_consumers=frozenset({'electronic-circuit'})) == 0.0
 
 
 @pytest.mark.parametrize('speed', [None, float('nan'), float('inf'), -1, True, '0.5'])

@@ -259,10 +259,33 @@ def _through_belt_source(
         live_base.entity_at(client, surface, main_tile),
         live_base.entity_at(client, surface, tail_tile),
     ]
-    if (
-        entities[0] and entities[0]["type"] == "inserter"
-        and all(entity and entity["type"] == "transport-belt" for entity in entities[1:])
-    ):
+    if not all(entities[:2]) or entities[0]["type"] != "inserter" or entities[1]["type"] != "transport-belt":
+        return None
+    # A priority tap publishes the south branch to logistics. Its continuation
+    # exits from the north branch and must have the declared splitter setting.
+    if (direct_belt and direct_belt.get("name") == "passive-provider-chest"
+            and direct_belt.get("force") and hasattr(client, "command")):
+        x, y = provider
+        head = x, y - 3
+        branches = [(heading, priority, (x - step, y - 2.5), (x + step, y - 3))
+                    for step, heading, priority in ((1, "east", "left"), (-1, "west", "right"))]
+        nearby = [p for _, _, splitter, tail in branches for p in (splitter, tail)]
+        signatures = live_base.entity_signatures_at(
+            client, surface, direct_belt["force"], (sample_tile, main_tile, head, *nearby),
+        )
+        belt_name = entities[1]["name"]
+        for heading, priority, splitter, tail in branches:
+            split = signatures.get(splitter, {})
+            if (signatures.get(sample_tile, {}).get("name", "").endswith("inserter")
+                    and signatures[sample_tile].get("direction") == 0
+                    and split.get("name") == belt_name.replace("transport-belt", "splitter")
+                    and all(_CARDINAL_DIRECTION.get(signatures.get(p, {}).get("direction")) == heading
+                            for p in (splitter, main_tile, head, tail))
+                    and all(signatures[p].get("name") == belt_name for p in (main_tile, head, tail))):
+                if split.get("output_priority") == priority:
+                    return _downstream_belt_head(client, surface, tail, heading)
+                return None
+    if entities[2] and entities[2]["type"] == "transport-belt":
         return (provider[0] + 2, provider[1] - 2)
     return None
 

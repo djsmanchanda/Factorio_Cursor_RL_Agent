@@ -5603,6 +5603,7 @@ def build_conversion_stage(
         _side_sample_plate_output(
             plan, (ox, oy), machine_count, belt_type, flow_direction,
             tap_inserter_type=inserter_type,
+            priority_through=side_tap_output,
         )
         if recipe in {"iron-plate", "copper-plate"} or side_tap_output
         else next(
@@ -5656,6 +5657,7 @@ def build_conversion_stage(
             reservation_priority=(
                 _STEEL_STARTER_RESERVATION_PRIORITY if steel_starter else 50
             ),
+            require_funded=side_tap_output,
         )
     except StuckError as error:
         if error.code != "construction_coverage_required":
@@ -10538,8 +10540,17 @@ def _build_assembled_stage(
         # companion size; its own raw-copper check expands the refinery before
         # construction.  The following circuit pass can then route the cable
         # line directly and retire both compact circuit cells.
-        companion_count = promoted_companion_machine_count(item, promoted_count)
-        if companion_count is not None:
+        if item == "electronic-circuit":
+            other_demand = live_intermediate_demand(
+                client, surface, force, "copper-cable", exclude_consumers=frozenset({item}),
+            )
+            if other_demand is None:
+                raise ProductionPrerequisiteDeferred(
+                    "Copper-cable companion sizing needs effective crafting-speed observations",
+                    code="consumer_demand_unknown", state="supply_wait",
+                    details={"item": "copper-cable", "consumer": item},
+                )
+            companion_count = promoted_companion_machine_count(item, promoted_count, other_demand=other_demand)
             cable_spec = LINE_RECIPES["copper-cable"]
             cable_existing = live_base.find_line(
                 client, surface, force, "copper-cable", cable_spec["machine"],
@@ -10565,7 +10576,8 @@ def _build_assembled_stage(
                 )
                 emit(
                     f"  CIRCUIT BLOCK: {promoted_count} circuit machines need "
-                    f"{companion_count} direct copper-cable machines; "
+                    f"{companion_count} direct copper-cable machines "
+                    f"including {other_demand:.2f}/s for other consumers; "
                     "expanding cable before circuits"
                 )
                 _build_assembled_stage(
@@ -10617,30 +10629,21 @@ def _build_assembled_stage(
                 f"  LINE SITING: placing the {item} line near its heaviest "
                 f"input at {line_reference} rather than the mall"
             )
+        single_input = len(spec["ingredients"]) == 1
+        direct_inputs = frozenset(spec["ingredients"]) if single_input or item == "electronic-circuit" else frozenset()
+        full_lane = direct_inputs if single_input else direct_inputs & {"copper-cable"}
         output = build_conversion_stage(
             client, bridge, surface, force, item, sources, line_reference, emit,
             machine_count=promoted_count,
             belt_type=promoted_line_belt_type(
                 item, promoted_count, live_base.available_items(client, surface, force),
-                full_lane_input=item in {"copper-cable", "electronic-circuit"},
+                full_lane_input=bool(full_lane),
             ),
             inserter_type="fast-inserter",
             allow_logistic_inputs=False,
             side_tap_output=True,
-            direct_sideload_ingredients=(
-                frozenset({"copper-plate"})
-                if item == "copper-cable"
-                else frozenset({"copper-cable", "iron-plate"})
-                if item == "electronic-circuit"
-                else frozenset()
-            ),
-            full_bus_ingredients=(
-                frozenset({"copper-plate"})
-                if item == "copper-cable"
-                else frozenset({"copper-cable"})
-                if item == "electronic-circuit"
-                else frozenset()
-            ),
+            direct_sideload_ingredients=direct_inputs,
+            full_bus_ingredients=full_lane,
         )
         MANAGED_INTERMEDIATE_SOURCES[item] = output
         # Retire the old cell only now the line that replaces it exists.

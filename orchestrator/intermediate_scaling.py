@@ -102,6 +102,7 @@ def is_promotable(item: str) -> bool:
 
 def live_intermediate_demand(
     client: RconClient, surface: str, force: str, item: str,
+    *, exclude_consumers: frozenset[str] = frozenset(),
 ) -> float | None:
     """Sum working consumers' effective recipe draw, not their planned tier.
 
@@ -110,7 +111,7 @@ def live_intermediate_demand(
     """
     total = 0.0
     for consumer, spec in LINE_RECIPES.items():
-        if item not in spec.get("ingredients", ()) or consumer == item:
+        if item not in spec.get("ingredients", ()) or consumer == item or consumer in exclude_consumers:
             continue
         line = live_base.find_line(client, surface, force, consumer, spec["machine"])
         if line is None or line.working_count <= 0:
@@ -211,19 +212,21 @@ def promoted_line_machine_count(
 
 
 
-def promoted_companion_machine_count(item: str, machine_count: int) -> int | None:
+def promoted_companion_machine_count(
+    item: str, machine_count: int, *, other_demand: float = 0.0,
+) -> int | None:
     """Size the direct intermediate companion required by a promoted line.
 
     A six-machine electronic-circuit line consumes 27 copper cable/s.  With
     assembling-machine-2 that is nine cable assemblers, not another mall pair.
-    Keep this derived from live recipe rates so recipe/catalog changes cannot
-    silently desynchronise the two lines.
+    Add independently observed draw from the rest of the factory so the circuit
+    line and the provider tap budget the same cable output only once.
     """
     if item != "electronic-circuit" or machine_count <= 0:
         return None
     cable_index = LINE_RECIPES[item]["ingredients"].index("copper-cable")
     cable_demand = machine_ingredient_rates(item, machine_count)[cable_index]
-    return math.ceil(cable_demand / output_per_machine("copper-cable"))
+    return math.ceil((cable_demand + other_demand) / output_per_machine("copper-cable"))
 
 def promoted_line_belt_type(
     item: str, machine_count: int, available: dict[str, int], *,
