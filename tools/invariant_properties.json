@@ -1,0 +1,181 @@
+{
+ "_comment": "Path: tools/invariant_properties.json | Purpose: Curated outside-in runtime invariants; tools/invariant_inventory.py resolves every reference on each run. Status is the claimed level for the stated scope; fidelity says whether the formal predicate is checked against the native engine.",
+ "properties": [
+  {
+   "id": "transport.underground_pairing",
+   "boundary": "planner -> engine",
+   "statement": "A typed belt route preserves observed underground pairs, forms its intended pairs and does not reverse an endpoint during ghost projection.",
+   "formal": "For ordered ghost actions P over occupancy W, each projection preserves endpoint direction and role, and pairs(W + P) == pairs(W) | P.underground_spans.",
+   "status": "proved",
+   "scope": "Closed 1x5, 1x6 and 1x7 corridors (respective reaches 3, 3 and 4), 10 occupant states per interior tile, plus seeded 2-D grids. Typed router, over supplied occupancy.",
+   "fidelity": "native-verified",
+   "assumptions": [
+    "A1 Native 2.1.25 reports item-flow direction on both inputs and outputs.",
+    "A2 The first same-prototype endpoint on the axis within reach is the candidate. Settled pairs require mutual candidates, matching flow and opposite roles.",
+    "A3 An opposite-flow endpoint stops the scan. Projecting a ghost can reverse a mutual candidate with opposite flow.",
+    "Native fixture covers single-force, normal-quality vanilla undergrounds; later unobserved changes and item delivery are outside its scope."
+   ],
+   "enforced_by": [
+    "planners/belt_bridge.py::plan_belt_route",
+    "planners/belt_bridge.py::_tunnel_changes_pairing",
+    "planners/transport_occupancy.py::RouteOccupancy.underground_pairing_conflicts",
+    "planners/underground_pairing.py::pairing_conflicts",
+    "orchestrator/live_base.py::transport_occupancy_snapshot"
+   ],
+   "unguarded_paths": [
+    "planners/belt_bridge.py::_belt_run (untyped blocked-tile bridge used by stage_transport bridges and steel_iron_feed)"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_underground_pairing.py::test_router_never_changes_pairing_in_bounded_corridors"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_underground_pairing.py::test_minimized_counterexample_routes_around_a_foreign_exit"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_underground_pairing.py::test_occupancy_window_matches_whole_line_model"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_underground_pairing.py::test_fresh_occupancy_underground_inside_span_rejects_plan"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_underground_pairing.py::test_projecting_first_ghost_can_reverse_an_endpoint_beyond_the_span"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_underground_pairing.py::test_router_preserves_pairing_on_seeded_2d_grids"
+    },
+    {
+     "kind": "native-test",
+     "ref": "tests/test_underground_pairing_native.py::test_factorio_2125_underground_pairing"
+    },
+    {
+     "kind": "artifact",
+     "ref": "data/laya-orchestration/overhaul-20261129_helper_runs/invariant-inventory/native-pairing.json"
+    },
+    {
+     "kind": "artifact",
+     "ref": "data/laya-orchestration/overhaul-20261129_helper_runs/invariant-inventory/bounded-corridors.json"
+    },
+    {
+     "kind": "artifact",
+     "ref": "data/laya-orchestration/overhaul-20261129_helper_runs/invariant-inventory/underground-pairing-sweep.json"
+    }
+   ]
+  },
+  {
+   "id": "construction.ghost_only",
+   "boundary": "Lua executor -> engine",
+   "statement": "Player-force production construction is placed only as ghosts; a direct placement fails before any mutation.",
+   "status": "tested",
+   "scope": "layout_executor build plans; disposable sandbox setup is a separate lifecycle",
+   "fidelity": "model-only",
+   "assumptions": [
+    "Lua executed under a stand-in engine; native create_entity behaviour not exercised"
+   ],
+   "enforced_by": [
+    "factorio_mod/layout_executor.lua::execute_build_plan"
+   ],
+   "evidence": [
+    {
+     "kind": "lua-test",
+     "ref": "tests/test_blueprint_only_executor_lua.py::test_player_direct_placement_rejected_before_other_actions"
+    }
+   ]
+  },
+  {
+   "id": "isolation.training_import_firewall",
+   "boundary": "training -> real runtime",
+   "statement": "Training code cannot import real-runtime controllers; training identities cannot name live surfaces.",
+   "status": "tested",
+   "scope": "static import graph of the current tree plus identity validation",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "training/isolation.py::find_import_violations",
+    "training/isolation.py::assert_import_firewall"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_training_isolation.py::test_current_repository_obeys_import_firewall"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_training_isolation.py::test_training_identity_rejects_live_mismatched_and_noncanonical_names"
+    }
+   ]
+  },
+  {
+   "id": "isolation.runtime_namespaces_disjoint",
+   "boundary": "deterministic mod <-> Laya mod",
+   "statement": "The deterministic and Laya runtime mods load together with disjoint commands, outputs and remote interfaces.",
+   "status": "tested",
+   "scope": "built mods executed under the Lua test harness",
+   "fidelity": "model-only",
+   "enforced_by": [
+    "tools/runtime_namespace.py",
+    "factorio_mod/namespace.lua"
+   ],
+   "evidence": [
+    {
+     "kind": "lua-test",
+     "ref": "tests/test_runtime_mod_split.py::test_both_runtime_mods_load_and_register_disjoint_commands"
+    },
+    {
+     "kind": "lua-test",
+     "ref": "tests/test_runtime_mod_split.py::test_runtime_mods_route_output_and_remote_interfaces"
+    }
+   ]
+  },
+  {
+   "id": "liveness.run_loop_livelock_bound",
+   "boundary": "controller loop",
+   "statement": "The deterministic run loop aborts with a named stall after a bounded number of passes that change nothing.",
+   "status": "tested",
+   "scope": "pass-signature bound in the deterministic builder; Laya runner pacing is not covered",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "orchestrator/autonomous_builder.py::_refuse_to_spin"
+   ],
+   "evidence": [
+    {
+     "kind": "test",
+     "ref": "tests/test_run_loop_bounds.py::test_repeating_the_same_task_at_the_same_completion_aborts"
+    },
+    {
+     "kind": "test",
+     "ref": "tests/test_run_loop_bounds.py::test_one_pass_short_of_the_bound_keeps_going"
+    }
+   ]
+  },
+  {
+   "id": "boundary.command_registry",
+   "boundary": "Python -> Lua",
+   "statement": "Every custom console command invoked by runtime Python with a literal name is registered by a repository Lua mod.",
+   "status": "unknown",
+   "derived_from": "boundary.command_registry",
+   "scope": "static; literal names only",
+   "fidelity": "n/a",
+   "enforced_by": [],
+   "evidence": []
+  },
+  {
+   "id": "boundary.mutating_commands_authorized",
+   "boundary": "Python -> Lua",
+   "statement": "Every Lua command that mutates the world reads an authorization payload before doing so.",
+   "status": "unknown",
+   "derived_from": "boundary.mutating_commands_authorized",
+   "scope": "static; same-file call graph; reading authorization is not proof it is enforced",
+   "fidelity": "n/a",
+   "enforced_by": [
+    "factorio_mod/command_support.lua::parse_authorized_payload"
+   ],
+   "evidence": []
+  }
+ ]
+}

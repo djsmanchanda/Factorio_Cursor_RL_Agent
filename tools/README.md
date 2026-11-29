@@ -8,6 +8,12 @@ deterministic autonomous runs from the live and archived logs, compares live
 milestones with the previous run for the same target, and preserves brief
 change/lesson notes for crash-safe campaign continuity.
 
+`python -m tools.invariant_inventory --out DIR` writes the evidence-linked
+runtime invariant inventory ([guide](../docs/invariant_inventory.md));
+`--check` fails when a curated property's references no longer resolve.
+`python -m tools.underground_pairing_audit --data-root DATA --out FILE` replays
+retained plan submissions to search for underground-belt pairing violations.
+
 ## Live Factorio Interaction
 
 Use the [authoritative interaction runbook](../docs/factorio_operations.md) for RCON preflight, shell recipes, `GameBridge`, `script-output`, registered commands, and failure diagnosis.

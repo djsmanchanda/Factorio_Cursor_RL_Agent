@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Literal, Mapping
+from typing import Literal, Mapping, Sequence
+
+from planners.underground_pairing import UndergroundEndpoint, pairing_conflicts
 
 Tile = tuple[int, int]
 SurfaceDisposition = Literal["place", "reuse", "blocked"]
@@ -208,6 +210,55 @@ class RouteOccupancy:
                 in occupant.allowed_entities
             )
             for occupant in occupants
+        )
+
+    def underground_pairing_conflicts(
+        self,
+        added: Sequence[UndergroundEndpoint],
+        intended: Mapping[Tile, Tile],
+        *,
+        reach: int,
+    ) -> tuple[str, ...]:
+        """Ways planned tunnels would re-pair observed same-tier undergrounds.
+
+        The engine checks the first same-tier underground on the line and can
+        reverse a facing endpoint when projecting a ghost. An endpoint within
+        reach of an addition can have its peer up to another reach away.
+        Same-tier observations without unambiguous geometry fail closed.
+        """
+        observed: dict[Tile, UndergroundEndpoint] = {}
+        surveyed: set[tuple[Tile, str, bool]] = set()
+        conflicts: list[str] = []
+        for endpoint in added:
+            horizontal = endpoint.direction in ("east", "west")
+            dx, dy = (1, 0) if horizontal else (0, 1)
+            for offset in range(-2 * reach, 2 * reach + 1):
+                tile = (endpoint.tile[0] + dx * offset, endpoint.tile[1] + dy * offset)
+                key = (tile, endpoint.name, horizontal)
+                if key in surveyed:
+                    continue
+                surveyed.add(key)
+                for occupant in self.at(tile):
+                    if occupant.name != endpoint.name or occupant.category == "district_reservation":
+                        continue
+                    if (
+                        occupant.underground_type is None
+                        or occupant.direction is None
+                        or len(occupant.tiles) != 1
+                    ):
+                        conflicts.append(f"same-tier underground at {tile} has unknown pairing")
+                        continue
+                    if (occupant.direction in ("east", "west")) != horizontal:
+                        continue
+                    observation = UndergroundEndpoint(
+                        tile, occupant.name, occupant.direction, occupant.underground_type,
+                    )
+                    if observed.setdefault(tile, observation) != observation:
+                        conflicts.append(f"same-tier underground at {tile} has conflicting observations")
+        if conflicts:
+            return tuple(dict.fromkeys(conflicts))
+        return pairing_conflicts(
+            tuple(observed.values()), added, intended, {endpoint.name: reach for endpoint in added},
         )
 
     def owned_underground_endpoint(

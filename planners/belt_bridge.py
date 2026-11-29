@@ -10,6 +10,7 @@ from typing import Sequence
 
 from planners.infrastructure_geometry import choose_clear_l_route
 from planners.transport_occupancy import RouteOccupancy
+from planners.underground_pairing import UndergroundEndpoint, endpoints_from_actions
 
 Point = tuple[float, float]
 
@@ -330,6 +331,21 @@ def _fresh_typed_route_is_valid(
     return True, ""
 
 
+def _tunnel_changes_pairing(
+    occupancy: RouteOccupancy, entry: Tile, exit_: Tile, belt_type: str, direction: str, reach: int,
+) -> bool:
+    """Whether a tunnel edge would not pair as entry->exit or would re-pair another tunnel."""
+    underground = belt_type.replace("transport-belt", "underground-belt")
+    return bool(occupancy.underground_pairing_conflicts(
+        (
+            UndergroundEndpoint(entry, underground, direction, "input"),
+            UndergroundEndpoint(exit_, underground, direction, "output"),
+        ),
+        {entry: exit_},
+        reach=reach,
+    ))
+
+
 def plan_belt_route(
     source: Point,
     destination: Point,
@@ -588,6 +604,8 @@ def plan_belt_route(
                     underground_type="output",
                 ):
                     continue
+                if _tunnel_changes_pairing(occupancy, input_tile, output_tile, belt_type, tunnel_direction, live_reach):
+                    continue
                 next_tile = _advance(output_tile, tunnel_direction)
                 if not may_route_into(next_tile):
                     continue
@@ -649,6 +667,8 @@ def plan_belt_route(
             if not occupancy.underground_endpoint_is_clear(
                 exit_tile, district_id=district_id, belt_type=belt_type,
             ):
+                continue
+            if _tunnel_changes_pairing(occupancy, label.tile, exit_tile, belt_type, tunnel_direction, live_reach):
                 continue
             next_tile = _advance(exit_tile, tunnel_direction)
             if not may_route_into(next_tile):
@@ -731,6 +751,20 @@ def plan_belt_route(
         )
         if not valid:
             return RouteFailure("fresh_occupancy_conflict", detail)
+    # The whole route, including its own tunnels, must pair exactly as planned.
+    underground = belt_type.replace("transport-belt", "underground-belt")
+    added, _ = endpoints_from_actions(actions)
+    added += tuple(
+        UndergroundEndpoint(tile, underground, direction, interface.removeprefix("underground_"))
+        for tile, direction, interface in reused
+        if interface in {"underground_input", "underground_output"}
+    )
+    for snapshot in (occupancy, fresh_occupancy):
+        conflicts = () if snapshot is None else snapshot.underground_pairing_conflicts(
+            added, dict(spans), reach=live_reach,
+        )
+        if conflicts:
+            return RouteFailure("underground_pairing_conflict", "; ".join(conflicts[:3]))
     return RoutePlan(
         actions=actions,
         route_tiles=route_tiles,
