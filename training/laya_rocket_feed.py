@@ -46,3 +46,33 @@ def add_platform_launch_options(menu, observation):
         })
     if options:
         menu["needs"].append({"need_id": need_id, "condition": "available", "options": options})
+
+
+def add_platform_collector_options(menu, observation, results):
+    """Offer only native actionable steps of the selected collector operation."""
+    from orchestrator.platform_collector import ACTIONABLE
+
+    if any(r.get("operation") == "platform_collector" and r.get("ok") for r in results):
+        return
+    need_id = "space:asteroid-collector"
+    labels = {
+        "collector_foundation_available": "project funded platform foundation",
+        "collector_launch_available": "launch the rocket carrying the paid collector",
+        "collector_install_available": "install the delivered collector",
+        "collector_v4_verified": "record the native space-science unlock",
+    }
+    choices = []
+    for row in observation["targets"]:
+        if row["code"] not in ACTIONABLE:
+            continue
+        option_id = f"op.platform_collector.{row['platform_index']}"
+        choices.append(option_id)
+        menu["options"].append({
+            "option_id": option_id, "family": "platform_collector",
+            "need_id": need_id, "product": "asteroid-collector",
+            "summary": labels[row["code"]],
+            "params": {k: row[k] for k in ("platform_index", "hub_unit", "silo_unit") if row.get(k) is not None},
+            "features": {"goal_need": True},
+        })
+    if choices:
+        menu["needs"].append({"need_id": need_id, "condition": "available", "options": choices})

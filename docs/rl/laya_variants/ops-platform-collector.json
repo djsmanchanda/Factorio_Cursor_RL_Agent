@@ -1,0 +1,10 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-platform-collector",
+  "description": "Offers paid Nauvis rocket feeds, platform starter launch and second-rocket collector delivery and installation.",
+  "settings": {
+    "ops_rocket_feed": true,
+    "ops_platform_starter_launch": true,
+    "ops_platform_collector": true
+  }
+}

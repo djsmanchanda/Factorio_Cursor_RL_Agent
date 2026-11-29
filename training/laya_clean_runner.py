@@ -173,6 +173,7 @@ class Settings:
     ops_hard_filter_terminal_extension_block: bool = False
     ops_rocket_feed: bool = False
     ops_platform_starter_launch: bool = False
+    ops_platform_collector: bool = False
 
     def __post_init__(self):
         from orchestrator.session_semantics import parse_main_behavior_overrides
