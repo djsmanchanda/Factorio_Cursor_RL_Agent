@@ -165,6 +165,8 @@ ADDITIONAL_PROPERTY_TESTS: dict[str, tuple[str, ...]] = {
     "test_c9_is_never_earned_from_a_level_already_complete_at_the_baseline": ("cbe4d1a6",),
     "tests/test_laya_research.py::"
     "test_repeatable_level_transition_counts_real_progress_across_reset": ("cbe4d1a6",),
+    "tests/test_dedicated_science.py::"
+    "test_mall_pipe_order_uses_its_own_cell_while_belt_row_feeds_engines": ("e807abaf", "3a06e407"),
     "tests/test_property_material_ledger.py::"
     "test_dependency_budget_and_multi_claimant_allocation_match_reference": ("12cd4519", "a6568b75", "3f79d9e4", "599474b9"),
     "tests/test_property_material_ledger.py::"
