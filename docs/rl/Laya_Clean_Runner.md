@@ -211,10 +211,12 @@ teardown yields the decision loop, and a later pass rechecks the persisted
 targets and any outstanding provider order. Release requires native absence
 of all targets, including the provider.
 
-An existing refinery growth bill that the material ledger reports ready keeps
-its extension available across phase changes. The option records
-`reserved_growth_ready` and keeps its ordinary goal flag. The selected
-operation still rechecks the refinery, route and material allocation.
+An active refinery growth bill that the material ledger reports ready keeps
+its extension available across phase changes. The same applies to a ready
+ore-mine bill when that plate's latest extension reported a shortage for that
+exact project. The option records `reserved_growth_ready` and keeps its
+ordinary goal flag. The selected operation rechecks the route, material
+allocation and live construction state.
 
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation

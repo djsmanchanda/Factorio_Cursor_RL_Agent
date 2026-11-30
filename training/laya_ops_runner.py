@@ -1348,14 +1348,21 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     starters_done = {"iron-plate", "copper-plate"} <= {p for p, s in stages.items() if s != "none"}
     remedies = extend_remedies(extend_needs, stages, starters_done)
     projects = construction_projects or {}
-    for plate in PLATES:
+    for plate, ore in PLATES.items():
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
                  "foundation": ("extend",) + (() if plate in retired_plates else ("retire_starter",))}[stages.get(plate, "none")]
-        growth = projects.get(f"prepare_{plate}_refinery_growth") or {}
-        reserved_growth_ready = growth.get("active") is True and growth.get("state") == "ready"
-        if plate not in unmet and PLATES[plate] not in unmet:
+        growth_owners = [f"prepare_{plate}_refinery_growth"]
+        mine_owner = f"mining_{ore}"
+        last_extend = last_all_by_key.get(("extend", plate), {})
+        # A mine bill can also belong to initial construction or another operation.
+        # Resume it here only if this extension last reported the same shortage.
+        if last_extend.get("code") == "material_shortage" and (last_extend.get("details") or {}).get("stage") == mine_owner:
+            growth_owners.append(mine_owner)
+        reserved_growth_ready = any(project.get("active") is True and project.get("state") == "ready"
+                                    for owner in growth_owners if (project := projects.get(owner)))
+        if plate not in unmet and ore not in unmet:
             # Retiring a starter is lifecycle cleanup, not production, so it outlives the plate's goal (live
             # 2026-10-15: once C4's board held only plastic, the iron starter was never retired). A step a
             # typed needs_extend names stays too: its consumer's demand is not on the board.

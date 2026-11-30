@@ -340,3 +340,30 @@ def test_science_prerequisites_discover_copper_and_stone_from_owner_bills():
     projects["unknown-entry"] = None
     unreadable = option_features(state, menu, encoder_version="science-v3")
     assert unreadable["rail"][flag] is None
+
+
+def test_ready_mine_bill_keeps_its_plate_extension_available():
+    # Seed 204101 D75 needed ore-mine hardware. At D77 the project was ready
+    # while the iron goal and its extension had already left the menu.
+    item = "iron-plate"
+    owner = "mining_iron-ore"
+    phase = {"needs": [{"item": "stone-brick", "condition": "short"}]}
+    foundation = {"ok": True, "operation": "foundation", "params": {"recipe": item}}
+    attempt = {"ok": False, "operation": "extend", "params": {"recipe": item}, "code": "material_shortage",
+               "details": {"stage": owner, "required": {"electric-mining-drill": 7}}}
+    bill = {"electric-mining-drill": 6, "substation": 1, "transport-belt": 5}
+    ready = {"active": True, "state": "ready", "required": bill, "reserved": dict(bill), "missing": {}}
+
+    def extension(results, project):
+        menu = compile_options(phase, results, construction_projects={owner: project})
+        return [o for o in menu["options"] if o["option_id"] == "op.extend.iron-plate"]
+
+    option, = extension([foundation, attempt], ready)
+    assert option["params"] == {"recipe": item}
+    assert option["features"]["reserved_growth_ready"]
+    assert not option["features"]["goal_need"]
+    assert extension([foundation, attempt], {**ready, "state": "supply_wait"}) == []
+    assert extension([foundation, attempt], {**ready, "active": False}) == []
+    assert extension([foundation, {**attempt, "details": {"stage": "another_project"}}], ready) == []
+    assert extension([foundation, {"ok": True, "operation": "extend", "params": {"recipe": item}}], ready) == []
+    assert extension([attempt], ready) == []
