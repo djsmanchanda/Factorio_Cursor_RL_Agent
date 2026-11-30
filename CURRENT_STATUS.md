@@ -590,3 +590,7 @@ The journal and frozen plan reconcile all 18 completed jobs and nine pairs. Ever
 ## 2026-11-30 04:40 IST — enforce the saved refinery growth reservation
 
 Miniship seed 205002 reproduced a pole collision at 6→18 iron furnaces. Offline replay showed that all four pole tiles were already reserved in the saved refinery growth area and missing from the placement view. The view now exposes the saved area. The existing collision validator still refused the installed pole. All 182 focused and 2,214 fast checks passed, with two fast skips. Fresh Python runners use the fix. [Replay, tests and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-0440-ist--enforce-the-saved-refinery-growth-reservation)
+
+## 2026-11-30 06:40 IST — close both isolated validations and identify the paid circuit bottleneck
+
+All 36 jobs completed and released their listeners and reservations. Final C6 was 5/9 to 6/9 on Miniship and 1/9 to 3/9 on Starship, with more recorded typed events in both treatments. The 205002 coal fallback selected a stone-foundation drill. In the separate paid MP4 trace, electronic circuits were the only missing next-craft ingredient across the 13 advanced-circuit assemblers. The fast runner now yields between operations for new roboport waves, with 137 focused and 2,214 fast checks passing and two skips. Use a fresh Python runner. [Matched evidence, native counters and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-0640-ist--close-the-isolated-c6-validations-and-trace-the-mp4-feed)
