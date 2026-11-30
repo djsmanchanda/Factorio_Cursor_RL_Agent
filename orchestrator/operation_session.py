@@ -44,7 +44,7 @@ from jsonschema import Draft7Validator, ValidationError
 
 from orchestrator import autonomous_builder as ab
 from orchestrator import construction_coverage, mall_control, operation_facts
-from orchestrator.bootstrap_district import BootstrapDistrictLedger
+from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
 from orchestrator.bootstrap_work import BootstrapWorkLedger
 from orchestrator.game_bridge import GameBridge, load_json
 from planners.sandbox_infrastructure import build_layout_authorization
@@ -749,6 +749,20 @@ class DeterministicSession:
             if preview is not None:
                 option["operation_preview"] = preview
         return menu
+
+    def refinery_output_observations(self, facts: Mapping) -> dict:
+        """Use persisted ownership and the decision's existing native machine census."""
+        from orchestrator.operation_observation import refinery_output_observations
+
+        if (facts.get("surface"), facts.get("force")) != (SURFACE, FORCE):
+            return {}
+        ledger = BootstrapDistrictLedger(self.script_output, episode_id=self.episode_id,
+                                         surface=SURFACE, force=FORCE, bootstrap_profile=PROFILE)
+        try:
+            districts = ledger.states()
+        except (OSError, BootstrapLifecycleError):
+            return {}
+        return refinery_output_observations(facts, districts)
 
     def _query_live_bundle(
         self, *, oil_placements: Sequence[dict] = (), draw_items: Sequence[str] = (),

@@ -218,6 +218,13 @@ exact project. The option records `reserved_growth_ready` and keeps its
 ordinary goal flag. The selected operation rechecks the route, material
 allocation and live construction state.
 
+An `extend` option carries `refinery_output` when the native machine survey
+matches the exact furnace sites of the episode's submitted replacement. It
+records the district, provider position, sample tick, sample age and furnace
+status counts. `refinery_full_output_furnaces` is null if the same-tick
+census is incomplete. This fact describes furnace status at the sample tick.
+Eligibility and scoring still use the existing decision rules.
+
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation
 credits, foreign claims and missing items. Named prerequisites and selected bill

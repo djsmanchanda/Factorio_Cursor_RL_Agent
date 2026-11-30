@@ -1269,6 +1269,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
                     scale_oil: bool = False, force_extend: bool = False,
                     construction_projects: Mapping | None = None,
+                    refinery_outputs: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
                     construction_networks: Mapping | None = None,
                     imported_mall_observed: bool = False) -> dict:
@@ -1388,10 +1389,17 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             params = {"recipe": plate}
             if operation == "extend" and force_extend:
                 params["force_extend"] = True
-            options.append({
+            option = {
                 "option_id": f"op.{operation}.{plate}", "family": operation, "product": plate,
                 "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": params,
-                "features": features})
+                "features": features}
+            if operation == "extend":
+                output = (refinery_outputs or {}).get(plate)
+                source_tick = output.get("source_tick") if output else None
+                age = tick - source_tick if tick is not None and source_tick is not None else None
+                option["refinery_output"] = None if output is None else {**output, "source_age_ticks": age}
+                features["refinery_full_output_furnaces"] = output["full_output_furnaces"] if age == 0 else None
+            options.append(option)
     # Steel: the poles every foundation and power bridge needs are made from it. Fence the seed's poles first,
     # then build the seed once the iron foundation stands (the tooling's own order).
     if not steel_made and codes.get(("reserve_steel_seed", None)) != "ok":
@@ -2216,6 +2224,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         supply_report, supply_requests = None, None
         if objective and settings.ops_research_supply_deficit and not settings.ops_dedicated_science_lines and not measurement_only:
             supply_report, supply_requests = research_supply_deficits(research, facts, objective, measurement)
+        refinery_outputs = (session.refinery_output_observations(facts)
+                            if hasattr(session, "refinery_output_observations") else None)
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -2226,6 +2236,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
                                               construction_projects=economics.get("projects"),
+                                              refinery_outputs=refinery_outputs,
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
                                                   if settings.ops_supply_construction_ghosts else None),
@@ -2363,7 +2374,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         record = {"run_id": run_id, "event": "decision", "index": index, "tick": facts["tick"],
                   "phase": phase["phase_id"], "choice": {k: choice[k] for k in ("option_id", "need_id", "probability")},
                   "summary": chosen["summary"], "operation_preview": chosen.get("operation_preview"),
-                  "extension_search": chosen.get("extension_search")}
+                  "extension_search": chosen.get("extension_search"),
+                  "refinery_output": chosen.get("refinery_output")}
         append_journal(journal, record)
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
@@ -2453,6 +2465,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                          state=state, needs=menu.get("needs"), goal_reserve=menu.get("goal_reserve"),
                          options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
                                                                       "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
+                                                                      "refinery_output",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill",
                                                                       "draws", "power", "slot", "next_slot")} for o in menu["options"]],
                          distribution=choice_distribution, choice=choice_record,
