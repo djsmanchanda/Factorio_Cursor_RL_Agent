@@ -11565,7 +11565,9 @@ def ensure_produced(
     if shared_line:
         return _request_shared_intermediate(client, bridge, surface, force, item, reference_point, emit,
                                             minimum_machines)
-    from orchestrator.mall_construction import resume_for_item
+    from orchestrator.mall_construction import resume_for_item, resume_managed_paired_mall
+    if resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit) is not None:
+        return None
     resume_for_item(client, bridge, surface, force, item, reference_point, emit)
     # Laya's explicit promotion request (steel_demand_unlocks_promotion only) never falls back silently.
     promote_typed = promote_steel and item == "steel-plate" and _session_lever("steel_demand_unlocks_promotion")

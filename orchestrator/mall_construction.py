@@ -6,11 +6,16 @@ import copy
 
 from orchestrator import live_base, mall_control
 from orchestrator.configuration_preconditions import (
-    supports_configuration_preconditions, supports_unconfigured_recipe_preconditions,
+    supports_configuration_preconditions, supports_guarded_configuration,
+    supports_unconfigured_recipe_preconditions,
 )
+from orchestrator.material_reservations import active_material_ledger
 from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
-from orchestrator.mall_builder import compact_cell_machine_positions, locate_mall_cell, _configure_built_mall_recipes
-from orchestrator.operation_invocations import plan_sha256
+from orchestrator.mall_builder import (
+    cell_substation, compact_cell_machine_positions, compact_cell_reserved_tiles, locate_mall_cell,
+    mall_grid_reserved_tiles, _configure_built_mall_recipes,
+)
+from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
 from planners.mall_layout import recipe_group_name
 from planners.stock_gating import gate_matches
 
@@ -78,12 +83,175 @@ def survey_mall_cell(client, surface, force, machine, requester, **survey_option
     if len(matches) != 1:
         return None
     cell, = matches
-    chests = [chest for chest in cell['requesters'] if tuple(chest['position']) == requester
+    chests = [{**chest, 'groups': [] if chest['groups'] == {} else chest['groups']}
+              for chest in cell['requesters'] if tuple(chest['position']) == requester
               and chest['force'] == force and type(chest['unit_number']) is int and chest['unit_number'] > 0
-              and isinstance(chest['groups'], list) and all(isinstance(group, str) and group for group in chest['groups'])]
+              and (chest['groups'] == {} or isinstance(chest['groups'], list)
+                   and all(isinstance(group, str) and group for group in chest['groups']))]
     if len(chests) != 1:
         return None
     return cell, chests[0]
+
+
+def _managed_paired_project(bridge, surface, force, item):
+    invocations = getattr(bridge, 'operation_invocations', None)
+    ledger = active_material_ledger()
+    if (not getattr(invocations, 'capturing_submissions', False)
+            or (surface, force) != ('nauvis', 'player') or ledger is None
+            or ledger.episode_id != invocations.episode_id):
+        return None
+    owner = 'paired_mall_' + item
+    project = ledger.projects.get(owner)
+    if (project is None or project.target_item != item or not ledger.project_is_active(owner)
+            or project.compact_cell is None or project.compact_cell.quad or project.compact_cell.packed_quad):
+        return None
+    return project
+
+
+def managed_paired_claim(client, bridge, surface, force, item, owner, allocation):
+    project = _managed_paired_project(bridge, surface, force, item)
+    if (project is None or project.project_id != owner or project.compact_cell.allocation != allocation
+            or not supports_unconfigured_recipe_preconditions(client)
+            or not supports_guarded_configuration(client, 'container_configuration_preconditions')):
+        return None
+    return {'owner': owner, 'sequence': project.sequence}
+
+
+def _paired_mall_wait(owner, reason):
+    from orchestrator.construction_coverage import StuckError
+
+    return StuckError(f'{owner}: owned paired mall commissioning needs readback ({reason})',
+                      code='owned_mall_resume_wait', classification='intended_difficulty',
+                      state='constructing', details={'owner': owner, 'reason': reason})
+
+
+def _commissioning_guard(client, surface, force, machine, requester, side, gate):
+    observation = survey_mall_cell(client, surface, force, machine, _position(requester),
+                                   include_unconfigured=True)
+    if observation is None:
+        return None
+    cell, chest = observation
+    if (cell['recipe'] != '' or cell.get('gate') != gate or cell.get('circuit_enabled') is not False
+            or any(g.startswith('mall-bootstrap:') for g in chest['groups'])
+            or any(g.startswith('mall:') and g.endswith(':' + side)
+                   and g != requester['logistic_sections'][0]['group'] for g in chest['groups'])):
+        return None
+    return _guard({**cell, 'requester_position': chest['position'],
+                   'requester_unit_number': chest['unit_number'], 'groups': sorted(chest['groups'])})
+
+
+def resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit):
+    """Finish this reserved half from the lowered plan and its deferred settings."""
+    project = _managed_paired_project(bridge, surface, force, item)
+    if project is None or not project.compact_cell.dispatch_started:
+        return None
+    from orchestrator.construction_coverage import _await_bot_built_infrastructure, _submit
+
+    owner = project.project_id
+    origin, side = project.compact_cell.allocation
+    (position,) = compact_cell_machine_positions(project.compact_cell.allocation)
+    invocations = bridge.operation_invocations
+    matches = []
+    steps = {}
+    for entry in invocations.returned_plans(phase_prefixes=(owner, 'paired_mall_supports_', 'paired_mall_recipe_')):
+        for phase in entry['plan']['phases']:
+            if phase['name'].startswith(('paired_mall_supports_', 'paired_mall_recipe_')):
+                steps.setdefault(phase['name'], []).append(entry)
+            mall = entry.get('paired_mall')
+            if (mall and mall['owner'] == owner and mall['sequence'] == project.sequence
+                    and phase['name'] == owner and any(a['entity'] in live_base.ASSEMBLER_TIERS
+                                                       and _position(a) == position for a in phase['actions'])):
+                matches.append((entry, phase, mall))
+    if not matches:
+        return None
+    acknowledged = [match for match in matches if _acknowledged(match[0])]
+    if not acknowledged:
+        raise _paired_mall_wait(owner, 'placement_unacknowledged')
+    entry, phase, mall = max(acknowledged, key=lambda match: match[0]['report']['tick'])
+    tag = f"{entry['operation_id']}_{entry['submission']}"
+    supports_name, recipe_name = ('paired_mall_supports_' + tag, 'paired_mall_recipe_' + tag)
+    recipe_steps = steps.get(recipe_name, [])
+    if recipe_steps:
+        if len(recipe_steps) == 1 and _acknowledged(recipe_steps[0]):
+            return None
+        raise _paired_mall_wait(owner, 'recipe_configuration_unverified')
+    support_steps = steps.get(supports_name, [])
+    if support_steps and (len(support_steps) != 1 or not _acknowledged(support_steps[0])):
+        raise _paired_mall_wait(owner, 'support_configuration_unverified')
+
+    plan = entry['plan']
+    (machine,) = [a for a in phase['actions'] if a['entity'] in live_base.ASSEMBLER_TIERS]
+    requester, provider = copy.deepcopy(mall['settings'])
+    gate = machine.get('logistic_condition', False)
+    placements = tuple((a['entity'], _position(a)) for a in phase['actions'])
+    if any((a['entity'], _position(a)) not in placements for a in (requester, provider)):
+        raise _paired_mall_wait(owner, 'settings_targets_changed')
+    states = live_base.construction_entity_states(client, surface, force, placements)
+    if 'unplaced' in states.values():
+        raise _paired_mall_wait(owner, 'hardware_missing')
+    if 'pending' in states.values():
+        submitted_hash = plan_sha256(plan)
+        _await_bot_built_infrastructure(client, surface, force, placements, emit, owner=owner,
+                                       plan_hash=mall['selected_plan_sha256'], submitted_hash=submitted_hash,
+                                       yield_while_pending=True)
+    if (not supports_unconfigured_recipe_preconditions(client)
+            or not supports_guarded_configuration(client, 'container_configuration_preconditions')):
+        raise _paired_mall_wait(owner, 'configuration_guards_unavailable')
+
+    group = requester['logistic_sections'][0]['group']
+    guard = _commissioning_guard(client, surface, force, machine, requester, side, gate)
+    if guard is None:
+        raise _paired_mall_wait(owner, 'assembler_or_requester_changed')
+    provider_health = live_base.plan_entity_health(client, surface, force, {
+        'phases': [{'actions': [provider]}],
+    })['entities'][0]
+    provider_unit = provider_health.get('unit')
+    if not provider_health.get('found') or type(provider_unit) is not int or provider_unit <= 0:
+        raise _paired_mall_wait(owner, 'provider_changed')
+    units = [guard['requester']['unit_number'], provider_unit]
+    groups = guard['requester']['groups']
+    if support_steps:
+        support_entry = support_steps[0]
+        configured = support_entry['plan']['phases'][0]['actions']
+        if ([a['configuration_preconditions']['unit_number'] for a in configured] != units or group not in groups
+                or support_entry.get('paired_mall_commissioning') != {
+                    'machine_unit': guard['unit_number'], 'groups': groups}):
+            raise _paired_mall_wait(owner, 'configured_supports_changed')
+        expected_groups = groups
+    else:
+        if group in groups:
+            raise _paired_mall_wait(owner, 'requester_group_already_owned')
+        for action, unit in zip((requester, provider), units, strict=True):
+            action['configuration_preconditions'] = {'unit_number': unit}
+        settings_plan = {'surface': surface, 'force': force, 'phases': [
+            {'name': supports_name, 'actions': [requester, provider]},
+        ]}
+        expected_groups = sorted([g for g in groups if g not in requester.get('clear_logistic_groups', [])] + [group])
+        with invocations.capture_paired_mall(settings_plan, paired_mall_commissioning={
+                'machine_unit': guard['unit_number'], 'groups': expected_groups}):
+            report = _submit(client, bridge, surface, settings_plan, owner + '_configure', emit)
+        if not acknowledged_layout(report):
+            raise _paired_mall_wait(owner, 'support_configuration_unverified')
+    expected = copy.deepcopy(guard)
+    expected['requester']['groups'] = expected_groups
+    stage_area = ((origin[0] - 2, origin[1]), (origin[0] + 12, origin[1] + 7))
+    substation = next((_position(a) for a in phase['actions'] if a['entity'] == 'substation'),
+                      cell_substation(reference_point, origin))
+    reserved_tiles = compact_cell_reserved_tiles(plan, reference_point, origin) | mall_grid_reserved_tiles(reference_point)
+    bring_stage_up(client, bridge, surface, force, f'compact mall for {item}', origin, stage_area,
+                   substation, [position], emit,
+                   logistic_chest_positions=[*(tuple(p) for p in mall['prerequisites']),
+                                            _position(requester), _position(provider)],
+                   reserved_tiles=reserved_tiles)
+    if _commissioning_guard(client, surface, force, machine, requester, side, gate) != expected:
+        raise _paired_mall_wait(owner, 'commissioning_guard_changed')
+    expected['provider'] = {'position': provider['position'], 'unit_number': provider_unit}
+    report = _configure_built_mall_recipes(client, bridge, surface, force, item, machine['entity'], [position],
+                                           gate['constant'] if gate else None, emit,
+                                           preconditions={position: expected}, phase_name=recipe_name)
+    if not acknowledged_layout(report):
+        raise _paired_mall_wait(owner, 'recipe_configuration_unverified')
+    return _position(provider)
 
 
 def guard_pipe_promotion(client, invocations, surface, force, project, loan, plan):

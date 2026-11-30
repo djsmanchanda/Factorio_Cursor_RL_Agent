@@ -100,6 +100,29 @@ def decode_record(data, name, episode_id):
         if any(action.get('surface', 'nauvis') != 'nauvis' or action.get('force', 'player') != 'player'
                for phase in entry['plan']['phases'] for action in phase['actions']):
             raise ValueError('invalid action scope')
+        if 'paired_mall' in entry:
+            mall = entry['paired_mall']
+            if (not isinstance(mall, dict) or not isinstance(mall.get('owner'), str)
+                    or type(mall.get('sequence')) is not int or mall['sequence'] <= 0
+                    or not isinstance(mall.get('selected_plan_sha256'), str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', mall['selected_plan_sha256'])
+                    or not isinstance(mall.get('prerequisites'), list)
+                    or any(not isinstance(p, list) or len(p) != 2
+                           or any(type(v) not in (int, float) for v in p) for p in mall['prerequisites'])
+                    or not isinstance(mall.get('settings'), list)
+                    or any(not isinstance(a, dict) or a.get('action_type') != 'configure_entity'
+                           for a in mall['settings'])
+                    or [a.get('entity') for a in mall['settings']]
+                    != ['requester-chest', 'passive-provider-chest']):
+                raise ValueError('invalid paired mall continuation')
+            validate_build_plan({**record['scope'], 'phases': [{'name': 'paired_mall_settings',
+                                'actions': mall['settings']}]})
+        if 'paired_mall_commissioning' in entry:
+            guard = entry['paired_mall_commissioning']
+            if (not isinstance(guard, dict) or type(guard.get('machine_unit')) is not int
+                    or guard['machine_unit'] <= 0 or not isinstance(guard.get('groups'), list)
+                    or any(not isinstance(g, str) or not g for g in guard['groups'])):
+                raise ValueError('invalid paired mall commissioning identity')
     return record
 
 
@@ -116,6 +139,7 @@ class Invocations:
         self._ineligible_finished = set()
         self._selected_record = ContextVar('selected_invocation', default=None)
         self._pipe_transfer = ContextVar('pending_pipe_transfer', default=None)
+        self._paired_mall = ContextVar('pending_paired_mall', default=None)
         self._check_directory()
         parents = []
         parent = self.directory
@@ -213,6 +237,15 @@ class Invocations:
     def capturing_submissions(self):
         return self._selected_record.get() is not None
 
+    @contextmanager
+    def capture_paired_mall(self, plan, **evidence):
+        """Bind continuation evidence to an exact native submission."""
+        token = self._paired_mall.set((plan_sha256(plan), evidence))
+        try:
+            yield
+        finally:
+            self._paired_mall.reset(token)
+
     def record_power_bridge_wait(self, target, submitted_hash):
         """Bind the acknowledged plan to the consumer that will retry it."""
         record = self._selected_record.get()
@@ -276,6 +309,9 @@ class Invocations:
         transfer = self._pipe_transfer.get()
         if transfer is not None and transfer['plan_sha256'] == plan_sha256(plan):
             entry['pipe_transfer'] = copy.deepcopy(transfer)
+        mall = self._paired_mall.get()
+        if mall is not None and mall[0] == plan_sha256(plan):
+            entry.update(copy.deepcopy(mall[1]))
         record['submissions'].append(entry)
         self.save(record)  # Durable before dispatch, including an interrupted call.
         result = call(authorization, plan, *args, **kwargs)
@@ -303,13 +339,16 @@ class Invocations:
             pass
         return None
 
-    def returned_plans(self, *, include_operation=False):
+    def returned_plans(self, *, include_operation=False, phase_prefixes=()):
         """Selected evidence, including construction waits; this never clears a fence."""
         self.require_clear()
         for path in sorted(self.directory.glob('*.json')):
             record, _uncertain = self._load_cached(path)
             for index, entry in enumerate(record['submissions']):
                 if entry['dispatch'] == 'returned':
+                    if phase_prefixes and not any(p['name'].startswith(phase_prefixes)
+                                                  for p in entry['plan']['phases']):
+                        continue
                     report = entry.get('report')
                     if report is None and 'pipe_transfer' not in entry:
                         report = self._report(entry['receipt'])
@@ -320,6 +359,10 @@ class Invocations:
                         result.update(operation=record['operation'], params=copy.deepcopy(record['params']))
                     if 'pipe_transfer' in entry:
                         result['pipe_transfer'] = copy.deepcopy(entry['pipe_transfer'])
+                    if 'paired_mall' in entry:
+                        result['paired_mall'] = copy.deepcopy(entry['paired_mall'])
+                    if 'paired_mall_commissioning' in entry:
+                        result['paired_mall_commissioning'] = copy.deepcopy(entry['paired_mall_commissioning'])
                     yield result
 
     def has_acknowledged_construction_wait(self, owner, selected_hash, surface, force, *, reservation_owner):

@@ -76,7 +76,8 @@ def _configure_built_mall_recipes(
     recipe: str, machine_name: str, machine_positions: list[Point],
     stock_gate_target: int | None, emit: Callable[[str], None],
     *, preconditions: Mapping[Point, dict] | None = None,
-) -> None:
+    phase_name: str | None = None,
+) -> dict | None:
     """Assign recipes after bots have turned mall ghosts into machines."""
     actions = []
     for x, y in machine_positions:
@@ -97,11 +98,11 @@ def _configure_built_mall_recipes(
         "surface": surface,
         "force": force,
         "phases": [{
-            "name": f"mall_recipe_{recipe}",
+            "name": phase_name or f"mall_recipe_{recipe}",
             "actions": actions,
         }],
     }
-    _submit(client, bridge, surface, plan, f"mall_recipe_{recipe}", emit)
+    return _submit(client, bridge, surface, plan, f"mall_recipe_{recipe}", emit)
 
 
 def _clear_stale_side_requests(
@@ -2082,8 +2083,18 @@ def build_compact_mall_stage(
         _defer_compact_allocation(recipe, allocation)
     if origin not in _cell_origins(reference_point):
         _record_owned_overflow_cell(surface, force, origin)  # expandable_mall_grid ownership
+    from orchestrator.mall_construction import managed_paired_claim, resume_managed_paired_mall
+
+    managed = managed_paired_claim(client, bridge, surface, force, recipe, reservation_owner, allocation)
     _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit,
-            **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
+            **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}),
+            **({"paired_mall": {**managed, "prerequisites": [list(p) for p in ingredient_sources.values()]},
+                "require_funded": True} if managed is not None else {}))
+    if managed is not None:
+        resumed = resume_managed_paired_mall(client, bridge, surface, force, recipe, reference_point,
+                                             bring_stage_up, emit)
+        if resumed is not None:
+            return resumed
     chests = [
         (action["position"]["x"], action["position"]["y"])
         for phase in plan["phases"] for action in phase["actions"]
