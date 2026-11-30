@@ -102,6 +102,11 @@ observed occupant evidence) from `power_route_unavailable` (endpoints, pole,
 blocked tile count and route reason). Both remain failed bug outcomes; typing
 them does not establish a viable route or resolve the underlying placement.
 
+All deterministic operations give the power router the current episode's
+committed district footprints, including planned refinery growth and haul
+tiles. The historical `ops_district_clearance` setting remains readable in
+frozen variants. Footprint protection is now part of power routing legality.
+
 [Stock-gate raises](Laya_Stock_Gate_Control.md) are explicit, bill-backed
 configuration alternatives on observed owned standing cells. They require the
 deployed executor's configuration-precondition capability, reject stale entity

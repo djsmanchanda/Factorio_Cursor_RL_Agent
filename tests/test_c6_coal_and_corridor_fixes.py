@@ -20,6 +20,8 @@ from orchestrator.bootstrap_district import (
     REQUIRED_RESERVATION_ROLES,
 )
 from orchestrator import autonomous_builder as builder
+from orchestrator.operation_invocations import Invocations
+from orchestrator.operation_session import DeterministicSession
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import footprint_tile_indices
@@ -168,6 +170,7 @@ def test_incomplete_collector_coal_mine_without_ghosts_still_fails_when_diagnosi
 @pytest.mark.parametrize("recipe,variant,origin,provider,corridor_tiles", [
     ("stone-brick", "basic", (78.0, -95.0), (93.5, -80.5), {(84, -83), (92, -83)}),
     ("iron-plate", "basic", (-60.0, -24.0), (-44.5, -9.5), {(-41, -15), (-40, -15)}),
+    ("copper-plate", "basic", (82.0, -79.0), (97.5, -93.5), {(96, -83)}),
 ])
 def test_planned_placement_tiles_reserves_12_furnace_expansion_corridor(
     tmp_path, monkeypatch, recipe, variant, origin, provider, corridor_tiles,
@@ -182,7 +185,8 @@ def test_planned_placement_tiles_reserves_12_furnace_expansion_corridor(
         "entity": "electric-furnace",
         "position": {"x": origin[0] + 1.5, "y": origin[1] + 2.5},
     }
-    ledger.record_pioneer(recipe, "stone" if recipe == "stone-brick" else "iron-ore", [initial_action])
+    ore = {"stone-brick": "stone", "iron-plate": "iron-ore", "copper-plate": "copper-ore"}[recipe]
+    ledger.record_pioneer(recipe, ore, [initial_action])
     ledger.provision(
         recipe,
         reservations={role: frozenset({(200, 200)}) for role in REQUIRED_RESERVATION_ROLES},
@@ -194,20 +198,31 @@ def test_planned_placement_tiles_reserves_12_furnace_expansion_corridor(
     claims = ledger.planned_placement_tiles()
     assert corridor_tiles <= claims[recipe]
 
-    if recipe == "stone-brick":
-        bridge = SimpleNamespace(episode_id="ep-205000", bootstrap_districts=ledger)
+    if recipe in {"stone-brick", "copper-plate"}:
+        hookup = recipe == "copper-plate"
+        source = (95.5, -86.5) if hookup else (76.5, -82.5)
+        destination = (107.0, -58.0) if hookup else (112.0, -58.0)
+        bridge = SimpleNamespace(episode_id="ep-205000", build_layout=lambda *_: None)
+        session = object.__new__(DeterministicSession)
+        session.bridge = bridge
+        session.invocations = Invocations(tmp_path / "script-output", "ep-205000")
+        session.capture_capability_facts = False
+        session._maintain_mall = lambda: None
+        monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
+        monkeypatch.setattr(construction_coverage, "_PENDING_POWER_BRIDGES", {})
         submitted = []
-        monkeypatch.setattr(construction_coverage.live_base, "pole_network_id", lambda *_a: 8)
+        monkeypatch.setattr(construction_coverage.live_base, "pole_network_id", lambda *_a: None if hookup else 8)
         monkeypatch.setattr(
             construction_coverage.live_base, "nearest_powered_pole",
-            lambda *_a, **_k: ((76.5, -82.5), "medium-electric-pole"),
+            lambda *_a, **_k: (source, "medium-electric-pole"),
         )
-        monkeypatch.setattr(construction_coverage.live_base, "entity_at", lambda *_a: {"name": "substation"})
+        monkeypatch.setattr(construction_coverage.live_base, "entity_at",
+                            lambda *_a: {"name": "roboport" if hookup else "substation"})
         monkeypatch.setattr(construction_coverage.live_base, "occupied_tiles", lambda *_a, **_k: set())
         monkeypatch.setattr(construction_coverage.resource_patches, "box_has_reserved_patch", lambda *_a, **_k: True)
         monkeypatch.setattr(
             construction_coverage.live_base, "transferable_items",
-            lambda *_a: {"medium-electric-pole": 20, "big-electric-pole": 0},
+            lambda *_a: {"medium-electric-pole": 20, "big-electric-pole": 8 if hookup else 0},
         )
         monkeypatch.setattr(
             construction_coverage, "_submit",
@@ -216,17 +231,22 @@ def test_planned_placement_tiles_reserves_12_furnace_expansion_corridor(
         monkeypatch.setattr(construction_coverage, "_await_bot_built_infrastructure", lambda *_a, **_k: None)
         monkeypatch.setattr(construction_coverage.live_base, "network_generation_kw", lambda *_a: 167.0)
 
-        assert construction_coverage.extend_power(
-            SimpleNamespace(command=lambda *_a: ""), bridge, "nauvis", "player",
-            (112.0, -58.0), lambda _m: None,
-        )
+        def extend():
+            return construction_coverage.extend_power(
+                SimpleNamespace(command=lambda *_a: ""), bridge, "nauvis", "player",
+                destination, lambda _m: None,
+            )
+
+        session._operations = lambda: {"extend": extend}
+        assert session.run("extend")["ok"]
+        assert len(submitted) == 1
         poles = [
             (action["entity"], (action["position"]["x"], action["position"]["y"]))
             for action in submitted[0]["phases"][0]["actions"]
         ]
         for name, point in poles:
-            assert not footprint_tile_indices(point, int(POLE_SPECS[name]["size"])) & claims["stone-brick"]
-            assert math.hypot(point[0] - 76.5, point[1] - (-82.5)) >= 1.0
+            assert footprint_tile_indices(point, int(POLE_SPECS[name]["size"])).isdisjoint(claims[recipe])
+            assert math.dist(point, source) >= 1.0
 
 
 def test_owned_refinery_power_uses_an_installed_same_network_edge_pole(tmp_path, monkeypatch):
