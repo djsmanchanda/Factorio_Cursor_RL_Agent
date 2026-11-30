@@ -594,3 +594,7 @@ Miniship seed 205002 reproduced a pole collision at 6→18 iron furnaces. Offlin
 ## 2026-11-30 06:40 IST — close both isolated validations and identify the paid circuit bottleneck
 
 All 36 jobs completed and released their listeners and reservations. Final C6 was 5/9 to 6/9 on Miniship and 1/9 to 3/9 on Starship, with more recorded typed events in both treatments. The 205002 coal fallback selected a stone-foundation drill. In the separate paid MP4 trace, electronic circuits were the only missing next-craft ingredient across the 13 advanced-circuit assemblers. The fast runner now yields between operations for new roboport waves, with 137 focused and 2,214 fast checks passing and two skips. Use a fresh Python runner. [Matched evidence, native counters and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-0640-ist--close-the-isolated-c6-validations-and-trace-the-mp4-feed)
+
+## 2026-11-30 07:49 IST — close the refinery corridor review after deadline
+
+The after-deadline audit matched all 18 jobs, fresh native polls, recorded engine PIDs, ports and reservations. Peak occupancy was 18 and wall throughput was 10.39 jobs per hour. Both arms earned C6 in 6/9 and held it in 5/9 control versus 6/9 treatment. Each arm acknowledged four copper cutovers, while iron and stone refusals and typed faults increased in treatment. The diagnostic cohort did not clear continuation, and all scoped lifecycle checks passed. [Matched and mechanistic evidence](docs/rl/Laya_Current_Handoff.md#2026-11-30-0749-ist--reconcile-the-miniship-corridor-validation-after-deadline)
