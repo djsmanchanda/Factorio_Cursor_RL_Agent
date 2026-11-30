@@ -154,9 +154,8 @@ def test_loan_configures_only_existing_entities_and_requests_step_inputs(
         "mall:copper-cable:right",
         _loan().group,
     ]
-    assert actions.index(requester) < actions.index(next(
-        action for action in actions if action["entity"] == "assembling-machine-1"
-    ))
+    assert actions[0]["entity"] == "assembling-machine-1"
+    assert actions[1] is requester and requester["stamp_loan_baseline"]
     assert requester["logistic_sections"][0]["group"].startswith(
         "mall-bootstrap:v4:"
     )

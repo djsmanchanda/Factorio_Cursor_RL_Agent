@@ -13,6 +13,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Callable
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapDistrictState, BootstrapLifecycleError
+from orchestrator.configuration_preconditions import supports_guarded_configuration
 from orchestrator.controller_budget import consume_plan_submission, consume_wait
 from orchestrator import extraction_state, live_base, resource_patches
 from orchestrator.game_bridge import GameBridge, load_json
@@ -759,6 +760,12 @@ def _submit(
     forbidden = {"infinity-chest", "infinity-pipe", "electric-energy-interface"}
     for phase in plan.get("phases", []):
         for action in phase.get("actions", []):
+            if action.get("stamp_loan_baseline") and not supports_guarded_configuration(client, "loan_craft_baseline"):
+                raise StuckError(
+                    f"{name}: executor must support native loan craft baselines",
+                    code="mall_loan_baseline_unsupported",
+                    details={"plan": name, "surface": surface},
+                )
             if action.get("entity") in forbidden and action.get("action_type") in {"place_entity", "place_ghost"}:
                 raise StuckError(
                     f"{name}: sandbox supply entity cannot be constructed in the deterministic runtime",

@@ -312,7 +312,7 @@ assert(mutations == 0 and machine.valid)
 def test_capability_command_is_read_only(tmp_path):
     run_lua(tmp_path, '''
 registered.layout_executor_capabilities({})
-assert(printed == '{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1}')
+assert(printed == '{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1,"loan_craft_baseline":1}')
 assert(mutations == 0 and report == nil)
 ''')
 

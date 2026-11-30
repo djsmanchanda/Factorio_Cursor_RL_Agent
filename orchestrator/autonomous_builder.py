@@ -8800,12 +8800,8 @@ def _submit_bootstrap_loan(
         plan["surface"], plan["force"] = surface, force
         if retarget_guard is not None:
             _require_loan_executor(client, surface, force, loan)
-            # The executor compares the old requester groups again when applying
-            # the machine action. Change the recipe before writing the new tag.
-            actions = plan["phases"][0]["actions"]
-            requester, machine, provider = actions
+            machine = plan["phases"][0]["actions"][0]
             machine["configuration_preconditions"] = retarget_guard
-            actions[:] = [machine, requester, provider]
         if gate_retries is not None:
             gate_retries.start(gate_retry_identity(loan, step), products_finished, proposed=loan.proposed)
         try:
@@ -8871,7 +8867,8 @@ def _submit_bootstrap_loan(
             )
         refresh_key = gate_retry_identity(loan, step)
         retry_observation = gate_retries is not None and gate_retries.observe(
-            refresh_key, products_finished, after, before_tick, after_tick)
+            refresh_key, products_finished, after, before_tick, after_tick,
+            baseline=loan.step_baseline_finished)
         if after is not None and products_finished is not None and after > products_finished:
             if gate_retries is not None and not retry_observation:
                 emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "

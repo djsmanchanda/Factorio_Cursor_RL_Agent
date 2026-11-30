@@ -106,13 +106,21 @@ def test_unknown_and_regressing_crafts_cannot_replenish_exhausted_budget(env, mo
         env.advance(env.session)
     for before, after in [(None, None), (861, 862), (862, 861)]:
         samples = iter((before, after))
-        monkeypatch.setattr(b, '_bootstrap_loan_products_finished',
-                            (lambda *a: None) if before is None else (lambda *a: next(samples)))
-        assert 'waits for' in env.advance(env.session)
+        with monkeypatch.context() as patch:
+            patch.setattr(b, '_bootstrap_loan_products_finished',
+                          (lambda *a: None) if before is None else (lambda *a: next(samples)))
+            assert 'waits for' in env.advance(env.session)
         assert env.store().state['records'][env.key]['attempts'] == 3
-    # Progress since the saved observation, with advancing time, earns a reset.
-    monkeypatch.setattr(b, '_bootstrap_loan_products_finished', lambda *a: 863)
-    env.advance(env.session)
+    # Four old-recipe crafts landed between the retry start and native apply.
+    # The requester tag, re-read on restart, owns the baseline for new crafts.
+    reopened = env.open(env.session.script_output.parent.parent)
+    loan = replace(env.loan, step_baseline_finished=866)
+    env.clock['crafts'] = 866
+    with pytest.raises(b.StuckError, match='after 3 gate refreshes'):
+        env.advance(reopened, loan)
+    assert env.mutations == [1, 2, 3]
+    env.clock['crafts'] += 1
+    env.advance(reopened, loan)
     assert env.mutations == [1, 2, 3, 1]
 
 
