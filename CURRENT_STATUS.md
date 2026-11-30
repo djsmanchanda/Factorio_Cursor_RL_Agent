@@ -638,3 +638,7 @@ The completed Miniship replay recorded two successful cached stock-gate dispatch
 ## 2026-11-30 23:20 IST — prevent cross-district power collisions
 
 The default session now exposes committed footprints to every power bridge. Both recorded collision mechanisms reproduced offline and cleared in the regression. All 146 focused tests and the fast gate passed. Two traced Miniship replays use the change. The separate paid pair installed one more electronic-circuit assembler and made 93 additional advanced circuits and two additional productivity modules over its 21,600-tick window. Both arms gained 11.88 MP4 units. Both paid arms released their units, slots and sockets. [Evidence and lifecycle](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/rl/Laya_Current_Handoff.md#2026-11-30-2320-ist--preserve-refinery-footprints-and-close-the-paid-electronics-pair)
+
+## 2026-11-30 23:59 IST — yield during managed starter retirement
+
+The sulfur replay closed after 308 decisions. It held C4 and C5, and the sulfur ownership trigger remained unexercised. One stone retirement spent 124.22 seconds across two accepted bot orders in the same decision. Revision `895603e0` yields while managed recovery is pending. All 125 focused tests and the fast gate passed. A fresh traced Miniship runner is checking native behavior. [Outcome and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-2359-ist--yield-while-bots-retire-the-starter)
