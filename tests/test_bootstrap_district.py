@@ -31,7 +31,7 @@ def test_first_delivery_retires_before_remaining_ghost_wait(monkeypatch):
     monkeypatch.setattr(builder, "_measured_bootstrap_replacement_output", lambda *_a: 1)
     monkeypatch.setattr(builder.live_base, "chest_contents", lambda *_a: {"iron-plate": 1})
     monkeypatch.setattr(builder.live_base, "entity_status_name", lambda *_a: "working")
-    monkeypatch.setattr(builder, "_ensure_power_anchor_on_generated_network", lambda *_a: None)
+    monkeypatch.setattr(builder, "_ensure_power_anchor_on_generated_network", lambda *_a, **_k: None)
     events = []
     monkeypatch.setattr(builder, "_retire_standing_bootstrap_cells", lambda *_a, **_k: events.append("retire"))
     def wait(*args, **kwargs):

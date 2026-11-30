@@ -19,6 +19,7 @@ from orchestrator.bootstrap_district import (
     BootstrapDistrictLedger,
     REQUIRED_RESERVATION_ROLES,
 )
+from orchestrator import autonomous_builder as builder
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import footprint_tile_indices
@@ -226,6 +227,57 @@ def test_planned_placement_tiles_reserves_12_furnace_expansion_corridor(
         for name, point in poles:
             assert not footprint_tile_indices(point, int(POLE_SPECS[name]["size"])) & claims["stone-brick"]
             assert math.hypot(point[0] - 76.5, point[1] - (-82.5)) >= 1.0
+
+
+def test_owned_refinery_power_uses_an_installed_same_network_edge_pole(tmp_path, monkeypatch):
+    ledger = BootstrapDistrictLedger(
+        tmp_path / "script-output", episode_id="trace", surface="nauvis",
+        force="player", bootstrap_profile="reduced-v1",
+    )
+    inside, edge, isolated = (-48.5, -25.5), (-59.5, -17.5), (-61.5, -22.5)
+    name = "medium-electric-pole"
+    actions = [{"action_type": "place_ghost", "entity": name, "position": {"x": x, "y": y}}
+               for x, y in (inside, edge, isolated)]
+    ledger.record_pioneer("iron-plate", "iron-ore", actions)
+    growth = frozenset((x, y) for x in range(-62, -8) for y in range(-35, -10))
+    state = ledger.provision(
+        "iron-plate", reservations={role: growth for role in REQUIRED_RESERVATION_ROLES},
+        replacement_origin=(-61, -10), replacement_provider=(-45.5, -24.5),
+        replacement_furnaces=6, replacement_actions=actions,
+    )
+    bridge = SimpleNamespace(episode_id="trace")
+    placements = {(name, inside): "pending", (name, edge): "installed", (name, isolated): "installed"}
+    bridges = []
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
+    monkeypatch.setattr(builder.live_base, "construction_entity_states", lambda *_: placements)
+    monkeypatch.setattr(builder.live_base, "pole_network_id",
+                        lambda _c, _s, point: {inside: 7, edge: 7, isolated: 8}[point])
+    monkeypatch.setattr(builder.live_base, "network_generation_kw", lambda *_: 500 if bridges else 0)
+    def extend(_c, _b, _s, _f, point, _emit, *, reserved_tiles):
+        if point == inside:
+            raise construction_coverage.StuckError("interior pole is enclosed", code="power_route_unavailable")
+        bridges.append((point, reserved_tiles))
+        return True
+
+    monkeypatch.setattr(construction_coverage, "extend_power", extend)
+
+    def repair():
+        builder._ensure_power_anchor_on_generated_network(
+            object(), bridge, "nauvis", "player", inside, "iron refinery", lambda _: None,
+            refinery=state,
+        )
+
+    with pytest.raises(WorkStateSignal) as pending:
+        repair()
+    assert pending.value.code == "refinery_power_anchor_pending" and not bridges
+    placements[(name, inside)] = "installed"
+    placements[(name, edge)] = "pending"
+    with pytest.raises(WorkStateSignal) as pending_edge:
+        repair()
+    assert pending_edge.value.code == "refinery_power_anchor_pending" and not bridges
+    placements[(name, edge)] = "installed"
+    repair()
+    assert bridges == [(edge, ledger.planned_placement_tiles()["iron-plate"])]
 
 
 def test_planned_placement_tiles_retains_the_persisted_refinery_growth(tmp_path):
