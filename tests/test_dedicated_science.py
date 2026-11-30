@@ -518,6 +518,9 @@ def test_supplemental_input_requires_acknowledgement_and_resumes_without_resubmi
     plan["phases"].append({"name": "feed_" + ingredient, "actions": [science._ghost("transport-belt", intake, heading)]})
     row = {"origin": [10, 10], "sources": {ingredient: original}, "ports": ports,
            "packets": [{"count": 1, "plan": plan, "ack": science.plan_sha256(plan)}]}
+    draft, _, _ = science._row_layout(item, (10, 10), 1, 1, set())
+    row["packets"].append({"count": 1, "plan": draft, "ack": None})
+    draft_positions = {science._position(action) for action in science.actions(draft)}
     record = {"version": 2, "episode_id": "fixture", "rows": {item: row}}
     source = [intake[0] - 2, intake[1], "east", 11]
     endpoint = [*intake, heading, 22]
@@ -527,9 +530,17 @@ def test_supplemental_input_requires_acknowledgement_and_resumes_without_resubmi
     session = SimpleNamespace(client=None, bridge=SimpleNamespace(operation_invocations=journal),
                               emit=lambda message: None, script_output=tmp_path, episode_id="fixture")
     science._save(session, record)
-    monkeypatch.setattr(science, "plan_new_belt_link", lambda *args, **kwargs: [link])
-    monkeypatch.setattr(science, "_observe_targets",
-                        lambda *args: {"reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1})
+
+    def route(*args, reserved_plan, **kwargs):
+        assert draft_positions <= {science._position(action) for action in science.actions(reserved_plan)}
+        return [link]
+
+    def observe(_session, targets, _ingredients):
+        assert draft_positions.isdisjoint(tuple(target["p"]) for target in targets)
+        return {"reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1}
+
+    monkeypatch.setattr(science, "plan_new_belt_link", route)
+    monkeypatch.setattr(science, "_observe_targets", observe)
 
     def submit(client, bridge, surface, selected, owner, emit, **kwargs):
         assert kwargs["require_funded"]
@@ -549,6 +560,7 @@ def test_supplemental_input_requires_acknowledgement_and_resumes_without_resubmi
     assert science.advance_science_input_feed(session, **params)["ok"]
     assert len(returned) == 1
     accepted = science._load(session)["rows"][item]
+    assert accepted["packets"][-1] == {"count": 1, "plan": draft, "ack": None}
     after = next(t for t in science._hardware(accepted, item) if t["p"] == intake)
     assert after["unit"] == 22 and after["up"] == [tuple(original[:2]), science._position(link)]
     corrupt = accepted["supplemental_input"]
