@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Callable
-from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
+from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapDistrictState, BootstrapLifecycleError
 from orchestrator.controller_budget import consume_plan_submission, consume_wait
 from orchestrator import extraction_state, live_base, resource_patches
 from orchestrator.game_bridge import GameBridge, load_json
@@ -1745,6 +1745,77 @@ def extend_power(
     except Exception as error:  # generation top-up is opportunistic
         emit(f"  SOLAR TOP-UP skipped: {error}")
     return _power_extension_result(True, True, detailed=detailed)
+
+
+def extend_owned_refinery_power(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    position: Point, network_id: int | None, state: BootstrapDistrictState,
+    ledger: BootstrapDistrictLedger, emit: Callable[[str], None], *,
+    reserved_tiles: set[tuple[int, int]] | None = None,
+) -> bool | None:
+    """Bring power through an installed pole on the refinery anchor's own network."""
+    poles = [
+        (action["entity"], (action["position"]["x"], action["position"]["y"]))
+        for action in state.replacement_actions if action["entity"] in POLE_SPECS
+    ]
+    anchor = next((pole for pole in poles if pole[1] == position), None)
+    if anchor is None:
+        return None  # This caller is powering a different layout.
+    try:
+        claims = ledger.planned_placement_tiles()
+    except (OSError, BootstrapLifecycleError) as error:
+        raise StuckError(
+            f"cannot read district placements for power routing: {error}",
+            code="power_district_reservations_unreadable",
+        ) from error
+    blocked = set().union(reserved_tiles or (), *claims.values())
+    placements = live_base.construction_entity_states(client, surface, force, poles)
+    pending = [pole for pole in poles if placements[pole] == "pending"]
+
+    def wait_for_poles() -> None:
+        from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+
+        raise ProductionPrerequisiteDeferred(
+            f"waiting for owned {state.recipe} refinery power poles to be installed",
+            code="refinery_power_anchor_pending", state="constructing",
+            details={"recipe": state.recipe, "position": list(position), "pending_poles": pending},
+        )
+
+    if anchor in pending:
+        wait_for_poles()
+    if placements[anchor] != "installed" or network_id is None:
+        raise StuckError(
+            f"cannot verify the owned {state.recipe} refinery power pole at {position}",
+            code="refinery_power_anchor_unverified", state="power_wait",
+            details={"recipe": state.recipe, "position": list(position), "placement": placements[anchor]},
+        )
+    envelope = state.reservations["refinery_growth"]
+    left, right = min(x for x, _ in envelope), max(x for x, _ in envelope) + 1
+    top, bottom = min(y for _, y in envelope), max(y for _, y in envelope) + 1
+
+    def edge_distance(point: Point) -> float:
+        x, y = point
+        return min(x - left, right - x, y - top, bottom - y)
+
+    route_error = None
+    for name, point in sorted(poles, key=lambda pole: (edge_distance(pole[1]), pole[1])):
+        if placements[(name, point)] != "installed":
+            continue
+        if point != position and live_base.pole_network_id(client, surface, point) != network_id:
+            continue
+        try:
+            if extend_power(client, bridge, surface, force, point, emit, reserved_tiles=blocked):
+                emit(f"  REFINERY POWER: connected {state.recipe} through owned pole at {point}")
+                return True
+        except StuckError as error:
+            if error.code != "power_route_unavailable":
+                raise
+            route_error = error
+    if pending:
+        wait_for_poles()
+    if route_error is not None:
+        raise route_error
+    return False
 
 
 def service_distance(roboport: Point, target: Point, *, square: bool) -> float:

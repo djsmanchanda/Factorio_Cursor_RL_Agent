@@ -43,7 +43,7 @@ from orchestrator.bootstrap_steam_power import maybe_ensure_bootstrap_steam_powe
 from orchestrator.construction_stock import (
     BULK_CONSTRUCTION_ITEMS, FALLBACK_STACK_SIZE, MallReserve, mall_reserve,
 )
-from orchestrator.construction_coverage import funded_stage_delivery_provider
+from orchestrator.construction_coverage import extend_owned_refinery_power, funded_stage_delivery_provider
 from orchestrator.baseline_production import (
     BASELINE_MACHINES, BASELINE_PLATES, BOOTSTRAP_FURNACE_CAPS,
     BOOTSTRAP_MALL_SLOT_TARGET,
@@ -710,6 +710,7 @@ def _ensure_power_anchor_on_generated_network(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     position: Point, label: str, emit: Callable[[str], None], *,
     reserved_tiles: set[tuple[int, int]] | None = None,
+    refinery: BootstrapDistrictState | None = None,
 ) -> None:
     """Require the exact planned pole to belong to a generating network.
 
@@ -727,10 +728,16 @@ def _ensure_power_anchor_on_generated_network(
         f"  POWER ANCHOR REPAIR: {label} at {position} is not connected "
         "to a generating network"
     )
-    acted = extend_power(
-        client, bridge, surface, force, position, emit,
-        reserved_tiles=reserved_tiles,
-    )
+    ledger = _BOOTSTRAP_DISTRICT_LEDGER
+    acted = None
+    scope = (getattr(bridge, "episode_id", None), surface, force)
+    if refinery is not None and ledger is not None and (ledger.episode_id, ledger.surface, ledger.force) == scope:
+        acted = extend_owned_refinery_power(
+            client, bridge, surface, force, position, network_id, refinery, ledger, emit,
+            reserved_tiles=reserved_tiles,
+        )
+    if acted is None:
+        acted = extend_power(client, bridge, surface, force, position, emit, reserved_tiles=reserved_tiles)
     verified_network = live_base.pole_network_id(client, surface, position)
     verified_generation = (
         live_base.network_generation_kw(client, surface, force, position)
@@ -824,6 +831,7 @@ def _reconcile_submitted_bootstrap_replacement(
             ).power_anchor
             _ensure_power_anchor_on_generated_network(
                 client, bridge, surface, force, anchor, "first-output replacement", emit,
+                refinery=state,
             )
             # Recover starter materials before waiting for the rest of this
             # blueprint. Retirement does not cancel its remaining ghosts/bill.
@@ -2038,6 +2046,18 @@ def _bring_modular_refinery_up(
     )
     machines = _modular_machine_positions(plan, recipe)
     reserved = planned_footprint_tiles(plan)
+    owned = _bootstrap_state(recipe)
+    refinery = (
+        owned if isinstance(owned, BootstrapDistrictState) and owned.replacement_origin == origin
+        and (owned.replacement_submitted or owned.lifecycle_state in {"validating", "retiring", "released"})
+        else None
+    )
+    if refinery is not None:
+        # Establish the owned grid before an unpowered inserter asks for a separate bridge.
+        _ensure_power_anchor_on_generated_network(
+            client, bridge, surface, force, interface.power_anchor,
+            f"modular refinery for {recipe}", emit, reserved_tiles=reserved, refinery=refinery,
+        )
     def retire_delivered_starter():
         state = _bootstrap_state(recipe)
         if (state is None or state.lifecycle_state not in {"provisioning", "validating"}
@@ -2048,7 +2068,7 @@ def _bring_modular_refinery_up(
                 or live_base.chest_contents(client, surface, interface.provider).get(recipe, 0) <= 0):
             return
         _ensure_power_anchor_on_generated_network(client, bridge, surface, force,
-            interface.power_anchor, "first-output replacement", emit)
+            interface.power_anchor, "first-output replacement", emit, refinery=state)
         _retire_standing_bootstrap_cells(client, bridge, surface, force, recipe,
             state.ore, state.transport_source, emit,
             retirement_selected=retirement_selected)
@@ -2073,7 +2093,7 @@ def _bring_modular_refinery_up(
     )
     _ensure_power_anchor_on_generated_network(
         client, bridge, surface, force, interface.power_anchor,
-        f"modular refinery for {recipe}", emit, reserved_tiles=reserved,
+        f"modular refinery for {recipe}", emit, reserved_tiles=reserved, refinery=refinery,
     )
     stuck = _diagnose_machines(
         client, surface, machines, emit, grace_seconds=feed_grace_seconds,
@@ -3235,6 +3255,7 @@ def _build_initial_plate_smelter(
             client, bridge, surface, force, interface.power_anchor,
             f"modular refinery for {recipe}", emit,
             reserved_tiles=planned_footprint_tiles(plan),
+            refinery=_bootstrap_state(recipe),
         )
         emit(
             f"  BLUEPRINT EARMARK: {recipe} refinery is placed as ghosts; "
