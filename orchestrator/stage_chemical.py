@@ -1225,11 +1225,21 @@ def _tile_key(point: Point) -> tuple[float, float]:
 def _opening_refinery_positions(
     line, bridge: GameBridge, surface: str, force: str,
 ) -> tuple[Point, ...]:
-    """A refinery line's machines less any scale_oil added (no record: every machine)."""
+    """Resolve the standing opening row from its transaction, or use legacy discovery."""
     if line is None or not line.machine_positions:
         return ()
     positions = tuple(line.machine_positions)
-    rows = _load_scale_oil_record(_scale_oil_record_path(bridge, surface, force))["rows"]
+    store = OilTransactionStore.for_bridge(bridge, surface, force)
+    if store is None:
+        return positions
+    transaction = store.load()
+    if transaction is not None:
+        _crude, _water, refinery, _plastic, _sulfur = transaction["intent"]["plans"]
+        opening = tuple(_positions(refinery, "oil-refinery"))
+        # A partial row cannot reconstruct the opening headers. Other refineries
+        # on the same force may belong to independent science feedstocks.
+        return opening if set(opening).issubset(positions) else ()
+    rows = _load_scale_oil_record(store.scale_path)["rows"]
     scaled = {_tile_key(point) for row in rows for point in row["refineries"]}
     return tuple(point for point in positions if _tile_key(point) not in scaled) if scaled else positions
 

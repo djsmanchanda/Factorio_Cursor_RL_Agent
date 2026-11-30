@@ -11,8 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 from orchestrator import chemical_survey, stage_chemical as chemical
+from orchestrator.oil_transaction import OilTransactionStore
 from orchestrator.work_state import WorkStateSignal
 from planners.fluid_layouts import generate_fluid_machine_row
+from planners.fluid_layout_search import oriented_fluid_machine_row
 
 
 def segment(fluid, tiles):
@@ -80,6 +82,47 @@ def test_retry_refuses_foreign_or_disconnected_attachment(monkeypatch):
         chemical._verify_deferred_sulfur_feed(None, "nauvis", "player", feed)
     taps.add((2, 1))
     chemical._verify_deferred_sulfur_feed(None, "nauvis", "player", feed)
+
+
+def test_deferred_sulfur_uses_only_the_standing_opening_refineries(tmp_path, monkeypatch):
+    from tests.test_oil_transaction import _intent
+
+    recipe = "basic-oil-processing"
+    refinery = oriented_fluid_machine_row(
+        recipe, 4, (-318, -39), direction="south", mirror="horizontal",
+    )
+    owned = tuple(chemical._positions(refinery, "oil-refinery"))
+    dedicated = (-272.5, -105.5)
+    standing = SimpleNamespace(machine_positions=[dedicated, *owned])
+    bridge = SimpleNamespace(episode_id="opening", script_output=tmp_path / "script-output")
+    intent = _intent()
+    intent["plans"][2] = refinery
+    OilTransactionStore.for_bridge(bridge, "nauvis", "player").save(intent, complete=True)
+    monkeypatch.setattr(chemical.live_base, "find_line",
+                        lambda _c, _s, _f, item, *_a, **_k: standing if item == recipe else None)
+    monkeypatch.setattr(chemical.live_base, "entity_tile_indices",
+                        lambda *_a: set().union(tiles(refinery), {
+                            (int(x // 1), int(y // 1)) for x, y in chemical._positions(refinery, "pipe-to-ground")
+                        }))
+    monkeypatch.setattr(chemical.live_base, "nearest_entity_site",
+                        lambda *_a: {"position": (-290.5, -10.5), "direction": "north"})
+    monkeypatch.setattr(chemical.live_base, "occupied_tiles", lambda *_a, **_k: set())
+    monkeypatch.setattr(chemical.live_base, "water_tiles", lambda *_a: set())
+
+    header = (-319, -38)
+
+    def survey(_client, _surface, _force, refineries, headers, *_bounds):
+        taps = {header} if tuple(refineries) == owned and header in headers else set()
+        return taps, taps, taps
+
+    monkeypatch.setattr(chemical_survey, "petroleum_pipes", survey)
+    client = SimpleNamespace(command=lambda *_: None)
+    branch = chemical._plan_deferred_sulfur(client, bridge, "nauvis", "player", lambda _m: None)
+    assert branch["feed"]["refineries"] == owned
+    assert branch["feed"]["headers"][0] == header
+    standing.machine_positions.remove(owned[-1])
+    with pytest.raises(WorkStateSignal, match="planner-owned oil refinery cannot be recovered"):
+        chemical._plan_deferred_sulfur(client, bridge, "nauvis", "player", lambda _m: None)
 
 
 def test_installed_link_pipes_are_omitted_but_conflicting_pipes_refuse(monkeypatch):

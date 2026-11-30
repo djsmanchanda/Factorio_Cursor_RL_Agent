@@ -248,9 +248,13 @@ def test_oil_packet_retry_asks_only_for_remaining_transferable_items(monkeypatch
     assert submitted == ["chemical_test"]  # Existing plan still goes through normal submission/validation.
 
 
-def test_session_retains_an_unreadable_transaction_as_unknown(monkeypatch, tmp_path):
+def test_session_retains_an_unreadable_transaction_as_unknown(tmp_path):
     from training.laya_ops import DeterministicSession
     session = object.__new__(DeterministicSession)
     session.bridge, session.client = _bridge(tmp_path), object()
-    monkeypatch.setattr(OilTransactionStore, "material_facts", lambda *_a: (_ for _ in ()).throw(ValueError("unreadable")))
-    assert session.material_transactions()["opening_oil"]["error"] == "ValueError: unreadable"
+    store = OilTransactionStore.for_bridge(session.bridge, "nauvis", "player")
+    store.save(_intent(), complete=False)
+    store.path.write_text("{")
+    assert session.material_transactions()["opening_oil"]["error"].startswith(
+        "OilTransactionError: Invalid oil transaction"
+    )
