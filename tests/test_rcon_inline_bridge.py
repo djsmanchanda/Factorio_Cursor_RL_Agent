@@ -17,6 +17,7 @@ from orchestrator.game_bridge import (
     InlineProtocolUnsupported,
     load_json,
 )
+from orchestrator.operation_invocations import Invocations
 from tools.runtime_namespace import LAYA_RUNTIME, resolve as resolve_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,20 +150,31 @@ def test_build_layout_inline_uses_inline_and_falls_back_to_run_and_collect(tmp_p
         commands_sent.append(cmd)
         idx = len(commands_sent)
         (layout_dir / f"layout_{idx}.json").write_text(
-            json.dumps({"ok": True, "tick": 100 + idx}), encoding="utf-8",
+            json.dumps({**inline_report, "tick": 100 + idx}), encoding="utf-8",
         )
         return ""
 
     fallback_bridge.command = fake_cmd  # type: ignore[method-assign]
 
-    r1 = fallback_bridge.build_layout_inline({"a": 1}, {"phases": []}, timeout=15.0)
-    r2 = fallback_bridge.build_layout_inline({"a": 1}, {"phases": []}, timeout=15.0)
+    plan = {"surface": "nauvis", "force": "player", "phases": [{"name": "stock_gate", "actions": [
+        {"action_type": "configure_entity", "entity": "assembling-machine-1",
+         "position": {"x": 10.5, "y": 10.5},
+         "logistic_condition": {"signal": "inserter", "comparator": "<", "constant": 44}},
+    ]}]}
+    journal = Invocations(tmp_path, "test-episode")
+    record = journal.begin("raise_stock_gate", {})
+    with journal.capture_submissions(record, fallback_bridge):
+        r1 = fallback_bridge.build_layout_inline({"a": 1}, plan, timeout=15.0)
+        r2 = fallback_bridge.build_layout_inline({"a": 1}, plan, timeout=15.0)
     assert isinstance(r1, Path) and r1.name == "layout_1.json"
     assert isinstance(r2, Path) and r2.name == "layout_2.json"
     assert fallback_bridge._inline_supported is False
     assert len(commands_sent) == 2
     assert json.loads(commands_sent[0].split(" ", 1)[1]).get("inline") is True
     assert "inline" not in json.loads(commands_sent[1].split(" ", 1)[1])
+    reopened = Invocations(tmp_path, "test-episode")
+    reopened.require_clear()
+    assert [entry["report"]["tick"] for entry in reopened.returned_plans()] == [101, 102]
 
 
 def test_research_bundle_inline_sets_inline_supported_and_allows_fallback(tmp_path: Path) -> None:
