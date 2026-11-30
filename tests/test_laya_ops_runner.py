@@ -26,6 +26,20 @@ def test_results_become_plate_stages_and_shortages():
     # The tooling's lifecycle is a hard order: no starter twice.
     assert "op.starter.iron-plate" not in ids
 
+    # Seed 204101 passed the copper phase with a growth bill still held.
+    copper = {"ok": True, "operation": "foundation", "params": {"recipe": "copper-plate"}}
+    phase_c3 = {"needs": [{"item": "stone-brick", "condition": "short"}]}
+    owner = "prepare_copper-plate_refinery_growth"
+    projects = {owner: {"active": True, "state": "ready", "required": {"splitter": 2},
+                        "reserved": {"splitter": 2}}}
+    options = compile_options(phase_c3, results + [copper], construction_projects=projects)["options"]
+    growth, = [o for o in options if o["option_id"] == "op.extend.copper-plate"]
+    assert growth["features"]["reserved_growth_ready"]
+    assert not growth["features"]["goal_need"]
+    projects[owner].update(state="supply_wait", reserved={})
+    options = compile_options(phase_c3, results + [copper], construction_projects=projects)["options"]
+    assert all(o["option_id"] != "op.extend.copper-plate" for o in options)
+
 
 def test_the_docs_order_fence_starter_foundation_then_shortage():
     from orchestrator.laya_knowledge import load_guideline_context

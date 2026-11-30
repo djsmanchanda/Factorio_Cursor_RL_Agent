@@ -1267,6 +1267,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
                     *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
                     scale_oil: bool = False, force_extend: bool = False,
+                    construction_projects: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
                     construction_networks: Mapping | None = None,
                     imported_mall_observed: bool = False) -> dict:
@@ -1345,17 +1346,21 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
 
     starters_done = {"iron-plate", "copper-plate"} <= {p for p, s in stages.items() if s != "none"}
     remedies = extend_remedies(extend_needs, stages, starters_done)
+    projects = construction_projects or {}
     for plate in PLATES:
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
                  "foundation": ("extend",) + (() if plate in retired_plates else ("retire_starter",))}[stages.get(plate, "none")]
+        growth = projects.get(f"prepare_{plate}_refinery_growth") or {}
+        reserved_growth_ready = growth.get("active") is True and growth.get("state") == "ready"
         if plate not in unmet and PLATES[plate] not in unmet:
             # Retiring a starter is lifecycle cleanup, not production, so it outlives the plate's goal (live
             # 2026-10-15: once C4's board held only plastic, the iron starter was never retired). A step a
             # typed needs_extend names stays too: its consumer's demand is not on the board.
             legal = tuple(operation for operation in legal
-                          if operation == "retire_starter" or (operation, plate) in remedies)
+                          if operation == "retire_starter" or (operation, plate) in remedies
+                          or (operation == "extend" and reserved_growth_ready))
         for operation in legal:
             features = {"plate_stage": stages.get(plate, "none"), "last_code": codes.get((operation, plate), "new"),
                         "goal_need": plate in goal,
@@ -1364,6 +1369,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         "unchanged_failure": (operation, plate) in stuck}
             if operation == "extend" and plate in conditions:
                 features["plate_condition"] = conditions[plate]
+            if operation == "extend" and reserved_growth_ready:
+                features["reserved_growth_ready"] = True
             if (operation, plate) in remedies:
                 features["needs_extend_for"] = remedies[(operation, plate)]
             last_op = last_all_by_key.get((operation, plate))
@@ -2206,6 +2213,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                   getattr(session, "filter_fluid_shortages_enabled", False)),
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
+                                              construction_projects=economics.get("projects"),
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
                                                   if settings.ops_supply_construction_ghosts else None),
