@@ -614,3 +614,7 @@ Reconciled 18 completed jobs, nine seed pairs and 18 fresh terminal polls. Stric
 ## 2026-11-30 11:11 IST — launch Miniship Python tracing
 
 Started five Miniship C0 diagnostics on frozen `86f90079`. Each recorded a live Python trace joined to its selected decision, operation invocation and native executor acknowledgement. Five GPT-6.2 Sol observers are assigned, one per run. The fast gate passed. The cohort is active under its 14:08:59 IST deadline. [Run scope and evidence](docs/rl/Laya_Current_Handoff.md#2026-11-30-1111-ist--launch-five-traced-miniship-runs)
+
+## 2026-11-30 11:29 IST — fix the shared copper route conflict from the trace
+
+Seed 204101's shared copper retry mistook a dispatched dedicated drill for a shared mine. Shared plate planning now excludes dedicated drills by dispatch ownership. The offline replay preserved all 56 original route actions for both a pending ghost and an installed unpowered drill. All 52 focused tests and the fast gate passed. Live validation is pending on a fresh Miniship runner. [Trace and lifecycle](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/rl/Laya_Current_Handoff.md#2026-11-30-1129-ist--keep-dedicated-drills-out-of-shared-mine-discovery)
