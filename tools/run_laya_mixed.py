@@ -25,6 +25,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +40,7 @@ from tools.runner_process import runner_pid_record
 from training.laya_clean_runner import LiveWorld, run
 from training.laya_policy_artifact import variant_policy
 from training.laya_variants import apply as apply_variant, load_variant, variant_hash
-from training.laya_run_log import RunLog
+from training.laya_run_log import ProcessTrace, RunLog
 from training.laya_saved_world import SavedWorldAdapter, file_hash, owned_root
 from training.laya_checkpoint import load_bundle, export_bundle, restore_context
 
@@ -74,6 +75,7 @@ def main(argv=None) -> int:
     p.add_argument("--stepped", action="store_true", help="Paused fixed-tick stepping instead of live play")
     p.add_argument("--speed", type=float, default=1.0, help="Live game speed")
     p.add_argument("--no-helper", action="store_true", help="Skip the post-run Laya Helper review")
+    p.add_argument("--python-trace", action="store_true", help="Record bounded Python call graphs for deterministic decisions")
     p.add_argument("--actions", choices=["geometry", "deterministic"], default="geometry",
                    help="deterministic: Laya chooses among the deterministic runtime's operations "
                         "(training/laya_ops_runner.py); geometry: Laya's own build generators")
@@ -111,6 +113,8 @@ def main(argv=None) -> int:
                    help="Restart a fresh controller on this already-running world after a stall or failure "
                         "(experiment): carry only earlier segments' lifecycle receipts")
     args = p.parse_args(argv)
+    if args.python_trace and (args.action != "run" or args.actions != "deterministic"):
+        p.error("--python-trace requires a deterministic run")
     import re
     if args.objective_mode == "research_completion" and (not args.research_target or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,127}", args.research_target) or args.actions != "deterministic"):
         p.error("research_completion requires a target and deterministic actions")
@@ -293,15 +297,20 @@ def main(argv=None) -> int:
                                 event['duration_seconds'] = time.monotonic()-capture_started
                                 with (root/'evidence/capture-events.jsonl').open('a') as stream:
                                     stream.write(json.dumps(event)+'\n')
-                summary = run_ops(adapter, policy, journal=paths["journal"], decisions=args.decisions or None,
-                                  measure_ticks=args.measure_ticks, seed=args.seed, run_id=run_id, emit=log,
-                                  should_stop=stop.is_set, status_path=paths["status"], settings=settings,
-                                  carried=carried, session=session, objective_mode=args.objective_mode,
-                                  initial_reached=tuple(context.get("phases_reached", ())),
-                                  strict_target=args.strict_target,
-                                  loaded_tick=(restart_meta['capture_tick'] if restart_meta else
-                                               json.loads((root / 'initial-state.json').read_text())['tick']),
-                                  checkpoint_callback=publish if args.checkpoint_catalog else None)
+                trace = nullcontext()
+                if args.python_trace:
+                    trace = ProcessTrace(root / "evidence/python-process-trace.jsonl", ROOT, run_id, emit=log)
+                with trace as process_trace:
+                    summary = run_ops(adapter, policy, journal=paths["journal"], decisions=args.decisions or None,
+                                      measure_ticks=args.measure_ticks, seed=args.seed, run_id=run_id, emit=log,
+                                      should_stop=stop.is_set, status_path=paths["status"], settings=settings,
+                                      carried=carried, session=session, objective_mode=args.objective_mode,
+                                      initial_reached=tuple(context.get("phases_reached", ())),
+                                      strict_target=args.strict_target,
+                                      loaded_tick=(restart_meta['capture_tick'] if restart_meta else
+                                                   json.loads((root / 'initial-state.json').read_text())['tick']),
+                                      checkpoint_callback=publish if args.checkpoint_catalog else None,
+                                      process_trace=process_trace)
             else:
                 summary = run(adapter, policy, journal=paths["journal"],
                               decisions=args.decisions or None, measure_ticks=args.measure_ticks, seed=args.seed,
