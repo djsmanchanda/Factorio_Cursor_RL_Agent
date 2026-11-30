@@ -56,7 +56,6 @@ from orchestrator.operation_invocations import Invocations, ReadbackRequired
 from orchestrator import session_semantics
 from orchestrator.session_config import (
     OperationSessionConfig,
-    active_session_config,
     clamp_game_speed,
     scaled_wait_seconds,
     use_session_config,
@@ -612,9 +611,9 @@ class DeterministicSession:
         except ReadbackRequired as error:
             return {"ok": False, "operation": operation, "params": params, "code": "readback_required",
                     "state": "unknown", "message": str(error)}
-        self.bridge.bootstrap_districts = (
-            ab._BOOTSTRAP_DISTRICT_LEDGER if active_session_config().district_clearance else None
-        )
+        # Power bridges must preserve committed footprints even when asked to
+        # service a different district, a mine or an unpowered roboport.
+        self.bridge.bootstrap_districts = ab._BOOTSTRAP_DISTRICT_LEDGER
         record = self.invocations.begin(operation, params)
         self.last_operation_id = record["operation_id"]
         def retain_fact(fact):
