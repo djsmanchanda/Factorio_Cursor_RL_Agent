@@ -438,6 +438,9 @@ class GameBridge:
         )
 
     def build_layout(self, authorization: dict, build_plan: dict, timeout: float = 120.0) -> Path:
+        return self._build_layout_file(authorization, build_plan, timeout)
+
+    def _build_layout_file(self, authorization: dict, build_plan: dict, timeout: float) -> Path:
         body = json.dumps({"authorization": authorization, "build_plan": build_plan}, separators=(",", ":"))
         return self._run_and_collect(
             self._mod_command("build_layout_plan", f" {body}"),
@@ -448,7 +451,8 @@ class GameBridge:
         self, authorization: dict, build_plan: dict, timeout: float = 120.0,
     ) -> dict | Path:
         if getattr(self, "_inline_supported", None) is False:
-            return self.build_layout(authorization, build_plan, timeout=timeout)
+            # The public layout methods are each journaled at the dispatch boundary.
+            return self._build_layout_file(authorization, build_plan, timeout)
         subdir = self._report_subdir(LAYOUT_REPORT_SUBDIR)
         known = self._existing_files(subdir)
         body_inline = json.dumps(
