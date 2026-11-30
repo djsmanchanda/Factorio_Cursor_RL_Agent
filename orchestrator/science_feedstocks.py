@@ -848,9 +848,13 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
 
 
 def _district_reserved_tiles(bridge):
+    from orchestrator import autonomous_builder
     from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
 
     districts = getattr(bridge, 'bootstrap_districts', None)
+    if districts is None:
+        # Dedicated sources share the saved district's land even if global routing clearance is off.
+        districts = autonomous_builder._BOOTSTRAP_DISTRICT_LEDGER
     if not isinstance(districts, BootstrapDistrictLedger):
         return set()
     if (districts.episode_id, districts.surface, districts.force) != (
@@ -865,6 +869,15 @@ def _district_reserved_tiles(bridge):
             code='science_source_district_reservations_unreadable',
         ) from error
     return set().union(*claims.values()) if claims else set()
+
+
+def _fresh_source_site(client, bridge, actions):
+    """Unfunded drafts can lose their site to a district reservation before dispatch."""
+    district_tiles = _district_reserved_tiles(bridge)
+    return (
+        all(entity_footprint_tiles(action).isdisjoint(district_tiles) for action in actions)
+        and _placeable(client, actions)
+    )
 
 
 def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), include_aprons=True):
@@ -1375,7 +1388,7 @@ def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, 
             _ensure_plan_construction_coverage(client, bridge, 'nauvis', 'player', plan,
                                                emit, reserved_tiles=reserved)
             if unsubmitted:
-                if placeable_actions is not None and not _placeable(client, placeable_actions):
+                if placeable_actions is not None and not _fresh_source_site(client, bridge, placeable_actions):
                     raise StuckError(f'Dedicated {item} {label} site changed while awaiting construction',
                                      code='science_source_site_wait', state='planned', classification='intended_difficulty')
                 # Once dispatch is possible, preserve this identity across uncertain calls and recovery.
@@ -1414,7 +1427,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             return None
         parents[ingredient] = parent
     if (record is not None and record.get('dispatch_started') is False
-            and not _placeable(client, _site_placements(record['manifest']))):
+            and not _fresh_source_site(client, bridge, _site_placements(record['manifest']))):
         ledger = active_material_ledger()
         if ledger is not None:
             ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
@@ -1436,9 +1449,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
     if build and reps and reps[-1].get('dispatch_started') is False:
         draft_rep = reps[-1]
         rep_actions = draft_rep['plan']['phases'][0]['actions']
-        district_tiles = _district_reserved_tiles(bridge)
-        if (not _placeable(client, rep_actions)
-                or any(entity_footprint_tiles(a) & district_tiles for a in rep_actions)):
+        if not _fresh_source_site(client, bridge, rep_actions):
             ledger = active_material_ledger()
             if ledger is not None:
                 ledger.fail(f'science_source_{item}_{draft_rep["sha256"][:12]}')
