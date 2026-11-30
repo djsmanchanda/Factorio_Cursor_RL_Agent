@@ -122,6 +122,67 @@ class ConstructionReplay:
                 "placed_ghosts": new, "placed_entities": 0}
 
 
+def test_trace_204106_power_bridge_yields_and_resumes_exact_substation(monkeypatch, tmp_path):
+    from orchestrator.operation_invocations import Invocations
+    from orchestrator.operation_session import DeterministicSession
+
+    replay = ConstructionReplay(monkeypatch)
+    consumer, source = (24.5, -8.5), (20.5, -13.5)
+    target = ('substation', (19, -14))
+    replay.stock['substation'] = 39
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.client, session.bridge, session.emit = replay.client, replay.bridge, lambda _: None
+    session.game_speed = 2.0
+    session._maintain_mall = lambda: None
+    session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, 'trace-204106')
+    monkeypatch.setattr(cc, '_PENDING_POWER_BRIDGES', {})
+    monkeypatch.setattr(live_base, 'pole_network_id', lambda *_: None)
+    monkeypatch.setattr(live_base, 'nearest_powered_pole', lambda *_a, **_k: (source, 'medium-electric-pole'))
+    monkeypatch.setattr(live_base, 'entity_at', lambda *_: {'name': 'electric-furnace'})
+    monkeypatch.setattr(live_base, 'occupied_tiles', lambda *_a, **_k: set())
+    monkeypatch.setattr(cc, '_hookup_pole_position', lambda *_: None)
+    monkeypatch.setattr(cc, '_hookup_pole_candidates', lambda *_a, **_k: [target[1]])
+    def generation(_client, _surface, _force, near):
+        assert near == target[1]
+        return 500 if replay.states.get(target) == 'installed' else 0
+
+    monkeypatch.setattr(live_base, 'network_generation_kw', generation)
+    monkeypatch.setattr(live_base, 'ghost_blockages', lambda *_a, **_k: [{
+        'entity': target[0], 'position': target[1], 'item': target[0], 'required': 1,
+        'construction_covered': True, 'can_revive': True, 'assigned_bots': 1,
+        'construction_robots': 50, 'available_construction_robots': 0,
+        'reason': 'no_available_construction_robots', 'network_item_count': 39,
+    }])
+    def build(authorization, plan):
+        report = replay.build(authorization, plan)
+        replay.construct_at.pop(target, None)
+        return report
+
+    replay.bridge.build_layout = build
+    session._operations = lambda: {'power': lambda: cc.extend_power(
+        replay.client, replay.bridge, 'nauvis', 'player', consumer, session.emit,
+        substation_loads=((consumer, 3),),
+    )}
+    result = session.run('power')
+    assert result['code'] == 'infrastructure_construction_wait'
+    assert result['details']['consumer_position'] == list(consumer)
+    assert result['details']['background_construction']
+    assert result['details']['entities'][0]['assigned_bots'] == 1
+    assert replay.clock < 10 and replay.placements == {target: 1}
+
+    session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, 'trace-204106')
+    assert session.invocations.acknowledged_power_bridge_wait('nauvis', 'player', (80, 80)) is None
+    assert session.invocations.acknowledged_power_bridge_wait('nauvis', 'enemy', consumer) is None
+    replay.stock['substation'] = 0  # The bot can hold the last unit in transit.
+    monkeypatch.setattr(live_base, 'nearest_powered_pole', lambda *_a, **_k: pytest.fail('replanned owned bridge'))
+    started = replay.clock
+    assert session.run('power')['code'] == 'infrastructure_construction_wait'
+    assert replay.clock - started < 10 and replay.placements == {target: 1}
+    replay.states[target] = 'installed'
+    assert session.run('power')['ok']
+    assert replay.placements == {target: 1}
+
+
 def test_run10_owned_lab_yields_for_coverage_then_resumes_without_rebuy(monkeypatch, tmp_path):
     replay = ConstructionReplay(monkeypatch)
     ledger = MaterialReservationLedger(tmp_path, episode_id="s98808", surface="nauvis", force="player")
