@@ -124,8 +124,9 @@ def retire_entities_via_bots(
     *,
     timeout: float = 120.0,
     poll_seconds: float = 2.0,
+    await_completion: bool = True,
 ) -> int:
-    """Order exact removals and wait until bots have recovered every entity."""
+    """Order exact removals, with an optional wait for bot recovery."""
     from orchestrator import session_semantics
     actions = _remove_actions(plan)
     matching = _matching_actions(client, surface, force, actions)
@@ -184,7 +185,7 @@ def retire_entities_via_bots(
             )
         return len(matching)
 
-    if is_fast_execution():
+    if not await_completion or is_fast_execution():
         remaining = _matching_actions(client, surface, force, matching)
         if not remaining:
             return len(matching)
