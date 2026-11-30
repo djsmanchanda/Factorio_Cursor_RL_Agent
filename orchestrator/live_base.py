@@ -237,14 +237,24 @@ def find_line(
                "include_ghosts": include_ghosts}
     if exclude_positions:
         request["exclude_positions"] = sorted(exclude_positions)
-    try:
-        raw = _sc(client, lua)
-    except Exception as error:
-        operation_facts.record("line_query_error", query=lua, request=request,
-                               error=f"{type(error).__name__}: {error}")
-        raise
-    # Retain the native reply before parsing: an empty/invalid line is precisely
-    # the missing fact when the chemical ladder unexpectedly reopens a rung.
+    for attempt in (1, 2):
+        try:
+            raw = _sc(client, lua)
+        except Exception as error:
+            operation_facts.record("line_query_error", query=lua, request=request,
+                                   error=f"{type(error).__name__}: {error}")
+            raise
+        if raw:
+            break
+        # Only the read is safe to repeat. Keep the empty reply as an error so
+        # production capability can correlate with the successful reply alone.
+        operation_facts.record("line_query_error", query=lua, raw_reply=raw, request=request,
+                               error="empty reply")
+        if attempt == 1:
+            _LOG.warning("Empty reply in line survey for %r on %s/%s. Retrying once", recipe, surface, force)
+    else:
+        raise TelemetryError(f"empty reply in line survey for {recipe!r} on {surface}/{force}")
+    # Retain the native reply before parsing, including nonempty malformed replies.
     if operation_facts.enabled():
         operation_facts.record("line_query", query=lua, raw_reply=raw, request=request,
                                query_id=uuid.uuid4().hex,
@@ -2236,7 +2246,7 @@ def roboport_ghost_positions(
 
 
 class TelemetryError(RuntimeError):
-    """A live survey returned an unusable numeric value."""
+    """A live survey failed to provide usable readback."""
 
 
 #: Malformed stock-response chunks skipped instead of killing the run.

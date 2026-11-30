@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import random
 import time
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from jsonschema import Draft7Validator
 
-from orchestrator.game_bridge import GameBridge, load_json
+from orchestrator.game_bridge import BridgeError, GameBridge, load_json
 from orchestrator.laya_operations import sha256_hash
 from orchestrator.laya_state import validate_state
 from orchestrator import live_base
@@ -28,6 +29,10 @@ TEST_ROOT = ROOT / "data" / "laya-saved-world"
 BOUNDS = {"x_min": -128, "y_min": -128, "x_max_exclusive": 128, "y_max_exclusive": 128}
 SCOPE = {"surface": "nauvis", "force": "player", "bounds": BOUNDS}
 FACTS_VALIDATOR = Draft7Validator(json.loads((ROOT / "schemas/laya_saved_world.schema.json").read_text()))
+_REPORT_DIR = Path("laya_saved_world")
+_REPORT_TOKEN = "saved-world-report"
+_REPORT_WAIT_SECONDS = 0.25
+_LOG = logging.getLogger(__name__)
 
 
 class SavedWorldError(RuntimeError):
@@ -387,9 +392,46 @@ class SavedWorldAdapter:
         """Read live factory facts for deterministic operations, whose planners survey terrain separately."""
         return self._query(survey_terrain=False)
 
+    def _read_observation(self, body: str) -> dict:
+        # Retry only the observation. Callers can already have submitted an action.
+        for attempt in (1, 2):
+            filename = f"{uuid.uuid4().hex}.json"
+            name = _REPORT_DIR / filename
+            report_path = self.bridge.script_output / name
+            lua = (
+                f'local ok,value=pcall(function() {body} end); '
+                f'helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and value or nil,'
+                f'error=not ok and tostring(value) or nil}}),false); rcon.print("{_REPORT_TOKEN}")'
+            )
+            started = time.monotonic()
+            reply = live_base.run_silent_command(self.bridge, lua).strip()
+            try:
+                try:
+                    result = load_json(report_path)
+                except (FileNotFoundError, json.JSONDecodeError):
+                    # The UUID belongs to this dispatch. Wait for that file,
+                    # even if a different request has already produced a report.
+                    self.bridge._wait_for_new_file(
+                        _REPORT_DIR, {}, _REPORT_WAIT_SECONDS, expected_name=filename,
+                    )
+                    result = load_json(report_path)
+            except (BridgeError, FileNotFoundError, json.JSONDecodeError) as error:
+                message = (f"saved-world observation {name}: reply {reply[:120]!r}, "
+                           f"report missing or unreadable after {time.monotonic() - started:.3f}s")
+                if attempt == 2:
+                    raise live_base.TelemetryError(message) from error
+                _LOG.warning("%s. Retrying observation once", message)
+                continue
+            finally:
+                # Observation files are ephemeral (~400 KB each).
+                report_path.unlink(missing_ok=True)
+            if reply != _REPORT_TOKEN:
+                _LOG.warning("saved-world observation %s: expected %r, got %r. Using the same-request report",
+                             name, _REPORT_TOKEN, reply[:120])
+            return result
+
     def _query(self, *, survey_terrain: bool, candidates=None, inspect=None):
         centers = self.quad_centers() if survey_terrain else None
-        name = f"laya_saved_world/{uuid.uuid4().hex}.json"
         cached_sig = getattr(self, "_cached_catalog_sig", None)
         cached_products = getattr(self, "_cached_product_items", None)
         payload = {"bounds": BOUNDS, "candidates": candidates, "inspect": inspect,
@@ -413,15 +455,7 @@ class SavedWorldAdapter:
         while f"]{delimiter}]" in request:
             delimiter += "="
         body = f"local request=helpers.json_to_table([{delimiter}[{request}]{delimiter}]); " + source
-        lua = f'local ok,value=pcall(function() {body} end); helpers.write_file("{name}",helpers.table_to_json({{ok=ok,value=ok and value or nil,error=not ok and tostring(value) or nil}}),false); rcon.print("saved-world-report")'
-        live_base.run_silent_command(self.bridge, lua)
-        report_path = self.bridge.script_output / name
-        try:
-            result = load_json(report_path)
-        finally:
-            # Remove ephemeral observation payloads immediately so long runs do
-            # not accumulate thousands of files (~400 KB each) in script-output.
-            report_path.unlink(missing_ok=True)
+        result = self._read_observation(body)
         if not result["ok"]:
             raise SavedWorldError(result["error"])
         value = result["value"]
