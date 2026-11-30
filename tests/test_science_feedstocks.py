@@ -82,10 +82,11 @@ def test_source_resolution_advances_only_funded_missing_ghosts_and_rechecks_upst
     assert not feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore')
 
 
-def test_unfunded_draft_moves_when_another_plan_builds_its_drill(tmp_path, monkeypatch):
+@pytest.mark.parametrize("conflict", ["installed", "reserved"])
+def test_unfunded_draft_moves_when_another_plan_claims_its_drill(tmp_path, monkeypatch, conflict):
     bridge = SimpleNamespace(episode_id='test', script_output=tmp_path)
     old, new = (57.5, 26.5), (60.5, 24.5)
-    occupied, released, submissions = set(), [], []
+    occupied, district_tiles, released, submissions = set(), set(), [], []
     args = (None, bridge, 'nauvis', 'player', 'copper-ore')
     key = feed._key('copper-ore', 'automation-science-pack/copper-plate')
     _, path = feed._identity(bridge, 'nauvis', 'player')
@@ -100,7 +101,9 @@ def test_unfunded_draft_moves_when_another_plan_builds_its_drill(tmp_path, monke
             raise feed.StuckError('missing transport belt', code='material_shortage')
         stage_coverage()
 
-    monkeypatch.setattr(feed, '_solid_raw_site', lambda *_: (new if old in occupied else old, 'east'))
+    monkeypatch.setattr(feed, '_district_reserved_tiles', lambda _: district_tiles)
+    monkeypatch.setattr(feed, '_solid_raw_site', lambda _c, _i, _n, reserved, _s:
+                        (new if old in occupied or (57, 26) in reserved else old, 'east'))
     monkeypatch.setattr(feed, '_placeable', lambda _, actions: all(feed._position(a) not in occupied for a in actions))
     monkeypatch.setattr(feed, '_observe', lambda *_: 'hardware')
     monkeypatch.setattr(feed, '_states', lambda _, actions: {
@@ -120,7 +123,10 @@ def test_unfunded_draft_moves_when_another_plan_builds_its_drill(tmp_path, monke
     draft = current()
     assert tuple(draft['manifest']['centre']) == old
 
-    occupied.add(old)
+    if conflict == "installed":
+        occupied.add(old)
+    else:
+        district_tiles.add((57, 26))
     assert feed.science_feedstock_endpoint(*args, source_key='automation-science-pack/copper-plate') is None
     with pytest.raises(feed.StuckError, match='awaits installed hardware'):
         advance()
@@ -562,7 +568,7 @@ def test_ore_replacement_surveys_batch_in_single_rcon_call_and_routes_around_blo
 
 
 def test_ore_replacement_verifies_power_after_routing_and_avoids_bootstrap_districts(tmp_path, monkeypatch):
-    from orchestrator import stage_transport
+    from orchestrator import autonomous_builder, stage_transport
     from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
     from orchestrator.live_base import TransportOccupancySnapshot
     from planners.transport_occupancy import RouteOccupancy
@@ -579,7 +585,8 @@ def test_ore_replacement_verifies_power_after_routing_and_avoids_bootstrap_distr
         replacement_origin=(-50.0, -50.0), replacement_provider=(-47.5, -50.5),
         replacement_furnaces=1, replacement_actions=district_actions,
     )
-    bridge = SimpleNamespace(episode_id='dist-ep', script_output=tmp_path / 'script-output', bootstrap_districts=ledger)
+    bridge = SimpleNamespace(episode_id='dist-ep', script_output=tmp_path / 'script-output')
+    monkeypatch.setattr(autonomous_builder, '_BOOTSTRAP_DISTRICT_LEDGER', ledger)
 
     m = feed._manifest('iron-ore', 'electronic-circuit/iron-plate', (18.5, -6.5), 'east', [])
     data = feed._load(tmp_path / 'missing', 'dist-ep')
@@ -588,6 +595,7 @@ def test_ore_replacement_verifies_power_after_routing_and_avoids_bootstrap_distr
     }
     reserved = feed._reserved_tiles(data, bridge=bridge)
     assert (22, -6) in reserved
+    assert not feed._district_reserved_tiles(SimpleNamespace(episode_id='other-ep'))
 
     # Candidate A has only one new pole at (22.5, -13.5), which its route steps onto!
     # Candidate B has an unobstructed new pole at (31.5, -13.5).
