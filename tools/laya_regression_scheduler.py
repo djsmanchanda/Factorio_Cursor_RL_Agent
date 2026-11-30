@@ -254,7 +254,7 @@ def tree_hash(root):
 _OCCUPANCY_CACHE: dict[Path, tuple[tuple[int, int, int, int], int]] = {}
 _OCCUPANCY_CACHE_LIMIT = 512
 _PROJECTION_SYNCED: dict[Path, tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None]] = {}
-_RUNTIME_KEYS = frozenset({'update_threads', 'cpu_affinity', 'nice', 'python_nice'})
+_RUNTIME_KEYS = frozenset({'update_threads', 'cpu_affinity', 'nice', 'python_nice', 'python_trace'})
 
 
 def _file_sig(path: Path) -> tuple[int, int, int, int] | None:
@@ -283,6 +283,8 @@ def _validate_runtime(runtime, label='runtime'):
         val = runtime.get(field)
         if val is not None and (type(val) is not int or not 0 <= val <= 19):
             raise ValueError(f'{label}.{field} must be an integer in 0..19')
+    if 'python_trace' in runtime and type(runtime['python_trace']) is not bool:
+        raise ValueError(f'{label}.python_trace must be a boolean')
     return dict(runtime)
 
 
@@ -428,7 +430,8 @@ def _calibration_controls(spec, identity, variant, check):
         'variant settings': variant.get('settings', {}),
         'game speed': float(variant.get('runtime', {}).get('speed', spec['game_speed'])),
         'host runtime': (runtime.get('update_threads'), runtime.get('cpu_affinity'),
-                         runtime.get('nice') or 0, runtime.get('python_nice') or 0),
+                         runtime.get('nice') or 0, runtime.get('python_nice') or 0,
+                         runtime.get('python_trace', False)),
         'manipulation check': check,
     }
 
@@ -1367,6 +1370,8 @@ def _execute_job(root, executor, spec, freeze, job):
             run = ['run',*common,'--no-helper','--seed',str(job['seed']),
                    '--max-game-ticks',str(spec['max_game_ticks']),
                    '--speed',f"{float(spec.get('game_speed', LEGACY_GAME_SPEED)):g}",*restart]
+            if runtime_cfg.get('python_trace'):
+                run.append('--python-trace')
             if job.get('strict_target'):
                 run += ['--strict-target',job['strict_target']]
             arm_research = ((spec.get('arms') or {}).get(job.get('arm')) or {}).get('research_target')

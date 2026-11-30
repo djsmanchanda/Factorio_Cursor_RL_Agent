@@ -35,7 +35,10 @@ import copy
 from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from training.laya_run_log import ProcessTrace
 
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
@@ -1711,7 +1714,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         checkpoint_dir: Path | None = None, checkpoint_ticks: int = 54000,
         recovery_wall_seconds: float = 0, initial_reached=(), strict_target=None, checkpoint_callback=None,
         loaded_tick=None, objective_mode=None, force_extend: bool | None = None,
-        fast_execution: bool | None = None, game_speed: float | None = None) -> dict:
+        fast_execution: bool | None = None, game_speed: float | None = None,
+        process_trace: ProcessTrace | None = None) -> dict:
     """Observe -> board -> operations -> choose -> run one -> record, until the mission ends or stalls.
 
     ``carried`` seeds the history with an earlier segment's lifecycle receipts when a fresh controller is
@@ -2325,7 +2329,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_platform_collector_options(menu, collector, results)
             state["observation_digest"]["platform_collector"] = summary["platform_collector"] = collector
         loop_timing.record("menu", menu_started)
-        choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
+        if process_trace is None:
+            choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
+        else:
+            choice, policy_seconds = loop_timing.measure(
+                "policy", process_trace.call, index, facts["tick"], "policy", None, policy.choose, state, menu,
+            )
         chosen = next(o for o in menu["options"] if o["option_id"] == choice["option_id"])
         emit(f"DECISION {index} phase={phase['phase_id']} tick={facts['tick']} need={chosen['need_id']} "
              f"p={choice['probability']:.3f} rules={','.join(sorted(set(choice['rules'])))}: {chosen['summary']}")
@@ -2350,7 +2359,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         operation_span = "selected_wait" if chosen["family"] == "wait" else "operation"
         operation_started = time.monotonic()
         if chosen["family"] == "wait":
-            adapter.advance(chosen["wait_ticks"])
+            if process_trace is None:
+                adapter.advance(chosen["wait_ticks"])
+            else:
+                process_trace.call(index, facts["tick"], "wait", chosen["option_id"],
+                                   adapter.advance, chosen["wait_ticks"])
             result = {"ok": True, "operation": "wait", "params": {"ticks": chosen["wait_ticks"]}}
             if "base_wait_ticks" in chosen:
                 result["params"]["base_ticks"] = chosen["base_wait_ticks"]
@@ -2358,7 +2371,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             try:
                 if hasattr(session, "last_operation_id"):
                     session.last_operation_id = None
-                result = session.run(chosen["family"], **chosen["params"])
+                if process_trace is None:
+                    result = session.run(chosen["family"], **chosen["params"])
+                else:
+                    result = process_trace.call(index, facts["tick"], "operation", chosen["option_id"],
+                                                session.run, chosen["family"], **chosen["params"])
             except Exception as error:  # A tooling bug is recorded and the run continues; three in a row stop it.
                 result = {"ok": False, "operation": chosen["family"], "params": chosen["params"],
                           "code": "tool_error", "classification": "bug", "state": "failed",
@@ -2377,7 +2394,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         results.append(result)
         after_extra = set(getattr(adapter, "extra_recipes", ()))
         after_shortages = bool(getattr(adapter, "observe_ingredient_shortages", False))
-        after, after_observation_seconds = loop_timing.measure("observation", query)
+        if process_trace is None:
+            after, after_observation_seconds = loop_timing.measure("observation", query)
+        else:
+            after, after_observation_seconds = loop_timing.measure(
+                "observation", process_trace.call, index, facts["tick"], "observation", chosen["option_id"], query,
+            )
         observation_seconds += after_observation_seconds
         cached_after_facts = after
         cached_after_extra = after_extra

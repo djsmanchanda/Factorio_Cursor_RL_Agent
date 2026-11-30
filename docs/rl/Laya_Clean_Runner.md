@@ -347,6 +347,19 @@ index is `data/laya-saved-world/laya-runs.jsonl`; the shared ledger is maintaine
 by `tools/run_ledger.py`. The helper is optional (`--no-helper` disables it).
 Read terminal evidence before a cached status board or experiment report.
 
+For disposable deterministic diagnosis, set `runtime.python_trace: true` in the
+frozen cohort spec or pass `--python-trace` to `tools/run_laya_mixed.py run`.
+`evidence/python-process-trace.jsonl` records runner PID, decision index, tick,
+selected option, and call graphs for policy, dispatch or wait, and post-decision
+observation. Each span retains up to 128 repository call edges and reports the
+full edge count. Inclusive time includes downstream calls and I/O. The trace
+adds overhead to live play, so profiled runs are diagnostic.
+
+Join by run ID and decision index to `decision-states.jsonl`. For actions with an
+operation ID, follow its invocation record to the submitted plan, executor
+receipt, and native readback. The Python trace covers the runner thread. Lua
+execution evidence comes from the mod reports and observed world state.
+
 ### Helper evidence packet
 
 `tools/laya_helper_agent.py` builds one bounded packet per run with exact
