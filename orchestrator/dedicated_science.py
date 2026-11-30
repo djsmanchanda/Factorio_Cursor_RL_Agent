@@ -953,7 +953,8 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
         fcntl.flock(lock, fcntl.LOCK_EX)
         record = _load(session)
         row = record["rows"].get(item)
-        if row is None or any(p["ack"] is None for p in row["packets"]):
+        packets = [packet for packet in row["packets"] if packet["ack"] is not None] if row else []
+        if not packets:
             _wait("dedicated_science_input_row_wait", item, "constructing", owner=owner)
         feed = row.get("supplemental_input")
         if feed and (
@@ -970,7 +971,7 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
 
         if not feed or feed["ack"] is None:
             journal.require_clear()
-            observed = _observe(session, row, item)
+            observed = _observe(session, {**row, "packets": packets}, item)
             if observed["reason"] not in ("verified", "first_craft"):
                 _wait("dedicated_science_input_row_wait", item, "planned", readback=observed)
             ends = [
@@ -1013,7 +1014,7 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
             feed["ack"] = plan_sha256(plan)
             _save(session, record)
 
-        observed = _observe(session, row, item)
+        observed = _observe(session, {**row, "packets": packets}, item)
         if observed["reason"] == "hardware":
             placements = [(a["entity"], _position(a)) for a in actions(feed["plan"])]
             states = live_base.construction_entity_states(session.client, SURFACE, FORCE, placements)
