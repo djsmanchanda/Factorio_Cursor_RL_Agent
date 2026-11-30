@@ -14,6 +14,7 @@ from orchestrator.extraction_capacity import (  # noqa: E402
     phase_batch_positions,
 )
 from orchestrator.extraction_state import ResourceMine  # noqa: E402
+from planners.plan_validation import actions
 
 _CLIENT = object()
 
@@ -69,6 +70,151 @@ def test_direct_east_head_grows_away_from_its_haul() -> None:
         (7.5, -3.5), (7.5, 0.5),
     )
     assert mine.haul_head not in positions
+
+
+@pytest.fixture
+def stone_extension(survey, monkeypatch):
+    state = stage_extraction.extraction_state
+    state.clear_growth_limits()
+    monkeypatch.setattr(state, "pending_plate_smelter", lambda *_a: False)
+    monkeypatch.setattr(state, "mining_productivity_bonus", lambda *_a: 0.0)
+    monkeypatch.setattr(
+        stage_extraction.resource_patches, "patch_for_extraction",
+        lambda *_a, **_k: stage_extraction.resource_patches.ResourcePatch(
+            (59.5, -79.5), (45.5, -100.5), (90.5, -60.5), 500_000,
+        ),
+    )
+    monkeypatch.setattr(stage_extraction.demand_siting, "demand_point", lambda *_a: (0, 0))
+
+    def plan(client, first_column_x=59.5, system_drills=6):
+        mine = ResourceMine(
+            (5.5, -79.5), 3, row_capacity=9, first_column_x=first_column_x,
+            haul_head=(first_column_x + 8, -79.5), growth_direction=-1,
+        )
+        monkeypatch.setattr(state, "find_resource_mines", lambda *_a: [mine])
+        monkeypatch.setattr(state, "resource_drill_count", lambda *_a: system_drills)
+        return stage_extraction.plan_local_extraction(
+            client, "nauvis", "player", "stone-brick", (0, 0), 3,
+            belt_type="transport-belt", inserter_type="inserter",
+            reuse_existing=False, owned_smelter_origin=(0, -60),
+        )
+
+    yield plan
+    state.clear_growth_limits()
+
+
+@pytest.fixture
+def collector_survey():
+    lua = pytest.importorskip("lupa").LuaRuntime()
+    lua.execute("""
+        player = {}
+        entities = {}
+        defines={direction={east=4,west=12},build_check_type={manual=1}}
+        local surface={
+            find_entities_filtered=function(q)
+                local left, right = q.area[1], q.area[2]
+                local found = {}
+                for _, e in ipairs(entities) do
+                    if e[1] < right[1] and e[3] > left[1]
+                        and e[2] < right[2] and e[4] > left[2] then
+                        found[#found+1] = e
+                    end
+                end
+                return found
+            end,
+            can_place_entity=function(q)
+                return q.position[1] ~= water_x
+            end,
+        }
+        game={surfaces={nauvis=surface},forces={player=player}}
+        rcon={print=function(value) reply=value end}
+    """)
+
+    class Client:
+        calls = 0
+
+        def command(self, text):
+            self.calls += 1
+            lua.execute(text.removeprefix("/sc "))
+            return lua.globals().reply
+
+    def survey_belts(xs, heading, *, ghost=False, belt="transport-belt", y=-79.5, water_x=None):
+        world = lua.globals()
+        world.water_x = water_x
+        world.entities = lua.table_from([{
+            1: x - 0.4, 2: y - 0.4, 3: x + 0.4, 4: y + 0.4,
+            "position": {"x": x, "y": y},
+            "type": "entity-ghost" if ghost else "transport-belt",
+            "name": "entity-ghost" if ghost else belt,
+            "ghost_name": belt if ghost else None,
+            "direction": world.defines.direction[heading],
+            "force": world.player,
+        } for x in xs], recursive=True)
+        return Client()
+
+    return survey_belts
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize("ghost", [False, True])
+def test_stone_extension_routes_around_the_foundation_belt(
+    stone_extension, collector_survey, ghost,
+) -> None:
+    # Seed 204101, decision 120 at tick 374206. The earlier foundation
+    # acknowledged westbound belts on these exact nine proposed east tiles.
+    client = collector_survey([50.5 + offset for offset in range(9)], "west", ghost=ghost)
+
+    with pytest.raises(stage_extraction.DistrictExpansionUnbuildable) as raised:
+        stone_extension(client)
+
+    assert raised.value.details["causes"]["straight"] == "corridor_blocked"
+    assert raised.value.details["causes"]["second"] == "no_second_site"
+    assert client.calls == 1
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize("ghost", [False, True])
+def test_stone_extension_can_reuse_the_same_heading(
+    stone_extension, collector_survey, ghost,
+) -> None:
+    xs = [50.5 + offset for offset in range(9)]
+    client = collector_survey(xs, "east", ghost=ghost)
+
+    plan = stone_extension(client)
+
+    assert plan.expansion_positions == tuple(
+        (x, y) for x in (56.5, 53.5, 50.5) for y in (-81.5, -77.5)
+    )
+    assert [
+        (a["position"]["x"], a["position"]["y"], a["direction"])
+        for a in actions(plan.build_plan) if a["entity"] == "transport-belt"
+    ] == [(x, -79.5, "east") for x in xs]
+    assert client.calls == 1
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize("obstacle", ["opposite belt ghost", "splitter footprint", "water"])
+def test_stone_extension_keeps_only_the_contiguous_complete_module(
+    stone_extension, collector_survey, obstacle,
+) -> None:
+    # The conflict is the third belt tile of the fourth column. The first
+    # three (eastmost) columns still form a complete six-drill expansion.
+    if obstacle == "water":
+        client = collector_survey([], "west", water_x=58.5)
+    elif obstacle == "splitter footprint":
+        client = collector_survey([58.5], "east", ghost=True, belt="splitter", y=-79)
+    else:
+        client = collector_survey([58.5], "west", ghost=True)
+
+    plan = stone_extension(client, first_column_x=68.5, system_drills=12)
+
+    assert plan.expansion_positions == tuple(
+        (x, y) for x in (65.5, 62.5, 59.5) for y in (-81.5, -77.5)
+    )
+    assert [
+        a["position"]["x"] for a in actions(plan.build_plan)
+        if a["entity"] == "transport-belt"
+    ] == [59.5 + offset for offset in range(9)]
 
 
 def test_parallel_band_reuses_existing_columns() -> None:

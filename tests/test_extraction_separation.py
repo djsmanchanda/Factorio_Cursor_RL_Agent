@@ -973,6 +973,13 @@ def test_longitudinal_expansion_preserves_selected_belt_tier(monkeypatch, belt_t
     monkeypatch.setattr(live_base, "find_clear_areas", _clear_areas_at((80.0, 80.0)))
     monkeypatch.setattr(live_base, "drill_siting_conflicts", lambda *_a: [])
 
+    def survey_collector(_client, _surface, _force, positions, **settings):
+        assert settings == {"belt_type": belt_type, "direction": "east"}
+        assert set(positions) == {(x + 0.5, -11.5) for x in range(40, 49)}
+        return frozenset()
+
+    monkeypatch.setattr(live_base, "blocked_collector_belt_tiles", survey_collector)
+
     planned = plan_local_extraction(
         object(), "nauvis", "player", "iron-plate", (0.0, 0.0), 12,
         belt_type=belt_type, inserter_type="inserter", reuse_existing=False,

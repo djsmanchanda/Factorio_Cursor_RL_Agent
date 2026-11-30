@@ -746,6 +746,55 @@ def drill_footprints_have_resource(
     )
 
 
+def blocked_collector_belt_tiles(
+    client: RconClient, surface: str, force: str, positions: Sequence[Point],
+    *, belt_type: str, direction: str,
+) -> frozenset[Point]:
+    """Survey one straight collector, including exact reusable belts and ghosts."""
+    if not positions:
+        return frozenset()
+    # The executor snaps 1x1 belts to the centre of their tile.
+    points = ",".join(f"{{{math.floor(x) + 0.5},{math.floor(y) + 0.5}}}" for x, y in positions)
+    lua = f"""
+        local s=game.surfaces[{lua_string(surface)}]
+        local f=game.forces[{lua_string(force)}]
+        local d=defines.direction[{lua_string(direction)}]
+        if not s or not f or not d then return end
+        local belt={lua_string(belt_type)}
+        local transient={{resource=true,character=true,["tile-ghost"]=true,
+            ["construction-robot"]=true,["logistic-robot"]=true,["combat-robot"]=true}}
+        local out={{}}
+        for _,p in ipairs({{{points}}}) do
+            local x,y=p[1],p[2]
+            local reuse,blocked=false,false
+            for _,e in pairs(s.find_entities_filtered{{
+                area={{{{x-0.499,y-0.499}},{{x+0.499,y+0.499}}}}
+            }}) do
+                local ghost=e.type=="entity-ghost"
+                local exact=e.position.x==x and e.position.y==y
+                local name=ghost and e.ghost_name or e.name
+                if exact and e.force==f and name==belt and e.direction==d then
+                    reuse=true
+                elseif ghost or (exact and not transient[e.type]) then
+                    blocked=true
+                    break
+                end
+            end
+            if not blocked and not reuse then
+                blocked=not s.can_place_entity{{name=belt,position=p,direction=d,force=f,
+                    build_check_type=defines.build_check_type.manual or
+                        defines.build_check_type.ghost_revive}}
+            end
+            out[#out+1]=blocked and "x" or "."
+        end
+        rcon.print(table.concat(out))
+    """
+    reply = _sc(client, lua)
+    if len(reply) != len(positions) or set(reply) - {".", "x"}:
+        raise TelemetryError("Incomplete collector belt footprint survey")
+    return frozenset(position for position, mark in zip(positions, reply, strict=True) if mark == "x")
+
+
 def area_clear(
     client: RconClient, surface: str, min_point: Point, max_point: Point, *,
     avoid_resources: bool = False, resource_clearance: float = 0.0,
