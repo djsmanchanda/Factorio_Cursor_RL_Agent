@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from orchestrator import science_feedstocks as feed, stage_chemical
+from orchestrator import extraction_state, science_feedstocks as feed, stage_chemical
+from orchestrator import operation_session
 
 pytestmark = pytest.mark.deterministic
 
@@ -128,6 +129,44 @@ def test_unfunded_draft_moves_when_another_plan_builds_its_drill(tmp_path, monke
     assert current()['manifest']['centre'] == list(new)
     assert current()['dispatch_started'] is True
     assert released == [f"science_source_copper-ore_{draft['sha256'][:12]}"]
+
+
+def test_shared_mine_dispatch_excludes_owned_drill_before_physical_readiness(tmp_path, monkeypatch):
+    bridge = SimpleNamespace(episode_id="test", script_output=tmp_path)
+    _, path = feed._identity(bridge, "nauvis", "player")
+    record = feed._load(path, "test")
+    drill = (60.5, 22.5)
+    belt = (62.5, 22.5)
+    consumer = "logistic-science-pack/copper-plate"
+    _add(record, "copper-ore", consumer, drill)
+    source = record["sources"][feed._key("copper-ore", consumer)]
+    source["dispatch_started"] = True
+    draft = (57.5, 26.5)
+    _add(record, "copper-ore", "automation-science-pack/copper-plate", draft)
+    record["sources"][feed._key("copper-ore", "automation-science-pack/copper-plate")]["dispatch_started"] = False
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(record))
+
+    session = SimpleNamespace(ops_dedicated_science_lines=True, bridge=bridge, client=None,
+                              reference_point=(0, 0), emit=lambda _: None)
+    monkeypatch.setattr(feed, "_observe", lambda *_: "power 60.5 22.5")
+
+    def discover(_client, _bridge, _surface, _force, _recipe, _near, _emit, *,
+                 expand, earmark_unfunded, dedicated_drill_positions):
+        assert earmark_unfunded
+        assert dedicated_drill_positions == (drill,)
+        entities = [
+            extraction_state.ExtractionEntity("drill", drill, built=expand),
+            extraction_state.ExtractionEntity("belt", belt, built=expand),
+        ]
+        assert extraction_state._classify_direct_mines(entities, (0, 0))[0].output == (64.5, 24.5)
+        return extraction_state._classify_direct_mines(entities, (0, 0), dedicated_drill_positions)
+
+    monkeypatch.setattr(operation_session.ab, "build_mining_stage", discover)
+    assert operation_session.DeterministicSession._mine(session, "copper-plate", expand=False) == []
+    assert operation_session.DeterministicSession._mine(session, "copper-plate", expand=True) == []
+    assert feed.science_feedstock_endpoint(None, bridge, "nauvis", "player", "copper-ore",
+                                          source_key=consumer) is None
 
 
 def test_rehashed_requester_disconnect_and_scope_laundering_are_rejected(tmp_path):

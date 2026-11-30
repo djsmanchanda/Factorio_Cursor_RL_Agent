@@ -436,12 +436,13 @@ class DeterministicSession:
     def _mine(self, recipe, *, expand):
         options = {}
         if self.ops_dedicated_science_lines:
-            from orchestrator.science_feedstocks import ORES, SMELTING, verified_ore_drill_positions
+            from orchestrator.science_feedstocks import ORES, SMELTING, owned_ore_drill_positions
 
             ore = SMELTING.get(recipe)
             if ore in ORES:
-                options["dedicated_drill_positions"] = verified_ore_drill_positions(
-                    self.client, self.bridge, SURFACE, FORCE, ore)
+                # The shared mine census also sees pending and unpowered drills.
+                options["dedicated_drill_positions"] = owned_ore_drill_positions(
+                    self.bridge, SURFACE, FORCE, ore)
         return ab.build_mining_stage(self.client, self.bridge, SURFACE, FORCE, recipe, self.reference_point,
                                      self.emit, expand=expand, earmark_unfunded=True, **options)
 
