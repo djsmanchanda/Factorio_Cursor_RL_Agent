@@ -5,6 +5,49 @@ from collections import Counter
 from collections.abc import Mapping
 import math
 
+from orchestrator.bootstrap_district import BootstrapDistrictState
+from planners.recipe_data import LINE_RECIPES
+
+
+def refinery_output_observations(facts: Mapping, districts: tuple[BootstrapDistrictState, ...]) -> dict:
+    """Match current native statuses to the committed replacement's exact furnace sites."""
+    machines = facts.get("machines")
+    if not districts or type(facts.get("tick")) is not int or not isinstance(machines, list):
+        return {}
+    by_site = {(m["name"], m["position"]["x"], m["position"]["y"]): m for m in machines}
+    observations = {}
+    for district in districts:
+        if (not district.replacement_submitted or district.recipe not in LINE_RECIPES or
+                (facts.get("surface"), facts.get("force")) != (district.surface, district.force)):
+            continue
+        prototype = LINE_RECIPES[district.recipe]["machine"]
+        sites = {(prototype, a["position"]["x"], a["position"]["y"])
+                 for a in district.replacement_actions if a["entity"] == prototype}
+        expected = district.replacement_furnaces
+        if not expected or len(sites) != expected:
+            continue
+        statuses = Counter()
+        for site in sites:
+            machine = by_site.get(site, {})
+            status, recipe = machine.get("status"), machine.get("recipe")
+            if status and status != "unknown" and recipe in (None, district.recipe):
+                # An empty furnace can lose its active recipe. Attribute full output
+                # only when the active recipe is identified as this district's product.
+                if status != "full_output" or recipe == district.recipe:
+                    statuses[status] += 1
+        known = sum(statuses.values())
+        observations[district.recipe] = {
+            "source": "saved_world_machine_survey", "source_tick": facts["tick"],
+            "scope": {"episode_id": district.episode_id, "surface": district.surface,
+                      "force": district.force, "district_id": district.district_id,
+                      "district_revision": district.revision, "origin": list(district.replacement_origin),
+                      "provider_position": list(district.replacement_provider)},
+            "expected_furnaces": expected, "known_statuses": known,
+            "status_counts": dict(sorted(statuses.items())),
+            "full_output_furnaces": statuses["full_output"] if known == expected else None,
+        }
+    return observations
+
 
 def item_service_observation(current: Mapping, previous: Mapping | None, item: str) -> dict:
     """Describe measured stock and flows; a stocked plateau never proves sustained service."""

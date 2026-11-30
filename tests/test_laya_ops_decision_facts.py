@@ -3,6 +3,8 @@
 import json
 from types import SimpleNamespace
 
+from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
+from orchestrator.operation_session import DeterministicSession
 from training.laya_guided_policy import GuidedPolicy
 from training.laya_ops_runner import brief, compile_options, mall_capacity, no_progress, run, with_economics
 
@@ -47,6 +49,109 @@ def test_produce_and_plate_options_carry_borrow_and_starter_facts():
     assert foundation["features"]["starter_blocker"] == "not_producing"
     assert "STARTERS [mission.ops-starters-before-foundations]: iron ready out=? | copper not_producing out=0" in brief(
         [], None, None, {}, 0, rules={"mission.ops-starters-before-foundations"}, economics=economics)
+
+
+def _replacement_survey(tmp_path, plate, ore):
+    # Same six owned furnace sites as the retained 97102 and 204102 stone decisions.
+    session = object.__new__(DeterministicSession)
+    session.script_output, session.episode_id = tmp_path / "script-output", "refinery-test"
+    ledger = BootstrapDistrictLedger(session.script_output, episode_id=session.episode_id,
+                                     surface="nauvis", force="player", bootstrap_profile="reduced-v1")
+    pioneer = {"action_type": "place_ghost", "entity": "electric-furnace", "position": {"x": 0.5, "y": 0.5}}
+    ledger.record_pioneer(plate, ore, [pioneer])
+    sites = [{"x": x, "y": y} for x in (81.5, 87.5) for y in (-90.5, -87.5, -84.5)]
+    ledger.provision(plate, reservations={role: frozenset({(0, 0)}) for role in REQUIRED_RESERVATION_ROLES},
+                     replacement_origin=(78.0, -95.0), replacement_provider=(93.5, -80.5),
+                     replacement_furnaces=6, replacement_actions=[dict(pioneer, position=p) for p in sites])
+    district = ledger.mark_replacement_submitted(plate)
+    machines = [{"name": "electric-furnace", "position": p, "unit_number": i, "recipe": plate,
+                 "status": "full_output"} for i, p in enumerate(sites, 1)]
+    return session, district, machines
+
+
+def test_extension_reports_its_furnace_output_sample_without_changing_choices(tmp_path):
+    plate = "stone-brick"
+    session, district, furnaces = _replacement_survey(tmp_path, plate, "stone")
+    # A detached furnace with the same recipe must not count toward this outlet.
+    other = dict(furnaces[0], position={"x": 100.5, "y": -90.5}, unit_number=7)
+    facts = {"tick": 545628, "surface": "nauvis", "force": "player", "machines": [*furnaces, other]}
+    results = [{"ok": True, "operation": "foundation", "params": {"recipe": plate}}]
+    projects = {f"prepare_{plate}_refinery_growth": {"active": True, "state": "ready"}}
+    # A ready bill still exposes the extension across a phase with no demand for its plate.
+    board = {"needs": [{"item": "copper-plate", "condition": "short"}]}
+
+    def menu_at(current_facts, tick=545628):
+        menu = compile_options(board, results, tick, construction_projects=projects,
+                               refinery_outputs=session.refinery_output_observations(current_facts))
+        option = next(o for o in menu["options"] if o["option_id"] == "op.extend.stone-brick")
+        assert option["features"]["reserved_growth_ready"] is True
+        return menu, option
+
+    full_menu, full = menu_at(facts)
+    assert full["features"]["refinery_full_output_furnaces"] == 6
+    assert full["refinery_output"] == {
+        "source": "saved_world_machine_survey", "source_tick": 545628, "source_age_ticks": 0,
+        "scope": {"episode_id": district.episode_id, "surface": "nauvis", "force": "player",
+                  "district_id": district.district_id, "district_revision": district.revision,
+                  "origin": [78.0, -95.0], "provider_position": [93.5, -80.5]},
+        "expected_furnaces": 6, "known_statuses": 6, "status_counts": {"full_output": 6},
+        "full_output_furnaces": 6,
+    }
+    healthy_menu, healthy = menu_at(dict(facts, machines=[dict(m, status="working") for m in furnaces] + [other]))
+    assert healthy["features"]["refinery_full_output_furnaces"] == 0
+    assert healthy["refinery_output"]["status_counts"] == {"working": 6}
+    partial_menu, partial = menu_at(dict(facts, machines=[dict(furnaces[0], recipe="iron-plate"), *furnaces[1:]]))
+    assert partial["features"]["refinery_full_output_furnaces"] is None
+    assert partial["refinery_output"]["known_statuses"] == 5
+    _, stale = menu_at(facts, tick=548065)
+    assert stale["refinery_output"]["source_age_ticks"] == 2437
+    assert stale["features"]["refinery_full_output_furnaces"] is None
+    _, foreign = menu_at(dict(facts, force="other"))
+    assert foreign["refinery_output"] is None
+    assert foreign["features"]["refinery_full_output_furnaces"] is None
+
+    state = {"observation_digest": {"factory_status": board}, "guidelines": []}
+    policy = GuidedPolicy(19)
+    def weights(menu):
+        return [(row["option_id"], row["probability"]) for row in policy.distribution(state, menu)]
+    assert weights(full_menu) == weights(healthy_menu) == weights(partial_menu)
+
+
+def test_runner_records_current_refinery_status_for_extension(tmp_path):
+    session, district, furnaces = _replacement_survey(tmp_path, "iron-plate", "iron-ore")
+
+    class World:
+        root, tick = None, 1000
+
+        def query(self):
+            return {"tick": self.tick, "surface": "nauvis", "force": "player", "production": {},
+                    "consumption": {}, "machines": furnaces, "networks": {}, "recipes": {}}
+
+        def advance(self, ticks):
+            self.tick += ticks
+
+    def execute(operation, **params):
+        return {"ok": True, "operation": operation, "params": params}
+
+    adapter = SimpleNamespace(run=execute, close=lambda: None,
+                              refinery_output_observations=session.refinery_output_observations)
+    sequence = iter(("op.starter.iron-plate", "op.starter.copper-plate", "op.foundation.iron-plate", "op.extend.iron-plate"))
+
+    class Policy(GuidedPolicy):
+        def choose(self, state, menu):
+            next_id = next(sequence)
+            option = next(o for o in menu["options"] if o["option_id"] == next_id)
+            return {"option_id": option["option_id"], "need_id": option["need_id"], "probability": 1.0,
+                    "rules": [], "distribution": self.distribution(state, menu)}
+
+    run(World(), Policy(1), session=adapter, decisions=4, measure_ticks=600, seed=1, run_id="refinery",
+        journal=tmp_path / "journal.jsonl", emit=lambda s: None)
+    row = json.loads((tmp_path / "decision-states.jsonl").read_text().splitlines()[3])
+    option = next(o for o in row["options"] if o["option_id"] == row["choice"]["option_id"])
+    assert option["refinery_output"]["source_tick"] == row["tick"]
+    assert option["refinery_output"]["scope"]["district_id"] == district.district_id
+    features = next(o["features"] for o in row["distribution"] if o["option_id"] == option["option_id"])
+    assert features["refinery_full_output_furnaces"] == 6
 
 
 def test_no_progress_counts_unchanged_blocked_outcomes_per_option_and_need():
