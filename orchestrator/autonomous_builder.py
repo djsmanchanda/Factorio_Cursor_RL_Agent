@@ -2752,6 +2752,26 @@ def _retire_unused_starter_power_branch(
     return removed
 
 
+def _recorded_direct_starter(lifecycle: BootstrapDistrictState) -> live_base.DirectPlateStarter | None:
+    """Recover a pre-geometry retirement from its exact pioneer placements."""
+    def target(action: dict) -> tuple[str, Point]:
+        return action["entity"], (float(action["position"]["x"]), float(action["position"]["y"]))
+
+    owned = {target(action) for action in lifecycle.pioneer_actions}
+    for action in lifecycle.pioneer_actions:
+        name, position = target(action)
+        direction = action.get("direction")
+        if name != "electric-mining-drill" or direction not in {"north", "south", "east", "west"}:
+            continue
+        for pole_side in (-1, 1):
+            plan = generate_direct_smelter(
+                lifecycle.recipe, lifecycle.ore, position, direction, pole_side=pole_side,
+            )
+            if {target(action) for action in _placement_actions(plan)} == owned:
+                return live_base.DirectPlateStarter(position, direction, pole_side)
+    return None
+
+
 def _retire_standing_bootstrap_cells(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, ore: str, ore_output: Point, emit: Callable[[str], None], *,
@@ -2777,12 +2797,18 @@ def _retire_standing_bootstrap_cells(
     )
     ledger = _BOOTSTRAP_DISTRICT_LEDGER
     lifecycle = _bootstrap_state(recipe)
-    try:
-        starter = live_base.direct_plate_starter(
-            client, surface, force, recipe, ore, ore_output,
-        )
-    except Exception:  # survey unavailable (dry harness): legacy path still runs
-        starter = None
+    retiring = lifecycle is not None and lifecycle.lifecycle_state == "retiring"
+    starter = None
+    if retiring:
+        if lifecycle.starter_geometry is None:
+            starter = _recorded_direct_starter(lifecycle)
+    else:
+        try:
+            starter = live_base.direct_plate_starter(
+                client, surface, force, recipe, ore, ore_output,
+            )
+        except Exception:  # survey unavailable (dry harness): legacy path still runs
+            pass
     if lifecycle is not None:
         assert ledger is not None
         if lifecycle.lifecycle_state == "retiring" and lifecycle.starter_geometry is not None:
@@ -2793,14 +2819,8 @@ def _retire_standing_bootstrap_cells(
                 client, bridge, surface, force, lifecycle, emit,
             )
         elif starter is None and lifecycle.lifecycle_state == "retiring":
-            try:
-                lifecycle = ledger.mark_released(recipe)
-            except BootstrapLifecycleError as error:
-                raise _bootstrap_lifecycle_stuck(recipe, error) from error
-            emit(
-                f"BOOTSTRAP DISTRICT: {recipe} pioneer absence verified; "
-                "lifecycle released"
-            )
+            emit(f"BOOTSTRAP RETIRE PENDING: {recipe} retirement lacks exact starter geometry")
+            return 0
         elif starter is not None:
             if lifecycle.lifecycle_state == "released":
                 error = BootstrapLifecycleError(
@@ -2818,27 +2838,26 @@ def _retire_standing_bootstrap_cells(
                     "is Laya's retire_starter decision"
                 )
                 return 0
-            measured = _measured_bootstrap_replacement_output(
-                client, surface, recipe, lifecycle,
-            )
-            delivered = (
-                measured > 0 and lifecycle.replacement_provider is not None
-                and live_base.chest_contents(client, surface, lifecycle.replacement_provider).get(recipe, 0) > 0
-            )
-            if measured <= 0 or not delivered:
-                emit(
-                    f"BOOTSTRAP DISTRICT: {recipe} replacement has no measured "
-                    "output in its provider; keeping its pioneer"
+            if not retiring:
+                measured = _measured_bootstrap_replacement_output(
+                    client, surface, recipe, lifecycle,
                 )
-                consume_wait(f"measured_{recipe}_replacement_output")
-                return 0
+                delivered = (
+                    measured > 0 and lifecycle.replacement_provider is not None
+                    and live_base.chest_contents(client, surface, lifecycle.replacement_provider).get(recipe, 0) > 0
+                )
+                if not delivered:
+                    emit(
+                        f"BOOTSTRAP DISTRICT: {recipe} replacement has no measured "
+                        "output in its provider; keeping its pioneer"
+                    )
+                    consume_wait(f"measured_{recipe}_replacement_output")
+                    return 0
             retained = retire_direct_smelter_plan(
                 recipe, ore, starter.drill_position, starter.output_direction,
                 pole_side=starter.pole_side,
-                # An operation session follows integrate: the provider chest is
-                # returned with the machinery instead of being retained
-                # (nothing in a session ever reclaims a retained one).  Protected
-                # Nov 18 invariant: no main-semantics group or override flips it.
+                # Sessions recover the provider after it drains. The deterministic
+                # loop has separate maintenance for retained providers.
                 retain_provider=session_semantics.uses_main_behavior("starter_provider_retention"),
             )["retained"]
             try:
@@ -3030,12 +3049,10 @@ def _finish_direct_starter_retirement(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     lifecycle: BootstrapDistrictState, emit: Callable[[str], None],
 ) -> int:
-    """Order (or re-order) the persisted machinery teardown and release on absence.
+    """Resume the persisted exact teardown and release on native absence.
 
-    A bot timeout or full storage leaves the district ``retiring``: the next
-    pass re-issues the same exact orders, which is idempotent, instead of
-    failing the run. The retained provider is not a target, so its stock cannot
-    hold this back.
+    An operation-session provider is recovered after the machinery is gone
+    and its stock drains. A persisted retained provider is maintained separately.
     """
     assert _BOOTSTRAP_DISTRICT_LEDGER is not None and lifecycle.starter_geometry
     recipe, ore = lifecycle.recipe, lifecycle.ore
@@ -3052,6 +3069,7 @@ def _finish_direct_starter_retirement(
         retire_entities_via_bots(
             client, bridge, surface, force, plan, f"direct_{recipe}_starter", emit,
             await_completion=getattr(bridge, "operation_invocations", None) is None,
+            wait_for_provider_drain=True,
         )
     except RecoverableRetirementStorageWait as error:
         # Keep the measured storage shortfall typed for the selected operation;

@@ -202,10 +202,14 @@ foundation and extension capacity remains demand-driven. The policy chooses
 among these alternatives; pending lifecycle work has `goal_need=true` because
 it serves mission completion. Catalog weights and exploration are unchanged.
 
-Managed starter retirement in an operation session orders exact bot recovery
-and checks immediately for completion. A pending teardown yields the decision
-loop, and the selected operation rechecks persisted targets on a later pass.
-A district still requires observed absence before its lifecycle is released.
+Managed starter retirement in an operation session orders the exact drills,
+furnaces and inserters first. Once those targets are observed absent, the
+passive provider stays available to ordinary logistics until its native
+inventory is empty. Bot recovery then checks for a return slot and orders the
+provider alone. A pending
+teardown yields the decision loop, and a later pass rechecks the persisted
+targets and any outstanding provider order. Release requires native absence
+of all targets, including the provider.
 
 An existing refinery growth bill that the material ledger reports ready keeps
 its extension available across phase changes. The option records
