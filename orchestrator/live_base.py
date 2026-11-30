@@ -1428,7 +1428,7 @@ _GENERATOR_TYPES = (
 def nearest_powered_pole(
     client: RconClient, surface: str, force: str, near: Point,
     exclude_network_id: int | None = None,
-    *, avoid_resources: bool = False,
+    *, avoid_resources: bool = False, exclude_tiles: set[tuple[int, int]] | None = None,
 ) -> tuple[Point, str] | None:
     """Pole on the primary generated network, closest within that network.
 
@@ -1441,6 +1441,15 @@ def nearest_powered_pole(
         "true" if exclude_network_id is None
         else "id~=" + str(exclude_network_id)
     )
+    exclusions = ""
+    outside_tiles = ""
+    if exclude_tiles:
+        encoded = lua_string(json.dumps(sorted(exclude_tiles), separators=(",", ":")))
+        exclusions = (
+            f"local excluded={{}};for _,p in ipairs(helpers.json_to_table({encoded})) do "
+            "local ys=excluded[p[1]] or {};ys[p[2]]=true;excluded[p[1]]=ys end;"
+        )
+        outside_tiles = " and not (excluded[math.floor(e.position.x)] or {})[math.floor(e.position.y)]"
     lua = (
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
         "local nx,ny=" + str(near[0]) + "," + str(near[1]) + ";"
@@ -1461,12 +1470,13 @@ def nearest_powered_pole(
         "if (" + eligible + ") and (kw>best_kw or (kw==best_kw and (selected==nil or id<selected))) "
         "then selected=id;best_kw=kw end end;"
         "if selected==nil or best_kw<=0 then rcon.print('NONE') return end;"
+        + exclusions +
         "local best,bd,bname=nil,1e18,nil;"
         "for _,e in pairs(s.find_entities_filtered{type='electric-pole',force=f}) do "
         "local ok,id=pcall(function() return e.electric_network_id end);"
         "local clear=true;if avoid then "
         "clear=s.count_entities_filtered{type='resource',area=e.bounding_box}==0 end;"
-        "if ok and id==selected and clear then "
+        "if ok and id==selected and clear" + outside_tiles + " then "
         "local d=(e.position.x-nx)^2+(e.position.y-ny)^2;"
         "if d<bd then bd=d;best=e.position;bname=e.name end end end;"
         "if not best then rcon.print('NONE') return end;"

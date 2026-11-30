@@ -106,6 +106,8 @@ All deterministic operations give the power router the current episode's
 committed district footprints, including planned refinery growth and haul
 tiles. The historical `ops_district_clearance` setting remains readable in
 frozen variants. Footprint protection is now part of power routing legality.
+If a source pole inside those claims cannot reach a legal bridge route,
+routing tries a source outside the claims on the same generating network.
 
 [Stock-gate raises](Laya_Stock_Gate_Control.md) are explicit, bill-backed
 configuration alternatives on observed owned standing cells. They require the
