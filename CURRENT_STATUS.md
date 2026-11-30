@@ -602,3 +602,7 @@ The after-deadline audit matched all 18 jobs, fresh native polls, recorded engin
 ## 2026-11-30 09:06 IST — close the Starship coal ownership review after deadline
 
 All 18 jobs and nine matched pairs reconciled. Strict C4 ever and held was 1/9 control versus 5/9 treatment, with working shared coal delivery verified in the same counts. Strict C6 ever and held was 1/9 versus 3/9. Treatment recorded zero typed ghostless coal waits versus 130, alongside more operational faults. The diagnostic stays below the continuation gate. Starship held 17 active slots for four fully measured samples with no scheduler constraint and completed 10.55 jobs per wall hour. The cohort unit, all recorded engines, listeners and reservations cleared. [Native coal delivery, fault ledger and host measurements](docs/rl/Laya_Current_Handoff.md#2026-11-30-0906-ist--reconcile-the-starship-coal-validation-after-deadline)
+
+## 2026-11-30 10:29 IST — move new Factorio work to Miniship
+
+Starship admissions are paused at zero until explicitly restored. The shared queue assigns new runs, retries and continuations to Miniship. Starship had zero active and queued worlds when the hold was set. [Host routing and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-1029-ist--route-new-factorio-work-to-miniship)

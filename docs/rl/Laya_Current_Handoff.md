@@ -2,6 +2,10 @@
 
 # Laya current evidence index
 
+## 2026-11-30 10:29 IST — route new Factorio work to Miniship
+
+Use Miniship for all new Factorio runs, retries, continuations and backfill until the operator explicitly restores Starship admissions. Starship had zero active and queued worlds at the switch. Its scheduler now holds admissions at zero without expiry. The shared queue routes new cohorts to Miniship. Pending Starship terminal review is read-only and remains on Miniship. Use Miniship's shared admission lock for the next paid C7/C8 circuit-feed trial. [Shared queue policy](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/laya-loop/queue.json)
+
 The operator closed the preceding campaigns on both hosts on November 29. Miniship's nine stages retained ten completed jobs, three interrupted attempts and 599 cancellations before launch. Starship's final grid stage retained nine completed jobs and three interrupted attempts. The two spectator clients also closed. [Miniship closure receipt](../../data/laya-orchestration/overhaul-20261129_helper_runs/miniship-pre-overhaul-stop.json) · [Starship closure receipt](../../data/laya-orchestration/weekly-structural-20261128/post-observation/starship-2125-c0-native-grid-tail-12-20261129/cutoff-cleanup-receipt.json)
 
 ## 2026-11-30 09:06 IST — reconcile the Starship coal validation after deadline
