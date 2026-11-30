@@ -1002,9 +1002,10 @@ def _await_built_status(
     """The entity's status once it exists, or None if it never got built.
 
     A ghost has no status, so polling has to distinguish "not there yet" from
-    "not going to be there" by waiting rather than by reading once.
+    "not going to be there". Fast sessions re-observe pending ghosts on the
+    next operation instead of waiting inside the current call.
     """
-    deadline = time.monotonic() + scaled_wait_seconds(timeout_seconds)
+    deadline = time.monotonic() + scaled_wait_seconds(timeout_seconds, fast_seconds=0.0)
     effective_poll = scaled_poll_seconds(poll_seconds)
     while True:
         status = live_base.entity_status_name(client, surface, position)
