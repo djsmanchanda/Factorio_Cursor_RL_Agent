@@ -610,3 +610,7 @@ Starship admissions are paused at zero until explicitly restored. The shared que
 ## 2026-11-30 10:39 IST — close the Starship funded-dispatch replay
 
 Reconciled 18 completed jobs, nine seed pairs and 18 fresh terminal polls. Strict C6-v4 ever and held was 0/9 control versus 1/9 treatment. C4 and C5 each went from 1/9 to 2/9, while C2 and C3 declined. The first treatment fault by wall time reproduced a reserved copper route conflict. The bound seed's copper resite still enabled 16 red packs. The retrospective diagnostic stays below the continuation gate. Exact PID, port and reservation checks passed. [Terminal review and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-1039-ist--reconcile-the-starship-funded-dispatch-replay)
+
+## 2026-11-30 11:11 IST — launch Miniship Python tracing
+
+Started five Miniship C0 diagnostics on frozen `86f90079`. Each recorded a live Python trace joined to its selected decision, operation invocation and native executor acknowledgement. Five GPT-6.2 Sol observers are assigned, one per run. The fast gate passed. The cohort is active under its 14:08:59 IST deadline. [Run scope and evidence](docs/rl/Laya_Current_Handoff.md#2026-11-30-1111-ist--launch-five-traced-miniship-runs)
