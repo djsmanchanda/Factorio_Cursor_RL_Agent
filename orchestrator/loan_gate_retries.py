@@ -122,7 +122,7 @@ class GateRetries:
                                  'known': proposed and state['provenance'] == 'current'}
         self._save(state)
 
-    def observe(self, key, before, after, before_tick, after_tick):
+    def observe(self, key, before, after, before_tick, after_tick, *, baseline=None):
         """Only monotonic observations beyond the saved high-water mark reset a budget."""
         if (any(type(x) is not int or x < 0 for x in (before, after, before_tick, after_tick))
                 or after < before or after_tick <= before_tick):
@@ -132,9 +132,12 @@ class GateRetries:
         if row is None:
             row = state['records'][key] = {'attempts': 0, 'last_tick': None,
                                            'best_crafts': before, 'known': False}
-        if before < row['best_crafts'] or (row['last_tick'] is not None and after_tick <= row['last_tick']):
+        # A recipe switch may have advanced the lifetime counter between
+        # dispatch and its authoritative starting value in the requester tag.
+        floor = max(row['best_crafts'], baseline if baseline is not None else 0)
+        if before < floor or (row['last_tick'] is not None and after_tick <= row['last_tick']):
             return False
-        if after > row['best_crafts']:
+        if after > floor:
             row.update(attempts=0, best_crafts=after, known=True)
         if state != self.state:
             self._save(state)

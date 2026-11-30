@@ -185,6 +185,10 @@
           }
          }
         },
+        "stamp_loan_baseline": {
+         "const": true,
+         "description": "Stamp the requester loan tag with the lifetime counter of the recipe change immediately preceding this action."
+        },
         "clear_logistic_groups": {
          "type": "array",
          "description": "Clear named requester sections when a mall machine is retired.",
@@ -582,6 +586,19 @@
           "required": [
            "underground_type"
           ]
+         }
+        },
+        {
+         "if": {
+          "required": ["stamp_loan_baseline"]
+         },
+         "then": {
+          "required": ["logistic_sections"],
+          "properties": {
+           "action_type": {"const": "configure_entity"},
+           "entity": {"const": "requester-chest"},
+           "logistic_sections": {"maxItems": 1}
+          }
          }
         },
         {

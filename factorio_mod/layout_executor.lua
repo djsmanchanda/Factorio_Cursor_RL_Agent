@@ -787,6 +787,60 @@ local function configuration_precondition_error(surface, force, action, cache)
   return nil
 end
 
+local loan_baseline_pattern = "^(mall%-bootstrap:v4:[^:]+:[^:]+:%d+:%d+:([^:]+):([^:]+):%d+:)(%d+)(:%d+:%d+:[^:]+)$"
+
+local function prepare_loan_baseline(surface, force, requester, machine)
+  local spec = requester.logistic_sections and requester.logistic_sections[1]
+  local group = spec and spec.group
+  if requester.stamp_loan_baseline ~= true or requester.action_type ~= "configure_entity"
+    or requester.entity ~= "requester-chest" or type(group) ~= "string"
+    or #requester.logistic_sections ~= 1 or not machine or machine.action_type ~= "configure_entity" then
+    return nil, "invalid_loan_baseline_action"
+  end
+  local prefix, side, recipe, sampled, suffix = group:match(loan_baseline_pattern)
+  local offset = side == "left" and -3 or (side == "right" and 3 or nil)
+  if not offset or recipe ~= machine.recipe or machine.position.x ~= requester.position.x + offset
+    or machine.position.y ~= requester.position.y then
+    return nil, "invalid_loan_baseline_action"
+  end
+  local assembler = find_exact_entity(surface, force, machine.entity, machine.position)
+  local chest = find_exact_entity(surface, force, requester.entity, requester.position)
+  if not assembler or not chest then return nil, "configure_target_missing" end
+  local sampled_counter = tonumber(sampled)
+  local ok, counter = pcall(function() return assembler.products_finished end)
+  if not ok or not sampled_counter or type(counter) ~= "number" or not (counter >= sampled_counter)
+    or counter >= math.huge or counter % 1 ~= 0 then
+    return nil, "loan_baseline_unavailable"
+  end
+  local current, read_error = recipe_name(assembler)
+  if read_error then return nil, read_error end
+  local applied_group
+  if current ~= recipe then
+    -- Preflight and set_recipe run in the same command, with no intervening
+    -- simulation tick. Only publish this baseline if the recipe is applied.
+    applied_group = prefix .. string.format("%.0f", counter) .. suffix
+  else
+    -- A repeated dispatch keeps the persisted baseline, including any crafts
+    -- completed since the first application.
+    local sections = chest.get_logistic_sections()
+    for _, section in pairs(sections and sections.sections or {}) do
+      if section.valid then
+        local tag = section.group or ""
+        local head, _, _, digits, tail = tag:match(loan_baseline_pattern)
+        local baseline = tonumber(digits)
+        local first_slot = section.get_slot(1)
+        if head == prefix and tail == suffix and baseline and baseline >= sampled_counter
+          and baseline <= counter and first_slot and first_slot.value then
+          if applied_group then return nil, "loan_baseline_ambiguous" end
+          applied_group = tag
+        end
+      end
+    end
+  end
+  if not applied_group then return nil, "loan_baseline_unavailable" end
+  return {group = applied_group, assembler = assembler, recipe = recipe}
+end
+
 local function configure_created_entity(entity, action)
   if action.release_cell then
     if action.recipe then return "release_recipe_conflict" end
@@ -1173,9 +1227,13 @@ local function execute_build_plan(authorization, build_plan)
 
   -- Reject the entire submission before mutation when any guarded snapshot is stale.
   local precondition_cache = {}
+  local loan_baselines = {}
   for _, phase in ipairs(build_plan.phases) do
-    for _, action in ipairs(phase.actions or {}) do
+    for index, action in ipairs(phase.actions or {}) do
       local failure = configuration_precondition_error(surface, force, action, precondition_cache)
+      if not failure and action.stamp_loan_baseline ~= nil then
+        loan_baselines[action], failure = prepare_loan_baseline(surface, force, action, phase.actions[index - 1])
+      end
       if failure then
         counts.attempted_entities = counts.attempted_entities + 1
         record_failure(phase, action, failure)
@@ -1303,6 +1361,15 @@ local function execute_build_plan(authorization, build_plan)
           record_failure(phase, action, "configure_target_missing")
         else
           local configure_error = configuration_precondition_error(surface, force, action, precondition_cache)
+          local baseline = loan_baselines[action]
+          if not configure_error and baseline then
+            local actual, read_error = recipe_name(baseline.assembler)
+            if actual == baseline.recipe then
+              action.logistic_sections[1].group = baseline.group
+            else
+              configure_error = read_error or "loan_baseline_recipe_not_applied"
+            end
+          end
           if not configure_error then
             configure_error = configure_created_entity(existing, action)
             precondition_cache.container_has_item = nil
@@ -1392,7 +1459,7 @@ local function execute_build_plan(authorization, build_plan)
   return counts
 end
 commands.add_command("layout_executor_capabilities", "Read executor protocol capabilities.", function()
-  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1}')
+  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1,"loan_craft_baseline":1}')
 end)
 
 commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with explicit positions on planner-sandbox.", function(command)

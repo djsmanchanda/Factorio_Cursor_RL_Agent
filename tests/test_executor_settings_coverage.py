@@ -21,6 +21,7 @@ _NOT_STANDALONE_SETTINGS = {
     "fill_percentage",  # qualifies infinity_filter
     "entity", "tile", "position", "direction", "action_type", "underground_type",
     "logistic_group",   # qualifies logistic_requests
+    "stamp_loan_baseline",  # qualifies logistic_sections on a recipe change
     "configuration_preconditions",  # compare-before-write guard; exercised by Lua protocol tests
 }
 

@@ -583,6 +583,7 @@ def bootstrap_loan_plan(
     previous_group: str | None = None,
 ) -> dict:
     """Retarget the borrowed machine, requester ingredients, gate, and output."""
+    recipe_switch = loan.current_recipe != step.recipe
     active = loan.starting_step(
         step.recipe, step.target_count, baseline_finished, step.crafts,
         step.crafts if minimum_crafts is None else minimum_crafts,
@@ -615,15 +616,14 @@ def bootstrap_loan_plan(
                 step.crafts * (1 + _LOAN_REQUEST_HEADROOM_FRACTION),
             )),
         }],
-        # Stop requesting the borrowed recipe before its assembler changes.
-        # The executor processes actions in order and returns any ingredient
-        # already held by the feeding inserter to this chest before set_recipe.
+        # Drop the old requests when the new recipe is configured. The
+        # executor returns any held ingredients before switching the recipe.
         "clear_logistic_groups": [
             recipe_group_name(loan.original_recipe),
             recipe_group_name(loan.original_recipe, loan.side),
         ],
     }
-    if active.group != loan.live_group:
+    if recipe_switch or active.group != loan.live_group:
         requester["clear_logistic_groups"].append(loan.live_group)
     if previous_group and previous_group not in requester["clear_logistic_groups"]:
         requester["clear_logistic_groups"].append(previous_group)
@@ -636,9 +636,14 @@ def bootstrap_loan_plan(
         # cap for the original recipe.
         fill_chest=True,
     )["phases"][0]["actions"][0]
+    actions = [requester, machine, _as_configuration(provider)]
+    if recipe_switch:
+        # Publish the loan only after the matching recipe is configured.
+        requester["stamp_loan_baseline"] = True
+        actions[:2] = [machine, requester]
     return {"phases": [{
         "name": f"bootstrap_loan_{step.recipe}",
-        "actions": [requester, machine, _as_configuration(provider)],
+        "actions": actions,
     }]}
 
 
