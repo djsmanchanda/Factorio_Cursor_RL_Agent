@@ -9,6 +9,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Callable
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapDistrictState, BootstrapLifecycleError
@@ -721,6 +722,7 @@ def _submit(
     reservation_owner: str | None = None,
     defer_infrastructure_wait: bool = False,
     yield_while_pending: bool = False,
+    paired_mall: dict | None = None,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -742,6 +744,8 @@ def _submit(
     controller from producing a known shortage.
     ``yield_while_pending`` lets a caller that can resume its exact funded
     submission return to the director while its ghosts are still pending.
+    An owned ``paired_mall`` with two new chests journals their deferred
+    settings for the caller to commission after installation.
     """
     material_owner = reservation_owner or name
     if not any(phase.get("actions") for phase in plan.get("phases", [])):
@@ -807,6 +811,10 @@ def _submit(
             for field in setting_fields:
                 action.pop(field, None)
     converted_infrastructure = _ghostify_direct_infrastructure(plan)
+    # An owned paired half with two new chests can finish from its recorded
+    # settings. Shared/already configured chests keep the synchronous path.
+    managed_mall = (paired_mall is not None and paired_mall["owner"] == material_owner and require_funded and
+                    [a["entity"] for a in pending_configuration] == ["requester-chest", "passive-provider-chest"])
     consume_plan_submission(name)
     clear_plan_clutter(client, surface, plan, emit)
     try:
@@ -887,7 +895,12 @@ def _submit(
         ledger = active_material_ledger()
         if ledger is not None and reservation_owner is not None and expected_placements:
             ledger.begin_compact_dispatch(material_owner)
-        report = load_json(bridge.build_layout(authorization, plan))
+        capture = (bridge.operation_invocations.capture_paired_mall(
+                       plan, paired_mall={**paired_mall, "settings": pending_configuration,
+                                          "selected_plan_sha256": selected_hash})
+                   if managed_mall else nullcontext())
+        with capture:
+            report = load_json(bridge.build_layout(authorization, plan))
         if expected_placements and report.get("attempted_placements") == 0:
             raise StuckError(
                 f"{name}: execution attempted zero placements; refusing silent churn"
@@ -925,9 +938,10 @@ def _submit(
                     converted_infrastructure, emit, owner=name,
                     plan_hash=selected_hash, reservation_owner=material_owner,
                     submitted_hash=plan_sha256(plan),
-                    yield_while_pending=yield_while_pending and require_funded and acknowledged_layout(report),
+                    yield_while_pending=(yield_while_pending or managed_mall) and require_funded
+                    and acknowledged_layout(report),
                 )
-            if pending_configuration:
+            if pending_configuration and not managed_mall:
                 configuration_plan = {
                     "surface": surface, "force": plan.get("force", "player"),
                     "phases": [{"name": "configure_bot_built", "actions": pending_configuration}],

@@ -1,6 +1,7 @@
 # Path: tests/test_actionable_construction_wait.py | Purpose: Replay funded construction waits and their owned resumptions.
 
 from collections import Counter
+import copy
 import json
 from types import SimpleNamespace
 
@@ -181,6 +182,189 @@ def test_trace_204106_power_bridge_yields_and_resumes_exact_substation(monkeypat
     replay.states[target] = 'installed'
     assert session.run('power')['ok']
     assert replay.placements == {target: 1}
+
+
+@pytest.mark.parametrize("interrupt", ["none", "after_supports", "changed_machine", "uncertain", "changed_requester"])
+def test_trace_204102_d446_paired_mall_resumes_funded_ghosts(monkeypatch, tmp_path, interrupt):
+    from orchestrator import mall_builder, mall_construction
+    from orchestrator.material_reservations import CompactCellClaim
+    from orchestrator.operation_invocations import Invocations, plan_sha256
+    from orchestrator.operation_session import DeterministicSession
+    from orchestrator.work_state import WorkStateSignal
+
+    replay = ConstructionReplay(monkeypatch)
+    owner = "paired_mall_iron-stick"
+    allocation = ((32, 74), "left")
+    anchor = ("substation", (42, 68))
+    machine = ("assembling-machine-1", (33.5, 75.5))
+    requester = ("requester-chest", (36.5, 75.5))
+    provider = ("passive-provider-chest", (36.5, 74.5))
+    supports = [requester, ("inserter", (35.5, 75.5)), ("inserter", (35.5, 74.5)), provider]
+    ghosts = [machine, *supports]
+    bill = Counter(name for name, _ in ghosts)
+    replay.stock.update({**bill, "iron-plate": 4800, "iron-stick": 110, "steel-plate": 354, "stone": 108})
+    replay.states[anchor] = "installed"
+    replay.client.command = lambda _: json.dumps(dict.fromkeys((
+        "configuration_preconditions", "unconfigured_recipe_preconditions", "container_configuration_preconditions",
+    ), 1))
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.client, session.bridge, session.emit = replay.client, replay.bridge, lambda _: None
+    session.reference_point, session.game_speed = (0, 0), 2.0
+    session._maintain_mall = lambda: None
+    session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, "laya-C0-trace-s204102")
+    ledger = MaterialReservationLedger(tmp_path, episode_id=session.invocations.episode_id,
+                                       surface="nauvis", force="player")
+    monkeypatch.setattr(material_reservations, "_ACTIVE_LEDGER", ledger)
+    ledger.declare(owner, bill, replay.stock, target_item="iron-stick", hold_until_producing=True,
+                   compact_cell=CompactCellClaim(allocation))
+    monkeypatch.setattr(mall_builder, "_choose_slot", lambda *_a, **_k: allocation)
+    monkeypatch.setattr(mall_builder, "cell_substation", lambda *_a: (42.0, 68.0))
+    monkeypatch.setattr(mall_builder, "mall_cell_footprint_conflicts", lambda *_a: ())
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_a, **_k: set())
+    monkeypatch.setattr(live_base, "requester_logistic_groups", lambda *_a: ())
+    monkeypatch.setattr(live_base, "pole_network_id", lambda *_a: 3)
+    monkeypatch.setattr(live_base, "network_generation_kw", lambda *_a: 500)
+    monkeypatch.setattr(live_base, "ghost_blockages", lambda *_a, **_k: [
+        {"entity": name, "position": point, "item": name, "required": 1, "assigned_bots": 1,
+         "construction_covered": True, "construction_robots": 33, "available_construction_robots": 0,
+         "network_item_count": count, "reason": "pending"}
+        for (name, point), count in zip(supports, (4, 23, 23, 4), strict=True)
+        if replay.states[name, point] == "pending"
+    ])
+    groups = {}
+    recipe = ""
+    builds = []
+    def build(authorization, plan):
+        nonlocal recipe
+        builds.append(copy.deepcopy(plan))
+        result = replay.build(authorization, plan)
+        for action in plan["phases"][0]["actions"]:
+            if "logistic_sections" in action:
+                assert action["configuration_preconditions"] == {"unit_number": 92}
+                for section in action["logistic_sections"]:
+                    assert section["group"] not in groups
+                    groups[section["group"]] = section
+            if "recipe" in action:
+                assert not recipe
+                assert action["configuration_preconditions"] == {
+                    "unit_number": 91, "recipe": "", "logistic_condition": False, "circuit_enabled": False,
+                    "requester": {"entity": requester[0], "position": {"x": 36.5, "y": 75.5},
+                                  "unit_number": 92, "groups": sorted(groups)},
+                    "provider": {"position": {"x": 36.5, "y": 74.5}, "unit_number": 93},
+                }
+                recipe = action["recipe"]
+        if len(builds) == 1:
+            replay.construct_at = {machine: 1}
+            result["tick"] = 597476
+            assert plan_sha256(plan) == "c580a04cf4bf0fa5851cfaa39c2237facfac00bef93e5e9c415f22fd022fde95"
+            if interrupt == "uncertain":
+                raise OSError("dispatch response lost")
+        return result
+
+    replay.bridge.build_layout = build
+    services = []
+    def bring_up(*_a, **kw):
+        assert kw["logistic_chest_positions"] == [requester[1], provider[1]]
+        assert all(replay.states[target] == "installed" for target in ghosts)
+        services.append("bring_up")
+        if interrupt in {"after_supports", "changed_machine"} and len(services) == 1:
+            raise WorkStateSignal("interrupted after configuring supports", code="test_wait",
+                                  classification="intended_difficulty", state="coverage_wait")
+
+    monkeypatch.setattr(ab, "bring_stage_up", bring_up)
+    monkeypatch.setattr(ab, "MANAGED_INTERMEDIATE_SOURCES", {})
+    monkeypatch.setattr(ab, "_has_producer", lambda _c, _s, _f, item: item != "iron-stick" or bool(recipe))
+    monkeypatch.setattr(ab, "_power_generation_capability_started", lambda *_a: True)
+    # Rail is populated from the live recipe catalog in the episode.
+    rail = {"ingredients": ["iron-stick", "steel-plate", "stone"], "amounts": [1, 1, 1], "product_amount": 2}
+    plan = SimpleNamespace(spec=rail, promote_to_line=False, production_target=1)
+    session._operations = lambda: {"produce": lambda **_p: ab._ingredient_sources(
+        replay.client, replay.bridge, "nauvis", "player", "rail", session.reference_point,
+        session.emit, plan, upgrade_bootstrap=False,
+    )}
+    ensure_produced = ab.ensure_produced
+    def dispatch_prerequisite(client, bridge, surface, force, item, reference, emit, **_kwargs):
+        assert item == "iron-stick"
+        return mall_builder.build_compact_mall_stage(
+            client, bridge, surface, force, item, {}, reference, bring_up, emit,
+            machine_name=machine[0], required_allocation=allocation, reservation_owner=owner,
+        )
+
+    monkeypatch.setattr(ab, "ensure_produced", dispatch_prerequisite)
+    if interrupt == "uncertain":
+        with pytest.raises(OSError, match="dispatch response lost"):
+            session.run("produce", item="rail", stock_target=1, finite=False)
+    else:
+        outcome = session.run("produce", item="rail", stock_target=1, finite=False)
+        assert outcome["code"] == "infrastructure_construction_wait"
+        assert outcome["details"]["background_construction"]
+        assert outcome["details"]["reservation_owner"] == owner
+        assert outcome["details"]["plan_sha256"] == "74974d65a030deb3d1c4feaf562f1f71f7cf40235e73d8fd3841effe6abc019a"
+        assert {tuple(e["position"]) for e in outcome["details"]["entities"]} == {p for _, p in supports}
+        assert all(e["assigned_bots"] == 1 for e in outcome["details"]["entities"])
+        assert replay.clock < 10
+
+    session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, ledger.episode_id)
+    reopened = MaterialReservationLedger(tmp_path, episode_id=ledger.episode_id, surface="nauvis", force="player")
+    monkeypatch.setattr(material_reservations, "_ACTIVE_LEDGER", reopened)
+    assert reopened.projects[owner].compact_cell.dispatch_started
+    monkeypatch.setattr(ab, "ensure_produced", ensure_produced)
+    if interrupt == "uncertain":
+        assert session.run("produce", item="rail")["code"] == "readback_required"
+        assert len(builds) == 1
+        return
+    record, = session.invocations.returned_plans()
+    assert record["paired_mall"]["owner"] == owner
+    assert "logistic_sections" not in builds[0]["phases"][0]["actions"][2]
+    for name, _ in supports:  # The dispatched bots can hold all of this stock in transit.
+        replay.stock[name] = 0
+    retry = session.run("produce", item="rail")
+    assert retry["code"] == "infrastructure_construction_wait"
+    assert retry["details"]["plan_sha256"] == outcome["details"]["plan_sha256"]
+    assert retry["details"]["submitted_plan_sha256"] == outcome["details"]["submitted_plan_sha256"]
+    assert len(replay.funding_checks) == len(builds) == 1
+
+    for target in supports:
+        replay.states[target] = "installed"
+    if interrupt == "changed_requester":
+        groups["mall:foreign:left"] = None
+    elif interrupt != "none":
+        groups["mall:other:right"] = None
+    machine_unit = 91
+    monkeypatch.setattr(live_base, "mall_gate_survey", lambda *_a, **_k: [{
+        "entity": machine[0], "position": list(machine[1]), "recipe": recipe, "gate": False,
+        "circuit_enabled": False, "surface": "nauvis", "force": "player", "unit_number": machine_unit,
+        "requesters": [{"position": list(requester[1]), "unit_number": 92, "force": "player",
+                        "groups": sorted(groups) if groups else {}}],
+    }])
+    monkeypatch.setattr(live_base, "plan_entity_health", lambda *_a: {"entities": [{"found": True, "unit": 93}]})
+    outcome = session.run("produce", item="rail")
+    if interrupt == "changed_requester":
+        assert outcome["details"]["reason"] == "assembler_or_requester_changed"
+        assert len(builds) == 1 and not recipe
+        return
+    if interrupt in {"after_supports", "changed_machine"}:
+        assert outcome["code"] == "test_wait" and not recipe and len(builds) == 2
+        session.invocations = replay.bridge.operation_invocations = Invocations(tmp_path, ledger.episode_id)
+        if interrupt == "changed_machine":
+            machine_unit = 94
+        outcome = session.run("produce", item="rail")
+        if interrupt == "changed_machine":
+            assert outcome["details"]["reason"] == "configured_supports_changed"
+            assert len(builds) == 2 and not recipe
+            return
+    assert replay.placements == dict.fromkeys(ghosts, 1)
+    assert recipe == "iron-stick" and len(builds) == 3
+    sibling = {} if interrupt == "none" else {"mall:other:right": None}
+    assert groups == {**sibling, "mall:iron-stick:left": {
+        "group": "mall:iron-stick:left", "multiplier": 15, "requests": [{"name": "iron-plate", "count": 1}],
+    }}
+    session._operations = lambda: {"produce": lambda **_p: mall_construction.resume_managed_paired_mall(
+        replay.client, replay.bridge, "nauvis", "player", "iron-stick", session.reference_point,
+        bring_up, session.emit,
+    )}
+    session.run("produce", item="rail")
+    assert len(builds) == 3
 
 
 def test_run10_owned_lab_yields_for_coverage_then_resumes_without_rebuy(monkeypatch, tmp_path):
