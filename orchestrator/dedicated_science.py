@@ -14,6 +14,7 @@ from orchestrator.construction_coverage import _submit, extend_power
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
+from orchestrator.science_feedstocks import _district_reserved_tiles
 from orchestrator.stage_chemical import _ensure_plan_construction_coverage
 from orchestrator.stage_transport import belt_discharges, plan_new_belt_link
 from orchestrator.work_state import WorkStateSignal
@@ -417,6 +418,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
     offset = sum(p["count"] for p in row["packets"]) if row else 0
     count = min(DEDICATED_PACKET_MAX, needed - offset)
     owner = f"dedicated_science_{item}_{offset}"
+    district_tiles = _district_reserved_tiles(getattr(session, "bridge", None))
     owned = list(_claimed_actions(record))
     # An earlier row may have a future consumer. Its first two outlet tiles must stay
     # available even while no downstream ghosts occupy them.
@@ -429,6 +431,8 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
     other_apron_tiles = {tile for a in other_aprons for tile in entity_footprint_tiles(a)}
 
     def _space_clear(tiles):
+        if tiles & district_tiles:
+            return False
         corners = (
             (min(x for x, y in tiles), min(y for x, y in tiles)),
             (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1),
@@ -524,6 +528,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
                                 heading=dst_dir,
                                 owner=owner,
                                 reserved_plan=_plan([*plan["phases"], reserve]),
+                                reserved_tiles=district_tiles,
                                 max_search_nodes=48000,
                                 allow_destination_turn=phase_name == "bridge_output",
                             )
@@ -599,6 +604,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
                         heading=heading,
                         owner=owner,
                         reserved_plan=_plan([*plan["phases"], reserve]),
+                        reserved_tiles=district_tiles,
                     )
                     plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
                 return _commit(plan, candidate_origin=origin, candidate_ports=ports)
@@ -1034,29 +1040,44 @@ def _reconcile(session, item, row, record):
         plan = packet["plan"]
         offset = sum(p["count"] for p in row["packets"][:index])
         owner = f"dedicated_science_{item}_{offset}"
+        journal = getattr(session.bridge, "operation_invocations", None)
+        district_tiles = set()
         if packet["ack"] is None:
             digest = plan_sha256(plan)
-            journal = getattr(session.bridge, "operation_invocations", None)
-            if journal and any(
-                acknowledged_layout(e["report"]) and plan_sha256(e["plan"]) == digest for e in journal.returned_plans()
-            ):
+            receipts = [
+                entry["report"] for entry in journal.returned_plans() if plan_sha256(entry["plan"]) == digest
+            ] if journal is not None else []
+            if any(acknowledged_layout(report) for report in receipts):
                 packet["ack"] = digest
                 _save(session, record)
+            if not receipts:
+                district_tiles = _district_reserved_tiles(session.bridge)
         placements = [(a["entity"], _position(a)) for a in actions(plan)]
         states = live_base.construction_entity_states(session.client, SURFACE, FORCE, placements)
         absent = [a for a, key in zip(actions(plan), placements, strict=True) if states[key] == "unplaced"]
         if packet["ack"] is None and len(absent) != len(placements):
-            _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+            # Type and position alone can match somebody else's belts. Release only an
+            # incomplete draft with a confirmed district conflict and a clear journal.
+            if not (journal is not None and absent and district_tiles and all(
+                entity_footprint_tiles(a) & district_tiles
+                for a, key in zip(actions(plan), placements, strict=True) if states[key] != "unplaced"
+            )):
+                _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+        blocked_draft = bool(district_tiles and district_tiles & _footprint(plan))
         if absent:
             tiles = {tile for a in absent for tile in entity_footprint_tiles(a)}
             low = (min(x for x, y in tiles), min(y for x, y in tiles))
             high = (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1)
-            blocked = tiles & live_base.occupied_tiles(session.client, SURFACE, low, high)
-            closed_exit = index == 0 and packet["ack"] is None and _exit_conflict(session.client, row["ports"])
+            blocked = blocked_draft or bool(tiles & live_base.occupied_tiles(session.client, SURFACE, low, high))
+            closed_exit = (
+                not blocked and index == 0 and packet["ack"] is None and _exit_conflict(session.client, row["ports"])
+            )
             if blocked or closed_exit:
                 if packet["ack"] is None:
-                    # No placement was acknowledged or observed. Release an invalidated site so the
-                    # next selection can choose another; a partially installed row retains ownership.
+                    # Release the draft and bill so the next selection can choose another site.
+                    ledger = active_material_ledger()
+                    if ledger is not None:
+                        ledger.fail(owner)
                     row["packets"].pop()
                     if not row["packets"]:
                         del record["rows"][item]

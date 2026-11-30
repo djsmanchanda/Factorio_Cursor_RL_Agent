@@ -1245,7 +1245,7 @@ def _underground_conflicts(spans, occupants, reach):
 
 
 def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan,
-                       max_search_nodes=12000, allow_destination_turn=False):
+                       reserved_tiles=(), max_search_nodes=12000, allow_destination_turn=False):
     """Continue an owned belt using only new tiles, with fixed headings at both ends."""
     from planners.belt_bridge import RouteFailure, plan_belt_route
     from planners.plan_validation import actions, entity_footprint_tiles
@@ -1276,6 +1276,8 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
                 underground_type=a.get("underground_type"),
             )
         )
+    if reserved_tiles:
+        occupants.append(Occupant("terrain", frozenset(reserved_tiles)))
     perimeter = {(x, y) for x in range(west, east + 1) for y in (north, south)}
     perimeter.update((x, y) for y in range(north, south + 1) for x in (west, east))
     occupants.append(Occupant("terrain", frozenset(perimeter)))

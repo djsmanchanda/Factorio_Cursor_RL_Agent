@@ -270,6 +270,63 @@ def test_unconnectable_output_retries_another_clear_site(monkeypatch, tmp_path, 
     assert record["rows"][item]["origin"] == [20, 0]
 
 
+def test_new_gear_feed_routes_around_district_tiles(monkeypatch, tmp_path, graph):
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None,
+                              bridge=SimpleNamespace())
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    monkeypatch.setattr(live_base, "find_clear_areas",
+                        lambda _c, _s, anchors, *a, **kw: {anchors[0]: (10, 0)})
+    district = set()
+    monkeypatch.setattr(science, "_district_reserved_tiles", lambda _bridge: district)
+    item = "iron-gear-wheel"
+    sources = {"iron-plate": [0.5, -6.5, "east"]}
+
+    def plan():
+        record = {"version": 2, "episode_id": "fixture", "rows": {}}
+        return science._build_packet(session, item, None, sources, {"automation-science-pack"}, 1, record)["plan"]
+
+    open_plan = plan()
+    feed = next(phase["actions"] for phase in open_plan["phases"] if phase["name"] == "feed_iron-plate")
+    district.update(science.entity_footprint_tiles(feed[len(feed) // 2]))
+    assert science._footprint(open_plan) & district
+    assert science._footprint(plan()).isdisjoint(district)
+
+
+@pytest.mark.parametrize("prior_dispatch", [False, True])
+def test_overlapped_gear_draft_requires_a_clear_dispatch_history(monkeypatch, tmp_path, prior_dispatch):
+    item = "iron-gear-wheel"
+    old_belt = science._ghost("transport-belt", (84.5, 8.5), "south")
+    missing = science._ghost("transport-belt", (84.5, 7.5), "south")
+    plan = science._plan([{"name": "feed_iron-plate", "actions": [missing, old_belt]}])
+    packet = {"count": 1, "plan": plan, "ack": None}
+    row = {"packets": [packet], "ports": {}}
+    record = {"version": 2, "episode_id": "fixture", "rows": {item: row}}
+    history = [{"plan": plan, "report": None}] if prior_dispatch else []
+    bridge = SimpleNamespace(operation_invocations=SimpleNamespace(returned_plans=lambda: history))
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, bridge=bridge)
+    science._save(session, record)
+    monkeypatch.setattr(science, "_district_reserved_tiles", lambda _bridge: {(84, 8)})
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda c, s, f, targets: {
+        target: "installed" if target[1] == (84.5, 8.5) else "unplaced" for target in targets
+    })
+    released = []
+    monkeypatch.setattr(science, "active_material_ledger", lambda: SimpleNamespace(fail=released.append))
+    monkeypatch.setattr(science, "_submit", lambda *_a, **_kw: pytest.fail("draft submitted into copper claim"))
+    with pytest.raises(WorkStateSignal) as exc:
+        science._reconcile(session, item, row, record)
+
+    retained = json.loads(science._path(session).read_text())["rows"]
+    if prior_dispatch:
+        assert exc.value.code == "dedicated_science_readback_required"
+        assert retained[item]["packets"] == [packet]
+        assert released == []
+    else:
+        assert exc.value.code == "dedicated_science_occupied"
+        assert retained == {}
+        assert released == ["dedicated_science_iron-gear-wheel_0"]
+
+
 def test_underground_crossings_preserve_existing_pairs():
     from orchestrator.stage_transport import _underground_conflicts
 
