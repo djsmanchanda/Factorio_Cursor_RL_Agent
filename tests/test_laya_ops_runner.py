@@ -250,6 +250,17 @@ def test_produce_asks_for_a_network_level_not_the_bare_shortage():
     drill = next(o for o in options if o["option_id"] == "op.produce.electric-mining-drill")
     assert drill["params"]["stock_target"] == 8 and drill["features"]["shortage"] == 2
 
+    # A rail startup bill can ask for raw stone without an available stock producer.
+    rail = {"ok": False, "operation": "produce", "params": {"item": "rail"},
+            "code": "material_shortage",
+            "details": {"required": {"stone": 1, "passive-provider-chest": 7}, "available": {}}}
+    recipes = {"passive-provider-chest": {"ingredients": []}}
+    menu = compile_options(BOARD, [results[0], rail], recipes=recipes)
+    ids = {o["option_id"] for o in menu["options"]}
+    assert menu["shortfalls"]["stone"] == 1
+    assert "op.produce.stone" not in ids
+    assert "op.produce.passive-provider-chest" in ids
+
 
 def test_mall_side_shortages_are_kept_per_item_and_loans_count_as_progress():
     from training.laya_ops_runner import in_progress

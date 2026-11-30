@@ -22,6 +22,11 @@ from tools.rcon_client import RconClient
 Point = tuple[float, float]
 
 
+def supports_production_target(item: str) -> bool:
+    """Whether the deterministic production operation has a builder for the item."""
+    return item in LINE_RECIPES or item in {"coal", "sulfuric-acid"}
+
+
 @dataclass(frozen=True)
 class ReplenishmentDiagnosis:
     """The next capability to restore before asking raw extraction to grow.

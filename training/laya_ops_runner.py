@@ -23,6 +23,7 @@ from __future__ import annotations
 from training.laya_operation_outcome import normalize, summarize_records
 from training import laya_milestone_report as milestone_report
 
+from orchestrator.build_decisions import supports_production_target
 from orchestrator.operation_observation import economics_observation, item_service_observation
 from orchestrator.session_config import clamp_game_speed
 from orchestrator.session_semantics import parse_main_behavior_overrides
@@ -44,7 +45,7 @@ from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
 from training.laya_factory_status import STATUS_BUCKETS, compact_status, compile_status
-from training.laya_mall_slots import FLUIDS, craftable, obtainable
+from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
 from training.laya_chain_facts import (ConsumerObservation, consumer_choices,
@@ -1528,6 +1529,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         demands[item] = {"target": request["target"], "missing": 0, "parents": [],
                          "capability": request["standing"], "summary": f"produce {item} for research supply"}
     for item, demand in demands.items():
+        if item in RAW and not supports_production_target(item):
+            if research_supply_requests and item in research_supply_requests:
+                research_refusals[item] = {"state": "production_operation_unavailable"}
+            continue  # Keep unsupplied inputs in shortfalls without advertising a craft for them.
         # The tooling's stock_target is a network level (the mall's stock gate), not a delta: asking for the
         # bare shortage gated a drill cell at 4 while the network held 6 and the starter needed 8.
         have = int((stock or {}).get(item, 0))
