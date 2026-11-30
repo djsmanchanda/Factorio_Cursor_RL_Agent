@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -607,8 +608,9 @@ def test_coverage_waits_for_powered_source_before_next_ghost_hop(monkeypatch) ->
 
 
 def test_new_roboport_ghost_defers_before_a_second_unreachable_hop(monkeypatch) -> None:
-    """One submitted port is a construction wait, never permission to bulk-chain."""
+    """A fast runner yields a submitted port wave after a single native status read."""
     from orchestrator import construction_coverage
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
 
     source, first, second, target = (0.0, 0.0), (28.0, -35.0), (54.5, -70.5), (70.0, -90.0)
     monkeypatch.setattr(
@@ -618,7 +620,8 @@ def test_new_roboport_ghost_defers_before_a_second_unreachable_hop(monkeypatch) 
         construction_coverage.live_base, "nearest_roboport", lambda *_args: source,
     )
     monkeypatch.setattr(
-        construction_coverage.live_base, "entity_status_name", lambda *_args: "working",
+        construction_coverage.live_base, "entity_status_name",
+        lambda _c, _s, position: "working" if position == source else None,
     )
     monkeypatch.setattr(
         construction_coverage, "clear_chain_positions", lambda *_args, **_kwargs: [first, second],
@@ -629,9 +632,15 @@ def test_new_roboport_ghost_defers_before_a_second_unreachable_hop(monkeypatch) 
         lambda _c, _b, _s, plan, *_args, **_kwargs:
             submitted.append(plan["phases"][0]["actions"]) or {},
     )
-    monkeypatch.setattr(construction_coverage, "_await_built_status", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(construction_coverage, "time", SimpleNamespace(
+        monotonic=lambda: 0,
+        sleep=lambda _seconds: pytest.fail("fast construction must yield between decisions"),
+    ))
 
-    with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:
+    with (
+        use_session_config(OperationSessionConfig(fast_execution=True, game_speed=8)),
+        pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred,
+    ):
         construction_coverage.extend_roboport_coverage(
             object(), object(), "nauvis", "player", target, lambda _m: None,
             purpose="logistic",
