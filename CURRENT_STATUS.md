@@ -642,3 +642,7 @@ The default session now exposes committed footprints to every power bridge. Both
 ## 2026-11-30 23:59 IST — yield during managed starter retirement
 
 The sulfur replay closed after 308 decisions. It held C4 and C5, and the sulfur ownership trigger remained unexercised. One stone retirement spent 124.22 seconds across two accepted bot orders in the same decision. Revision `895603e0` yields while managed recovery is pending. All 125 focused tests and the fast gate passed. A fresh traced Miniship runner is checking native behavior. [Outcome and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-2359-ist--yield-while-bots-retire-the-starter)
+
+## 2026-12-01 00:05 IST — keep funded refinery growth selectable
+
+Seed 204101 cleared all 15 power pole footprints. The phase change removed its unfinished copper extension while the existing bill still held two splitters. Revision `51a14ab4` keeps the legal growth option visible once that bill is ready. The recorded menu replays, all 182 focused tests and the fast suite passed. A fresh Miniship diagnostic is queued behind the power cohort. [Handoff](docs/rl/Laya_Current_Handoff.md#2026-12-01-0005-ist--preserve-ready-refinery-work-across-phase-changes)
