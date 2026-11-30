@@ -80,6 +80,13 @@ def decode_record(data, name, episode_id):
             type(record.get('version')) is not int or record['version'] != 1
             or record.get('episode_id') != episode_id):
         raise ValueError('invocation episode mismatch')
+    waits = record.get('power_bridge_waits', [])
+    if not isinstance(waits, list) or any(
+            not isinstance(wait, dict) or not isinstance(wait.get('target'), list)
+            or len(wait['target']) != 2 or any(type(n) not in (int, float) for n in wait['target'])
+            or not isinstance(wait.get('plan_sha256'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', wait['plan_sha256']) for wait in waits):
+        raise ValueError('invalid power bridge wait identity')
     for entry in record['submissions']:
         if (not isinstance(entry, dict) or not isinstance(entry.get('authorization'), dict)
                 or not isinstance(entry.get('plan'), dict) or entry.get('dispatch') not in ('uncertain', 'returned')
@@ -201,6 +208,38 @@ class Invocations:
         record.setdefault('pipe_claim_retirement_authorizations', []).append(copy.deepcopy(proof))
         self.save(record)
         return True
+
+    @property
+    def capturing_submissions(self):
+        return self._selected_record.get() is not None
+
+    def record_power_bridge_wait(self, target, submitted_hash):
+        """Bind the acknowledged plan to the consumer that will retry it."""
+        record = self._selected_record.get()
+        record.setdefault('power_bridge_waits', []).append({
+            'target': list(target), 'plan_sha256': submitted_hash,
+        })
+        self.save(record)
+
+    def acknowledged_power_bridge_wait(self, surface, force, target):
+        self.require_clear()
+        candidates = []
+        for _, record, _ in self._record_cache.values():
+            if record['scope'] != {'surface': surface, 'force': force}:
+                continue
+            hashes = {wait['plan_sha256'] for wait in record.get('power_bridge_waits', ())
+                      if wait['target'] == list(target)}
+            if not hashes:
+                continue
+            for entry in record['submissions']:
+                if plan_sha256(entry['plan']) not in hashes:
+                    continue
+                report = entry.get('report') or self._report(entry['receipt'])
+                if acknowledged_layout(report):
+                    candidates.append((report['tick'], entry['plan']))
+        if candidates:
+            return max(candidates, key=lambda pair: pair[0])[1]
+        return None
 
     def _load_cached(self, path):
         stat = path.stat()

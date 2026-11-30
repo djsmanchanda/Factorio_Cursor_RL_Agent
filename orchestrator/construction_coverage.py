@@ -1356,6 +1356,32 @@ def _corridor_preference(placements: list[tuple[str, Point]]) -> tuple:
     return len(placements), land, placements
 
 
+def _resume_power_bridge(client, invocations, surface, force, target, emit):
+    """Read the previous bridge before its own ghosts can affect a new route."""
+    plan = invocations.acknowledged_power_bridge_wait(surface, force, target)
+    if plan is None:
+        return False
+    from orchestrator.operation_invocations import plan_sha256
+
+    placements = tuple(
+        (action['entity'], (action['position']['x'], action['position']['y']))
+        for phase in plan['phases'] for action in phase['actions']
+    )
+    states = live_base.construction_entity_states(client, surface, force, placements)
+    pending = [placement for placement, state in states.items() if state == 'pending']
+    if pending:
+        _await_bot_built_infrastructure(
+            client, surface, force, pending, emit, owner='power_bridge',
+            submitted_hash=plan_sha256(plan), yield_while_pending=True,
+        )
+    if 'unplaced' in states.values():
+        return False  # The remaining footprint needs a fresh route.
+    # A nearer pole can report generation even while the bridge is disconnected.
+    exact_pole = target if live_base.pole_network_id(client, surface, target) is not None else placements[-1][1]
+    generation = live_base.network_generation_kw(client, surface, force, exact_pole)
+    return generation is not None and generation > 0
+
+
 def extend_power(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     near_position: Point, emit: Callable[[str], None], *,
@@ -1391,6 +1417,13 @@ def extend_power(
     Mine-side smelting may supply its full cell from one perimeter substation
     when no ore-safe medium-pole hookup exists. Relays keep their usual tier.
     """
+    invocations = getattr(bridge, "operation_invocations", None)
+    resumable = getattr(invocations, "capturing_submissions", False)
+    if resumable and _powered_anchor is None and not _retried and _resume_power_bridge(
+        client, invocations, surface, force, near_position, emit,
+    ):
+        emit(f"  POWER BRIDGE VERIFIED: the acknowledged route now powers {near_position}")
+        return _power_extension_result(True, False, detailed=detailed)
     bridge_key = (surface, force)
     pending_since = _PENDING_POWER_BRIDGES.pop(bridge_key, None)
     waited_for_pending = pending_since is not None
@@ -1697,16 +1730,27 @@ def extend_power(
         for entity, (x, y) in zip(action_names, hops)
     ]
     plan = {"phases": [{"name": "power_bridge", "actions": actions}], "surface": surface, "force": force}
+    from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
+
+    submitted_hash = None
     try:
-        _submit(
+        report = _submit(
             client, bridge, surface, plan, "power_bridge", emit,
             require_funded=True,
         )
+        if resumable and acknowledged_layout(report):
+            submitted_hash = plan_sha256(plan)
         _await_bot_built_infrastructure(
             client, surface, force, tuple(zip(action_names, hops)), emit,
-            owner="power_bridge",
+            owner="power_bridge", submitted_hash=submitted_hash,
+            yield_while_pending=submitted_hash is not None,
         )
-    except StuckError as error:
+    except (StuckError, MaterialShortage) as error:
+        if submitted_hash is not None and error.code in {
+            "infrastructure_construction_wait", "construction_coverage_required", "material_shortage",
+        }:
+            invocations.record_power_bridge_wait(near_position, submitted_hash)
+            error.details["consumer_position"] = list(near_position)
         if (
             _retried
             or "occupied_by_different_entity" not in str(error)
