@@ -3005,6 +3005,33 @@ def chest_contents(client: RconClient, surface: str, position: Point) -> dict[st
     return {pair.split("=")[0]: int(pair.split("=")[1]) for pair in raw.split(",") if pair}
 
 
+def passive_provider_retirement_state(
+    client: RconClient, surface: str, force: str, position: Point,
+) -> str:
+    """Read an exact provider's inventory and deconstruction mark together.
+
+    `unknown` includes a missing entity or inventory. Exact absence is checked
+    separately by the retirement survey, which also detects wrong occupants.
+    """
+    x, y = position
+    lua = (
+        f"local s=game.surfaces[{lua_string(surface)}];"
+        f"local f=game.forces[{lua_string(force)}];"
+        "if not s or not f then rcon.print('unknown') return end;"
+        f"local p={{x={x},y={y}}};"
+        "for _,e in pairs(s.find_entities_filtered{name='passive-provider-chest',"
+        "position=p,radius=0.4,force=f}) do "
+        "if e.position.x==p.x and e.position.y==p.y then "
+        "if e.to_be_deconstructed() then rcon.print('ordered') return end;"
+        "local inv=e.get_inventory(defines.inventory.chest);"
+        "if inv and inv.valid then "
+        "rcon.print(inv.is_empty() and 'empty' or 'stocked') return end end end;"
+        "rcon.print('unknown')"
+    )
+    raw = _sc(client, lua)
+    return raw if raw in {"empty", "stocked", "ordered"} else "unknown"
+
+
 def teardown_storage_room(
     client: RconClient, surface: str, force: str,
     targets: Sequence[tuple[str, Point]],

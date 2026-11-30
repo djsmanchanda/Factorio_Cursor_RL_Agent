@@ -125,10 +125,12 @@ def test_retirement_rejects_a_different_live_occupant(monkeypatch) -> None:
         )
 
 
-def test_selected_starter_retirement_yields_after_one_bot_readback(monkeypatch):
-    from orchestrator import autonomous_builder as builder
+def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(monkeypatch):
+    from orchestrator import autonomous_builder as builder, session_semantics
+    from planners.bootstrap_smelting import retire_direct_smelter_plan
     from planners.smelter_block import refinery_interfaces
 
+    monkeypatch.setattr(session_semantics, "_operation_session_active", True)
     origin = (78.0, -95.0)
     provider = refinery_interfaces(6, origin_x=origin[0], origin_y=origin[1], variant="basic").provider
     state = SimpleNamespace(recipe="stone-brick", ore="stone", lifecycle_state="validating",
@@ -143,37 +145,96 @@ def test_selected_starter_retirement_yields_after_one_bot_readback(monkeypatch):
     monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
     monkeypatch.setattr(builder, "_measured_bootstrap_replacement_output", lambda *_: 1)
     monkeypatch.setattr(builder.live_base, "chest_contents", lambda *_: {"stone-brick": 1})
+    monkeypatch.setattr(builder.live_base, "pole_context", lambda *_: None)
     monkeypatch.setattr(builder, "_ensure_power_anchor_on_generated_network", lambda *_, **__: None)
-    monkeypatch.setattr(builder, "retire_direct_smelter_plan", lambda *_, **__: _plan())
     monkeypatch.setattr(builder, "_bring_modular_refinery_up",
                         lambda *_, **__: pytest.fail("repeated a selected retirement after first delivery"))
     monkeypatch.setattr(retirement.time, "sleep", lambda *_: pytest.fail("polled for bot deconstruction"))
     monkeypatch.setattr(retirement, "load_json", lambda report: report)
-    surveys = iter((
-        {(1.5, 2.5): {"name": "electric-furnace"}, (1.5, 5.5): {"name": "passive-provider-chest"}},
-        {(1.5, 2.5): {"name": "NONE"}, (1.5, 5.5): {"name": "passive-provider-chest"}},
-        {(1.5, 2.5): {"name": "NONE"}, (1.5, 5.5): {"name": "NONE"}},
-    ))
-    monkeypatch.setattr(retirement.live_base, "entity_signatures_at", lambda *_: next(surveys))
-    orders = []
+
+    chest_position = (54.5, -70.5)
+    chest_target = ("passive-provider-chest", chest_position)
+    plan = retire_direct_smelter_plan(
+        "stone-brick", "stone", (54.5, -64.5), "north", pole_side=-1, retain_provider=False,
+    )
+    entities = {(a["position"]["x"], a["position"]["y"]): a["entity"]
+                for a in plan["phases"][0]["actions"]}
+    machinery = {(name, position) for position, name in entities.items() if position != chest_position}
+    assert len(machinery) == 4 and entities[chest_position] == chest_target[0]
+    surveys = []
+    missing_readbacks = set()
+
+    def signatures(_client, _surface, _force, positions):
+        surveys.append(positions)
+        return {point: {"name": entities.get(point, "NONE")} for point in positions
+                if point not in missing_readbacks}
+
+    monkeypatch.setattr(retirement.live_base, "entity_signatures_at", signatures)
+    orders: list[set] = []
+    inventory_state = "stocked"
+
+    def read_provider(_client, surface, force, position):
+        assert (surface, force, position) == ("nauvis", "player", chest_position)
+        assert all(point not in entities for _, point in machinery)
+        return "ordered" if {chest_target} in orders else inventory_state
+
+    monkeypatch.setattr(retirement.live_base, "passive_provider_retirement_state", read_provider)
+    free_storage = 0
+
+    def storage_room(_client, _surface, _force, targets):
+        assert targets == (chest_target,)
+        return 1, free_storage
+
+    monkeypatch.setattr(retirement.live_base, "teardown_storage_room", storage_room)
 
     def submit(_approval, plan, **_scope):
-        orders.append(plan)
-        return {"actions": [{"status": "success"}, {"status": "success"}]}
+        orders.append({(a["name"], (a["position"]["x"], a["position"]["y"])) for a in plan["actions"]})
+        return {"actions": [{"status": "success"} for _ in plan["actions"]]}
 
     bridge = SimpleNamespace(operation_invocations=object(), execute_deconstruction=submit)
+
     def retire(client, bridge, surface, force, *_args, **_kwargs):
         state.lifecycle_state = "retiring"
         return builder._finish_direct_starter_retirement(client, bridge, surface, force, state, lambda _: None)
 
     monkeypatch.setattr(builder, "_retire_standing_bootstrap_cells", retire)
-    assert builder._reconcile_submitted_bootstrap_replacement(
-        object(), bridge, "nauvis", "player", state, lambda _: None, retirement_selected=True,
-    ) == provider
-    assert len(orders) == 1
-    assert state.lifecycle_state == "retiring"
-    assert builder._reconcile_submitted_bootstrap_replacement(
-        object(), bridge, "nauvis", "player", state, lambda _: None, retirement_selected=True,
-    ) == provider
-    assert len(orders) == 1
+
+    client = SimpleNamespace(command=lambda _cmd: "")
+
+    def reconcile():
+        with session_semantics.use_integrate_semantics():
+            assert builder._reconcile_submitted_bootstrap_replacement(
+                client, bridge, "nauvis", "player", state, lambda _: None, retirement_selected=True,
+            ) == provider
+        return state.lifecycle_state
+
+    assert reconcile() == "retiring"
+    assert len(surveys) == 2  # preflight and one native bot readback
+    assert orders == [machinery]
+
+    for _, point in machinery:
+        del entities[point]
+    assert reconcile() == "retiring"
+    assert reconcile() == "retiring"
+    assert orders == [machinery] and entities == {chest_position: chest_target[0]}
+
+    inventory_state = "unknown"
+    assert reconcile() == "retiring"
+    assert orders == [machinery]
+
+    inventory_state = "empty"
+    with pytest.raises(retirement.RecoverableRetirementStorageWait):
+        reconcile()
+    assert orders == [machinery]
+    free_storage = 1
+    assert reconcile() == "retiring"
+    assert reconcile() == "retiring"  # the native order survives a retry
+    assert orders == [machinery, {chest_target}]
+
+    del entities[chest_position]
+    missing_readbacks.add(chest_position)
+    assert reconcile() == "retiring"
+    missing_readbacks.clear()
+    assert reconcile() == "released"
     assert state.lifecycle_state == "released"
+    assert orders == [machinery, {chest_target}]

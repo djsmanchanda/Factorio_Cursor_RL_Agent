@@ -45,7 +45,10 @@ def _ledger(tmp_path: Path) -> BootstrapDistrictLedger:
         tmp_path / "script-output" / "factorio_cursor_rl", episode_id="episode-1",
         surface="nauvis", force="player", bootstrap_profile="reduced-v1",
     )
-    ledger.record_pioneer("iron-plate", "iron-ore", [_ghost("electric-furnace", 1.5, 5.5)])
+    ledger.record_pioneer(
+        "iron-plate", "iron-ore",
+        generate_direct_smelter("iron-plate", "iron-ore", (1.5, 2.5), "north")["phases"][0]["actions"],
+    )
     ledger.provision(
         "iron-plate",
         reservations={role: frozenset({(i, 10)}) for i, role in enumerate(sorted(REQUIRED_RESERVATION_ROLES))},
@@ -100,6 +103,8 @@ def _live(monkeypatch, world: _World, *, output: float = 1000.0) -> dict[str, in
     # Only one of the six replacement furnaces has produced: partial operation suffices.
     monkeypatch.setattr(builder.live_base, "progress_counters", lambda *_a, **_k: {(20.5, 30.5): output})
     monkeypatch.setattr(builder.live_base, "chest_contents", lambda *_a: {"iron-plate": 1})
+    monkeypatch.setattr(builder.live_base, "passive_provider_retirement_state",
+                        lambda *_a: "stocked" if world.chest_full else "empty")
     monkeypatch.setattr(builder.live_base, "bootstrap_cell_origins", lambda *_a, **_k: [])
     monkeypatch.setattr(builder.live_base, "teardown_storage_room", lambda *_a: (1, 5))
     monkeypatch.setattr(builder, "_retire_unused_starter_power_branch", lambda *_a: 0)
@@ -387,9 +392,8 @@ def test_laya_retire_starter_outside_an_operation_session_keeps_the_provider(tmp
 
 
 def test_laya_retire_starter_in_an_operation_session_returns_the_provider_chest(tmp_path, monkeypatch):
-    # Integrate's retire_starter returns the chest; nothing in a session reclaims a retained one.
     ledger, world = _reconcile_world(tmp_path, monkeypatch, session=True)
-    world.chest_full = False  # bots can take the chest with the machinery
+    world.chest_full = False
     session_semantics.enter_operation_session()
     try:
         result = _laya_retire_starter(world)
@@ -399,23 +403,34 @@ def test_laya_retire_starter_in_an_operation_session_returns_the_provider_chest(
     assert result == {"lifecycle": "released", "submitted": True}
     state = ledger.load("iron-plate")
     assert state.retained_providers == ()
-    assert any(CHEST in order for order in world.ordered)
+    assert len(world.ordered) == 2
+    assert CHEST not in world.ordered[0]
+    assert world.ordered[1] == {CHEST}
     assert _starter_chest() not in world.entities
 
 
-def test_selected_teardown_resumes_on_a_later_laya_operation(tmp_path, monkeypatch):
-    # retire_starter already decided and persisted the teardown; any later Laya pass may finish it.
+def test_selected_legacy_teardown_resumes_on_a_later_laya_operation(tmp_path, monkeypatch):
     ledger, world = _reconcile_world(tmp_path, monkeypatch, session=True)
+    # An older selected retirement stored pioneer ownership without geometry.
     ledger.mark_validating("iron-plate", 1)
-    ledger.mark_retiring(
-        "iron-plate",
-        starter_geometry={"drill_position": [1.5, 2.5], "output_direction": "north", "pole_side": 1},
-        retained_providers=[_starter_chest()],
-    )
+    ledger.mark_retiring("iron-plate")
+    world.entities.pop(STARTER.drill_position)
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter",
+                        lambda *_a: pytest.fail("partial teardown has no standing starter to survey"))
+    session_semantics.enter_operation_session()
+    try:
+        _reconcile(world, ledger)
+        pending = ledger.load("iron-plate")
+        assert pending.lifecycle_state == "retiring"
+        geometry = pending.starter_geometry
+        assert tuple(geometry["drill_position"]) in {
+            point for point, name in _starter_world().items() if name == "electric-mining-drill"
+        }
+        assert len(world.ordered) == 1 and CHEST not in world.ordered[0]
+        world.chest_full = False
+        _reconcile(world, ledger)
+        assert ledger.load("iron-plate").lifecycle_state == "released"
+    finally:
+        session_semantics.leave_operation_session()
 
-    _reconcile(world, ledger)
-
-    state = ledger.load("iron-plate")
-    assert state.lifecycle_state == "released"
-    assert state.retained_providers == (_starter_chest(),)
-    assert world.entities.get(_starter_chest()) == CHEST
+    assert world.ordered[1:] == [{CHEST}]

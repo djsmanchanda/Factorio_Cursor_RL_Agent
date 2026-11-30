@@ -15,7 +15,7 @@ from orchestrator.session_config import (
     scaled_wait_seconds,
 )
 from orchestrator.work_state import WorkStateSignal
-from tools.rcon_client import RconClient
+from tools.rcon_client import RconClient, RconError
 
 Point = tuple[float, float]
 
@@ -25,10 +25,9 @@ class RecoverableRetirementError(RuntimeError):
 
 
 class RecoverableRetirementPending(RecoverableRetirementError):
-    """Every order was accepted, but bots had not finished when the wait ended.
+    """Recovery must resume when bots, draining stock, or readback progresses.
 
-    The orders stay in the world, so a caller that persisted its exact targets
-    can resume by re-issuing the same orders later.
+    The exact targets and any existing orders remain available on retry.
     """
 
 
@@ -97,12 +96,15 @@ def _matching_actions(
         (float(action["position"]["x"]), float(action["position"]["y"]))
         for action in actions
     )
-    signatures = live_base.entity_signatures_at(
-        client, surface, force, positions,
-    )
+    try:
+        signatures = live_base.entity_signatures_at(client, surface, force, positions)
+    except (OSError, RconError, live_base.TelemetryError, ValueError) as error:
+        raise RecoverableRetirementPending("Exact retirement readback is unavailable") from error
     matching: list[dict] = []
     for action, position in zip(actions, positions, strict=True):
-        observed = signatures.get(position, {"name": "NONE"}).get("name")
+        observed = signatures.get(position, {}).get("name")
+        if not observed:
+            raise RecoverableRetirementPending(f"Exact retirement readback is missing at {position}")
         if observed == action["entity"]:
             matching.append(action)
         elif observed != "NONE":
@@ -125,16 +127,54 @@ def retire_entities_via_bots(
     timeout: float = 120.0,
     poll_seconds: float = 2.0,
     await_completion: bool = True,
+    wait_for_provider_drain: bool = False,
 ) -> int:
     """Order exact removals, with an optional wait for bot recovery."""
-    from orchestrator import session_semantics
     actions = _remove_actions(plan)
+    providers = tuple(
+        action for action in actions
+        if wait_for_provider_drain and action["entity"] == "passive-provider-chest"
+    )
+    machinery = tuple(action for action in actions if action not in providers)
+    removed = _retire_actions_via_bots(
+        client, bridge, surface, force, machinery, label, emit,
+        timeout, poll_seconds, await_completion,
+    )
+    # The upstream inserters must be absent before the provider can drain.
+    for provider in providers:
+        removed += _retire_actions_via_bots(
+            client, bridge, surface, force, (provider,), label, emit,
+            timeout, poll_seconds, await_completion, require_empty_provider=True,
+        )
+    return removed
+
+
+def _retire_actions_via_bots(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    actions: tuple[dict, ...], label: str, emit: Callable[[str], None],
+    timeout: float, poll_seconds: float, await_completion: bool,
+    *, require_empty_provider: bool = False,
+) -> int:
+    from orchestrator import session_semantics
+    if not actions:
+        return 0
     matching = _matching_actions(client, surface, force, actions)
     if not matching:
         return 0
-    if session_semantics.uses_main_behavior("storage_proven_teardown"):
-        # Operation-session semantics: integrate orders the teardown without a
-        # storage-room proof; the room wait is deterministic-loop behaviour.
+    if require_empty_provider:
+        position = (float(matching[0]["position"]["x"]), float(matching[0]["position"]["y"]))
+        try:
+            state = live_base.passive_provider_retirement_state(client, surface, force, position)
+        except (OSError, RconError, live_base.TelemetryError) as error:
+            raise RecoverableRetirementPending(f"{label} provider readback is unavailable") from error
+        if state == "stocked":
+            raise RecoverableRetirementPending(f"{label} provider at {position} is still draining")
+        if state == "ordered":
+            raise RecoverableRetirementPending(f"Construction bots are recovering {label} provider at {position}")
+        if state != "empty":
+            raise RecoverableRetirementPending(f"{label} provider readback is unknown at {position}")
+    if require_empty_provider or session_semantics.uses_main_behavior("storage_proven_teardown"):
+        # Even after its contents drain, the provider itself needs a return slot.
         require_teardown_storage_room(client, surface, force, tuple(
             (action["entity"], (float(action["position"]["x"]), float(action["position"]["y"])))
             for action in matching
