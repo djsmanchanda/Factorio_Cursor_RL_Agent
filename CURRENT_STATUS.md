@@ -622,3 +622,7 @@ Seed 204101's shared copper retry mistook a dispatched dedicated drill for a sha
 ## 2026-11-30 11:37 IST — protect reserved haul tiles during science siting
 
 Seed 204106's dedicated drill overlapped three tiles of its saved iron haul. Dedicated source siting and unfunded retries now honor those same-episode claims. The retained overlap reproduced offline. All 100 focused tests and the fast gate passed. Seed 204102's refinery power corridor still needs a verified route into its own reserved district. [Evidence and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-1137-ist--protect-the-shared-haul-from-dedicated-science-siting)
+
+## 2026-11-30 11:57 IST — protect the refinery corridor during power hookup
+
+The controller connects a verified owned refinery network from its perimeter. Seed 204102's simulated bridge crossed zero reserved tiles. All 156 focused tests and the fast gate passed. Three traced Miniship replays are queued behind physical cleanup of the five-run diagnostic. [Replay and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-1157-ist--route-refinery-power-through-the-owned-district-edge)
