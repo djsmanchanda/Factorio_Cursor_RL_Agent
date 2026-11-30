@@ -630,3 +630,11 @@ The controller connects a verified owned refinery network from its perimeter. Se
 ## 2026-11-30 21:24 IST — fix the stock-gate file fallback
 
 Two traced runs fenced later mutations when file fallback re-entered its own dispatch journal. Revision `88debf75` uses one journal boundary per command. All 70 focused tests and the fast gate passed. Both Miniship replays are running with Python traces and a 23:53:55 IST deadline. Native stock-gate dispatch verification is pending. [Evidence and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-2124-ist--fix-stock-gate-dispatch-and-start-two-traced-replays)
+
+## 2026-11-30 23:12 IST — verify stock-gate dispatch and test the next two fixes
+
+The completed Miniship replay recorded two successful cached stock-gate dispatches and later acknowledged construction. Both jobs released their slots and missed final C6. The opening oil fix passed 134 focused tests, and its native replay is running with Python tracing. The supplemental feed fix passed 63 focused tests. A separate paid comparison is testing one more electronic-circuit assembler on the existing feed. Both fast gates passed. Fresh disposable runners carry the Python changes. [Evidence and lifecycle](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/rl/Laya_Current_Handoff.md#2026-11-30-2312-ist--test-paid-electronic-circuit-delivery)
+
+## 2026-11-30 23:20 IST — prevent cross-district power collisions
+
+The default session now exposes committed footprints to every power bridge. Both recorded collision mechanisms reproduced offline and cleared in the regression. All 146 focused tests and the fast gate passed. Two traced Miniship replays use the change. The separate paid pair installed one more electronic-circuit assembler and made 93 additional advanced circuits and two additional productivity modules over its 21,600-tick window. Both arms gained 11.88 MP4 units. Both paid arms released their units, slots and sockets. [Evidence and lifecycle](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/rl/Laya_Current_Handoff.md#2026-11-30-2320-ist--preserve-refinery-footprints-and-close-the-paid-electronics-pair)
