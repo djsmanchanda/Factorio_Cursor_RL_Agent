@@ -123,3 +123,57 @@ def test_retirement_rejects_a_different_live_occupant(monkeypatch) -> None:
             object(), bridge, "nauvis", "player", _plan(),
             "iron_starter", lambda _m: None,
         )
+
+
+def test_selected_starter_retirement_yields_after_one_bot_readback(monkeypatch):
+    from orchestrator import autonomous_builder as builder
+    from planners.smelter_block import refinery_interfaces
+
+    origin = (78.0, -95.0)
+    provider = refinery_interfaces(6, origin_x=origin[0], origin_y=origin[1], variant="basic").provider
+    state = SimpleNamespace(recipe="stone-brick", ore="stone", lifecycle_state="validating",
+                            surface="nauvis", force="player",
+                            replacement_origin=origin, replacement_provider=provider,
+                            replacement_furnaces=6, transport_source=(70.5, -82.5),
+                            replacement_actions=(), transport_actions=(),
+                            starter_geometry={"drill_position": [54.5, -64.5],
+                                              "output_direction": "north", "pole_side": -1},
+                            retained_providers=())
+    ledger = SimpleNamespace(mark_released=lambda recipe: setattr(state, "lifecycle_state", "released"))
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
+    monkeypatch.setattr(builder, "_measured_bootstrap_replacement_output", lambda *_: 1)
+    monkeypatch.setattr(builder.live_base, "chest_contents", lambda *_: {"stone-brick": 1})
+    monkeypatch.setattr(builder, "_ensure_power_anchor_on_generated_network", lambda *_, **__: None)
+    monkeypatch.setattr(builder, "retire_direct_smelter_plan", lambda *_, **__: _plan())
+    monkeypatch.setattr(builder, "_bring_modular_refinery_up",
+                        lambda *_, **__: pytest.fail("repeated a selected retirement after first delivery"))
+    monkeypatch.setattr(retirement.time, "sleep", lambda *_: pytest.fail("polled for bot deconstruction"))
+    monkeypatch.setattr(retirement, "load_json", lambda report: report)
+    surveys = iter((
+        {(1.5, 2.5): {"name": "electric-furnace"}, (1.5, 5.5): {"name": "passive-provider-chest"}},
+        {(1.5, 2.5): {"name": "NONE"}, (1.5, 5.5): {"name": "passive-provider-chest"}},
+        {(1.5, 2.5): {"name": "NONE"}, (1.5, 5.5): {"name": "NONE"}},
+    ))
+    monkeypatch.setattr(retirement.live_base, "entity_signatures_at", lambda *_: next(surveys))
+    orders = []
+
+    def submit(_approval, plan, **_scope):
+        orders.append(plan)
+        return {"actions": [{"status": "success"}, {"status": "success"}]}
+
+    bridge = SimpleNamespace(operation_invocations=object(), execute_deconstruction=submit)
+    def retire(client, bridge, surface, force, *_args, **_kwargs):
+        state.lifecycle_state = "retiring"
+        return builder._finish_direct_starter_retirement(client, bridge, surface, force, state, lambda _: None)
+
+    monkeypatch.setattr(builder, "_retire_standing_bootstrap_cells", retire)
+    assert builder._reconcile_submitted_bootstrap_replacement(
+        object(), bridge, "nauvis", "player", state, lambda _: None, retirement_selected=True,
+    ) == provider
+    assert len(orders) == 1
+    assert state.lifecycle_state == "retiring"
+    assert builder._reconcile_submitted_bootstrap_replacement(
+        object(), bridge, "nauvis", "player", state, lambda _: None, retirement_selected=True,
+    ) == provider
+    assert len(orders) == 1
+    assert state.lifecycle_state == "released"

@@ -819,6 +819,12 @@ def _reconcile_submitted_bootstrap_replacement(
         f"BOOTSTRAP DISTRICT: reconciling submitted {state.recipe} replacement; "
         "checking construction, coverage, power, transport, and measured output"
     )
+    if retirement_selected and state.lifecycle_state == "retiring":
+        _retire_standing_bootstrap_cells(
+            client, bridge, surface, force, state.recipe, state.ore,
+            state.transport_source, emit, retirement_selected=True,
+        )
+        return state.replacement_provider
     if state.lifecycle_state in {"provisioning", "validating"}:
         if (
             _measured_bootstrap_replacement_output(client, surface, state.recipe, state) > 0
@@ -840,6 +846,8 @@ def _reconcile_submitted_bootstrap_replacement(
                 state.transport_source, emit,
                 retirement_selected=retirement_selected,
             )
+            if retirement_selected:
+                return state.replacement_provider
     _bring_modular_refinery_up(
         client, bridge, surface, force, state.recipe, plan,
         state.replacement_furnaces, state.replacement_origin, emit,
@@ -847,6 +855,10 @@ def _reconcile_submitted_bootstrap_replacement(
         variant="basic", vertical_mirror=vertical_mirror,
         retirement_selected=retirement_selected,
     )
+    if retirement_selected:
+        current = _bootstrap_state(state.recipe)
+        if current is not None and current.lifecycle_state in {"retiring", "released"}:
+            return state.replacement_provider
     _retire_standing_bootstrap_cells(
         client, bridge, surface, force, state.recipe, state.ore,
         state.transport_source, emit, retirement_selected=retirement_selected,
@@ -3039,6 +3051,7 @@ def _finish_direct_starter_retirement(
     try:
         retire_entities_via_bots(
             client, bridge, surface, force, plan, f"direct_{recipe}_starter", emit,
+            await_completion=getattr(bridge, "operation_invocations", None) is None,
         )
     except RecoverableRetirementStorageWait as error:
         # Keep the measured storage shortfall typed for the selected operation;

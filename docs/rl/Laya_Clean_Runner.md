@@ -200,6 +200,11 @@ foundation and extension capacity remains demand-driven. The policy chooses
 among these alternatives; pending lifecycle work has `goal_need=true` because
 it serves mission completion. Catalog weights and exploration are unchanged.
 
+Managed starter retirement in an operation session orders exact bot recovery
+and checks immediately for completion. A pending teardown yields the decision
+loop, and the selected operation rechecks persisted targets on a later pass.
+A district still requires observed absence before its lifecycle is released.
+
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation
 credits, foreign claims and missing items. Named prerequisites and selected bill
