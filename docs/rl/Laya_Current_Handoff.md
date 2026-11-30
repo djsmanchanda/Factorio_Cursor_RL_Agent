@@ -2,6 +2,12 @@
 
 # Laya current evidence index
 
+## 2026-11-30 11:57 IST — route refinery power through the owned district edge
+
+Revision `5cc50b92` connects the first refinery through an installed perimeter pole on the original anchor's native network. The bridge preserves the saved growth and haul claims, yields for pending owned poles, and verifies the original anchor against live generation after the connection. The seed 204102 offline replay used the recorded layout and simulated native surveys. It selected the owned pole at `(-59.5, -17.5)` and planned two big poles outside all 4,259 reserved tiles. All 156 focused tests and the fast gate passed. [Power replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/miniship-python-trace-20261130-110859/s204102-refinery-power-replay.json)
+
+Three fresh traced Miniship replays for seeds `204101, 204102, 204106` are frozen on the three routing fixes. They retain the starter, mods, policy and clock settings from the five-run diagnostic. The new unit is active and waiting for that cohort's physical cleanup before admission. The new deadline is 16:56:51 IST. Native verification needs the corresponding failure paths to be exercised again. [Frozen follow-up](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-route-fix-trace-3-20261130-115651/freeze.json) · [Status ledger](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-route-fix-trace-3-20261130-115651/job-status.json)
+
 ## 2026-11-30 11:37 IST — protect the shared haul from dedicated science siting
 
 On traced seed 204106, decision 55 saved the 132-action iron haul. Decision 76 acknowledged a dedicated drill at `(17.5, -4.5)` across three reserved haul tiles. Decision 77 mistook it for the shared source and decision 78 found the physical obstruction after returning to the original source. Dedicated feedstock placement now reads the scoped district ledger and rechecks unfunded drafts against newly reserved tiles before dispatch. The exact drill footprint was refused offline with the retained reservation. All 100 focused tests and the fast gate passed. The fix needs a fresh Miniship runner for native validation. [Recorded claims and replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/overhaul-20261129_helper_runs/miniship-python-trace-20261130-110859/district-placement-replay.json)
