@@ -2,6 +2,12 @@
 
 # Laya current evidence index
 
+## 2026-11-30 11:11 IST — launch five traced Miniship runs
+
+Five disposable C0 worlds are running on frozen `86f90079` with Python tracing and the same Factorio 2.1.25 starter, mods and dedicated-science variant. Seeds `204101, 204102, 204105, 204106, 204107` target policy and C6 routing, oil and plastic, ore readback, copper foundation retries, and science source ownership. All five produced live Python traces joined to a decision, operation invocation and native executor acknowledgement. Each has one read-only GPT-6.2 Sol observer assigned an initial diagnostic window of up to 15 minutes. The shared admission gate controls the cohort. Its hard deadline is 14:08:59 IST. The profiled replays diagnose execution on previously observed seeds. [Frozen inputs](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-python-trace-5-20261130-110859/freeze.json) · [Launch verification](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-python-trace-5-20261130-110859/python-trace-launch.json) · [Observer bindings](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-python-trace-5-20261130-110859/python-trace-observers.json)
+
+The fast gate passed. Tracing is enabled in the frozen process at startup. The existing mod receipts provide Lua executor evidence and separate native readback confirms installation or production. Starship has no role in these runs. Paid MP4 scaling and the six-machine gear study retain separate acceptance rules. [Trace format and join keys](Laya_Clean_Runner.md#operation-and-evidence)
+
 ## 2026-11-30 10:29 IST — route new Factorio work to Miniship
 
 Use Miniship for all new Factorio runs, retries, continuations and backfill until the operator explicitly restores Starship admissions. Starship had zero active and queued worlds at the switch. Its scheduler holds admissions at zero without expiry. The shared queue routes new cohorts to Miniship. Use Miniship's shared admission lock for the next paid C7/C8 circuit-feed trial. [Shared queue policy](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/laya-loop/queue.json)
