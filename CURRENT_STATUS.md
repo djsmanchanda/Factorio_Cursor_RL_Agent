@@ -626,3 +626,7 @@ Seed 204106's dedicated drill overlapped three tiles of its saved iron haul. Ded
 ## 2026-11-30 11:57 IST — protect the refinery corridor during power hookup
 
 The controller connects a verified owned refinery network from its perimeter. Seed 204102's simulated bridge crossed zero reserved tiles. All 156 focused tests and the fast gate passed. Three traced Miniship replays are queued behind physical cleanup of the five-run diagnostic. [Replay and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-1157-ist--route-refinery-power-through-the-owned-district-edge)
+
+## 2026-11-30 21:24 IST — fix the stock-gate file fallback
+
+Two traced runs fenced later mutations when file fallback re-entered its own dispatch journal. Revision `88debf75` uses one journal boundary per command. All 70 focused tests and the fast gate passed. Both Miniship replays are running with Python traces and a 23:53:55 IST deadline. Native stock-gate dispatch verification is pending. [Evidence and lifecycle](docs/rl/Laya_Current_Handoff.md#2026-11-30-2124-ist--fix-stock-gate-dispatch-and-start-two-traced-replays)
