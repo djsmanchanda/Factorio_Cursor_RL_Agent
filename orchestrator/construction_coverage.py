@@ -1364,6 +1364,7 @@ def extend_power(
     avoid_resources: bool = True,
     substation_loads: Sequence[tuple[Point, int]] = (),
     _retried: bool = False,
+    _powered_anchor: tuple[Point, str] | None = None,
 ) -> bool | PowerExtensionResult:
     """Connect `near_position` to a network that actually generates power.
 
@@ -1400,7 +1401,7 @@ def extend_power(
             consume_wait(f"power_bridge_settle@{near_position}")
             time.sleep(remaining)
     own_network = live_base.pole_network_id(client, surface, near_position)
-    target = live_base.nearest_powered_pole(
+    target = _powered_anchor or live_base.nearest_powered_pole(
         client, surface, force, near_position, exclude_network_id=own_network,
         avoid_resources=avoid_resources,
     )
@@ -1594,6 +1595,19 @@ def extend_power(
                 orthogonal=avoid_resources,
             )
     except ValueError as error:
+        source_tile = tuple(map(math.floor, target_position))
+        if _powered_anchor is None and source_tile in district_tiles:
+            alternate = live_base.nearest_powered_pole(
+                client, surface, force, near_position, exclude_network_id=own_network,
+                avoid_resources=avoid_resources, exclude_tiles=district_tiles,
+            )
+            if alternate is not None and alternate != target:
+                emit(f"  POWER ROUTE: retrying from {alternate[0]} outside district claims")
+                return extend_power(
+                    client, bridge, surface, force, near_position, emit,
+                    reserved_tiles=reserved_tiles, detailed=detailed, avoid_resources=avoid_resources,
+                    substation_loads=substation_loads, _retried=_retried, _powered_anchor=alternate,
+                )
         district_details = {"district_reserved_tiles": {
             recipe: len(tiles) for recipe, tiles in district_claims.items()
         }} if district_claims else {}

@@ -870,3 +870,42 @@ def test_extend_power_still_fails_a_dead_own_network_without_other_supply(monkey
         SimpleNamespace(), SimpleNamespace(), "nauvis", "player",
         (43.0, 35.0), lambda *_: None,
     ) is False
+
+
+def test_extend_power_retries_from_the_primary_grid_outside_a_reserved_district(monkeypatch, tmp_path):
+    import math
+    from orchestrator import construction_coverage as services
+    from orchestrator.bootstrap_district import BootstrapDistrictLedger
+    from planners.infrastructure_geometry import footprint_tile_indices
+
+    original, perimeter = (92.5, 23.5), (67.5, 19.5)
+    consumer = (78.5, 40.5)
+    district = {(x, y) for x in range(79, 105) for y in range(11, 33)}
+    ledger = BootstrapDistrictLedger(tmp_path, episode_id="seed-204106", surface="nauvis", force="player",
+                                     bootstrap_profile="reduced-v1")
+    monkeypatch.setattr(ledger, "planned_placement_tiles", lambda: {"copper-plate": district})
+    bridge = SimpleNamespace(episode_id=ledger.episode_id, bootstrap_districts=ledger)
+    lookups = []
+
+    def powered(_client, surface, force, near, *, exclude_network_id, avoid_resources, exclude_tiles=()):
+        assert (surface, force, near, exclude_network_id, avoid_resources) == ("nauvis", "player", consumer, None, True)
+        lookups.append(exclude_tiles)
+        return (perimeter if exclude_tiles else original, "medium-electric-pole")
+
+    monkeypatch.setattr(services.live_base, "nearest_powered_pole", powered)
+    monkeypatch.setattr(services.live_base, "pole_network_id", lambda *args: None)
+    monkeypatch.setattr(services.live_base, "entity_at", lambda *args: {"name": "assembling-machine-1"})
+    monkeypatch.setattr(services.live_base, "occupied_tiles", lambda *args, **kwargs: set())
+    monkeypatch.setattr(services.live_base, "network_generation_kw", lambda *args: 400)
+    monkeypatch.setattr(services, "_await_bot_built_infrastructure", lambda *args, **kwargs: None)
+    monkeypatch.setattr(services, "_PENDING_POWER_BRIDGES", {})
+    submitted = []
+    monkeypatch.setattr(services, "_submit", lambda _c, _b, _s, plan, *args, **kwargs: submitted.append(plan))
+    assert services.extend_power(object(), bridge, "nauvis", "player", consumer, lambda _: None)
+    assert lookups == [(), district]
+    plan, = submitted
+    points = [(action["position"]["x"], action["position"]["y"])
+              for action in plan["phases"][0]["actions"]]
+    assert points and all(footprint_tile_indices(point, 1).isdisjoint(district) for point in points)
+    chain = [perimeter, *points]
+    assert all(math.dist(left, right) <= 9 for left, right in zip(chain, chain[1:]))
