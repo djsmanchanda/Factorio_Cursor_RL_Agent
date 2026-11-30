@@ -29,6 +29,7 @@ from planners.resource_layouts import (
     generate_shared_belt_column_expansion,
     generate_direct_mining_to_chest,
     mine_substation_positions,
+    shared_belt_column_positions,
 )
 from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
 from planners.zoning_geometry import MINING_APRON_TILES, Rect
@@ -883,6 +884,23 @@ def buildable_batch_prefix_with_cause(
     return tuple(buildable), None
 
 
+def _buildable_straight_batch_prefix(
+    client: RconClient, surface: str, force: str, ore: str,
+    positions: tuple[Point, ...], *, belt_y: float, belt_type: str, belt_direction: str,
+) -> tuple[tuple[Point, ...], str | None]:
+    """Trim the drill prefix at the first incompatible collector footprint."""
+    prefix, stop = buildable_batch_prefix_with_cause(client, surface, ore, positions)
+    columns = [shared_belt_column_positions(x, belt_y) for x, _ in prefix[::2]]
+    blocked = live_base.blocked_collector_belt_tiles(
+        client, surface, force, [tile for column in columns for tile in column],
+        belt_type=belt_type, direction=belt_direction,
+    )
+    for index, column in enumerate(columns):
+        if not blocked.isdisjoint(column):
+            return prefix[:2 * index], "corridor_blocked"
+    return prefix, stop
+
+
 def complete_six_drill_prefix(positions: tuple[Point, ...]) -> tuple[Point, ...]:
     """Keep only complete six-drill modules from a buildable corridor.
 
@@ -1328,9 +1346,14 @@ def plan_local_extraction(
         # Grow the first collector whose verified corridor still builds a
         # whole module; an exhausted one records its limit and cause.
         for candidate in [mine for mine in mines if mine.row_capacity > mine.drill_count]:
-            prefix, stop = buildable_batch_prefix_with_cause(
-                client, surface, ore,
+            belt_direction = (
+                "east" if candidate.first_column_x is not None or candidate.expansion_step > 0
+                else "west"
+            )
+            prefix, stop = _buildable_straight_batch_prefix(
+                client, surface, force, ore,
                 extraction_capacity.phase_batch_positions(candidate, requested),
+                belt_y=candidate.shared_belt_y, belt_type=belt_type, belt_direction=belt_direction,
             )
             positions = complete_six_drill_prefix(prefix)
             if positions:
@@ -1355,7 +1378,7 @@ def plan_local_extraction(
             mine_origin = (drill_xs[0] - 1.5, active.shared_belt_y + 3.5)
             build_plan = generate_shared_belt_batch_expansion(
                 drill_xs, active.shared_belt_y, belt_type=belt_type,
-                belt_direction="east" if active.first_column_x is not None or active.expansion_step > 0 else "west",
+                belt_direction=belt_direction,
             )
             drill_count = len(positions)
             ore_output = active.haul_head or active.output

@@ -521,6 +521,11 @@ def generate_shared_belt_column_expansion(
     validate_build_plan(plan)
     return plan
 
+def shared_belt_column_positions(drill_x: float, belt_y: float) -> tuple[tuple[float, float], ...]:
+    """The three collector tiles assigned to one pair of drills."""
+    return tuple((drill_x + offset, belt_y) for offset in range(3))
+
+
 def generate_shared_belt_batch_expansion(
     drill_xs: list[float], shared_belt_y: float, *,
     belt_type: str = "transport-belt",
@@ -534,9 +539,8 @@ def generate_shared_belt_batch_expansion(
     if belt_direction not in {"east", "west"}:
         raise ValueError(f"Unknown belt direction: {belt_direction}")
     columns = sorted(set(drill_xs))
-    # Reserved corridors only ever grow EAST of the row, so each column's
-    # three belt tiles extend eastward from its centre; belt_direction is
-    # purely the flow the ore travels toward the haul head.
+    # Each column owns the three tiles starting at its centre, independently
+    # of the direction in which the corridor grows or the ore flows.
     plan = {"phases": [
         {"name": "shared_belt_batch_power", "actions": _mine_substation_actions(
             columns, shared_belt_y,
@@ -548,9 +552,9 @@ def generate_shared_belt_batch_expansion(
             for x in columns for dy, direction in ((-2, "south"), (2, "north"))
         ] + [
             {"action_type": "place_ghost", "entity": belt_type,
-             "position": {"x": x + offset, "y": shared_belt_y},
+             "position": {"x": x, "y": y},
              "direction": belt_direction}
-            for x in columns for offset in range(3)
+            for drill_x in columns for x, y in shared_belt_column_positions(drill_x, shared_belt_y)
         ]},
     ]}
     validate_build_plan(plan)
