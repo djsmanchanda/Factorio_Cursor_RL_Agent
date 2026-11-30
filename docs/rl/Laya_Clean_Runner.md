@@ -205,6 +205,11 @@ and checks immediately for completion. A pending teardown yields the decision
 loop, and the selected operation rechecks persisted targets on a later pass.
 A district still requires observed absence before its lifecycle is released.
 
+An existing refinery growth bill that the material ledger reports ready keeps
+its extension available across phase changes. The option records
+`reserved_growth_ready` and keeps its ordinary goal flag. The selected
+operation still rechecks the refinery, route and material allocation.
+
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation
 credits, foreign claims and missing items. Named prerequisites and selected bill
