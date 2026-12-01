@@ -1,84 +1,8 @@
 # Path: tests/test_zoning_allocation.py
 # Purpose: Pin deterministic block allocation, cell-scoped ore release, and separate mine/smelter placement.
 
-from __future__ import annotations
-
-from pathlib import Path
-
-
-from planners.land_value import (
-    DevelopmentMetrics,
-    LATE_GAME_SCIENCE_RATE_PER_TICK,
-)
-from planners.zoning import (
-    BLOCK_PITCH,
-    BLOCK_SIZE,
-    BlockGrid,
-    CellReleasePermit,
-    CompletedMigration,
-    LandClass,
-    OrePatch,
-    Rect,
-    evaluate_rezoning,
-    issue_cell_release_permit,
-    plan_extraction,
-)
-
-ROOT = Path(__file__).resolve().parents[1]
-
-# Cell (0, 0) is the 64x64 block Rect(0, 0, 64, 64),
-# and cell (1, 0) starts after its 16-tile corridor at x=80.
-GRID = BlockGrid(anchor=(0.0, 0.0))
-MATURE = DevelopmentMetrics(
-    required_sciences=("automation", "logistic"),
-    science_rates_per_tick={
-        "automation": LATE_GAME_SCIENCE_RATE_PER_TICK,
-        "logistic": LATE_GAME_SCIENCE_RATE_PER_TICK,
-    },
-    measurement_window_ticks=36_000,
-)
-
-# A patch small enough to sit entirely inside cell (0, 0)'s block.
-_PATCH_BOUNDS = Rect(4, 4, 24, 24)
-
-
-def _patch(
-    bounds: Rect = _PATCH_BOUNDS,
-    *,
-    amount: float = 1_000_000.0,
-    initial: float = 1_000_000.0,
-    tiles=None,
-) -> OrePatch:
-    return OrePatch(
-        resource="iron-ore",
-        bounds=bounds,
-        initial_amount=initial,
-        amount=amount,
-        ore_tiles=tiles,
-    )
-
-
-def _released(cell: tuple[int, int]) -> CellReleasePermit:
-    decision = evaluate_rezoning(
-        cell,
-        _patch(amount=0.0),
-        free_cells=20,
-        development=MATURE,
-    )
-    migration = CompletedMigration(
-        migration_id=f"migration-{cell}",
-        grid=GRID,
-        source_block_id=f"mine-{cell}",
-        target_block_id=f"shadow-{cell}",
-        source_cell=cell,
-        source_box=GRID.block_box(cell),
-        shadow_stable_ticks=3_600,
-        rail_connected=True,
-        traffic_diverted=True,
-        old_drained=True,
-        old_decommissioned=True,
-    )
-    return issue_cell_release_permit(decision, migration, released_tick=42_000)
+from planners.zoning import BLOCK_PITCH, BLOCK_SIZE, LandClass, Rect, plan_extraction
+from tests.support.zoning import GRID, ore_patch as _patch, released_cell as _released
 
 
 # --------------------------------------------------------------------------
