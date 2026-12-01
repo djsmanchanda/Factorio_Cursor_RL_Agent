@@ -3,43 +3,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from jsonschema import Draft7Validator
-
-from core.schema_validation import load_json, require_no_schema_errors
+from planners.city_planner.phases.result import PlanningPhaseResult, find_phase_decision
 
 
 @dataclass(frozen=True)
-class PhaseResult:
-    phase: str
-    decision: str
-    alternatives: List[str] = field(default_factory=list)
-    rationale: List[str] = field(default_factory=list)
-    constraints: List[str] = field(default_factory=list)
-
-    def to_dict(self) -> dict:
-        return {
-            "phase": self.phase,
-            "decision": self.decision,
-            "alternatives": list(self.alternatives),
-            "rationale": list(self.rationale),
-            "constraints": list(self.constraints),
-        }
-
-
-def _validate_phase_result(result: PhaseResult, schema_path: Path) -> None:
-    validator = Draft7Validator(load_json(schema_path))
-    require_no_schema_errors(validator.iter_errors(result.to_dict()), "Phase result")
-
-
-def _find_phase_decision(prior_results: List[dict], phase_name: str) -> Optional[str]:
-    for result in prior_results:
-        if result.get("phase") == phase_name:
-            return result.get("decision")
-    return None
+class PhaseResult(PlanningPhaseResult):
+    """Result of the block boundary definition phase."""
 
 
 def evaluate_block_boundary_definition(
@@ -52,8 +25,8 @@ def evaluate_block_boundary_definition(
     scope = capability_resolution.get("scope", "local")
     available = set(capability_resolution.get("available", []))
 
-    transport_decision = _find_phase_decision(prior_phase_results, "transport_strategy_selection")
-    interface_decision = _find_phase_decision(prior_phase_results, "interface_definition")
+    transport_decision = find_phase_decision(prior_phase_results, "transport_strategy_selection")
+    interface_decision = find_phase_decision(prior_phase_results, "interface_definition")
 
     if transport_decision is None:
         raise ValueError("Missing transport_strategy_selection phase result")
@@ -115,9 +88,5 @@ def evaluate_block_boundary_definition(
         constraints=constraints,
     )
 
-    if schema_path is None:
-        repo_root = Path(__file__).resolve().parents[3]
-        schema_path = repo_root / "schemas" / "phase_result.schema.json"
-
-    _validate_phase_result(result, schema_path)
+    result.validate(schema_path)
     return result

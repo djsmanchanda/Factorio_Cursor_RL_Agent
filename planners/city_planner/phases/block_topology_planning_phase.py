@@ -3,47 +3,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from jsonschema import Draft7Validator
-
-from core.schema_validation import load_json, require_no_schema_errors
+from planners.city_planner.phases.result import PlanningPhaseResult, find_phase_decision
 
 
 @dataclass(frozen=True)
-class PhaseResult:
-    phase: str
-    decision: str
-    alternatives: List[str] = field(default_factory=list)
-    rationale: List[str] = field(default_factory=list)
-    constraints: List[str] = field(default_factory=list)
+class PhaseResult(PlanningPhaseResult):
     topology: Optional[dict] = None
 
     def to_dict(self) -> dict:
-        payload = {
-            "phase": self.phase,
-            "decision": self.decision,
-            "alternatives": list(self.alternatives),
-            "rationale": list(self.rationale),
-            "constraints": list(self.constraints),
-        }
+        payload = super().to_dict()
         if self.topology is not None:
             payload["topology"] = self.topology
         return payload
-
-
-def _validate_phase_result(result: PhaseResult, schema_path: Path) -> None:
-    validator = Draft7Validator(load_json(schema_path))
-    require_no_schema_errors(validator.iter_errors(result.to_dict()), "Phase result")
-
-
-def _find_phase_decision(prior_results: List[dict], phase_name: str) -> Optional[str]:
-    for result in prior_results:
-        if result.get("phase") == phase_name:
-            return result.get("decision")
-    return None
 
 
 def _build_topology_from_metrics(metrics: dict) -> Dict[str, dict]:
@@ -83,9 +58,9 @@ def evaluate_block_topology_planning(
     scope = capability_resolution.get("scope", "local")
     available = set(capability_resolution.get("available", []))
 
-    boundary_decision = _find_phase_decision(prior_phase_results, "block_boundary_definition")
-    transport_decision = _find_phase_decision(prior_phase_results, "transport_strategy_selection")
-    interface_decision = _find_phase_decision(prior_phase_results, "interface_definition")
+    boundary_decision = find_phase_decision(prior_phase_results, "block_boundary_definition")
+    transport_decision = find_phase_decision(prior_phase_results, "transport_strategy_selection")
+    interface_decision = find_phase_decision(prior_phase_results, "interface_definition")
 
     if boundary_decision is None:
         raise ValueError("Missing block_boundary_definition phase result")
@@ -154,9 +129,5 @@ def evaluate_block_topology_planning(
         topology=topology,
     )
 
-    if schema_path is None:
-        repo_root = Path(__file__).resolve().parents[3]
-        schema_path = repo_root / "schemas" / "phase_result.schema.json"
-
-    _validate_phase_result(result, schema_path)
+    result.validate(schema_path)
     return result
