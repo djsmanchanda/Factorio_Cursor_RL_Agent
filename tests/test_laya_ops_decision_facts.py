@@ -154,6 +154,84 @@ def test_runner_records_current_refinery_status_for_extension(tmp_path):
     assert features["refinery_full_output_furnaces"] == 6
 
 
+def test_runner_links_a_retiring_provider_to_an_existing_paid_furnace_option(tmp_path):
+    plate = "stone-brick"
+    session, district, _ = _replacement_survey(tmp_path, plate, "stone")
+    ledger = BootstrapDistrictLedger(session.script_output, episode_id=session.episode_id,
+                                     surface="nauvis", force="player", bootstrap_profile="reduced-v1")
+    ledger.mark_validating(plate, 1)
+    ledger.mark_retiring(plate, starter_geometry={"drill_position": [54.5, -64.5],
+                                                 "output_direction": "north", "pole_side": 1})
+
+    class World:
+        root, tick = None, 374586
+
+        def query(self):
+            return {"tick": self.tick, "surface": "nauvis", "force": "player", "production": {},
+                    "consumption": {}, "machines": [],
+                    "networks": {"12": {"items": {plate: 87, "steel-plate": 10, "advanced-circuit": 5}}},
+                    "recipes": {"electric-furnace": {"ingredients": [
+                        {"name": plate, "amount": 10}, {"name": "steel-plate", "amount": 10},
+                        {"name": "advanced-circuit", "amount": 5}]}}}
+
+        def advance(self, ticks):
+            self.tick += ticks
+
+    world = World()
+    sample_tick = world.tick
+    queried = []
+
+    def command(text):
+        queried.append(text)
+        provider = {"observed": "passive-provider-chest", "ordered": False, "network_id": "12",
+                    "stock": {plate: 87}, "logistic_robots": 50, "targeted_pickups": []}
+        return json.dumps({"tick": sample_tick, "targets": {plate: [
+            {"observed": "NONE"} for _ in range(4)] + [provider]}})
+
+    session.client = SimpleNamespace(command=command)
+    assert session.starter_retirement_observations(dict(world.query(), force="foreign")) == {}
+    assert queried == []
+    assert session.starter_retirement_observations(dict(world.query(), tick=sample_tick + 1)) == {}
+    executions = []
+
+    def execute(operation, **params):
+        executions.append((operation, params))
+        return {"ok": False, "operation": operation, "params": params, "code": "temporary_mall_batch"}
+
+    adapter = SimpleNamespace(run=execute, close=lambda: None,
+                              starter_retirement_observations=session.starter_retirement_observations)
+    carried = [
+        {"ok": True, "operation": "starter", "params": {"recipe": item}}
+        for item in ("iron-plate", "copper-plate", plate)
+    ] + [
+        # The persisted retirement survives the missing foundation receipt.
+        {"ok": True, "operation": "mall_slot", "params": {"item": "iron-gear-wheel"}, "code": "producing"},
+        {"ok": False, "operation": "extend", "params": {"recipe": plate}, "code": "material_shortage",
+         "details": {"required": {"electric-furnace": 1}, "available": {}}},
+    ]
+
+    class Policy(GuidedPolicy):
+        def choose(self, state, menu):
+            consumer = next(o for o in menu["options"] if o["option_id"] == "op.produce.electric-furnace")
+            return {"option_id": consumer["option_id"], "need_id": consumer["need_id"], "probability": 1.0,
+                    "rules": [], "distribution": self.distribution(state, menu)}
+
+    run(world, Policy(1), session=adapter, carried=carried, decisions=1, measure_ticks=600, seed=1,
+        run_id="starter-provider", journal=tmp_path / "journal.jsonl")
+    row = json.loads((tmp_path / "decision-states.jsonl").read_text().splitlines()[0])
+    fact = row["state"]["observation_digest"]["starter_retirement"][plate]
+    assert fact["scope"]["district_id"] == district.district_id
+    assert fact["source_tick"] == sample_tick
+    assert fact["provider"]["stock"] == {plate: 87}
+    options = {o["option_id"]: o for o in row["options"]}
+    assert options[f"op.retire_starter.{plate}"]["features"]["starter_retirement_phase"] == "provider_stocked"
+    assert f"op.foundation.{plate}" not in options
+    assert options["op.produce.electric-furnace"]["features"]["retiring_starter_recipe_inputs"] == [plate]
+    assert executions == [("produce", {"item": "electric-furnace", "stock_target": 1})]
+    assert row["outcome"]["ok"] is False
+    assert ledger.load(plate).lifecycle_state == "retiring"
+
+
 def test_no_progress_counts_unchanged_blocked_outcomes_per_option_and_need():
     # next-s77510 decisions 291-293: circuit refused, then the drill refused twice with the same outcome.
     results = [DEFERRED, drill(1), {"ok": True, "operation": "wait", "params": {"ticks": 300}}, drill(2)]

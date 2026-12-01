@@ -764,6 +764,31 @@ class DeterministicSession:
             return {}
         return refinery_output_observations(facts, districts)
 
+    def starter_retirement_observations(self, facts: Mapping) -> dict:
+        """Read only the exact targets of retirements already selected in this episode."""
+        from orchestrator.recoverable_retirement import observe_retirement_targets
+
+        if ((facts.get("surface"), facts.get("force")) != (SURFACE, FORCE)
+                or type(facts.get("tick")) is not int):
+            return {}
+        ledger = BootstrapDistrictLedger(self.script_output, episode_id=self.episode_id,
+                                         surface=SURFACE, force=FORCE, bootstrap_profile=PROFILE)
+        try:
+            districts = {state.recipe: state for state in ledger.states()
+                         if state.lifecycle_state == "retiring" and state.starter_geometry is not None}
+        except (OSError, BootstrapLifecycleError):
+            return {}
+        observed = observe_retirement_targets(self.client, SURFACE, FORCE, {
+            recipe: ab.direct_starter_retirement_plan(state) for recipe, state in districts.items()
+        })
+        return {
+            recipe: {**row, "scope": {"episode_id": state.episode_id, "surface": state.surface,
+                                    "force": state.force, "district_id": state.district_id,
+                                    "district_revision": state.revision}}
+            for recipe, state in districts.items()
+            if (row := observed.get(recipe)) is not None and row["source_tick"] >= facts["tick"]
+        }
+
     def _query_live_bundle(
         self, *, oil_placements: Sequence[dict] = (), draw_items: Sequence[str] = (),
     ) -> dict | None:
