@@ -91,14 +91,19 @@ What a variant may change:
   `ops-ladder-post-ac-finite-batch-fast-loan` adds only `ops_fast_loan_poll`
   on top of `ops-ladder-post-ac-finite-batch` for single-factor stacking tests.
 - **`settings.ops_shared_intermediate_lines` ([treatment](ops-shared-intermediate-lines.json)).**
-  Adds a choice for a funded belt-fed row of six or more machines for eligible
-  single-input intermediates such as gears and cable. Planned and observed draw
-  for the same consumer count once. Repeated starvation must identify the same
-  missing input on the same installed consumer. The row prioritizes its onward
-  belt and makes surplus available to the construction mall through a provider.
-  Mall growth stays available while the row commissions. A matched trial should
-  measure actual deliveries to the downstream consumer and mall before shifting
-  production out of the mall.
+  Adds a choice for a funded belt-fed row for eligible single-input
+  intermediates such as gears and cable. The first row targets combined named
+  consumer demand with normal production headroom. Observed upstream capacity
+  and the supported belt lanes cap the offered size. The funded planner
+  rechecks the selected size, and a submitted plan keeps its original count
+  on retry. Planned and observed draw for the same consumer count once.
+  Repeated starvation must identify the same missing input on the same
+  installed consumer. The row prioritizes its onward belt and makes surplus
+  available to the construction mall through a provider. Mall growth stays
+  available while the row commissions. A matched trial should measure actual
+  deliveries to the downstream consumer and mall before shifting production
+  out of the mall. The separate fixed six-machine gear comparison retains its
+  explicit size and common iron-supply requirement.
 - **`settings.ops_conversion_input_resume` ([treatment](ops-ladder-post-ac-finite-batch-conversion-input-resume.json)).**
   Adds one setting to [standard post-AC finite batching](ops-ladder-post-ac-finite-batch.json)
   with identical guidance and sampler settings. Starship control seed 99408

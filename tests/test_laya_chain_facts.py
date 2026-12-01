@@ -163,23 +163,30 @@ def test_shared_candidates_gate_on_observed_upstream_furnace_capacity():
                             for ing, amt in zip(spec["ingredients"], spec["amounts"])],
         }
     board = {"needs": [{"item": "transport-belt", "goal_required_per_s": 5.0}]}
-    # 6 furnaces = 3.75/s < 18.0/s needed for 6-AM2 iron-gear-wheel -> gated on needs_extend.
+    # Six furnaces supply one gear assembler. Four cannot fully feed even one.
     furnaces_6 = [{"name": "electric-furnace", "recipe": "iron-plate", "unit_number": 100 + i,
                    "products_finished": 10, "status": "working"} for i in range(6)]
     gears_1 = [{"name": "assembling-machine-1", "recipe": "iron-gear-wheel", "unit_number": 1,
                 "products_finished": 10, "status": "working"}]
     facts_short = {"surface": "nauvis", "force": "player", "tick": 1000,
-                   "recipe_observations": recipes, "machines": furnaces_6 + gears_1}
+                   "recipe_observations": recipes, "machines": furnaces_6[:4] + gears_1}
     assert shared_intermediate_candidates(board, facts_short, None, [], {}, []) == {}
     blocks = shared_intermediate_upstream_blocks(board, facts_short, None, [], {}, [])
     assert blocks["iron-gear-wheel"]["reason"] == "needs_extend"
-    assert blocks["iron-gear-wheel"]["available_upstream_per_s"] == pytest.approx(3.75)
-    assert blocks["iron-gear-wheel"]["required_upstream_per_s"] == pytest.approx(18.0)
+    assert blocks["iron-gear-wheel"]["available_upstream_per_s"] == pytest.approx(2.5)
+    assert blocks["iron-gear-wheel"]["required_upstream_per_s"] == pytest.approx(3.0)
 
-    # 30 furnaces (working + full_output) = 18.75/s >= 18.0/s -> unblocked!
+    facts_partial = {**facts_short, "machines": furnaces_6 + gears_1}
+    partial = shared_intermediate_candidates(board, facts_partial, None, [], {}, [])["iron-gear-wheel"]
+    assert partial["minimum_machines"] == 1
+    assert partial["demand_target_machines"] == 3
+    assert partial["available_upstream_per_s"] == pytest.approx(3.75)
+
+    # Working and output-blocked furnaces can both support the full demand target.
     furnaces_30 = [{"name": "electric-furnace", "recipe": "iron-plate", "unit_number": 200 + i,
                     "products_finished": 10, "status": "full_output" if i < 10 else "working"} for i in range(30)]
     facts_ready = {**facts_short, "machines": furnaces_30 + gears_1}
     ready = shared_intermediate_candidates(board, facts_ready, None, [], {}, [])
     assert "iron-gear-wheel" in ready
+    assert ready["iron-gear-wheel"]["minimum_machines"] == 3
     assert ready["iron-gear-wheel"]["available_upstream_per_s"] == pytest.approx(18.75)
