@@ -3781,24 +3781,27 @@ def requester_logistic_groups(
     return tuple(group for group in raw.split("|") if group)
 
 
-def mall_gate_survey(
-    client: RconClient, surface: str, force: str, *, include_unconfigured=False, position: Point | None = None,
-) -> list[dict]:
-    """Read real assembler identity and simple logistic gates; never configure.
+def mall_gate_rows_lua(
+    force_filter: str, *, include_unconfigured: bool = False, position: Point | None = None,
+    bundled: bool = False,
+) -> str:
+    """Survey assembler gates into ``gates`` on the Lua surface ``s``.
 
-    Compound, quality-specific and circuit-controlled conditions are ineligible
-    for the stock-control slice. Missing/unsupported telemetry fails closed.
+    Bundled rows require a recipe and leave absent control behavior unknown.
     """
     location = "" if position is None else f",position={{{position[0]},{position[1]}}},radius=0.01"
-    lua = (
-        'local s=game.surfaces[' + json.dumps(surface) + '];local out={};'
+    recipe = 'r.name' if bundled else 'r and r.name or ""'
+    circuit_default = 'true' if bundled else 'b~=nil'
+    absent_gate = '' if bundled else 'if not b then row.gate=false end;'
+    return (
+        'local gates={};'
         'for _,e in pairs(s.find_entities_filtered{type="assembling-machine",force='
-        + json.dumps(force) + location + '}) do '
+        + force_filter + location + '}) do '
         'local r=e.get_recipe();local b=e.get_control_behavior();'
         'if r or ' + ('true' if include_unconfigured else 'false') + ' then '
-        'local row={entity=e.name,unit_number=e.unit_number,recipe=r and r.name or "",'
+        'local row={entity=e.name,unit_number=e.unit_number,recipe=' + recipe + ','
         'surface=s.name,force=e.force.name,position={e.position.x,e.position.y},'
-        'circuit_enabled=b~=nil};if not b then row.gate=false end;'
+        'circuit_enabled=' + circuit_default + '};' + absent_gate +
         'if b then local ok,v=pcall(function() return b.circuit_enable_disable end);'
         'if ok and type(v)=="boolean" then row.circuit_enabled=v end;'
         'if b.connect_to_logistic_network==false then row.gate=false end;'
@@ -3816,7 +3819,22 @@ def mall_gate_survey(
         'if section.valid and section.group and section.group~="" then groups[#groups+1]=section.group end end end;'
         'table.sort(groups);row.requesters[#row.requesters+1]={position=p,unit_number=chest.unit_number,'
         'force=chest.force.name,groups=groups} end end;'
-        'out[#out+1]=row end end;rcon.print(helpers.table_to_json(out))'
+        'gates[#gates+1]=row end end;'
+    )
+
+
+def mall_gate_survey(
+    client: RconClient, surface: str, force: str, *, include_unconfigured=False, position: Point | None = None,
+) -> list[dict]:
+    """Read real assembler identity and simple logistic gates; never configure.
+
+    Compound, quality-specific and circuit-controlled conditions are ineligible
+    for the stock-control slice. Missing/unsupported telemetry fails closed.
+    """
+    lua = (
+        'local s=game.surfaces[' + json.dumps(surface) + '];'
+        + mall_gate_rows_lua(json.dumps(force), include_unconfigured=include_unconfigured, position=position)
+        + 'rcon.print(helpers.table_to_json(gates))'
     )
     result = json.loads(_sc(client, lua))
     if result == {}:  # Factorio serializes an empty Lua table as an object.

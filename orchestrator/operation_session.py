@@ -770,8 +770,8 @@ class DeterministicSession:
         """Collect all per-decision read-only RCON surveys in a single Lua ``/sc`` call."""
         if not callable(getattr(self.client, "command", None)):
             return None
-        from orchestrator.live_base import lua_string, run_silent_command
-        from orchestrator.mall_bootstrap import _LOAN_PREFIX
+        from orchestrator.live_base import lua_string, mall_gate_rows_lua, run_silent_command
+        from orchestrator.mall_bootstrap import bootstrap_loan_rows_lua
 
         placements_json = json.dumps(list(oil_placements), separators=(",", ":"), allow_nan=False)
         draws_json = json.dumps(list(draw_items), separators=(",", ":"), allow_nan=False)
@@ -794,55 +794,10 @@ class DeterministicSession:
             "local items=g.ghost_prototype.items_to_place_this;local item=items and items[1];"
             "if item then ghosts[#ghosts+1]={g.ghost_name,g.position.x,g.position.y,item.name,item.count or 1} end end;"
             "out.ghosts=ghosts;"
-            "local gates={};"
-            "for _,e in pairs(s.find_entities_filtered{type='assembling-machine',force=f}) do "
-            "local r=e.get_recipe();local b=e.get_control_behavior();"
-            "if r then "
-            "local row={entity=e.name,unit_number=e.unit_number,recipe=r.name,"
-            "surface=s.name,force=e.force.name,position={e.position.x,e.position.y},circuit_enabled=true};"
-            "if b then local ok,v=pcall(function() return b.circuit_enable_disable end);"
-            "if ok and type(v)=='boolean' then row.circuit_enabled=v end;"
-            "if b.connect_to_logistic_network==false then row.gate=false end;"
-            "local c=b.logistic_condition;c=c and (c.condition or c);"
-            "if b.connect_to_logistic_network==true and c and c.first_signal and "
-            "(not c.first_signal.type or c.first_signal.type=='item') and "
-            "(not c.first_signal.quality or c.first_signal.quality=='normal') and "
-            "not c.second_signal and c.constant then "
-            "row.gate={signal=c.first_signal.name,comparator=c.comparator,constant=c.constant} end end;"
-            "row.requesters={};for _,dx in ipairs({-3,3}) do "
-            "local p={e.position.x+dx,e.position.y};"
-            "local chest=s.find_entities_filtered{position=p,radius=0.01,name='requester-chest',limit=1}[1];"
-            "if chest then local groups={};local sections=chest.get_logistic_sections();"
-            "if sections then for _,section in pairs(sections.sections) do "
-            "if section.valid and section.group and section.group~='' then groups[#groups+1]=section.group end end end;"
-            "table.sort(groups);row.requesters[#row.requesters+1]={position=p,unit_number=chest.unit_number,"
-            "force=chest.force.name,groups=groups} end end;"
-            "gates[#gates+1]=row end end;"
-            "out.mall_gates=gates;"
-            "local status_names={};for k,v in pairs(defines.entity_status) do status_names[v]=k end;"
-            "local function machine_at(x,y) local e=s.find_entities_filtered{position={x,y},"
-            "radius=0.01,force=f,type='assembling-machine',limit=1}[1] "
-            "or s.find_entities_filtered{position={x,y},radius=0.4,force=f,limit=1}[1];"
-            "if not e then return '-', 'missing', nil end;"
-            "local ok,r=pcall(function() return e.get_recipe() end);"
-            "local name=e.type=='entity-ghost' and e.ghost_name or e.name;"
-            "local st=status_names[e.status] or 'unknown';local n=nil;"
-            "local ok1,x1=pcall(function() return e.products_finished end);if ok1 and x1 then n=x1*1000 end;"
-            "local ok2,y1=pcall(function() return e.mining_progress end);if ok2 and y1 then n=(n or 0)+y1 end;"
-            "local ok3,z1=pcall(function() return e.crafting_progress end);if ok3 and z1 then n=(n or 0)+z1 end;"
-            "return name..','..(ok and r and r.name or '-')..','..(e.unit_number or '-'), st, n end;"
-            f"local loans={{}};local prefix={lua_string(_LOAN_PREFIX)};"
-            "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
-            "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
-            "if ok and sections then for _,section in pairs(sections.sections) do "
-            "local g=section.group or '';if string.sub(g,1,#prefix)==prefix then "
-            "local slot=section.get_slot(1);"
-            "local ls,lst,lp=machine_at(c.position.x-3,c.position.y);"
-            "local rs,rst,rp=machine_at(c.position.x+3,c.position.y);"
-            "loans[#loans+1]={raw=g..'|'..c.position.x..'|'..c.position.y..'|'..ls..'|'..rs..'|'.."
-            "(slot and slot.value and 'active' or 'releasing')..'|'..(c.unit_number or '-'),"
-            "ls=lst,lp=lp,rs=rst,rp=rp,x=c.position.x,y=c.position.y} end end end end;"
-            "out.loans=loans;"
+            + mall_gate_rows_lua("f", bundled=True)
+            + "out.mall_gates=gates;"
+            + bootstrap_loan_rows_lua(include_health=True)
+            + "out.loans=loans;"
             f"local oil_req=helpers.json_to_table({lua_string(placements_json)});"
             "if oil_req and #oil_req>0 then local oil_states={};"
             "for _,a in ipairs(oil_req) do local p={x=a.x,y=a.y};local state='unplaced';"
@@ -888,7 +843,7 @@ class DeterministicSession:
         return parsed
 
     def _loans_and_health_from_bundle(self, bundle: Mapping) -> tuple[tuple, dict, dict, str]:
-        from orchestrator.mall_bootstrap import _ASSEMBLER_TIERS, MallBootstrapLoan, parse_bootstrap_loan_group
+        from orchestrator.mall_bootstrap import MallBootstrapLoan, parse_bootstrap_loan_record
 
         loans: list[MallBootstrapLoan] = []
         statuses: dict[tuple[float, float], str] = {}
@@ -897,55 +852,13 @@ class DeterministicSession:
         for row in bundle.get("loans") or ():
             record = row["raw"]
             raw_entries.append(record)
-            parts = record.split("|")
-            group, raw_x, raw_y, left_state, right_state = parts[:5]
-            releasing = len(parts) > 5 and parts[5] == "releasing"
-
-            def _parse_side_state(state: str) -> tuple[str, str, int | None]:
-                if "," in state:
-                    machine, recipe, *units = state.split(",", 2)
-                    if machine in _ASSEMBLER_TIERS:
-                        unit = int(units[0]) if units and units[0].isdigit() else None
-                        return machine, recipe, unit
-                    return "assembling-machine-1", recipe, None
-                return "assembling-machine-1", state, None
-
-            left_machine, left_recipe, left_unit = _parse_side_state(left_state)
-            right_machine, right_recipe, right_unit = _parse_side_state(right_state)
-            parsed = parse_bootstrap_loan_group(group)
-            if parsed is None:
+            loan = parse_bootstrap_loan_record(record)
+            if loan is None:
                 continue
-            (
-                original, target, count, spare, side, step, step_target, baseline,
-                required, minimum, completed,
-            ) = parsed
-            current = left_recipe if side == "left" else right_recipe
-            if releasing and current not in {"-", original, step or target}:
-                continue
-            loan = MallBootstrapLoan(
-                original_recipe=original,
-                target_item=target,
-                target_count=count,
-                spare_target_count=spare,
-                side=side,
-                requester_position=(float(raw_x), float(raw_y)),
-                current_recipe=current,
-                step_recipe=step,
-                step_target_count=step_target,
-                step_baseline_finished=baseline,
-                step_required_crafts=required,
-                step_minimum_crafts=minimum,
-                completed_step_targets=completed,
-                machine_name=left_machine if side == "left" else right_machine,
-                releasing=releasing,
-                observed_group=group,
-                machine_unit=left_unit if side == "left" else right_unit,
-                requester_unit=int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
-            )
             loans.append(loan)
             pos = loan.machine_position
-            statuses[pos] = row["ls"] if side == "left" else row["rs"]
-            prog = row["lp"] if side == "left" else row["rp"]
+            statuses[pos] = row["ls"] if loan.side == "left" else row["rs"]
+            prog = row["lp"] if loan.side == "left" else row["rp"]
             if prog is not None:
                 counters[pos] = float(prog)
         return tuple(loans), statuses, counters, ";".join(raw_entries)
