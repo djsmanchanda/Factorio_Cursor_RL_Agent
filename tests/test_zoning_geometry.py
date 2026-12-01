@@ -17,25 +17,7 @@ from planners.zoning import (
     classify_land,
     ore_coverage,
 )
-
-GRID = BlockGrid(anchor=(0.0, 0.0))
-_PATCH_BOUNDS = Rect(4, 4, 24, 24)
-
-
-def _patch(
-    bounds: Rect = _PATCH_BOUNDS,
-    *,
-    amount: float = 1_000_000.0,
-    initial: float = 1_000_000.0,
-    tiles=None,
-) -> OrePatch:
-    return OrePatch(
-        resource="iron-ore",
-        bounds=bounds,
-        initial_amount=initial,
-        amount=amount,
-        ore_tiles=tiles,
-    )
+from tests.support.zoning import GRID, ore_patch as _patch
 
 
 def test_rect_tiles_and_tile_area_agree_on_fractional_boxes():

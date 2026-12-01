@@ -4,7 +4,6 @@
 
 from planners.land_value import DevelopmentMetrics, LATE_GAME_SCIENCE_RATE_PER_TICK
 from planners.zoning import (
-    BlockGrid,
     CompletedMigration,
     LandClass,
     MigrationPhase,
@@ -17,17 +16,13 @@ from planners.zoning import (
     issue_cell_release_permit,
     link_cost,
 )
+from tests.support.zoning import GRID, ore_patch as _patch
 
-GRID = BlockGrid(anchor=(0.0, 0.0))
 MATURE = DevelopmentMetrics(
     required_sciences=("automation",),
     science_rates_per_tick={"automation": LATE_GAME_SCIENCE_RATE_PER_TICK},
     measurement_window_ticks=36_000,
 )
-
-
-def _patch(bounds=Rect(4, 4, 24, 24)):
-    return OrePatch("iron-ore", bounds, 1_000_000.0, 1_000_000.0)
 
 
 def _permit(cell):
