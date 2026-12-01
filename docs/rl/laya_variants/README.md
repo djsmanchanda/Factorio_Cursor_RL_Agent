@@ -3,6 +3,14 @@
 
 A variant is one small, recorded tweak to what Laya reads or how it runs,
 tested against the current workflow (the baseline) on the same seeds.
+For a comparison with several variations, use about ten matched seeds by
+default. Run every variation and one common control on each seed, with the
+starting save, runtime, observation window and other inputs matched outside
+the declared variation.
+Reuse that seed's single control result in every variation comparison. Three
+variations on ten seeds therefore require 40 jobs. When the user asks for
+helpers, cover the same selected seed in every variation and in control.
+
 Format and fields: `training/laya_variants.py`. Runner: `tools/laya_experiment.py`.
 Adopted, null and superseded variants live in [`archive/`](archive/README.md) with their verdicts.
 
@@ -290,8 +298,8 @@ replaced so simultaneous episode startup cannot read a partial file.
 
 Matched cohorts run under `tools/run_laya_batch.py` with a fixed worker pool
 and the shared host admission gate described in [the scheduler runbook](../Laya_Host_Scheduler.md).
-Full-cohort size scales with arm count, validation set included (user,
-2026-11-27): **2 arms → 120, 3 → 150, 4 → 180, 5 → 200** jobs. Run an 18–20 job
+For a separately planned full cohort, size scales with arm count, including
+validation (user, 2026-11-27): **2 arms → 120, 3 → 150, 4 → 180, 5 → 200** jobs. Run an 18–20 job
 validation stage first (3 arms: 18 validation + 132 continuation) to catch
 major regressions or unseen bugs, then the continuation once it clears. The
 table and split live in `COHORT_SIZE_BY_ARMS` / `cohort_size_rule()` in

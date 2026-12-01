@@ -202,11 +202,21 @@ and refreshed batch hash, then resume its frozen supervisor with `--resume`
 behind unchanged dependencies. Both matched arms receive the same new budget.
 This is a recorded new contract before first admission, not a hot extension.
 
+## Matched multi-variation comparisons (2026-12-01)
+
+Use about ten matched seeds by default. For each seed, schedule one job per
+variation and exactly one common control job. Hold the save, runtime, policy
+seed and time budget matched across arms outside the variation under test.
+Use the shared control result for every treatment on that seed. Three
+variations require 40 jobs on ten seeds. When the user requests helpers,
+select the seed first and give its control and every treatment helper coverage.
+
 ## Full-cohort size by arm count (2026-11-27)
 
-The user-selected full-cohort size scales with arm count, validation set
-included. The single machine-readable source is `COHORT_SIZE_BY_ARMS` in
-`tools/laya_regression_scheduler.py`; `cohort_size_rule()` derives the split
+For a separately planned full cohort, the user-selected size scales with arm
+count, validation set included. The machine-readable source is
+`COHORT_SIZE_BY_ARMS` in `tools/laya_regression_scheduler.py`.
+`cohort_size_rule()` derives the split
 and every freeze records it as `cohort_size_rule` in `freeze.json`. The table
 and the staged validation/continuation split apply to measurement and
 saved-world cohorts; `mixed-start-v1` keeps its existing 120–150 job band.
