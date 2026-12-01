@@ -248,6 +248,29 @@ def test_oil_packet_retry_asks_only_for_remaining_transferable_items(monkeypatch
     assert submitted == ["chemical_test"]  # Existing plan still goes through normal submission/validation.
 
 
+def test_transaction_survey_leaves_the_live_ledger_unbalanced(tmp_path, monkeypatch):
+    from orchestrator import autonomous_builder as ab, live_base
+    from orchestrator.material_reservations import MaterialReservationLedger
+    from training.laya_ops import DeterministicSession
+
+    session = object.__new__(DeterministicSession)
+    session.bridge, session.client = _bridge(tmp_path), object()
+    OilTransactionStore.for_bridge(session.bridge, "nauvis", "player").save(_intent(), complete=False)
+    ledger = MaterialReservationLedger(session.bridge.script_output, episode_id=session.bridge.episode_id,
+                                       surface="nauvis", force="player")
+    ledger.declare("other", {"pipe": 40}, {"pipe": 30})
+    monkeypatch.setattr(ab, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    monkeypatch.setattr(live_base, "plan_construction_status", lambda *a: {"remaining": {"pipe": 1}, "unplaced": {"pipe": 1}})
+    monkeypatch.setattr(live_base, "transferable_items", lambda *a: {"pipe": 32})
+    monkeypatch.setattr(live_base, "pending_construction_items", lambda *a, **kw: {})
+    for bundle in (None, {"transferable": {"pipe": 32}, "ghosts": [], "oil_states": ["unplaced"]}):
+        monkeypatch.setattr(session, "_query_live_bundle", lambda **kw: bundle)
+        facts = session.material_transactions()["opening_oil"]
+        assert facts["available_to_owner"] == {"pipe": 0}
+        assert facts["packets_pending"] == ["chemical_test"]
+        assert ledger.projects["other"].reserved == {"pipe": 30}
+
+
 def test_session_retains_an_unreadable_transaction_as_unknown(tmp_path):
     from training.laya_ops import DeterministicSession
     session = object.__new__(DeterministicSession)
