@@ -211,6 +211,18 @@ teardown yields the decision loop, and a later pass rechecks the persisted
 targets and any outstanding provider order. Release requires native absence
 of all targets, including the provider.
 
+For an exact retirement already in progress, the decision record includes the
+count of remaining machinery and the provider's position, contents, logistic
+network, robot count and assigned pickup counts from one native tick. The
+retirement choice shows when the provider is stocked, when a retry can check
+storage for an empty provider, and when a retry can reconcile observed absence.
+This also lets the runner offer reconciliation if the earlier foundation
+receipt is missing. Existing production choices expose direct ingredient
+matches when the stocked provider has logistic coverage and robots. An active
+loan uses its observed step bill for that match. These facts identify possible
+uses for retained stock. Delivery, crafting and teardown still need their
+ordinary execution and readbacks.
+
 An active refinery growth bill that the material ledger reports ready keeps
 its extension available across phase changes. The same applies to a ready
 ore-mine bill when that plate's latest extension reported a shortage for that

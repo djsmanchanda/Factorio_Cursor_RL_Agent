@@ -724,6 +724,51 @@ def add_consumer_options(menu: dict, facts: Mapping, results: list[dict], econom
     return menu
 
 
+def add_starter_retirement_facts(menu: dict, retirements: Mapping, recipes: Mapping) -> None:
+    """Surface the current retry stage and mark existing choices that use stocked ingredients."""
+    if not retirements:
+        return
+    stocked = set()
+    for recipe, fact in retirements.items():
+        provider = fact.get("provider") or {}
+        if (fact["phase"] == "provider_stocked" and provider.get("logistic_coverage") is True
+                and (provider.get("logistic_robots") or 0) > 0
+                and (provider.get("stock") or {}).get(recipe, 0) > 0):
+            stocked.add(recipe)
+    for option in menu["options"]:
+        item = option.get("product")
+        if option["family"] == "retire_starter" and item in retirements:
+            fact = retirements[item]
+            phase = fact["phase"]
+            option["features"]["starter_retirement_phase"] = phase
+            if phase == "provider_stocked":
+                provider = fact["provider"]
+                held = provider["stock"]
+                stock = ", ".join(f"{n} {name}" for name, n in sorted(held.items()))
+                service = ""
+                if provider["logistic_coverage"] is False:
+                    service = ", outside logistic coverage"
+                elif provider["logistic_robots"] == 0:
+                    service = ", no logistic robots in network"
+                option["summary"] += f" (provider holds {stock}{service})"
+            elif phase == "provider_empty":
+                option["summary"] += " (provider empty, check recovery storage)"
+            elif phase == "targets_absent":
+                option["summary"] += " (reconcile observed absence)"
+        if option["family"] not in {"produce", "production_service"} or not stocked:
+            continue
+        preview = option.get("operation_preview") or {}
+        loan = preview.get("active_loan") or {}
+        if loan:
+            ingredient_items = (preview.get("ingredient_bill") or {}).get("items") or {}
+        else:
+            ingredient_items = {row["name"] for row in (recipes.get(item) or {}).get("ingredients", ())
+                                if row.get("type", "item") == "item" and row.get("name")}
+        inputs = sorted(stocked.intersection(ingredient_items))
+        if inputs:
+            option["features"]["retiring_starter_recipe_inputs"] = inputs
+
+
 def add_production_service_options(menu: dict, board: Mapping, facts: Mapping) -> dict:
     from planners.recipe_data import LINE_RECIPES
     from planners.fluid_layouts import FLUID_RECIPES
@@ -1270,6 +1315,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     scale_oil: bool = False, force_extend: bool = False,
                     construction_projects: Mapping | None = None,
                     refinery_outputs: Mapping | None = None,
+                    starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
                     construction_networks: Mapping | None = None,
                     imported_mall_observed: bool = False) -> dict:
@@ -1354,6 +1400,9 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
                  "foundation": ("extend",) + (() if plate in retired_plates else ("retire_starter",))}[stages.get(plate, "none")]
+        if plate in (starter_retirements or {}) and "retire_starter" not in legal:
+            # A selected teardown can survive a runner that lost its earlier foundation receipts.
+            legal = tuple(operation for operation in legal if operation == "extend") + ("retire_starter",)
         growth_owners = [f"prepare_{plate}_refinery_growth"]
         mine_owner = f"mining_{ore}"
         last_extend = last_all_by_key.get(("extend", plate), {})
@@ -2226,6 +2275,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             supply_report, supply_requests = research_supply_deficits(research, facts, objective, measurement)
         refinery_outputs = (session.refinery_output_observations(facts)
                             if hasattr(session, "refinery_output_observations") else None)
+        retirements = (session.starter_retirement_observations(facts)
+                       if hasattr(session, "starter_retirement_observations") else {})
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -2237,6 +2288,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
                                               construction_projects=economics.get("projects"),
                                               refinery_outputs=refinery_outputs,
+                                              starter_retirements=retirements,
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
                                                   if settings.ops_supply_construction_ghosts else None),
@@ -2302,6 +2354,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             menu = without_families(menu, FAMILIES)
         if settings.ops_hard_filter_terminal_extension_block:
             menu = apply_terminal_extension_filter(menu, enabled=True, emit=emit)
+        add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
         compact = compact_status(board)
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
@@ -2317,6 +2370,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                  "observation_digest": {"factory_status": compact, "mission_phase": phase["phase_id"],
                                         "advanced_circuit_consumer": consumer_fact,
                                         "mall_economics": economics,
+                                        **({"starter_retirement": retirements} if retirements else {}),
                                         "transactions": (economics or {}).get("transactions", {}),
                                         "saved_world": {"provider_stock": {"network": stock},
                                                         "source_networks": facts.get("networks", {}),

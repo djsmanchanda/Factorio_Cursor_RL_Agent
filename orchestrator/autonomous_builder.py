@@ -3045,6 +3045,18 @@ def _retire_standing_bootstrap_cells(
     return removed
 
 
+def direct_starter_retirement_plan(lifecycle: BootstrapDistrictState) -> dict:
+    """Regenerate the exact targets from the persisted retirement intent."""
+    geometry = lifecycle.starter_geometry
+    assert geometry is not None
+    x, y = geometry["drill_position"]
+    return retire_direct_smelter_plan(
+        lifecycle.recipe, lifecycle.ore, (float(x), float(y)),
+        str(geometry["output_direction"]), pole_side=int(geometry["pole_side"]),
+        retain_provider=bool(lifecycle.retained_providers),
+    )
+
+
 def _finish_direct_starter_retirement(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     lifecycle: BootstrapDistrictState, emit: Callable[[str], None],
@@ -3060,10 +3072,7 @@ def _finish_direct_starter_retirement(
     drill = (float(geometry["drill_position"][0]), float(geometry["drill_position"][1]))
     direction, pole_side = str(geometry["output_direction"]), int(geometry["pole_side"])
     # Restart-safe: the persisted lifecycle says whether a provider was retained.
-    plan = retire_direct_smelter_plan(
-        recipe, ore, drill, direction, pole_side=pole_side,
-        retain_provider=bool(lifecycle.retained_providers),
-    )
+    plan = direct_starter_retirement_plan(lifecycle)
     plan["surface"], plan["force"] = surface, force
     try:
         retire_entities_via_bots(

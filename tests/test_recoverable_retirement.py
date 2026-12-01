@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -127,9 +128,10 @@ def test_retirement_rejects_a_different_live_occupant(monkeypatch) -> None:
 
 def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(monkeypatch):
     from orchestrator import autonomous_builder as builder, session_semantics
-    from planners.bootstrap_smelting import retire_direct_smelter_plan
     from planners.smelter_block import refinery_interfaces
 
+    # Seed 204105: four acknowledged machinery targets and a stocked provider
+    # at (54.5, -70.5). Quantities and bot pickups are synthetic test inputs.
     monkeypatch.setattr(session_semantics, "_operation_session_active", True)
     origin = (78.0, -95.0)
     provider = refinery_interfaces(6, origin_x=origin[0], origin_y=origin[1], variant="basic").provider
@@ -139,7 +141,7 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
                             replacement_furnaces=6, transport_source=(70.5, -82.5),
                             replacement_actions=(), transport_actions=(),
                             starter_geometry={"drill_position": [54.5, -64.5],
-                                              "output_direction": "north", "pole_side": -1},
+                                              "output_direction": "north", "pole_side": 1},
                             retained_providers=())
     ledger = SimpleNamespace(mark_released=lambda recipe: setattr(state, "lifecycle_state", "released"))
     monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
@@ -154,9 +156,7 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
 
     chest_position = (54.5, -70.5)
     chest_target = ("passive-provider-chest", chest_position)
-    plan = retire_direct_smelter_plan(
-        "stone-brick", "stone", (54.5, -64.5), "north", pole_side=-1, retain_provider=False,
-    )
+    plan = builder.direct_starter_retirement_plan(state)
     entities = {(a["position"]["x"], a["position"]["y"]): a["entity"]
                 for a in plan["phases"][0]["actions"]}
     machinery = {(name, position) for position, name in entities.items() if position != chest_position}
@@ -172,6 +172,8 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
     monkeypatch.setattr(retirement.live_base, "entity_signatures_at", signatures)
     orders: list[set] = []
     inventory_state = "stocked"
+    stock = {"stone-brick": 87}
+    network_id: str | bool = "12"
 
     def read_provider(_client, surface, force, position):
         assert (surface, force, position) == ("nauvis", "player", chest_position)
@@ -199,7 +201,31 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
 
     monkeypatch.setattr(builder, "_retire_standing_bootstrap_cells", retire)
 
-    client = SimpleNamespace(command=lambda _cmd: "")
+    def command(text):
+        assert text.startswith("/sc ") and "targeted_items_pickup" in text
+        rows = []
+        for position in planned_positions:
+            name = entities.get(position, "NONE")
+            assert f'"x":{position[0]},"y":{position[1]}' in text.replace(r'\"', '"')
+            row = {"observed": name}
+            if name == chest_target[0]:
+                row.update(ordered={chest_target} in orders, network_id=network_id)
+                if network_id:
+                    row.update(logistic_robots=50, targeted_pickups={"stone-brick": 4} if stock else [])
+                if inventory_state != "unknown":
+                    row["stock"] = stock or []
+            rows.append(row)
+        return json.dumps({"tick": 374586, "targets": {"stone-brick": rows}})
+
+    planned_positions = tuple(entities)
+    client = SimpleNamespace(command=command)
+
+    def observe(phase):
+        facts = retirement.observe_retirement_targets(client, "nauvis", "player", {"stone-brick": plan})
+        observation = facts["stone-brick"]
+        assert observation["phase"] == phase
+        assert observation["source_tick"] == 374586
+        return observation["provider"]
 
     def reconcile():
         with session_semantics.use_integrate_semantics():
@@ -211,23 +237,36 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
     assert reconcile() == "retiring"
     assert len(surveys) == 2  # preflight and one native bot readback
     assert orders == [machinery]
+    observe("machinery_pending")
 
     for _, point in machinery:
         del entities[point]
     assert reconcile() == "retiring"
+    assert observe("provider_stocked") == {
+        "position": [54.5, -70.5], "status": "stocked", "stock": {"stone-brick": 87},
+        "network_id": "12", "logistic_coverage": True, "logistic_robots": 50,
+        "targeted_pickups": {"stone-brick": 4},
+    }
+    network_id = False
+    stock = {"stone-brick": 51}
     assert reconcile() == "retiring"
+    assert observe("provider_stocked")["logistic_coverage"] is False
     assert orders == [machinery] and entities == {chest_position: chest_target[0]}
 
     inventory_state = "unknown"
     assert reconcile() == "retiring"
+    assert observe("provider_unknown")["stock"] is None
     assert orders == [machinery]
 
     inventory_state = "empty"
+    stock = {}
+    assert observe("provider_empty")["stock"] == {}
     with pytest.raises(retirement.RecoverableRetirementStorageWait):
         reconcile()
     assert orders == [machinery]
     free_storage = 1
     assert reconcile() == "retiring"
+    observe("provider_ordered")
     assert reconcile() == "retiring"  # the native order survives a retry
     assert orders == [machinery, {chest_target}]
 
@@ -235,6 +274,8 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
     missing_readbacks.add(chest_position)
     assert reconcile() == "retiring"
     missing_readbacks.clear()
+    observe("targets_absent")
+    assert state.lifecycle_state == "retiring"
     assert reconcile() == "released"
     assert state.lifecycle_state == "released"
     assert orders == [machinery, {chest_target}]
