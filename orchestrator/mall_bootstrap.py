@@ -353,86 +353,115 @@ def bootstrap_external_shortages(
     )
 
 
+def bootstrap_loan_rows_lua(*, include_health: bool = False) -> str:
+    """Survey requester loan records into ``loans`` in the Lua scope ``s,f``."""
+    status_names = ""
+    health = ""
+    missing = "'-'"
+    side_fields = ""
+    if include_health:
+        status_names = "local status_names={};for k,v in pairs(defines.entity_status) do status_names[v]=k end;"
+        health = (
+            "local st=status_names[e.status] or 'unknown';local n=nil;"
+            "local ok1,x1=pcall(function() return e.products_finished end);if ok1 and x1 then n=x1*1000 end;"
+            "local ok2,y1=pcall(function() return e.mining_progress end);if ok2 and y1 then n=(n or 0)+y1 end;"
+            "local ok3,z1=pcall(function() return e.crafting_progress end);if ok3 and z1 then n=(n or 0)+z1 end;"
+        )
+        missing += ", 'missing', nil"
+        side_fields = ",ls=lst,lp=lp,rs=rst,rp=rp,x=c.position.x,y=c.position.y"
+    return (
+        status_names +
+        "local function machine_at(x,y) local e=s.find_entities_filtered{position={x,y},"
+        "radius=0.01,force=f,type='assembling-machine',limit=1}[1] "
+        "or s.find_entities_filtered{position={x,y},radius=0.4,force=f,limit=1}[1];"
+        "if not e then return " + missing + " end;"
+        "local ok,r=pcall(function() return e.get_recipe() end);"
+        "local name=e.type=='entity-ghost' and e.ghost_name or e.name;"
+        + health + "return name..','..(ok and r and r.name or '-')..','..(e.unit_number or '-')"
+        + (", st, n" if include_health else "") + " end;"
+        "local loans={};local prefix='" + _LOAN_PREFIX + "';"
+        "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
+        "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
+        "if ok and sections then for _,section in pairs(sections.sections) do "
+        "local g=section.group or '';if string.sub(g,1,#prefix)==prefix then "
+        "local slot=section.get_slot(1);"
+        "local ls" + (",lst,lp" if include_health else "") + "=machine_at(c.position.x-3,c.position.y);"
+        "local rs" + (",rst,rp" if include_health else "") + "=machine_at(c.position.x+3,c.position.y);"
+        "local raw=g..'|'..c.position.x..'|'..c.position.y..'|'..ls..'|'..rs..'|'.."
+        "(slot and slot.value and 'active' or 'releasing')..'|'..(c.unit_number or '-');"
+        "loans[#loans+1]=" + ("{raw=raw" + side_fields + "}" if include_health else "raw")
+        + " end end end end;"
+    )
+
+
+def _parse_loan_side(state: str) -> tuple[str, str, int | None]:
+    if "," in state:
+        machine, recipe, *units = state.split(",", 2)
+        # The fallback pad lookup may see a passing robot. A non-assembler
+        # carries no usable machine identity.
+        if machine in _ASSEMBLER_TIERS:
+            unit = int(units[0]) if units and units[0].isdigit() else None
+            return machine, recipe, unit
+        return "assembling-machine-1", recipe, None
+    return "assembling-machine-1", state, None
+
+
+def parse_bootstrap_loan_record(record: str) -> MallBootstrapLoan | None:
+    """Decode both the legacy and the identity-bearing requester survey rows."""
+    parts = record.split("|")
+    group, raw_x, raw_y, left_state, right_state = parts[:5]
+    releasing = len(parts) > 5 and parts[5] == "releasing"
+    left = _parse_loan_side(left_state)
+    right = _parse_loan_side(right_state)
+    parsed = parse_bootstrap_loan_group(group)
+    if parsed is None:
+        return None
+    (
+        original, target, count, spare, side, step, step_target, baseline,
+        required, minimum, completed,
+    ) = parsed
+    machine, current, unit = left if side == "left" else right
+    if releasing and current not in {"-", original, step or target}:
+        return None  # A historical label alone cannot authorize clearing a working recipe.
+    return MallBootstrapLoan(
+        original_recipe=original,
+        target_item=target,
+        target_count=count,
+        spare_target_count=spare,
+        side=side,
+        requester_position=(float(raw_x), float(raw_y)),
+        current_recipe=current,
+        step_recipe=step,
+        step_target_count=step_target,
+        step_baseline_finished=baseline,
+        step_required_crafts=required,
+        step_minimum_crafts=minimum,
+        completed_step_targets=completed,
+        machine_name=machine,
+        releasing=releasing,
+        observed_group=group,
+        machine_unit=unit,
+        requester_unit=int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
+    )
+
+
 def active_bootstrap_loans(
     client: RconClient, surface: str, force: str,
 ) -> tuple[MallBootstrapLoan, ...]:
     """Read active tagged loans from requester sections, including after restart."""
     lua = (
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
-        "local out={};local prefix='" + _LOAN_PREFIX + "';"
-        "local function machine_at(x,y) local e=s.find_entities_filtered{position={x,y},"
-        "radius=0.01,force=f,type='assembling-machine',limit=1}[1] "
-        "or s.find_entities_filtered{position={x,y},radius=0.4,force=f,limit=1}[1];"
-        "if not e then return '-' end;"
-        "local ok,r=pcall(function() return e.get_recipe() end);"
-        "local name=e.type=='entity-ghost' and e.ghost_name or e.name;"
-        "return name..','..(ok and r and r.name or '-')..','..(e.unit_number or '-') end;"
-        "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
-        "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
-        "if ok and sections then for _,section in pairs(sections.sections) do "
-        "local g=section.group or '';if string.sub(g,1,#prefix)==prefix then "
-        "local slot=section.get_slot(1);"
-        "out[#out+1]=g..'|'..c.position.x..'|'..c.position.y..'|'"
-        "..machine_at(c.position.x-3,c.position.y)..'|'"
-        "..machine_at(c.position.x+3,c.position.y)..'|'..(slot and slot.value and 'active' or 'releasing') "
-        "..'|'..(c.unit_number or '-') "
-        "end end end end;"
-        "rcon.print(table.concat(out,';'))"
+        + bootstrap_loan_rows_lua()
+        + "rcon.print(table.concat(loans,';'))"
     )
     raw = live_base.run_silent_command(client, lua).strip()
     loans: list[MallBootstrapLoan] = []
     for record in raw.split(";"):
         if not record:
             continue
-        parts = record.split("|")
-        group, raw_x, raw_y, left_state, right_state = parts[:5]
-        releasing = len(parts) > 5 and parts[5] == "releasing"
-        def _parse_side_state(state: str) -> tuple[str, str, int | None]:
-            if "," in state:
-                machine, recipe, *units = state.split(",", 2)
-                # The pad survey returns whatever entity happens to sit there,
-                # including robots flying over the cell. Only an assembler
-                # tier is a usable machine identity; anything else (a
-                # logistic-robot hovering at survey tick killed the 18:41 run
-                # with configure_target_missing) falls back to tier 1.
-                if machine in _ASSEMBLER_TIERS:
-                    unit = int(units[0]) if units and units[0].isdigit() else None
-                    return machine, recipe, unit
-                return "assembling-machine-1", recipe, None
-            return "assembling-machine-1", state, None
-
-        left_machine, left_recipe, left_unit = _parse_side_state(left_state)
-        right_machine, right_recipe, right_unit = _parse_side_state(right_state)
-        parsed = parse_bootstrap_loan_group(group)
-        if parsed is None:
-            continue
-        (
-            original, target, count, spare, side, step, step_target, baseline,
-            required, minimum, completed,
-        ) = parsed
-        current = left_recipe if side == "left" else right_recipe
-        if releasing and current not in {"-", original, step or target}:
-            continue  # An empty historical label alone does not authorize clearing a working recipe.
-        loans.append(MallBootstrapLoan(
-            original_recipe=original,
-            target_item=target,
-            target_count=count,
-            spare_target_count=spare,
-            side=side,
-            requester_position=(float(raw_x), float(raw_y)),
-            current_recipe=current,
-            step_recipe=step,
-            step_target_count=step_target,
-            step_baseline_finished=baseline,
-            step_required_crafts=required,
-            step_minimum_crafts=minimum,
-            completed_step_targets=completed,
-            machine_name=left_machine if side == "left" else right_machine,
-            releasing=releasing,
-            observed_group=group,
-            machine_unit=left_unit if side == "left" else right_unit,
-            requester_unit=int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
-        ))
+        loan = parse_bootstrap_loan_record(record)
+        if loan is not None:
+            loans.append(loan)
     return tuple(loans)
 
 
