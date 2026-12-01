@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-shared-intermediate-lines",
-  "description": "Offer shared belt-fed production for single-input intermediates when scoped downstream demand exceeds standing capacity or a saturated producer repeatedly leaves a consumer short of that ingredient. Retain mall service while the new row commissions.",
+  "description": "Offer a demand- and supply-sized first shared belt-fed row when downstream demand exceeds standing capacity or a saturated producer repeatedly leaves a consumer short. Retain mall service while the new row commissions.",
   "settings": {
     "ops_shared_intermediate_lines": true
   }

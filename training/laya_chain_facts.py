@@ -11,12 +11,11 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 
 from orchestrator.intermediate_scaling import (
-    PROMOTED_LINE_MIN_MACHINES,
     output_per_machine,
-    promoted_line_machine_count,
+    shared_initial_line_size,
     supports_shared_intermediate,
 )
-from planners.recipe_data import BELT_TIERS, LINE_RECIPES, machine_ingredient_rates
+from planners.recipe_data import LINE_RECIPES, machine_ingredient_rates
 from training.laya_factory_status import machine_rate, observed_recipes
 
 
@@ -385,12 +384,6 @@ def _evaluate_shared_intermediate_candidates(
             if planned or observed or repeated:
                 consumers[item][name] = {"planned_required_per_s": planned or None,
                     "observed_craft_draw_per_s": observed or None, "repeatedly_starved_machines": repeated}
-    express_spec = recipes.get("express-transport-belt")
-    express_disabled = (
-        isinstance(express_spec, Mapping)
-        and express_spec.get("enabled") is False
-        and stock.get("express-transport-belt", 0) <= 0
-    )
     candidates, blocked = {}, {}
     for item, rows in consumers.items():
         spec, recipe = LINE_RECIPES[item], recipes.get(item) or {}
@@ -410,18 +403,16 @@ def _evaluate_shared_intermediate_candidates(
         over_capacity = capacity is not None and draw > capacity + 1e-9
         if not over_capacity and not (repeated and saturated):
             continue
-        minimum_machines = promoted_line_machine_count(item, draw, saturated=True)
-        effective_machines = max(PROMOTED_LINE_MIN_MACHINES, minimum_machines)
         upstream_item = spec["ingredients"][0]
-        required_upstream = machine_ingredient_rates(item, effective_machines)[0]
+        input_per_machine, = machine_ingredient_rates(item)
         upstream_recipe = recipes.get(upstream_item)
         available_upstream: float | None = None
         if isinstance(upstream_recipe, Mapping) and upstream_recipe.get("arithmetic_supported"):
             if upstream_recipe.get("enabled") is False:
                 blocked[item] = {
                     "reason": "upstream_disabled", "upstream_item": upstream_item,
-                    "required_upstream_per_s": required_upstream, "available_upstream_per_s": 0.0,
-                    "minimum_machines": minimum_machines,
+                    "required_upstream_per_s": input_per_machine, "available_upstream_per_s": 0.0,
+                    "minimum_machines": 1,
                 }
                 continue
             upstream_rates = [
@@ -430,30 +421,25 @@ def _evaluate_shared_intermediate_candidates(
                 if m.get("status") in _READY_PRODUCER_STATUSES
             ]
             available_upstream = None if None in upstream_rates else sum(upstream_rates)
-            if available_upstream is not None and available_upstream + 1e-9 < required_upstream:
-                blocked[item] = {
-                    "reason": "needs_extend", "upstream_item": upstream_item,
-                    "required_upstream_per_s": required_upstream,
-                    "available_upstream_per_s": available_upstream,
-                    "minimum_machines": minimum_machines,
-                }
-                continue
-        single_lane_output = 2 * output_per_machine(item) * effective_machines
-        if express_disabled and max(required_upstream, single_lane_output) > BELT_TIERS["fast-transport-belt"]:
+        target, minimum_machines = shared_initial_line_size(item, draw, available_upstream, stock)
+        if not minimum_machines:
             blocked[item] = {
-                "reason": "express_belt_locked", "upstream_item": upstream_item,
-                "required_upstream_per_s": required_upstream,
+                "reason": ("needs_extend" if available_upstream is not None
+                           and available_upstream + 1e-9 < input_per_machine else "belt_capacity"),
+                "upstream_item": upstream_item,
+                "required_upstream_per_s": input_per_machine,
                 "available_upstream_per_s": available_upstream,
-                "required_belt_capacity_per_s": max(required_upstream, single_lane_output),
-                "minimum_machines": minimum_machines,
+                "minimum_machines": 1,
             }
             continue
         candidates[item] = {"consumers": rows, "required_per_s": draw or None,
             "standing_nominal_capacity_per_s": capacity,
             "measured_force_consumption_per_s": needs.get(item, {}).get("consumed_per_s"),
             "minimum_machines": minimum_machines,
+            "demand_target_machines": target,
+            "planned_row_output_per_s": output_per_machine(item) * minimum_machines,
             "upstream_item": upstream_item,
-            "required_upstream_per_s": required_upstream,
+            "required_upstream_per_s": input_per_machine * minimum_machines,
             "available_upstream_per_s": available_upstream,
             "evidence_tick": facts["tick"], "surface": facts["surface"], "force": facts["force"]}
     return candidates, blocked
@@ -471,7 +457,7 @@ def shared_intermediate_candidates(board: Mapping, facts: Mapping, previous: Map
 def shared_intermediate_upstream_blocks(board: Mapping, facts: Mapping, previous: Mapping | None,
                                         samples: list, stock: Mapping, loans: list | None, *,
                                         exclude_machines: frozenset = frozenset()) -> dict:
-    """Expose shared-row candidates gated on upstream plate extension or express-belt research."""
+    """Expose why a candidate cannot support even its smallest shared row."""
     _, blocked = _evaluate_shared_intermediate_candidates(
         board, facts, previous, samples, stock, loans, exclude_machines=exclude_machines,
     )

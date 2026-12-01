@@ -11515,7 +11515,7 @@ def _request_shared_intermediate(client, bridge, surface, force, item, reference
             f"{item} has no supported single-input shared row", code="intermediate_line_topology_wait",
             state="supply_wait", details={"item": item},
         )
-    count = max(PROMOTED_LINE_MIN_MACHINES, minimum_machines)
+    count = max(1, minimum_machines)
     submission = shared_intermediate_submission(bridge, surface, force, item)
     if submission is None:
         plan = _LinePlan(existing=None, spec=LINE_RECIPES[item], production_target=1,

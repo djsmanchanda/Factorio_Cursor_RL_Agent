@@ -106,7 +106,7 @@ def test_through_belt_source_resolves_vertical_mirror_false_plate_refinery(monke
         )
 
 
-def test_needs_extend_gating_unblocks_once_upstream_and_belt_tier_are_satisfied():
+def test_initial_shared_size_respects_output_lane_cap_and_excluded_science_machines():
     recipes = {}
     for item in ("copper-plate", "copper-cable", "electronic-circuit", "iron-plate", "iron-gear-wheel", "transport-belt"):
         spec = LINE_RECIPES[item]
@@ -127,23 +127,24 @@ def test_needs_extend_gating_unblocks_once_upstream_and_belt_tier_are_satisfied(
         "products": [{"name": "express-transport-belt", "type": "item", "amount": 1, "probability": 1}],
         "ingredients": [{"name": "iron-gear-wheel", "type": "item", "amount": 10}],
     }
-    board = {"needs": [{"item": "electronic-circuit", "goal_required_per_s": 1.0}]}
+    board = {"needs": [{"item": "electronic-circuit", "goal_required_per_s": 4.8}]}
     cable_1 = [{"name": "assembling-machine-1", "recipe": "copper-cable", "unit_number": 1,
                 "products_finished": 10, "status": "working", "position": {"x": 1.5, "y": 1.5}}]
-    # With 15 copper furnaces (9.375/s >= 9.0/s) and express-transport-belt disabled & unstocked,
-    # 6-AM2 copper-cable single-lane output (36/s > 30/s fast-transport-belt) is gated rather than requesting express belts.
+    # Copper can feed six machines. A fast belt's output lane can carry five.
     copper_15 = [{"name": "electric-furnace", "recipe": "copper-plate", "unit_number": 50 + i,
                   "products_finished": 10, "status": "working"} for i in range(15)]
     facts = {"surface": "nauvis", "force": "player", "tick": 500,
              "recipe_observations": recipes, "machines": copper_15 + cable_1}
-    assert shared_intermediate_candidates(board, facts, None, [], {}, []) == {}
-    blocks = shared_intermediate_upstream_blocks(board, facts, None, [], {}, [])
-    assert blocks["copper-cable"]["reason"] == "express_belt_locked"
+    limited = shared_intermediate_candidates(board, facts, None, [], {"transport-belt": 50}, [])["copper-cable"]
+    assert limited["demand_target_machines"] == 6
+    assert limited["minimum_machines"] == 5
+    assert limited["planned_row_output_per_s"] == 15
+    assert shared_intermediate_upstream_blocks(board, facts, None, [], {}, []) == {}
 
-    # Once express-transport-belt is enabled (or stocked), copper-cable is unblocked.
+    # Stocked express belts support all six.
     recipes["express-transport-belt"]["enabled"] = True
-    ready = shared_intermediate_candidates(board, facts, None, [], {}, [])
-    assert "copper-cable" in ready
+    ready = shared_intermediate_candidates(board, facts, None, [], {"express-transport-belt": 50}, [])
+    assert ready["copper-cable"]["minimum_machines"] == 6
 
     # Dedicated science machines excluded via exclude_machines do not count as standing common capacity.
     science_gear = {"name": "assembling-machine-1", "recipe": "iron-gear-wheel", "unit_number": 99,

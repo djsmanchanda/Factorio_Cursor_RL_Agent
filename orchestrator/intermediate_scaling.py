@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 import math
 
 from orchestrator import live_base
@@ -237,6 +237,14 @@ def promoted_companion_machine_count(
 _PRE_EXPRESS_BELT_TIERS = ("transport-belt", "fast-transport-belt")
 
 
+def _full_lane_belt_tiers(stock: Mapping[str, int], unlocked_tiers: Collection[str] | None = None) -> tuple[str, ...]:
+    unlocked = _PRE_EXPRESS_BELT_TIERS if unlocked_tiers is None else unlocked_tiers
+    return tuple(
+        tier for tier in BELT_TIERS
+        if tier in unlocked or tier in LINE_RECIPES or stock.get(tier, 0) > 0
+    ) or ("transport-belt",)
+
+
 def shared_line_output_fits_belt(item: str, machine_count: int, belt_type: str) -> bool:
     """Whether one belt lane of ``belt_type`` can carry ``machine_count`` output of ``item``."""
     if item not in LINE_RECIPES or machine_count <= 0 or belt_type not in BELT_TIERS:
@@ -252,8 +260,23 @@ def max_single_lane_machines(item: str, belt_type: str) -> int:
     return int(math.floor((BELT_TIERS[belt_type] / 2.0 + 1e-9) / per_machine))
 
 
+def shared_initial_line_size(
+    item: str, demand_per_second: float, upstream_per_second: float | None,
+    stock: Mapping[str, int],
+) -> tuple[int, int]:
+    """Return the demand-sized target and the feasible first shared row size."""
+    target = max(1, math.ceil(demand_per_second * PROMOTED_LINE_HEADROOM / output_per_machine(item)))
+    input_per_machine, = machine_ingredient_rates(item)
+    count = target
+    if upstream_per_second is not None:
+        count = min(count, math.floor((upstream_per_second + 1e-9) / input_per_machine))
+    belt_type = _full_lane_belt_tiers(stock)[-1]
+    input_limit = math.floor(BELT_TIERS[belt_type] / input_per_machine)
+    return target, max(0, min(count, input_limit, max_single_lane_machines(item, belt_type)))
+
+
 def promoted_line_belt_type(
-    item: str, machine_count: int, available: dict[str, int], *,
+    item: str, machine_count: int, available: Mapping[str, int], *,
     full_lane_input: bool = False,
     unlocked_tiers: Collection[str] | None = None,
 ) -> str:
@@ -271,23 +294,10 @@ def promoted_line_belt_type(
         # machine output inserters land on one lane. The selected belt must
         # therefore also carry the whole produced rate on that output lane.
         demand = max(demand, 2 * output_per_machine(item) * machine_count)
-    ordered_tiers = (
-        "transport-belt", "fast-transport-belt",
-        "express-transport-belt", "turbo-transport-belt",
-    )
     if full_lane_input:
-        if unlocked_tiers is not None:
-            tiers = tuple(
-                tier for tier in ordered_tiers
-                if tier in unlocked_tiers or tier in LINE_RECIPES or available.get(tier, 0) > 0
-            ) or ("transport-belt",)
-        else:
-            tiers = tuple(
-                tier for tier in ordered_tiers
-                if tier in _PRE_EXPRESS_BELT_TIERS or tier in LINE_RECIPES or available.get(tier, 0) > 0
-            )
+        tiers = _full_lane_belt_tiers(available, unlocked_tiers)
     else:
-        tiers = tuple(tier for tier in ordered_tiers if tier in LINE_RECIPES) or ("transport-belt",)
+        tiers = tuple(tier for tier in BELT_TIERS if tier in LINE_RECIPES) or ("transport-belt",)
     for tier in tiers:
         if available.get(tier, 0) > 0 and BELT_TIERS[tier] >= demand:
             return tier

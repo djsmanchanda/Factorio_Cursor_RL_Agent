@@ -17,14 +17,17 @@ GEARS = "iron-gear-wheel"
 CABLE = "copper-cable"
 
 
-def intermediate_world(tick=0, *, crafts=0, missing=None):
+def intermediate_world(tick=0, *, crafts=0, missing=None, copper_furnaces=None):
     from planners.recipe_data import LINE_RECIPES
 
     recipes = {}
-    for item in (GEARS, CABLE, "transport-belt", "inserter", "electronic-circuit"):
+    items = [GEARS, CABLE, "transport-belt", "inserter", "electronic-circuit", "advanced-circuit"]
+    if copper_furnaces is not None:
+        items.append("copper-plate")
+    for item in items:
         spec = LINE_RECIPES[item]
         recipes[item] = {"enabled": True, "energy_ticks": int(spec["craft_time"] * 60),
-                         "machine_speeds": {"assembling-machine-1": .5},
+                         "machine_speeds": {"assembling-machine-1": .5, "electric-furnace": 2.0},
                          "products": [{"name": item, "type": "item", "amount": spec.get("product_amount", 1),
                                        "probability": 1}],
                          "ingredients": [{"name": ingredient, "type": "item", "amount": count}
@@ -36,6 +39,9 @@ def intermediate_world(tick=0, *, crafts=0, missing=None):
                 machine("electronic-circuit", 20, 0)]
     if missing is not None:
         machines[-1].update(status="item_ingredient_shortage", missing_solid_ingredients=missing)
+    for index in range(copper_furnaces or 0):
+        machines.append({"recipe": "copper-plate", "name": "electric-furnace", "status": "full_output",
+                         "unit_number": 30 + index, "products_finished": 10})
     return {"surface": "nauvis", "force": "player", "tick": tick, "recipe_observations": recipes,
             "machines": machines}
 
@@ -56,7 +62,7 @@ def test_shared_demand_merges_one_consumer_and_keeps_finite_bills_out():
         "planned_required_per_s": 1.2, "observed_craft_draw_per_s": 1.5, "repeatedly_starved_machines": 0}
     assert demand[GEARS]["required_per_s"] == 2.0
     assert demand[GEARS]["standing_nominal_capacity_per_s"] == 1.0
-    assert demand[GEARS]["minimum_machines"] >= 6
+    assert demand[GEARS]["minimum_machines"] == 2
     assert shared_intermediate_candidates({"needs": []}, facts, None, samples[:2], {}, []) == {}
     record_demand_sample(samples, intermediate_world(tick=1201), [{"current_recipe": "transport-belt"}])
     assert shared_intermediate_candidates({"needs": []}, facts, None, samples, {}, []) == {}
@@ -71,6 +77,7 @@ def test_shared_starvation_requires_the_same_ingredient_and_consumer_on_distinct
     result = shared_intermediate_candidates(board, after, before, [], {}, [])
     assert result[CABLE]["consumers"]["electronic-circuit"]["repeatedly_starved_machines"] == 1
     assert result[CABLE]["required_per_s"] is None
+    assert result[CABLE]["minimum_machines"] == 1
     assert shared_intermediate_candidates(board, after, after, [], {}, []) == {}
     assert shared_intermediate_candidates(board, after, before, [], {CABLE: 3}, []) == {}
     assert shared_intermediate_candidates(board, after, before, [], {}, [{"current_recipe": "electronic-circuit"}]) == {}
@@ -113,71 +120,116 @@ def test_shared_choice_keeps_mall_expansion_and_projects_only_its_own_bill():
     assert resumed["options"][0]["params"] == option["params"]
 
 
-def test_explicit_shared_row_funds_the_feed_and_replays_the_owned_layout(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("item", "furnaces", "count"), [(CABLE, 6, 2), (CABLE, 3, 1),
+    (GEARS, 30, PROMOTED_LINE_MIN_MACHINES)])
+def test_shared_choice_submits_one_funded_belt_layout_and_recovers_it(monkeypatch, tmp_path, item, furnaces, count):
     import json
-    from orchestrator import stage_recovery
+    from orchestrator import construction_coverage, stage_recovery, stage_transport
     from orchestrator.operation_invocations import Invocations
-    from orchestrator.work_state import WorkStateSignal
-    from planners.sandbox_infrastructure import build_layout_authorization
+    from orchestrator.operation_session import DeterministicSession
+    from planners.plan_validation import validate_no_collisions
+    from training.laya_chain_facts import shared_intermediate_candidates
+    from training.laya_ops_runner import add_shared_intermediate_options
 
-    calls, layouts = [], []
+    layouts = []
     provider = (100.5, 100.5)
+    source = (-18.5, .5)
+    raw = "copper-plate" if item == CABLE else "iron-plate"
+    route_tier = "transport-belt" if item == CABLE else "fast-transport-belt"
     report = tmp_path / "layout.json"
-    report.write_text(json.dumps({"ok": True, "tick": 10, "failed_placements": 0, "recipe_failures": 0}))
-    bridge = SimpleNamespace(operation_invocations=Invocations(tmp_path, "shared-test"),
-                             build_layout=lambda authorization, plan: report)
-    monkeypatch.setattr(builder, "MANAGED_INTERMEDIATE_SOURCES", {GEARS: provider})
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.invocations = Invocations(tmp_path, "shared-test")
+    bridge = SimpleNamespace(operation_invocations=session.invocations)
+    session.client, session.bridge, session.reference_point, session.emit = object(), bridge, (0, 0), lambda _: None
+    session._maintain_mall = lambda: None
+    monkeypatch.setattr(builder, "MANAGED_INTERMEDIATE_SOURCES", {item: provider, raw: source})
     monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
-    monkeypatch.setattr(builder, "_ingredient_sources", lambda *a, **kw: {"iron-plate": (9.5, 9.5)})
-    monkeypatch.setattr(builder, "_promotion_upstream_shortfall", lambda *_: None)
     monkeypatch.setattr(builder, "_conversion_origin", lambda *_: (0, 0))
     monkeypatch.setattr(builder.live_base, "available_items", lambda *_: {})
+    monkeypatch.setattr(builder.live_base, "entity_at", lambda _c, _s, point: (
+        {"name": route_tier, "type": "transport-belt", "direction": "east"} if point == source else None
+    ))
+    monkeypatch.setattr(builder.live_base, "occupied_tiles", lambda *a, **kw: {(-19, 0)})
+    monkeypatch.setattr(builder.live_base, "transport_belt_direction_at", lambda *_: "east")
     monkeypatch.setattr(builder, "_power_and_raise_stage", lambda *_: None)
     monkeypatch.setattr(builder, "_connect_stage_feeds", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_ensure_plan_construction_coverage", lambda *a, **kw: None)
     monkeypatch.setattr(builder, "_retire_promoted_mall_slot", lambda *a, **kw: pytest.fail("retired the anchor"))
+    monkeypatch.setattr(builder, "build_mining_stage", lambda *a, **kw: pytest.fail("chose extraction expansion"))
 
-    def preflight(*args, **kwargs):
-        calls.append(kwargs)
-        return ([{"action_type": "place_ghost", "entity": "fast-transport-belt", "direction": "east",
-                  "position": {"x": -20.5, "y": -5.5}}], "fast-transport-belt")
+    ready_furnaces = 1
+    monkeypatch.setattr(builder.live_base, "find_line", lambda *a, **kw: SimpleNamespace(
+        working_count=0, output_blocked_ready_count=ready_furnaces,
+    ))
 
-    def submit(_client, target, _surface, plan, name, _emit, **kwargs):
-        assert kwargs["require_funded"] is True
+    funded = False
+
+    def check_funding(_client, _surface, _force, plan, name, *_):
+        if not funded:
+            raise construction_coverage.MaterialShortage(name, {"assembling-machine-2": count}, {})
+        assert any(phase["name"] == f"bridge_{raw}_to_{item}" for phase in plan["phases"])
+
+    def dispatch(_authorization, plan):
+        validate_no_collisions([("shared_row", plan)])
         layouts.append(plan)
-        return target.build_layout(build_layout_authorization([(name, plan)]), plan)
+        count = sum(len(phase["actions"]) for phase in plan["phases"])
+        report.write_text(json.dumps({"ok": True, "tick": 10, "failed_placements": 0, "recipe_failures": 0,
+                                    "succeeded_placements": count, "placed_ghosts": count, "placed_entities": 0}))
+        return report
 
-    monkeypatch.setattr(builder, "preflight_ingredient_transport", preflight)
-    monkeypatch.setattr(builder, "_submit", submit)
+    bridge.build_layout = dispatch
+    monkeypatch.setattr(construction_coverage, "assert_affordable", check_funding)
+    monkeypatch.setattr(construction_coverage, "clear_plan_clutter", lambda *a, **kw: None)
+    monkeypatch.setattr(construction_coverage, "relocate_obstructing_poles", lambda *a, **kw: None)
+    monkeypatch.setattr(construction_coverage, "_await_bot_built_infrastructure", lambda *a, **kw: None)
     installed = False
     monkeypatch.setattr(builder.live_base, "construction_entity_states",
                         lambda _c, _s, _f, targets: dict.fromkeys(targets, "installed" if installed else "pending"))
 
-    def request():
-        return builder.ensure_produced(object(), bridge, "nauvis", "player", GEARS, (0, 0), lambda _: None,
-                                       minimum_machines=PROMOTED_LINE_MIN_MACHINES, shared_line=True)
+    params = {"item": item, "minimum_machines": count, "shared_line": True}
+    if item == CABLE:
+        board = {"needs": [{"item": "electronic-circuit", "goal_required_per_s": .5},
+                          {"item": "advanced-circuit", "goal_required_per_s": .25}]}
+        candidates = shared_intermediate_candidates(board, intermediate_world(copper_furnaces=furnaces),
+                                                    None, [], {}, [])
+        assert candidates[item]["required_per_s"] == 2.5
+        assert candidates[item]["demand_target_machines"] == 2
+        assert candidates[item]["required_upstream_per_s"] == 1.5 * count
+        menu = {"options": [], "needs": []}
+        add_shared_intermediate_options(menu, candidates, [])
+        assert menu["options"][0]["params"] == params
+        params = menu["options"][0]["params"]
 
-    invocations = bridge.operation_invocations
-    record = invocations.begin("production_service", {"item": GEARS, "shared_line": True})
-    with invocations.capture_submissions(record, bridge), pytest.raises(WorkStateSignal) as first:
-        request()
-    assert first.value.code == "intermediate_line_construction_wait"
-    assert calls[0]["destination_is_belt"] is True
-    assert calls[0]["required_belt_type"] == "fast-transport-belt"
-    assert [phase["name"] for phase in layouts[0]["phases"]].count(f"bridge_iron-plate_to_{GEARS}") == 1
+    refused = session.run("production_service", **params)
+    assert refused["code"] == "needs_extend"
+    assert refused["details"]["machines"] == count
+    assert refused["details"]["extraction"] == raw
+    assert not layouts
+    ready_furnaces = furnaces
+    assert session.run("production_service", **params)["code"] == "material_shortage"
+    assert not layouts
+    funded = True
+    first = session.run("production_service", **params)
+    assert first["code"] == "intermediate_line_construction_wait", first
+    feed, = [phase["actions"] for phase in layouts[0]["phases"] if phase["name"] == f"bridge_{raw}_to_{item}"]
+    assert feed and all(action["entity"] in {route_tier, route_tier.replace("transport-belt", "underground-belt")}
+                        for action in feed)
     placements = [a for phase in layouts[0]["phases"] for a in phase["actions"]]
-    machines = {(a["position"]["x"], a["position"]["y"]) for a in placements if a.get("recipe") == GEARS}
-    assert len(machines) == PROMOTED_LINE_MIN_MACHINES
+    machines = {(a["position"]["x"], a["position"]["y"]) for a in placements if a.get("recipe") == item}
+    assert len(machines) == count
     assert sum(a.get("output_priority") == "left" for a in placements) == 1
+    assert all(a["action_type"] == "place_ghost" for a in placements)
 
-    bridge.operation_invocations = Invocations(tmp_path, "shared-test")
-    with pytest.raises(WorkStateSignal) as resumed:
-        request()
-    assert resumed.value.details["layout_sha256"] == first.value.details["layout_sha256"]
+    session.invocations = bridge.operation_invocations = Invocations(tmp_path, "shared-test")
+    retry_menu = {"options": [], "needs": []}
+    add_shared_intermediate_options(retry_menu, {}, [first])
+    assert retry_menu["options"][0]["params"] == params
+    resumed = session.run("production_service", **retry_menu["options"][0]["params"])
+    assert resumed["details"]["layout_sha256"] == first["details"]["layout_sha256"]
     assert len(layouts) == 1
 
     installed = True
-    from orchestrator.stage_transport import _CARDINAL_DIRECTION
-    directions = {heading: direction for direction, heading in _CARDINAL_DIRECTION.items()}
+    directions = {heading: direction for direction, heading in stage_transport._CARDINAL_DIRECTION.items()}
     signatures = {(a["position"]["x"], a["position"]["y"]):
                   {"direction": directions[a["direction"]], "output_priority": a.get("output_priority")}
                   for a in placements if a.get("direction") in directions}
@@ -187,10 +239,10 @@ def test_explicit_shared_row_funds_the_feed_and_replays_the_owned_layout(monkeyp
     monkeypatch.setattr(builder.live_base, "find_line", lambda *a, **kw: SimpleNamespace(machine_positions=machines))
     monkeypatch.setattr(builder.live_base, "machine_health",
                         lambda _c, _s, points: (dict.fromkeys(points, "working"), dict.fromkeys(points, 0)))
-    with pytest.raises(WorkStateSignal, match="first_craft_pending"):
-        request()
+    first_craft = session.run("production_service", **params)
+    assert first_craft["details"]["status"] == "first_craft_pending"
     monkeypatch.setattr(builder.live_base, "machine_health",
                         lambda _c, _s, points: (dict.fromkeys(points, "working"), dict.fromkeys(points, 1000)))
-    assert request() != provider
+    assert session.run("production_service", **params)["ok"]
     assert len(layouts) == 1
-    assert builder.MANAGED_INTERMEDIATE_SOURCES[GEARS] == provider
+    assert builder.MANAGED_INTERMEDIATE_SOURCES[item] == provider
