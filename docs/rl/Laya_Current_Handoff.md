@@ -2,6 +2,12 @@
 
 # Laya current evidence index
 
+## 2026-12-02 04:48 IST — start two major upgrades against a shared control
+
+Miniship started 30 disposable C0 jobs across seeds 204101–204110. Each seed gets one common control (`a8c4aaaa`), one demand- and supply-sized belt-line treatment (`3b03ca2d`), and one stocked-provider observation treatment (`f4beda68`). The same shared-line policy is enabled in every arm. Each job gets 480,000 game ticks or two wall-clock hours. The cohort deadline is 09:42:11 IST and the terminal check is scheduled for 09:46 IST. [Contract](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-major-upgrades-shared-30-20261202-044211/experiment-contract.json) · [Job ledger](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-major-upgrades-shared-30-20261202-044211/job-status.json)
+
+At 04:48:16 IST, 15 jobs had reached a gameplay decision, one was preparing and 14 were queued. All 15 native starts matched the frozen save hash and showed 50 construction robots, 50 logistic robots and zero grants. Their stock differed from the generic starter reference. Each frozen revision passed 2,215 fast tests with two skips. At reconciliation, compare each treatment with its same-seed control through the common tick cutoff. Verify actual installation, belt deliveries and consumer crafts for sizing, and exact pickups, drawdown and physical removal for retirement. Count pack consumption and MP4 from native counters. [Launch receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-major-upgrades-shared-30-20261202-044211/launch-receipt.json)
+
 ## 2026-12-01 00:13 IST — reconnect a science row from an exterior power pole
 
 Both district power replays closed as gameplay stalls. Both held strict C3, C4 and C5 at the final poll. Seed 204101 verified the revised copper bridge, and seed 204106 powered and ran six stone replacement furnaces. The latter selected no copper expansion. The old unit, all owned PIDs and reservations cleared. The ready-growth replay now owns the reused RCON port 32769. [Terminal receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-power-claims-trace-2-20261130-232013/power-claims-terminal-receipt.json)
