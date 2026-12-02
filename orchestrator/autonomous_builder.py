@@ -3772,6 +3772,40 @@ def build_mining_stage(
     return provider
 
 
+def _record_standing_direct_plate_starter(
+    bridge: GameBridge, recipe: str, ore: str, plan: dict,
+) -> None:
+    """Recover the old coverage-wait gap only from this episode's exact acknowledgement."""
+    ledger = _BOOTSTRAP_DISTRICT_LEDGER
+    state = _bootstrap_state(recipe)
+    invocations = getattr(bridge, "operation_invocations", None)
+    if (
+        ledger is not None and state is not None
+        and state.has_unsubmitted_foundation_pioneer
+        and getattr(invocations, "episode_id", None) == state.episode_id
+        and (plan["surface"], plan["force"]) == (state.surface, state.force)
+    ):
+        from orchestrator.operation_invocations import acknowledged_layout
+
+        for entry in invocations.returned_plans(
+            include_operation=True, phase_prefixes=(f"direct_{recipe}_starter",),
+        ):
+            if (
+                entry["operation"] == "starter"
+                and entry["params"].get("recipe") == recipe
+                and entry["plan"] == plan
+                and acknowledged_layout(entry["report"])
+            ):
+                try:
+                    ledger.recover_acknowledged_direct_pioneer(
+                        recipe, ore, _placement_actions(plan),
+                    )
+                except BootstrapLifecycleError as error:
+                    raise _bootstrap_lifecycle_stuck(recipe, error) from error
+                return
+    _record_bootstrap_pioneer(recipe, ore, plan)
+
+
 def _serve_direct_plate_starter(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, ore: str, starter: live_base.DirectPlateStarter,
@@ -3791,6 +3825,11 @@ def _serve_direct_plate_starter(
         pole_side=starter.pole_side,
     )
     plan["surface"], plan["force"] = surface, force
+    if not submit:
+        _record_standing_direct_plate_starter(bridge, recipe, ore, plan)
+    elif _bootstrap_state(recipe) is not None:
+        # A new site may not overwrite an existing pioneer or recreate a released one.
+        _record_bootstrap_pioneer(recipe, ore, plan)
     # The fixed mall grid reserves every planned slot, dense-bank module and
     # shared substation long before they exist. Covering and powering the first
     # starter must dodge that same shared reservation, or an initial roboport or
@@ -3836,6 +3875,8 @@ def _serve_direct_plate_starter(
                 reserved_tiles=reserved_tiles,
             ),
         )
+        # Acknowledged ghosts own this site even when bring-up has to wait.
+        _record_bootstrap_pioneer(recipe, ore, plan)
     else:
         _ensure_power_anchor_on_generated_network(
             client, bridge, surface, force, positions["power"],
@@ -3873,7 +3914,6 @@ def _serve_direct_plate_starter(
     )
     if stuck:
         raise StuckError(f"direct starter for {recipe} built but not healthy: {stuck}")
-    _record_bootstrap_pioneer(recipe, ore, plan)
     UNBACKED_DRAWS.discard(recipe)
     return positions["provider"]
 
