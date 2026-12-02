@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from tools.checkpoint_catalog import atomic_json
 from tools import laya_status_journal, runner_process, laya_experiment_contract, laya_coordinator_health
 from tools import laya_manipulation_check
+from tools import laya_restart_launch
 from tools.deterministic_fleet_runtime import create_detached_checkout
 from training.laya_restart_checkpoint import load as load_checkpoint
 from training.laya_mission_contract import mission_settings, frozen_capability
@@ -634,11 +635,16 @@ def enqueue(repo, registry, spec):
         atomic_json(root/'job-status.json', status)
         atomic_json(root/'planned-jobs.json', {'version':1, 'jobs':jobs})
         spec = {**spec, 'source_save': str(inputs_root/'source.zip'), 'mods_source': str(inputs_root/'mods')}
+        binary = Path(spec['factorio_binary'])
+        freeze['engine_sha256'] = sha(binary)
+        if 'restart_mod_migration' in spec:
+            spec['restart_mod_migration'] = laya_restart_launch.stage(
+                root, spec['restart_mod_migration'], jobs, original_hash, inputs_root/'mods',
+                freeze['engine_sha256'])
+            freeze['restart_launcher'] = _restart_launcher_identity()
         atomic_json(root/'regression.json', spec)
         freeze['spec_sha256'] = sha(root/'regression.json')
         freeze['mods_sha256'] = original_mods
-        binary = Path(spec['factorio_binary'])
-        freeze['engine_sha256'] = sha(binary)
         predicate = None
         calibration_controls = []
         for arm, config in spec['arms'].items():
@@ -652,6 +658,9 @@ def enqueue(repo, registry, spec):
             if not all((code/p).is_file() for p in required):
                 raise ValueError('Every frozen arm requires the restart benchmark interface')
             runner = config.get('runner') or spec.get('runner', DEFAULT_RUNNER)
+            if ('restart_mod_migration' in spec
+                    and not _declares_option((code/runner).read_text(), '--mod-migration-contract')):
+                raise ValueError(f'Frozen runner for {arm} lacks restart mod migration support')
             mod_set, runtime_mods, mod_files = arm_runtime_mods(code, _mod_set(spec, arm), runner)
             freeze['mod_snapshot'] = validate_mod_snapshot(inputs_root/'mods', runtime_mods, files=mod_files,
                                                            arm=arm, mod_set=mod_set)
@@ -1177,6 +1186,8 @@ def _reserve_job(root):
     spec, freeze = read(root/'regression.json'), read(root/'freeze.json')
     if sha(root/'regression.json') != freeze.get('spec_sha256') or freeze['state'] != 'ready':
         raise ValueError('Suite is not ready or frozen specification changed')
+    if 'restart_mod_migration' in spec and freeze.get('restart_launcher') != _restart_launcher_identity():
+        raise ValueError('Frozen restart launcher changed')
     laya_experiment_contract.verify(root, spec, freeze, action_path=ACTION_PATH)
     if not predecessors_done(root.parent, spec['after']):
         return 'waiting_for_predecessors'
@@ -1227,6 +1238,10 @@ def _dispatch(root, executor):
     return reserved if isinstance(reserved, str) else _execute_job(root, executor, *reserved)
 
 
+def _restart_launcher_identity():
+    return {Path(path).name: sha(path) for path in (__file__, laya_restart_launch.__file__)}
+
+
 def _execute_job(root, executor, spec, freeze, job):
     code = root/'arms'/job['arm']/'code'
     world = Path(job['world'])
@@ -1265,6 +1280,8 @@ def _execute_job(root, executor, spec, freeze, job):
             load_checkpoint(job['bundle'])
             if sha(Path(job['bundle'])/'checkpoint.json') != job['bundle_sha256']:
                 raise ValueError('Checkpoint manifest changed')
+        migration = spec.get('restart_mod_migration')
+        migration_path = laya_restart_launch.contract_path(root, migration) if migration else None
         (root/'logs').mkdir(exist_ok=True)
         with (root/'logs'/f'{job["id"]}.log').open('a') as log:
             # Track B arms run a different binary interface; allow one runner
@@ -1283,9 +1300,9 @@ def _execute_job(root, executor, spec, freeze, job):
                 row = next(j for j in status['jobs'] if j['id'] == job['id'])
                 next(a for a in row['attempts'] if a['id'] == attempt_id)['mission'] = effective
             _publish(root, set_mission)
-            def execute(arguments, *, nice=0):
-                command = (['nice', '-n', str(nice)] if nice else []) + base + arguments
-                receipt = {'phase':arguments[0], 'argv':command, 'cwd':str(code),
+            def execute(arguments, *, nice=0, entrypoint=base, phase=None):
+                command = (['nice', '-n', str(nice)] if nice else []) + entrypoint + arguments
+                receipt = {'phase':phase or arguments[0], 'argv':command, 'cwd':str(code),
                            'started':time.time(), 'child_identity':None, 'runner_identity':None, 'outcome':None}
                 if arguments[0] == 'prepare':
                     receipt['fresh_world'] = not world.exists()
@@ -1362,6 +1379,11 @@ def _execute_job(root, executor, spec, freeze, job):
                      *(['--mod-set', mod_set] if mod_set else []),*prepare_runtime,*restart])
             verify_engine(world, freeze['engine_sha256'])
             running_fields = {'status':'running','started':time.time()}
+            if migration_path is not None:
+                execute([str(world), job['bundle'], str(migration_path), *map(str, migration['initial_network_robots'])],
+                        entrypoint=[spec['python'], *laya_restart_launch.PROBE_ENTRY], phase='restart_preflight')
+                running_fields.update(restart_preflight=str(world/'evidence/restart-preflight.json'),
+                                      reload_receipt=str(world/'evidence/reload-receipt.json'))
             if job['game_port'] == 0 or job['rcon_port'] == 0:
                 manifest = read(world/'manifest.json')
                 running_fields['game_port'] = manifest['game_port']
@@ -1370,6 +1392,8 @@ def _execute_job(root, executor, spec, freeze, job):
             run = ['run',*common,'--no-helper','--seed',str(job['seed']),
                    '--max-game-ticks',str(spec['max_game_ticks']),
                    '--speed',f"{float(spec.get('game_speed', LEGACY_GAME_SPEED)):g}",*restart]
+            if migration_path is not None:
+                run += ['--mod-migration-contract', str(migration_path)]
             if runtime_cfg.get('python_trace'):
                 run.append('--python-trace')
             if job.get('strict_target'):
