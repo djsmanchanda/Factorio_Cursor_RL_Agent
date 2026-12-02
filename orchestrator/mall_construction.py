@@ -6,7 +6,7 @@ import copy
 
 from orchestrator import live_base, mall_control
 from orchestrator.configuration_preconditions import (
-    supports_configuration_preconditions, supports_guarded_configuration,
+    mall_configuration_guard, supports_configuration_preconditions, supports_guarded_configuration,
     supports_unconfigured_recipe_preconditions,
 )
 from orchestrator.material_reservations import active_material_ledger
@@ -136,8 +136,9 @@ def _commissioning_guard(client, surface, force, machine, requester, side, gate)
             or any(g.startswith('mall:') and g.endswith(':' + side)
                    and g != requester['logistic_sections'][0]['group'] for g in chest['groups'])):
         return None
-    return _guard({**cell, 'requester_position': chest['position'],
-                   'requester_unit_number': chest['unit_number'], 'groups': sorted(chest['groups'])})
+    return mall_configuration_guard(cell['unit_number'], cell['recipe'], cell.get('gate', False),
+                                    cell['circuit_enabled'], chest['position'], chest['unit_number'],
+                                    sorted(chest['groups']))
 
 
 def resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit):
@@ -283,8 +284,9 @@ def guard_pipe_promotion(client, invocations, surface, force, project, loan, pla
         elif loan.live_group not in groups:
             return None
         identity = _pipe_claim_identity(invocations, surface, force, project, placement)
-        guard = _guard({**cell, 'requester_position': chest['position'],
-                        'requester_unit_number': chest['unit_number'], 'groups': sorted(groups)})
+        guard = mall_configuration_guard(cell['unit_number'], cell['recipe'], cell['gate'],
+                                         cell['circuit_enabled'], chest['position'], chest['unit_number'],
+                                         sorted(groups))
     except (KeyError, TypeError, ValueError, RuntimeError, OSError):
         return None
     # The native executor rechecks each action immediately before applying it.
@@ -406,14 +408,6 @@ def selected_cells(invocations, reference_point):
     return list(result.values())
 
 
-def _guard(cell):
-    return {'unit_number': cell['unit_number'], 'recipe': cell['recipe'],
-            'logistic_condition': cell.get('gate', False), 'circuit_enabled': cell['circuit_enabled'],
-            'requester': {'entity': 'requester-chest',
-                          'position': dict(zip(('x', 'y'), cell['requester_position'])),
-                          'unit_number': cell['requester_unit_number'], 'groups': cell['groups']}}
-
-
 def observe(client, invocations, reference_point, *, item=None):
     """Selected intent plus current ownership, construction and loan facts; unknown stays explicit."""
     selected = selected_cells(invocations, reference_point)
@@ -461,7 +455,11 @@ def observe(client, invocations, reference_point, *, item=None):
                         for k in ('required', 'installed', 'pending', 'unplaced'))
                     if not required or required != installed + pending + missing:
                         raise ValueError('incomplete construction survey')
-                    fact.update(construction=survey, guard=_guard(cell))
+                    guard = mall_configuration_guard(
+                        cell['unit_number'], cell['recipe'], cell.get('gate', False), cell['circuit_enabled'],
+                        cell['requester_position'], cell['requester_unit_number'], cell['groups'],
+                    )
+                    fact.update(construction=survey, guard=guard)
                     fact['reason'] = ('support_missing' if missing else 'construction_pending' if pending else 'ready')
                 except Exception:
                     fact['reason'] = 'construction_unknown'

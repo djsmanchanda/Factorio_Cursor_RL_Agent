@@ -49,3 +49,11 @@ def supports_guarded_configuration(client, capability: str) -> bool:
 
 def supports_unconfigured_recipe_preconditions(client) -> bool:
     return supports_guarded_configuration(client, 'unconfigured_recipe_preconditions')
+
+
+def mall_configuration_guard(unit, recipe, gate, circuit_enabled, requester_position, requester_unit, groups):
+    """Encode the observed assembler and requester identities for the executor."""
+    return {'unit_number': unit, 'recipe': recipe, 'logistic_condition': gate,
+            'circuit_enabled': circuit_enabled,
+            'requester': {'entity': 'requester-chest', 'position': dict(zip(('x', 'y'), requester_position)),
+                          'unit_number': requester_unit, 'groups': groups}}

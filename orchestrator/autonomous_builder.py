@@ -40,6 +40,7 @@ from orchestrator.bootstrap_supply import (
     BootstrapSupplyError, ensure_bootstrap_supply,
 )
 from orchestrator.bootstrap_steam_power import maybe_ensure_bootstrap_steam_power, recent_consumption_kw
+from orchestrator.configuration_preconditions import mall_configuration_guard
 from orchestrator.construction_stock import (
     BULK_CONSTRUCTION_ITEMS, FALLBACK_STACK_SIZE, MallReserve, mall_reserve,
 )
@@ -7768,12 +7769,10 @@ def _restore_bootstrap_loan(
                 or type(cell.get("circuit_enabled")) is not bool):
             raise _loan_stock_blocker(loan, surface, force, "mall_loan_scope_unverified",
                                       "released cell changed before donor restoration")
-        machine["configuration_preconditions"] = {
-            "unit_number": loan.machine_unit, "recipe": cell["recipe"],
-            "logistic_condition": cell["gate"], "circuit_enabled": cell["circuit_enabled"],
-            "requester": {"entity": "requester-chest", "position": requester["position"],
-                          "unit_number": loan.requester_unit, "groups": sorted(chest["groups"])},
-        }
+        machine["configuration_preconditions"] = mall_configuration_guard(
+            loan.machine_unit, cell["recipe"], cell["gate"], cell["circuit_enabled"],
+            loan.requester_position, loan.requester_unit, sorted(chest["groups"]),
+        )
         actions[:] = [machine, requester, provider]
     _submit(
         client, bridge, surface, plan,
@@ -8159,13 +8158,10 @@ def _reconcile_starved_loan(
                 completed_step_targets=tuple((name, count) for name, count in loan.completed_step_targets
                                              if name != item),
             )
-            guard = {
-                "unit_number": cell.machine_unit, "recipe": cell.recipe, "logistic_condition": gate,
-                "circuit_enabled": False,
-                "loan_retarget": {"products_finished": counter, "exhausted_item": item},
-                "requester": {"entity": "requester-chest", "position": dict(zip(("x", "y"), cell.requester)),
-                              "unit_number": cell.requester_unit, "groups": snapshot["groups"]},
-            }
+            guard = mall_configuration_guard(
+                cell.machine_unit, cell.recipe, gate, False, cell.requester, cell.requester_unit, snapshot["groups"],
+            )
+            guard["loan_retarget"] = {"products_finished": counter, "exhausted_item": item}
             emit(f"  MALL BOOTSTRAP LOAN REPLENISH: verified exhaustion of {item} for {loan.target_item}; "
                  f"reopening {feeder.recipe} through stock {feeder.target_count}")
             return updated, feeder, guard

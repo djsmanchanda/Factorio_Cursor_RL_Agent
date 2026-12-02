@@ -856,6 +856,20 @@ def powered_reserved_substation_neighbor(
     return None
 
 
+def _stage_mall_substation_power(
+    client, bridge, surface, force, reference_point, substation, existing_generation, reserved_tiles, emit,
+) -> bool:
+    if existing_generation is None or existing_generation <= 0:
+        adjacent_power = powered_reserved_substation_neighbor(client, surface, force, reference_point, substation)
+        if adjacent_power is None:
+            return extend_power(client, bridge, surface, force, substation, emit, reserved_tiles=reserved_tiles)
+        emit(
+            f"  MALL SUBSTATION LINK: reserved substation at {substation} "
+            f"will auto-connect to powered mall anchor {adjacent_power}"
+        )
+    return True
+
+
 def seed_expansion_reserved_tiles(reference_point: Point) -> set[tuple[int, int]]:
     """Reserve the whole dense bank before routing power or coverage.
 
@@ -2056,24 +2070,8 @@ def build_compact_mall_stage(
             )
             if existing_network is not None else None
         )
-        adjacent_power = (
-            powered_reserved_substation_neighbor(
-                client, surface, force, reference_point, substation,
-            )
-            if existing_generation is None or existing_generation <= 0 else None
-        )
-        if adjacent_power is not None:
-            emit(
-                f"  MALL SUBSTATION LINK: reserved substation at {substation} "
-                f"will auto-connect to powered mall anchor {adjacent_power}"
-            )
-        if (
-            (existing_generation is None or existing_generation <= 0)
-            and adjacent_power is None
-            and not extend_power(
-                client, bridge, surface, force, substation, emit,
-                reserved_tiles=reserved_tiles,
-            )
+        if not _stage_mall_substation_power(
+            client, bridge, surface, force, reference_point, substation, existing_generation, reserved_tiles, emit,
         ):
             raise StuckError(
                 f"compact mall for {recipe} cannot stage generated power beside "
@@ -2177,34 +2175,10 @@ def build_quad_mall_stage(
         if seed_module else (center[0] + 3.5, center[1] + 2.5)
     )
     if group == "top" and hasattr(client, "command"):
-        # Mirror the compact-mall staging pre-check: a substation whose network
-        # already generates (notably the shared seed anchor beside the quad
-        # seed bay) must be accepted without a bridge survey, otherwise the
-        # first admission defers forever and the mall can never grow past its
-        # seed slots (live 2026-09-17: stuck at 3 of 8 slots).
-        existing_generation = _existing_network_generation(
-            client, surface, force, substation,
-        )
-        adjacent_power = (
-            powered_reserved_substation_neighbor(
-                client, surface, force, reference_point, substation,
-            )
-            if existing_generation is None or existing_generation <= 0 else None
-        )
-        if adjacent_power is not None:
-            emit(
-                f"  MALL SUBSTATION LINK: reserved substation at {substation} "
-                f"will auto-connect to powered mall anchor {adjacent_power}"
-            )
-        if (
-            (existing_generation is None or existing_generation <= 0)
-            and adjacent_power is None
-            and not extend_power(
-                client, bridge, surface, force, substation, emit,
-                reserved_tiles=(
-                    reserved_tiles
-                ),
-            )
+        # The shared opening anchor may already generate before the first quad half.
+        existing_generation = _existing_network_generation(client, surface, force, substation)
+        if not _stage_mall_substation_power(
+            client, bridge, surface, force, reference_point, substation, existing_generation, reserved_tiles, emit,
         ):
             # Staging wait on real infrastructure is a supply_wait, not a
             # terminal bug (run 5, 2026-09-17: the first quad-top admission
