@@ -403,9 +403,7 @@ def test_laya_retire_starter_in_an_operation_session_returns_the_provider_chest(
     assert result == {"lifecycle": "released", "submitted": True}
     state = ledger.load("iron-plate")
     assert state.retained_providers == ()
-    assert len(world.ordered) == 2
-    assert CHEST not in world.ordered[0]
-    assert world.ordered[1] == {CHEST}
+    assert world.ordered == [set(_starter_world().values()) - {"medium-electric-pole"}]
     assert _starter_chest() not in world.entities
 
 
@@ -426,7 +424,7 @@ def test_selected_legacy_teardown_resumes_on_a_later_laya_operation(tmp_path, mo
         assert tuple(geometry["drill_position"]) in {
             point for point, name in _starter_world().items() if name == "electric-mining-drill"
         }
-        assert len(world.ordered) == 1 and CHEST not in world.ordered[0]
+        assert world.ordered == [set(_starter_world().values()) - {"medium-electric-pole"}]
         world.chest_full = False
         _reconcile(world, ledger)
         assert ledger.load("iron-plate").lifecycle_state == "released"

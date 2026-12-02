@@ -2857,7 +2857,7 @@ def _retire_standing_bootstrap_cells(
             retained = retire_direct_smelter_plan(
                 recipe, ore, starter.drill_position, starter.output_direction,
                 pole_side=starter.pole_side,
-                # Sessions recover the provider after it drains. The deterministic
+                # Sessions recover the provider with the starter. The deterministic
                 # loop has separate maintenance for retained providers.
                 retain_provider=session_semantics.uses_main_behavior("starter_provider_retention"),
             )["retained"]
@@ -3064,8 +3064,8 @@ def _finish_direct_starter_retirement(
 ) -> int:
     """Resume the persisted exact teardown and release on native absence.
 
-    An operation-session provider is recovered after the machinery is gone
-    and its stock drains. A persisted retained provider is maintained separately.
+    Operation sessions order the owned starter as one storage-proven batch.
+    A persisted retained provider is maintained separately.
     """
     assert _BOOTSTRAP_DISTRICT_LEDGER is not None and lifecycle.starter_geometry
     recipe, ore = lifecycle.recipe, lifecycle.ore
@@ -3075,11 +3075,13 @@ def _finish_direct_starter_retirement(
     # Restart-safe: the persisted lifecycle says whether a provider was retained.
     plan = direct_starter_retirement_plan(lifecycle)
     plan["surface"], plan["force"] = surface, force
+    operation_session = getattr(bridge, "operation_invocations", None) is not None
     try:
         retire_entities_via_bots(
             client, bridge, surface, force, plan, f"direct_{recipe}_starter", emit,
-            await_completion=getattr(bridge, "operation_invocations", None) is None,
-            wait_for_provider_drain=True,
+            await_completion=not operation_session,
+            wait_for_provider_drain=not operation_session,
+            require_storage_room=operation_session,
         )
     except RecoverableRetirementStorageWait as error:
         # Keep the measured storage shortfall typed for the selected operation;
