@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 from orchestrator import live_base
+from orchestrator.configuration_preconditions import mall_configuration_guard
 from orchestrator.mall_builder import locate_mall_cell
 from orchestrator.power_district import plan_footprint_tiles, reservation_log_path, reservations_path
 from planners.mall_layout import generate_mall_stock_gate_update, recipe_group_name
@@ -143,13 +144,10 @@ def execute_raise(item, preview, *, observe, submit, floors):
     # Recipe is a precondition, never a configuration side effect of this operation.
     for action in plan['phases'][0]['actions']:
         action.pop('recipe')
-        action['configuration_preconditions'] = {
-            'unit_number': cell['unit_number'], 'recipe': cell['recipe'],
-            'logistic_condition': cell['gate'], 'circuit_enabled': False,
-            'requester': {'entity': 'requester-chest',
-                          'position': dict(zip(('x', 'y'), cell['requester_position'])),
-                          'unit_number': cell['requester_unit_number'], 'groups': cell['groups']},
-        }
+        action['configuration_preconditions'] = mall_configuration_guard(
+            cell['unit_number'], cell['recipe'], cell['gate'], False,
+            cell['requester_position'], cell['requester_unit_number'], cell['groups'],
+        )
     plan.update(surface=scope['surface'], force=scope['force'])
     try:
         submit(plan, f'mall_stock_gate_{item}')
