@@ -769,9 +769,16 @@ def add_starter_retirement_facts(menu: dict, retirements: Mapping, recipes: Mapp
             option["features"]["retiring_starter_recipe_inputs"] = inputs
 
 
-def add_production_service_options(menu: dict, board: Mapping, facts: Mapping) -> dict:
+def add_production_service_options(
+    menu: dict, board: Mapping, facts: Mapping, *, shared_inputs: frozenset[str] | None = None,
+) -> dict:
     from planners.recipe_data import LINE_RECIPES
     from planners.fluid_layouts import FLUID_RECIPES
+    if shared_inputs is not None:
+        board = {**board, "needs": [
+            need for need in board.get("needs", ()) if (need.get("goal_required_per_s") or 0) > 0
+            and shared_inputs.intersection(LINE_RECIPES.get(need.get("item"), {}).get("ingredients", ()))
+        ]}
     for item in production_service_items(board, facts, LINE_RECIPES, FLUID_RECIPES):
         option_id, need_id = f"op.production_service.{item}", f"service:{item}"
         if any(option["option_id"] == option_id for option in menu["options"]):
@@ -2324,6 +2331,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             add_consumer_options(menu, facts, results, economics, stock)
         if settings.ops_production_services:
             add_production_service_options(menu, board, facts)
+        elif settings.ops_shared_intermediate_lines and hasattr(session, "registered_shared_inputs"):
+            shared_inputs = session.registered_shared_inputs()
+            if shared_inputs:
+                add_production_service_options(menu, board, facts, shared_inputs=shared_inputs)
         science_capacity_ready = (settings.ops_dedicated_science_lines and objective and support_board
                                   and research.get("owned_labs", {}).get("state") == "ready")
         owned_science = frozenset()

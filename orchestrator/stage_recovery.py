@@ -9,7 +9,8 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 
 from orchestrator import live_base
-from orchestrator.construction_coverage import _submit, extend_power
+from orchestrator.construction_coverage import _submit, ensure_logistic_coverage, extend_power
+from orchestrator.extraction_transport import planned_footprint_tiles
 from orchestrator.game_bridge import GameBridge
 from orchestrator.operation_invocations import ReadbackRequired, acknowledged_layout, plan_sha256
 from orchestrator.stage_services import StuckError, _diagnose_machines
@@ -253,7 +254,11 @@ def repair_existing_ingredient_transport(
 
     sources: dict[str, Point] = {}
     for ingredient in sorted(feeds):
-        source = ensure_source(ingredient)
+        tap = None
+        if modes[ingredient] == "belt":
+            tap = ensure_shared_consumer_outlet(client, bridge, surface, force, ingredient, recipe, emit,
+                                               existing_only=True)
+        source = tap or ensure_source(ingredient)
         if source is None:
             return False
         if math.dist(source, feeds[ingredient]) == 0:
@@ -376,7 +381,8 @@ def _priority_trunk_from_splitter(placements, splitter):
     return [sx + 2 * dx, sy - 0.5, heading]
 
 
-def reconcile_shared_intermediate(client, surface, force, item, minimum_machines, submission, *, bridge=None):
+def reconcile_shared_intermediate(client, surface, force, item, minimum_machines, submission, *, bridge=None,
+                                  emit=print):
     """Observe only the recorded row and its fully preflighted feed; keep mall service in place."""
     layout, (plan, placements, splitter, report) = submission
 
@@ -399,7 +405,10 @@ def reconcile_shared_intermediate(client, surface, force, item, minimum_machines
         wait("feed_ownership_unknown", ingredient=ingredient)
     hardware = [a for phase in plan["phases"] for a in phase["actions"] if a["action_type"] in _PLACEMENTS]
     targets = tuple((a["entity"], _point(a)) for a in hardware)
-    states = tuple(live_base.construction_entity_states(client, surface, force, targets).values())
+    construction = live_base.construction_entity_states(client, surface, force, targets)
+    if set(construction) != set(targets):
+        wait("row_construction_unobserved")
+    states = tuple(construction.values())
     if "unplaced" in states:
         wait("owned_hardware_missing", unplaced=states.count("unplaced"))
     if "pending" in states:
@@ -419,6 +428,31 @@ def reconcile_shared_intermediate(client, surface, force, item, minimum_machines
     health, counters = live_base.machine_health(client, surface, tuple(sorted(machines)))
     if health.keys() != machines or counters.keys() != machines:
         wait("row_counters_unobserved")
+    if bridge is not None:
+        inserters = {_point(a) for a in hardware if a["entity"].endswith("inserter")}
+        support = live_base.entity_statuses(client, surface, tuple(sorted(inserters)))
+        if support.keys() != inserters or "missing" in support.values():
+            wait("row_support_unobserved")
+        unpowered = sorted(p for p, status in (health | support).items() if status == "no_power")
+        try:
+            if unpowered:
+                anchor = next((_point(a) for a in placements if a["entity"] == "substation"), None)
+                if anchor is None or live_base.pole_network_id(client, surface, anchor) is None:
+                    wait("row_power_anchor_unverified", code="intermediate_line_power_wait", state="power_wait")
+                generation = live_base.network_generation_kw(client, surface, force, anchor)
+                if generation is None:
+                    wait("row_power_generation_unobserved", code="intermediate_line_power_wait", state="power_wait")
+                target = anchor if generation <= 0 else unpowered[0]
+                extend_power(client, bridge, surface, force, target, emit,
+                             reserved_tiles=planned_footprint_tiles(plan))
+                wait("row_power_pending", code="intermediate_line_power_wait", state="power_wait", target=list(target))
+            # Commission the row's local grid first. A failed provider coverage
+            # attempt may have interrupted the original build before it did this.
+            ensure_logistic_coverage(client, bridge, surface, force, providers, emit,
+                                     reserved_tiles=planned_footprint_tiles(plan))
+        except WorkStateSignal as error:
+            error.details.setdefault("layout_sha256", layout)
+            raise
     if not any(counter >= 1000 for counter in counters.values()):
         wait("first_craft_pending", code="intermediate_line_supply_wait")
     scope = _bridge_sidecar_scope(bridge) or _SUBMISSION_SCOPE_BY_LAYOUT.get((surface, force, layout))
@@ -441,14 +475,14 @@ def reconcile_shared_intermediate(client, surface, force, item, minimum_machines
     return providers[0]
 
 
-def ensure_shared_consumer_outlet(client, bridge, surface, force, item, consumer, emit):
+def ensure_shared_consumer_outlet(client, bridge, surface, force, item, consumer, emit, *, existing_only=False):
     """Advance one funded consumer tap and return only a live, connected outlet."""
     scope = _bridge_sidecar_scope(bridge)
     journal = getattr(bridge, "operation_invocations", None)
     if scope is None or journal is None:
         return None
     row = load_shared_intermediates_record(*scope, surface=surface, force=force)["rows"].get(item)
-    if row is None:
+    if row is None or (existing_only and consumer not in row["consumer_ports"]):
         return None
 
     def wait(reason, *, constructing=False):
@@ -486,7 +520,7 @@ def ensure_shared_consumer_outlet(client, bridge, surface, force, item, consumer
                or ("output_priority" in a and signatures[_point(a)].get("output_priority") != a["output_priority"])
                for a in actions):
             wait("tap hardware differs from its packet")
-        if not _shared_tap_connected(client, source, actions):
+        if not _shared_tap_connected(client, surface, force, source, actions):
             wait("tap transport edges are unverified")
         return tuple(entry["port"][:2])
     if acknowledged or any(state != "unplaced" for state in states.values()):
@@ -496,7 +530,6 @@ def ensure_shared_consumer_outlet(client, bridge, surface, force, item, consumer
             != {(row["belt_type"], source): "installed"}):
         wait("source trunk is not installed")
     from orchestrator.stage_chemical import _ensure_plan_construction_coverage
-    from orchestrator.extraction_transport import planned_footprint_tiles
     reserved = planned_footprint_tiles(plan)
     _submit(client, bridge, surface, plan, f"shared_consumer_{digest[:12]}", emit, require_funded=True,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
@@ -504,14 +537,13 @@ def ensure_shared_consumer_outlet(client, bridge, surface, force, item, consumer
     wait("funded tap submitted", constructing=True)
 
 
-def _shared_tap_connected(client, source, actions):
+def _shared_tap_connected(client, surface, force, source, actions):
     payload = json.dumps([{"position": {"x": source[0], "y": source[1]}, "entity": actions[1]["entity"]},
                           *actions], separators=(",", ":"))
     script = """
-local s=game.surfaces.nauvis
 local e={}
 for i,a in ipairs(q) do
-  local found=s.find_entities_filtered{position=a.position,radius=.05,name=a.entity,force='player'}[1]
+  local found=s.find_entities_filtered{position=a.position,radius=.05,name=a.entity,force=f}[1]
   if not found or found.to_be_deconstructed() then rcon.print('missing') return end
   e[i]=found
 end
@@ -522,7 +554,9 @@ end
 rcon.print(input(1,2) and input(2,3) and input(3,4) and input(2,5) and 'connected' or 'unverified')
 """
     return live_base.run_silent_command(
-        client, "local q=helpers.json_to_table(" + live_base.lua_string(payload) + "); " + " ".join(script.splitlines())
+        client, f"local s=game.surfaces[{live_base.lua_string(surface)}];"
+        f"local f=game.forces[{live_base.lua_string(force)}];"
+        + "local q=helpers.json_to_table(" + live_base.lua_string(payload) + "); " + " ".join(script.splitlines())
     ).strip() == "connected"
 
 
@@ -812,7 +846,8 @@ def resume_conversion_inputs(client, bridge, surface, force, item, layout, emit,
         if feed["status"] != "needs_belt":
             continue
         destination = tuple(feed["position"])
-        source = ensure_source(ingredient)
+        source = (ensure_shared_consumer_outlet(client, bridge, surface, force, ingredient, item, emit)
+                  or ensure_source(ingredient))
         if source is None or tuple(source) == destination:
             _wait(item, layout, {**status, "status": "ingredient_source_required", "ingredient": ingredient})
         output = live_base.entity_at(client, surface, source)

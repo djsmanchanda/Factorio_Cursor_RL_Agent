@@ -91,6 +91,20 @@ def test_service_rejects_disabled_changed_recipe_and_plate_lifecycle_bypass():
         else: observed["needs"][0]["condition"] = "satisfied"
         assert add_production_service_options({"options": [], "needs": []}, observed, facts)["options"] == []
 
+    # A shared supply row allows a permanent service for a named, ongoing need.
+    # A finite bill or an unrelated source still uses the normal mall options.
+    board["needs"][0]["goal_required_per_s"] = 0.5
+    assert [o["product"] for o in add_production_service_options(
+        {"options": [], "needs": []}, board, world(), shared_inputs=frozenset({"engine-unit"}),
+    )["options"]] == ["chemical-science-pack"]
+    assert add_production_service_options(
+        {"options": [], "needs": []}, board, world(), shared_inputs=frozenset({"pipe"}),
+    )["options"] == []
+    del board["needs"][0]["goal_required_per_s"]
+    assert add_production_service_options(
+        {"options": [], "needs": []}, board, world(), shared_inputs=frozenset({"engine-unit"}),
+    )["options"] == []
+
 
 def test_owned_complete_bills_individually_funded_cannot_share_one_stock_pool():
     economics = {"stock": {"network": {"assembling-machine-1": 2}}, "projects": {

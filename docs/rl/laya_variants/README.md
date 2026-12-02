@@ -100,7 +100,12 @@ What a variant may change:
   Repeated starvation must identify the same missing input on the same
   installed consumer. The row prioritizes its onward belt and makes surplus
   available to the construction mall through a provider. Mall growth stays
-  available while the row commissions. A matched trial should measure actual
+  available while the row commissions. A retry works from the acknowledged
+  layout and resumes energizing its installed hardware before registering
+  supply. An ongoing need whose recipe uses a registered shared output can
+  select the permanent production operation. Its belt input uses the named
+  tap after the executor confirms the tap's installation and connection.
+  A matched trial should measure actual
   deliveries to the downstream consumer and mall before shifting production
   out of the mall. The separate fixed six-machine gear comparison retains its
   explicit size and common iron-supply requirement.

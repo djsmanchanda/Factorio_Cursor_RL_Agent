@@ -764,6 +764,18 @@ class DeterministicSession:
             return {}
         return refinery_output_observations(facts, districts)
 
+    def registered_shared_inputs(self) -> frozenset[str]:
+        """Expose episode-owned rows that previously passed first-craft readback."""
+        from orchestrator.stage_transport import load_shared_intermediates_record
+
+        if not self.episode_id:
+            return frozenset()
+        try:
+            record = load_shared_intermediates_record(self.script_output, self.episode_id, surface=SURFACE, force=FORCE)
+        except (OSError, ValueError):
+            return frozenset()
+        return frozenset(record["rows"])
+
     def starter_retirement_observations(self, facts: Mapping) -> dict:
         """Read only the exact targets of retirements already selected in this episode."""
         from orchestrator.recoverable_retirement import observe_retirement_targets
