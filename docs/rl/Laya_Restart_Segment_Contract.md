@@ -133,6 +133,18 @@ schema migrations fail as incompatible. A declaration alone is not validation.
 The bank's anchor selection currently requires an unchanged source-mod receipt;
 changed-mod receipts belong to the candidate arm and do not promote the source.
 
+For checkpoint cohorts that require the native loan craft baseline, the
+regression scheduler accepts `restart_mod_migration` with the approved contract
+`path`, its file `sha256`, and two `initial_network_robots` counts in
+construction/logistic order. Enqueue pins the contract and launcher bytes
+outside the measured arm trees. Before the runner starts, each job verifies
+the prepared save lineage, paused scope and tick, inherited network sample,
+zero starter grants and the native executor capability. The measured runner
+receives the frozen contract and verifies C6 or the applicable predicate and
+ownership while the game is still paused. The job retains
+`evidence/restart-preflight.json` and the runner's `evidence/reload-receipt.json`.
+Use the same launcher for enqueue and run and for matched arms.
+
 `tools/laya_reference_interface.py` ports this interface into proven reference
 9d9b279 without importing current working-tree policy changes. Its frozen receipt
 records every common-interface file hash; both A/A arms receive identical inputs.
