@@ -166,6 +166,15 @@ class BootstrapDistrictState:
         if self.lifecycle_state in {"retiring", "released"} and self.measured_output_count <= 0:
             raise BootstrapLifecycleError("Starter retirement requires measured replacement output")
 
+    @property
+    def has_unsubmitted_foundation_pioneer(self) -> bool:
+        """The planned opening refinery still stands in for the pioneer."""
+        return (
+            self.lifecycle_state == "provisioning"
+            and not self.replacement_submitted
+            and self.pioneer_actions == self.replacement_actions
+        )
+
     def to_json(self) -> str:
         payload = {
             "version": self.version,
@@ -442,6 +451,26 @@ class BootstrapDistrictLedger:
                 f"Persisted {recipe} pioneer identity differs from the live starter"
             )
         return state
+
+    def recover_acknowledged_direct_pioneer(
+        self, recipe: str, ore: str, actions: Sequence[Mapping[str, object]],
+    ) -> BootstrapDistrictState:
+        """Replace an unsubmitted foundation placeholder using acknowledged starter ownership."""
+        from orchestrator.extraction_transport import planned_footprint_tiles
+
+        state = self.load(recipe)
+        if state is None or state.ore != ore or not state.has_unsubmitted_foundation_pioneer:
+            raise BootstrapLifecycleError(f"{recipe} has no unsubmitted pioneer placeholder")
+        owned = _canonical_actions(actions)
+        starter_tiles = planned_footprint_tiles({"phases": [{"actions": owned}]})
+        replacement_tiles = planned_footprint_tiles({
+            "phases": [{"actions": (*state.replacement_actions, *state.transport_actions)}],
+        })
+        if starter_tiles & replacement_tiles:
+            raise BootstrapLifecycleError(f"{recipe} starter overlaps its reserved replacement")
+        return self._transition(
+            state, "provisioning", "acknowledged_direct_pioneer_recovered", pioneer_actions=owned,
+        )
 
     def provision(
         self, recipe: str, *, reservations: Mapping[str, frozenset[Tile]],

@@ -1,11 +1,16 @@
 # Path: tests/test_bootstrap_smelting.py
 # Purpose: Verify the plate bootstrap has no circular belt dependency.
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
 from orchestrator import autonomous_builder as builder
 from orchestrator import live_base
+from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
 from orchestrator.mall_builder import mall_grid_reserved_tiles
+from orchestrator.operation_invocations import Invocations
 from planners.bootstrap_smelting import (
     direct_smelter_positions,
     generate_direct_smelter,
@@ -16,6 +21,7 @@ from planners.bootstrap_smelting import (
 from planners.plan_validation import validate_no_collisions
 from planners.infrastructure import ROBOPORT_SIZE
 from planners.roboport_coverage import footprint_tiles, plan_coverage_roboports
+from planners.smelter_block import generate_managed_refinery_plan
 
 _REFERENCE = (3.0, -1.0)
 
@@ -381,3 +387,121 @@ def test_direct_starter_first_coverage_reserves_the_whole_mall_grid(monkeypatch)
     guarded = plan_coverage_roboports([source], [target], obstacles=first)
     assert footprint_tiles(unguarded[0], ROBOPORT_SIZE) & bank
     assert not footprint_tiles(guarded[0], ROBOPORT_SIZE) & bank
+
+
+def _district_ledger(tmp_path: Path) -> BootstrapDistrictLedger:
+    return BootstrapDistrictLedger(
+        tmp_path / "script-output", episode_id="episode-1", surface="nauvis",
+        force="player", bootstrap_profile="reduced-v1",
+    )
+
+
+@pytest.mark.parametrize("evidence", ["exact", "failed", "different_plan", "replacement_submitted", "overlap"])
+def test_stone_starter_recovers_its_exact_pioneer_after_foundation_shortage(
+    tmp_path, monkeypatch, evidence,
+) -> None:
+    ledger = _district_ledger(tmp_path)
+    recipe = "stone-brick"
+    standing = builder.live_base.DirectPlateStarter(
+        (54.5, -64.5), "north", 1, ((57.5, -67.5),),
+    )
+    starter = generate_direct_smelter(recipe, "stone", standing.drill_position, "north")
+    starter.update(surface="nauvis", force="player")
+    refinery = generate_managed_refinery_plan(
+        recipe, 6, origin_x=8, origin_y=-85, variant="basic", vertical_mirror=True,
+    )
+    # D87 reserved the unfunded refinery as its own pioneer, after D12 built
+    # the separate starter and returned a coverage wait.
+    ledger.record_pioneer(recipe, "stone", builder._placement_actions(refinery))
+    reservations = {
+        role: frozenset({(index, 10)})
+        for index, role in enumerate(sorted(REQUIRED_RESERVATION_ROLES))
+    }
+    transport_source = (55.5, -64.5) if evidence == "overlap" else (67.5, -83.5)
+    before = ledger.provision(
+        recipe, reservations=reservations, replacement_origin=(8.0, -85.0),
+        replacement_provider=(23.5, -99.5), replacement_furnaces=6,
+        replacement_actions=builder._placement_actions(refinery),
+        transport_source=transport_source,
+        transport_actions=[{
+            "action_type": "place_ghost", "entity": "transport-belt",
+            "position": dict(zip(("x", "y"), transport_source)),
+        }],
+    )
+    if evidence == "replacement_submitted":
+        before = ledger.mark_replacement_submitted(recipe)
+    invocations = Invocations(tmp_path / "script-output", ledger.episode_id)
+    record = invocations.begin("starter", {"recipe": recipe})
+    submitted = starter
+    if evidence == "different_plan":
+        submitted = generate_direct_smelter(recipe, "stone", (60.5, -64.5), "north")
+        submitted.update(surface="nauvis", force="player")
+    invocations.submit(record, lambda *_a: {
+        "ok": evidence != "failed", "tick": 253084,
+        "failed_placements": int(evidence == "failed"),
+        "recipe_failures": 0,
+    }, {}, submitted)
+    record.update(finished=True, outcome={"code": "roboport_coverage_construction_wait"})
+    invocations.save(record)
+    bridge = SimpleNamespace(operation_invocations=invocations)
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter", lambda *_a: standing)
+    monkeypatch.setattr(builder, "_submit", lambda *_a, **_k: pytest.fail("starter resubmitted"))
+    serviced = []
+    monkeypatch.setattr(builder, "_ensure_power_anchor_on_generated_network", lambda *_a, **_k: None)
+    monkeypatch.setattr(builder, "bring_stage_up", lambda *_a, **_k: serviced.append(True))
+    monkeypatch.setattr(builder, "_diagnose_machines", lambda *_a, **_k: [])
+
+    def retry():
+        return builder._bootstrap_direct_plate_line(
+            object(), bridge, "nauvis", "player", recipe, (0.0, 0.0), print,
+        )
+
+    if evidence != "exact":
+        reason = "overlaps its reserved replacement" if evidence == "overlap" else "pioneer identity differs"
+        with pytest.raises(builder.StuckError, match=reason):
+            retry()
+        assert ledger.load(recipe) == before
+        assert not serviced
+        return
+    assert retry() == (54.5, -70.5)
+    recovered = ledger.load(recipe)
+    assert recovered.pioneer_actions != before.pioneer_actions
+    assert len(recovered.pioneer_actions) == len(builder._placement_actions(starter)) == 7
+    assert all(action in recovered.pioneer_actions for action in builder._placement_actions(starter))
+    assert recovered.replacement_actions == before.replacement_actions
+    assert recovered.transport_actions == before.transport_actions
+    assert recovered.reservations == before.reservations
+    assert recovered.lifecycle_state == "provisioning"
+    assert recovered.replacement_submitted is False
+    assert recovered.measured_output_count == 0
+    assert retry() == (54.5, -70.5)
+    assert ledger.load(recipe) == recovered
+
+
+def test_submitted_stone_starter_is_recorded_before_coverage_wait(tmp_path, monkeypatch) -> None:
+    ledger = _district_ledger(tmp_path)
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
+    standing = builder.live_base.DirectPlateStarter((54.5, -64.5), "north", 1)
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter", lambda *_a: None)
+    monkeypatch.setattr(builder.live_base, "direct_plate_starter_site", lambda *_a: standing)
+    submitted = []
+    monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, plan, *_a, **_k: submitted.append(plan))
+
+    def coverage_wait(*_a, **_k):
+        raise builder.ProductionPrerequisiteDeferred(
+            "logistic coverage waits for bot-built roboport wave (53.0, -61.0)",
+            code="roboport_coverage_construction_wait", state="constructing",
+        )
+
+    monkeypatch.setattr(builder, "bring_stage_up", coverage_wait)
+    with pytest.raises(builder.ProductionPrerequisiteDeferred, match="coverage waits"):
+        builder._bootstrap_direct_plate_line(
+            object(), object(), "nauvis", "player", "stone-brick", (0.0, 0.0), print,
+        )
+
+    state = ledger.load("stone-brick")
+    assert state.lifecycle_state == "pioneer"
+    assert len(submitted) == 1
+    assert len(state.pioneer_actions) == len(builder._placement_actions(submitted[0])) == 7
+    assert all(action in state.pioneer_actions for action in builder._placement_actions(submitted[0]))
