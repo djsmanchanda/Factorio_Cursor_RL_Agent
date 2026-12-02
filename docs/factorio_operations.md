@@ -49,6 +49,9 @@ Stop repeated retries after the first clear operational failure. Repetition with
 
 ## Deployment boundary
 
+The [Laya closeout hook](rl/Laya_Cohort_Closeout.md) runs separately from the
+Factorio runtime. Its user timer can be installed without reloading Factorio.
+
 | Changed files | Required action |
 |---|---|
 | Python/controller only | Restart the affected runner/controller |
