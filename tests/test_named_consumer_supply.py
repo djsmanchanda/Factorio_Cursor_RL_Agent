@@ -301,6 +301,7 @@ def test_persistent_registry_allocates_disjoint_splitter_ports_and_reconcile_wri
 
 
 def test_named_consumer_waits_for_an_acknowledged_and_connected_tap(tmp_path, monkeypatch):
+    from orchestrator import autonomous_builder as builder
     from orchestrator.work_state import WorkStateSignal
 
     episode = "tap-probe"
@@ -308,15 +309,11 @@ def test_named_consumer_waits_for_an_acknowledged_and_connected_tap(tmp_path, mo
     returned = []
     bridge.operation_invocations = SimpleNamespace(returned_plans=lambda: tuple(returned))
     client = SimpleNamespace(command=lambda _: None)
-    stage_transport.register_shared_row_supply(
-        tmp_path, episode, item="iron-gear-wheel", layout_sha256="a" * 64,
-        belt_type="fast-transport-belt", flow_direction="east", surplus_provider=(20.5, 18.5),
-        splitter_position=(19.5, 16), output_priority="left", priority_trunk=[21.5, 15.5, "east"],
-    )
     installed = {("fast-transport-belt", (21.5, 15.5))}
     signatures = {(19.5, 16): {"output_priority": "left"},
                   (21.5, 15.5): {"name": "fast-transport-belt", "direction": 4}}
-    monkeypatch.setattr(live_base, "transport_belt_direction_at", lambda *_: "east")
+    monkeypatch.setattr(live_base, "transport_belt_direction_at", lambda _c, _s, point:
+                        stage_transport._CARDINAL_DIRECTION.get(signatures.get(point, {}).get("direction")))
     monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, targets:
                         {target: "installed" if target in installed else "unplaced" for target in targets})
     monkeypatch.setattr(live_base, "entity_signatures_at", lambda _c, _s, _f, points:
@@ -330,9 +327,43 @@ def test_named_consumer_waits_for_an_acknowledged_and_connected_tap(tmp_path, mo
 
     monkeypatch.setattr(stage_recovery, "_submit", submit)
 
+    consumer = "engine-unit"
+    line = builder._LinePlan(
+        existing=None, spec=LINE_RECIPES[consumer], production_target=1,
+        mall_storage_limit=1, fill_provider=False, mall_request_multiplier=None, demand=0,
+        saturated=False, promoted_count=None, promote_to_line=False, at_size=False,
+    )
+    ordinary = {"iron-gear-wheel": (0.5, 4.5), "pipe": (20.5, 18.5), "steel-plate": (0.5, 5.5)}
+    monkeypatch.setattr(builder, "MANAGED_INTERMEDIATE_SOURCES", ordinary)
+    monkeypatch.setattr(builder, "_transferable_or_available_stock", lambda *_: {})
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
+    conversion_sources = []
+
+    def build(_c, _b, _s, _f, recipe, sources, *_args, **kwargs):
+        assert recipe == consumer and kwargs["force_belt_inputs"]
+        conversion_sources.append(sources)
+
+    monkeypatch.setattr(builder, "build_conversion_stage", build)
+
     def advance():
-        return stage_recovery.ensure_shared_consumer_outlet(
-            client, bridge, "nauvis", "player", "iron-gear-wheel", "fast-transport-belt", lambda _: None)
+        builder._build_assembled_stage(
+            client, bridge, "nauvis", "player", consumer, (29.5, 29.5), lambda _: None,
+            line, None, upgrade_bootstrap=True,
+        )
+
+    advance()
+    assert conversion_sources.pop() == ordinary
+    stage_transport.register_shared_row_supply(
+        tmp_path, episode, item="pipe", layout_sha256="a" * 64,
+        belt_type="fast-transport-belt", flow_direction="east", surplus_provider=(20.5, 18.5),
+        splitter_position=(19.5, 16), output_priority="left", priority_trunk=[21.5, 15.5, "east"],
+    )
+    # A compact mall consumer continues to use its ordinary provider.
+    assert builder._ingredient_sources(
+        client, bridge, "nauvis", "player", consumer, (29.5, 29.5), lambda _: None,
+        line, upgrade_bootstrap=False,
+    ) == ordinary
+    assert returned == []
 
     with pytest.raises(WorkStateSignal, match="funded tap submitted"):
         advance()
@@ -345,5 +376,39 @@ def test_named_consumer_waits_for_an_acknowledged_and_connected_tap(tmp_path, mo
     with pytest.raises(WorkStateSignal, match="transport edges are unverified"):
         advance()
     connected = True
-    assert advance() == (23.5, 16.5)
+    advance()
+    assert conversion_sources == [{**ordinary, "pipe": (23.5, 16.5)}]
+    assert len(returned) == 1
+
+    port = conversion_sources[0]["pipe"]
+    monkeypatch.setattr(live_base, "entity_at", lambda _c, _s, point:
+                        {**signatures[point], "type": "transport-belt"} if point == port else None)
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_a, **_k: set())
+    monkeypatch.setattr(live_base, "available_items", lambda *_: {"transport-belt": 500, "fast-inserter": 100})
+    haul, _, continuous = stage_transport._plan_belt_transport(
+        client, "nauvis", "player", "pipe", port, (30.5, 25.5),
+        reuse_existing=False, max_belt_route_tiles=None,
+    )
+    assert continuous
+    assert any(a["entity"] == "transport-belt" and a["position"] == {"x": 23.5, "y": 17.5} for a in haul)
+    assert all(a["action_type"] != "remove_entity" for a in haul)
+
+    feed = (30.5, 25.5)
+    monkeypatch.setattr(stage_recovery, "_owned_stage_feed_contract", lambda *_:
+                        ({"pipe": feed}, {"pipe": "belt"}, {"pipe": "steel-chest"}))
+    monkeypatch.setattr(live_base, "entity_at", lambda _c, _s, _p: {"name": "steel-chest"})
+    monkeypatch.setattr(stage_recovery, "_diagnose_machines", lambda *a, **kw: None)
+    repaired = []
+
+    def repair(_c, _b, _s, _f, recipe, ingredient, source, destination, *_args, **kw):
+        repaired.append((recipe, ingredient, source, destination))
+        assert kw["mode"] == "belt" and kw["reuse_existing"]
+        return 0
+
+    monkeypatch.setattr(stage_recovery, "ensure_ingredient_transport", repair)
+    assert stage_recovery.repair_existing_ingredient_transport(
+        client, bridge, "nauvis", "player", consumer, [(31.5, 31.5)],
+        lambda _: pytest.fail("replaced the named pipe source with a generic producer"), lambda _: None,
+    )
+    assert repaired == [(consumer, "pipe", port, feed)]
     assert len(returned) == 1

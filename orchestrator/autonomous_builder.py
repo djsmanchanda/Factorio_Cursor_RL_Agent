@@ -10435,7 +10435,11 @@ def _ingredient_sources(
     setup_crafts = crafts_needed if promote_to_line else 1
     for ingredient, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
         required = math.ceil(amount * setup_crafts)
-        if promote_to_line and supports_shared_intermediate(ingredient):
+        belt_fed = (
+            len(spec["ingredients"]) == 1 or item == "electronic-circuit"
+            or _transport_mode(item, ingredient, plan.promoted_count) == "belt"
+        ) if promote_to_line else upgrade_bootstrap
+        if belt_fed and supports_shared_intermediate(ingredient):
             from orchestrator.stage_recovery import ensure_shared_consumer_outlet
             port = ensure_shared_consumer_outlet(client, bridge, surface, force, ingredient, item, emit)
             if port is not None:
@@ -11586,7 +11590,7 @@ def _request_shared_intermediate(client, bridge, surface, force, item, reference
             f"{item} shared row waits for its upstream source", code="intermediate_line_source_wait",
             state="supply_wait", details={"item": item, "ingredient": LINE_RECIPES[item]["ingredients"][0]},
         )
-    return reconcile_shared_intermediate(client, surface, force, item, count, submission, bridge=bridge)
+    return reconcile_shared_intermediate(client, surface, force, item, count, submission, bridge=bridge, emit=emit)
 
 
 def ensure_produced(
