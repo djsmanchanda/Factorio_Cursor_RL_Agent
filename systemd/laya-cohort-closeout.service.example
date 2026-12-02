@@ -1,0 +1,10 @@
+# Path: systemd/laya-cohort-closeout.service.example | Purpose: Dispatch verified local cohort closeouts to T3.
+[Unit]
+Description=Deliver verified Laya cohort closeouts to the owning controller
+ConditionPathExists=%E/laya-cohort-closeout.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=%E/laya-cohort-closeout.env
+StateDirectory=laya-cohort-closeout
+ExecStart=/usr/bin/env -C ${LAYA_CLOSEOUT_CHECKOUT} ${LAYA_CLOSEOUT_PYTHON} -m tools.laya_cohort_closeout scan --registry ${LAYA_CLOSEOUT_REGISTRY} --legacy-ledger ${LAYA_CLOSEOUT_LEGACY_LEDGER} --state %S/laya-cohort-closeout/state.json --controller ${LAYA_CLOSEOUT_CONTROLLER} --t3 ${LAYA_CLOSEOUT_T3}
