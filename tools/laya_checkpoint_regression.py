@@ -85,7 +85,8 @@ def report(root):
             'generation': generation, 'conditioning': 'full_origin' if origin == 'C0' else 'restart_conditioned',
             'planned': 0, 'started': 0, 'terminal': 0, 'observed_successors': 0, 'unknown': 0, 'timeouts': 0,
             'research': {'target':(spec.get('arms') or {}).get(job['arm'], {}).get('research_target') or spec.get('research_target'), 'observed':0, 'earned':0,
-                         'progressed':0, 'unknown':0, 'units_observed':0, 'max_research_units':None},
+                         'progressed':0, 'unknown':0, 'units_observed':0, 'max_research_units':None,
+                         'sustain_evidence_runs':0, 'runs_by_highest_sustained_units_per_game_minute':{}},
             'strict_reach': {}, 'held_at_end': {}, 'classifications': {}, 'faults': {},
             'latency': {'time_seconds': [], 'ticks': [], 'decisions': [], 'server_seconds': [],
                         'missing': {'time_seconds': 0, 'ticks': 0, 'decisions': 0, 'server_seconds': 0}}})
@@ -97,6 +98,7 @@ def report(root):
         group['observed_successors'] += job.get('successor_passed') is True
         group['unknown'] += job.get('successor_passed') is None
         group['timeouts'] += state == 'timeout'
+        loaded = job.get('loaded_tick')
         research = job.get('research_acceptance')
         if isinstance(research, dict) and research.get('available') is True:
             group['research']['observed'] += 1
@@ -108,11 +110,21 @@ def report(root):
                 counters['progressed'] += units > 0
                 previous = counters['max_research_units']
                 counters['max_research_units'] = units if previous is None else max(previous, units)
+            rungs, window = research.get('rungs'), research.get('sustain_ticks')
+            if (type(loaded) is int and type(window) is int and window > 0 and isinstance(rungs, list)
+                    and all(isinstance(r, dict) and type(r.get('tick')) is int
+                            and type(r.get('start_tick')) is int and r['tick'] - r['start_tick'] >= window
+                            and type(r.get('rate')) in (int, float) and 0 < r['rate'] < math.inf / 60
+                            for r in rungs)):
+                group['research']['sustain_evidence_runs'] += 1
+                rates = group['research']['runs_by_highest_sustained_units_per_game_minute']
+                best = max((r['rate'] for r in rungs if r['start_tick'] >= loaded), default=0) * 60
+                if best:
+                    rates[best] = rates.get(best, 0) + 1
         else:
             group['research']['unknown'] += 1
         observations = job.get('strict_current')
         observations = observations if isinstance(observations, list) else []
-        loaded = job.get('loaded_tick')
         index = MILESTONE_IDS.index(origin) if origin in MILESTONE_IDS else len(MILESTONE_IDS) - 1
         versions = ((job.get('milestones') or {}).get('predicate_versions') or {})
         for stage in MILESTONE_IDS[index + 1:]:
