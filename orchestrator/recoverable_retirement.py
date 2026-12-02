@@ -234,6 +234,7 @@ def retire_entities_via_bots(
     poll_seconds: float = 2.0,
     await_completion: bool = True,
     wait_for_provider_drain: bool = False,
+    require_storage_room: bool = False,
 ) -> int:
     """Order exact removals, with an optional wait for bot recovery."""
     actions = _remove_actions(plan)
@@ -245,6 +246,7 @@ def retire_entities_via_bots(
     removed = _retire_actions_via_bots(
         client, bridge, surface, force, machinery, label, emit,
         timeout, poll_seconds, await_completion,
+        require_storage_room=require_storage_room,
     )
     # The upstream inserters must be absent before the provider can drain.
     for provider in providers:
@@ -260,6 +262,7 @@ def _retire_actions_via_bots(
     actions: tuple[dict, ...], label: str, emit: Callable[[str], None],
     timeout: float, poll_seconds: float, await_completion: bool,
     *, require_empty_provider: bool = False,
+    require_storage_room: bool = False,
 ) -> int:
     from orchestrator import session_semantics
     if not actions:
@@ -279,8 +282,8 @@ def _retire_actions_via_bots(
             raise RecoverableRetirementPending(f"Construction bots are recovering {label} provider at {position}")
         if state != "empty":
             raise RecoverableRetirementPending(f"{label} provider readback is unknown at {position}")
-    if require_empty_provider or session_semantics.uses_main_behavior("storage_proven_teardown"):
-        # Even after its contents drain, the provider itself needs a return slot.
+    if (require_storage_room or require_empty_provider
+            or session_semantics.uses_main_behavior("storage_proven_teardown")):
         require_teardown_storage_room(client, surface, force, tuple(
             (action["entity"], (float(action["position"]["x"]), float(action["position"]["y"])))
             for action in matching

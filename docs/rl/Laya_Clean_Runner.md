@@ -203,13 +203,11 @@ among these alternatives; pending lifecycle work has `goal_need=true` because
 it serves mission completion. Catalog weights and exploration are unchanged.
 
 Managed starter retirement in an operation session orders the exact drills,
-furnaces and inserters first. Once those targets are observed absent, the
-passive provider stays available to ordinary logistics until its native
-inventory is empty. Bot recovery then checks for a return slot and orders the
-provider alone. A pending
+furnaces, inserters and provider in one batch after a native check proves that
+covering storage can take the recovered entities and their contents. A pending
 teardown yields the decision loop, and a later pass rechecks the persisted
-targets and any outstanding provider order. Release requires native absence
-of all targets, including the provider.
+targets and reorders only those still present. Release requires native absence
+of every target, including the provider.
 
 For an exact retirement already in progress, the decision record includes the
 count of remaining machinery and the provider's position, contents, logistic

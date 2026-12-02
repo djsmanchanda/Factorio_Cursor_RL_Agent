@@ -126,7 +126,7 @@ def test_retirement_rejects_a_different_live_occupant(monkeypatch) -> None:
         )
 
 
-def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(monkeypatch):
+def test_selected_starter_retirement_orders_stocked_provider_with_owned_machinery(monkeypatch):
     from orchestrator import autonomous_builder as builder, session_semantics
     from planners.smelter_block import refinery_interfaces
 
@@ -159,7 +159,8 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
     plan = builder.direct_starter_retirement_plan(state)
     entities = {(a["position"]["x"], a["position"]["y"]): a["entity"]
                 for a in plan["phases"][0]["actions"]}
-    machinery = {(name, position) for position, name in entities.items() if position != chest_position}
+    owned = {(name, position) for position, name in entities.items()}
+    machinery = owned - {chest_target}
     assert len(machinery) == 4 and entities[chest_position] == chest_target[0]
     surveys = []
     missing_readbacks = set()
@@ -171,26 +172,34 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
 
     monkeypatch.setattr(retirement.live_base, "entity_signatures_at", signatures)
     orders: list[set] = []
-    inventory_state = "stocked"
     stock = {"stone-brick": 87}
-    network_id: str | bool = "12"
+    room = None
+    storage_surveys = []
+    protected = {provider: "passive-provider-chest", (90.5, -95.5): "electric-furnace"}
+    entities.update(protected)
 
-    def read_provider(_client, surface, force, position):
-        assert (surface, force, position) == ("nauvis", "player", chest_position)
-        assert all(point not in entities for _, point in machinery)
-        return "ordered" if {chest_target} in orders else inventory_state
+    monkeypatch.setattr(retirement.live_base, "passive_provider_retirement_state",
+                        lambda *_: pytest.fail("read the old provider-drain precondition"))
 
-    monkeypatch.setattr(retirement.live_base, "passive_provider_retirement_state", read_provider)
-    free_storage = 0
-
-    def storage_room(_client, _surface, _force, targets):
-        assert targets == (chest_target,)
-        return 1, free_storage
+    def storage_room(_client, surface, force, targets):
+        assert (surface, force) == ("nauvis", "player")
+        assert set(targets) == {(name, point) for name, point in owned if point in entities}
+        storage_surveys.append(targets)
+        return room
 
     monkeypatch.setattr(retirement.live_base, "teardown_storage_room", storage_room)
 
-    def submit(_approval, plan, **_scope):
-        orders.append({(a["name"], (a["position"]["x"], a["position"]["y"])) for a in plan["actions"]})
+    def submit(approval, plan, **scope):
+        assert scope == {"surface": "nauvis", "force": "player"}
+        assert approval["approved_actions"] == ["apply_deconstruction"]
+        assert approval["scope_limits"] == {
+            "max_count": len(plan["actions"]), "block_filter": ["recoverable_direct_stone-brick_starter"],
+        }
+        submitted = set()
+        for action in plan["actions"]:
+            assert action["action"] == "deconstruct_entity"
+            submitted.add((action["name"], (action["position"]["x"], action["position"]["y"])))
+        orders.append(submitted)
         return {"actions": [{"status": "success"} for _ in plan["actions"]]}
 
     bridge = SimpleNamespace(operation_invocations=object(), execute_deconstruction=submit)
@@ -209,15 +218,12 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
             assert f'"x":{position[0]},"y":{position[1]}' in text.replace(r'\"', '"')
             row = {"observed": name}
             if name == chest_target[0]:
-                row.update(ordered={chest_target} in orders, network_id=network_id)
-                if network_id:
-                    row.update(logistic_robots=50, targeted_pickups={"stone-brick": 4} if stock else [])
-                if inventory_state != "unknown":
-                    row["stock"] = stock or []
+                row.update(ordered=any(chest_target in order for order in orders), network_id="12",
+                           logistic_robots=50, targeted_pickups={"stone-brick": 4}, stock=stock)
             rows.append(row)
         return json.dumps({"tick": 374586, "targets": {"stone-brick": rows}})
 
-    planned_positions = tuple(entities)
+    planned_positions = tuple((a["position"]["x"], a["position"]["y"]) for a in plan["phases"][0]["actions"])
     client = SimpleNamespace(command=command)
 
     def observe(phase):
@@ -234,41 +240,38 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
             ) == provider
         return state.lifecycle_state
 
-    assert reconcile() == "retiring"
-    assert len(surveys) == 2  # preflight and one native bot readback
-    assert orders == [machinery]
-    observe("machinery_pending")
-
-    for _, point in machinery:
-        del entities[point]
-    assert reconcile() == "retiring"
-    assert observe("provider_stocked") == {
-        "position": [54.5, -70.5], "status": "stocked", "stock": {"stone-brick": 87},
+    assert observe("machinery_pending") == {
+        "position": [54.5, -70.5], "status": "stocked", "stock": stock,
         "network_id": "12", "logistic_coverage": True, "logistic_robots": 50,
         "targeted_pickups": {"stone-brick": 4},
     }
-    network_id = False
-    stock = {"stone-brick": 51}
-    assert reconcile() == "retiring"
-    assert observe("provider_stocked")["logistic_coverage"] is False
-    assert orders == [machinery] and entities == {chest_position: chest_target[0]}
+    for room in (None, (6, 5)):
+        with pytest.raises(retirement.RecoverableRetirementStorageWait):
+            reconcile()
+        assert orders == []
+        assert state.lifecycle_state == "retiring"
 
-    inventory_state = "unknown"
-    assert reconcile() == "retiring"
-    assert observe("provider_unknown")["stock"] is None
-    assert orders == [machinery]
+    entities[chest_position] = "storage-chest"
+    with pytest.raises(builder.StuckError, match="expected planner-owned passive-provider-chest"):
+        reconcile()
+    assert len(storage_surveys) == 2 and orders == []
+    entities[chest_position] = chest_target[0]
 
-    inventory_state = "empty"
-    stock = {}
-    assert observe("provider_empty")["stock"] == {}
+    count_before = len(surveys)
+    room = (6, 8)
+    assert reconcile() == "retiring"
+    assert len(surveys) == count_before + 2  # preflight and one native bot readback
+    assert orders == [owned]
+    for _, point in machinery:
+        del entities[point]
+    assert observe("provider_ordered")["stock"] == stock
+    room = (2, 1)
     with pytest.raises(retirement.RecoverableRetirementStorageWait):
         reconcile()
-    assert orders == [machinery]
-    free_storage = 1
+    assert orders == [owned]
+    room = (2, 2)
     assert reconcile() == "retiring"
-    observe("provider_ordered")
-    assert reconcile() == "retiring"  # the native order survives a retry
-    assert orders == [machinery, {chest_target}]
+    assert orders == [owned, {chest_target}]
 
     del entities[chest_position]
     missing_readbacks.add(chest_position)
@@ -278,4 +281,5 @@ def test_selected_starter_retirement_yields_and_recovers_provider_after_drain(mo
     assert state.lifecycle_state == "retiring"
     assert reconcile() == "released"
     assert state.lifecycle_state == "released"
-    assert orders == [machinery, {chest_target}]
+    assert orders == [owned, {chest_target}]
+    assert entities == protected
