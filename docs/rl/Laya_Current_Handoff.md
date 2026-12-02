@@ -2,6 +2,12 @@
 
 # Laya current evidence index
 
+## 2026-12-02 17:06 IST — begin the next major upgrades on Miniship
+
+Shared commissioning at `c5a553e2` reuses the funded row after a power wait and exposes permanent service for active consumers of a registered shared input in the shared-line variant. The regression reaches an installed, verified pipe tap without another tap placement. Starter ownership at `f9c95d8e` records a native acknowledgement before coverage work. The 204105 replay recovered the original stone provider without another starter submission. The integrated fast gate passed 2,215 with two skips. Native verification needs new scoped frozen runners. [Replays and matching plan](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/handoffs/2026-12-02-miniship-commissioning-upgrades.md)
+
+The pinned 97102 C6-v4 start at tick 528350 is ready for a disposable science replay. The prior pilot reached a refinery funding shortage. Follow the next funded refinery through installation and verified petroleum delivery. Throughput reports now use exact research window ticks and report research units per game minute. [C6 source and native proof targets](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/handoffs/2026-12-02-miniship-c6-science-scale-replay.md)
+
 ## 2026-12-02 09:46 IST — close the 30-job shared-control comparison
 
 Miniship finished all 30 jobs by 06:12:55 IST. Ten matched seeds each ran one control (`a8c4aaaa`), one first-row sizing revision (`3b03ca2d`), and one starter-provider facts revision (`f4beda68`). All ten controls stalled. Each treatment had nine stalls and one tick-limit exit. There were zero infrastructure failures, interruptions or unstarted jobs. [Frozen contract](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-major-upgrades-shared-30-20261202-044211/experiment-contract.json) · [Terminal receipt with all 20 same-seed comparisons](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-experiments/laya-miniship-c0-major-upgrades-shared-30-20261202-044211/terminal-receipt.json)
