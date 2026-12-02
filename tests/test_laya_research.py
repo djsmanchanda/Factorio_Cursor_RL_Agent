@@ -263,7 +263,8 @@ def test_progressive_target_requires_useful_consumed_window_and_restores_exactly
     assert not result["earned"] and result["research_units"] == 3
     # Changing demand neither manufactures science nor increments useful research.
     repeat = objective.observe(*data, service_ok=True)
-    assert repeat["research_units"] == 3 and len(repeat["rungs"]) == 1
+    assert repeat["research_units"] == 3
+    assert repeat["rungs"] == [{"rate": 0.25, "start_tick": 0, "tick": 600}]
 
 
 @pytest.mark.parametrize("condition", ["inventory_depleted", "service_lost", "fault", "not_consumed", "alternate_consumer"])

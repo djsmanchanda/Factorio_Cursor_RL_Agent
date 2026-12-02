@@ -195,7 +195,7 @@ class ResearchObjective:
                     and all(delivered[p] + 1e-9 >= target * amount for p, amount in sample["packs"].items())):
                 s["achieved"] = max(s["achieved"], target)
                 if not s["rungs"] or s["rungs"][-1]["rate"] != target:
-                    s["rungs"].append({"rate": target, "tick": sample["tick"]})
+                    s["rungs"].append({"rate": target, "start_tick": base["tick"], "tick": sample["tick"]})
                 if s["progressive"]:
                     s["target"] *= 2
                     s["advanced"] = True

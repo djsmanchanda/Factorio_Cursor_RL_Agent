@@ -569,6 +569,9 @@ working lab utilization when observed, and completed research levels. Include
 the matched tick window and how many seeds sustained the rate. Name the
 limiting input, delivery route or lab constraint where native evidence supports
 it. Raw pack counters are evidence for rates and strict predicates.
+The checkpoint regression report groups jobs by highest verified research rate
+per game minute. A rung contributes only when its recorded measurement starts
+within that job's segment and spans the required sustain window.
 
 The dedicated belt-fed mode observes episode-owned lab packets independently of
 the surface lab census. Readback verifies route geometry and powered equipment.
