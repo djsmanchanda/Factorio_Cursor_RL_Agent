@@ -562,6 +562,14 @@ current demand, windows and prior rungs are separate persisted facts.
 `--fixed-science-target` freezes the initial 0.25 target for a matched contrast.
 Lab capacity uses live research energy, normal lab speed and force speed bonus;
 measured consumption, rather than theoretical capacity, controls advancement.
+
+Report science at factory scale (2026-12-02). In cohort summaries and handoffs,
+use sustained research units per game minute, the highest sustain rung held,
+working lab utilization when observed, and completed research levels. Include
+the matched tick window and how many seeds sustained the rate. Name the
+limiting input, delivery route or lab constraint where native evidence supports
+it. Raw pack counters are evidence for rates and strict predicates.
+
 The dedicated belt-fed mode observes episode-owned lab packets independently of
 the surface lab census. Readback verifies route geometry and powered equipment.
 The menu offers reconciliation for unfinished packets or known damage and keeps
