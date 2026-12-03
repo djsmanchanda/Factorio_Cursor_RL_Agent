@@ -514,6 +514,7 @@ def assert_affordable(
     emit: Callable[[str], None], reserve_project: bool = False,
     reservation_claimants: Sequence[str] = (),
     reservation_priority: int = 50,
+    *, after_removals: bool = False,
 ) -> None:
     """Refuse to place ghosts the base cannot pay for.
 
@@ -528,7 +529,9 @@ def assert_affordable(
     """
     # Replaying an owned plan owes only placements that do not yet exist. Charging its original
     # full bill again after bots consumed it can manufacture a second copy of every installed part.
-    required = (live_base.plan_construction_status(client, surface, force, plan)["remaining"]
+    required = (live_base.plan_construction_status(
+        client, surface, force, plan, **({"after_removals": True} if after_removals else {}),
+    )["remaining"]
                 if hasattr(client, "command") else _ghost_materials(plan))
     if not required:
         ledger = active_material_ledger()
@@ -724,6 +727,8 @@ def _submit(
     defer_infrastructure_wait: bool = False,
     yield_while_pending: bool = False,
     paired_mall: dict | None = None,
+    after_removals: bool = False,
+    preserve_poles: bool = False,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -827,6 +832,7 @@ def _submit(
     try:
         relocate_obstructing_poles(
             client, bridge, surface, plan.get("force", "player"), plan, name, emit, _submit,
+            **({"preserve": True} if preserve_poles else {}),
         )
     except PoleObstruction as obstruction:
         raise StuckError(
@@ -836,6 +842,7 @@ def _submit(
         assert_affordable(
             client, surface, plan.get("force", "player"), plan, material_owner, emit,
             True, (), reservation_priority,
+            **({"after_removals": True} if after_removals else {}),
         )
     except MaterialShortage as shortage:
         converted_items = {

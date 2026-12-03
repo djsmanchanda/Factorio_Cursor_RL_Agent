@@ -151,6 +151,7 @@ def _connect(client: RconClient, surface: str, force: str, site: Point,
 def relocate_obstructing_poles(
     client: RconClient, bridge: GameBridge, surface: str, force: str, plan: dict, name: str,
     emit: Callable[[str], None], submit: Callable[..., dict],
+    *, preserve: bool = False,
 ) -> int:
     """Clear own poles from ``plan``'s footprint; returns how many were moved or recovered."""
     if name.startswith(RELOCATION_PREFIX) or not hasattr(client, "command"):
@@ -168,6 +169,12 @@ def relocate_obstructing_poles(
               and (pole.name, pole.position[0], pole.position[1]) not in planned]
     if not in_way:
         return 0
+    if preserve:
+        pole = in_way[0]
+        raise PoleObstruction(
+            f"{name}: {pole.name} at {pole.position} blocks the pole-preserving plan",
+            {"pole": pole.name, "position": list(pole.position)},
+        )
     blocked = set(tiles).union(*(pole.tiles for pole in in_way))
     blocked |= live_base.occupied_tiles(client, surface, low, high)
     others = [(pole.name, pole.position) for pole in poles]

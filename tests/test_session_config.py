@@ -20,6 +20,7 @@ HEAD_LEVERS = (
     "scale_oil", "unbounded_post_plastic_extraction", "measured_belt_furnace_gates",
     "hard_filter_terminal_extension_block", "reconcile_superseded_pipe_claim",
     "district_clearance", "conversion_input_resume", "stage_delivery_yield",
+    "pole_preserving_iron_growth",
 )
 # Wave 2C merged-main selection (session_semantics): by default every behaviour follows integrate.
 MAIN_SEMANTICS_DEFAULTS = {"main_geometry_safety": False, "main_full_semantics": False, "main_behavior_overrides": ()}

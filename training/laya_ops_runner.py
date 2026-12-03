@@ -1948,6 +1948,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.dependency_depth_reservations_enabled = settings.ops_dependency_depth_reservations
     session.per_packet_oil_precheck_enabled = settings.ops_per_packet_oil_precheck
     session.unbounded_post_plastic_extraction_enabled = settings.ops_unbounded_post_plastic_extraction
+    session.pole_preserving_iron_growth_enabled = settings.ops_pole_preserving_iron_growth
     session.measured_belt_furnace_gates_enabled = settings.ops_measured_belt_furnace_gates
     session.scale_oil_enabled = settings.ops_scale_oil
     session.hard_filter_terminal_extension_block_enabled = settings.ops_hard_filter_terminal_extension_block
@@ -1989,6 +1990,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_dependency_depth_reservations", settings.ops_dependency_depth_reservations),
             ("ops_per_packet_oil_precheck", settings.ops_per_packet_oil_precheck),
             ("ops_unbounded_post_plastic_extraction", settings.ops_unbounded_post_plastic_extraction),
+            ("ops_pole_preserving_iron_growth", settings.ops_pole_preserving_iron_growth),
             ("ops_measured_belt_furnace_gates", settings.ops_measured_belt_furnace_gates),
             ("ops_scale_oil", settings.ops_scale_oil),
             ("ops_hard_filter_terminal_extension_block", settings.ops_hard_filter_terminal_extension_block),
@@ -2282,6 +2284,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             supply_report, supply_requests = research_supply_deficits(research, facts, objective, measurement)
         refinery_outputs = (session.refinery_output_observations(facts)
                             if hasattr(session, "refinery_output_observations") else None)
+        iron_output = (refinery_outputs or {}).get("iron-plate", {})
+        if cutover_sample := iron_output.pop("cutover_production", None):
+            append_journal(journal, {"event": "refinery_cutover_production", "run_id": run_id, **cutover_sample})
         retirements = (session.starter_retirement_observations(facts)
                        if hasattr(session, "starter_retirement_observations") else {})
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,

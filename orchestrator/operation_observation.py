@@ -46,7 +46,38 @@ def refinery_output_observations(facts: Mapping, districts: tuple[BootstrapDistr
             "status_counts": dict(sorted(statuses.items())),
             "full_output_furnaces": statuses["full_output"] if known == expected else None,
         }
+        if district.recipe == "iron-plate" and (sample := _pole_preserving_output(facts, district, by_site, sites)):
+            observations[district.recipe]["cutover_production"] = sample
     return observations
+
+
+def _pole_preserving_output(facts, district, machines, sites):
+    binding = next((event.get("binding") for event in reversed(district.history)
+                    if event.get("event") == "pole_preserving_refinery_growth_bound"), None)
+    if binding is None or district.replacement_furnaces != binding["target_tier"]:
+        return None
+    from planners.plan_validation import actions
+    from planners.smelter_block import generate_managed_refinery_plan
+
+    old = generate_managed_refinery_plan(
+        district.recipe, binding["source_tier"], origin_x=district.replacement_origin[0],
+        origin_y=district.replacement_origin[1], variant=binding["variant"],
+        vertical_mirror=binding["vertical_mirror"],
+    )
+    old_sites = {(a["entity"], a["position"]["x"], a["position"]["y"])
+                 for a in actions(old) if a["entity"] == "electric-furnace"}
+    added = []
+    for site in sorted(sites - old_sites):
+        machine = machines.get(site, {})
+        if (machine.get("recipe") not in {None, district.recipe} or type(machine.get("unit_number")) is not int
+                or type(machine.get("products_finished")) is not int):
+            return None
+        added.append({"position": list(site[1:]), "unit": machine["unit_number"],
+                      "products_finished": machine["products_finished"]})
+    pole_sites = {(name, *point) for name, point, _unit in binding["retained_units"]}
+    poles = [p for p in facts.get("poles", ()) if (p["name"], p["position"]["x"], p["position"]["y"]) in pole_sites]
+    return {"tick": facts["tick"], "district_id": district.district_id, "added_furnaces": added,
+            "cutover_sha256": binding["cutover_sha256"], "retained_poles": poles}
 
 
 def item_service_observation(current: Mapping, previous: Mapping | None, item: str) -> dict:

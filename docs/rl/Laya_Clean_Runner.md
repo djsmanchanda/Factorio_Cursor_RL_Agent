@@ -712,6 +712,16 @@ every shared preflight rereads ownership/occupancy and the current combined
 extraction/material bill. No refusal or extraction plan is cached. This reduces
 template composition only and establishes no measured wall-time improvement.
 
+The opt-in `ops_pole_preserving_iron_growth` tries the ordinary 12-furnace
+tier when installed poles block a larger upgrade from six furnaces. The
+tier must fit the existing collector and its installed ore route. The native
+preflight checks the site, construction network, power reach, and complete
+bill, including both belts recreated at occupied cutover positions. The
+district stores the packet hashes and retained pole unit numbers before
+dispatch. Growth finishes on the generating grid before the funded ordinary
+End/provider cutover. The upgraded district includes the retained pole and
+rejects future refinery geometry that overlaps it.
+
 ## Research mission admission
 
 Explicit `research_completion` requires a valid target and a version 1 capability

@@ -341,6 +341,7 @@ class DeterministicSession:
     dependency_depth_reservations_enabled = False
     per_packet_oil_precheck_enabled = False
     unbounded_post_plastic_extraction_enabled = False
+    pole_preserving_iron_growth_enabled = False
     measured_belt_furnace_gates_enabled = False
     # Session-read levers: scale_oil registers its operation here; the hard extension filter is
     # the ops runner's menu (both Settings.ops_<name>).
@@ -623,10 +624,13 @@ class DeterministicSession:
         # The existing layout invocation recorder has a fixed Nauvis scope.
         layout_capture = (nullcontext() if operation == "platform_collector"
                           else self.invocations.capture_submissions(record, self.bridge))
+        capture_facts = self.capture_capability_facts or (
+            self.pole_preserving_iron_growth_enabled and operation == "extend" and params.get("recipe") == "iron-plate"
+        )
         with layout_capture:
             try:
                 with (ab.recording_substituted_operations() as substitutions,
-                      operation_facts.capture(retain_fact) if self.capture_capability_facts else nullcontext()):
+                      operation_facts.capture(retain_fact) if capture_facts else nullcontext()):
                     result = self._operations()[operation](**params)
             except WorkStateSignal as signal:
                 outcome = {"ok": False, "operation": operation, "params": params, "code": getattr(signal, "code", None),

@@ -86,6 +86,7 @@ class OperationSessionConfig:
     # once the post-plastic factory is independent; an exhausted bounded second-collector search
     # says so (search_exhausted with its row and site-probe limits).
     unbounded_post_plastic_extraction: bool = False
+    pole_preserving_iron_growth: bool = False
     # Fast belts open on measured iron-plate throughput once electric furnaces produce, and the
     # bootstrap furnace cap grows to the plate's measured draw when stock funds that growth.
     measured_belt_furnace_gates: bool = False
