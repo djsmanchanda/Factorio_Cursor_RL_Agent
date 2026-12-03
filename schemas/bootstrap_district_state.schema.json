@@ -85,7 +85,31 @@
           "revision": { "type": "integer", "minimum": 1 },
           "event": { "$ref": "#/definitions/nonEmptyString" },
           "from": { "anyOf": [{ "type": "null" }, { "enum": ["pioneer", "provisioning", "validating", "retiring", "released"] }] },
-          "to": { "enum": ["pioneer", "provisioning", "validating", "retiring", "released"] }
+          "to": { "enum": ["pioneer", "provisioning", "validating", "retiring", "released"] },
+          "binding": {
+            "type": "object",
+            "required": ["source_tier", "target_tier", "variant", "vertical_mirror", "growth_sha256", "cutover_sha256", "retained_units"],
+            "properties": {
+              "source_tier": { "type": "integer", "minimum": 6 },
+              "target_tier": { "type": "integer", "minimum": 12 },
+              "variant": { "enum": ["basic", "standard"] },
+              "vertical_mirror": { "type": "boolean" },
+              "growth_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "cutover_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "retained_units": {
+                "type": "array", "minItems": 1, "uniqueItems": true,
+                "items": {
+                  "type": "array", "minItems": 3, "maxItems": 3,
+                  "items": [
+                    { "$ref": "#/definitions/nonEmptyString" },
+                    { "$ref": "#/definitions/point" },
+                    { "type": "integer", "minimum": 1 }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
         },
         "additionalProperties": false
       }

@@ -2650,6 +2650,7 @@ def pending_construction_items(
 
 def plan_construction_status(
     client: RconClient, surface: str, force: str, plan: Mapping,
+    *, after_removals: bool = False,
 ) -> dict[str, dict[str, int]]:
     """Exact selected-plan placements: installed material, pending ghosts and unplaced work.
 
@@ -2657,9 +2658,12 @@ def plan_construction_status(
     duplicate-placement reconciliation and strict reply validation. A ghost is never delivered credit.
     """
     placements = {}
+    removals = set()
     for phase in plan.get("phases", ()):
         for action in phase.get("actions", ()):
             kind = action.get("action_type")
+            if after_removals and kind == "remove_entity":
+                removals.add((False, action["entity"], action["position"]["x"], action["position"]["y"]))
             if kind not in {"place_entity", "place_ghost", "place_tile_ghost"}:
                 continue
             tile = kind == "place_tile_ghost"
@@ -2670,7 +2674,11 @@ def plan_construction_status(
             placements[(tile, name, x, y)] = {"tile": tile, "name": name, "x": x, "y": y}
     states = _construction_placement_states(client, surface, force, list(placements.values()))
     result = {key: {} for key in ("required", "installed", "pending", "unplaced", "remaining")}
-    for action, state in zip(placements.values(), states, strict=True):
+    for (key, action), state in zip(placements.items(), states, strict=True):
+        if key in removals:
+            # The executor destroys this exact entity or ghost before placing
+            # the new one. Neither the old placement nor its item can pay.
+            state = "unplaced"
         name = action["name"]
         for key in ("required", state) + (() if state == "installed" else ("remaining",)):
             result[key][name] = result[key].get(name, 0) + 1

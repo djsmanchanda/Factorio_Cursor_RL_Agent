@@ -172,6 +172,7 @@ class Settings:
     # unchanged (never leaving a wait-only menu).
     ops_scale_oil: bool = False
     ops_unbounded_post_plastic_extraction: bool = False
+    ops_pole_preserving_iron_growth: bool = False
     ops_measured_belt_furnace_gates: bool = False
     ops_hard_filter_terminal_extension_block: bool = False
     ops_rocket_feed: bool = False

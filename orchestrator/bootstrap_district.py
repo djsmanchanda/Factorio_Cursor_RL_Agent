@@ -175,6 +175,15 @@ class BootstrapDistrictState:
             and self.pioneer_actions == self.replacement_actions
         )
 
+    @property
+    def pending_refinery_growth(self) -> dict | None:
+        for event in reversed(self.history):
+            if event.get("event") == "replacement_ownership_updated":
+                return None
+            if event.get("event") == "pole_preserving_refinery_growth_bound":
+                return event["binding"]
+        return None
+
     def to_json(self) -> str:
         payload = {
             "version": self.version,
@@ -633,5 +642,25 @@ class BootstrapDistrictLedger:
                 "event": "replacement_ownership_updated",
                 "from": state.lifecycle_state,
                 "to": state.lifecycle_state,
+            }),
+        ))
+
+    def bind_refinery_growth(self, recipe: str, binding: dict) -> None:
+        state = self.load(recipe)
+        if state is None or state.replacement_furnaces != binding["source_tier"]:
+            raise BootstrapLifecycleError("Refinery growth source no longer matches its district")
+        pending = state.pending_refinery_growth
+        if pending is not None:
+            if pending != binding:
+                raise BootstrapLifecycleError("Pending refinery growth has a different packet or pole identity")
+            return
+        self._save(replace(
+            state, revision=state.revision + 1,
+            history=(*state.history, {
+                "revision": state.revision + 1,
+                "event": "pole_preserving_refinery_growth_bound",
+                "from": state.lifecycle_state,
+                "to": state.lifecycle_state,
+                "binding": binding,
             }),
         ))

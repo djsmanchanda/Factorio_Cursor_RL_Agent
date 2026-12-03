@@ -4,14 +4,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import json
+import math
 
-from orchestrator import live_base
-from planners.plan_validation import actions as plan_actions
+from orchestrator import live_base, operation_facts
+from orchestrator.construction_coverage import StuckError, _ghost_materials, assert_affordable
+from orchestrator.extraction_transport import planned_footprint_tiles
+from orchestrator.material_reservations import active_material_ledger
+from orchestrator.operation_invocations import plan_sha256
+from planners.infrastructure import POLE_SPECS
+from planners.plan_validation import actions as plan_actions, validate_build_plan
 from planners.smelter_block import (
     BlockShape,
     RefineryInterfaces,
     block_shape,
+    generate_managed_refinery_extension_plan,
     generate_managed_refinery_plan,
+    split_managed_refinery_extension_plan,
     refinery_interfaces,
 )
 from tools.rcon_client import RconClient
@@ -246,3 +255,200 @@ def missing_refinery_placements(
         action for action in expected
         if not _matches_signature(action, actual.get(_action_position(action)))
     )
+
+
+def _identity(action):
+    position = action["position"]
+    return action["entity"], (position["x"], position["y"])
+
+
+def _plan(rows, name):
+    return {"phases": [{"name": name, "actions": list(rows)}]}
+
+
+def owned_extra_poles(state):
+    """Power service carried in the district ledger beyond its regular tier."""
+    if not state.owned_actions or state.recipe != "iron-plate":
+        return ()
+    ordinary = generate_managed_refinery_plan(
+        state.recipe, state.furnace_count, origin_x=state.origin[0], origin_y=state.origin[1],
+        variant=state.variant, vertical_mirror=state.vertical_mirror,
+    )
+    template = {_identity(action) for action in plan_actions(ordinary)}
+    return tuple(action for action in state.owned_actions
+                 if action["entity"] in POLE_SPECS and _identity(action) not in template)
+
+
+def add_owned_power(full, retained):
+    existing = {_identity(action) for action in plan_actions(full)}
+    extra = [action for action in retained if _identity(action) not in existing]
+    if not extra:
+        return full
+    result = {**full, "phases": [*full["phases"], *_plan(extra, "retained_refinery_power")["phases"]]}
+    validate_build_plan(result)
+    return result
+
+
+@dataclass(frozen=True)
+class PolePreservingGrowth:
+    target: int
+    ordinary_delta: dict
+    full: dict
+    growth: dict
+    cutover: dict
+    delta: dict
+    retained: tuple
+
+    def binding(self, state, units):
+        return {
+            "source_tier": state.furnace_count,
+            "target_tier": self.target,
+            "variant": state.variant,
+            "vertical_mirror": state.vertical_mirror,
+            "growth_sha256": plan_sha256(self.growth),
+            "cutover_sha256": plan_sha256(self.cutover),
+            "retained_units": [[name, list(point), unit] for (name, point), unit in sorted(units.items())],
+        }
+
+    @classmethod
+    def at_tier(cls, surface, force, state, target):
+        recipe = state.recipe
+        site = {"origin_x": state.origin[0], "origin_y": state.origin[1],
+                "vertical_mirror": state.vertical_mirror}
+        ordinary = generate_managed_refinery_extension_plan(
+            recipe, state.furnace_count, target, current_variant=state.variant, **site,
+        )
+        removed = {_identity(action) for action in plan_actions(ordinary)
+                   if action["action_type"] == "remove_entity" and action["entity"] in POLE_SPECS}
+        retained = tuple(action for action in state.owned_actions if _identity(action) in removed)
+        if not removed or {_identity(action) for action in retained} != removed:
+            raise ValueError("The ordinary End removals lack exact committed pole ownership")
+        retained += owned_extra_poles(state)
+        full = add_owned_power(generate_managed_refinery_plan(
+            recipe, target, variant=state.variant, **site,
+        ), retained)
+        delta = {**ordinary, "surface": surface, "force": force, "phases": []}
+        for phase in ordinary["phases"]:
+            keep = [action for action in phase["actions"]
+                    if action["action_type"] != "remove_entity" or _identity(action) not in removed]
+            if keep:
+                delta["phases"].append({**phase, "actions": keep})
+        validate_build_plan(delta)
+        growth, cutover = split_managed_refinery_extension_plan(delta, recipe)
+        cutover["atomic"] = True
+        validate_build_plan(cutover)
+        return cls(target, ordinary, full, growth, cutover, delta, retained)
+
+    def check_retained(self, client, surface, force):
+        poles = [_identity(action) for action in self.retained]
+        observed = live_base.plan_entity_health(client, surface, force, _plan(self.retained, "retained"))
+        rows = observed["entities"]
+        grids = {row.get("electric_network_id") for row in rows}
+        generation = live_base.network_generation_kw(client, surface, force, poles[0][1])
+        if (len(grids) != 1 or None in grids or not all(row["found"] and row.get("unit") for row in rows)
+                or generation is None or generation <= 0):
+            raise StuckError("Owned End poles must remain installed on their generating grid",
+                             code="refinery_retained_power_unverified")
+        grid = next(iter(grids))
+        units = {pole: row["unit"] for pole, row in zip(poles, rows, strict=True)}
+        operation_facts.record("refinery_retained_poles", tick=observed["tick"], grid=grid, generation_kw=generation,
+                               poles=[[name, list(point), unit] for (name, point), unit in sorted(units.items())])
+        return grid, units
+
+    def check_power(self, client, surface, force, *, built):
+        grid, units = self.check_retained(client, surface, force)
+        poles = [_identity(action) for action in plan_actions(self.growth) if action["entity"] in POLE_SPECS]
+        if built:
+            electrical = [action for action in plan_actions(self.growth)
+                          if action["entity"] in POLE_SPECS or action["entity"] == "electric-furnace"
+                          or action["entity"].endswith("inserter")]
+            rows = live_base.plan_entity_health(client, surface, force, _plan(electrical, "growth_power"))["entities"]
+            if any(not row["found"] or row.get("electric_network_id") != grid
+                   or row["status"] in {"no_power", "low_power"} for row in rows):
+                raise StuckError("Built refinery growth has unverified electricity service",
+                                 code="refinery_growth_power_unverified")
+        else:
+            spacing = max(spec["wire"] for spec in POLE_SPECS.values())
+            points = [point for _, point in poles]
+            area = ((min(x for x, _ in points) - spacing, min(y for _, y in points) - spacing),
+                    (max(x for x, _ in points) + spacing, max(y for _, y in points) + spacing))
+            reached = [(name, point) for name, point in live_base.poles_in_area(client, surface, area)
+                       if name in POLE_SPECS and live_base.pole_network_id(client, surface, point) == grid]
+            remaining = set(poles)
+            while remaining:
+                wave = {(name, point) for name, point in remaining
+                        if any(math.dist(point, prior) <= min(POLE_SPECS[name]["wire"], POLE_SPECS[other]["wire"])
+                               for other, prior in reached)}
+                if not wave:
+                    raise StuckError("Refinery growth poles have no wire reach to the generating grid",
+                                     code="refinery_growth_power_unreachable")
+                reached.extend(wave)
+                remaining -= wave
+        return units
+
+    def check_funding(self, client, surface, force, recipe, emit):
+        ledger = active_material_ledger()
+        growth_owner = f"prepare_{recipe}_refinery_growth"
+        cutover_owner = f"cutover_{recipe}_refinery_output"
+        claimants = []
+        if ledger is not None:
+            for owner, plan in ((growth_owner, self.growth), (cutover_owner, self.cutover)):
+                project = ledger.projects.get(owner)
+                if project is None or project.state != "ready" or not ledger.project_is_active(owner):
+                    continue
+                # A retry can owe a smaller exact bill after installation.
+                required = live_base.plan_construction_status(
+                    client, surface, force, plan, after_removals=True,
+                )["remaining"]
+                if project.required in (_ghost_materials(plan), required):
+                    claimants.append(owner)
+        assert_affordable(client, surface, force, self.delta, f"expand_{recipe}_system", emit,
+                          reservation_claimants=claimants, after_removals=True)
+        operation_facts.record(
+            "refinery_growth_paid_preview", growth_sha256=plan_sha256(self.growth),
+            cutover_sha256=plan_sha256(self.cutover), reservation_claimants=claimants,
+            growth_bill=_ghost_materials(self.growth), cutover_bill=_ghost_materials(self.cutover),
+        )
+        emit(f"REFINERY PAID PREVIEW: growth={plan_sha256(self.growth)} cutover={plan_sha256(self.cutover)} "
+             f"owners={list(claimants)}")
+
+    def check_site(self, client, surface, force, provider):
+        targets = [
+            {"name": action["entity"], "position": action["position"],
+             "direction": action.get("direction"), "type": action.get("underground_type")}
+            for action in plan_actions(self.delta) if action["action_type"] == "place_ghost"
+        ]
+        bill = live_base.plan_construction_status(
+            client, surface, force, self.delta, after_removals=True,
+        )["remaining"]
+        payload = json.dumps(json.dumps({"targets": targets, "provider": provider, "bill": bill}))
+        lua = (
+            f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
+            f"local p=helpers.json_to_table({payload});"
+            "local n=s.find_logistic_network_by_position(p.provider,f);"
+            "if not n or n.all_construction_robots==0 then rcon.print('provider_network');return end;"
+            "for _,a in ipairs(p.targets) do local pos=a.position;local covered=false;"
+            "for _,other in pairs(s.find_logistic_networks_by_construction_area(pos,f) or {}) do "
+            "if other.network_id==n.network_id then covered=true end end;"
+            "if not covered then rcon.print('construction_coverage:'..pos.x..','..pos.y);return end;"
+            "local e=s.find_entities_filtered{position=pos,radius=0.01,force=f,name=a.name}[1];"
+            "local g=s.find_entities_filtered{position=pos,radius=0.01,force=f,type='entity-ghost',ghost_name=a.name}[1];"
+            "if not (e or g) and not s.can_place_entity{name=a.name,position=pos,force=f,"
+            "direction=a.direction and defines.direction[a.direction],type=a.type,"
+            "build_check_type=defines.build_check_type.manual} then "
+            "rcon.print('native_placement:'..a.name..':'..pos.x..','..pos.y);return end end;"
+            "for name,count in pairs(p.bill) do if n.get_item_count(name)<count then "
+            "rcon.print('network_stock:'..name..':'..count);return end end;rcon.print('ok')"
+        )
+        result = live_base.run_silent_command(client, lua).strip()
+        if result != "ok":
+            raise StuckError(f"Smaller refinery packet failed its native site or network check: {result}",
+                             code="refinery_growth_site_unverified")
+
+    def check_retention_tile(self, client, surface):
+        tiles = planned_footprint_tiles(_plan(self.retained, "retained"))
+        low = min(x for x, _ in tiles), min(y for _, y in tiles)
+        high = max(x for x, _ in tiles) + 1, max(y for _, y in tiles) + 1
+        if tiles & live_base.deconstruction_tiles(client, surface, low, high):
+            raise StuckError("A retained refinery pole is marked for deconstruction",
+                             code="refinery_retained_power_unverified")

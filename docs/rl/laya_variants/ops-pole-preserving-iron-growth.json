@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-pole-preserving-iron-growth",
+  "description": "After an iron extension refuses installed poles, try a smaller ordinary refinery tier supported by the standing collector. Require native coverage and power and pay the ordinary cutover while retaining its owned End pole.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_dedicated_science_lines": true,
+    "ops_pole_preserving_iron_growth": true
+  }
+}
