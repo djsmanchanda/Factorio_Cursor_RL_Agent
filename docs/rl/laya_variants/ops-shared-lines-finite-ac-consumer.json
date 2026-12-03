@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-shared-lines-finite-ac-consumer",
+  "description": "Keep the shared-intermediate-lines variant and enable the existing finite productivity-module batch during bootstrap.",
+  "settings": {
+    "ops_shared_intermediate_lines": true,
+    "ops_ac_consumer_batch": true
+  }
+}
