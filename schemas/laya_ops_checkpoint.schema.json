@@ -14,6 +14,17 @@
     "mod_hashes": {"type": "object", "additionalProperties": {"type": "string"}},
     "files": {"type": "object", "required": ["source.zip", "controller.json", "engine-state.json"], "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
     "capture_seconds": {"type": "number", "minimum": 0},
+    "cumulative_active_wall_seconds": {"type": "number", "minimum": 0},
+    "run_budget": {
+      "type": "object",
+      "required": ["max_game_ticks", "max_wall_seconds", "campaign_deadline"],
+      "additionalProperties": false,
+      "properties": {
+        "max_game_ticks": {"type": ["integer", "null"], "minimum": 1},
+        "max_wall_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "campaign_deadline": {"type": "string", "minLength": 1}
+      }
+    },
     "lineage": {"type": "object", "required": ["fixture_assisted", "comparison_eligible"], "properties": {"fixture_assisted": {"type": "boolean"}, "comparison_eligible": {"type": "boolean"}}}
   }
 }

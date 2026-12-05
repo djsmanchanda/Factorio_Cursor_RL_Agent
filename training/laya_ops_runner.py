@@ -1813,7 +1813,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         settings = dataclasses.replace(settings, fast_execution=fast_execution)
     if game_speed is not None:
         settings = dataclasses.replace(settings, game_speed=clamp_game_speed(game_speed))
+    from training.laya_mission_contract import run_budget, validate_run_budget, wall_deadline
     validate_mode(objective_mode, settings.research_target)
+    cutoff = validate_run_budget(settings.max_game_ticks, settings.max_wall_seconds, settings.campaign_deadline,
+                                 checkpoint=checkpoint_dir is not None or recovery is not None)
     from training.laya_ops import DeterministicSession
     journal.parent.mkdir(parents=True, exist_ok=True)
     active_started = time.monotonic()
@@ -1825,9 +1828,6 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         raise ValueError("ops recovery objective mode differs")
     if checkpoint_ticks < 300:
         raise ValueError("checkpoint interval must be >=300 ticks")
-    if checkpoint_dir is not None and (not settings.max_game_ticks or not settings.max_wall_seconds
-                                     or settings.max_wall_seconds <= 0):
-        raise ValueError("ops checkpoint requires finite cumulative game/wall budgets")
     if recovery:
         try:
             saved_settings = dataclasses.asdict(Settings(**recovery["settings"]))
@@ -1851,6 +1851,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     measurement = None
     summary: dict = {"decisions": 0, "failures": 0, "phases_reached": reached, "stop": "decision_budget",
                      "objective_version": "laya-research-consumption-v1" if settings.research_target else "legacy-science-readiness-v1"}
+    if cutoff is not None:
+        summary["run_budget"] = run_budget(settings)
     stall = {"since": 0, "best_gap": math.inf, "tick": None, "machines": 0, "missing": math.inf, "made": {},
              "batches": {}, "installed": {}, "network": None, "rungs": None, "mark": None, "mark_tick": None}
     c6 = LayaC6Acceptance(run_id)
@@ -1881,12 +1883,18 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     from orchestrator.runtime_component_manifest import build_manifest, install_manifest
     from training.laya_ops_checkpoint import VERSION as OPS_RESTART_VERSION
     from training.laya_operation_outcome import VERSION as OUTCOME_VERSION
-    manifest_ref = install_manifest(
-        journal.with_name(journal.name + ".components.json"),
-        build_manifest(entrypoint="training.laya_ops_runner.run", mission={**effective_mission, "objective_version": summary["objective_version"]},
-                       world_root=getattr(adapter, "root", None), episode={"run_id": run_id, "seed": seed},
-                       runner_contracts={"ops_restart": OPS_RESTART_VERSION, "typed_operation_outcome": OUTCOME_VERSION}),
-        legacy=bool(recovery) or (journal.exists() and journal.stat().st_size > 0))
+    components = build_manifest(
+        entrypoint="training.laya_ops_runner.run", mission={**effective_mission, "objective_version": summary["objective_version"]},
+        world_root=getattr(adapter, "root", None), episode={"run_id": run_id, "seed": seed},
+        runner_contracts={"ops_restart": OPS_RESTART_VERSION, "typed_operation_outcome": OUTCOME_VERSION})
+    components_path = journal.with_name(journal.name + ".components.json")
+    legacy_components = bool(recovery) or (journal.exists() and journal.stat().st_size > 0)
+    declared_world = components["runtime"]["declared_world"]
+    if recovery and components_path.exists() and declared_world["state"] == "declared":
+        # The inherited artifact still describes the source world. Record the verified restored world separately.
+        components_path = journal.with_name(f"{journal.name}.components-{declared_world['artifact_sha256']}.json")
+        legacy_components = False
+    manifest_ref = install_manifest(components_path, components, legacy=legacy_components)
     summary["runtime_components"] = manifest_ref
     resolved_fast = settings.fast_execution
     configured_speed = settings.game_speed
@@ -2106,6 +2114,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         summary["effective_mission"] = effective_mission
         summary["runtime_components"] = manifest_ref
 
+    wall_end = wall_deadline(active_started, settings.max_wall_seconds, cutoff, elapsed_before=elapsed_before)
+
     from orchestrator.science_feedstocks import installed_feedstock_counts
 
     stall_installed = stall["installed"]
@@ -2117,6 +2127,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     def save_checkpoint(tick, *, final=False):
         nonlocal last_checkpoint
         if checkpoint_dir is None or (not final and last_checkpoint is not None and tick - last_checkpoint < checkpoint_ticks):
+            return
+        if cutoff is not None and time.monotonic() >= wall_end:
             return
         from training.laya_ops_checkpoint import capture
         controller = {"run_id": run_id, "seed": seed, "settings": dataclasses.asdict(settings), "decision_limit": decisions, "reached": reached,
@@ -2176,7 +2188,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if should_stop():
             summary["stop"] = "stopped"
             break
-        if settings.max_wall_seconds and elapsed_before + time.monotonic() - active_started >= settings.max_wall_seconds:
+        if time.monotonic() >= wall_end:
             summary["stop"] = "wall_budget"
             break
         loop_timing.begin()
@@ -2240,6 +2252,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         consumer_fact = consumer_observation.observe(facts)
         samples.append((facts["tick"], dict(facts["production"]), dict(facts["consumption"])))
         measurement = rolling_measurement(samples, settings.rate_window_ticks) or measurement
+        if cutoff is not None and time.monotonic() >= wall_end:
+            summary["stop"] = "wall_budget"
+            break
         if settings.max_game_ticks and facts["tick"] - (loaded_tick if loaded_tick is not None else samples[0][0]) >= settings.max_game_ticks:
             summary["stop"] = "window_timeout"
             break
@@ -2683,7 +2698,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     summary["decision_loop_timing"] = loop_timing.summary()
     check_acceptance("end")
     summary['stop_classification'] = stop_classification(summary['stop'])
-    if checkpoint_dir is not None and samples:
+    if checkpoint_dir is not None and samples and not (cutoff is not None and time.monotonic() >= wall_end):
         final_tick = cached_after_facts["tick"] if cached_after_facts is not None else query()["tick"]
         save_checkpoint(final_tick, final=True)
     summary["cumulative_wall_seconds"] = elapsed_before + time.monotonic() - active_started

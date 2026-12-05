@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import tempfile
 
 from tools import laya_experiment_assignment
+from training.laya_mission_contract import campaign_cutoff, positive_wall_seconds, validate_tick_limit
 
 FIELDS = {'version', 'hypothesis', 'factor', 'arms', 'action_path', 'eligible_start',
           'endpoint', 'predicate_version', 'sampling_unit', 'sampling_rule',
@@ -46,10 +46,11 @@ def validate(contract, spec, *, action_path='deterministic'):
             raise ValueError('experiment action path contradicts specification')
     window = contract.get('window')
     if (not isinstance(window, dict) or set(window) != {'game_ticks', 'wall_seconds'}
-            or type(window['game_ticks']) is not int or window['game_ticks'] <= 0
-            or type(window['wall_seconds']) not in (int, float)
-            or not math.isfinite(window['wall_seconds']) or window['wall_seconds'] <= 0):
-        raise ValueError('experiment contract requires positive game and wall windows')
+            or not positive_wall_seconds(window['wall_seconds'])):
+        raise ValueError('experiment contract requires a finite positive wall window')
+    validate_tick_limit(window['game_ticks'])
+    if window['game_ticks'] is None:
+        campaign_cutoff(spec.get('until'))
     if window != {'game_ticks': spec['max_game_ticks'], 'wall_seconds': spec['trial_wall_seconds']}:
         raise ValueError('experiment window contradicts specification')
     if 'assignment' in contract:

@@ -24,7 +24,8 @@ from tools import laya_status_journal, runner_process, laya_experiment_contract,
 from tools import laya_manipulation_check
 from tools.deterministic_fleet_runtime import create_detached_checkout
 from training.laya_restart_checkpoint import load as load_checkpoint
-from training.laya_mission_contract import mission_settings, frozen_capability
+from training.laya_mission_contract import (campaign_cutoff, frozen_capability, mission_settings,
+                                            positive_wall_seconds, validate_tick_limit)
 from training.laya_policy_artifact import model_pin, read_artifact
 from training import laya_milestone_report
 from training.laya_operation_outcome import read_records, summarize_records, planned_job_accounting
@@ -96,6 +97,12 @@ def _mod_set(spec, arm):
 #: What the server manager requires in each staged mod, for arms that predate REQUIRED_MOD_FILES.
 LEGACY_REQUIRED_MOD_FILES = ('info.json', 'control.lua')
 DEFAULT_RUNNER = 'tools/run_laya_clean.py'
+WALL_BOUNDED_RUNNERS = {DEFAULT_RUNNER, 'tools/run_laya_mixed.py'}
+
+
+def _wall_only_budget(spec):
+    return {'max_game_ticks': None, 'max_wall_seconds': spec['trial_wall_seconds'],
+            'campaign_deadline': spec['until']}
 INFERENCE_ARTIFACT_PIN_VERSION = 1
 
 
@@ -506,8 +513,15 @@ def enqueue(repo, registry, spec):
     if (not spec['seeds'] or any(type(s) is not int or s < 0 for s in spec['seeds'])
             or len(set(spec['seeds'])) != len(spec['seeds'])):
         raise ValueError('Distinct nonnegative seeds required')
-    if spec['max_game_ticks'] <= 0 or spec['trial_wall_seconds'] <= 0:
-        raise ValueError('Positive tick and wall budgets required')
+    if 'max_game_ticks' not in spec:
+        raise ValueError('max_game_ticks must be supplied as a positive integer or explicit null')
+    ticks = spec['max_game_ticks']
+    validate_tick_limit(ticks)
+    if not positive_wall_seconds(spec.get('trial_wall_seconds')):
+        raise ValueError('trial_wall_seconds must be finite and positive')
+    if ticks is None and any((config.get('runner') or spec.get('runner', DEFAULT_RUNNER)) not in WALL_BOUNDED_RUNNERS
+                             for config in spec['arms'].values()):
+        raise ValueError('Wall-bounded runs without a tick cap require the clean or mixed Laya runner')
     if spec.get('max_workers') is not None and (
             type(spec['max_workers']) is not int or not 1 <= spec['max_workers'] <= MAX_MIXED_WORKERS):
         raise ValueError(f'max_workers must be an integer in 1..{MAX_MIXED_WORKERS}')
@@ -535,8 +549,12 @@ def enqueue(repo, registry, spec):
             any(not isinstance(value, str) or value not in {f'C{i}' for i in range(1, 7)} for value in selection) or
             len(set(selection)) != len(selection)):
         raise ValueError('Capture selection requires distinct C1-C6 setup checkpoints and a catalog')
-    if datetime.fromisoformat(spec['until']).timestamp() <= time.time():
+    cutoff = (campaign_cutoff(spec.get('until')) if ticks is None else datetime.fromisoformat(spec['until']).timestamp())
+    now = time.time()
+    if cutoff <= now:
         raise ValueError('A future campaign deadline is required')
+    if ticks is None and now + spec['trial_wall_seconds'] > cutoff:
+        raise ValueError('Campaign deadline must leave a full trial wall window')
     for predecessor in spec['after']:
         if Path(predecessor).name != predecessor or predecessor.startswith('.'):
             raise ValueError('Invalid predecessor')
@@ -606,6 +624,8 @@ def enqueue(repo, registry, spec):
               'kind': 'laya-mixed-start-v1' if mixed else 'laya-source-setup-v1', 'full_run_acceptance_gate': 'not_evaluated',
               'inference_artifact_pin_version': INFERENCE_ARTIFACT_PIN_VERSION,
               'cohort_size_rule': cohort_size_rule(len(spec['arms']), len(jobs)), **port_facts}
+    if ticks is None:
+        freeze['run_budget'] = _wall_only_budget(spec)
     atomic_json(root/'freeze.json', freeze)
     atomic_json(root/'regression.json', spec)
     atomic_json(root/'planned-jobs.json', {'version':1, 'jobs':jobs})
@@ -652,6 +672,11 @@ def enqueue(repo, registry, spec):
             if not all((code/p).is_file() for p in required):
                 raise ValueError('Every frozen arm requires the restart benchmark interface')
             runner = config.get('runner') or spec.get('runner', DEFAULT_RUNNER)
+            if ticks is None:
+                path = code / runner
+                text = path.read_text() if path.is_file() else ''
+                if not all(_declares_option(text, flag) for flag in ('--max-wall-seconds', '--campaign-deadline')):
+                    raise ValueError(f'Frozen arm {arm} lacks wall-only budget support')
             mod_set, runtime_mods, mod_files = arm_runtime_mods(code, _mod_set(spec, arm), runner)
             freeze['mod_snapshot'] = validate_mod_snapshot(inputs_root/'mods', runtime_mods, files=mod_files,
                                                            arm=arm, mod_set=mod_set)
@@ -673,6 +698,8 @@ def enqueue(repo, registry, spec):
                 if not bundle_version or arm_versions.get(origin) != bundle_version:
                     raise ValueError('Checkpoint predicate source differs from frozen arm')
             variant = _variant_for_arm(code, config.get('variant'))
+            if ticks is None and variant.get('settings', {}).get('max_game_ticks') is not None:
+                raise ValueError(f'Frozen variant for {arm} supplies a tick cap for a wall-only run')
             pin = model_pin(variant.get('policy', {}))
             artifact = _freeze_model(repo, code, root, arm, runner, pin) if pin else None
             if arm in checks:
@@ -1046,6 +1073,7 @@ def collect_result(world, job):
     versions = milestones.get('predicate_versions') or {}
     first = min(relevant, key=lambda stage: reached[stage]) if relevant else None
     return {**accounting, 'legacy_counter_meanings': {'failures':'runner caught exceptions', 'faults':'historical summary or legacy fallback'}, 'faults':faults,
+            **({'observed_run_budget': summary['run_budget']} if 'run_budget' in summary else {}),
             'milestones':milestones, 'accepted_ever':milestones['earned'] if from_contract else sorted(latches),
             # c5-v1 (stable window) and c5-v2 (planned rate) measure different things; readers must not pool them.
             'c5_predicate_version':versions.get('C5'), 'c6a_predicate_version':versions.get('C6a'),
@@ -1177,6 +1205,8 @@ def _reserve_job(root):
     spec, freeze = read(root/'regression.json'), read(root/'freeze.json')
     if sha(root/'regression.json') != freeze.get('spec_sha256') or freeze['state'] != 'ready':
         raise ValueError('Suite is not ready or frozen specification changed')
+    if spec['max_game_ticks'] is None and freeze.get('run_budget') != _wall_only_budget(spec):
+        raise ValueError('Frozen wall-only run budget differs from specification')
     laya_experiment_contract.verify(root, spec, freeze, action_path=ACTION_PATH)
     if not predecessors_done(root.parent, spec['after']):
         return 'waiting_for_predecessors'
@@ -1232,6 +1262,8 @@ def _execute_job(root, executor, spec, freeze, job):
     world = Path(job['world'])
     identity = next(a for a in freeze['arms'] if a['id'] == job['arm'])
     deadline = time.monotonic()+min(spec['trial_wall_seconds'], datetime.fromisoformat(spec['until']).timestamp()-time.time())
+    wall_only = spec['max_game_ticks'] is None
+    budget = freeze['run_budget'] if wall_only else None
     result = {}
     attempt_id = uuid.uuid4().hex
     try:
@@ -1248,12 +1280,15 @@ def _execute_job(root, executor, spec, freeze, job):
                        'mods_sha256':freeze.get('mods_sha256'), 'engine_sha256':freeze.get('engine_sha256'),
                        'spec_sha256':freeze.get('spec_sha256'), 'bundle_sha256':job.get('bundle_sha256')},
                    'mission':mission_settings(spec, job['arm']),
+                   **({'run_budget': budget} if wall_only else {}),
                    **({'runtime': runtime_cfg} if runtime_cfg else {}),
                    'invocations':[], 'outcome':None}
         def begin(status):
             row = next(j for j in status['jobs'] if j['id'] == job['id'])
             row.setdefault('attempts', []).append(attempt)
             row['cleanup_completed'] = False
+            if wall_only:
+                row['run_budget'] = budget
         _publish(root, begin)
         if (tracked_hash(code) != identity['code_sha256'] or sha(spec['source_save']) != freeze['source_sha256']
                 or tree_hash(Path(spec['mods_source'])) != freeze['mods_sha256']
@@ -1294,9 +1329,12 @@ def _execute_job(root, executor, spec, freeze, job):
                     next(a for a in row['attempts'] if a['id'] == attempt_id)['invocations'].append(receipt)
                 _publish(root, add)
                 try:
+                    remaining = deadline - time.monotonic()
+                    if wall_only and remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, 0)
                     completed = executor(command, cwd=code, check=True, stdout=log, stderr=subprocess.STDOUT,
                                 env={**os.environ, 'LAYA_CHECKPOINT_RUNTIME_ROOT':str(Path(spec['factorio_binary']).resolve().parents[2])},
-                                timeout=max(.1, deadline-time.monotonic()))
+                                timeout=remaining if wall_only else max(.1, remaining))
                 except BaseException as error:
                     if isinstance(error, subprocess.CalledProcessError):
                         outcome = ({'kind':'signal', 'signal':-error.returncode} if error.returncode < 0
@@ -1367,8 +1405,9 @@ def _execute_job(root, executor, spec, freeze, job):
                 running_fields['game_port'] = manifest['game_port']
                 running_fields['rcon_port'] = manifest['rcon_port']
             _update_job(root, job['id'], running_fields)
-            run = ['run',*common,'--no-helper','--seed',str(job['seed']),
-                   '--max-game-ticks',str(spec['max_game_ticks']),
+            limits = (['--max-wall-seconds', str(budget['max_wall_seconds']), '--campaign-deadline', budget['campaign_deadline']]
+                      if wall_only else ['--max-game-ticks', str(spec['max_game_ticks'])])
+            run = ['run',*common,'--no-helper','--seed',str(job['seed']), *limits,
                    '--speed',f"{float(spec.get('game_speed', LEGACY_GAME_SPEED)):g}",*restart]
             if runtime_cfg.get('python_trace'):
                 run.append('--python-trace')
@@ -1397,6 +1436,8 @@ def _execute_job(root, executor, spec, freeze, job):
             if tracked_hash(code) != identity['code_sha256']:
                 raise ValueError('Frozen code changed during attempt')
             result = {'status':'completed', **collect_result(world,job)}
+            if wall_only and result['runner_stop'] == 'wall_budget':
+                result.update(status='timeout', termination_cause='wall_budget', stop_classification='wall_timeout')
     except subprocess.TimeoutExpired:
         result = {'status':'timeout', **collect_result(world,job),
                   'termination_cause':'wall_budget', 'stop_classification':'wall_timeout'}

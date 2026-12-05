@@ -43,6 +43,7 @@ from training.laya_site_plan import (base_zones, draw_lua, load_plan, plan_optio
 from training.laya_lines import line_candidates
 from training.laya_starters import STARTER_ORE, starter_bill, starter_candidates
 from training.laya_saved_world import SavedWorldAdapter, SavedWorldError, compile_candidates, decision_state
+from training.laya_mission_contract import run_budget, validate_run_budget, wall_deadline
 from training import laya_mall_slots as mall_slots
 from training.laya_mall_block import mall_cell_candidates
 
@@ -178,6 +179,7 @@ class Settings:
     ops_rocket_feed: bool = False
     ops_platform_starter_launch: bool = False
     ops_platform_collector: bool = False
+    campaign_deadline: str | None = None
 
     def __post_init__(self):
         from orchestrator.session_semantics import parse_main_behavior_overrides
@@ -910,6 +912,9 @@ def run(adapter: Any, policy: Policy, *, journal: Path, decisions: int | None, m
     loop continues; it stops safely after ``MAX_CONSECUTIVE_FAILURES`` in a
     row.  It never falls back to another decision maker.
     """
+    active_started = time.monotonic()
+    cutoff = validate_run_budget(settings.max_game_ticks, settings.max_wall_seconds, settings.campaign_deadline)
+    wall_end = wall_deadline(active_started, settings.max_wall_seconds, cutoff) if cutoff is not None else math.inf
     reached: list[str] = list(initial_reached)
     history: list[dict] = []
     measurement = None
@@ -921,6 +926,8 @@ def run(adapter: Any, policy: Policy, *, journal: Path, decisions: int | None, m
     if site_plan:
         _draw_zones(adapter, site_plan, emit)
     summary = {"decisions": 0, "failures": 0, "phases_reached": reached, "stop": "decision_budget"}
+    if cutoff is not None:
+        summary["run_budget"] = run_budget(settings)
     stall = {"since": 0, "best_gap": math.inf}
     samples: list[tuple[int, Mapping, Mapping]] = []
     stock_demand: dict[str, float] = {}
@@ -931,10 +938,16 @@ def run(adapter: Any, policy: Policy, *, journal: Path, decisions: int | None, m
         if should_stop():
             summary["stop"] = "stopped"
             break
+        if time.monotonic() >= wall_end:
+            summary.update(stop="wall_budget", stop_classification="wall_timeout")
+            break
         record: dict[str, Any] = {"run_id": run_id, "index": index, "authority": policy.authority}
         try:
             adapter.reconcile()
             facts = adapter.query()
+            if cutoff is not None and time.monotonic() >= wall_end:
+                summary.update(stop="wall_budget", stop_classification="wall_timeout")
+                break
             samples.append((facts["tick"], dict(facts["production"]), dict(facts["consumption"])))
             measurement = rolling_measurement(samples, settings.rate_window_ticks) or measurement
             if settings.max_game_ticks and facts["tick"] - samples[0][0] >= settings.max_game_ticks:
@@ -1081,6 +1094,8 @@ def run(adapter: Any, policy: Policy, *, journal: Path, decisions: int | None, m
                 summary["stop"] = "safe_stop_after_repeated_failures"
                 emit(f"SAFE STOP: {MAX_CONSECUTIVE_FAILURES} consecutive failures; last: {str(error)[:200]}")
                 break
+    if cutoff is not None:
+        summary["cumulative_wall_seconds"] = time.monotonic() - active_started
     _append(journal, {"run_id": run_id, "event": "summary", **summary})
     emit(f"SUMMARY: stop={summary['stop']} decisions={summary['decisions']} failures={summary['failures']} "
          f"phases={','.join(reached) or 'none'}")

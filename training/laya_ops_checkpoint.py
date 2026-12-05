@@ -17,6 +17,7 @@ from orchestrator.checkpoint_evidence import new_evidence_state, validate_eviden
 from orchestrator.checkpoint_milestones import PredicateStatus
 from training.laya_guided_policy import LEGACY_ENCODER_VERSION
 from training.laya_policy_artifact import PolicyArtifact, model_pin, read_artifact
+from training.laya_mission_contract import validate_run_budget
 from training.laya_saved_world import ROOT, file_hash, owned_root, verify_instance
 
 VERSION = "laya-ops-checkpoint-v1"
@@ -276,6 +277,17 @@ def load_bundle(path):
         if actual != digest:
             raise ValueError("checkpoint hash or path mismatch")
     controller = decode(json.loads(controller_bytes))
+    settings = controller["settings"]
+    if settings.get("campaign_deadline") is not None or "run_budget" in meta:
+        budget = {field: settings.get(field) for field in ("max_game_ticks", "max_wall_seconds", "campaign_deadline")}
+        validate_run_budget(*budget.values(), checkpoint=True)
+        elapsed = controller["elapsed_wall"]
+        captured = meta["capture_seconds"]
+        if (meta.get("run_budget") != budget
+                or type(elapsed) not in (int, float) or not 0 <= elapsed < math.inf
+                or not 0 <= captured < math.inf
+                or meta.get("cumulative_active_wall_seconds") != elapsed + captured):
+            raise ValueError("checkpoint run budget or cumulative wall mismatch")
     policy = controller["policy"]
     if policy["class"] == LEARNED_POLICY_CLASS:
         if not policy.get("model_sha256") or meta["files"].get(CHECKPOINT_MODEL) != policy["model_sha256"]:
@@ -328,6 +340,11 @@ def capture(adapter, policy, session, destination, controller):
                 "files": {str(p.relative_to(staging)): file_hash(p) for p in staging.rglob("*") if p.is_file()}}
         if "model_sha256" in policy_meta and meta["files"].get(CHECKPOINT_MODEL) != policy_meta["model_sha256"]:
             raise ValueError("captured inference artifact SHA-256 mismatch")
+        settings = controller["settings"]
+        if settings.get("campaign_deadline") is not None:
+            meta["run_budget"] = {field: settings.get(field)
+                                  for field in ("max_game_ticks", "max_wall_seconds", "campaign_deadline")}
+            meta["capture_seconds"] = time.monotonic() - started
         meta["cumulative_active_wall_seconds"] = controller["elapsed_wall"] + meta["capture_seconds"]
         (staging / "checkpoint.json").write_text(json.dumps(meta, indent=2))
         staging.rename(destination)
