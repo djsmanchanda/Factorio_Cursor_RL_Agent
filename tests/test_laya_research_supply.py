@@ -199,6 +199,81 @@ def test_research_supply_inactive_outside_idle_scoped_target(research_supply_rep
     assert report["state"] == expected and not report["packs"] and not requests
 
 
+def test_incremental_lab_feeds_require_verified_outlets_and_keep_new_lanes_available(research_supply_replay):
+    from orchestrator.material_reservations import plan_material_bill
+    from planners.research_labs import belt_lab_row
+    from training.laya_research import add_research_options, dedicated_science_options
+    from training.laya_variants import apply, load_variant
+
+    frozen, facts, observation, objective, _ = research_supply_replay
+    directory = Path(__file__).resolve().parents[1] / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(directory / "ops-dedicated-science-lines.json"))
+    assert apply(load_variant(directory / "ops-dedicated-science-incremental-lab-feeds.json")) == (
+        replace(control, ops_incremental_lab_feeds=True), policy, runtime)
+
+    green = "logistic-science-pack"
+    red = {"operation": "scale_production", "params": {"item": PACK}, "ok": True,
+           "need_id": "science-line:" + PACK, "code": "producing",
+           "details": {"crafts": 16, "physical_outputs": {PACK: [8.5, 35.5, "west"]}}}
+    ready_green = {**red, "params": {"item": green}, "need_id": "science-line:" + green,
+                   "details": {"crafts": 15, "physical_outputs": {green: [-58.5, -48.5, "west"]}}}
+    unverified_green = {**ready_green, "details": {"crafts": 15, "physical_outputs": {green: [0, 0, "west"]}}}
+
+    def lab_choices(history, *, enabled=True):
+        menu = add_research_options({"options": [], "needs": []}, frozen["board"], observation, facts,
+                                    objective, dedicated=True, incremental_lab_history=history if enabled else None)
+        filtered = dedicated_science_options(menu, frozen["board"], facts, history, observation,
+                                             measurement_only=False, incremental_lab_feeds=enabled)
+        return [option for option in filtered["options"] if option["family"] == "research_labs"]
+
+    assert lab_choices([], enabled=True) == []
+    assert lab_choices([red], enabled=False) == []
+    lab, = lab_choices([red, unverified_green])
+    packs = {PACK: observation["technology"]["science_packs"][PACK]}
+    assert lab["params"]["packs"] == packs
+    assert lab["row_bill"] == plan_material_bill(belt_lab_row(lab["row_bill"]["lab"], packs))
+
+    observation["owned_labs"] = {"state": "repair", "reason": "missing_lane", "target_count": 7}
+    installed = {"operation": "research_labs", "ok": True, "params": {"packs": packs, "count": 7}}
+    assert lab_choices([red, installed]) == []
+    reconcile, = lab_choices([red, installed, ready_green])
+    assert reconcile["option_id"] == "op.research_labs.reconcile"
+    assert reconcile["params"]["packs"] == {**packs, green: observation["technology"]["science_packs"][green]}
+
+
+def test_incremental_lab_arm_commissions_pack_outlet_before_expansion():
+    from training.laya_research import dedicated_science_options
+
+    board = {"targets": {PACK: 1}}
+    facts = {"enabled_recipes": {PACK: True}}
+    option = {
+        "option_id": "scale-red",
+        "family": "scale_production",
+        "need_id": "red-capacity",
+        "product": PACK,
+        "params": {"item": PACK, "machines": 2, "stock_target": 75},
+    }
+    menu = {"options": [option], "needs": []}
+    pending = {"operation": "scale_production", "params": {"item": PACK, "machines": 1},
+               "need_id": f"science-line:{PACK}", "ok": False, "code": "dedicated_science_power"}
+    producing = {**pending, "ok": True, "code": "producing",
+                 "details": {"machines": 1, "crafts": 7, "physical_outputs": {PACK: [8.5, 35.5, "west"]}}}
+
+    def offered(history, *, incremental):
+        configured = dedicated_science_options(menu, board, facts, history, None,
+                                                measurement_only=False, incremental_lab_feeds=incremental)
+        choice, = configured["options"]
+        return choice["params"]
+
+    # A2 s101810 D189 asked for two machines while the original red outlet had
+    # made packs without a producing receipt. The one-machine attempt must finish first.
+    assert offered([pending], incremental=False) == option["params"]
+    assert offered([pending], incremental=True) == {**option["params"], "machines": 1}
+    assert offered([pending, producing], incremental=True) == option["params"]
+    assert offered([pending, producing, {**pending, "code": "material_shortage"}],
+                   incremental=True) == option["params"]
+
+
 def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_time(research_supply_replay):
     from training.laya_research import (SCIENCE_PACKS, add_research_options, dedicated_pack_commissioned,
                                         dedicated_science_options)
