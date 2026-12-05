@@ -370,7 +370,41 @@ def link_research_supply_options(report: dict, menu: Mapping) -> dict:
     return report
 
 
-def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only):
+def _incremental_lab_packs(observation, results):
+    from planners.research_labs import valid_pack_outlet
+
+    targets = observation["technology"]["science_packs"]
+    latest = {}
+    last_lab = None
+    for receipt in reversed(results):
+        operation = receipt.get("operation")
+        params = receipt.get("params") or {}
+        item = params.get("item")
+        if operation == "research_labs" and last_lab is None:
+            last_lab = receipt
+        if operation == "scale_production" and item in targets and receipt.get("need_id") == f"science-line:{item}":
+            latest.setdefault(item, receipt)
+        if latest.keys() == targets.keys() and last_lab is not None:
+            break
+
+    packs = {}
+    for item, receipt in latest.items():
+        if receipt.get("ok") and receipt.get("code") == "producing":
+            details = receipt.get("details") or {}
+            outlet = (details.get("physical_outputs") or {}).get(item)
+            if _observed_count(details.get("crafts")) and valid_pack_outlet(outlet):
+                packs[item] = targets[item]
+
+    owned = observation.get("owned_labs") or {}
+    previous_packs = ((last_lab or {}).get("params") or {}).get("packs") or {}
+    if (packs.keys() < targets.keys() and owned.get("reason") == "missing_lane"
+            and (last_lab or {}).get("ok") and packs.keys() <= previous_packs.keys()):
+        return {}
+    return packs
+
+
+def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
+                              incremental_lab_feeds=False):
     """Expose one unfinished pack chain at a time and preserve unrelated construction choices."""
     # A fresh C0 still needs its construction mall. Its stock and machines cannot
     # qualify as material sources for the dedicated operation.
@@ -394,19 +428,20 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     # The same history is restored on exact recovery. Counts, network inventory
     # and unrelated crafts do not discharge a selected pack's construction.
     latest, latest_index = {}, {}
+    commissioned = set()
     lab_block = None
     for index, result in enumerate(results):
         item = (result.get("params") or {}).get("item")
         if result.get("operation") == "scale_production" and result.get("need_id") == f"science-line:{item}":
             latest[item] = result
             latest_index[item] = index
+            if incremental_lab_feeds and result.get("ok") and result.get("code") == "producing":
+                commissioned.add(item)
         if result.get("operation") == "research_labs":
             lab_block = (index, (result.get("details") or {}).get("item")) if result.get("code") == "research_lab_source_wait" else None
     active = next((p for p in eligible if p in latest and not latest[p].get("ok")), None)
     remaining = [p for p in eligible if not latest.get(p, {}).get("ok")]
-    if not targets or set(targets) - set(eligible) or remaining:
-        # New packets spend their materials only after all required physical output ports exist.
-        # The builder rechecks those ports on selection, including after checkpoint restore.
+    if not targets or set(targets) - set(eligible) or (remaining and not incremental_lab_feeds):
         kept = [o for o in kept if o["family"] != "research_labs"]
     ids_needed = set()
     if active:
@@ -426,6 +461,10 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     for item in candidates:
         capacity = scale.get(item, {})
         params = {"item": item, "machines": 1, "stock_target": 1, **capacity.get("params", {})}
+        if incremental_lab_feeds and item not in commissioned:
+            # The lab option needs a verified outlet. Finish the first row
+            # before a larger capacity request can start a pending extension.
+            params["machines"] = 1
         key = f"science-line:{item}"
         name = f"op.scale_production.dedicated.{item}.{params['machines']}"
         previous = latest.get(item, {})
@@ -514,7 +553,7 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
 
 
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,
-                         research_board=None):
+                         research_board=None, incremental_lab_history=None):
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
@@ -533,7 +572,10 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     if capacity:
         wanted = max(1, math.ceil(objective.state["target"] * capacity["unit_energy"] /
                                  (60 * capacity["lab_speed"] * (1 + capacity["speed_bonus"]))))
-    lab_supported = not dedicated or bool(packs) and set(packs) <= set(SCIENCE_PACKS)
+    lab_packs = packs
+    if dedicated and incremental_lab_history is not None:
+        lab_packs = _incremental_lab_packs(observation, incremental_lab_history)
+    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= set(SCIENCE_PACKS)
     working = observation["labs"]["working"]
     count = None
     owned = (observation.get("owned_labs") or {}) if dedicated else {}
@@ -575,8 +617,8 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         options.append({"option_id": f"op.research_labs.{count}", "family": "research_labs",
                         "need_id": "research:labs", "product": "lab",
                         "summary": f"fund and supply owned labs through {count} (currently {labs})",
-                        "params": {"count": count, "packs": packs},
-                        ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(packet_count, packs)),
+                        "params": {"count": count, "packs": lab_packs},
+                        ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(packet_count, lab_packs)),
                         "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
     reconcile_count = labs if owned_state == "unknown" else 0
@@ -585,7 +627,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     if reconcile_count and lab_supported and not (first_owned_lab or pending_addition):
         options.append({"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
-                        "params": {"count": reconcile_count, "packs": packs}, "features": {"goal_need": current_goal}})
+                        "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}})
     for candidate in observation.get("selection_candidates", []):
         target = candidate["technology"]
         canonical = candidate["canonical_name"]

@@ -143,6 +143,7 @@ class Settings:
     ops_stage_delivery_yield: bool = False
     ops_research_supply_deficit: bool = False
     ops_dedicated_science_lines: bool = False
+    ops_incremental_lab_feeds: bool = False
     ops_supply_construction_ghosts: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
     # building the extraction stage in place of the chosen operation.
