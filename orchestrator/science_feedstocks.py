@@ -1099,6 +1099,12 @@ local function at(p,name)
 end
 local function point(x,y) return x..','..y end
 local function pid(p) return point(p.x or p[1],p.y or p[2]) end
+local function drops_onto(drill,belt)
+  if drill.drop_target then return drill.drop_target==belt end
+  --[[A new drill binds drop_target only at its first output. Until then its drop tile names the belt.]]
+  local d=drill.drop_position
+  return d~=nil and math.floor(d.x)==math.floor(belt.position.x) and math.floor(d.y)==math.floor(belt.position.y)
+end
 local has_reps=q.ore and q.replacements and #q.replacements>0
 local expected_turns={}
 if has_reps then
@@ -1169,7 +1175,7 @@ if has_reps then
     protected[e.unit_number]=true
     rep_entities[j]=e
   end
-  if active_drill.drop_target~=rep_entities[2] then rcon.print('disconnected drill') return end
+  if not drops_onto(active_drill,rep_entities[2]) then rcon.print('disconnected drill') return end
   if #rep_entities[2].belt_neighbours.inputs>0 then rcon.print('foreign belt feed') return end
   for j=3,#rep_entities do
     local prev,cur=rep_entities[j-1],rep_entities[j]
@@ -1215,7 +1221,7 @@ if q.ore then
     if r.amount>0 then found=true end
   end
   if not found then rcon.print('depleted ore') return end
-  if not has_reps and machine.drop_target~=bypos[pid(q.raw_belt)] then rcon.print('disconnected drill') return end
+  if not has_reps and not drops_onto(machine,bypos[pid(q.raw_belt)]) then rcon.print('disconnected drill') return end
 elseif q.item=='water' then
   if machine.get_fluid_source_fluid()~='water' then rcon.print('no water') return end
 elseif q.item=='crude-oil' then
