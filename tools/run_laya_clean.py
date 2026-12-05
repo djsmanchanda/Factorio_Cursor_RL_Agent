@@ -32,6 +32,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.laya_helper_agent import RUN_INDEX, launch as launch_helper
+from tools.checkpoint_catalog import atomic_json
 from core.local_time import local_stamp
 from tools.run_ledger import LEDGER, record_laya_run
 from tools.runner_process import runner_pid_record
@@ -39,6 +40,7 @@ from training.laya_clean_runner import LiveWorld, Settings, run
 from training.laya_policy_artifact import variant_policy
 from training.laya_variants import apply as apply_variant, load_variant, variant_hash
 from training.laya_run_log import RunLog
+from training.laya_mission_contract import campaign_cutoff, configured_budget, run_budget, validate_run_budget
 from training.laya_saved_world import SavedWorldAdapter, file_hash, owned_root
 from training.laya_checkpoint import load_bundle, export_bundle, restore_context
 
@@ -87,6 +89,7 @@ def main(argv=None) -> int:
     p.add_argument("--ops-checkpoint-ticks", type=int, default=54000)
     p.add_argument("--ops-resume-bundle", type=Path, help="Restore an exact, hash-verified ops generation")
     p.add_argument("--max-wall-seconds", type=float, help="Cumulative active wall budget across ops recovery")
+    p.add_argument("--campaign-deadline", help="Frozen ISO 8601 cutoff with a time zone for a wall-bounded trial")
     p.add_argument("--experiment", help="Experiment id recorded with the run")
     p.add_argument("--source-save", type=Path, default=SOURCE_SAVE)
     p.add_argument("--mods-source", type=Path)
@@ -112,6 +115,9 @@ def main(argv=None) -> int:
             p.error("ops recovery cannot be mixed with geometry bundles or jumpstart")
     resume=load_bundle(args.resume_bundle) if args.resume_bundle else None
     if args.action == "prepare":
+        if ops_resume and (deadline := ops_resume["settings"].get("campaign_deadline")) is not None:
+            if campaign_cutoff(deadline) <= time.time():
+                p.error("ops recovery campaign deadline has passed")
         extra = ["--mods-source", str(args.mods_source)] if args.mods_source else []
         if args.mod_set:
             extra += ["--mod-set", args.mod_set]
@@ -147,15 +153,15 @@ def main(argv=None) -> int:
     if not isinstance(fast_execution, bool):
         p.error("fast_execution must be a bool")
     settings = dataclasses.replace(settings, until_phase=args.until_phase or settings.until_phase,
-                                   max_game_ticks=args.max_game_ticks or settings.max_game_ticks,
                                    research_target=args.research_target,
                                    research_progressive=not args.fixed_science_target,
                                    research_sustain_ticks=args.research_sustain_ticks,
-                                   max_wall_seconds=args.max_wall_seconds, fast_execution=fast_execution)
+                                   fast_execution=fast_execution)
     if ops_resume:
         saved_settings = Settings(**ops_resume["settings"])
         if ((args.max_game_ticks is not None and args.max_game_ticks != saved_settings.max_game_ticks)
                 or (args.max_wall_seconds is not None and args.max_wall_seconds != saved_settings.max_wall_seconds)
+                or (args.campaign_deadline is not None and args.campaign_deadline != saved_settings.campaign_deadline)
                 or (args.research_target is not None and args.research_target != saved_settings.research_target)
                 or (args.fast_execution is not None and args.fast_execution != saved_settings.fast_execution)
                 or (args.speed is not None and saved_settings.game_speed is not None
@@ -168,9 +174,21 @@ def main(argv=None) -> int:
         args.seed = ops_resume["seed"]
         if args.actions != "deterministic":
             p.error("ops recovery requires deterministic actions")
-    if args.ops_checkpoint_dir and (args.actions != "deterministic" or not settings.max_game_ticks
-                                    or not settings.max_wall_seconds or settings.max_wall_seconds <= 0):
-        p.error("coherent ops capture requires finite game and active-wall budgets")
+    if args.ops_checkpoint_dir and args.actions != "deterministic":
+        p.error("coherent ops capture requires deterministic actions")
+    try:
+        if not ops_resume:
+            if args.campaign_deadline is None and settings.campaign_deadline is None:
+                # Legacy clean runs take their active wall allowance from the command line.
+                settings = dataclasses.replace(settings, max_wall_seconds=None)
+            settings = configured_budget(settings, args.max_game_ticks, args.max_wall_seconds, args.campaign_deadline,
+                                         explicit_null=variant.get("settings", {}).get("max_game_ticks", 0) is None)
+        cutoff = validate_run_budget(settings.max_game_ticks, settings.max_wall_seconds, settings.campaign_deadline,
+                                     checkpoint=bool(args.ops_checkpoint_dir or ops_resume))
+        if cutoff is not None and not ops_resume and cutoff <= time.time():
+            raise ValueError("campaign deadline must be in the future")
+    except ValueError as error:
+        p.error(str(error))
     if args.research_target and (args.actions != "deterministic" or args.research_sustain_ticks < 300):
         p.error("research requires deterministic actions and a sustain window >=300 ticks")
     if args.actions != "deterministic" and (settings.mall_loan_reconciliation or settings.decision_wait_schedule != "off"):
@@ -213,6 +231,13 @@ def main(argv=None) -> int:
     with runner_pid_record(paths["pid"]):
         adapter = SavedWorldAdapter(root) if args.stepped else LiveWorld(root, speed)
         manifest = json.loads((root / "manifest.json").read_text())
+        recovery_overhead = 0
+        if ops_resume:
+            recovery_overhead = (ops_meta["capture_seconds"] +
+                                 manifest.get("ops_recovery", {}).get("preparation_wall_seconds", 0))
+        if cutoff is not None or "run_budget" in manifest:
+            manifest["run_budget"] = run_budget(settings)
+            atomic_json(root / "manifest.json", manifest)
         log.start(command="run", runner="laya-clean", run_id=run_id, commit=commit, mode=mode, speed=speed,
                   decisions=args.decisions or "unlimited", policy=args.policy, seed=args.seed,
                   variant=f"{tag['variant_id']} {tag['variant_hash'][:19]}", experiment=args.experiment or "-",
@@ -224,7 +249,10 @@ def main(argv=None) -> int:
             if ops_resume:
                 from training.laya_ops_checkpoint import verify_restored
                 verify_restored(adapter, args.ops_resume_bundle)
-            if not args.stepped:
+            wall_exhausted = cutoff is not None and (
+                time.time() >= cutoff or (ops_resume and ops_resume["elapsed_wall"] + recovery_overhead
+                                          >= settings.max_wall_seconds))
+            if not args.stepped and not wall_exhausted:
                 adapter.go_live()
                 log(f"LIVE: game unpaused at speed {speed:g}; decisions are taken while the factory runs")
             if "model_sha256" in tag:
@@ -238,8 +266,7 @@ def main(argv=None) -> int:
                                   should_stop=stop.is_set, status_path=paths["status"], settings=settings,
                                   carried=carried, recovery=ops_resume, checkpoint_dir=args.ops_checkpoint_dir,
                                   checkpoint_ticks=args.ops_checkpoint_ticks,
-                                  recovery_wall_seconds=(ops_meta["capture_seconds"] +
-                                      manifest.get("ops_recovery", {}).get("preparation_wall_seconds", 0)) if ops_resume else 0)
+                                  recovery_wall_seconds=recovery_overhead)
             else:
                 summary = run(adapter, policy, journal=paths["journal"],
                               decisions=args.decisions or None, measure_ticks=args.measure_ticks, seed=args.seed,
@@ -259,6 +286,8 @@ def main(argv=None) -> int:
     index = {"run_id": run_id, "root": str(root.resolve()), "commit": commit, "mode": mode, "started": started,
              "ended": local_stamp(), "summary": summary, "seed": args.seed, "speed": speed, **tag,
              "window": {"until_phase": settings.until_phase, "max_game_ticks": settings.max_game_ticks}}
+    if cutoff is not None:
+        index["window"].update(run_budget(settings))
     if resume:index['resume_checkpoint']={'path':str(args.resume_bundle),'save_sha256':resume['files']['source.zip']}
     with RUN_INDEX.open("a") as out:
         out.write(json.dumps(index) + "\n")

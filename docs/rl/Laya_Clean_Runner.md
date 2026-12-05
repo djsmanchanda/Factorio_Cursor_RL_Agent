@@ -590,21 +590,33 @@ bounds craft progress by owned finite material/batch obligations; background
 production cannot perpetually credit the same bill. Summaries identify the last
 progress reset and current shortages. Legacy stall behavior is unchanged.
 
-For coherent ops generations, supply finite `--max-game-ticks` and
-`--max-wall-seconds`, plus `--ops-checkpoint-dir <repository-data-path>`.
+For coherent ops generations, supply `--ops-checkpoint-dir <repository-data-path>`
+and a finite positive `--max-wall-seconds` value. Give the run a positive
+`--max-game-ticks` limit, or omit that argument and supply a time-zone-qualified
+`--campaign-deadline` to use a wall-only window. Both the clean and mixed
+entry points accept wall-only windows. The runner checks the active allowance
+and absolute deadline at decision boundaries, and the disposable regression
+scheduler applies its hard attempt timeout across preparation and execution.
+The world manifest and run summary record an explicit null tick cap for the
+wall-only window. Stops from the wall limit, game-tick window, progress guard
+and repeated tool failures retain their distinct causes.
+
 `--ops-checkpoint-ticks` defaults to 54,000. Captures occur at complete operation
 boundaries and final shutdown, using a paused unique save, completion barrier,
 authoritative sidecars, controller/rate/progress/research/evaluator/C6 state,
 policy RNG and logical identity. Atomic manifests bind source/schema/catalog,
-engine, mods, tick and every copied file. Prior complete generations remain
-available. Geometry earned-C1 bundles and `--jumpstart` are separate protocols.
+engine, mods, tick and every copied file. Wall-bounded runs keep their last
+complete generation after the wall limit expires. Geometry earned-C1 bundles
+and `--jumpstart` are separate protocols.
 
 Prepare a fresh owned root with `--ops-resume-bundle <generation>` and the same
 private mod/runtime/port configuration, then run it with deterministic actions
 and the same bundle. The runner restores the frozen policy, seed, decision
 limit, objective and cumulative budgets; preparation/capture overhead consumes
-remaining active-wall allowance. Queued downtime is excluded. It verifies the
-actual restored world and external state before any operation. Incompatible,
+remaining active-wall allowance. A frozen campaign deadline still applies after
+queued downtime. Recovery retains the original runtime component artifact and
+records the restored world's declaration separately. It verifies the actual
+restored world and external state before any operation. Incompatible,
 tampered or incomplete state is an infrastructure failure; it cannot silently
 become a fresh attempt. Code-changing continuation requires a separately
 versioned explicit migration and is currently rejected. A coherent mechanics

@@ -35,12 +35,14 @@ if str(ROOT) not in sys.path:
 from orchestrator.checkpoint_milestones import MILESTONE_IDS
 from tools.laya_helper_agent import RUN_INDEX, launch as launch_helper
 from core.local_time import local_stamp
+from tools.checkpoint_catalog import atomic_json
 from tools.run_ledger import LEDGER, record_laya_run
 from tools.runner_process import runner_pid_record
 from training.laya_clean_runner import LiveWorld, run
 from training.laya_policy_artifact import variant_policy
 from training.laya_variants import apply as apply_variant, load_variant, variant_hash
 from training.laya_run_log import ProcessTrace, RunLog
+from training.laya_mission_contract import configured_budget, run_budget, validate_run_budget
 from training.laya_saved_world import SavedWorldAdapter, file_hash, owned_root
 from training.laya_checkpoint import load_bundle, export_bundle, restore_context
 
@@ -85,6 +87,8 @@ def main(argv=None) -> int:
     p.add_argument("--frozen-model", type=Path, help="Frozen inference JSON matching the variant SHA-256")
     p.add_argument("--until-phase", help="Experiment window: stop once this phase is reached")
     p.add_argument("--max-game-ticks", type=int, help="Experiment window: stop after this many game ticks")
+    p.add_argument("--max-wall-seconds", type=float, help="Stop at this active wall budget in seconds")
+    p.add_argument("--campaign-deadline", help="Frozen ISO 8601 cutoff with a time zone for a wall-bounded trial")
     p.add_argument("--objective-mode", choices=["measurement_only", "research_completion"])
     p.add_argument("--research-target", help="Opt-in level-aware research objective")
     p.add_argument("--fixed-science-target", action="store_true", help="Keep the initial research science target")
@@ -149,7 +153,6 @@ def main(argv=None) -> int:
                 args.resume_bundle/'source.zip' if resume else args.source_save)
         print(saved_world("prepare", root, "--source-save", str(source),
                           "--game-port", str(args.game_port), "--rcon-port", str(args.rcon_port), *extra))
-        from tools.checkpoint_catalog import atomic_json
         manifest = json.loads((root / 'manifest.json').read_text())
         if restart_meta:
             lineage = {'origin': 'segment', 'source_sha256': restart_meta['world']['sha256'],
@@ -169,8 +172,17 @@ def main(argv=None) -> int:
         p.error("decisions must be >= 0 (0 = no limit) and measure ticks 300..18000")
     variant = load_variant(args.variant)
     settings, policy_options, runtime = apply_variant(variant)
-    settings = dataclasses.replace(settings, until_phase=args.until_phase or settings.until_phase,
-                                   max_game_ticks=args.max_game_ticks or settings.max_game_ticks)
+    settings = dataclasses.replace(settings, until_phase=args.until_phase or settings.until_phase)
+    try:
+        settings = configured_budget(settings, args.max_game_ticks, args.max_wall_seconds, args.campaign_deadline,
+                                     explicit_null=variant.get("settings", {}).get("max_game_ticks", 0) is None)
+        cutoff = validate_run_budget(settings.max_game_ticks, settings.max_wall_seconds, settings.campaign_deadline)
+        if settings.max_game_ticks is None and settings.max_wall_seconds is not None and cutoff is None:
+            raise ValueError("a wall-bounded trial without a tick cap requires a campaign deadline")
+        if cutoff is not None and cutoff <= time.time():
+            raise ValueError("campaign deadline must be in the future")
+    except ValueError as error:
+        p.error(str(error))
     if args.objective_mode == "measurement_only":
         settings = dataclasses.replace(settings, research_target=None)
     if args.research_target:
@@ -220,6 +232,9 @@ def main(argv=None) -> int:
         adapter.checkpoint_ownership_defect = lambda session: ownership_defect(adapter, session)
         adapter.checkpoint_sync_ownership = persist_rebalanced_material
         manifest = json.loads((root / "manifest.json").read_text())
+        if cutoff is not None or "run_budget" in manifest:
+            manifest["run_budget"] = run_budget(settings)
+            atomic_json(root / "manifest.json", manifest)
         log.start(command="run", runner="laya-clean", run_id=run_id, commit=commit, mode=mode, speed=speed,
                   decisions=args.decisions or "unlimited", policy=args.policy, seed=args.seed,
                   variant=f"{tag['variant_id']} {tag['variant_hash'][:19]}", experiment=args.experiment or "-",
@@ -246,7 +261,6 @@ def main(argv=None) -> int:
                     session.restore_restart_acceptance(restored)
                     carried = context["lifecycle"]
                     from training.laya_restart_checkpoint import validate_restored
-                    from tools.checkpoint_catalog import atomic_json
                     receipt = validate_restored(adapter, session, args.restart_checkpoint, migration_contract=migration)
                     atomic_json(args.reload_receipt or root / 'evidence/reload-receipt.json', receipt)
                     if args.checkpoint_bank:
@@ -330,6 +344,8 @@ def main(argv=None) -> int:
     index = {"run_id": run_id, "root": str(root.resolve()), "commit": commit, "mode": mode, "started": started,
              "ended": local_stamp(), "summary": summary, "seed": args.seed, "speed": speed, **tag,
              "window": {"until_phase": settings.until_phase, "max_game_ticks": settings.max_game_ticks}}
+    if cutoff is not None:
+        index["window"].update(run_budget(settings))
     if resume:index['resume_checkpoint']={'path':str(args.resume_bundle),'save_sha256':resume['files']['source.zip']}
     if restart_meta:
         index['restart_checkpoint'] = {'path': str(args.restart_checkpoint),

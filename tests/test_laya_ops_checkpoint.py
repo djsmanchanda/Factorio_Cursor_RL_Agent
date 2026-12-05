@@ -247,6 +247,7 @@ def test_restored_next_distribution_rng_draw_and_total_decisions_match_uninterru
                measure_ticks=600, seed=3, run_id="logical-run", settings=settings,
                checkpoint_dir=tmp_path / "bundles", checkpoint_ticks=300)
     state = next(s for s in captures if s["summary"]["decisions"] >= 2)
+    del state["settings"]["campaign_deadline"]  # The legacy capped generations have no campaign field.
     recovery = copy.deepcopy(state)
     resumed = run(World(state["checkpoint_tick"]), GuidedPolicy(999), session=Session(), journal=tmp_path / "resumed.jsonl",
                   decisions=8, measure_ticks=600, seed=3, run_id="logical-run", settings=settings, recovery=recovery)

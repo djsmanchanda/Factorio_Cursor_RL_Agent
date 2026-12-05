@@ -202,6 +202,19 @@ and refreshed batch hash, then resume its frozen supervisor with `--resume`
 behind unchanged dependencies. Both matched arms receive the same new budget.
 This is a recorded new contract before first admission, not a hot extension.
 
+### Opt-in wall-only regression window
+
+New disposable regression freezes using `tools/run_laya_clean.py` or
+`tools/run_laya_mixed.py` can set `max_game_ticks` to explicit JSON null.
+Supply finite positive `trial_wall_seconds` and a time-zone-qualified `until`
+that leaves room for a full attempt. Declare the same null game tick window
+in any associated experiment contract. The scheduler binds the window in the
+freeze and attempt records and passes the wall allowance and campaign cutoff
+to the runner. The scheduler timeout covers setup and execution. It reports
+`wall_timeout` when either its hard attempt timeout or the runner's wall stop
+fires and releases the slot after verifying scoped cleanup. Positive integer
+tick windows keep their existing command and freeze compatibility.
+
 ## Matched multi-variation comparisons (2026-12-01)
 
 Use about ten matched seeds by default. For each seed, schedule one job per

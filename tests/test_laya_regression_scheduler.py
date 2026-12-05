@@ -252,6 +252,8 @@ def test_new_cohorts_freeze_2x_speed_and_legacy_roots_keep_1x(tmp_path, monkeypa
     assert scheduler.read(root/'regression.json')['game_speed'] == 2.0
     run = dispatched_run_command(root, registry, monkeypatch)
     assert run[run.index('--speed')+1] == '2'
+    assert run[run.index('--max-game-ticks')+1] == '1000'
+    assert '--max-wall-seconds' not in run and '--campaign-deadline' not in run
     spec = scheduler.read(root/'regression.json')
     del spec['game_speed']  # a root frozen before the field existed
     atomic_json(root/'regression.json', spec)
