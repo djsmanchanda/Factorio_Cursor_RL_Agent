@@ -1,0 +1,3 @@
+# Path: verification/belt/.gitignore | Purpose: Ignore Lake's local build products.
+.lake/
+lake-manifest.json

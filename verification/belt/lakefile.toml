@@ -1,0 +1,7 @@
+# Path: verification/belt/lakefile.toml | Purpose: Build the standalone route checker.
+name = "factorio-belt-verification"
+defaultTargets = ["beltcheck"]
+
+[[lean_exe]]
+name = "beltcheck"
+root = "Main"
