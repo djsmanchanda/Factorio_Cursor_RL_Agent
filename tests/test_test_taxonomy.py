@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed ceiling for the per-change gate. Raising it is a deliberate review
 # decision; new breadth belongs in `deterministic_policy`, `slow`, or the
 # complete suite instead of silently lengthening every change.
-# The shared planning phase result adds one import check in test_module_integrity.
-FAST_GATE_TEST_BUDGET = 2217
+# Cohort closeout checks in test_laya_cohort_closeout.py add four fast cases.
+FAST_GATE_TEST_BUDGET = 2220
 
 # Safety, isolation, contract, and smoke files the fast gate must never drop.
 _REQUIRED_FAST_FILES = {
