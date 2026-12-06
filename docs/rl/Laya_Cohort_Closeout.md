@@ -21,6 +21,9 @@ must not be sent again. An unavailable T3 preflight retries at the next reconcil
 ## Install or inspect
 
 Use an immutable checkout of the hook and the project's Python environment.
+On Miniship, `LAYA_CLOSEOUT_CHECKOUT` in `~/.config/laya-cohort-closeout.env`
+points to the installed sender and its unit templates. Run cohort inspection
+from that checkout and receipt validation from the project checkout.
 Confirm the local registry and owning T3 thread. Check campaign units and the
 active deadline before changing the delivery path. The hook needs no Factorio
 restart, save change or new network listener.
