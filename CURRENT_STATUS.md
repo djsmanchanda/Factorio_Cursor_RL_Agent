@@ -662,3 +662,7 @@ All 30 Miniship jobs closed with 28 gameplay stalls and two tick-limit exits. Ro
 ## 2026-12-02 17:06 IST — verify the first shared-production and starter upgrades
 
 Miniship's offline replays now resume a paid shared line through power and route permanent belt consumers from a verified tap. The stone starter records native placement ownership before coverage bring-up. The C6 replay isolates refinery supply as its next native test, and research reports bind sustained rates to their actual tick windows. The integrated fast gate passed 2,215 with two skips. Mall consolidation removed 26 production lines and tracked source grew 372 lines overall. Native verification requires fresh frozen runners. [Implementation and evidence](/home/miniship/.t3/worktrees/Factorio_Cursor_RL_Agent/feat-laya-weekly-struct-0b6bfe5d8f6d8458/docs/handoffs/2026-12-02-miniship-commissioning-upgrades.md)
+
+## 2026-12-02 — verified cohort closeout delivery
+
+Added a Miniship user timer hook that checks frozen job accounting and the scheduler's physical cleanup gate before queueing a T3 controller review. The closeout and replay skills share a receipt validator for hashes, result scope and milestone denominators. Four focused checks and the 2,200-case fast gate passed with one skip. A read-only registry check accepted all 30 jobs in the December 2 major-upgrades cohort. Lifecycle: install the user timer and route frozen completions through one sender. Factorio runners and mods need no restart. See docs/rl/Laya_Cohort_Closeout.md.
