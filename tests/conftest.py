@@ -63,6 +63,7 @@ _FAST_FILES = {
     "test_laya_ops_initialization.py", "test_mall_cell_release_lua.py",
     "test_laya_batch.py",
     "test_laya_cohort_metrics.py", "test_laya_run_retention.py", "test_laya_host_scheduler.py", "test_laya_research.py", "test_laya_ops_checkpoint.py",
+    "test_laya_cohort_closeout.py",
     "test_laya_review_regressions.py", "test_laya_ops_data.py", "test_laya_blocker_unchanged.py",
     "test_action_catalog.py", "test_bootstrap_district.py",
     "test_campaign_runtime.py", "test_campaign_writable_root.py", "test_capacity_model.py",
@@ -95,6 +96,7 @@ _DETERMINISTIC_POLICY_FILES = {
 # Repository-wide breadth that is not expensive, only wide: the fast gate keeps
 # the core production packages and `test_undefined_names.py` covers tooling.
 _SCHEDULED_BREADTH_NODE_FRAGMENTS = {
+    "test_laya_cohort_closeout.py::test_closeout_rejects_mixed_plan_and_skips_unstarted_cohort",
     "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[helper_agent/",
     "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[tools/",
 }
