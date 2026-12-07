@@ -550,21 +550,23 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
         round(sum(p[1] for p in sources.values()) / len(sources)),
     )
     anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (15, 0), (-15, 0), (0, 15), (0, -15))]
-    origins = []
-    for apron_extra in (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0):
-        sites = live_base.find_clear_areas(
-            session.client, SURFACE, anchors, base_width + apron_extra, 17, avoid_resources=True
-        )
-        for site in sites.values():
-            if site:
-                pt = (round(site[0]) - left, round(site[1]) + 3)
-                if pt not in origins:
-                    origins.append(pt)
-        if origins:
-            break
-    origins.sort(key=lambda pt: bool(_footprint(_row_layout(item, pt, 0, count, consumers)[0]) & other_apron_tiles))
+    def candidate_origins():
+        seen = set()
+        for apron_extra in (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0):
+            sites = live_base.find_clear_areas(
+                session.client, SURFACE, anchors, base_width + apron_extra, 17, avoid_resources=True
+            )
+            origins = list(dict.fromkeys(
+                (round(site[0]) - left, round(site[1]) + 3) for site in sites.values() if site
+            ))
+            origins.sort(key=lambda pt: bool(_footprint(_row_layout(item, pt, 0, count, consumers)[0]) & other_apron_tiles))
+            for origin in origins:
+                if origin not in seen:
+                    seen.add(origin)
+                    yield origin
+
     trouble = "No clear row site"
-    for origin in origins:
+    for origin in candidate_origins():
         base_plan, ports, feeds = _row_layout(item, origin, 0, count, consumers)
         tiles = _footprint(base_plan) | _exit_tiles(ports)
         if _exit_conflict(session.client, ports) or tiles & _exit_tiles(sources, (0, 1, 2)):
