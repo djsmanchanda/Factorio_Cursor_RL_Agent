@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-dedicated-science-sequential-packs",
+  "description": "Incremental dedicated science lines with one factor changed: when no pack chain is in progress, open only the first unfinished pack in red, green, blue, purple order.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_dedicated_science_lines": true,
+    "ops_incremental_lab_feeds": true,
+    "ops_dedicated_science_sequential_packs": true
+  }
+}

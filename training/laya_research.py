@@ -404,8 +404,12 @@ def _incremental_lab_packs(observation, results):
 
 
 def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
-                              incremental_lab_feeds=False):
-    """Expose one unfinished pack chain at a time and preserve unrelated construction choices."""
+                              incremental_lab_feeds=False, sequential_packs=False):
+    """Expose one unfinished pack chain at a time and preserve unrelated construction choices.
+
+    ``sequential_packs`` opens only the first unfinished pack in ``SCIENCE_PACKS`` order,
+    so a later chain cannot claim the run before the earlier packs produce.
+    """
     # A fresh C0 still needs its construction mall. Its stock and machines cannot
     # qualify as material sources for the dedicated operation.
     pack_names = set(SCIENCE_PACKS)
@@ -447,7 +451,7 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     if active:
         candidates = [active]
     elif remaining:
-        candidates = remaining
+        candidates = remaining[:1] if sequential_packs else remaining
     else:
         # A verified row keeps its outlet in the world. Offer another operation
         # when the board needs extra machines or lab readback finds a lost source.

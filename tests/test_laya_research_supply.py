@@ -385,3 +385,44 @@ def test_dedicated_supply_replays_pack_selection_and_finishes_one_chain_at_a_tim
 
     assert science_growth("pending") == []
     assert science_growth("ready") == ["op.scale_production.dedicated.production-science-pack.3"]
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_sequential_packs_open_one_unfinished_chain_in_pack_order(incremental):
+    from training.laya_research import SCIENCE_PACKS, dedicated_science_options
+    from training.laya_variants import apply, load_variant
+
+    directory = Path(__file__).resolve().parents[1] / "docs/rl/laya_variants"
+    control = apply(load_variant(directory / "ops-dedicated-science-incremental-lab-feeds.json"))
+    assert apply(load_variant(directory / "ops-dedicated-science-sequential-packs.json")) == (
+        replace(control[0], ops_dedicated_science_sequential_packs=True), *control[1:])
+
+    board = {"targets": dict.fromkeys(SCIENCE_PACKS, 1)}
+    facts = {"enabled_recipes": dict.fromkeys(SCIENCE_PACKS, True)}
+    menu = {"options": [{"option_id": "lab", "family": "research_labs", "need_id": "labs", "params": {}}],
+            "needs": []}
+
+    def receipt(pack, ok):
+        return {"operation": "scale_production", "params": {"item": pack}, "need_id": f"science-line:{pack}",
+                "ok": ok, "code": "producing" if ok else "science_source_site_wait",
+                "details": {"machines": 1, "crafts": 3, "physical_outputs": {pack: [0.5, 0.5, "east"]}}}
+
+    def offered(history, sequential=True):
+        options = dedicated_science_options(menu, board, facts, history, None, measurement_only=False,
+                                            incremental_lab_feeds=incremental, sequential_packs=sequential)
+        return [o["product"] for o in options["options"] if o["family"] == "scale_production"]
+
+    assert offered([], sequential=False) == list(SCIENCE_PACKS)
+    history = []
+    for index, pack in enumerate(SCIENCE_PACKS):
+        assert offered(history) == [pack]
+        history.append(receipt(pack, False))
+        assert offered(history) == [pack]
+        history.append(receipt(pack, True))
+        assert offered(history, sequential=False) == list(SCIENCE_PACKS[index + 1:])
+    # All packs commissioned: only scaling or lost-source re-offers remain, as before.
+    assert offered(history) == offered(history, sequential=False) == []
+    labs = [o for o in dedicated_science_options(menu, board, facts, history[:2], None, measurement_only=False,
+                                                 incremental_lab_feeds=incremental, sequential_packs=True)["options"]
+            if o["family"] == "research_labs"]
+    assert bool(labs) is incremental

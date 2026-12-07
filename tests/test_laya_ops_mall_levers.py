@@ -362,14 +362,18 @@ def test_ops_runner_arms_only_the_requested_levers(tmp_path):
     _run_with_settings(
         tmp_path,
         Settings(max_game_ticks=540000, max_wall_seconds=6000,
-                 ops_no_hidden_extend_substitution=True, ops_expose_chemical_ladder_rungs=True),
+                 ops_no_hidden_extend_substitution=True, ops_expose_chemical_ladder_rungs=True,
+                 ops_shared_science_feedstocks=True),
         boundary_messages.append, boundary,
     )
+    assert plate_gate.shared_science_feedstocks_enabled is False
+    assert boundary.shared_science_feedstocks_enabled is True
     assert boundary.no_hidden_extend_substitution_enabled is True
     assert boundary.expose_chemical_ladder_rungs_enabled is True
     assert boundary.ac_loan_unlocks_slots_enabled is False
     assert any(
-        "levers armed: ops_no_hidden_extend_substitution, ops_expose_chemical_ladder_rungs" in line
+        "levers armed: ops_shared_science_feedstocks, ops_no_hidden_extend_substitution, "
+        "ops_expose_chemical_ladder_rungs" in line
         for line in boundary_messages
     )
 

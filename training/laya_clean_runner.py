@@ -144,6 +144,10 @@ class Settings:
     ops_research_supply_deficit: bool = False
     ops_dedicated_science_lines: bool = False
     ops_incremental_lab_feeds: bool = False
+    # Open dedicated pack chains strictly in red, green, blue, purple order.
+    ops_dedicated_science_sequential_packs: bool = False
+    # Solid science feedstocks may tap an owned source instead of building a duplicate chain.
+    ops_shared_science_feedstocks: bool = False
     ops_supply_construction_ghosts: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
     # building the extraction stage in place of the chosen operation.

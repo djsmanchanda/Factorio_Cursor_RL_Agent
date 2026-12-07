@@ -1218,6 +1218,9 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
                         session.reference_point,
                         session.emit,
                         source_key=product,
+                        # Default runs keep the legacy call; the opt-in factor may tap owned outlets.
+                        **({"shared": True} if getattr(session, "shared_science_feedstocks_enabled", False) is True
+                           else {}),
                     )
                 else:
                     if part not in inputs:

@@ -142,6 +142,24 @@ def test_four_pack_closure_real_routes_and_fanout(monkeypatch, graph):
     } <= built
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_shared_feedstock_factor_reaches_the_source_request_only_when_enabled(monkeypatch, tmp_path, graph, enabled):
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", emit=lambda _: None,
+                              reference_point=(0, 0), client=object(),
+                              bridge=SimpleNamespace(export_recipe_catalog=lambda **kw: CATALOG),
+                              shared_science_feedstocks_enabled=enabled)
+    calls = []
+
+    def ensure(*args, **kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("stop at the first source request")
+
+    monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", ensure)
+    with pytest.raises(RuntimeError, match="first source request"):
+        science.advance_science_line(session, item="automation-science-pack")
+    assert calls[0] == {"source_key": calls[0]["source_key"], **({"shared": True} if enabled else {})}
+
+
 def test_public_operation_advances_one_prerequisite_then_resumes(monkeypatch, tmp_path, graph):
     session = SimpleNamespace(
         script_output=tmp_path,

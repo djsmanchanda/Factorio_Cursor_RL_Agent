@@ -181,6 +181,16 @@ pack consumption and completed research remain separate observations.
 Select the [dedicated science variant](laya_variants/ops-dedicated-science-lines.json)
 in a fresh disposable runner.
 
+Two default-off candidates each change one factor of the
+[incremental lab feed variant](laya_variants/ops-dedicated-science-incremental-lab-feeds.json).
+[Sequential packs](laya_variants/ops-dedicated-science-sequential-packs.json)
+opens only the first unfinished pack chain in red, green, blue, purple order.
+[Shared feedstocks](laya_variants/ops-shared-science-feedstocks.json) lets a new
+solid feedstock consumer tap an owned, verified source of the same item. An
+inserter beside the source outlet lifts onto the consumer's own belt, leaving
+the parent's straight outlet to its first consumer. An ore drill keeps one free
+side for depletion repair. With no legal tap, a fresh source is sited as before.
+
 ## Mall utilization experiments
 
 The [October 23 candidates](Laya_Mall_Utilization_2026-10-23.md) expose selected

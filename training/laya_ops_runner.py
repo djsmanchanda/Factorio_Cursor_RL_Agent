@@ -1945,6 +1945,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     session.ops_dedicated_science_lines = settings.ops_dedicated_science_lines
+    session.shared_science_feedstocks_enabled = settings.ops_shared_science_feedstocks
     session.conversion_input_resume_enabled = settings.ops_conversion_input_resume
     session.stage_delivery_yield_enabled = settings.ops_stage_delivery_yield
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
@@ -1988,6 +1989,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_stage_delivery_yield", settings.ops_stage_delivery_yield),
             ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
+            ("ops_dedicated_science_sequential_packs", settings.ops_dedicated_science_sequential_packs),
+            ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
@@ -2381,7 +2384,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             from training.laya_research import add_dedicated_input_capacity, dedicated_science_options
             menu = dedicated_science_options(menu, board, facts, results, research if objective else None,
                                              measurement_only=measurement_only,
-                                             incremental_lab_feeds=settings.ops_incremental_lab_feeds)
+                                             incremental_lab_feeds=settings.ops_incremental_lab_feeds,
+                                             sequential_packs=settings.ops_dedicated_science_sequential_packs)
             if science_capacity_ready:
                 add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.

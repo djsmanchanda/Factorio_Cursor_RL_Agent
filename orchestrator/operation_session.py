@@ -306,6 +306,7 @@ class DeterministicSession:
     growable = ab.GROWABLE_PRODUCERS  # producers the "grow" operation may add a cell to
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
     ops_dedicated_science_lines = False
+    shared_science_feedstocks_enabled = False
     rocket_feed_enabled = False
     platform_starter_launch_enabled = False
     platform_collector_enabled = False
