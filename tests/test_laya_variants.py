@@ -124,3 +124,13 @@ def test_operation_boundary_variants_change_one_default_off_setting(name, settin
     settings, policy, runtime = apply(variant)
     assert not policy and not runtime and getattr(Settings(), setting) is False
     assert settings == dataclasses.replace(Settings(), catalog=OPS_CATALOG, **{setting: True})
+
+
+def test_dedicated_science_combined_variant_layers_both_opt_ins():
+    directory = ROOT / "docs/rl/laya_variants"
+    base, _, _ = apply(load_variant(directory / "ops-dedicated-science-incremental-lab-feeds.json"))
+    combined, _, _ = apply(load_variant(directory / "ops-dedicated-science-seq-shared.json"))
+    assert not base.ops_dedicated_science_sequential_packs and not base.ops_shared_science_feedstocks
+    assert combined == dataclasses.replace(
+        base, ops_dedicated_science_sequential_packs=True, ops_shared_science_feedstocks=True,
+    )

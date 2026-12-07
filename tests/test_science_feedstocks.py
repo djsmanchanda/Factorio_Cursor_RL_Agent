@@ -906,3 +906,61 @@ def test_decode_rejects_branches_that_overlap_redirect_or_cycle(tmp_path):
     branch('b', 'south', of=a, source=[60.5, 60.5, 'east'])
     with pytest.raises(ValueError, match='Cyclic'):
         decode()
+
+
+@pytest.mark.parametrize(('smelting', 'ingredient'), [('steel-plate', 'iron-plate'), ('stone-brick', 'stone')])
+def test_shared_smelter_rejects_taps_without_room_and_builds_fresh(tmp_path, monkeypatch, smelting, ingredient):
+    bridge, ensure, sources, _ = _shared_world(tmp_path, monkeypatch)
+    outlet = ensure(ingredient, 'other')
+    real_placeable = feed._placeable
+    blocked_furnaces = {
+        centre
+        for side in feed._perpendicular(outlet[2])
+        for centre, _ in feed._solid_cell_candidates((*feed._shift(outlet, side, 2), side))
+    }
+    monkeypatch.setattr(feed, '_placeable', lambda client, actions: real_placeable(client, actions) and not any(
+        a['entity'] == 'electric-furnace' and feed._position(a) in blocked_furnaces for a in actions
+    ))
+    ensure(smelting, 'consumer')
+    dependency = sources()[feed._dependency_key(smelting, 'consumer', ingredient)]['manifest']
+    assert 'branch_of' not in dependency
+    assert tuple(dependency['endpoint']) != outlet
+
+
+@pytest.mark.lua
+def test_branch_readback_reports_each_disconnected_target():
+    import shutil
+    import subprocess
+
+    lua = shutil.which('lua')
+    if lua is None:
+        pytest.skip('requires Lua')
+    harness = """
+local source={position={x=0.5,y=0.5}}
+local arm={position={x=1.5,y=0.5},direction=1,status=0}
+local belt={position={x=2.5,y=0.5},direction=2,belt_neighbours={inputs={}}}
+function belt.get_transport_line() return {get_contents=function() return {} end} end
+for _,e in ipairs({source,arm,belt}) do e.to_be_deconstructed=function() return false end end
+local q={source={0.5,0.5},arm={1.5,0.5},belt={2.5,0.5},arm_direction='west',direction='east'}
+local game={surfaces={nauvis={find_entities_filtered=function(filter)
+    if not filter.position then return {} end
+    return {({source,arm,belt})[math.floor(filter.position[1])+1]}
+end}}}
+local defines={direction={west=1,east=2},entity_status={no_power=1,not_plugged_in_electric_network=2}}
+local rcon={print=print}
+local function observe()
+""" + feed._OBSERVE_BRANCH + """
+end
+observe()
+arm.pickup_target=source
+observe()
+arm.pickup_target=nil
+arm.drop_target=belt
+observe()
+arm.pickup_target=source
+observe()
+"""
+    result = subprocess.run([lua, '-'], input=harness, capture_output=True, text=True, check=True)
+    assert result.stdout.splitlines() == [
+        'disconnected inserter', 'disconnected inserter drop', 'disconnected inserter pickup', 'verified',
+    ]

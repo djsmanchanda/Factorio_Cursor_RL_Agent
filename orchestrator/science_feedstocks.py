@@ -1435,7 +1435,11 @@ if not source or not arm or not belt or arm.direction~=defines.direction[q.arm_d
 if arm.status==defines.entity_status.no_power or arm.status==defines.entity_status.not_plugged_in_electric_network then
   rcon.print('power '..arm.position.x..' '..arm.position.y) return
 end
-if arm.pickup_target~=source or arm.drop_target~=belt then rcon.print('disconnected inserter') return end
+local pickup=arm.pickup_target==source
+local drop=arm.drop_target==belt
+if not pickup and not drop then rcon.print('disconnected inserter') return end
+if not pickup then rcon.print('disconnected inserter pickup') return end
+if not drop then rcon.print('disconnected inserter drop') return end
 if #belt.belt_neighbours.inputs>0 then rcon.print('foreign belt feed') return end
 for lane=1,2 do for _,v in pairs(belt.get_transport_line(lane).get_contents()) do
   if v.name~=q.item then rcon.print('mixed belt') return end
@@ -1477,7 +1481,23 @@ def _branch_candidates(data, item, key):
             yield source_key, m, side
 
 
-def _plan_branch(client, bridge, data, key, item, consumer):
+def _branch_has_smelter_site(client, bridge, branch, reserved, smelting):
+    # The smelter owns the continuation of the new tap. Its inlet can use
+    # the tap apron, while the inserter and outlet belt remain occupied.
+    blocked = reserved | {
+        tile: action['entity'] for action in branch['plan']['phases'][0]['actions']
+        for tile in entity_footprint_tiles(action)
+    }
+    for centre, heading in _solid_cell_candidates(branch['endpoint']):
+        footprint = _site_placements(_manifest(smelting, '', centre, heading, []))
+        if (all(entity_footprint_tiles(action).isdisjoint(blocked) for action in footprint)
+                and _fresh_source_site(client, bridge, footprint)
+                and _has_smelter_power_site(client, footprint, blocked)):
+            return True
+    return False
+
+
+def _plan_branch(client, bridge, data, key, item, consumer, smelting=None):
     """Return a fresh branch draft at a legal, unreserved tap site, or None for a fresh source."""
     reserved = _reserved_tiles(data, bridge=bridge)
     for parent_key, parent, side in _branch_candidates(data, item, key):
@@ -1495,6 +1515,8 @@ def _plan_branch(client, bridge, data, key, item, consumer):
         belt = m['endpoint'][:2]
         guard = [_ghost('transport-belt', _shift(belt, d, 1), direction=side) for d in _perpendicular(side)]
         if not _fresh_source_site(client, bridge, placements) or not _placeable(client, guard):
+            continue
+        if smelting and not _branch_has_smelter_site(client, bridge, m, reserved, smelting):
             continue
         return {'sha256': plan_sha256(m), 'manifest': m, 'dispatch_started': False}
     return None
@@ -1593,16 +1615,21 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
     record = data['sources'].get(key)
     if not build and (record is None or record.get('dispatch_started') is False):
         return None
-    if (record is not None and _is_branch(record['manifest']) and record.get('dispatch_started') is False
-            and not _fresh_source_site(client, bridge, _site_placements(record['manifest']))):
-        ledger = active_material_ledger()
-        if ledger is not None:
-            ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
-        del data['sources'][key]
-        _atomic_write(path, data)
-        record = None
+    if record is not None and _is_branch(record['manifest']) and record.get('dispatch_started') is False:
+        branch = record['manifest']
+        site_clear = _fresh_source_site(client, bridge, _site_placements(branch))
+        if site_clear and smelting:
+            reserved = _reserved_tiles(data, bridge=bridge, exclude_key=key)
+            site_clear = _branch_has_smelter_site(client, bridge, branch, reserved, smelting)
+        if not site_clear:
+            ledger = active_material_ledger()
+            if ledger is not None:
+                ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
+            del data['sources'][key]
+            _atomic_write(path, data)
+            record = None
     if record is None and build and shared and item not in FLUIDS:
-        record = _plan_branch(client, bridge, data, key, item, consumer)
+        record = _plan_branch(client, bridge, data, key, item, consumer, smelting)
         if record is not None:
             data['sources'][key] = record
             _atomic_write(path, data)
@@ -1612,7 +1639,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
     parents = {}
     for ingredient in _inputs(item):
         k = _dependency_key(item, consumer, ingredient)
-        next_smelter = item if ingredient in ORES and SMELTING.get(item) == ingredient else None
+        next_smelter = item if SMELTING.get(item) == ingredient else None
         parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked,
                        smelting=next_smelter, shared=shared)
         if parent is None:
@@ -1746,6 +1773,19 @@ def verified_ore_drill_positions(client, bridge, surface, force, ore):
                 if rep.get('dispatch_started') is not False:
                     positions.add((float(rep['centre'][0]), float(rep['centre'][1])))
     return tuple(sorted(positions))
+
+
+def owned_outlet_apron_tiles(bridge, surface, force):
+    """Return the continuation tiles reserved by the episode's dedicated sources."""
+    if ((surface, force) != ('nauvis', 'player')
+            or getattr(bridge, 'episode_id', None) is None
+            or getattr(bridge, 'script_output', None) is None):
+        return set()
+    episode, path = _identity(bridge, surface, force)
+    return {
+        _tile(point) for record in _load(path, episode)['sources'].values()
+        for point in _outlet_apron(record['manifest'])
+    }
 
 
 def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:

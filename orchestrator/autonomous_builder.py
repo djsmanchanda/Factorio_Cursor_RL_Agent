@@ -5361,6 +5361,7 @@ def _recover_steel_seed_source(client, bridge, surface, force, path, plan, provi
 
 def _mined_steel_seed_candidate(
     client, surface: str, force: str, reference_point: Point, *, fallback: dict | None = None,
+    reserved_tiles: frozenset[tuple[int, int]] | set[tuple[int, int]] = frozenset(),
 ) -> dict | None:
     """The nearest direct-starter site whose mined steel seed actually fits.
 
@@ -5379,7 +5380,7 @@ def _mined_steel_seed_candidate(
         candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
         area = _plan_area(candidate, padding=1)
         occupied = live_base.occupied_tiles(client, surface, *area)
-        overlap = planned_footprint_tiles(candidate) & occupied
+        overlap = planned_footprint_tiles(candidate) & (occupied | reserved_tiles)
         if not overlap:
             return candidate
         if fallback is not None and fallback["status"] == "no_plate_starter_site":
@@ -5392,6 +5393,7 @@ def _mined_steel_seed_candidate(
 
 def _build_compact_steel_seed(client, bridge, surface, force, provider, reference_point, emit):
     """Fund and remember a belt-side seed, falling back to direct mining."""
+    from orchestrator.science_feedstocks import owned_outlet_apron_tiles
     from planners.steel_bootstrap import steel_seed, VECTORS
     state = _bootstrap_state("iron-plate")
     if state is None or state.lifecycle_state != "released":
@@ -5435,6 +5437,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         ledger, _transferable_or_available_stock(client, surface, force), emit,
     )
     path = ledger.path.with_suffix(".steel-seed.json")
+    science_aprons = owned_outlet_apron_tiles(bridge, surface, force)
     reused = path.exists()
     if reused:
         plan = json.loads(path.read_text())
@@ -5454,7 +5457,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         sources.sort(key=lambda p: math.dist(p, reference_point))
         occupied = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
         # Reserve the complete future refinery, not only today's live bodies.
-        reserved = set().union(*state.reservations.values())
+        reserved = set().union(science_aprons, *state.reservations.values())
         blocked = occupied | reserved
         checked = occupied_count = reserved_count = 0
         rejections = []
@@ -5484,7 +5487,9 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
                 break
         if plan is None:
             fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
-            plan = _mined_steel_seed_candidate(client, surface, force, reference_point, fallback=fallback)
+            plan = _mined_steel_seed_candidate(
+                client, surface, force, reference_point, fallback=fallback, reserved_tiles=science_aprons,
+            )
             if plan is None:
                 raise ProductionPrerequisiteDeferred(
                     "no collision-free compact steel seed fits beside iron or on a free patch",
@@ -5512,7 +5517,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     _submit(client, bridge, surface, plan, steel_project, emit,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,
-                reserved_tiles=planned_footprint_tiles(plan)),
+                reserved_tiles=planned_footprint_tiles(plan) | science_aprons),
             reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
     actions = plan["phases"][0]["actions"]
     positions = lambda name: [(a["position"]["x"], a["position"]["y"]) for a in actions if a["entity"] == name]

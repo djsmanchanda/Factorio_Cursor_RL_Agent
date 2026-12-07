@@ -643,3 +643,79 @@ def test_supplemental_input_requires_acknowledgement_and_resumes_without_resubmi
     corrupt["ack"] = science.plan_sha256(corrupt["plan"])
     with pytest.raises(ValueError, match="Disconnected supplemental belt"):
         science._hardware(accepted, item)
+
+
+@pytest.mark.live_regression
+def test_compact_steel_seed_leaves_live_gear_feedstock_apron_clear(monkeypatch, tmp_path, graph):
+    from orchestrator import autonomous_builder as builder
+    from planners.steel_bootstrap import steel_seed
+
+    bridge = SimpleNamespace(episode_id="fixture", script_output=tmp_path)
+    client = SimpleNamespace(command=lambda _: "[[27.5,4.5]]")
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=client, bridge=bridge)
+    feed = science_feedstocks
+    _, path = feed._identity(bridge, "nauvis", "player")
+    data = feed._load(path, "fixture")
+    for product, consumer, centre in (
+        ("iron-ore", "iron-gear-wheel/iron-plate", (18.5, 4.5)),
+        ("iron-plate", "iron-gear-wheel", (24.5, 4.5)),
+    ):
+        manifest = feed._manifest(product, consumer, centre, "east", [])
+        data["sources"][feed._key(product, consumer)] = {
+            "manifest": manifest, "sha256": feed.plan_sha256(manifest), "dispatch_started": True,
+        }
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(data))
+    apron = feed.owned_outlet_apron_tiles(bridge, "nauvis", "player")
+    assert {(28, 4), (29, 4)} <= apron
+
+    source = (27.5, 4.5)
+    outlet = Occupant("live_entity", frozenset({(27, 4)}), name="transport-belt", direction="east")
+    old_plan = steel_seed(source, "east")
+    old_steel_tiles = science._footprint(old_plan)
+    assert {(28, 4), (29, 4)} <= old_steel_tiles
+    fake_survey(monkeypatch, [outlet, Occupant("live_entity", frozenset(old_steel_tiles))])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    surveys = []
+
+    def sites(_c, _s, anchors, width, *_a, **_k):
+        surveys.append(width)
+        # The wider survey only finds a district-overlapping row.
+        return {anchors[0]: (38, 10) if len(surveys) % 2 else (42, 0)}
+
+    monkeypatch.setattr(live_base, "find_clear_areas", sites)
+    monkeypatch.setattr(science, "_district_reserved_tiles", lambda _: {(45, 13)})
+    item = "iron-gear-wheel"
+
+    def packet():
+        return science._build_packet(
+            session, item, None, {"iron-plate": [*source, "east"]}, {"automation-science-pack"}, 1,
+            {"version": 2, "episode_id": "fixture", "rows": {}},
+        )
+
+    with pytest.raises(WorkStateSignal) as refused:
+        packet()
+    assert "source tile (28, 4) is not a legal district interface" in refused.value.details["reason"]
+
+    monkeypatch.setattr(builder, "_bootstrap_state", lambda _: SimpleNamespace(
+        lifecycle_state="released", reservations={},
+    ))
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", SimpleNamespace(path=tmp_path / "ledger.json"))
+    monkeypatch.setattr(builder, "_transferable_or_available_stock", lambda *_: {})
+    for name in ("_adopt_legacy_steel_seed_reservation", "assert_affordable", "_record_steel_seed_health",
+                 "bring_stage_up", "_ensure_power_anchor_on_generated_network", "_diagnose_machines"):
+        monkeypatch.setattr(builder, name, lambda *a, **k: None)
+    submitted = []
+    monkeypatch.setattr(builder, "_submit", lambda _c, _b, _s, plan, *a, **k: submitted.append(plan))
+    # Occupy the north candidate to make the pre-fix ranking choose east.
+    north = science._footprint(steel_seed(source, "north", pole_side=-1))
+    north |= science._footprint(steel_seed(source, "north", pole_side=1))
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: north)
+    builder._build_compact_steel_seed(client, bridge, "nauvis", "player", source, source, lambda _: None)
+    new_tiles = science._footprint(submitted[0])
+    assert new_tiles.isdisjoint(apron)
+    fake_survey(monkeypatch, [outlet, Occupant("live_entity", frozenset(new_tiles))])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    route = next(p["actions"] for p in packet()["plan"]["phases"] if p["name"] == "feed_iron-plate")
+    assert science._position(route[0]) == (28.5, 4.5)
+    assert len(surveys) == 4 and surveys[0] > surveys[1] == surveys[3]
