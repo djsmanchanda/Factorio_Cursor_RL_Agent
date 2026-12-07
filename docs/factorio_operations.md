@@ -18,13 +18,13 @@ Current paths:
 
 Never infer the server or port from a default. Confirm the process, listening game/RCON ports, save, loaded mod version, surface, force, and server-owned `script-output` path.
 
-The current native runtime is **Factorio 2.1.25 (build 88022)**, with the
+The current native runtime is **Factorio 2.1.26 (build 88119)**, with the
 executable and all bundled data from that same release (details under
 [Engine version and rollback](#engine-version-and-rollback)). Some frozen
 2.1.23-era cohorts select 2.1.24 through a private directory still labelled
 `factorio-2.1.23`; that label is not the engine version. The
 [2.1.21 handoff](archive/Factorio_2.1.21_Upgrade.md) remains historical rollback
-evidence. Historical 2.1.20–2.1.24 experiments retain their runtime identity;
+evidence. Historical 2.1.20–2.1.25 experiments retain their runtime identity;
 do not rewrite their manifests or pool them with new-version results.
 
 ## Interface choice
@@ -62,17 +62,20 @@ Repository, dedicated-server, GUI-client, and WSL mod copies are distinct. Compa
 
 ### Engine version and rollback
 
-Native manager and dashboard defaults target the private Factorio **2.1.25** runtime
-(build 88022, binary SHA256 `81da0137dc2c707763b48db1a0af74a609a197ac85aa0bab2960765e8672cd6c`).
+Native manager and dashboard defaults target the private Factorio **2.1.26** runtime
+(build 88119, binary SHA256 `a4553093f2bc39ba3c2b6ed13d5dc8fceeaa262618829cf584959b29afc90cda`).
 The executable and full base/Space Age data were privately copied from verified
-Starship package `factorio-space-age-experimental 2.1.25-1`; installation and
-copied-save validation receipts live under `data/factorio-upgrades/2.1.25/`
-(with prior 2.1.24 receipts preserved under `data/factorio-upgrades/2.1.24/`).
+package `factorio-space-age-experimental 2.1.26-1`; installation and
+copied-save validation receipts live under `data/factorio-upgrades/2.1.26/`
+(with prior 2.1.25 and 2.1.24 receipts preserved under `data/factorio-upgrades/2.1.25/`
+and `data/factorio-upgrades/2.1.24/`).
 Pair the executable with the same runtime's `data` directory and use a matching
 GUI client for multiplayer. Existing frozen experiments retain their recorded
 engine version; do not merge their results with new-version runs as matched evidence.
 
-Keep the private `factorio-2.1.24` runtime (build 87808, SHA256
+Keep the private `factorio-2.1.25` runtime (build 88022, SHA256
+`81da0137dc2c707763b48db1a0af74a609a197ac85aa0bab2960765e8672cd6c`),
+`factorio-2.1.24` runtime (build 87808, SHA256
 `a8522f70f3bcb10844492bd0c79434180c58fc36d316e2b413a6a322aa654976`),
 `factorio-2.1.23` runtime (build 87750), `factorio-2.1.22` runtime (build 87719),
 older 2.1.21 runtime, and pre-upgrade save copies for rollback.
@@ -110,7 +113,7 @@ cohort mod set, not arbitrary local changes.
 `scripts/manage_linux_training_worker.sh` creates only disposable worker state
 below `~/.local/share/factorio-rl/training/<index>/worker`. It uses a separate
 Factorio `write-data` root plus the private headless runtime at
-`~/.local/share/factorio-rl/runtime/factorio-2.1.25`, local RCON port,
+`~/.local/share/factorio-rl/runtime/factorio-2.1.26`, local RCON port,
 worker-local `script-output`, save, mods, logs, and mode-600 RCON-secret file.
 On a stopped worker's next `start`, the manager refreshes only its managed
 `read-data`/`write-data` paths; other configuration and server settings survive.
@@ -127,7 +130,7 @@ blocks below the ephemeral range (see [Ports](#ports-for-new-worlds)).
 
 `scripts/manage_linux_deterministic_server.sh` owns the isolated deterministic
 root at `~/.local/share/factorio-rl/deterministic`, using the private
-`factorio-2.1.25` runtime.  Its `bootstrap` action requires an explicit source
+`factorio-2.1.26` runtime.  Its `bootstrap` action requires an explicit source
 save and copies it once to the isolated root; it never writes to
 `~/.factorio/saves`.  The default game/RCON endpoints are loopback-only
 `34199/27017`, and the RCON secret is a mode-600 file under the server root.
@@ -171,7 +174,7 @@ uv run --with-requirements requirements.txt python tools/dashboard_server.py \
   --server-manager scripts/manage_linux_deterministic_server.sh \
   --runner-manager scripts/manage_linux_deterministic_runner.sh \
   --campaign-manager scripts/manage_linux_deterministic_campaign.sh \
-  --runtime-root ~/.local/share/factorio-rl/runtime/factorio-2.1.25 \
+  --runtime-root ~/.local/share/factorio-rl/runtime/factorio-2.1.26 \
   --gui-mods ~/.factorio/mods
 ```
 

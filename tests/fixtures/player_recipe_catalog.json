@@ -1,7 +1,7 @@
 {
   "version": "1.2.0",
   "force": "player",
-  "tick": 238528,
+  "tick": 238522,
   "raw_resources": [
     "calcite",
     "carbon",
@@ -19251,10 +19251,10 @@
   },
   "fixture_provenance": {
     "fixture_schema_version": "1.0.0",
-    "game_version": "2.1.25",
+    "game_version": "2.1.26",
     "surface": "nauvis",
     "force": "player",
     "export_command": "/export_recipe_catalog player",
-    "export_tick": 238528
+    "export_tick": 238522
   }
 }

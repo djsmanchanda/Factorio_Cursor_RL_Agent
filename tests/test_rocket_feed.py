@@ -120,10 +120,10 @@ end)
 @pytest.mark.parametrize('flight,collector_case', [(False, False), (True, False), (True, True)],
                          ids=['first-part', 'platform-flight', 'platform-collector'])
 def test_shipped_space_age_engine_bot_builds_feed_and_crafts_rocket(tmp_path, monkeypatch, flight, collector_case):
-    runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.25"
+    runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.26"
     binary = os.getenv("FACTORIO_ROCKET_BINARY", str(runtime / "bin/x64/factorio"))
     if not shutil.which(binary):
-        pytest.skip("requires the private Factorio 2.1.25 runtime or FACTORIO_ROCKET_BINARY")
+        pytest.skip("requires the private Factorio 2.1.26 runtime or FACTORIO_ROCKET_BINARY")
     data = Path(os.getenv("FACTORIO_ROCKET_READ_DATA", str(runtime / "data")))
     if not (data / "space-age" / "info.json").is_file():
         pytest.skip("requires matching Space Age data")

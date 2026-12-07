@@ -252,11 +252,11 @@ end)
 @pytest.mark.integration
 @pytest.mark.lua
 def test_native_2125_sulfur_tap_and_water_stay_distinct(tmp_path, monkeypatch):
-    runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.25"
+    runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.26"
     binary = os.getenv("FACTORIO_SULFUR_BINARY", str(runtime / "bin/x64/factorio"))
     data = Path(os.getenv("FACTORIO_SULFUR_READ_DATA", str(runtime / "data")))
     if not shutil.which(binary) or not (data / "space-age" / "info.json").is_file():
-        pytest.skip("requires the Factorio 2.1.25 runtime")
+        pytest.skip("requires the Factorio 2.1.26 runtime")
     refinery = generate_fluid_machine_row("basic-oil-processing", 1, 1, 3)
     refinery_actions = [a for a in chemical.actions(refinery)
                         if a.get("entity") in {"pipe", "pipe-to-ground", "oil-refinery"}]
@@ -311,7 +311,7 @@ def test_native_2125_sulfur_tap_and_water_stay_distinct(tmp_path, monkeypatch):
     (package / "control.lua").write_text(_NATIVE)
     common = [binary, "--config", str(config), "--mod-directory", str(package.parent)]
     version = subprocess.check_output([*common, "--version"], text=True, timeout=10)
-    assert version.splitlines()[0].startswith("Version: 2.1.25 (build 88022,")
+    assert version.splitlines()[0].startswith("Version: 2.1.26 (build 88119,")
     save = str(tmp_path / "fixture.zip")
     for args in (["--create", save, "--map-gen-seed", "1"],
                  ["--benchmark", save, "--benchmark-ticks", "2"]):
