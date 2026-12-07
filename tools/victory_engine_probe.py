@@ -189,7 +189,7 @@ def run(runtime: Path, work: Path, game_port: int, rcon_port: int) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runtime-root", type=Path,
-                        default=Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.25")
+                        default=Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.26")
     parser.add_argument("--work-dir", type=Path, required=True, help="empty scratch directory for the worlds")
     parser.add_argument("--game-port", type=int, required=True)
     parser.add_argument("--rcon-port", type=int, required=True)

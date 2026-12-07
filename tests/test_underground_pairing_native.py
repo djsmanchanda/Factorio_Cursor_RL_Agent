@@ -1,4 +1,4 @@
-# Path: tests/test_underground_pairing_native.py | Purpose: Check underground pairing and ghost placement on the portless Factorio 2.1.25 runtime.
+# Path: tests/test_underground_pairing_native.py | Purpose: Check underground pairing and ghost placement on the portless Factorio 2.1.26 runtime.
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def _engine_run(root: Path, binary: str, data: Path, cases: list[dict], query: s
     (package / "control.lua").write_text(_CONTROL, encoding="utf-8")
     common = [binary, "--config", str(config), "--mod-directory", str(package.parent)]
     assert subprocess.check_output([*common, "--version"], text=True, timeout=10).splitlines()[0].startswith(
-        "Version: 2.1.25 (build 88022,"
+        "Version: 2.1.26 (build 88119,"
     )
     for args in (["--create", str(save), "--map-gen-seed", "1"],
                  ["--benchmark", str(save), "--benchmark-ticks", "2"]):
@@ -191,11 +191,11 @@ def _steps(case):
 @pytest.mark.integration
 @pytest.mark.lua
 def test_factorio_2125_underground_pairing(tmp_path: Path, monkeypatch) -> None:
-    runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.25"
+    runtime = Path.home() / ".local/share/factorio-rl/runtime/factorio-2.1.26"
     binary = os.getenv("FACTORIO_PAIRING_BINARY", str(runtime / "bin/x64/factorio"))
     data = Path(os.getenv("FACTORIO_PAIRING_READ_DATA", str(runtime / "data")))
     if not shutil.which(binary) or not (data / "space-age" / "info.json").is_file():
-        pytest.skip("requires the private Factorio 2.1.25 runtime or matching FACTORIO_PAIRING_BINARY and read-data")
+        pytest.skip("requires the private Factorio 2.1.26 runtime or matching FACTORIO_PAIRING_BINARY and read-data")
     cases = list(_cases())
     query = []
     monkeypatch.setattr(live_base, "_sc", lambda _client, lua: query.append(lua) or "")
