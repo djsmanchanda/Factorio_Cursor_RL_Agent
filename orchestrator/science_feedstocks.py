@@ -161,6 +161,29 @@ def _manifest(item, consumer, centre, direction, pipes, taps=None):
             'plan': _plan(layout + pipes)}
 
 
+def _perpendicular(direction):
+    return tuple(d for d in _VECTORS if d not in (direction, opposite(direction)))
+
+
+def _branch_manifest(item, consumer, parent_key, source, side):
+    """Tap an owned solid outlet sideways: an inserter lifts from it onto this consumer's own belt.
+
+    The parent's straight apron stays with its first consumer. The tap never feeds or
+    redirects the parent belt, so either consumer can back up without starving the other.
+    """
+    if item in FLUIDS or len(source) != 3 or side not in _perpendicular(source[2]):
+        raise ValueError('Invalid shared science feedstock branch')
+    belt = _shift(source, side, 2)
+    actions = [_ghost('inserter', _shift(source, side, 1), direction=opposite(side)),
+               _ghost('transport-belt', belt, direction=side)]
+    return {'item': item, 'consumer': consumer, 'branch_of': parent_key, 'direction': side,
+            'source': list(source), 'endpoint': [*belt, side], 'plan': _plan(actions)}
+
+
+def _is_branch(manifest):
+    return 'branch_of' in manifest
+
+
 def _valid_half_point(point):
     return (isinstance(point, list) and len(point) == 2
             and all(type(n) in (float, int) and math.isfinite(n) and n == math.floor(n) + 0.5 for n in point))
@@ -267,8 +290,12 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
     occupied, pipe_tiles, layouts = set(), set(), []
     pending_replacements = []
     try:
+        branches = []
         for key, record in data['sources'].items():
             m = record['manifest']
+            if _is_branch(m):
+                branches.append((key, record))
+                continue
             item, consumer, point, direction = m['item'], m['consumer'], m['centre'], m['direction']
             allowed_keys = {'manifest', 'sha256', 'dispatch_started', *({'replacements'} if item in ORES else ())}
             if (set(record) - allowed_keys
@@ -299,6 +326,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 if not isinstance(reps, list) or not (1 <= len(reps) <= 64):
                     raise ValueError('Invalid science ore replacements list')
                 pending_replacements.append((item, m, reps))
+        for key, record in branches:
+            _validate_branch_record(data['sources'], key, record, occupied)
         for item, m, reps in pending_replacements:
             apron = {_tile(p) for p in _outlet_apron(m)}
             for rep in reps:
@@ -310,6 +339,35 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError('Malformed science feedstock certificate') from exc
     return data
+
+
+def _validate_branch_record(sources, key, record, occupied):
+    m = record['manifest']
+    if (set(record) - {'manifest', 'sha256', 'dispatch_started'}
+            or type(record.get('dispatch_started', True)) is not bool
+            or record['sha256'] != plan_sha256(m)):
+        raise ValueError('Changed science feedstock branch manifest')
+    item, consumer, parent_key = m['item'], m['consumer'], m['branch_of']
+    if key != _key(item, consumer) or item in FLUIDS or parent_key == key:
+        raise ValueError('Invalid science feedstock branch identity')
+    seen, cursor = {key}, parent_key
+    while True:
+        parent = sources[cursor]['manifest']
+        if parent['item'] != item:
+            raise ValueError('Wrong science feedstock branch parent')
+        if not _is_branch(parent):
+            break
+        cursor = parent['branch_of']
+        if cursor in seen:
+            raise ValueError('Cyclic science feedstock branch')
+        seen.add(cursor)
+    source = sources[parent_key]['manifest']['endpoint']
+    if m != _branch_manifest(item, consumer, parent_key, source, m['direction']):
+        raise ValueError('Unexpected science feedstock branch hardware')
+    tiles = set().union(*(entity_footprint_tiles(a) for a in m['plan']['phases'][0]['actions']))
+    if occupied & tiles:
+        raise ValueError('Overlapping science feedstock reservations')
+    occupied.update(tiles)
 
 
 def _connected_pipes(start, tiles):
@@ -1362,6 +1420,118 @@ def _observe(client, m, parents, *, replacements=()):
     return _query(client, 'q', q, _OBSERVE)
 
 
+_OBSERVE_BRANCH = """
+local s=game.surfaces.nauvis
+local function at(p,name)
+  for _,e in pairs(s.find_entities_filtered{position=p,radius=0.05,name=name,force='player'}) do
+    if e.position.x==p[1] and e.position.y==p[2] and not e.to_be_deconstructed() then return e end
+  end
+end
+local source=at(q.source,'transport-belt')
+local arm=at(q.arm,'inserter')
+local belt=at(q.belt,'transport-belt')
+if not source or not arm or not belt or arm.direction~=defines.direction[q.arm_direction]
+  or belt.direction~=defines.direction[q.direction] then rcon.print('hardware') return end
+if arm.status==defines.entity_status.no_power or arm.status==defines.entity_status.not_plugged_in_electric_network then
+  rcon.print('power '..arm.position.x..' '..arm.position.y) return
+end
+if arm.pickup_target~=source or arm.drop_target~=belt then rcon.print('disconnected inserter') return end
+if #belt.belt_neighbours.inputs>0 then rcon.print('foreign belt feed') return end
+for lane=1,2 do for _,v in pairs(belt.get_transport_line(lane).get_contents()) do
+  if v.name~=q.item then rcon.print('mixed belt') return end
+end end
+for _,e in pairs(s.find_entities_filtered{area=q.area,type={'inserter','mining-drill','loader','loader-1x1'}}) do
+  local target=e.drop_target
+  if (e.type=='loader' or e.type=='loader-1x1') and e.loader_type=='input' then target=e.loader_container end
+  if e~=arm and target==belt then rcon.print('foreign item feed') return end
+end
+rcon.print('verified')
+"""
+
+
+def _observe_branch(client, m):
+    """Read back the tap, its own belt and power. The parent outlet is verified by its own walk."""
+    arm, belt = m['plan']['phases'][0]['actions']
+    return _query(client, 'q', {
+        'item': m['item'], 'source': m['source'][:2], 'arm': list(_position(arm)),
+        'arm_direction': arm['direction'], 'belt': list(_position(belt)), 'direction': belt['direction'],
+        'area': _bounds([_position(belt)], 3),
+    }, _OBSERVE_BRANCH)
+
+
+def _branch_candidates(data, item, key):
+    """Owned outlets of the same item, oldest first. Ore roots keep one side for depletion repair."""
+    taken = {}
+    for source_key, record in data['sources'].items():
+        m = record['manifest']
+        if _is_branch(m):
+            taken.setdefault(m['branch_of'], set()).add(m['direction'])
+    for source_key, record in data['sources'].items():
+        m = record['manifest']
+        if source_key == key or m['item'] != item or record.get('dispatch_started') is False:
+            continue
+        sides = [d for d in _perpendicular(m['endpoint'][2]) if d not in taken.get(source_key, ())]
+        if item in ORES and not _is_branch(m) and len(sides) < 2:
+            continue
+        for side in sides:
+            yield source_key, m, side
+
+
+def _plan_branch(client, bridge, data, key, item, consumer):
+    """Return a fresh branch draft at a legal, unreserved tap site, or None for a fresh source."""
+    reserved = _reserved_tiles(data, bridge=bridge)
+    for parent_key, parent, side in _branch_candidates(data, item, key):
+        if _walk(client, bridge, data, parent_key, None, None, build=False, path=None, checked={}) is None:
+            continue
+        m = _branch_manifest(item, consumer, parent_key, parent['endpoint'], side)
+        placements = _site_placements(m)
+        if any(entity_footprint_tiles(a) & reserved.keys() for a in placements):
+            continue
+        try:
+            validate_build_plan(m['plan'])
+        except ValueError:
+            continue
+        # Empty side neighbours mean no existing belt can side-load the new outlet.
+        belt = m['endpoint'][:2]
+        guard = [_ghost('transport-belt', _shift(belt, d, 1), direction=side) for d in _perpendicular(side)]
+        if not _fresh_source_site(client, bridge, placements) or not _placeable(client, guard):
+            continue
+        return {'sha256': plan_sha256(m), 'manifest': m, 'dispatch_started': False}
+    return None
+
+
+def _walk_branch(client, bridge, data, key, record, near, emit, *, build, path, checked, shared):
+    m = record['manifest']
+    item, consumer = m['item'], m['consumer']
+    parent = _walk(client, bridge, data, m['branch_of'], near, emit, build=build, path=path,
+                   checked=checked, shared=shared)
+    if parent is None or list(parent['endpoint']) != m['source']:
+        return None
+    unsubmitted = record.get('dispatch_started') is False
+    result = 'hardware' if unsubmitted else _observe_branch(client, m)
+    if result != 'verified' and build:
+        reserved = set().union(*(entity_footprint_tiles(a) for a in m['plan']['phases'][0]['actions']))
+        reserved.update(map(_tile, _outlet_apron(m)))
+        reserved.update(_district_reserved_tiles(bridge))
+        _submit_plan_step(
+            client, bridge, data, path, item, consumer, record, m['plan'], record['sha256'],
+            unsubmitted, reserved, emit, placeable_actions=_site_placements(m),
+            substation_loads=((_position(m['plan']['phases'][0]['actions'][0]), 1),),
+            observe_result=result, label='branch',
+        )
+        raise StuckError(f'Dedicated {item} branch failed physical readback: {result}',
+                         code='science_source_unverified')
+    if result != 'verified':
+        return None
+    if build:
+        ledger = active_material_ledger()
+        owner = f'science_source_{item}_{record["sha256"][:12]}'
+        if ledger is not None and ledger.project_is_active(owner):
+            ledger.complete(owner)
+    checked[key] = m
+    return m
+
+
 def _check_petroleum_tap(client, manifest, parents, actions):
     fluid = 'petroleum-gas'
     tap = _tile(manifest['taps'][fluid])
@@ -1416,19 +1586,35 @@ def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, 
                          code='science_source_power', state='power_wait', classification='intended_difficulty')
 
 
-def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelting=None):
+def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelting=None, shared=False):
     if key in checked:
         return checked[key]
     item, consumer = json.loads(key)
     record = data['sources'].get(key)
     if not build and (record is None or record.get('dispatch_started') is False):
         return None
+    if (record is not None and _is_branch(record['manifest']) and record.get('dispatch_started') is False
+            and not _fresh_source_site(client, bridge, _site_placements(record['manifest']))):
+        ledger = active_material_ledger()
+        if ledger is not None:
+            ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
+        del data['sources'][key]
+        _atomic_write(path, data)
+        record = None
+    if record is None and build and shared and item not in FLUIDS:
+        record = _plan_branch(client, bridge, data, key, item, consumer)
+        if record is not None:
+            data['sources'][key] = record
+            _atomic_write(path, data)
+    if record is not None and _is_branch(record['manifest']):
+        return _walk_branch(client, bridge, data, key, record, near, emit, build=build, path=path,
+                            checked=checked, shared=shared)
     parents = {}
     for ingredient in _inputs(item):
         k = _dependency_key(item, consumer, ingredient)
         next_smelter = item if ingredient in ORES and SMELTING.get(item) == ingredient else None
         parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked,
-                       smelting=next_smelter)
+                       smelting=next_smelter, shared=shared)
         if parent is None:
             return None
         parents[ingredient] = parent
@@ -1552,7 +1738,7 @@ def verified_ore_drill_positions(client, bridge, surface, force, ore):
     checked = {}
     positions = set()
     for key, entry in data['sources'].items():
-        if entry['manifest']['item'] != ore:
+        if entry['manifest']['item'] != ore or _is_branch(entry['manifest']):
             continue
         if _walk(client, bridge, data, key, None, None, build=False, path=path, checked=checked):
             positions.add((float(entry['manifest']['centre'][0]), float(entry['manifest']['centre'][1])))
@@ -1568,7 +1754,8 @@ def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:
     data = _load(path, episode)
     positions = set()
     for entry in data['sources'].values():
-        if entry['manifest']['item'] != ore or entry.get('dispatch_started') is False:
+        if (entry['manifest']['item'] != ore or entry.get('dispatch_started') is False
+                or _is_branch(entry['manifest'])):
             continue
         positions.add((float(entry['manifest']['centre'][0]), float(entry['manifest']['centre'][1])))
         for rep in entry.get('replacements', ()):
@@ -1577,15 +1764,20 @@ def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:
     return tuple(sorted(positions))
 
 
-def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None) -> Endpoint:
-    """Advance funded construction and hand out only a recursively verified physical source."""
+def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None,
+                             shared=False) -> Endpoint:
+    """Advance funded construction and hand out only a recursively verified physical source.
+
+    ``shared`` lets a new solid key tap an owned outlet of the same item before siting a fresh chain.
+    """
     episode, path = _identity(bridge, surface, force)
     key = _key(item, '' if source_key is None else source_key)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix('.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = _load(path, episode)
-        m = _walk(client, bridge, data, key, reference_point, emit, build=True, path=path, checked={})
+        m = _walk(client, bridge, data, key, reference_point, emit, build=True, path=path, checked={},
+                  shared=shared)
     return tuple(m['endpoint'])
 
 

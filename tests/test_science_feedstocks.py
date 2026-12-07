@@ -767,3 +767,142 @@ def test_depleted_ore_walk_repairs_through_funding_construction_power_and_observ
     assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'iron-ore') == (
         (18.5, -6.5), (36.5, -13.5)
     )
+
+
+def _shared_world(tmp_path, monkeypatch, *, blocked=lambda action: False):
+    """Funded ghosts install on the next call; every installed source reads back verified."""
+    bridge = SimpleNamespace(episode_id='test', script_output=tmp_path)
+    installed, submitted = set(), []
+    sites = [(x + 0.5, 0.5) for x in range(0, 1000, 100)]
+
+    def targets(plan):
+        return {(a['entity'], feed._position(a)) for a in plan['phases'][0]['actions']}
+
+    def submit(_client, _bridge, _surface, plan, _name, _emit, *, stage_coverage, **kwargs):
+        stage_coverage()
+        submitted.append(plan)
+        installed.update(targets(plan))
+
+    monkeypatch.setattr(feed, '_solid_raw_site', lambda _c, _i, _n, reserved, _s=None: next(
+        (site, 'east') for site in sites if feed._tile(site) not in reserved))
+    monkeypatch.setattr(feed, '_placeable', lambda _c, actions: not any(map(blocked, actions)))
+    monkeypatch.setattr(feed, '_district_reserved_tiles', lambda _b: set())
+    monkeypatch.setattr(feed, '_has_smelter_power_site', lambda *a: True)
+    monkeypatch.setattr(feed, '_recipe_ready', lambda *a: None)
+    monkeypatch.setattr(feed, '_states', lambda _c, actions: {
+        (a['entity'], feed._position(a)): 'installed' if (a['entity'], feed._position(a)) in installed
+        else 'unplaced' for a in actions})
+    monkeypatch.setattr(feed, '_observe', lambda _c, m, _p, **_k:
+                        'verified' if targets(m['plan']) <= installed else 'hardware')
+    monkeypatch.setattr(feed, '_observe_branch', lambda _c, m:
+                        'verified' if targets(m['plan']) <= installed else 'hardware')
+    monkeypatch.setattr(feed, '_submit', submit)
+    monkeypatch.setattr(stage_chemical, '_ensure_plan_construction_coverage', lambda *a, **k: None)
+
+    def ensure(item, consumer, shared=True):
+        for _ in range(12):
+            try:
+                return feed.ensure_science_feedstock(None, bridge, 'nauvis', 'player', item, (0, 0),
+                                                     source_key=consumer, shared=shared)
+            except feed.StuckError as error:
+                assert error.state == 'constructing', error
+        raise AssertionError('source never verified')
+
+    _, path = feed._identity(bridge, 'nauvis', 'player')
+
+    def sources():
+        return feed.decode_feedstock_record(path.read_bytes(), 'test')['sources']
+    return bridge, ensure, sources, submitted
+
+
+def test_shared_steel_taps_one_owned_chain_with_distinct_verified_outlets(tmp_path, monkeypatch):
+    bridge, ensure, sources, submitted = _shared_world(tmp_path, monkeypatch)
+    furnace = ensure('steel-plate', 'electric-furnace')
+    roots = dict(sources())
+    rail = ensure('steel-plate', 'rail')
+    record = sources()
+    branch = record[feed._key('steel-plate', 'rail')]
+    assert {k: v for k, v in record.items() if k != feed._key('steel-plate', 'rail')} == roots
+    assert branch['manifest']['branch_of'] == feed._key('steel-plate', 'electric-furnace')
+    side = branch['manifest']['direction']
+    assert side in {'north', 'south'} and furnace[2] == 'east'
+    # The tap sits beside the outlet and lifts onto the consumer's own belt two tiles out.
+    arm, belt = submitted[-1]['phases'][0]['actions']
+    assert feed._position(arm) == feed._shift(furnace, side, 1) and arm['direction'] == feed.opposite(side)
+    assert rail == (*feed._shift(furnace, side, 2), side) and rail[:2] != furnace[:2]
+    aprons = [{feed._tile(p) for p in feed._outlet_apron({'endpoint': list(e)})} for e in (furnace, rail)]
+    assert not aprons[0] & aprons[1]
+    for consumer, outlet in (('electric-furnace', furnace), ('rail', rail)):
+        assert feed.science_feedstock_endpoint(None, bridge, 'nauvis', 'player', 'steel-plate',
+                                               source_key=consumer) == outlet
+    assert len(feed.verified_ore_drill_positions(None, bridge, 'nauvis', 'player', 'iron-ore')) == 1
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'iron-ore') == ((0.5, 0.5),)
+    # Restart reads the same branch from the record without rebuilding.
+    count = len(submitted)
+    assert ensure('steel-plate', 'rail') == rail and len(submitted) == count
+
+
+def test_shared_stone_feeds_a_smelter_and_leaves_an_ore_side_for_repair(tmp_path, monkeypatch):
+    bridge, ensure, sources, _ = _shared_world(tmp_path, monkeypatch)
+    stone = ensure('stone', 'rail')
+    ensure('stone-brick', 'electric-furnace')
+    tap = sources()[feed._key('stone', 'electric-furnace/stone-brick')]['manifest']
+    assert tap['branch_of'] == feed._key('stone', 'rail') and tap['source'] == list(stone)
+    # The ore root has one side left, so the next consumer taps the branch belt instead.
+    ensure('stone', 'assembler')
+    third = sources()[feed._key('stone', 'assembler')]['manifest']
+    assert third['branch_of'] == feed._key('stone', 'electric-furnace/stone-brick')
+    assert len([s for s in sources().values() if 'branch_of' not in s['manifest']]) == 2
+    assert feed.owned_ore_drill_positions(bridge, 'nauvis', 'player', 'stone') == ((0.5, 0.5),)
+
+
+def test_blocked_tap_falls_back_to_a_fresh_source_and_legacy_keeps_per_consumer_chains(tmp_path, monkeypatch):
+    _, ensure, sources, _ = _shared_world(tmp_path / 'blocked', monkeypatch,
+                                          blocked=lambda a: a.get('direction') in {'north', 'south'})
+    first = ensure('iron-plate', 'gear')
+    second = ensure('iron-plate', 'pipe', shared=True)
+    assert first != second and not any('branch_of' in s['manifest'] for s in sources().values())
+    blocked_keys = set(sources())
+
+    _, ensure, sources, _ = _shared_world(tmp_path / 'legacy', monkeypatch)
+    ensure('iron-plate', 'gear', shared=False)
+    ensure('iron-plate', 'pipe', shared=False)
+    assert set(sources()) == blocked_keys
+    assert all(set(s) <= {'manifest', 'sha256', 'dispatch_started'} and 'branch_of' not in s['manifest']
+               for s in sources().values())
+
+
+def test_decode_rejects_branches_that_overlap_redirect_or_cycle(tmp_path):
+    data = feed._load(tmp_path / 'missing', 'a')
+    root = _add(data, 'stone', 'rail', (0.5, 0.5))
+    parent = feed._key('stone', 'rail')
+
+    def branch(consumer, side, of=parent, source=None):
+        m = feed._branch_manifest('stone', consumer, of, source or root['endpoint'], side)
+        data['sources'][feed._key('stone', consumer)] = {'manifest': m, 'sha256': feed.plan_sha256(m)}
+        return m
+
+    def decode():
+        return feed.decode_feedstock_record(json.dumps(data).encode(), 'a')
+    branch('furnace', 'north')
+    assert decode() == data
+    with pytest.raises(ValueError, match='branch'):
+        feed._branch_manifest('stone', 'x', parent, root['endpoint'], 'east')
+    with pytest.raises(ValueError, match='branch'):
+        feed._branch_manifest('water', 'x', parent, root['endpoint'], 'north')
+    clash = branch('assembler', 'north')
+    clash['consumer'] = 'assembler'
+    with pytest.raises(ValueError, match='Overlapping'):
+        decode()
+    del data['sources'][feed._key('stone', 'assembler')]
+    moved = branch('assembler', 'south')
+    moved['plan']['phases'][0]['actions'][1]['direction'] = 'north'
+    data['sources'][feed._key('stone', 'assembler')]['sha256'] = feed.plan_sha256(moved)
+    with pytest.raises(ValueError, match='branch hardware'):
+        decode()
+    del data['sources'][feed._key('stone', 'assembler')]
+    a, b = feed._key('stone', 'a'), feed._key('stone', 'b')
+    branch('a', 'south', of=b, source=[50.5, 50.5, 'east'])
+    branch('b', 'south', of=a, source=[60.5, 60.5, 'east'])
+    with pytest.raises(ValueError, match='Cyclic'):
+        decode()

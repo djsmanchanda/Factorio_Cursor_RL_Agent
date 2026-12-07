@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-shared-science-feedstocks",
+  "description": "Incremental dedicated science lines with one factor changed: a new solid feedstock consumer taps an owned, verified source of the same item with its own inserter and belt outlet before siting a duplicate mining and smelting chain.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_dedicated_science_lines": true,
+    "ops_incremental_lab_feeds": true,
+    "ops_shared_science_feedstocks": true
+  }
+}
