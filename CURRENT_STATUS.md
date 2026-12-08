@@ -1241,3 +1241,7 @@ Standing mall supply remains available until the dedicated tap verifies power, e
 ## 2026-12-09 02:18 IST — Wave 17 post-red replay
 
 Wave 16 verified one powered lab with four red packs in each of four jobs. Green's iron feed can now turn around the crossing gear belt and roboport. The 24-furnace refinery retains its owned branches, and the refused 30-furnace cutover and unchanged mine searches stand down. The funded lab menu now grows from one to three to nine after all feeds verify. All 113 focused checks and the 2,220-case fast gate passed, with two fast skips. Native green delivery, lab expansion and strict C7+C8 require a fresh disposable Python freeze after Wave 16.
+
+## 2026-12-09 02:51 IST — Wave 17 loan and commissioning recovery
+
+Starved loans return their native feedstock cells, and an unfunded dedicated tap can reclaim its standing supplier. A recent `producing` receipt lowers the priority of the same request for 1,800 game ticks. Paired-mall commissioning tolerates a sibling standing request added to the shared chest while fencing exact live entity identities and sections. Offline checks passed 35 cases, and the fast gate passed 2,218 with two skips. Both exited 0. Live verification requires a fresh disposable Python freeze.

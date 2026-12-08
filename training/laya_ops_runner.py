@@ -509,6 +509,20 @@ def _operation_key(operation: str, params: Mapping) -> tuple:
     return operation, params.get("recipe") or params.get("item")
 
 
+def add_producing_retry_facts(menu: dict, results: list[dict], tick: int) -> None:
+    """A recent producer receipt covers the same request for one retry window."""
+    latest = {_key(result): result for result in results}
+    for option in menu["options"]:
+        if option["family"] not in {"produce", "produce_finite", "production_service", "scale_production", "mall_slot"}:
+            continue
+        params = option["params"]
+        receipt = latest.get(_operation_key(option["family"], params))
+        if (receipt and receipt.get("ok") and receipt.get("code") == "producing"
+                and receipt.get("params") == params and type(receipt.get("tick")) is int
+                and 0 <= tick - receipt["tick"] < WAIT_EXPIRY):
+            option.setdefault("features", {})["recent_producing"] = True
+
+
 MAJOR = {"starter", "foundation", "extend", "steel", "retire_starter"}  # operations that change the factory's shape
 PLATE_OPERATIONS = {"starter", "foundation", "extend", "retire_starter"}
 NO_PROGRESS_CAP = 5  # blocked-attempt streaks are capped so catalog rules can match exact values
@@ -2591,6 +2605,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)
         apply_site_retry_facts(menu, results, facts["tick"], stock, economics.get("projects") or {}, observe_site)
+        add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
         compact = compact_status(board)

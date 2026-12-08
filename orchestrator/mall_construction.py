@@ -141,6 +141,12 @@ def _commissioning_guard(client, surface, force, machine, requester, side, gate)
                                     sorted(chest['groups']))
 
 
+def _commissioning_groups(groups, side):
+    """The opposite half can add or retire its standing section on the same chest."""
+    sibling = 'right' if side == 'left' else 'left'
+    return [group for group in groups if not (group.startswith('mall:') and group.endswith(':' + sibling))]
+
+
 def resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit):
     """Finish this reserved half from the lowered plan and its deferred settings."""
     project = _managed_paired_project(bridge, surface, force, item)
@@ -214,10 +220,12 @@ def resume_managed_paired_mall(client, bridge, surface, force, item, reference_p
     if support_steps:
         support_entry = support_steps[0]
         configured = support_entry['plan']['phases'][0]['actions']
+        commissioning = support_entry.get('paired_mall_commissioning') or {}
         if ([a['configuration_preconditions']['unit_number'] for a in configured] != units or group not in groups
-                or support_entry.get('paired_mall_commissioning') != {
-                    'machine_unit': guard['unit_number'], 'groups': groups}):
+                or commissioning.get('machine_unit') != guard['unit_number']
+                or _commissioning_groups(commissioning['groups'], side) != _commissioning_groups(groups, side)):
             raise _paired_mall_wait(owner, 'configured_supports_changed')
+        # Use the full current group set for the native guard at recipe dispatch.
         expected_groups = groups
     else:
         if group in groups:

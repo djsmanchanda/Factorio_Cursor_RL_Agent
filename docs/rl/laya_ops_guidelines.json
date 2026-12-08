@@ -460,11 +460,17 @@
         "mission.decide"
       ],
       "source": "docs/rl/Laya_Strategy_Guidelines.md",
-      "quote": "Prefer a funded packet with verified inputs. Reuse its existing plan, and defer unchanged material or site failures until their funding or layout changes.",
+      "quote": "Prefer a funded packet with verified inputs. Reuse its existing plan, and defer unchanged material or site failures until their funding or layout changes. Give a recently confirmed producer time to deliver before retrying the same request.",
       "prefer": [
         {
           "when": {
             "unchanged_failure": true
+          },
+          "weight": 0.05
+        },
+        {
+          "when": {
+            "recent_producing": true
           },
           "weight": 0.05
         },
