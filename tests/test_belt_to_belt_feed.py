@@ -341,6 +341,7 @@ def test_an_unroutable_bridge_files_a_typed_contract(monkeypatch, tmp_path) -> N
         lambda *_a, **_k: ((10.5, 0.5), (0.5, 0.5), set(), "east", "east"),
     )
     monkeypatch.setattr(live_base, "available_items", lambda *_a: {})
+    monkeypatch.setattr(live_base, "entity_at", lambda *_a: None)
     monkeypatch.setattr(
         stage_transport, "_choose_route_belt_tier",
         lambda *_a, **_k: "transport-belt",

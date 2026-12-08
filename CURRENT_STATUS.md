@@ -1177,3 +1177,7 @@ In seed 99602, the green line's inserter-input belt occupied the south loader an
 ## 2026-12-08 14:56 IST — set default Laya cohort speed to 6x
 
 Raised `DEFAULT_GAME_SPEED` in `tools/laya_regression_scheduler.py` and the Laya episode default `--speed` in `tools/opencode_campaign_orchestrator.py` from `2.0` to `6.0` (360 UPS) per owner directive following live post-RCON (`fe7fd335`) validation (`653/494` ticks/decision at `6x`, `0.458` dec/s, `~300–339` UPS) and Wave 5 (`c7177970`) live red+green multi-pack lab delivery (`automation-science-pack: 4`, `logistic-science-pack: 4`, `0` lab collision waits). Legacy roots without `game_speed` continue to keep `1.0`. Lifecycle requires no restart of running units; new freezes default to `6.0`.
+
+## 2026-12-08 15:08 IST — Wave 5 copper feed recovery
+
+Cable repair now resolves the released refinery's recorded provider. The belt survey recognizes a side tap by pickup direction and can use a clear chest export when a real continuation is blocked. Offline verification passed 77 focused checks and 2,218 fast checks with two skips. Both commands exited 0. Verify native copper delivery and cable output in a future disposable Python freeze. Wave 6 continues on its current freeze.

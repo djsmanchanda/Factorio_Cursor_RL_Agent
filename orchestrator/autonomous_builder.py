@@ -6535,6 +6535,34 @@ def _refresh_mall_cell(
     return mall_provider
 
 
+def _existing_line_provider(
+    client: RconClient, surface: str, force: str, item: str,
+    existing: live_base.LineState, mall_provider: Point | None,
+) -> Point | None:
+    """Resolve known output interfaces before guessing by machine proximity."""
+    if mall_provider is not None:
+        return mall_provider
+    if item in PLATE_FOUNDATION_BUILD_ORDER:
+        district = _bootstrap_state(item)
+        if (
+            district is not None and (district.surface, district.force) == (surface, force)
+            and district.lifecycle_state in {"retiring", "released"}
+        ):
+            provider = district.replacement_provider
+            entity = live_base.entity_at(client, surface, provider) if provider is not None else None
+            if entity and entity.get("force") == force and entity.get("type") in {
+                "container", "logistic-container",
+            }:
+                return provider
+            raise _bootstrap_lifecycle_stuck(
+                item, BootstrapLifecycleError(f"owned replacement provider missing at {provider}"),
+            )
+    return live_base.nearest_container(
+        client, surface, force, existing.machine_positions[-1],
+        names=("passive-provider-chest",),
+    )
+
+
 def _serve_healthy_line(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan,
@@ -6560,12 +6588,7 @@ def _serve_healthy_line(
             require_direct=True,
         )
         return None
-    chest = live_base.nearest_container(
-        client, surface, force, existing.machine_positions[-1],
-        names=("passive-provider-chest",),
-    )
-    if mall_provider is not None:
-        chest = mall_provider
+    chest = _existing_line_provider(client, surface, force, item, existing, mall_provider)
     if chest is not None:
         output_area = ((chest[0] - 3, chest[1] - 3), (chest[0] + 3, chest[1] + 3))
         for position in live_base.unpowered_entities(client, surface, output_area):
@@ -6605,11 +6628,7 @@ def _repair_stalled_line(
             f"({', '.join(kinds)}); waiting for supply/output demand"
         )
         return (
-            mall_provider
-            or live_base.nearest_container(
-                client, surface, force, existing.machine_positions[-1],
-                names=("passive-provider-chest",),
-            )
+            _existing_line_provider(client, surface, force, item, existing, mall_provider)
             or existing.output_position
         )
     substation = live_base.nearest_pole_on_other_network(

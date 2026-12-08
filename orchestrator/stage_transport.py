@@ -269,6 +269,14 @@ def _through_belt_source(
         and _entity_or_ghost_is(entities[1], "transport-belt")
     ):
         return None
+    # A bridge exporting from a chest also has an inserter and belt to its
+    # north. Only an inserter picking up to the north can sample that belt.
+    if direct_belt and direct_belt.get("force") and hasattr(client, "command"):
+        signature = live_base.entity_signatures_at(
+            client, surface, direct_belt["force"], (sample_tile,),
+        ).get(sample_tile, {})
+        if signature.get("direction") != 0:
+            return None
     # A priority tap publishes the south branch to logistics. Its continuation
     # exits from the north branch and must have the declared splitter setting.
     is_provider_chest = bool(
@@ -621,9 +629,10 @@ def _survey_belt_route(
     allow_chest_source_to_belt: bool = False,
     through_flow_direction: str | None = None,
     owned_transport_tiles: set[tuple[int, int]] | None = None,
+    use_chest_source: bool = False,
 ) -> tuple[Point | None, Point, set[tuple[int, int]], str, str]:
     """Survey the exact source/endpoint geometry before pricing belt tiers."""
-    belt_source = _through_belt_source(
+    belt_source = None if use_chest_source else _through_belt_source(
         client, surface, ingredient, source_position,
         upstream_shift=upstream_shift,
     ) or planned_belt_source
@@ -797,6 +806,7 @@ def _plan_belt_transport(
     required_belt_type: str | None = None,
     defer_required_tier_affordability: bool = False,
     owned_transport_tiles: set[tuple[int, int]] | None = None,
+    use_chest_source: bool = False,
 ) -> tuple[list[dict], str, bool]:
     """Choose the first affordable legal tier after one shared geometry survey."""
     belt_source, route_source, blocked, entry_direction, exit_direction = (
@@ -809,6 +819,7 @@ def _plan_belt_transport(
             allow_chest_source_to_belt=allow_chest_source_to_belt,
             through_flow_direction=through_flow_direction,
             owned_transport_tiles=owned_transport_tiles,
+            use_chest_source=use_chest_source,
         )
     )
     span = int(abs(route_source[0] - feed_position[0])
@@ -877,6 +888,28 @@ def _plan_belt_transport(
             )
         )
     if not shortfalls and route_error is not None:
+        # An occupied continuation does not invalidate the provider itself.
+        # Try exporting on a free side, leaving the live tap and belt intact.
+        if (
+            not use_chest_source and belt_source is not None
+            and not destination_is_belt and planned_belt_source is None
+        ):
+            provider = live_base.entity_at(client, surface, source_position)
+            if provider and provider.get("force") == force and provider.get("type") in {
+                "container", "logistic-container",
+            }:
+                try:
+                    return _plan_belt_transport(
+                        client, surface, force, ingredient, source_position, feed_position,
+                        reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
+                        additional_blocked=additional_blocked,
+                        reserved_transport_belts=reserved_transport_belts,
+                        required_belt_type=required_belt_type,
+                        defer_required_tier_affordability=defer_required_tier_affordability,
+                        use_chest_source=True,
+                    )
+                except StuckError:
+                    pass  # Keep the original continuation's diagnostic.
         raise StuckError(
             f"no belt route is available for this bridge: {route_error}",
             code="belt_bridge_unroutable",
@@ -1019,12 +1052,6 @@ def ensure_ingredient_transport(
                                "logistic bots", emit)
         return grace
 
-    if _through_belt_source(
-        client, surface, ingredient, source_position,
-        upstream_shift=upstream_shift,
-    ) is not None:
-        emit(f"  {recipe}: {ingredient} continues from its production belt; "
-             "the belt continues directly without a side-loading inserter")
     # State the ACTUAL reason. This used to assert the demand exceeded the bot
     # limit on every belt route, including ones a caller forced -- so the log
     # read "0.30/s exceeds the 3.0/s bot limit", which is plainly false and hid
@@ -1037,7 +1064,7 @@ def ensure_ingredient_transport(
     )
     emit(f"  {recipe}: {ingredient} needs a belt ({reason})")
     try:
-        actions, belt_type, _ = _plan_belt_transport(
+        actions, belt_type, uses_belt_source = _plan_belt_transport(
             client, surface, force, ingredient, source_position, feed_position,
             reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
             upstream_shift=upstream_shift, destination_is_belt=destination_is_belt,
@@ -1051,13 +1078,15 @@ def ensure_ingredient_transport(
             client, bridge, surface, force, source_position, feed_position, emit,
         ):
             raise
-        actions, belt_type, _ = _plan_belt_transport(
+        actions, belt_type, uses_belt_source = _plan_belt_transport(
             client, surface, force, ingredient, source_position, feed_position,
             reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
             upstream_shift=upstream_shift, destination_is_belt=destination_is_belt,
             destination_belt_direction=destination_belt_direction,
             allow_chest_source_to_belt=allow_chest_source_to_belt,
         )
+    if uses_belt_source:
+        emit(f"  {recipe}: {ingredient} continues from its production belt")
     plan = {
         "phases": [{"name": f"bridge_{ingredient}_to_{recipe}", "actions": actions}],
         "surface": surface, "force": force,
