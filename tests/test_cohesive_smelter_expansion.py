@@ -944,6 +944,7 @@ def test_extension_adds_coverage_before_tail_migration(monkeypatch) -> None:
     state = _state()
     calls = []
     monkeypatch.setattr(builder, "assert_refinery_removals_owned", lambda *_a: None)
+    monkeypatch.setattr(live_base, "cutover_service_poles", lambda *_: set())
     monkeypatch.setattr(
         builder, "_ensure_plan_construction_coverage",
         lambda *_a, **_k: calls.append("coverage"),

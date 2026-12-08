@@ -1221,3 +1221,7 @@ Owned districts retain smelter-only growth targets and finish each cutover befor
 ## 2026-12-08 22:50 IST — Phase D dual-lane science and chained labs
 
 Fresh dedicated-science runs reserve a 3 × 3 lab grid and six two-lane approaches. Red and purple share the first belt, and green and blue share the second. Funded prefixes retain their feeders and construction state across restart. Native readback replay verifies lane purity, merge parents, lab chaining, power and frontier research activity. The focused suite passed 949 cases and the 2,220-case fast gate recorded 2,218 passes and two skips. Phase E requires a fresh disposable Factorio 2.1.26 Python freeze and live delivery verification.
+
+## 2026-12-08 23:26 IST — Wave 12 refinery and shared science fixes
+
+Standing plate capacity now admits funded taps during refinery growth. Cutovers preserve necessary power service and fence stale spines, and acknowledged growth ghosts reconcile by exact identity. Circuit packets fit the existing cable lane, and detached cable rows verify their power connection before commissioning. Offline replay passed 103 focused checks. The fast gate passed 2,218 cases with two skips. Both exited 0. Native verification requires a fresh disposable Python runner freeze after Wave 12.

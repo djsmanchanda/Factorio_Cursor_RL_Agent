@@ -2575,7 +2575,8 @@ def roboport_energy(
 
 def occupied_tile_owner_records(
     client: RconClient, surface: str, min_point: Point, max_point: Point,
-    *, include_resources: bool = False,
+    *, include_resources: bool = False, acknowledged_ghosts: Sequence[tuple[str, float, float]] = (),
+    ghost_force: str | None = None,
 ) -> list[tuple[tuple[int, int], tuple[str, float, float]]]:
     """Same survey as occupied_tiles (clutter/water excluded) but recording
     WHICH entity occupies each tile: name plus exact centre position.
@@ -2583,13 +2584,25 @@ def occupied_tile_owner_records(
     Tile arithmetic against declared footprint constants cannot classify a
     collision reliably -- a live bounding box can cover tiles the declared
     footprint never claims -- but an entity we PLANNED is identifiable by its
-    exact centre no matter how wide its box surveys as."""
+    exact centre no matter how wide its box surveys as. Omit only exact ghosts
+    vouched for by the caller's acknowledged submission in this force."""
+    exclude = ""
+    if acknowledged_ghosts and ghost_force is not None:
+        payload = [[name, *native_construction_position(name, x, y)] for name, x, y in acknowledged_ghosts]
+        exclude = (
+            "local function key(name,x,y) return string.format('%s|%.6f|%.6f',name,x,y) end;"
+            "local owned={};for _,g in ipairs(helpers.json_to_table(" + json.dumps(json.dumps(payload)) + ")) do "
+            "owned[key(g[1],g[2],g[3])]=true end;"
+        )
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};"
         "local area={{" + str(min_point[0]) + "," + str(min_point[1]) + "},"
         "{" + str(max_point[0]) + "," + str(max_point[1]) + "}};"
+        + exclude +
         "for _,e in pairs(s.find_entities_filtered{area=area}) do "
         "if " + ("" if include_resources else "e.type~='resource' and ")
+        + ("not (e.type=='entity-ghost' and e.force.name==" + json.dumps(ghost_force)
+           + " and owned[key(e.ghost_name,e.position.x,e.position.y)]) and " if exclude else "")
         + "e.type~='character' and "
         "e.type~='logistic-robot' and e.type~='construction-robot' and e.type~='combat-robot' and "
         "not (e.force and e.force.name=='neutral' and "
@@ -3491,6 +3504,104 @@ def pole_context(
         "supplied": _points(supplied_raw),
         "neighbours": _points(neighbours_raw),
     }
+
+
+def cutover_service_poles(client: RconClient, surface: str, force: str, removals: Sequence[dict]) -> set[Point]:
+    """Find retiring poles whose installed supply or copper links are still needed."""
+    targets = []
+    for action in removals:
+        name, pos = action["entity"], action["position"]
+        x, y = native_construction_position(name, pos["x"], pos["y"])
+        targets.append([name, x, y])
+    lua = f"""
+local s=game.surfaces[{json.dumps(surface)}]
+local f=game.forces[{json.dumps(force)}]
+local targets=helpers.json_to_table({json.dumps(json.dumps(targets))})
+""" + """
+local retiring={}
+local poles={}
+for _,target in ipairs(targets) do
+  local p={x=target[2],y=target[3]}
+  for _,e in pairs(s.find_entities_filtered{name=target[1],position=p,radius=0.01,force=f}) do
+    if e.position.x==p.x and e.position.y==p.y and e.unit_number then
+      retiring[e.unit_number]=true
+      if e.type=='electric-pole' then poles[#poles+1]=e end
+    end
+  end
+end
+local function area(p,r) return {{p.x-r,p.y-r},{p.x+r,p.y+r}} end
+local function survives(e) return not retiring[e.unit_number] and not e.to_be_deconstructed() end
+local function links(e)
+  local out={}
+  local wire=e.get_wire_connector(defines.wire_connector_id.pole_copper,false)
+  for _,connection in pairs(wire and wire.connections or {}) do
+    local pole=connection.target.owner
+    if pole.type=='electric-pole' then out[#out+1]=pole end
+  end
+  return out
+end
+local function keeps_grid(pole)
+  local neighbors=links(pole)
+  if #neighbors<2 then return true end
+  local todo={neighbors[1]}
+  local seen={}
+  local reached=0
+  while #todo>0 and reached<128 do
+    local e=table.remove(todo)
+    if survives(e) and not seen[e.unit_number] then
+      seen[e.unit_number]=true
+      reached=reached+1
+      local complete=true
+      for _,n in ipairs(neighbors) do if not seen[n.unit_number] then complete=false break end end
+      if complete then return true end
+      for _,n in ipairs(links(e)) do if not seen[n.unit_number] then todo[#todo+1]=n end end
+    end
+  end
+  return false
+end
+local function keeps_supply(pole)
+  local p=pole.position
+  local r=pole.prototype.supply_area_distance
+  if r<=0 then return true end
+  local grid=pole.electric_network_id
+  for _,e in pairs(s.find_entities_filtered{area=area(p,r),force=f}) do
+    if e.type~='electric-pole' and e.type~='entity-ghost' and e.type~='tile-ghost'
+        and e.prototype.electric_energy_source_prototype and survives(e) then
+      local b=e.bounding_box
+      local nearby={{b.left_top.x-32,b.left_top.y-32},{b.right_bottom.x+32,b.right_bottom.y+32}}
+      local covered=false
+      for _,other in pairs(s.find_entities_filtered{area=nearby,type='electric-pole',force=f}) do
+        local q=other.position
+        local reach=other.prototype.supply_area_distance
+        if survives(other) and grid and other.electric_network_id==grid
+            and b.left_top.x<q.x+reach and b.right_bottom.x>q.x-reach
+            and b.left_top.y<q.y+reach and b.right_bottom.y>q.y-reach then
+          covered=true
+          break
+        end
+      end
+      if not covered then return false end
+    end
+  end
+  return true
+end
+local required={}
+for _,pole in ipairs(poles) do
+  if not keeps_supply(pole) or not keeps_grid(pole) then
+    required[#required+1]={pole.position.x,pole.position.y}
+  end
+end
+rcon.print(helpers.table_to_json(required))
+"""
+    try:
+        points = json.loads(_sc(client, lua))
+        if points == {}:
+            return set()
+        if not isinstance(points, list) or any(not isinstance(p, list) or len(p) != 2 for p in points):
+            raise ValueError("missing cutover power positions")
+        return {(float(x), float(y)) for x, y in points}
+    except (TypeError, ValueError) as error:
+        raise TelemetryError("Incomplete refinery cutover power survey") from error
 
 
 def pole_has_alternate_wire_path(
