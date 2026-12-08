@@ -2405,28 +2405,46 @@ def _execute_opening_oil_cell(
         f"  plastic-bar: coal arrives by local {coal_belt_type} "
         f"({coal_belt_tiles} belt tiles from {coal})"
     )
-    production_positions = _positions(plastic, "chemical-plant")
-    if include_sulfur:
-        production_positions += _positions(sulfur, "chemical-plant")
     # Providers must sit inside a live logistic network, not merely inside
     # construction reach (see the early-return recheck above) -- and before
     # health is measured, so an unreachable chest cannot masquerade as an
     # unhealthy machine. Verify while power and ports are fresh.
-    ensure_logistic_coverage(
-        client, bridge, surface, force,
-        [_provider(plastic)]
-        + ([_provider(sulfur)] if include_sulfur else []),
-        emit,
-    )
-    stuck = _diagnose_machines(
-        client, surface, production_positions,
-        emit, grace_seconds=coal_grace, bridge=bridge, force=force,
-    )
-    if stuck:
-        raise StuckError(f"oil cell built but not healthy: {stuck}")
-    outputs = {"plastic-bar": _provider(plastic)}
+    output_plans = {"plastic-bar": plastic}
     if include_sulfur:
-        outputs["sulfur"] = _provider(sulfur)
+        output_plans["sulfur"] = sulfur
+    outputs = {recipe: _provider(plan) for recipe, plan in output_plans.items()}
+    ensure_logistic_coverage(client, bridge, surface, force, list(outputs.values()), emit)
+    for recipe, plan in output_plans.items():
+        positions = _positions(plan, "chemical-plant")
+        stuck = _diagnose_machines(
+            client, surface, positions, emit,
+            grace_seconds=coal_grace, bridge=bridge, force=force,
+        )
+        if not stuck:
+            continue
+        if any(status == "full_output" for _, status in stuck):
+            provider = outputs[recipe]
+            line = live_base.find_line(
+                client, surface, force, recipe, "chemical-plant", include_ghosts=False,
+            )
+            expected_recipe = line is not None and all(
+                position in line.machine_positions for position, status in stuck
+                if status == "full_output"
+            )
+            if (
+                expected_recipe
+                and live_base.passive_provider_retirement_state(client, surface, force, provider) == "stocked"
+                and live_base.logistic_network_ids(client, surface, [provider]).get(provider) is not None
+                and live_base.chest_contents(client, surface, provider).get(recipe, 0) > 0
+            ):
+                emit(f"  OIL DELIVERY: backed-up {recipe} has stock at its served provider {provider}")
+                continue
+            raise WorkStateSignal(
+                f"Oil cell cannot verify delivery of backed-up {recipe} at {provider}",
+                code="opening_oil_delivery_blocked", classification="intended_difficulty",
+                state="supply_wait", details={"item": recipe, "provider": provider, "machines": stuck},
+            )
+        raise StuckError(f"oil cell built but {recipe} is not healthy: {stuck}")
     return outputs
 
 

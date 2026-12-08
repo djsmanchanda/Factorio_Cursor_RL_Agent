@@ -9,6 +9,7 @@ import pytest
 
 from orchestrator import stage_chemical
 from orchestrator.oil_transaction import OilTransactionError, OilTransactionStore
+from orchestrator.work_state import WorkStateSignal
 
 
 def _bridge(tmp_path, episode="episode-a"):
@@ -118,6 +119,68 @@ def test_target_change_finishes_reserved_plastic_before_sulfur(monkeypatch, tmp_
     assert events == ["plastic-bar", "sulfur"]
     assert result == {"sulfur": (3, 4)}
     assert store.load()["complete"] is True
+
+
+@pytest.mark.parametrize(
+    "blocker", [None, "empty", "disconnected", "wrong_recipe", "foreign_provider", "sulfur_idle"],
+)
+def test_99602_backed_up_opening_oil_reaches_deferred_sulfur(monkeypatch, tmp_path, blocker):
+    from orchestrator import stage_services
+    from tests.test_stage_chemical import _oil_cell_world
+
+    _oil_cell_world(monkeypatch, [])
+    bridge = _bridge(tmp_path)
+    store = OilTransactionStore.for_bridge(bridge, "nauvis", "player")
+    noop = lambda *_a, **_kw: None
+    opening_target = "sulfur" if blocker == "sulfur_idle" else "plastic-bar"
+    intent = stage_chemical._plan_opening_oil_cell(
+        None, bridge, "nauvis", "player", (0, 0), noop, noop, target_output=opening_target,
+    )
+    plastic = intent["plans"][3]
+    positions = [(-304.5, -3.5), (-301.5, -3.5)]
+    for action, (x, y) in zip(
+        (a for a in stage_chemical.actions(plastic) if a["entity"] == "chemical-plant"), positions, strict=True,
+    ):
+        action["position"] = {"x": x, "y": y}
+    provider = stage_chemical._provider(plastic)
+    store.save(intent, complete=False)
+    monkeypatch.setattr(stage_chemical, "_diagnose_machines", stage_services._diagnose_machines)
+    monkeypatch.setattr(stage_chemical, "transport_grace_seconds", lambda *_: 0)
+    counters = dict.fromkeys(positions, 0)
+    monkeypatch.setattr(stage_chemical.live_base, "progress_counters", lambda *_: counters)
+    monkeypatch.setattr(stage_chemical.live_base, "machine_health", lambda _c, _s, targets: (
+        dict.fromkeys(targets, "full_output" if targets == positions else "no_ingredients"), counters,
+    ))
+    monkeypatch.setattr(stage_chemical.live_base, "find_line", lambda *_a, **_kw: (
+        None if blocker == "wrong_recipe" else SimpleNamespace(machine_positions=positions)
+    ))
+    monkeypatch.setattr(stage_chemical.live_base, "passive_provider_retirement_state", lambda *_: {
+        "foreign_provider": "unknown", "empty": "empty",
+    }.get(blocker, "stocked"))
+    monkeypatch.setattr(stage_chemical.live_base, "logistic_network_ids", lambda *_: {
+        provider: None if blocker == "disconnected" else 7,
+    })
+    monkeypatch.setattr(stage_chemical.live_base, "chest_contents", lambda *_: {"plastic-bar": 20})
+
+    def sulfur_bill(*_):
+        assert store.load()["complete"] is True
+        raise stage_chemical.MaterialShortage("chemical_sulfur_machines", {"chemical-plant": 1}, {})
+
+    monkeypatch.setattr(stage_chemical, "_plan_deferred_sulfur", sulfur_bill)
+    expected = stage_chemical.MaterialShortage if blocker is None else WorkStateSignal
+    with pytest.raises(expected) as error:
+        stage_chemical.ensure_oil_cell(
+            None, bridge, "nauvis", "player", (0, 0), noop, noop, target_output="sulfur",
+        )
+    assert store.load()["complete"] is (blocker is None)
+    if blocker is None:
+        assert error.value.required == {"chemical-plant": 1}
+    elif blocker == "sulfur_idle":
+        assert isinstance(error.value, stage_chemical.StuckError)
+        assert "sulfur is not healthy" in str(error.value)
+    else:
+        assert error.value.code == "opening_oil_delivery_blocked"
+        assert error.value.details["item"] == "plastic-bar"
 
 
 def test_plastic_transaction_does_not_release_deferred_sulfur_power(monkeypatch):

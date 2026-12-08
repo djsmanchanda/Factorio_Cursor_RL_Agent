@@ -1156,3 +1156,7 @@ Compact steel seed siting now honors saved science feedstock aprons, and dedicat
 ## 2026-12-08 06:25 IST — reduce Laya RCON latency and gate compact-steel retries
 
 The 6× C0 traces put 3.32–3.75 seconds per decision in socket reads. The Python client now sends the command and response barrier together and requests quick ACKs on Linux. Live waits use native ticks with fewer reads, and feedstock upkeep surveys both anchors together. The 8× preflight replays withhold the compact-steel operation while its reported drill or inserter bill is short. The 92 focused checks passed. Lifecycle requires a new frozen Python runner for the next disposable comparison.
+
+## 2026-12-08 06:48 IST — recover Wave 3 post-C6 oil and science work
+
+Opening oil now checks each output independently and accepts backed-up plastic when the expected recipe, force-owned provider, logistic coverage and stock are verified. An occupied dedicated-science draft releases its site and material reservation when the journal proves zero submissions. Offline replays of the reported 99602 and 99607 states passed. Focused tests passed 117 of 117 and the fast gate passed 2,218 with two skips. Both exited 0. Use a new frozen Python runner for native verification.

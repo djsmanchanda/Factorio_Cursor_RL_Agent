@@ -345,6 +345,75 @@ def test_overlapped_gear_draft_requires_a_clear_dispatch_history(monkeypatch, tm
         assert released == ["dedicated_science_iron-gear-wheel_0"]
 
 
+@pytest.mark.parametrize("dispatch", ["none", "returned_without_receipt", "uncertain"])
+def test_99607_occupied_inserter_draft_replans_only_with_zero_submissions(monkeypatch, tmp_path, graph, dispatch):
+    from orchestrator.material_reservations import MaterialReservationLedger
+    from orchestrator.operation_invocations import Invocations, ReadbackRequired
+    from planners.sandbox_infrastructure import build_layout_authorization
+
+    item = "inserter"
+    owner = "dedicated_science_inserter_0"
+    journal = Invocations(tmp_path, "fixture")
+    invocation = journal.begin("ensure_dedicated_science", {"item": item})
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, emit=lambda _: None,
+                              bridge=SimpleNamespace(operation_invocations=journal))
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    occupied = set()
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: occupied)
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda _c, _s, anchors, *a, **kw: {
+        anchors[0]: (-6, -3), anchors[1]: (14, -3),
+    })
+    sources = {"iron-plate": [-1.5, 18.5, "north"], "iron-gear-wheel": [-14.5, 7.5, "east"],
+               "electronic-circuit": [-0.5, -12.5, "south"]}
+    packet = science._build_packet(session, item, None, sources, {"logistic-science-pack"}, 1, record)
+    row = record["rows"][item]
+    old_origin = row["origin"]
+    plan = packet["plan"]
+    occupied.update(science._footprint(science._plan(plan["phases"][:1])))
+    fake_survey(monkeypatch, [Occupant("live_entity", frozenset({tile})) for tile in occupied])
+    assert packet["ack"] is None
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, targets: {
+        target: "installed" if tuple(map(math.floor, target[1])) in occupied else "unplaced" for target in targets
+    })
+    ledger = MaterialReservationLedger(tmp_path / "script-output", episode_id="fixture",
+                                       surface="nauvis", force="player")
+    ledger.declare(owner, {"transport-belt": 1}, {"transport-belt": 1})
+    assert ledger.projects[owner].reserved == {"transport-belt": 1}
+    monkeypatch.setattr(science, "active_material_ledger", lambda: ledger)
+
+    def native_submit(*_):
+        if dispatch == "uncertain":
+            raise TimeoutError
+        return {}
+
+    if dispatch != "none":
+        submit = lambda: journal.submit(invocation, native_submit, build_layout_authorization([plan]), plan)
+        if dispatch == "uncertain":
+            with pytest.raises(TimeoutError):
+                submit()
+        else:
+            submit()
+    assert len(invocation["submissions"]) == (dispatch != "none")
+    expected = ReadbackRequired if dispatch == "uncertain" else WorkStateSignal
+    with pytest.raises(expected) as error:
+        science._reconcile(session, item, row, record)
+    saved = science._load(session)
+    if dispatch == "none":
+        assert error.value.code == "dedicated_science_occupied"
+        assert saved["rows"] == {}
+        assert ledger.projects[owner].state == "failed"
+        assert ledger.projects[owner].reserved == {}
+        replacement = science._build_packet(session, item, None, sources, {"logistic-science-pack"}, 1, saved)
+        assert saved["rows"][item]["origin"] != old_origin
+        assert science._footprint(replacement["plan"]).isdisjoint(occupied)
+    else:
+        if dispatch == "returned_without_receipt":
+            assert error.value.code == "dedicated_science_readback_required"
+        assert saved["rows"][item]["packets"] == [packet]
+        assert ledger.projects[owner].reserved == {"transport-belt": 1}
+
+
 def test_underground_crossings_preserve_existing_pairs():
     from orchestrator.stage_transport import _underground_conflicts
 
