@@ -869,7 +869,9 @@ along each row and south down the first column. Every lab is reachable from
 the northwest intake lab. Medium poles occupy clear gap intersections on the
 lattice and the grid takes its power from the existing network. Construction
 can start with the intake lab and grow a reachable prefix through additional
-funded bills. Each expansion retains installed equipment and pack routes.
+funded bills. Once all required feeds verify, the MP4 menu offers the first
+complete row of three and then the nine-lab grid. Each expansion retains
+installed equipment and pack routes.
 
 | Approach | Belt | Left lane | Right lane |
 |---|---:|---|---|

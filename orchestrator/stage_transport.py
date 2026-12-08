@@ -1288,8 +1288,9 @@ def _underground_conflicts(spans, occupants, reach):
 
 
 def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan,
-                       reserved_tiles=(), max_search_nodes=12000, allow_destination_turn=False):
-    """Continue an owned belt using only new tiles, with fixed headings at both ends."""
+                       reserved_tiles=(), max_search_nodes=12000, allow_source_turn=False,
+                       allow_destination_turn=False):
+    """Continue an owned belt using only new tiles and a fixed outlet heading."""
     from planners.belt_bridge import RouteFailure, plan_belt_route
     from planners.plan_validation import actions, entity_footprint_tiles
     from planners.transport_occupancy import Occupant, RouteOccupancy
@@ -1334,7 +1335,8 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
         occupants.append(Occupant("terrain", frozenset(discharge)))
     reach = live_base.belt_underground_reach(client, "underground-belt")
     failure = "no route preserves nearby underground pairs"
-    for _ in range(3):
+    turn_at_source = False
+    for _ in range(3 + int(allow_source_turn)):
         route = plan_belt_route(
             source,
             destination,
@@ -1345,11 +1347,15 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
             destination_heading=heading,
             underground_reach=reach,
             max_search_nodes=max_search_nodes,
+            allow_source_turn=turn_at_source,
             allow_destination_turn=allow_destination_turn,
             fresh_route_bounds=(west, north, east, south),
         )
         if isinstance(route, RouteFailure):
             failure = route.detail
+            if allow_source_turn and not turn_at_source:
+                turn_at_source = True
+                continue
             break
         if any(not (west < x < east and north < y < south) for x, y in route.route_tiles):
             failure = "route leaves surveyed area"

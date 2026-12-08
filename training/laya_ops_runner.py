@@ -191,24 +191,59 @@ def site_retry_observation(result, stock, projects, observe_site):
 
 
 def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None):
-    latest = {_key(result): result for result in results}
+    latest, district_streaks = {}, {}
+    for result in results:
+        key = _key(result)
+        previous = latest.get(key, {})
+        latest[key] = result
+        if key[0] == "extend" and site_refusal(result) == "no_second_site":
+            current = result.get("site_retry_observation") or {}
+            prior = previous.get("site_retry_observation") or {}
+            district_streaks[key] = 1 + (
+                district_streaks.get(key, 0)
+                if result.get("params") == previous.get("params") and current == prior else 0
+            )
+        else:
+            district_streaks.pop(key, None)
     for option in menu["options"]:
         key = _operation_key(option["family"], option.get("params") or {})
         previous = latest.get(key, {})
+        if previous.get("params") != option.get("params"):
+            continue
+        features = option["features"]
+        if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_trunk_cutover_unroutable":
+            target = (previous.get("details") or {}).get("target_furnaces")
+            if target is not None and target == features.get("refinery_growth_target"):
+                # Ordinary growth binds this tier. Reissuing the delta cannot move the owned trunk.
+                features.update(extension_retry_wait=True, unchanged_failure=True)
+            continue
         cause = site_refusal(previous)
-        if cause is None or previous.get("params") != option.get("params"):
+        if cause is None:
+            continue
+        if cause == "no_second_site" and features.get("smelter_only"):
+            features.pop("unbuildable_cause", None)
+            features.pop("terminal_extension_block", None)
             continue
         before = previous.get("site_retry_observation") or {}
         now = site_retry_observation(previous, stock, projects, observe_site)
         unchanged = now == before if before else now["topology"] is None
+        age = tick - previous.get("tick", tick)
+        retry_ticks = SITE_RECHECK_TICKS
+        if cause == "no_second_site":
+            # Lost or newly readable samples are not evidence that the site opened.
+            unchanged = all(
+                before.get(field, now[field]) == now[field] for field in ("allocation", "funding")
+            ) and (None in (before.get("topology"), now["topology"]) or before["topology"] == now["topology"])
+            retry_ticks *= 2 ** min(4, district_streaks.get(key, 1) - 1)
         # A bounded site sample can miss changes elsewhere in the search.
         # Reopen the ordinary rank periodically as well as on observed change.
-        if tick - previous.get("tick", tick) >= SITE_RECHECK_TICKS:
+        if age >= retry_ticks:
             unchanged = False
-        features = option["features"]
         features.update(site_blocker=cause, site_blocker_unchanged=unchanged)
         if unchanged:
             features["unchanged_failure"] = True
+            if cause == "no_second_site":
+                features["extension_retry_wait"] = True
         elif cause == "no_second_site":
             features.pop("unbuildable_cause", None)
             features.pop("terminal_extension_block", None)
@@ -1055,20 +1090,27 @@ def without_families(menu: dict, families) -> dict:
 def apply_terminal_extension_filter(menu: dict, *, enabled: bool = False,
                                     emit: Callable[[str], None] = lambda _line: None) -> dict:
     """Withhold terminally refused extensions until the blocker changes."""
-    if not enabled:
-        return menu
-    dropped = {
+    held = {
         option["option_id"] for option in menu["options"]
         if option["family"] == "extend"
+        and (option.get("params") or {}).get("force_extend") is not True
+        and option["features"].get("extension_retry_wait")
+    }
+    dropped = held | {
+        option["option_id"] for option in menu["options"]
+        if enabled and option["family"] == "extend"
+        and (option.get("params") or {}).get("force_extend") is not True
         and option["features"].get("terminal_extension_block")
         and option["features"].get("blocker_unchanged")
-        and (option.get("params") or {}).get("force_extend") is not True
     }
     if not dropped:
         return menu
     kept = [option for option in menu["options"] if option["option_id"] not in dropped]
     if all(option["family"] == "wait" for option in kept):
-        return menu
+        if not held:
+            return menu
+        dropped = held
+        kept = [option for option in menu["options"] if option["option_id"] not in dropped]
     needs = []
     for need in menu["needs"]:
         remaining = [option_id for option_id in need["options"] if option_id not in dropped]
@@ -2549,8 +2591,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)
         apply_site_retry_facts(menu, results, facts["tick"], stock, economics.get("projects") or {}, observe_site)
-        if settings.ops_hard_filter_terminal_extension_block:
-            menu = apply_terminal_extension_filter(menu, enabled=True, emit=emit)
+        menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
         compact = compact_status(board)
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog

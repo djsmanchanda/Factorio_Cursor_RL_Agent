@@ -625,9 +625,9 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
             count = packet_base + 1
         elif grid and owned_state == "ready":
             committed = owned["committed"]
-            # Expand by one row's worth per bill, preserving the commissioned prefix.
-            capacity_limit = grid["rows"] * grid["columns"]
-            proposed = min(capacity_limit, committed + grid["columns"])
+            # Commission one complete row before filling the reserved grid.
+            columns = grid["columns"]
+            proposed = columns if committed < columns else grid["rows"] * columns
             if proposed > committed:
                 count = owned["target_count"] + proposed - committed
                 packet_base = owned["target_count"]

@@ -859,16 +859,22 @@ def mining_site_geometry(
         "local s=game.surfaces[" + lua_string(surface) + "];local out={};"
         f"local area={{{{{min_x},{min_y}}},{{{max_x},{max_y}}}}};"
         "for _,e in pairs(s.find_entities_filtered{area=area}) do "
+        "if e.type~='character' and e.type~='logistic-robot' and e.type~='construction-robot' "
+        "and e.type~='combat-robot' then "
         "local b=e.bounding_box;local kind=e.type=='resource' and e.name or '#';"
         "out[#out+1]=table.concat({kind,b.left_top.x,b.left_top.y,"
-        "b.right_bottom.x,b.right_bottom.y},',') end;"
+        "b.right_bottom.x,b.right_bottom.y},',') end end;"
         f"for x={min_x},{max_x} do for y={min_y},{max_y} do "
         "local t=s.get_tile(x,y);if not t.valid or t.name:find('water') then "
         "out[#out+1]=x..','..y end end end;"
-        # The RCON client reads one response packet. Compress the complete
-        # signature before sending it and decline caching if it still won't fit.
-        "table.sort(out);local key=helpers.encode_string(table.concat(out,';'));"
-        "if #key<=3900 then rcon.print('mine-site|'..key..'|end') end"
+        # Two rolling checksums preserve change detection for patches whose
+        # compressed survey would exceed the single RCON response packet.
+        "table.sort(out);local data=table.concat(out,';');local key=helpers.encode_string(data);"
+        "if #key>3900 then local a,b=0,0;"
+        "for i=1,#data do local c=string.byte(data,i);"
+        "a=(a*131+c)%2147483647;b=(b*257+c)%2147483629 end;"
+        "key=table.concat({'digest',#data,a,b},':') end;"
+        "rcon.print('mine-site|'..key..'|end')"
     )
     result = _sc(client, lua)
     if result.startswith("mine-site|") and result.endswith("|end"):

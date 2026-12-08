@@ -238,6 +238,12 @@ Excess ore or a saved refinery target keeps `extend` available after the plate
 and ore leave the board. Its `smelter_only` and `refinery_growth_target` facts
 describe the same work that the selected operation will revalidate.
 
+An unchanged `no_second_site` refusal holds the mine extension until a site
+or funding change is observed or its bounded retry interval expires. Repeated
+unchanged surveys widen that interval. A smelter-only option can still proceed.
+A bound refinery target that conflicts with its allocated plate trunk waits
+for a different target or an explicit forced retry.
+
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation
 credits, foreign claims and missing items. Named prerequisites and selected bill
