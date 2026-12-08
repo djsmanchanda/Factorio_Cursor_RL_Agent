@@ -1225,3 +1225,7 @@ Fresh dedicated-science runs reserve a 3 × 3 lab grid and six two-lane approach
 ## 2026-12-08 23:26 IST — Wave 12 refinery and shared science fixes
 
 Standing plate capacity now admits funded taps during refinery growth. Cutovers preserve necessary power service and fence stale spines, and acknowledged growth ghosts reconcile by exact identity. Circuit packets fit the existing cable lane, and detached cable rows verify their power connection before commissioning. Offline replay passed 103 focused checks. The fast gate passed 2,218 cases with two skips. Both exited 0. Native verification requires a fresh disposable Python runner freeze after Wave 12.
+
+## 2026-12-08 23:52 IST — Wave 13 cutovers, provider bars and cable capacity
+
+Refinery cutovers use the Factorio 2.1.26 pole supply API. Dedicated and permanent providers receive inventory bars after bot construction. Circuit stock requests reserve 6.333 cable/s for science or 7.383 cable/s with the copper-cable provider active. All 49 focused checks passed, and the 2,220-case fast gate recorded 2,218 passes and two skips. Both exited 0. Native verification requires a fresh disposable Python runner freeze.

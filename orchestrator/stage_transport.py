@@ -1234,6 +1234,9 @@ def _publish_output_chest(
                 continue
             action["entity"] = "passive-provider-chest"
             if inventory_limit is not None:
+                # _submit places this as a ghost and configures the bar only
+                # after the matching live inventory has been constructed.
+                action["action_type"] = "place_entity"
                 action["inventory_limit"] = dict(inventory_limit)
             published += 1
 

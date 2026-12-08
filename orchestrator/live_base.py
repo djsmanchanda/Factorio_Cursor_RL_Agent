@@ -3561,7 +3561,7 @@ local function keeps_grid(pole)
 end
 local function keeps_supply(pole)
   local p=pole.position
-  local r=pole.prototype.supply_area_distance
+  local r=pole.prototype.get_supply_area_distance(pole.quality)
   if r<=0 then return true end
   local grid=pole.electric_network_id
   for _,e in pairs(s.find_entities_filtered{area=area(p,r),force=f}) do
@@ -3572,7 +3572,7 @@ local function keeps_supply(pole)
       local covered=false
       for _,other in pairs(s.find_entities_filtered{area=nearby,type='electric-pole',force=f}) do
         local q=other.position
-        local reach=other.prototype.supply_area_distance
+        local reach=other.prototype.get_supply_area_distance(other.quality)
         if survives(other) and grid and other.electric_network_id==grid
             and b.left_top.x<q.x+reach and b.right_bottom.x>q.x-reach
             and b.left_top.y<q.y+reach and b.right_bottom.y>q.y-reach then
@@ -3594,13 +3594,18 @@ end
 rcon.print(helpers.table_to_json(required))
 """
     try:
-        points = json.loads(_sc(client, lua))
+        points = _diagnostic_json(_sc(client, lua))
+        # Factorio encodes an empty Lua table as an empty JSON object.
         if points == {}:
             return set()
-        if not isinstance(points, list) or any(not isinstance(p, list) or len(p) != 2 for p in points):
+        if not isinstance(points, list) or any(
+            not isinstance(p, list) or len(p) != 2
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in p)
+            for p in points
+        ):
             raise ValueError("missing cutover power positions")
         return {(float(x), float(y)) for x, y in points}
-    except (TypeError, ValueError) as error:
+    except (OverflowError, TypeError, ValueError) as error:
         raise TelemetryError("Incomplete refinery cutover power survey") from error
 
 
