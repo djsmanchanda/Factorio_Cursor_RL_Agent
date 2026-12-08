@@ -20,8 +20,8 @@ from tools.rcon_client import (
 
 def _client_with_packets(*packets: tuple[int, int, str], start_id: int = 42) -> RconClient:
     client = RconClient.__new__(RconClient)
-    next_id = iter(range(start_id, start_id + 100))
-    client._send_packet = Mock(side_effect=lambda *_args: next(next_id))
+    client._next_id = start_id
+    client._sock = Mock(family=socket.AF_INET)
     client._recv_raw_packet = Mock(side_effect=[(i, kind, body.encode()) for i, kind, body in packets])
     return client
 
@@ -66,8 +66,12 @@ def test_command_reassembles_fragmented_multipacket_response() -> None:
     response = client.command("/research_bundle {}")
 
     assert response == part1 + part2 + part3
-    assert client._send_packet.call_args_list[0].args == (SERVERDATA_EXECCOMMAND, "/research_bundle {}")
-    assert client._send_packet.call_args_list[1].args == (SERVERDATA_EXECCOMMAND, _RESPONSE_BARRIER)
+    client._sock.sendall.assert_called_once_with(
+        _encode_packet(42, SERVERDATA_EXECCOMMAND, b"/research_bundle {}")
+        + _encode_packet(43, SERVERDATA_EXECCOMMAND, _RESPONSE_BARRIER.encode())
+    )
+    if hasattr(socket, "TCP_QUICKACK"):
+        assert client._sock.setsockopt.call_count == 3
 
 
 def test_command_returns_empty_string_when_only_sentinel_arrives() -> None:

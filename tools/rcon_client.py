@@ -31,11 +31,15 @@ class RconClient:
         self._next_id = 1
         self._auth(password)
 
-    def _send_packet(self, packet_type: int, body: str) -> int:
+    def _encode_packet(self, packet_type: int, body: str) -> tuple[int, bytes]:
         packet_id = self._next_id
         self._next_id += 1
         payload = struct.pack("<ii", packet_id, packet_type) + body.encode("utf-8") + b"\x00\x00"
-        self._sock.sendall(struct.pack("<i", len(payload)) + payload)
+        return packet_id, struct.pack("<i", len(payload)) + payload
+
+    def _send_packet(self, packet_type: int, body: str) -> int:
+        packet_id, packet = self._encode_packet(packet_type, body)
+        self._sock.sendall(packet)
         return packet_id
 
     def _recv_exact(self, count: int) -> bytes:
@@ -70,10 +74,11 @@ class RconClient:
             raise RconError("RCON authentication failed")
 
     def command(self, text: str) -> str:
-        sent_id = self._send_packet(SERVERDATA_EXECCOMMAND, text)
         # Factorio rejects incoming RESPONSE_VALUE packets. Pipeline a read-only
         # console command as the wire marker after all fragments of this reply.
-        marker_id = self._send_packet(SERVERDATA_EXECCOMMAND, _RESPONSE_BARRIER)
+        sent_id, request = self._encode_packet(SERVERDATA_EXECCOMMAND, text)
+        marker_id, marker = self._encode_packet(SERVERDATA_EXECCOMMAND, _RESPONSE_BARRIER)
+        self._sock.sendall(request + marker)
         chunks: list[bytes] = []
         while True:
             packet_id, packet_type, raw = self._recv_raw_packet()
@@ -83,6 +88,13 @@ class RconClient:
                 raise RconError(f"Unexpected RCON response type {packet_type} for request {packet_id}")
             if packet_id == sent_id:
                 chunks.append(raw)
+                # The server may hold its small marker behind an unacknowledged
+                # reply. Linux QUICKACK is a one-shot hint, renewed after reads.
+                if self._sock.family in (socket.AF_INET, socket.AF_INET6) and hasattr(socket, "TCP_QUICKACK"):
+                    try:
+                        self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+                    except OSError:
+                        pass
                 continue
             if raw.strip() != _RESPONSE_MARKER.encode():
                 raise RconError("Factorio RCON response marker did not execute")

@@ -14,8 +14,6 @@ class Client:
 
 def _install(monkeypatch):
     submitted = []
-    monkeypatch.setattr(live_base, "find_line", lambda c, s, f, item, machine, **k: live_base.LineState(
-        item, 2, 1, None, (GEAR, GHOST)) if item == "iron-gear-wheel" else None)
     monkeypatch.setattr(live_base, "entity_names_at", lambda c, s, positions: {
         GEAR: "assembling-machine-1", GHOST: "entity-ghost"})
     monkeypatch.setattr(ab, "_paired_mall_provider", lambda c, s, positions: (positions[0][0] + 3, positions[0][1] - 1))
@@ -27,8 +25,16 @@ def _install(monkeypatch):
 
 def test_built_gear_cells_are_wired_to_their_own_chest_once(monkeypatch):
     submitted = _install(monkeypatch)
-    ab.refresh_feedstock_chest_caps(Client(), None, "nauvis", "player", lambda line: None)
-    ab.refresh_feedstock_chest_caps(Client(), None, "nauvis", "player", lambda line: None)
+    calls = []
+
+    class SurveyClient(Client):
+        def command(self, text):
+            calls.append(text)
+            return "iron-gear-wheel=33.5:33.5"
+
+    ab.refresh_feedstock_chest_caps(SurveyClient(), None, "nauvis", "player", lambda line: None)
+    ab.refresh_feedstock_chest_caps(SurveyClient(), None, "nauvis", "player", lambda line: None)
+    assert len(calls) == 2  # One live assembler survey per refresh.
     assert len(submitted) == 1  # unchanged cells are not resubmitted
     (action,) = submitted[0]["phases"][0]["actions"]  # the ghost has nothing to wire yet
     assert action["position"] == {"x": 33.5, "y": 33.5}

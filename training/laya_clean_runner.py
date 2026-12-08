@@ -291,23 +291,27 @@ class LiveWorld(SavedWorldAdapter):
         from training.laya_land_grid import survey
         return survey(self.bridge.command, origin, radius)
 
-    def go_live(self) -> None:
-        live_base.run_silent_command(self.bridge, f'game.tick_paused=false; game.ticks_to_run=0; game.speed={self.speed}; rcon.print("live")')
+    def go_live(self) -> int:
+        reply = live_base.run_silent_command(
+            self.bridge, f"game.tick_paused=false; game.ticks_to_run=0; game.speed={self.speed}; rcon.print(game.tick)",
+        )
+        return int(reply)
 
     def advance(self, ticks: int) -> None:
         if not isinstance(ticks, int) or not 1 <= ticks <= 18000:
             raise SavedWorldError("step must be 1..18000 ticks")
-        start = self.tick()
-        self.go_live()  # Idempotent; restores the clock if anything paused it.
-        target = start + ticks
-        deadline = time.monotonic() + ticks / 60 / self.speed + 60
-        poll_cap = min(0.05, max(0.01, 0.5 / self.speed))
+        current = self.go_live()  # Idempotent; restores the clock if anything paused it.
+        target = current + ticks
+        ticks_per_second = 60.0 * self.speed
+        deadline = time.monotonic() + ticks / ticks_per_second + 60
         while time.monotonic() < deadline:
+            # Check moderately long waits in bounded chunks, with a short
+            # final poll. The native tick remains the completion criterion.
+            remaining_wall = (target - current) / ticks_per_second
+            time.sleep(min(0.5, max(0.01, remaining_wall)))
             current = self.tick()
             if current >= target:
                 return
-            remaining_wall = (target - current) / (60.0 * self.speed)
-            time.sleep(min(poll_cap, max(0.01, remaining_wall)))
         raise SavedWorldError("live game clock did not advance")
 
 

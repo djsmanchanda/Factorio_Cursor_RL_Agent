@@ -207,7 +207,10 @@ def shortages(results: list[dict], sources: dict | None = None) -> dict[str, int
                     short[item] = max(short[item], missing)
                     if sources is not None:
                         params = r.get("params") or {}
-                        sources.setdefault(item, set()).add(params.get("recipe") or params.get("item"))
+                        product = params.get("recipe") or params.get("item")
+                        if r["operation"] == "steel":
+                            product = "steel-plate"
+                        sources.setdefault(item, set()).add(product)
     return dict(short)
 
 
@@ -232,6 +235,24 @@ def shortage_levels(results: list[dict]) -> dict[str, int]:
                 if missing > 0:
                     levels[item] = max(levels.get(item, 0), int(stock_at.get(item, 0)) + missing)
     return levels
+
+
+def preflight_restock_targets(result: Mapping, projects: Mapping | None) -> dict[str, int]:
+    """The minimum transferable stock implied by a claimant's last failed preflight."""
+    if result.get("code") != "material_shortage":
+        return {}
+    details = result.get("details") or {}
+    targets = {}
+    for item, bill in (details.get("material_allocation") or {}).items():
+        # Use the actual preflight survey. Pre-operation stock can differ after
+        # other work in the same dispatch has consumed or released materials.
+        target = details["required"][item]
+        if projects is not None:
+            for owner, held in bill["foreign_reservations"].items():
+                current = (projects.get(owner, {}).get("reserved") or {}).get(item, 0)
+                target += current - held
+        targets[item] = max(bill["plan_required"], target)
+    return targets
 
 
 def named_prerequisites(results: list[dict]) -> dict[str, dict]:
@@ -1462,7 +1483,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         options.append({"option_id": "op.reserve_steel_seed", "family": "reserve_steel_seed", "product": "steel-plate",
                         "need_id": "stock:steel-plate", "summary": "fence the steel starter's poles",
                         "params": {}, "features": {"goal_need": True}})
-    if not steel_made and stages.get("iron-plate") == "foundation":
+    steel_preflight = preflight_restock_targets(last_all_by_key.get(("steel", None), {}), construction_projects)
+    steel_missing = {item: target - (stock or {}).get(item, 0) for item, target in steel_preflight.items()
+                     if target > (stock or {}).get(item, 0)}
+    if not steel_made and stages.get("iron-plate") == "foundation" and not steel_missing:
         options.append({"option_id": "op.steel", "family": "steel", "product": "steel-plate",
                         "need_id": "stock:steel-plate", "summary": "build the compact steel seed", "params": {},
                         "features": {"goal_need": True, "last_code": codes.get(("steel", None), "new"),
@@ -1522,6 +1546,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         bill_shortages = {item: missing for item, missing in bill_shortages.items()
                           if item not in FLUIDS and (recipes or {}).get(item, {}).get("product_type") != "fluid"}
     levels = shortage_levels(current_materials)
+    if steel_preflight:
+        other_levels = shortage_levels([r for r in current_materials if _key(r) != ("steel", None)])
+        for item in steel_preflight.keys() & bill_shortages.keys():
+            levels[item] = max(steel_preflight[item], other_levels.get(item, 0))
     # The same ghost can appear in several roboports' networks. A single network's
     # gross bill is a lower bound on distinct ghosts; summing the bills can overbuy.
     # Compare that fixed level with global provider stock, the mall operation's scope.

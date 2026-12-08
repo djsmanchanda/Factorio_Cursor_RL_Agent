@@ -7114,17 +7114,16 @@ def refresh_feedstock_chest_caps(
     """
     if not hasattr(client, "command"):
         return
+    lines = live_base.find_assembler_lines(client, surface, force)
     for item in items:
         cap = _feedstock_chest_cap(item)
-        line = live_base.find_line(
-            client, surface, force, item, str(LINE_RECIPES[item]["machine"]), include_ghosts=False,
-        )
-        if cap is None or line is None:
+        positions = lines.get(item)
+        if cap is None or not positions:
             continue
-        names = live_base.entity_names_at(client, surface, line.machine_positions)
+        names = live_base.entity_names_at(client, surface, positions)
         machines = tuple(
             (str(names[position]), position, chest)
-            for position in line.machine_positions
+            for position in positions
             if names.get(position) in live_base.ASSEMBLER_TIERS
             and (chest := _paired_mall_provider(client, surface, [position])) is not None
         )
