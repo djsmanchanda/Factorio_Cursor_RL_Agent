@@ -289,6 +289,19 @@ def repair_existing_ingredient_transport(
         bridge=bridge, force=force,
     )
     if stuck:
+        starved = [p for p, status in stuck if status in {"item_ingredient_shortage", "no_ingredients"}]
+        if len(starved) == len(stuck):
+            try:
+                missing = live_base.machine_input_shortages(client, surface, force, recipe, starved)
+            except (OSError, RuntimeError, ValueError):
+                missing = {}
+            raise WorkStateSignal(
+                f"{recipe} transport awaits ingredient delivery"
+                + (f" ({', '.join(sorted(missing))})" if missing else ""),
+                code="existing_line_repair_wait", classification="intended_difficulty", state="supply_wait",
+                details={"item": recipe, "blocked_inputs": missing, "suppliers": sources, "feeds": feeds,
+                         "machines": [{"position": p, "status": status} for p, status in stuck]},
+            )
         empty = [
             ingredient for ingredient, position in sorted(feeds.items())
             if live_base.chest_contents(client, surface, position).get(ingredient, 0) == 0

@@ -6582,7 +6582,7 @@ def _repair_stalled_line(
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan, *,
     mall_provider: Point | None, upgrade_bootstrap: bool,
 ) -> Point | None:
-    """Bring an existing but idle line back up rather than building a second one."""
+    """Bring an idle line back up and report any remaining wait."""
     existing = plan.existing
     # A stage that exists but is not running is a REPAIR job, not a reason
     # to build a second one. Duplicating instead of repairing is what left
@@ -6595,7 +6595,7 @@ def _repair_stalled_line(
     pre_statuses = live_base.entity_statuses(
         client, surface, existing.machine_positions,
     )
-    if pre_statuses and all(
+    if len(pre_statuses) == len(existing.machine_positions) and all(
         status in {"working", "full_output", "disabled_by_control_behavior"}
         for status in pre_statuses.values()
     ):
@@ -6625,65 +6625,48 @@ def _repair_stalled_line(
         ),
     )
     statuses = live_base.entity_statuses(client, surface, existing.machine_positions)
-    if statuses and all(
-        status == "item_ingredient_shortage" for status in statuses.values()
-    ) and not _mineable(item):
-        # A declared feed chest that is missing or has lost its request group
-        # can never recover by waiting: regenerate the cell's own plan first.
+    starved = {"item_ingredient_shortage", "no_ingredients"}
+    def report_rebuild():
+        raise ProductionPrerequisiteDeferred(
+            f"submitted a rebuild of the existing {item} mall cell",
+            code="existing_line_rebuild_wait", state="constructing",
+            details={"item": item, "position": existing.machine_positions[0]},
+        )
+
+    if statuses and all(status in starved for status in statuses.values()) and not _mineable(item):
         if mall_cell_needs_rebuild(
-            client, surface, item,
-            existing.machine_positions[0], reference_point,
+            client, surface, item, existing.machine_positions[0], reference_point,
         ) and rebuild_incomplete_mall_cell(
             client, bridge, surface, force, item,
             existing.machine_positions[0], reference_point, emit,
         ):
-            return None
-        # Paired mall cells intentionally use a six-tile machine spacing and
-        # requester/provider side-taps. They are valid compact topology, not
-        # the three-tile deterministic belt line reconstructed by
-        # ``repair_existing_ingredient_transport``. Treat the cell as a
-        # supply wait here; attempting line repair is what turned a healthy
-        # mall cell into a terminal geometry error in live runs.
-        if mall_provider is not None:
-            emit(
-                f"  MALL WAIT: existing {item} paired cell is supply-starved; "
-                "keeping its compact requester transport while inputs recover"
-            )
-            return mall_provider
-        if not upgrade_bootstrap:
-            chest = mall_provider or live_base.nearest_container(
-                client, surface, force, existing.machine_positions[-1],
-                names=("passive-provider-chest",),
-            )
-            emit(
-                f"  MALL WAIT: existing {item} cell is supply-starved; "
-                "keeping its current transport while bootstrap production catches up"
-            )
-            return chest or existing.output_position
-        try:
-            repaired = repair_existing_ingredient_transport(
-                client, bridge, surface, force, item, existing.machine_positions,
-                lambda ingredient: ensure_produced(
-                    client, bridge, surface, force, ingredient, reference_point, emit,
-                    upgrade_bootstrap=upgrade_bootstrap,
-                ),
-                emit,
-            )
-        except StuckError as error:
-            # A paired mall cell whose feed infrastructure was never built is
-            # incomplete CONSTRUCTION, not unrepairable geometry: live run 32
-            # died because its advanced-circuit assembler had no requester
-            # chest at all. Regenerate that cell's own declared plan in place
-            # (idempotent) and let the next pass re-survey; anything outside a
-            # declared cell half still fails exactly as before.
-            if rebuild_incomplete_mall_cell(
-                client, bridge, surface, force, item,
-                existing.machine_positions[0], reference_point, emit,
-            ):
-                return None
-            raise
-        if repaired:
-            return None
+            report_rebuild()
+        # Compact requester cells do not have the belt geometry owned by the
+        # transport repair. Keep their transport and report the supply block.
+        if mall_provider is None and upgrade_bootstrap:
+            try:
+                repair_existing_ingredient_transport(
+                    client, bridge, surface, force, item, existing.machine_positions,
+                    lambda ingredient: ensure_produced(
+                        client, bridge, surface, force, ingredient, reference_point, emit,
+                        upgrade_bootstrap=upgrade_bootstrap,
+                    ),
+                    emit,
+                )
+            except StuckError:
+                if rebuild_incomplete_mall_cell(
+                    client, bridge, surface, force, item,
+                    existing.machine_positions[0], reference_point, emit,
+                ):
+                    report_rebuild()
+                raise
+            statuses = live_base.entity_statuses(client, surface, existing.machine_positions)
+    if any(status == "working" for status in statuses.values()) or (
+        len(statuses) == len(existing.machine_positions)
+        and all(status in {"full_output", "disabled_by_control_behavior"} for status in statuses.values())
+    ):
+        return _serve_healthy_line(client, bridge, surface, force, item, reference_point,
+                                   emit, plan, mall_provider, upgrade_bootstrap=upgrade_bootstrap)
     idle = {
         position: status
         for position, status in (statuses or {}).items()
@@ -6701,9 +6684,25 @@ def _repair_stalled_line(
             f"  REPAIR DIAGNOSIS: {item} still has {len(idle)} non-working "
             f"machine(s) after remediation: {sample}"
         )
-        consume_wait(f"{item}#repair_settle")
-        _sleep_wait(5.0)
-    return None
+    try:
+        missing = live_base.machine_input_shortages(
+            client, surface, force, item, [p for p, status in idle.items() if status in starved],
+        )
+    except (OSError, RuntimeError, ValueError):
+        missing = {}
+    powered = not any(status in {"no_power", "low_power", "not_connected_to_electric_network"}
+                      for status in idle.values())
+    raise ProductionPrerequisiteDeferred(
+        f"existing {item} line awaits {'supply or output demand' if powered else 'power'}"
+        + (f" (inputs: {', '.join(sorted(missing))})" if missing else ""),
+        code="existing_line_repair_wait",
+        state="supply_wait" if powered else "power_wait",
+        details={"item": item, "supplier": {"output": mall_provider or existing.output_position,
+                                          "surface": surface, "force": force},
+                 "machines": [{"position": p, "status": statuses.get(p, "unknown")}
+                              for p in existing.machine_positions],
+                 "blocked_inputs": missing},
+    )
 
 
 # Ingredients a mall cell drew from stock while NOTHING was producing them.
@@ -8342,6 +8341,39 @@ def _scoped_loan_inventory(client, surface, force, loan, counter, items):
     return snapshot
 
 
+def _report_starved_loan(client, surface, force, loan, step, counter):
+    """Read the legacy loan's deficit without opting it into scoped transfers."""
+    if counter is None or not hasattr(client, "command"):
+        return
+    if _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
+        return
+    spec = LINE_RECIPES[step.recipe]
+    inputs = {}
+    for item, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
+        try:
+            supply = live_base.loan_cell_input_supply(
+                client, surface, force, loan.requester_position, loan.machine_position,
+                step.recipe, item, counter,
+            )
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if supply is None:
+            continue
+        local, reachable, incoming = supply
+        deficit = math.ceil(amount) - local - incoming
+        if deficit > 0:
+            inputs[item] = {"local": local, "reachable": reachable, "incoming": incoming,
+                            "missing_next_craft": deficit}
+    if inputs:
+        baseline = loan.step_baseline_finished
+        raise _loan_stock_blocker(
+            loan, surface, force, "mall_loan_input_unavailable",
+            f"{step.recipe} needs {', '.join(sorted(inputs))}", inputs=inputs, counter=counter,
+            crafts_done=None if baseline is None else counter - baseline,
+            blocked_inputs={item: row["missing_next_craft"] for item, row in inputs.items()},
+        )
+
+
 def _reconcile_starved_loan(
     client, surface, force, loan, step, counter, transferable, emit,
 ) -> tuple[MallBootstrapLoan, MallBootstrapStep, dict] | None:
@@ -8448,6 +8480,7 @@ def _reconcile_starved_loan(
         "tick": snapshot["tick"], "machine_unit": cell.machine_unit, "requester_unit": cell.requester_unit,
         "network_id": snapshot.get("network_id"), "crafts_done": crafts_done, "remaining_crafts": remaining,
         "inputs": short,
+        "blocked_inputs": {item: row["missing_next_craft"] for item, row in short.items()},
     }
     if exhausted:
         item = exhausted[0]
@@ -9137,6 +9170,8 @@ def _submit_bootstrap_loan(
             after_tick = live_base.game_tick(client)
         except Exception:
             after_tick = None
+        if not scoped_step and after == products_finished:
+            _report_starved_loan(client, surface, force, loan, step, after)
         if poll_seconds <= 0.0 and is_fast_execution():
             if after is not None and products_finished is not None and after > products_finished:
                 _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1

@@ -599,7 +599,7 @@ def test_loan_input_supply_counts_only_delivery_to_its_requester():
     lua.globals().report = commands.append
     lua.execute("""
         local force={}; local inventory={get_item_count=function(_) return 0 end}
-        local point={logistic_network={get_item_count=function(_) return 0 end},
+        point={logistic_network={get_item_count=function(_) return 0 end},
                      targeted_items_deliver={{name='iron-stick',count=8},{name='steel-plate',count=4}}}
         local chest={force=force,get_inventory=function(_) return inventory end,
                      get_logistic_point=function(_) return point end}
@@ -628,6 +628,9 @@ def test_loan_input_supply_counts_only_delivery_to_its_requester():
                                   "other-recipe", "iron-stick", 40) is None
     assert loan_cell_input_supply(client, "nauvis", "player", (36.5, 45.5), (39.5, 45.5),
                                   "big-electric-pole", "iron-stick", 39) is None
+    lua.execute("point.logistic_network=nil; point.targeted_items_deliver=nil")
+    assert loan_cell_input_supply(client, "nauvis", "player", (36.5, 45.5), (39.5, 45.5),
+                                  "big-electric-pole", "iron-stick", 40) == (0, 0, 0)
 
 
 @pytest.fixture

@@ -1350,15 +1350,16 @@ def test_missing_feed_on_a_mall_cell_rebuilds_instead_of_dying(monkeypatch) -> N
         mall_request_multiplier=1,
     )
 
-    result = builder._repair_stalled_line(
-        None, None, "nauvis", "player", "advanced-circuit",
-        (35.0, 21.0), lambda _m: None, plan,
-        mall_provider=None, upgrade_bootstrap=True,
-    )
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as wait:
+        builder._repair_stalled_line(
+            None, None, "nauvis", "player", "advanced-circuit",
+            (35.0, 21.0), lambda _m: None, plan,
+            mall_provider=None, upgrade_bootstrap=True,
+        )
 
     assert raised, "the strict repair must have run before the fallback"
     assert rebuilt == [("advanced-circuit", machine)]
-    assert result is None
+    assert (wait.value.code, wait.value.state) == ("existing_line_rebuild_wait", "constructing")
 
 
 def _covered_drill_ghosts() -> list[dict]:

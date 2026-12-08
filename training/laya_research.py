@@ -472,12 +472,16 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
         key = f"science-line:{item}"
         name = f"op.scale_production.dedicated.{item}.{params['machines']}"
         previous = latest.get(item, {})
+        details = previous.get("details") or {}
+        flow = details.get("flow")
         kept.append({"option_id": name, "family": "scale_production", "product": item,
                      "need_id": key, "params": params,
                      "summary": f"build or reconcile the dedicated {item} line and its physical feeds",
                      "features": {**capacity.get("features", {}), "goal_need": True,
                                   "last_code": previous.get("code", "new"),
-                                  "dedicated_science_line": True}})
+                                  "dedicated_science_line": True},
+                     **({"operation_preview": {"blocked_row": details.get("item"), "flow": flow}}
+                        if flow else {})})
         ids_needed.add(key)
     ids = {o["option_id"] for o in kept}
     needs = []

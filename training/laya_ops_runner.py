@@ -265,39 +265,56 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
     producing_events: dict[str, list[tuple[int, int | None]]] = {}
     for idx, r in enumerate(results):
         latest[_key(r)] = (idx, r)
-        if r.get("ok") is True and r.get("code") == "producing":
-            op = r.get("operation")
-            params = r.get("params") or {}
+        if r.get("ok") is not True:
+            continue
+        op = r.get("operation")
+        params = r.get("params") or {}
+        if r.get("code") == "producing" and op in ("produce", "production_service", "mall_slot", "steel"):
             prod_item = "steel-plate" if op == "steel" else params.get("item")
-            if op in ("produce", "production_service", "mall_slot", "steel") and isinstance(prod_item, str) and prod_item:
-                target_val = params.get("stock_target")
-                producing_events.setdefault(prod_item, []).append(
-                    (idx, int(target_val) if isinstance(target_val, (int, float)) else None),
-                )
+        elif op in ("extend", "foundation", "starter") and r.get("code") == "submitted":
+            prod_item = params.get("recipe")
+        else:
+            continue
+        if isinstance(prod_item, str) and prod_item:
+            target_val = params.get("stock_target")
+            producing_events.setdefault(prod_item, []).append(
+                (idx, int(target_val) if isinstance(target_val, (int, float)) else None),
+            )
     demands: dict[str, dict] = {}
     for key, (idx, r) in latest.items():
-        if r.get("ok") or r.get("code") not in PREREQUISITE_HANDOFF_CODES:
+        if r.get("ok"):
             continue
         details = r.get("details") or {}
-        item = details.get("rung") or details.get("prerequisite")
-        if not isinstance(item, str) or not item or item == key[1]:
-            continue
-        quantity = details.get("required")
-        target = int(quantity) if isinstance(quantity, (int, float)) and quantity > 0 else None
-        capability = target is None or details.get("completion") == "capability"
-        satisfied = any(
-            p_idx > idx and (capability or target is None or p_target is None or p_target >= target)
-            for p_idx, p_target in producing_events.get(item, ())
-        )
-        if satisfied:
-            continue
-        demand = demands.setdefault(item, {"target": 1, "capability": False, "parents": []})
-        demand["target"] = max(demand["target"], target or 1)
-        # A capability rung (a producer must have run) is not closed by stock at its batch target.
-        demand["capability"] |= capability
-        demand["parents"].append(f"{key[0]}:{key[1]}")
-        if r.get("code") == "chemical_rung_required" and isinstance(details.get("ladder_index"), int):
-            demand["ladder_index"] = details["ladder_index"]
+        inputs = details.get("blocked_inputs") or {}
+        requests = dict(inputs) if isinstance(inputs, Mapping) else {}
+        if r.get("code") in PREREQUISITE_HANDOFF_CODES:
+            item = details.get("rung") or details.get("prerequisite")
+            if isinstance(item, str) and item:
+                requests[item] = details.get("required")
+        parent = details.get("target") if isinstance(details.get("target"), str) else None
+        parent = parent or details.get("item") or key[1]
+        for item, quantity in requests.items():
+            if not item or item in {parent, key[1]}:
+                continue
+            target = int(quantity) if isinstance(quantity, (int, float)) and quantity > 0 else None
+            missing = inputs.get(item)
+            supplier_input = type(missing) is int and missing > 0
+            observed_stock = (r.get("blocker_stock") or {}).get(item)
+            if supplier_input and observed_stock is not None:
+                target = max(target or 0, int(observed_stock) + missing)
+            capability = target is None or details.get("completion") == "capability"
+            if any(p_idx > idx and (capability or p_target is None or p_target >= target)
+                   for p_idx, p_target in producing_events.get(item, ())):
+                continue
+            demand = demands.setdefault(item, {"target": 1, "capability": False, "parents": []})
+            demand["target"] = max(demand["target"], target or 1)
+            demand["capability"] |= capability
+            demand["parents"].append(f"{key[0]}:{parent}")
+            if supplier_input:
+                demand["supplier_input"] = True
+                demand["missing"] = max(demand.get("missing", 0), missing)
+            if r.get("code") == "chemical_rung_required" and isinstance(details.get("ladder_index"), int):
+                demand["ladder_index"] = details["ladder_index"]
     return demands
 
 
@@ -910,7 +927,7 @@ def blocker_items(result: Mapping) -> list[str]:
     """Items a refused or deferred outcome names in its own details (what it lacks or waits on)."""
     details = result.get("details") or {}
     items = {details[f] for f in BLOCKER_ITEM_FIELDS if isinstance(details.get(f), str)}
-    for bill in [details.get(f) for f in BLOCKER_BILL_FIELDS] + [(details.get("slot_claim") or {}).get("required")]:
+    for bill in [details.get(f) for f in (*BLOCKER_BILL_FIELDS, "blocked_inputs")] + [(details.get("slot_claim") or {}).get("required")]:
         if isinstance(bill, Mapping):
             items.update(bill)
     return sorted(items)
@@ -1195,16 +1212,20 @@ def add_conversion_input_options(menu: dict, rows: list[dict]) -> None:
 
 
 def add_service_kit_facts(menu: dict, results: list[dict], stock: Mapping[str, int]) -> None:
-    """Expose the last matching construction refusal and whether its short items' network counts changed."""
+    """Expose the last matching service refusal and whether the named inputs have changed."""
     latest = {_key(result): result for result in results if result["operation"] == "production_service"}
     for option in menu["options"]:
         if option["family"] != "production_service":
             continue
-        result = latest.get(_operation_key("production_service", option["params"]))
-        if (not result or result.get("ok") or result.get("params") != option["params"]
-                or result.get("code") != "material_shortage"):
+        key = _operation_key("production_service", option["params"])
+        result = latest.get(key)
+        if not result or result.get("ok") or result.get("params") != option["params"]:
             continue
         details = result.get("details") or {}
+        if blocked := details.get("blocked_inputs"):
+            option["features"].update(blocked_inputs=blocked, waiting=blocker_unchanged(results, key, stock))
+        if result.get("code") != "material_shortage":
+            continue
         available = details.get("available") or {}
         shortfall = {item: int(count) - int(available.get(item, 0))
                      for item, count in (details.get("required") or {}).items()
@@ -1366,6 +1387,11 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     for item, demand in prerequisites.items():
         sources.setdefault(item, set()).update(parent.split(":", 1)[1] for parent in demand["parents"])
     extend_needs = extend_requests(results)
+    for plate in PLATES.keys() & prerequisites.keys():
+        demand = prerequisites[plate]
+        if demand.get("supplier_input"):
+            consumers = [parent.split(":", 1)[1] for parent in demand["parents"]]
+            extend_needs[plate] = sorted(set(extend_needs.get(plate, ())) | set(consumers))
     for tx in (transactions or {}).values():
         if not tx.get("error") and tx.get("target_item"):
             for item in tx.get("missing", {}):
@@ -1449,7 +1475,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                           or (operation == "extend" and reserved_growth_ready))
         for operation in legal:
             features = {"plate_stage": stages.get(plate, "none"), "last_code": codes.get((operation, plate), "new"),
-                        "goal_need": plate in goal,
+                        "goal_need": plate in goal or bool(sources.get(plate, set()) & goal),
                         # The tooling said it waits on bots or coverage: retry after a wait, not at once.
                         "waiting": in_progress(codes.get((operation, plate))),
                         "unchanged_failure": (operation, plate) in stuck}
@@ -1577,8 +1603,9 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             continue
         if enabled_recipes is not None and not enabled_recipes.get(item):
             continue
-        existing = demands.setdefault(item, {**demand, "missing": 0})
-        existing.update(target=max(existing["target"], demand["target"]),
+        missing = demand.get("missing", 0)
+        existing = demands.setdefault(item, {**demand, "missing": missing})
+        existing.update(target=max(existing["target"], demand["target"]), missing=max(existing["missing"], missing),
                         capability=demand["capability"], parents=demand["parents"])
         if "ladder_index" in demand:
             existing["ladder_index"] = demand["ladder_index"]
@@ -1696,6 +1723,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             stuck=stuck_now,
             blocker_unchanged=unchanged_blocker,
         )
+        if mine and (blocked := (mine[-1].get("details") or {}).get("blocked_inputs")):
+            option["features"].update(blocked_inputs=blocked, waiting=unchanged_blocker)
         if option["family"] == "extend" and mine:
             latest = mine[-1]
             details = latest.get("details") or {}
