@@ -1,8 +1,9 @@
 # Path: tests/test_laya_terminal_provider.py | Purpose: Protect terminal-only provider publishing for permanent cells.
 
+import math
 from types import SimpleNamespace
 
-from orchestrator import autonomous_builder as builder, live_base, stage_recovery, stage_transport
+from orchestrator import autonomous_builder as builder, construction_coverage, live_base, stage_recovery, stage_transport
 from orchestrator.material_reservations import plan_material_bill
 from orchestrator.stage_transport import _publish_output_chest
 from planners.belt_bridge import UNDERGROUND_REACH
@@ -23,6 +24,8 @@ def test_six_machine_permanent_cable_reaches_a_single_capped_logistic_provider(m
     source = (-18.5, 0.5)
     client = SimpleNamespace(command=lambda _: "")
     submitted = {}
+    provider_events = []
+    bars = {}
 
     def submit(_c, _b, _s, plan, owner, _emit, **_kw):
         validate_build_plan(plan)
@@ -31,11 +34,43 @@ def test_six_machine_permanent_cable_reaches_a_single_capped_logistic_provider(m
     def occupied(*_):
         return {tile_of(source)}.union(*(builder.planned_footprint_tiles(plan) for plan in submitted.values()))
 
+    def build_layout(authorization, plan):
+        phase = plan["phases"][0]["name"]
+        owner = "conversion_copper-cable" if phase != "configure_bot_built" else phase
+        submit(None, None, None, plan, owner, None)
+        placements = sum(a["action_type"] == "place_ghost" for a in actions(plan))
+        for action in actions(plan):
+            if action["entity"] != "passive-provider-chest":
+                continue
+            point = stage_recovery._point(action)
+            if action["action_type"] == "place_ghost":
+                assert "inventory_limit" not in action
+                provider_events.append(("ghost", point))
+            else:
+                assert action["action_type"] == "configure_entity"
+                assert provider_events[-1] == ("installed", point)
+                limit = action["inventory_limit"]
+                assert limit["name"] == "copper-cable"
+                bars[point] = math.ceil(limit["count"] / 200) + 1
+                provider_events.append(("configured", point))
+        return {"ok": True, "attempted_placements": placements,
+                "succeeded_placements": placements, "placed_ghosts": placements, "placed_entities": 0}
+
+    def construct_provider(_client, _surface, _force, targets, _emit, **_kwargs):
+        point, = (point for name, point in targets if name == "passive-provider-chest")
+        assert provider_events == [("ghost", point)]
+        assert not bars
+        provider_events.append(("installed", point))
+
     for name in ("_power_and_raise_stage", "_diagnose_machines"):
         monkeypatch.setattr(builder, name, lambda *a, **k: None)
-    monkeypatch.setattr(builder, "_submit", submit)
     monkeypatch.setattr(stage_transport, "_submit", submit)
+    for name in ("assert_affordable", "clear_plan_clutter", "relocate_obstructing_poles"):
+        monkeypatch.setattr(construction_coverage, name, lambda *a, **k: None)
+    monkeypatch.setattr(builder, "_ensure_plan_construction_coverage", lambda *_: None)
+    monkeypatch.setattr(construction_coverage, "_await_bot_built_infrastructure", construct_provider)
     monkeypatch.setattr(stage_transport, "_wait_for_ghosts", lambda *a, **kw: 0)
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, keys: dict.fromkeys(keys, "unplaced"))
     monkeypatch.setattr(live_base, "entity_at", lambda _c, _s, point: (
         {"name": "transport-belt", "type": "transport-belt"} if point == source else None
     ))
@@ -45,7 +80,7 @@ def test_six_machine_permanent_cable_reaches_a_single_capped_logistic_provider(m
     monkeypatch.setattr(live_base, "unpowered_entities", lambda *_: [])
 
     result = builder.build_conversion_stage(
-        client, object(), "nauvis", "player", "copper-cable", {"copper-plate": source},
+        client, SimpleNamespace(build_layout=build_layout), "nauvis", "player", "copper-cable", {"copper-plate": source},
         source, lambda _: None, placement_origin=(0, 0), machine_count=6,
         inserter_type="fast-inserter", terminal_provider_only=True, provider_stock_target=600,
     )
@@ -56,10 +91,14 @@ def test_six_machine_permanent_cable_reaches_a_single_capped_logistic_provider(m
     assert bill.get("passive-provider-chest") == 1
     assert not {"steel-chest", "infinity-chest", "requester-chest"} & bill.keys()
     provider, = (a for a in actions(row) if a["entity"] == "passive-provider-chest")
-    assert provider["inventory_limit"] == {
+    assert "inventory_limit" not in provider
+    config, = actions(submitted["configure_bot_built"])
+    assert config["inventory_limit"] == {
         "name": "copper-cable", "count": 600,
         "minimum_stacks_by_group": {"production": 1, "logistics": 1, "intermediate-products": 1},
     }
+    assert provider_events == [(stage, result) for stage in ("ghost", "installed", "configured")]
+    assert bars == {result: 4}
     assert tile_of(result) == tile_of(stage_recovery._point(provider))
     assert all(a["entity"].endswith("belt") for a in actions(route))
     incoming = [*actions(route), *(a for a in actions(row)

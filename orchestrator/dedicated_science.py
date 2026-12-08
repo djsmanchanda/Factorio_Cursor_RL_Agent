@@ -1592,7 +1592,7 @@ def _provider_tap(session, item, row, record):
     owner = f"dedicated_science_provider_{item}"
     target = row["logistic_target"]
     limit = terminal_provider_limit(item, target)
-    hardware = [_ghost("inserter", arm, direction), {**_ghost("passive-provider-chest", chest), "inventory_limit": limit}]
+    hardware = [_ghost("inserter", arm, direction), _ghost("passive-provider-chest", chest)]
     reserved = _exit_tiles(row["ports"]) | _branch_apron_tiles(row) | _district_reserved_tiles(session.bridge)
     reserved.update(tile for a in [*_row_hardware_actions(row), *hardware,
                                    *_expansion_apron_actions(record)] for tile in entity_footprint_tiles(a))
@@ -1600,7 +1600,7 @@ def _provider_tap(session, item, row, record):
     _install(session.client, session.bridge, SURFACE, FORCE, owner, hardware, session.emit, build=True)
     proof = live_base.plan_entity_health(session.client, SURFACE, FORCE, _plan([{"name": owner, "actions": hardware}]))
     inserter, provider = proof["entities"]
-    if (not inserter["found"] or not provider["found"]
+    if (not inserter["found"] or not provider["found"] or provider.get("unit") is None
             or _position_of(inserter.get("pickup_position")) != pickup
             or _position_of(inserter.get("drop_position")) != chest):
         _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
@@ -1722,7 +1722,7 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             requested = max(previous_count, requested)
             use_trunks = getattr(session, "foundation_plate_trunks_enabled", False)
             rates = None
-            required = 0
+            minimum = max(previous_count, 1)
             target = logistic_target if product == item else None
             if use_trunks and product in SHARED_INTERMEDIATES:
                 target = max(target or 0, (row or {}).get("logistic_target", 0))
@@ -1732,12 +1732,15 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                 per_machine = _recipe_rate(product, 1)
                 useful = math.ceil(ROW_BELT_CAPACITY / per_machine - 1e-9)
                 requested = max(previous_count, min(requested, useful), math.ceil(required / per_machine - 1e-9))
+                # Reserve enough output for science. The mall tap can fill
+                # more slowly if the inlet cannot feed an extra machine just
+                # to run its provider inserter at full speed.
+                minimum = max(minimum, math.ceil(sum(rates.values()) / per_machine - 1e-9))
             if use_trunks:
                 for part in spec["ingredients"]:
                     if part not in SHARED_INTERMEDIATES:
                         continue
                     limit = _shared_input_machine_limit(product, part, record)
-                    minimum = max(previous_count, 1, math.ceil(required / _recipe_rate(product, 1) - 1e-9))
                     if limit < minimum:
                         upstream = record["rows"].get(part)
                         _, demand = _shared_demand(part, upstream, record, product,

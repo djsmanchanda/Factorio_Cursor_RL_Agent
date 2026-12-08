@@ -18,10 +18,14 @@ player={name='player'}
 other={name='other'}
 function entity(name, x, y, kind, radius, size, grid)
   local e={name=name,type=kind,position={x=x,y=y},unit_number=#world+1,force=player,
-    prototype={supply_area_distance=radius,electric_energy_source_prototype=kind=='roboport'},
+    prototype={electric_energy_source_prototype=kind=='roboport'},quality={name='normal'},
     bounding_box={left_top={x=x-size,y=y-size},right_bottom={x=x+size,y=y+size}},
     electric_network_id=grid,to_be_deconstructed=function() return false end,
     get_wire_connector=function() return nil end}
+  function e.prototype.get_supply_area_distance(quality)
+    assert(quality==e.quality)
+    return radius
+  end
   world[#world+1]=e
   return e
 end
@@ -47,7 +51,9 @@ rcon={}
 """)
     replies = []
     lua.globals().helpers.json_to_table = lambda raw: lua.table_from(json.loads(raw), recursive=True)
-    lua.globals().helpers.table_to_json = lambda points: json.dumps([list(p.values()) for p in points.values()])
+    lua.globals().helpers.table_to_json = lambda points: json.dumps(
+        [list(p.values()) for p in points.values()] or {}
+    )
     lua.globals().rcon.print = replies.append
 
     def query(_client, chunk):
@@ -76,6 +82,18 @@ entity('medium-electric-pole',119.5,23.5,'electric-pole',3.5,0.35,1)
     assert required() == {(107.5, 23.5)}
     survey.execute("alternate.electric_network_id=1")
     assert required() == set()
+
+
+@pytest.mark.parametrize("raw, expected", [("{}", set()), ("[]", set()), ("[[107.5,23.5]]", {(107.5, 23.5)})])
+def test_cutover_survey_parses_native_power_response(raw, expected):
+    client = SimpleNamespace(command=lambda _: raw)
+    assert live_base.cutover_service_poles(client, "nauvis", "player", []) == expected
+
+
+def test_cutover_survey_refuses_incomplete_native_power_response():
+    client = SimpleNamespace(command=lambda _: '{"error":"survey failed"}')
+    with pytest.raises(live_base.TelemetryError, match="Incomplete refinery cutover power survey"):
+        live_base.cutover_service_poles(client, "nauvis", "player", [])
 
 
 def test_wave12_site_ignores_only_acknowledged_growth_ghosts(survey, monkeypatch):

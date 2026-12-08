@@ -41,6 +41,8 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
         item, legacy, format_recipes, tmp_path, monkeypatch):
     _, inputs, consumers = format_recipes
     logged, installed = [], {}
+    provider_ghosts, bars = {}, {}
+    stack_size = json.loads(CATALOG.read_text())["stack_sizes"][item]
     session = object.__new__(DeterministicSession)
     session.ops_dedicated_science_lines = True
     session.shared_science_feedstocks_enabled = not legacy
@@ -74,10 +76,22 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
 
     def install(plan):
         for a in actions(plan):
+            point = science._position(a)
             if a["action_type"] == "remove_entity":
-                installed.pop(science._position(a))
+                installed.pop(point)
+            elif a["entity"] == "passive-provider-chest":
+                if a["action_type"] == "place_ghost":
+                    assert "inventory_limit" not in a
+                    assert point not in provider_ghosts
+                    provider_ghosts[point] = a
+                else:
+                    assert installed[point]["entity"] == "passive-provider-chest"
+                    assert a["action_type"] == "configure_entity"
+                    assert a["configuration_preconditions"] == {"unit_number": 300}
+                    assert a["inventory_limit"]["name"] == item
+                    bars[point] = math.ceil(a["inventory_limit"]["count"] / stack_size) + 1
             elif a["action_type"] != "configure_entity":
-                installed[science._position(a)] = a
+                installed[point] = a
 
     install(plan)
     assert not any(a["entity"] in {"splitter", "passive-provider-chest"} for a in installed.values())
@@ -106,7 +120,9 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
     monkeypatch.setattr(autonomous_builder, "ensure_produced",
                         lambda *_a, **_k: pytest.fail("a permanent service duplicated the dedicated row"))
     monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, keys: {
-        key: "installed" if installed.get(key[1], {}).get("entity") == key[0] else "unplaced" for key in keys})
+        key: "installed" if installed.get(key[1], {}).get("entity") == key[0] else
+        "pending" if key[0] == "passive-provider-chest" and key[1] in provider_ghosts else "unplaced"
+        for key in keys})
     monkeypatch.setattr(live_base, "entity_signatures_at", signatures)
     monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: {
         t for a in installed.values() for t in science.entity_footprint_tiles(a)})
@@ -140,24 +156,98 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
                 return call()
             except WorkStateSignal as signal:
                 assert signal.state == "constructing", signal
+                if provider_ghosts:
+                    assert not bars
+                    installed.update(provider_ghosts)
+                    provider_ghosts.clear()
         pytest.fail("owned provider did not reconcile")
 
     assert finite_mall.observe(session, item, 20)["reason"] == "dedicated_stock_provider"
     provider = ready(lambda: session._produce(item, 20))
     assert installed[provider]["entity"] == "passive-provider-chest"
+    assert bars == {provider: 2}
     current = science._load(session)["rows"][item]
     assert current["ports"][consumer] == primary
     assert current["science_rates"] == {consumer: reserved}
-    assert sum(p["count"] for p in current["packets"]) == math.ceil(
-        (reserved + science.feeder_rate("inserter")) / per_machine)
+    preferred = math.ceil((reserved + science.feeder_rate("inserter")) / per_machine)
+    assert sum(p["count"] for p in current["packets"]) == (2 if item == "electronic-circuit" else preferred)
     if not legacy:
         assert next(a for a in installed.values() if a["entity"] == "splitter")["output_priority"] == "right"
-    result = ready(lambda: finite_mall.execute(session, item=item, stock_target=30))
+    larger_target = stack_size + 1
+    result = ready(lambda: finite_mall.execute(session, item=item, stock_target=larger_target))
     assert result["details"]["provider"] == provider
-    assert result["details"]["provider_stock_target"] == 30
+    assert result["details"]["provider_stock_target"] == larger_target
     assert result["details"]["science_reserved_per_second"] == reserved
-    assert session._production_service(item, stock_target=30, minimum_machines=1) == provider
+    assert session._production_service(item, stock_target=larger_target, minimum_machines=1) == provider
     assert sum(a["entity"] == "passive-provider-chest" for a in installed.values()) == 1
     limits = [a["inventory_limit"]["count"] for entry in logged for a in actions(entry["plan"])
               if a["entity"] == "passive-provider-chest" and "inventory_limit" in a]
-    assert limits[0] == 20 and limits[-1] == 30
+    assert limits == [20, larger_target]
+    assert bars == {provider: 3}
+
+
+@pytest.mark.parametrize(("variant", "cable_provider"), [
+    ("incremental-lab-feeds", 0),  # control
+    ("sequential-packs", 0),
+    ("seq-shared", 0),
+    ("seq-shared", 40),
+])
+def test_wave13_stock_request_reserves_science_within_the_single_cable_lane(
+        variant, cable_provider, format_recipes, tmp_path, monkeypatch):
+    cable, circuit = "copper-cable", "electronic-circuit"
+    variants = CATALOG.parents[2] / "docs/rl/laya_variants"
+    settings = json.loads((variants / f"ops-dedicated-science-{variant}.json").read_text())["settings"]
+    session = object.__new__(DeterministicSession)
+    session.ops_dedicated_science_lines = settings["ops_dedicated_science_lines"]
+    session.shared_science_feedstocks_enabled = settings.get("ops_shared_science_feedstocks", False)
+    session.script_output = tmp_path
+    session.client = None
+    session.emit = lambda _: None
+    session.reference_point = (0, 0)
+    session.episode_id = "wave13-replay"
+    session.bridge = SimpleNamespace(export_recipe_catalog=lambda **_: CATALOG)
+
+    copper_port, iron_port, cable_port = [1.5, 2.5, "east"], [4.5, 5.5, "east"], [73.5, 31.5, "west"]
+    cable_row = {"packets": [{"count": 1}, {"count": 3}], "sources": {"copper-plate": copper_port},
+                 "ports": {circuit: cable_port, "advanced-circuit": [75.5, 32.5, "south"]}}
+    if cable_provider:
+        cable_row.update(logistic_target=cable_provider,
+                         science_rates={"advanced-circuit": 1 / 3, circuit: 6.0})
+    circuit_row = {"packets": [{"count": 1}], "sources": {"iron-plate": iron_port, cable: cable_port},
+                   "ports": {"advanced-circuit": [78.5, 46.5, "south"], "inserter": [75.5, 46.5, "south"],
+                             "productivity-module": [73.5, 45.5, "west"]}}
+    record = {"rows": {cable: cable_row, circuit: circuit_row}}
+    circuits, preferred = science._shared_demand(circuit, circuit_row, record, None, None, 4)
+    assert sum(circuits.values()) == pytest.approx(4 / 3)
+    assert math.ceil(preferred / science._recipe_rate(circuit, 1)) == 3
+    _, failed = science._shared_demand(cable, cable_row, record, circuit, science._recipe_rate(circuit, 3, cable),
+                                     cable_provider)
+    assert failed == pytest.approx(9 + 1 / 3 + (science.feeder_rate("inserter") if cable_provider else 0))
+
+    def build(_session, item, row, _sources, _consumers, wanted, _record, **_kwargs):
+        assert item == circuit and wanted == 2
+        row["packets"].append({"count": 1})
+
+    def feed(_client, _bridge, _surface, _force, part, *_args, **kwargs):
+        assert kwargs.get("shared", False) == session.shared_science_feedstocks_enabled
+        return {"copper-plate": copper_port, "iron-plate": iron_port}[part]
+
+    provider = (11.5, 12.5)
+    monkeypatch.setattr(science, "_load", lambda _: record)
+    monkeypatch.setattr(science, "_save", lambda *_: None)
+    monkeypatch.setattr(science, "_build_packet", build)
+    monkeypatch.setattr(science, "_reconcile", lambda *_: None)
+    monkeypatch.setattr(science, "_observe", lambda *_: {
+        "reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1})
+    monkeypatch.setattr(science, "_consumer_port", lambda _s, _i, row, _r, product: row["ports"][product])
+    monkeypatch.setattr(science, "_provider_tap", lambda *_: provider)
+    monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", feed)
+
+    # The stock request was op.produce.electronic-circuit on all three arms.
+    assert session._produce(circuit, 4) == provider
+    assert session._produce(circuit, 4) == provider
+    assert sum(p["count"] for p in circuit_row["packets"]) == 2
+    assert circuit_row["science_rates"] == circuits
+    assert cable_row["science_rates"][circuit] == 6.0
+    _, admitted = science._shared_demand(cable, cable_row, record, None, None, cable_provider)
+    assert admitted < science.ROW_BELT_CAPACITY
