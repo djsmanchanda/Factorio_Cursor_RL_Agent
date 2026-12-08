@@ -892,7 +892,8 @@ def _plan_belt_transport(
         # Try exporting on a free side, leaving the live tap and belt intact.
         if (
             not use_chest_source and belt_source is not None
-            and not destination_is_belt and planned_belt_source is None
+            and (not destination_is_belt or allow_chest_source_to_belt)
+            and planned_belt_source is None
         ):
             provider = live_base.entity_at(client, surface, source_position)
             if provider and provider.get("force") == force and provider.get("type") in {
@@ -903,6 +904,9 @@ def _plan_belt_transport(
                         client, surface, force, ingredient, source_position, feed_position,
                         reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
                         additional_blocked=additional_blocked,
+                        destination_is_belt=destination_is_belt,
+                        destination_belt_direction=destination_belt_direction,
+                        allow_chest_source_to_belt=allow_chest_source_to_belt,
                         reserved_transport_belts=reserved_transport_belts,
                         required_belt_type=required_belt_type,
                         defer_required_tier_affordability=defer_required_tier_affordability,
@@ -1151,9 +1155,8 @@ def _swap_infinity_chests(
             if action.get("entity") == "infinity-chest":
                 ingredient = action.pop("infinity_filter")
                 if modes.get(ingredient) == "belt":
-                    # Chest-free contract: a belt feed may only land in a plain
-                    # chest. Turning it into a requester reintroduces the
-                    # unproducible logistic bill the caller asked to avoid.
+                    # Chest-backed belt feeds use a plain chest to keep their
+                    # construction bill independent of requester technology.
                     action["entity"] = "steel-chest"
                 else:
                     action["entity"] = "requester-chest"
@@ -1205,16 +1208,16 @@ def _direct_single_belt_feed(
         key=lambda point: point[0] * vector[0] + point[1] * vector[1],
     )
 
-def _publish_output_chest(plan: dict, limit: int | None = None) -> None:
+def _publish_output_chest(
+    plan: dict, limit: int | None = None, *, inventory_limit: dict | None = None,
+) -> None:
     """Make a stage's collection chest a passive provider, so its product is
     visible to the logistic network and can be requested by downstream stages
     (and by construction bots for building material).
 
     ``limit`` publishes only the first N chests, which are the terminal
-    collectors in planner order. Throughput collectors beyond the terminal one
-    stay plain steel: they still buffer output, but they no longer add a
-    passive provider to the construction bill. A permanent cell that needs
-    5-12 free providers to exist is not buildable while the base owns 2-3.
+    collectors in planner order. The caller chooses which collectors exist
+    and can set a stock bar on the published provider.
     """
     published = 0
     for phase in plan["phases"]:
@@ -1224,6 +1227,8 @@ def _publish_output_chest(plan: dict, limit: int | None = None) -> None:
             if limit is not None and published >= limit:
                 continue
             action["entity"] = "passive-provider-chest"
+            if inventory_limit is not None:
+                action["inventory_limit"] = dict(inventory_limit)
             published += 1
 
 

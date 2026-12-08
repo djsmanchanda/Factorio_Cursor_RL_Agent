@@ -1209,3 +1209,7 @@ Seed 204110 delivered four each of red, green and blue. Rail steel stalled when 
 ## 2026-12-08 18:14 IST — Wave 9 science routes and standing circuit supply
 
 Blue and purple row links now use bounded corridor reachability and can turn into a clear inlet. Wave 9 retained the search-limit outcomes, while the offline fixtures reproduce the cap on both sealed and routable geometry. Circuit repair had delivered just three cable per pass and then reported its earlier shortage. It now fills against the live requester window and reports delivery pending consumption. Focused tests passed 154 of 154 and the fast gate passed 2,218 with two skips, both exit 0. Native route placement and sustained crafting require a later disposable Python freeze.
+
+## 2026-12-08 21:53 IST — Phase B conversion and science belts
+
+Permanent single-input conversion rows use a direct belt inlet and, when requested, one capped terminal provider. Fresh dedicated science rows reserve taps on a straight trunk and install a splitter when an additional consumer connects. Offline replays verify the six-machine cable path and preserve science outlets through branch construction, restart and growth. Native delivery requires a future disposable Python freeze.

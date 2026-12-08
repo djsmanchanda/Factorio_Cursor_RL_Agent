@@ -373,3 +373,21 @@ def test_belt_feed_requires_live_loader_and_paired_underground_path():
     assert requester_status() == "awaiting_delivery"
     lua.execute("point.targeted_items_deliver={{name='advanced-circuit',count=3}}")
     assert requester_status() == "delivering"
+
+    lua.execute("""
+        target.name='transport-belt';target.type='transport-belt'
+        target.belt_neighbours={inputs={finish}}
+        target.get_transport_line=function()
+            return {get_item_count=function() return 2 end}
+        end
+    """)
+    direct_route = [a for a in route if a["position"]["x"] != 6.5]
+
+    def direct_read():
+        return recovery._feed_readback(
+            client, "nauvis", "player", INPUTS[0], (7.5, 0.5), "transport-belt", direct_route,
+        )
+
+    assert direct_read()["connected"] and direct_read()["local_count"] == 4
+    lua.execute("target.belt_neighbours.inputs={}")
+    assert not direct_read()["loader"] and not direct_read()["connected"]

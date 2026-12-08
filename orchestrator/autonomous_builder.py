@@ -4779,8 +4779,9 @@ def _top_up_solar_generation(
 def _conversion_origin(
     client: RconClient, surface: str, force: str, recipe: str,
     planner: LocalLayoutPlanner, machine_count: int, reference_point: Point,
-    placement_origin: Point | None, width: int, belt_type: str,
+    placement_origin: Point | None, belt_type: str,
     inserter_type: str, flow_direction: str, emit: Callable[[str], None],
+    *, layout_options: dict,
 ) -> tuple[float, float]:
     """Find clear ground for this line, or take the origin the caller fixed."""
     if placement_origin is None:
@@ -4794,7 +4795,7 @@ def _conversion_origin(
         probe = planner.generate_line_layout(
             recipe, machine_count, 0, 0,
             belt_type=belt_type, inserter_type=inserter_type,
-            feed_style="chest", terminal_collector=True,
+            **layout_options,
             flow_direction=flow_direction,
         )
         spots = [
@@ -4826,6 +4827,7 @@ def _conversion_feed_plan(
     allow_logistic_inputs: bool, max_belt_route_tiles: int | None,
     direct_sideload_feeds: Mapping[str, tuple[Point, str]] | None = None,
     force_belt_inputs: bool = False,
+    allow_chest_source_to_belt: bool = False,
     required_route_belt_type: str | None = None,
 ) -> tuple[dict, dict, dict, bool]:
     """Decide how each ingredient reaches this line, and preflight the routes.
@@ -4855,12 +4857,11 @@ def _conversion_feed_plan(
     for ingredient in direct_sideload_feeds:
         modes[ingredient] = "belt"
     direct_belt_input = (
-        recipe in {"iron-plate", "copper-plate", "steel-plate"}
+        not direct_sideload_feeds
+        and recipe in {"iron-plate", "copper-plate", "steel-plate"}
         and len(modes) == 1
         and next(iter(modes.values())) == "belt"
     )
-    if direct_belt_input:
-        modes[next(iter(modes))] = "belt"
     if direct_belt_input:
         ingredient = next(iter(modes))
         feed_positions = {
@@ -4893,7 +4894,7 @@ def _conversion_feed_plan(
                 destination_belt_direction=direct_sideload_feeds.get(
                     ingredient, (None, flow_direction),
                 )[1],
-                allow_chest_source_to_belt=(recipe == "steel-plate"),
+                allow_chest_source_to_belt=allow_chest_source_to_belt or recipe == "steel-plate",
                 required_belt_type=required_route_belt_type,
                 defer_required_tier_affordability=required_route_belt_type is not None,
             )
@@ -4910,6 +4911,7 @@ def _direct_sideload_feeds(
     plan: dict, recipe: str, machine_count: int, ox: float, oy: float,
     inserter_type: str, ingredients: frozenset[str],
     full_bus_ingredients: frozenset[str] = frozenset(),
+    flow_direction: str = "east",
 ) -> dict[str, tuple[Point, str]]:
     """Expose selected sideload feeder ends as continuous belt inputs.
 
@@ -4942,7 +4944,10 @@ def _direct_sideload_feeds(
             belt_west = layout_planner._belt_west(
                 recipe, machine_count, "sideload", inserter_type, False,
             )
-            endpoints[ingredient] = ((ox + belt_west + 0.5, oy + 0.5), "east")
+            inlet_x = belt_west + 0.5
+            if flow_direction == "west":
+                inlet_x = machine_count * 3 - inlet_x
+            endpoints[ingredient] = ((ox + inlet_x, oy + 0.5), flow_direction)
         elif index == 0:
             # The north feeder flows south; enter at its northern tail.
             endpoints[ingredient] = (
@@ -5152,6 +5157,7 @@ def _connect_stage_feeds(
     max_belt_route_tiles: int | None, direct_belt_input: bool,
     destination_belt_direction: str,
     direct_sideload_feeds: Mapping[str, tuple[Point, str]] | None = None,
+    allow_chest_source_to_belt: bool = False,
 ) -> None:
     """Run each ingredient in, then confirm the machines are actually fed."""
     feed_delay = 0.0
@@ -5184,7 +5190,7 @@ def _connect_stage_feeds(
                 destination_belt_direction=direct_sideload_feeds.get(
                     ingredient, (None, destination_belt_direction),
                 )[1],
-                allow_chest_source_to_belt=(recipe == "steel-plate"),
+                allow_chest_source_to_belt=allow_chest_source_to_belt or recipe == "steel-plate",
             ),
         )
     # A stage cannot possibly run before its first ingredient physically
@@ -5925,6 +5931,7 @@ def build_conversion_stage(
     inserter_type: str | None = None,
     allow_logistic_inputs: bool = False,
     terminal_provider_only: bool = False,
+    provider_stock_target: int | None = None,
     force_belt_inputs: bool = False,
     flow_direction: str = "east",
     side_tap_output: bool = False,
@@ -5932,30 +5939,26 @@ def build_conversion_stage(
     full_bus_ingredients: frozenset[str] = frozenset(),
     required_route_belt_type: str | None = None,
 ) -> Point:
-    """Assemble `recipe` from its (already-producing) ingredients. Bridges each
-    ingredient's real upstream output chest to this stage's real feed chest
-    with a belt+inserter pair, using whichever side faces the source."""
-    width = machine_count * 3
+    """Build a conversion row and connect its declared upstream sources."""
     if inserter_type is None:
         inserter_type = _stage_inserter_type(
             client, surface, force, recipe, machine_count, belt_type,
             flow_direction, emit,
         )
-    planner = LocalLayoutPlanner()
-    ox, oy = _conversion_origin(
-        client, surface, force, recipe, planner, machine_count,
-        reference_point, placement_origin, width, belt_type, inserter_type,
-        flow_direction, emit,
+    ingredients = frozenset(LINE_RECIPES[recipe]["ingredients"])
+    # Plate conversions already own a direct inlet and their starter power geometry.
+    allow_chest_export = (
+        terminal_provider_only and len(ingredients) == 1
+        and recipe not in {"iron-plate", "copper-plate", "steel-plate"}
     )
-    emit(f"conversion stage for {recipe}: building at ({ox},{oy})")
-    if direct_sideload_ingredients and flow_direction != "east":
+    if allow_chest_export:
+        direct_sideload_ingredients = full_bus_ingredients = ingredients
+    if direct_sideload_ingredients - full_bus_ingredients and flow_direction != "east":
         raise ValueError("direct sideload conversion stages currently require east flow")
     if not direct_sideload_ingredients:
         feed_style = "chest"
     else:
-        unknown = direct_sideload_ingredients.difference(
-            LINE_RECIPES[recipe]["ingredients"],
-        )
+        unknown = direct_sideload_ingredients - ingredients
         if unknown:
             raise ValueError(f"{recipe} has no direct sideload ingredient(s): {sorted(unknown)}")
         feed_style = "sideload"
@@ -5965,16 +5968,28 @@ def build_conversion_stage(
         recipe == "steel-plate"
         and machine_count == STEEL_BASELINE_FURNACES
     )
+    layout_options = {
+        "feed_style": feed_style,
+        "direct_bus_ingredients": full_bus_ingredients,
+        "terminal_collector": True,
+        "terminal_collector_only": terminal_provider_only,
+    }
+    planner = LocalLayoutPlanner()
+    ox, oy = _conversion_origin(
+        client, surface, force, recipe, planner, machine_count,
+        reference_point, placement_origin, belt_type, inserter_type,
+        flow_direction, emit, layout_options=layout_options,
+    )
+    emit(f"conversion stage for {recipe}: building at ({ox},{oy})")
     plan = planner.generate_line_layout(
         recipe, machine_count, ox, oy,
         belt_type=belt_type, inserter_type=inserter_type,
-        feed_style=feed_style, terminal_collector=True,
-        direct_bus_ingredients=full_bus_ingredients,
         flow_direction=flow_direction,
+        **layout_options,
     )
     direct_sideload_feeds = _direct_sideload_feeds(
         plan, recipe, machine_count, ox, oy, inserter_type,
-        direct_sideload_ingredients, full_bus_ingredients,
+        direct_sideload_ingredients, full_bus_ingredients, flow_direction,
     )
     plan = strip_local_power(plan, remove_substations=False)
     output_position = (
@@ -6002,9 +6017,18 @@ def build_conversion_stage(
             )
         elif power_anchor == "substation":
             emit("  STEEL STARTER POWER: using the stocked substation; no new pole recipe required")
+    provider_limit = None
+    if terminal_provider_only and not zero_provider:
+        provider_limit = {
+            "name": recipe,
+            "count": max(1, provider_stock_target if provider_stock_target is not None
+                         else math.ceil(60 * output_per_machine(recipe) * machine_count)),
+            "minimum_stacks_by_group": dict.fromkeys(("production", "logistics", "intermediate-products"), 1),
+        }
     _publish_output_chest(
         plan,
         limit=0 if zero_provider else (1 if terminal_provider_only else None),
+        inventory_limit=provider_limit,
     )
     modes, feed_positions, preflighted, direct_belt_input = _conversion_feed_plan(
         client, bridge, surface, force, recipe, plan, ingredient_sources,
@@ -6012,6 +6036,7 @@ def build_conversion_stage(
         allow_logistic_inputs=allow_logistic_inputs,
         max_belt_route_tiles=max_belt_route_tiles,
         force_belt_inputs=force_belt_inputs,
+        allow_chest_source_to_belt=allow_chest_export,
         direct_sideload_feeds=direct_sideload_feeds,
         required_route_belt_type=required_route_belt_type,
     )
@@ -6057,6 +6082,7 @@ def build_conversion_stage(
         direct_belt_input=direct_belt_input,
         destination_belt_direction=flow_direction,
         direct_sideload_feeds=direct_sideload_feeds,
+        allow_chest_source_to_belt=allow_chest_export,
     )
     return output_position
 
@@ -11405,6 +11431,7 @@ def _build_assembled_stage(
             client, bridge, surface, force, item, sources, reference_point, emit,
             allow_logistic_inputs=not upgrade_bootstrap,
             terminal_provider_only=upgrade_bootstrap,
+            provider_stock_target=stock_gate_target,
             force_belt_inputs=upgrade_bootstrap,
             # The service sized this cell (minimum_machines); the conversion
             # default of 2 silently doubled it. C86c's PM consumer billed 4

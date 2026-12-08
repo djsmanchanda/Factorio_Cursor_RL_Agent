@@ -280,15 +280,34 @@ def test_both_belt_ends_produce_a_belt_to_belt_bridge() -> None:
     assert "bridge_belt_to_belt(" in _ROUTE
 
 
-def test_only_declared_conversion_feeds_may_drain_a_chest_into_a_belt() -> None:
-    survey = inspect.getsource(stage_transport._survey_belt_route)
-    conversion = inspect.getsource(builder._conversion_feed_plan)
-    connect = inspect.getsource(builder._connect_stage_feeds)
+def test_only_declared_conversion_feeds_may_drain_a_chest_into_a_belt(monkeypatch) -> None:
+    from planners.local_layout_planner import LocalLayoutPlanner
 
-    assert "and not allow_chest_source_to_belt" in survey
-    assert 'allow_chest_source_to_belt=(recipe == "steel-plate")' in conversion
-    assert 'allow_chest_source_to_belt=(recipe == "steel-plate")' in connect
-    assert "bridge_chest_to_belt(" in _ROUTE
+    surveyed, built = [], []
+    monkeypatch.setattr(builder, "preflight_ingredient_transport",
+                        lambda *a, **kw: surveyed.append(kw["allow_chest_source_to_belt"]))
+    monkeypatch.setattr(builder, "ensure_ingredient_transport",
+                        lambda *a, **kw: built.append(kw["allow_chest_source_to_belt"]) or 0)
+    monkeypatch.setattr(builder, "_diagnose_machines", lambda *a, **kw: None)
+    emit = lambda _: None
+    for recipe, ingredient, allowed in (
+        ("steel-plate", "iron-plate", False),
+        ("copper-cable", "copper-plate", False),
+        ("copper-cable", "copper-plate", True),
+    ):
+        plan = LocalLayoutPlanner().generate_line_layout(recipe, 1)
+        sources = {ingredient: (20.5, 0.5)}
+        modes, feeds, routes, direct = builder._conversion_feed_plan(
+            None, None, "nauvis", "player", recipe, plan, sources, 1, "transport-belt", "east", emit,
+            allow_logistic_inputs=False, max_belt_route_tiles=50, force_belt_inputs=True,
+            allow_chest_source_to_belt=allowed,
+        )
+        builder._connect_stage_feeds(
+            None, None, "nauvis", "player", recipe, feeds, sources, modes, routes, [],
+            1, "transport-belt", "fast-inserter", emit, max_belt_route_tiles=50,
+            direct_belt_input=direct, destination_belt_direction="east", allow_chest_source_to_belt=allowed,
+        )
+    assert surveyed == built == [True, False, True]
 
 
 def test_a_chest_destination_still_gets_its_inserter() -> None:

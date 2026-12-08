@@ -47,6 +47,7 @@ class LineLayoutMixin:
         chained_ingredients: "set | list | None" = None,
         terminal_collector: bool = True,
         flow_direction: str = "east",
+        terminal_collector_only: bool = False,
     ) -> dict:
         """Deterministic single-recipe production line.
 
@@ -266,9 +267,9 @@ class LineLayoutMixin:
         # Collectors scale with output demand just like feeders; extras drain
         # from the south side of the output belt into their own chests.
         extra_collectors = max(0, -(-int(crafts_per_second * spec["product_amount"] * FEED_HEADROOM * 100) // int(feed_rate * 100)) - 1)
-        if three_input and extra_collectors:
+        if three_input and extra_collectors and not terminal_collector_only:
             raise ValueError("Advanced-circuit auxiliary corridor reserves the south collector rows")
-        for i in range(extra_collectors if terminal_collector else 0):
+        for i in range(extra_collectors if terminal_collector and not terminal_collector_only else 0):
             x = length - 1.5 - 2 * i
             scaffolding.extend([
                 {"action_type": "place_entity", "entity": inserter_type,
