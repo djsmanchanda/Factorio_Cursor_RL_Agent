@@ -122,21 +122,31 @@ def _files(path: Path, role: str) -> list[Path]:
 def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
     from orchestrator.operation_invocations import plan_sha256
     from planners.plan_validation import validate_build_plan
-    from planners.research_labs import LAB_PACKET_MAX
+    from planners.research_labs import LAB_PACKET_MAX, grid_transport_targets, validate_lab_grid_site
 
     record = json.loads(data)
-    if not isinstance(record, dict) or set(record) != {"baseline_labs", "packets"}:
+    if not isinstance(record, dict):
         raise ValueError("Invalid owned research lab record")
+    versioned = dedicated and "grid" in record
+    if set(record) != ({"baseline_labs", "packets", "grid"} if versioned else {"baseline_labs", "packets"}):
+        raise ValueError("Invalid owned research lab record fields")
     baseline, packets = record["baseline_labs"], record["packets"]
     if type(baseline) is not int or baseline < 0 or not isinstance(packets, list):
         raise ValueError("Invalid owned research lab baseline or packets")
+    grid = record.get("grid")
+    limit = LAB_PACKET_MAX
+    if versioned:
+        validate_lab_grid_site(grid)
+        if len(packets) > 1:
+            raise ValueError("Expected one commissioning prefix for the owned lab grid")
+        limit = grid["rows"] * grid["columns"]
     prefix = "belt_research_labs" if dedicated else "research_labs"
     committed = 0
     for index, packet in enumerate(packets):
         if not isinstance(packet, dict):
             raise ValueError("Invalid owned research lab packet")
         count, plan = packet.get("count"), packet.get("plan")
-        if (type(count) is not int or not 1 <= count <= LAB_PACKET_MAX
+        if (type(count) is not int or not 1 <= count <= limit
                 or packet.get("id") != f"{prefix}_{committed}"
                 or type(packet.get("complete", False)) is not bool
                 or not isinstance(plan, dict)
@@ -146,7 +156,11 @@ def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
         phases = plan["phases"]
         actions = [action for phase in phases for action in phase["actions"]]
         allowed_keys = {"id", "count", "plan", "complete", "construction_ack", "coverage_target"}
-        if dedicated:
+        if versioned:
+            if set(packet) - (allowed_keys | {"sources"}):
+                raise ValueError("Invalid chained lab packet fields")
+            grid_transport_targets(packet, grid)
+        elif dedicated:
             if set(packet) - (allowed_keys | {"origin", "sources", "side_feeds"}):
                 raise ValueError("Invalid belt-fed lab packet fields")
             from planners.research_labs import validate_belt_lab_packet

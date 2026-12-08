@@ -75,8 +75,9 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
     monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set(blocker))
     def site(_c, _s, near, width, height, **kwargs):
         sites.append(near)
-        assert (width, height) == ((3, 9) if path.exists() else (11, 9))
-        return dict.fromkeys(near, (9, 0) if path.exists() else (-2, 0))
+        extending = bool(json.loads(path.read_text())["packets"])
+        assert (width, height) == ((3, 9) if extending else (11, 9))
+        return dict.fromkeys(near, (9, 0) if extending else (-2, 0))
     monkeypatch.setattr(live_base, "find_clear_areas", site)
     states = {}
     monkeypatch.setattr(live_base, "construction_entity_states",
@@ -116,14 +117,16 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
                               reference_point=(0, 0), emit=lambda _: None, ops_dedicated_science_lines=True)
     assert ops.observe_owned_belt_labs(session, PACKS) == {"state": "unowned"}
     assert ops.build_labs(session, count=1, packs=PACKS)["code"] == "research_lab_unowned"
+    restored_row_record = json.dumps({"baseline_labs": 1, "packets": []})
+    path.write_text(restored_row_record)
     with pytest.raises(WorkStateSignal, match="verified"):
         ops.build_labs(session, count=4, packs=PACKS)
-    assert not sites and not plans and not path.exists()
+    assert not sites and not plans and path.read_text() == restored_row_record
     missing_pack = None
     blocker.add((1, 4))
     with pytest.raises(WorkStateSignal, match="occupied"):
         ops.build_labs(session, count=4, packs=PACKS)
-    assert not plans and not path.exists()
+    assert not plans and path.read_text() == restored_row_record
     blocker.clear()
     with pytest.raises(MaterialShortage):
         ops.build_labs(session, count=4, packs=PACKS)

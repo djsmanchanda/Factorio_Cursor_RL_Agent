@@ -487,9 +487,153 @@ def _route_lab_approaches(client, packet, previous, sources, origin, side_feeds,
     return updated
 
 
+def _lab_baseline(bridge):
+    baseline = 0
+    if callable(getattr(bridge, "science_status", None)):
+        status = load_json(bridge.science_status("nauvis", "player"))
+        identity = report_identity(status)
+        if (identity["surface"], identity["force"]) != ("nauvis", "player"):
+            raise ValueError("lab baseline scope mismatch")
+        baseline = status["labs"]["total"]
+        if type(baseline) is not int or baseline < 0:
+            raise ValueError("lab baseline unavailable")
+    return baseline
+
+
+def _save_lab_record(path, record):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, sort_keys=True))
+    temporary.replace(path)
+
+
+def _grid_external_reservations(session):
+    from orchestrator.mall_builder import mall_grid_reserved_tiles, _reserved_district_tiles
+    from orchestrator.power_district import load_reserved_tiles
+    from orchestrator.science_feedstocks import owned_feedstock_power_tiles
+
+    bridge = session.bridge
+    output = getattr(bridge, "script_output", None)
+    return (
+        mall_grid_reserved_tiles(session.reference_point)
+        | _reserved_district_tiles("nauvis", "player", include_labs=False)
+        | (load_reserved_tiles(output) if output is not None else set())
+        | owned_feedstock_power_tiles(bridge, "nauvis", "player")
+    )
+
+
+def reserve_belt_lab_grid(session, *, dimensions=None, path=None, baseline=None):
+    """Reserve the whole lab district before producers and mall cells take land."""
+    from orchestrator import autonomous_builder as ab
+    from orchestrator.dedicated_science import _transport_conflict, owned_science_layout_tiles
+    from planners.research_labs import DEFAULT_LAB_GRID, lab_grid_reserved_tiles, lab_grid_site
+
+    if path is None:
+        ledger = ab._MATERIAL_RESERVATION_LEDGER
+        if ledger is None:
+            raise ValueError("lab reservation requires an owned episode ledger")
+        path = ledger.path.with_suffix(".belt-research-labs.json")
+    if path.exists():
+        record = _read_belt_lab_record(path)
+        grid = record.get("grid") or {}
+        if dimensions is not None and tuple(dimensions) != (grid.get("rows"), grid.get("columns")):
+            raise ValueError("Requested lab grid dimensions differ from the owned site")
+        return record
+    rows, columns = DEFAULT_LAB_GRID if dimensions is None else dimensions
+    relative = lab_grid_reserved_tiles(lab_grid_site(rows=rows, columns=columns))
+    xs, ys = zip(*relative)
+    left, top = min(xs), min(ys)
+    width, height = max(xs) - left + 1, max(ys) - top + 1
+    x, y = map(round, session.reference_point)
+    center = x - width // 2, y - height // 2
+    anchors = [center, *((center[0] + dx * width, center[1] + dy * height)
+                         for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)))]
+    reserved = _grid_external_reservations(session)
+    if getattr(session, "episode_id", None) and getattr(session, "script_output", None):
+        reserved |= owned_science_layout_tiles(session)
+    sites = live_base.find_clear_areas(
+        session.client, "nauvis", anchors, width, height,
+        avoid_all_resources=True, reserved_tiles=reserved,
+        footprint={(x - left, y - top) for x, y in relative},
+    )
+    for sx, sy in dict.fromkeys(site for site in sites.values() if site is not None):
+        grid = lab_grid_site((round(sx) - left, round(sy) - top), rows=rows, columns=columns)
+        if _transport_conflict(session.client, lab_grid_reserved_tiles(grid)):
+            continue
+        record = {"grid": grid, "baseline_labs": _lab_baseline(session.bridge) if baseline is None else baseline,
+                  "packets": []}
+        _save_lab_record(path, record)
+        return record
+    raise WorkStateSignal("No clear lab grid and belt approach footprint", code="research_lab_site_wait",
+                          state="planned", classification="intended_difficulty")
+
+
+def owned_lab_reservation_tiles(surface, force):
+    """Return the scoped geometric claim, including unbuilt lab and belt tiles."""
+    from orchestrator import autonomous_builder as ab
+    from planners.plan_validation import actions, entity_footprint_tiles
+    from planners.research_labs import lab_grid_reserved_tiles
+
+    ledger = ab._MATERIAL_RESERVATION_LEDGER
+    if ledger is None or (ledger.surface, ledger.force) != (surface, force):
+        return set()
+    try:
+        record = json.loads(ledger.path.with_suffix(".belt-research-labs.json").read_bytes())
+    except FileNotFoundError:
+        return set()
+    if "grid" not in record:
+        return set()
+    reserved = lab_grid_reserved_tiles(record["grid"])
+    reserved.update(tile for packet in record["packets"] for a in actions(packet["plan"])
+                    for tile in entity_footprint_tiles(a))
+    return reserved
+
+
+def _physical_grid_plan(session, packet, grid, count, packs, *, verified_sources):
+    from orchestrator.stage_transport import plan_new_belt_link
+    from planners.plan_validation import actions, entity_footprint_tiles
+    from planners.research_labs import (
+        _step, belt_lab_grid, grid_pack_entrances, grid_transport_targets, lab_grid_reserved_tiles,
+    )
+
+    old_sources = packet.get("sources", {})
+    missing_packs = packs.keys() - old_sources.keys()
+    sources = _physical_pack_sources(session, old_sources.keys() | packs.keys(), old_sources)
+    verified_sources.update(sources)
+    plan = belt_lab_grid(grid, count, sources)
+    plan["phases"].extend(packet.get("plan", {}).get("phases", [])[1:])
+    reserved = lab_grid_reserved_tiles(grid)
+    external = _grid_external_reservations(session)
+    entrances = grid_pack_entrances(grid)
+    # Protect exits of all sibling sources being connected in this transaction.
+    exits = {pack: {tuple(map(math.floor, _step(port[:2], port[2], step))) for step in (0, 1)}
+             for pack, port in sources.items()}
+    for pack in sorted(missing_packs):
+        x, y, direction = sources[pack]
+        ex, ey, heading = entrances[pack]
+        start = _step((x, y), direction)
+        if start == _step((ex, ey), heading):
+            continue
+        blocked = reserved - {(math.floor(ex), math.floor(ey))}
+        blocked |= external
+        blocked.update(tile for sibling, tiles in exits.items() if sibling != pack for tile in tiles)
+        route = plan_new_belt_link(
+            session.client, "nauvis", source=start, source_heading=direction, destination=(ex, ey), heading=heading,
+            owner=packet["id"], reserved_plan=plan, reserved_tiles=blocked, max_search_nodes=48000,
+        )
+        plan["phases"].append({"name": "supply_" + pack, "actions": route})
+    updated = {"id": packet["id"], "count": count, "plan": plan, "sources": sources}
+    grid_transport_targets(updated, grid)
+    installed = {tile for a in actions(packet.get("plan", {})) for tile in entity_footprint_tiles(a)}
+    _check_lab_placement_space(session.client,
+                               [a for a in actions(plan) if not entity_footprint_tiles(a) <= installed],
+                               reserved_tiles=external)
+    return updated
+
+
 _LAB_TRANSPORT_SURVEY = """
 local s,f=game.surfaces.nauvis,game.forces.player
-local bad,protected,belts={},{},{}
+local bad,protected,belts,lanes,frontier={},{},{},{},nil
 local function same(e,p) return e and p and e.position.x==p[1] and e.position.y==p[2] end
 local function tile(p,q) return p and math.floor(p.x)==math.floor(q[1]) and math.floor(p.y)==math.floor(q[2]) end
 local function key(p) return math.floor(p.x)..','..math.floor(p.y) end
@@ -503,11 +647,51 @@ for _,a in ipairs(targets) do
     local outputs=e.belt_neighbours.outputs
     ok=#outputs==1 and same(outputs[1],a.out) and outputs[1].force==f
   end
-  if ok and a.lab then ok=same(e.drop_target,a.lab) and tile(e.pickup_position,a.pickup) end
+  if ok and a.lab then
+    ok=same(e.drop_target,a.lab) and (not a.pickup_name and tile(e.pickup_position,a.pickup)
+       or a.pickup_name and e.drop_target.force==f)
+    if ok and a.pickup_name then
+      local pick=e.pickup_target
+      if a.pickup_name=='transport-belt' and not pick and tile(e.pickup_position,a.pickup) then
+        pick=s.find_entities_filtered{name=a.pickup_name,force=f,position=a.pickup,radius=0.01}[1]
+      end
+      ok=same(pick,a.pickup) and pick.name==a.pickup_name and pick.force==f and not pick.to_be_deconstructed()
+    end
+  end
   if ok and a.belt and a.role~='output' then
+    local parents=a.parents or (a.up and {a.up} or {})
     local seen=0
-    for _,v in pairs(e.belt_neighbours.inputs) do seen=seen+1;if v.force~=f or not same(v,a.up) then ok=false end end
-    if seen~=(a.up and 1 or 0) then ok=false end
+    for _,v in pairs(e.belt_neighbours.inputs) do
+      seen=seen+1
+      local matched=false
+      for _,p in ipairs(parents) do if same(v,p) then matched=true end end
+      if v.force~=f or not matched then ok=false end
+    end
+    if seen~=#parents then ok=false end
+  end
+  if ok and (a.lanes or a.allowed_pack) then
+    local counts={0,0}
+    for lane=1,2 do
+      local allowed=a.allowed_pack or a.lanes[lane]
+      for _,stack in pairs(e.get_transport_line(lane).get_contents()) do
+        if stack.name~=allowed then ok=false end
+        counts[lane]=counts[lane]+stack.count
+      end
+    end
+    if a.lane_sample then lanes[#lanes+1]={position=a.pos,packs=a.lanes,counts=counts,tick=game.tick} end
+  end
+  if ok and a.frontier then
+    local inventory={}
+    for _,item in pairs(e.get_inventory(defines.inventory.lab_input).get_contents()) do
+      inventory[item.name]=(inventory[item.name] or 0)+item.count
+    end
+    local research=f.current_research
+    local required={}
+    if research then
+      for _,item in pairs(research.research_unit_ingredients) do required[item.name]=true end
+    end
+    frontier={position=a.pos,unit=e.unit_number,inventory=inventory,tick=game.tick,
+      working=e.status==defines.entity_status.working,required=required,research=research and research.name}
   end
   if not ok then bad[#bad+1]=a.pos
   elseif a.loaders then
@@ -529,15 +713,16 @@ if west then
     end
   end
 end
-rcon.print(helpers.table_to_json({bad=bad}))
+rcon.print(helpers.table_to_json({bad=bad,lanes=lanes,frontier=frontier}))
 """
 
 
-def _check_lab_transport(client, packet, previous):
+def _check_lab_transport(client, packet, previous, *, grid=None):
     """Read back native pack sources, inserter targets, tunnel pairings and all incoming feeds."""
-    from planners.research_labs import lab_transport_targets
+    from planners.research_labs import grid_transport_targets, lab_transport_targets
 
-    targets = lab_transport_targets(packet, previous)
+    targets = grid_transport_targets(packet, grid) if grid else lab_transport_targets(packet, previous)
+    evidence = {"lanes": [], "frontier": None}
     for offset in range(0, len(targets), 48):
         payload = json.dumps(targets[offset:offset + 48], separators=(",", ":"))
         lua = "local targets=helpers.json_to_table(" + json.dumps(payload) + "); " + " ".join(_LAB_TRANSPORT_SURVEY.splitlines())
@@ -547,6 +732,18 @@ def _check_lab_transport(client, packet, previous):
                                   code="research_lab_belt_readback_wait", state="constructing",
                                   classification="intended_difficulty",
                                   details={"owner": packet["id"], "positions": survey["bad"]})
+        evidence["lanes"].extend(survey.get("lanes") or ())
+        if survey.get("frontier") is not None:
+            evidence["frontier"] = survey["frontier"]
+    if grid and (evidence["frontier"] is None
+                 or len(evidence["lanes"]) != sum(bool(target.get("lane_sample")) for target in targets)):
+        raise ValueError("Incomplete native lab grid telemetry")
+    if grid:
+        frontier = evidence["frontier"]
+        packs = packet["sources"].keys()
+        evidence["arrived_at_frontier"] = sorted(packs & frontier["inventory"].keys())
+        evidence["researching_at_frontier"] = sorted(packs & frontier["required"].keys()) if frontier["working"] else []
+    return evidence
 
 
 def _read_belt_lab_record(path):
@@ -558,13 +755,17 @@ def _read_belt_lab_record(path):
 
 
 def _lab_equipment_health(client, actions):
-    powered = [a for a in actions if a["entity"] in {"lab", "inserter", "long-handed-inserter"}]
-    return live_base.plan_entity_health(client, "nauvis", "player", {"phases": [{"actions": powered}]})["entities"]
+    powered = [a for a in actions if a["entity"] in {"lab", "inserter", "fast-inserter", "long-handed-inserter"}]
+    return [row for offset in range(0, len(powered), 64)
+            for row in live_base.plan_entity_health(
+                client, "nauvis", "player", {"phases": [{"actions": powered[offset:offset + 64]}]},
+            )["entities"]]
 
 
 def _unpowered_lab_equipment(health):
     return [row["expected"]["position"] for row in health
-            if not row["found"] or row.get("electric_network_id") is None or (row.get("energy") or 0) <= 0]
+            if not row["found"] or row.get("electric_network_id") is None or (row.get("energy") or 0) <= 0
+            or row.get("status") == "no_power"]
 
 
 def observe_owned_belt_labs(session, packs):
@@ -583,34 +784,47 @@ def observe_owned_belt_labs(session, packs):
     except (OSError, ValueError, KeyError, TypeError):
         return {"state": "unknown"}
     packets = record["packets"]
+    grid = record.get("grid")
+    grid_facts = ({"grid": grid, "baseline_labs": record["baseline_labs"],
+                   "packs": sorted(packets[0]["sources"]) if packets else []} if grid else {})
     if not packets:
-        return {"state": "unowned"}
+        return {"state": "unowned", **grid_facts}
     committed = sum(packet["count"] for packet in packets)
-    facts = {"committed": committed, "target_count": min(256, record["baseline_labs"] + committed)}
+    facts = {"committed": committed, "target_count": min(256, record["baseline_labs"] + committed), **grid_facts}
     if any(not p.get("complete") or p.get("coverage_target") for p in packets):
         return {**facts, "state": "pending", "reason": "construction"}
-    if any(packs.keys() - p["sources"].keys() for p in packets):
+    missing_lanes = any(packs.keys() - p["sources"].keys() for p in packets)
+    if missing_lanes and not grid:
         return {**facts, "state": "repair", "reason": "missing_lane"}
     working = 0
     try:
         for index, packet in enumerate(packets):
             previous = packets[index - 1] if index else None
-            _check_lab_transport(session.client, packet, previous)
+            if grid:
+                _physical_pack_sources(session, packet["sources"], packet["sources"])
+                facts["transport"] = _check_lab_transport(session.client, packet, None, grid=grid)
+            else:
+                _check_lab_transport(session.client, packet, previous)
             equipment = [a for phase in packet["plan"]["phases"] for a in phase["actions"]]
             health = _lab_equipment_health(session.client, equipment)
             if _unpowered_lab_equipment(health):
                 return {**facts, "state": "repair", "reason": "equipment_or_power"}
             working += sum(row["expected"]["name"] == "lab" and row.get("status") == "working" for row in health)
     except WorkStateSignal as error:
-        return {**facts, "state": "repair", "reason": error.code}
+        return {**facts, "state": "repair", "reason": error.code, **({"details": error.details} if grid else {})}
     except (OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
         return {**facts, "state": "unknown"}
+    if missing_lanes:
+        return {**facts, "state": "repair", "reason": "missing_lane", "working": working}
     return {**facts, "state": "ready", "working": working}
 
 
 def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     """One funded, persisted lab packet; retries reconcile the same geometry."""
-    from planners.research_labs import BELT_LAB_PHASE, LAB_PACKET_MAX, PACK_LANES, logistic_lab_row
+    from planners.research_labs import (
+        BELT_LAB_PHASE, LAB_GRID_PHASE, LAB_PACKET_MAX, PACK_LANES, SCIENCE_GRID_PACKS,
+        lab_grid_reserved_tiles, logistic_lab_row,
+    )
     from orchestrator import autonomous_builder as ab
     from orchestrator.science_feedstocks import owned_feedstock_power_tiles
     from orchestrator.construction_coverage import (
@@ -623,40 +837,44 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     c, b, emit = session.client, session.bridge, session.emit
     surface, force = "nauvis", "player"
     physical = getattr(session, "ops_dedicated_science_lines", False)
-    if physical and (not packs or set(packs) - PACK_LANES.keys()
+    if physical and (not packs or set(packs) - SCIENCE_GRID_PACKS
                      or any(not _number(v, minimum=0.000001) for v in packs.values())):
-        raise ValueError("Dedicated lab supply requires observed MP4 science packs")
+        raise ValueError("Dedicated lab supply requires observed packs with assigned belt slots")
     ledger = ab._MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         raise ValueError("lab construction requires an owned episode ledger")
     path = ledger.path.with_suffix(".belt-research-labs.json" if physical else ".research-labs.json")
 
     def save():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(record, sort_keys=True))
-        temporary.replace(path)
+        _save_lab_record(path, record)
 
     if path.exists():
         record = _read_belt_lab_record(path) if physical else json.loads(path.read_bytes())
     else:
-        baseline_labs = 0
-        if callable(getattr(b, "science_status", None)):
-            status = load_json(b.science_status(surface, force))
-            identity = report_identity(status)
-            if identity["surface"] != surface or identity["force"] != force:
-                raise ValueError("lab baseline scope mismatch")
-            baseline_labs = status["labs"]["total"]
-            if type(baseline_labs) is not int or baseline_labs < 0:
-                raise ValueError("lab baseline unavailable")
-        record = {"packets": [], "baseline_labs": baseline_labs}
+        record = {"packets": [], "baseline_labs": _lab_baseline(b)}
+        if physical and count > record["baseline_labs"]:
+            record = reserve_belt_lab_grid(session, path=path, baseline=record["baseline_labs"])
     owned = record["packets"]
-    if any((p["plan"]["phases"][0]["name"] == BELT_LAB_PHASE) != physical for p in owned):
+    grid = record.get("grid")
+    if physical and owned and not grid and set(packs) - PACK_LANES.keys():
+        raise ValueError("This legacy lab row only supports MP4 science packs")
+    if any((p["plan"]["phases"][0]["name"] in {BELT_LAB_PHASE, LAB_GRID_PHASE}) != physical for p in owned):
         raise ValueError("Owned lab packet supply mode differs from this episode")
     committed = sum(p["count"] for p in owned)
     owned_target = max(0, count - record.get("baseline_labs", 0))
     packet = next((p for p in record["packets"] if not p.get("complete") or p.get("coverage_target")), None)
-    if physical and packet is None:
+    new_packet = None
+    verified_sources = {}
+    if grid and packet is None:
+        amount = min(grid["rows"] * grid["columns"], max(owned_target, committed))
+        existing = owned[0] if owned else {"id": "belt_research_labs_0"}
+        if amount and (amount > committed or packs.keys() - existing["sources"].keys()):
+            new_packet = packet = _physical_grid_plan(
+                session, existing, grid, amount, packs, verified_sources=verified_sources,
+            )
+            owned[:] = [packet]
+            save()
+    if physical and not grid and packet is None:
         packet = next((p for p in owned if packs.keys() - p["sources"].keys()), None)
         if packet is not None:
             index = owned.index(packet)
@@ -665,8 +883,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
             updated.pop("complete", None)
             owned[index] = packet = updated
             save()
-    new_packet = None
-    if packet is None and committed < owned_target:
+    if not grid and packet is None and committed < owned_target:
         amount = min(LAB_PACKET_MAX, owned_target - committed)
         owner_prefix = "belt_research_labs" if physical else "research_labs"
         packet = {"count": amount, "id": f"{owner_prefix}_{committed}"}
@@ -692,7 +909,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         packets = owned[:owned.index(packet) + 1]
     else:
         packets = [packet]
-    verified_sources = {}
+    transport = None
     for packet in packets:
         plan = packet["plan"]
         owner = packet["id"]
@@ -708,6 +925,8 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         reserved_tiles = planned_footprint_tiles(plan)
         power_tiles = owned_feedstock_power_tiles(b, surface, force) if physical else set()
         reserved_tiles.update(power_tiles)
+        if grid:
+            reserved_tiles.update(lab_grid_reserved_tiles(grid) | _grid_external_reservations(session))
         scope = {"owner": owner, "plan_sha256": plan_hash, "surface": surface, "force": force}
         recorded_ack = packet.get("construction_ack")
         if recorded_ack is not None and recorded_ack != plan_hash:
@@ -780,10 +999,17 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
             return _unpowered_lab_equipment(_lab_equipment_health(c, actions))
 
         if physical:
-            _check_lab_transport(c, packet, previous)
-        if not physical or unpowered_equipment():
-            for entity, position in placements:
-                if entity == "medium-electric-pole":
+            transport = (_check_lab_transport(c, packet, previous, grid=grid) if grid
+                         else _check_lab_transport(c, packet, previous))
+        unpowered = unpowered_equipment() if physical else []
+        if not physical or unpowered:
+            poles = [position for entity, position in placements if entity == "medium-electric-pole"]
+            if grid:
+                consumer = unpowered[0]["x"], unpowered[0]["y"]
+                nearest = min(poles, key=lambda point: math.dist(point, consumer))
+                ab.extend_power(c, b, surface, force, nearest, emit, reserved_tiles=reserved_tiles)
+            else:
+                for position in poles:
                     ab.extend_power(c, b, surface, force, position, emit)
             if not physical:
                 ab.ensure_logistic_coverage(c, b, surface, force,
@@ -813,6 +1039,8 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
               "committed": sum(p["count"] for p in owned)}
     if physical:
         result.update(baseline_labs=record["baseline_labs"], feed_mode="belt")
+        if grid:
+            result.update(grid=grid, packs=sorted(owned[0]["sources"]) if owned else [], transport=transport)
         if not owned:
             result.update(ok=False, code="research_lab_unowned")
         elif result["committed"] < owned_target or any(packs.keys() - p["sources"].keys() for p in owned):

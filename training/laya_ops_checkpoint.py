@@ -182,7 +182,8 @@ def _sidecars(root, episode_id):
             if p.is_file() and p.suffix in {".json", ".jsonl"} and p != registry["belt_research_labs"]:
                 _no_symlinks(p)
                 yield p
-    # Transfer the bounded invocation journal and any owned additive oil intent.
+    # Validate typed context before copying it. The belt-lab record also owns
+    # a reserved grid whose first construction packet may not exist yet.
     journal, scale = registry["operation_invocations"], registry["scale_oil"]
     roles = {role: registry[role] for role in ("operation_invocations", *_OWNED_CONTEXT_ROLES)
              if role != "oil_transaction"}

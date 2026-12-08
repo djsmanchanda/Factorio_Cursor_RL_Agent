@@ -7,7 +7,7 @@ import json
 import logging
 import math
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -1030,13 +1030,16 @@ def find_clear_areas(
     width: float, height: float, *, max_radius: float = 200.0,
     step: float = 10.0, avoid_resources: bool = False,
     resource_clearance: float = 0.0,
+    reserved_tiles: Collection[tuple[int, int]] = (), avoid_all_resources: bool = False,
+    footprint: Collection[tuple[int, int]] = (),
 ) -> dict[Point, Point | None]:
     """Resolve several clear-area anchors from one terrain/resource survey.
 
     Refinery siting compares six anchors around one patch. Surveying the same
     broad land once per anchor made the first copper district spend minutes in
     read-only Lua. Candidate order and legality stay identical; only the shared
-    evidence collection is consolidated here.
+    evidence collection is consolidated here. An optional footprint describes
+    tile offsets from the candidate origin inside the surveyed width and height.
     """
     ordered_by_anchor = {
         near: _clear_area_candidates(
@@ -1060,7 +1063,7 @@ def find_clear_areas(
     )
     occupied = occupied_tiles(
         client, surface, region_min, region_max, include_clutter=True,
-    )
+    ) | set(reserved_tiles)
     # One tile wider than any apron a candidate can ask about, so the per-box
     # margin below can never look outside what this scan actually covered.
     reserved_region = (
@@ -1069,7 +1072,7 @@ def find_clear_areas(
             (region_min[0] - resource_clearance - 1, region_min[1] - resource_clearance - 1),
             (region_max[0] + resource_clearance + 1, region_max[1] + resource_clearance + 1),
         )
-        if avoid_resources else set()
+        if avoid_resources or avoid_all_resources else set()
     )
     resolved: dict[Point, Point | None] = {}
     reservation_cache: dict[tuple[Point, Point], bool] = {}
@@ -1077,8 +1080,9 @@ def find_clear_areas(
         resolved[near] = None
         for candidate in ordered:
             candidate_max = (candidate[0] + width, candidate[1] + height)
-            box = _box_tiles(candidate, candidate_max)
-            if box & occupied:
+            x, y = map(math.floor, candidate)
+            box = {(x + dx, y + dy) for dx, dy in footprint} if footprint else _box_tiles(candidate, candidate_max)
+            if box & occupied or (avoid_all_resources and box & reserved_region):
                 continue
             if avoid_resources:
                 reserved_box = (

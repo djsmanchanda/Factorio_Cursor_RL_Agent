@@ -719,10 +719,12 @@ def _district_origins(
     return [*_cell_origins(reference_point), *_owned_overflow_origins(reference_point, surface, force)]
 
 
-def _reserved_district_tiles(surface: str, force: str) -> set[tuple[int, int]]:
+def _reserved_district_tiles(surface: str, force: str, *, include_labs: bool = True) -> set[tuple[int, int]]:
     """Committed bootstrap-district placements and refinery sites the builder holds for this run."""
     from orchestrator import autonomous_builder as ab
-    tiles: set[tuple[int, int]] = set()
+    from orchestrator.research_operations import owned_lab_reservation_tiles
+
+    tiles = owned_lab_reservation_tiles(surface, force) if include_labs else set()
     ledger = ab._BOOTSTRAP_DISTRICT_LEDGER
     if ledger is not None and (ledger.surface, ledger.force) == (surface, force):
         for claim in ledger.planned_placement_tiles().values():
@@ -1997,11 +1999,15 @@ def _add_quad_support_repairs(client: RconClient, surface: str, plan: dict) -> i
 
 def _mall_footprints_clear(client: RconClient, surface: str, force: str, plan: dict) -> bool:
     """Check every placement, including shared anchors outside the machine box."""
+    from orchestrator.research_operations import owned_lab_reservation_tiles
+
     named_plan = [("mall", plan)]
     validate_no_collisions(named_plan)
+    tiles = occupied_tile_indices(named_plan)
+    if tiles & owned_lab_reservation_tiles(surface, force):
+        return False
     if not callable(getattr(client, "command", None)):
         return True
-    tiles = occupied_tile_indices(named_plan)
     ignore_exact = {
         (action["entity"], (action["position"]["x"], action["position"]["y"])): force
         for action in actions(plan)

@@ -1943,6 +1943,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                         decision_research_sample, dedicated_pack_commissioned)
     from training.laya_mission import research_phase
     from orchestrator.research_operations import collect_research_reports, research_observation
+    from orchestrator.work_state import WorkStateSignal
     objective = (ResearchObjective(settings.research_target, progressive=settings.research_progressive,
                                   sustain_ticks=settings.research_sustain_ticks,
                                   state=recovery.get("research") if recovery else None) if settings.research_target else None)
@@ -2242,10 +2243,31 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     cached_after_extra: set[str] = set()
     cached_after_shortages: bool = False
     cached_economics: dict | None = None
+    lab_site_checked = False
 
     def observe_research(reports, facts):
+        nonlocal lab_site_checked
         research = research_observation(reports, tick=facts["tick"], surface="nauvis", force="player",
                                         requested=settings.research_target)
+        if (settings.ops_dedicated_science_lines and not measurement_only and research.get("available")
+                and not research["technology"]["target_completed"] and not lab_site_checked):
+            lab_site_checked = True
+            if hasattr(session, "reserve_belt_lab_grid"):
+                try:
+                    session.reserve_belt_lab_grid()
+                except WorkStateSignal as error:
+                    emit(f"  LAB SITE: {error}")
+        if (settings.ops_dedicated_science_lines and not measurement_only and research.get("available")
+                and hasattr(session, "owned_lab_observation")):
+            owned_labs = research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
+            if "grid" in owned_labs:
+                previous_labs = summary.get("owned_lab_grid") or {}
+                if any(previous_labs.get(key) != owned_labs.get(key) for key in ("committed", "packs")):
+                    summary.pop("lab_grid_working_sample", None)
+                summary["owned_lab_grid"] = owned_labs
+                transport = owned_labs.get("transport") or {}
+                if transport.get("researching_at_frontier") and owned_labs.get("working"):
+                    summary["lab_grid_working_sample"] = transport
         targets = objective.targets(research)
         support_board = compile_status(facts, targets, measurement) if targets else None
         service_ok = bool(support_board and all(n["condition"] == "satisfied" for n in support_board["needs"]
@@ -2418,8 +2440,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if objective:
             if settings.ops_dedicated_science_lines:
                 lab_receipt = next((r for r in reversed(results) if r["operation"] == "research_labs"), None)
-                if research.get("available") and not measurement_only and hasattr(session, "owned_lab_observation"):
-                    research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
+                if "owned_labs" in research:
                     # Collect the extra native inventory facts on the next observation.
                     adapter.observe_ingredient_shortages = (
                         settings.ops_shared_intermediate_lines or research["owned_labs"]["state"] == "ready"

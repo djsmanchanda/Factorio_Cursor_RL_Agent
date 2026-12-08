@@ -1047,17 +1047,19 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
 def _district_reserved_tiles(bridge):
     from orchestrator import autonomous_builder
     from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
+    from orchestrator.research_operations import owned_lab_reservation_tiles
 
+    lab_tiles = owned_lab_reservation_tiles('nauvis', 'player')
     districts = getattr(bridge, 'bootstrap_districts', None)
     if districts is None:
         # Dedicated sources share the saved district's land even if global routing clearance is off.
         districts = autonomous_builder._BOOTSTRAP_DISTRICT_LEDGER
     if not isinstance(districts, BootstrapDistrictLedger):
-        return set()
+        return lab_tiles
     if (districts.episode_id, districts.surface, districts.force) != (
         getattr(bridge, 'episode_id', None), 'nauvis', 'player'
     ):
-        return set()
+        return lab_tiles
     try:
         claims = districts.planned_placement_tiles()
     except (OSError, BootstrapLifecycleError) as error:
@@ -1065,7 +1067,7 @@ def _district_reserved_tiles(bridge):
             f'cannot read district placements for science feedstock routing: {error}',
             code='science_source_district_reservations_unreadable',
         ) from error
-    return set().union(*claims.values()) if claims else set()
+    return lab_tiles.union(*claims.values())
 
 
 def _fresh_source_site(client, bridge, actions):
