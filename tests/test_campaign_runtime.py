@@ -36,7 +36,7 @@ def test_laya_cli_defaults_declare_deepseek_fix_and_muse_observer(tmp_path):
     assert config.model == runtime.LAYA_MODEL == "opencode-go/deepseek-v4.1-flash"
     assert config.variant == runtime.LAYA_VARIANT == "high"
     assert config.fixer_model == runtime.LAYA_MODEL and config.fixer_variant == "high"
-    assert config.observer_model == "opencode-go/muse-spark-1.3-contributor"
+    assert config.observer_model == "opencode/muse-ember-1.1-free"
     assert config.observer_variant == "xhigh"
     # One Muse observer, no legacy four-observer team.
     assert config.aspect_observers is False

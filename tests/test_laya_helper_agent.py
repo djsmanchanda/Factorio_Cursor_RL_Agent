@@ -3,6 +3,7 @@
 import json
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -271,13 +272,69 @@ def test_muse_permissions_allow_only_its_findings_file(tmp_path, monkeypatch):
     monkeypatch.setattr(helper.subprocess, 'run', execute)
     work = tmp_path / 'work'
     work.mkdir()
-    config = {'model': 'opencode-go/muse-spark-1.3-contributor', 'variant': 'xhigh', 'report_path': str(report)}
+    config = {**helper.load_config(), 'report_path': str(report)}
     helper._ask(config, work, 'Read the packet and write findings', None, 'readonly', 'continue')
     permissions = json.loads(seen['env']['OPENCODE_CONFIG_CONTENT'])['permission']
     assert permissions['*'] == 'deny'
     assert permissions['read'] == 'allow'
     assert permissions['bash'] == 'deny' and permissions['task'] == 'deny'
     assert permissions['edit'] == 'deny' and permissions['write'] == 'deny'
+
+
+def test_laya_and_opencode_helper_defaults_use_muse_ember():
+    from tools.opencode_helper_agent import DEFAULT_MODEL
+
+    settings = helper.load_config()
+    assert settings['model'] == DEFAULT_MODEL == 'opencode/muse-ember-1.1-free'
+    assert settings['variant'] == 'xhigh'
+
+
+def test_launch_scopes_all_outputs_and_preserves_default_paths(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch)
+    world = tmp_path / 'now'
+    runner_log = world / 'logs/laya-runner.log'
+    original_log = runner_log.read_text()
+    default_reports, default_state = helper.REPORT_ROOT, helper.DATA_ROOT
+
+    def review(run_id, **kwargs):
+        report, _ = helper._paths(run_id)
+        report.write_text(str(report))
+        helper._write_record(run_id, 'complete', report=report)
+        return report
+
+    # Exercise the actual child argv and helper writers without invoking OpenCode.
+    def launch_child(command, **kwargs):
+        with monkeypatch.context() as child:
+            child.setattr(helper, 'REPORT_ROOT', default_reports)
+            child.setattr(helper, 'DATA_ROOT', default_state)
+            child.setattr(helper, 'OPENCODE', helper.OPENCODE.copy())
+            assert helper.main(command[2:]) == 0
+        return SimpleNamespace(pid=42)
+
+    monkeypatch.setattr(helper, 'observe', lambda run_id, *_args, **kw: review(run_id, **kw))
+    monkeypatch.setattr(helper.subprocess, 'Popen', launch_child)
+    campaign_a, campaign_b = (tmp_path / name / 'laya_helper_runs' for name in ('a', 'b'))
+
+    for campaign in (campaign_a, campaign_b):
+        monkeypatch.setenv(helper.CAMPAIGN_ROOT_ENV, str(campaign))
+        helper.launch('now', runner_log, world)
+        report = campaign / 'reports/now/findings.md'
+        state = campaign / 'state/now'
+        assert report.read_text() == str(report)
+        assert json.loads((state / 'helper-state.json').read_text())['report'] == str(report)
+        assert (state / 'helper.log').is_file()
+
+    assert (campaign_a / 'reports/now/findings.md').read_text().startswith(str(campaign_a))
+    assert runner_log.read_text() == original_log
+    assert not default_reports.exists()
+    assert not default_state.exists()
+
+    monkeypatch.delenv(helper.CAMPAIGN_ROOT_ENV)
+    helper.launch('now', runner_log, world)
+    assert (default_reports / 'now/findings.md').is_file()
+    assert (default_state / 'now/helper-state.json').is_file()
+    assert (default_state / 'now/helper.log').is_file()
+    assert 'LAYA HELPER: findings complete' in runner_log.read_text()
 
 
 def test_comparator_world_roots_resolve_their_own_run_records(tmp_path):
