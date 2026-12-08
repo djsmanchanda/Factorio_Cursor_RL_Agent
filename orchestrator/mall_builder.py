@@ -292,11 +292,27 @@ def quad_mall_slot_count(
     return total
 
 
+def _record_mall_rejection(rejections, allocation, reason, **details):
+    if rejections is not None:
+        rejections.append({"position": list(allocation[0]), "group": allocation[1],
+                           "reason": reason, **details})
+
+
+def _mall_allocation_claimed(candidate, claims, rejections):
+    positions = set(compact_cell_machine_positions(candidate))
+    for allocation, owner in claims:
+        if positions.intersection(compact_cell_machine_positions(allocation)):
+            _record_mall_rejection(rejections, candidate, "claimed", owner=owner)
+            return True
+    return False
+
+
 def preview_quad_mall_allocation(
     client: RconClient, surface: str, recipe: str, reference_point: Point,
     *, required_allocation: tuple[Point, str] | None = None,
     include_unconfigured: bool = False, force: str = "player",
     machine_name: str | None = None,
+    claims: tuple = (), rejections: list[dict] | None = None,
 ) -> tuple[Point, str] | None:
     """Return the next open half, filling the three dense modules in order."""
     for center in dense_mall_module_centers(reference_point):
@@ -307,20 +323,27 @@ def preview_quad_mall_allocation(
             **({"include_unconfigured": True} if include_unconfigured else {}),
         )
         if requester not in {"requester-chest", "entity-ghost", "-"}:
+            _record_mall_rejection(rejections, (center, "top"), "occupied",
+                                   observed=[top, bottom, requester])
             continue
         if top == "-":
             group = "top"
         elif bottom == "-" and top != "?":
             group = "bottom"
         else:
+            _record_mall_rejection(rejections, (center, "top"), "occupied",
+                                   observed=[top, bottom, requester])
             continue
         candidate = (center, group)
         if required_allocation not in (None, candidate):
+            continue
+        if _mall_allocation_claimed(candidate, claims, rejections):
             continue
         plan = _quad_mall_plan(recipe, reference_point, candidate, machine_name=machine_name)
         _add_quad_support_repairs(client, surface, plan)
         if _mall_footprints_clear(client, surface, force, plan):
             return candidate
+        _record_mall_rejection(rejections, candidate, "geometry")
     return None
 
 
@@ -428,12 +451,13 @@ def preview_mall_allocation(
     force: str = "player",
     machine_name: str | None = None,
     allow_bank_fallback: bool = False,
+    claims: tuple = (), rejections: list[dict] | None = None,
 ) -> tuple[tuple[int, int], str] | None:
     """Expose the allocator's next stable cell half for exact bill pricing."""
     return _choose_slot(
         client, surface, recipe, reference_point, demand_slot=demand_slot,
         required_allocation=required_allocation, force=force, machine_name=machine_name,
-        allow_bank_fallback=allow_bank_fallback,
+        allow_bank_fallback=allow_bank_fallback, claims=claims, rejections=rejections,
     )
 
 
@@ -1388,6 +1412,7 @@ def _packed_quad_host(client, surface, force, allocation, *, installed_machine=N
 def preview_packed_quad_allocation(
     client: RconClient, surface: str, force: str, recipe: str, reference_point: Point,
     machine: str, *, required_allocation: tuple[Point, str] | None = None,
+    claims: tuple = (), rejections: list[dict] | None = None,
 ) -> tuple[Point, str] | None:
     """Prefer additive, legal expansions of the two seed requesters."""
     if not supports_guarded_configuration(client, "container_configuration_preconditions"):
@@ -1398,24 +1423,30 @@ def preview_packed_quad_allocation(
             candidate = (center, side)
             if required_allocation not in (None, candidate):
                 continue
+            if _mall_allocation_claimed(candidate, claims, rejections):
+                continue
             if ledger is not None and any(
                 ledger.project_is_active(project.project_id) and project.target_item != recipe
                 and project.compact_cell is not None and project.compact_cell.allocation == candidate
                 for project in ledger.projects.values()
             ):
+                _record_mall_rejection(rejections, candidate, "claimed")
                 continue
             plan = _packed_quad_hardware(recipe, candidate, machine)
             if any(live_base.entity_at(
                 client, surface, (action["position"]["x"], action["position"]["y"]),
             ) is not None for action in actions(plan)):
+                _record_mall_rejection(rejections, candidate, "occupied")
                 continue
             if not _mall_footprints_clear(client, surface, force, plan):
+                _record_mall_rejection(rejections, candidate, "geometry")
                 continue
             tiles = planned_footprint_tiles(plan)
             xs, ys = zip(*tiles)
             if resource_patches.box_has_reserved_patch(
                 client, surface, (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1),
             ):
+                _record_mall_rejection(rejections, candidate, "geometry")
                 continue
             host = _packed_quad_host(client, surface, force, candidate)
             if (host is not None and host["recipe"] != recipe
@@ -1423,6 +1454,7 @@ def preview_packed_quad_allocation(
                     and host["contents"].get(host["recipe"], 0) <= packed_quad_chest_cap(host["recipe"])
                     and not any(group.endswith(f":{side}") for group in host["groups"])):
                 return candidate
+            _record_mall_rejection(rejections, candidate, "ineligible_host")
     return None
 
 
@@ -1599,6 +1631,7 @@ def _choose_slot(
     force: str = "player",
     machine_name: str | None = None,
     allow_bank_fallback: bool = False,
+    claims: tuple = (), rejections: list[dict] | None = None,
 ) -> tuple[tuple[int, int], str] | None:
     """Pick a cell half for `recipe`.
 
@@ -1634,8 +1667,13 @@ def _choose_slot(
             unowned = set(overflow) - set(owned_overflow_cells(surface, force))
 
     def geometry_clear(candidate):
+        if _mall_allocation_claimed(candidate, claims, rejections):
+            return False
         plan = _paired_mall_plan(recipe, reference_point, candidate, machine_name=machine_name)
-        return _mall_footprints_clear(client, surface, force, plan)
+        if _mall_footprints_clear(client, surface, force, plan):
+            return True
+        _record_mall_rejection(rejections, candidate, "geometry")
+        return False
 
     for bank_origins in banks:
         origins = bank_origins
@@ -1650,18 +1688,22 @@ def _choose_slot(
         empty_origins: list[tuple[int, int]] = []
         for origin in origins:
             left, right, requester_name = states[origin]
+            observed = [left, right, requester_name]
             if origin in unowned and (left, right, requester_name) != ("-", "-", "-"):
+                _record_mall_rejection(rejections, (origin, "left"), "occupied", observed=observed)
                 continue
             left_present, right_present = left != "-", right != "-"
             if left_present != right_present and requester_name == "requester-chest":
                 side = "right" if left_present else "left"
                 if required_allocation is not None and side != required_allocation[1]:
                     continue
+                candidate = (origin, side)
                 if not _side_clear(client, surface, origin, side):
+                    _record_mall_rejection(rejections, candidate, "geometry")
                     continue
                 occupied_recipe = left if left_present else right
-                candidate = (origin, side)
                 if _incompatible_pair(occupied_recipe, recipe):
+                    _record_mall_rejection(rejections, candidate, "incompatible_pair", observed=observed)
                     continue
                 if _preferred_pair(occupied_recipe, recipe):
                     preferred_open.append(candidate)
@@ -1671,13 +1713,16 @@ def _choose_slot(
                     other_open.append(candidate)
             elif not left_present and not right_present and requester_name == "requester-chest":
                 candidate = (origin, "left")
-                if (required_allocation in (None, candidate)
-                        and _side_clear(client, surface, origin, "left")
-                        and geometry_clear(candidate)):
-                    return candidate
+                if required_allocation in (None, candidate):
+                    if not _side_clear(client, surface, origin, "left"):
+                        _record_mall_rejection(rejections, candidate, "geometry")
+                    elif geometry_clear(candidate):
+                        return candidate
             elif not left_present and not right_present and requester_name == "-":
                 if required_allocation in (None, (origin, "left")):
                     empty_origins.append(origin)
+            else:
+                _record_mall_rejection(rejections, (origin, "left"), "occupied", observed=observed)
         for candidate in (*preferred_open, *related_open, *other_open):
             if geometry_clear(candidate):
                 return candidate
@@ -1689,14 +1734,12 @@ def _choose_slot(
         for origin in empty_origins:
             footprint_min = (origin[0] - 2, origin[1])
             footprint_max = (origin[0] + 12, origin[1] + 7)
-            if (
-                live_base.area_clear(client, surface, footprint_min, footprint_max)
-                and not resource_patches.box_has_reserved_patch(
-                    client, surface, footprint_min, footprint_max,
-                )
-                and geometry_clear((origin, "left"))
-            ):
-                return origin, "left"
+            candidate = (origin, "left")
+            if (not live_base.area_clear(client, surface, footprint_min, footprint_max)
+                    or resource_patches.box_has_reserved_patch(client, surface, footprint_min, footprint_max)):
+                _record_mall_rejection(rejections, candidate, "geometry")
+            elif geometry_clear(candidate):
+                return candidate
     return None
 
 def mall_slot_positions(reference_point: Point) -> list[tuple[tuple[int, int], str, Point]]:

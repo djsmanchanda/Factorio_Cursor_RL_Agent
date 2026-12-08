@@ -152,7 +152,7 @@ def test_pipe_transfer_reconciles_only_the_verified_stale_claim(tmp_path, monkey
         else:
             with pytest.raises(builder.ProductionPrerequisiteDeferred) as error:
                 reserve()
-            expected = "compact_mall_allocation_changed" if case == "no_new_site" else "compact_mall_dispatch_wait"
+            expected = "compact_mall_no_site" if case == "no_new_site" else "compact_mall_dispatch_wait"
             assert error.value.code == expected
     assert ledger.projects["unrelated"].reserved == {"passive-provider-chest": 1}
     if case in {"verified", "no_new_site"}:

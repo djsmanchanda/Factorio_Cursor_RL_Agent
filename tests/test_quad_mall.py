@@ -714,7 +714,8 @@ def test_quad_allocation_rejects_captured_footprint_overlap(
             client, "nauvis", "player", item, SimpleNamespace(spec={"machine": machine}),
             None, lambda _message: None, reference_point=(0, 0),
         )
-    assert deferred.value.code == "compact_mall_allocation_changed"
+    assert deferred.value.code == "compact_mall_no_site"
+    assert "geometry" in {r["reason"] for r in deferred.value.details["allocator"]["rejections"]}
 
     monkeypatch.setattr(mall_builder, "_submit", lambda *_a, **_k: pytest.fail("blocked footprint submitted"))
     with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:

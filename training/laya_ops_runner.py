@@ -1367,7 +1367,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
                     construction_networks: Mapping | None = None,
-                    imported_mall_observed: bool = False) -> dict:
+                    imported_mall_observed: bool = False,
+                    compact_mall_retry_available: Callable[[Mapping], bool] | None = None) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1694,10 +1695,24 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "starved_consumers": fact["starved_consumers"], "batch_active": batch_active,
                          "goal_need": bool(sources.get(item, set()) & goal)}})
     stock_map = stock or {}
+    available_options = []
     for option in options:  # Laya's own recent decisions, per option and per need
         params = option["params"]
         key = (option["family"], params.get("recipe") or params.get("item"))
         mine = by_key.get(key) or ()
+        if mine and mine[-1].get("code") == "compact_mall_no_site":
+            allocator = (mine[-1].get("details") or {}).get("allocator")
+            if isinstance(allocator, Mapping):
+                retry_facts = dict(allocator)
+                if "finite_stock_target" in retry_facts:
+                    if params.get("finite", True):
+                        retry_facts["finite_stock_target"] = params.get("stock_target", allocator["finite_stock_target"])
+                    else:
+                        del retry_facts["finite_stock_target"]
+                if compact_mall_retry_available is None or not compact_mall_retry_available(retry_facts):
+                    continue
+                option["features"]["compact_mall_retry_available"] = True
+        available_options.append(option)
         # Equivalent to repeat_fails(results, key) in O(|mine|) instead of O(N).
         rep_count = 0
         if mine:
@@ -1760,6 +1775,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         option["features"].update(no_progress=min(streak, NO_PROGRESS_CAP),
                                   no_progress_band=no_progress_band(streak),
                                   need_no_progress=min(no_progress(served), NO_PROGRESS_CAP) if served else 0)
+    options = available_options
     for ticks in WAIT_TICKS:
         options.append({"option_id": f"wait.{ticks}", "family": "wait", "need_id": "wait", "wait_ticks": ticks,
                         "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck_now}})
@@ -2380,6 +2396,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
                                                   if settings.ops_supply_construction_ghosts else None),
+                                              compact_mall_retry_available=getattr(
+                                                  session, "compact_mall_retry_available", None),
                                               imported_mall_observed=observed_imported_mall(
                                                   getattr(adapter, "manifest", None) or {}, facts, economics)),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)

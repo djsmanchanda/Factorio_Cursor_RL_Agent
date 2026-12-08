@@ -4614,6 +4614,7 @@ def _quad_bootstrap_mall_enabled(
 def _funded_packed_quad_allocation(
     client: RconClient, surface: str, force: str, item: str, reference_point: Point,
     machine: str | None, target: int, *, required_allocation: tuple[Point, str] | None = None,
+    claims: tuple = (), rejections: list[dict] | None = None,
 ) -> tuple[Point, str] | None:
     """Offer a packed slot only when its incremental hardware can already be funded."""
     if (not _session_lever("quad_mall_packing") or machine not in live_base.ASSEMBLER_TIERS
@@ -4630,7 +4631,7 @@ def _funded_packed_quad_allocation(
         return None
     return preview_packed_quad_allocation(
         client, surface, force, item, reference_point, machine,
-        required_allocation=required_allocation,
+        required_allocation=required_allocation, claims=claims, rejections=rejections,
     )
 
 
@@ -10005,6 +10006,8 @@ def _start_bootstrap_loan(
     allow_shared_provider: bool = False,
     require_stocked_original: bool = False,
     protected_lender_stock: int | None = None,
+    excluded_origins: frozenset[Point] = frozenset(),
+    seed_only: bool = False,
 ) -> str | None:
     existing = active_bootstrap_loans(client, surface, force)
     for loan in existing:
@@ -10021,10 +10024,10 @@ def _start_bootstrap_loan(
         allow_shared_provider=allow_shared_provider,
         require_stocked_original=require_stocked_original,
         protected_lender_stock=protected_lender_stock,
-        excluded_origins={_loan_cell_origin(loan) for loan in existing},
+        excluded_origins=excluded_origins | {_loan_cell_origin(loan) for loan in existing},
     )
     if borrowed is None:
-        if not existing:
+        if not existing or seed_only:
             return None
         try:
             stalled = _blocked_loan_to_yield(
@@ -10341,11 +10344,120 @@ def _compact_dispatch_readback(
     return {"readback": states, "next_action": "wait_for_readback"}
 
 
+def _active_compact_claims(ledger):
+    return [(project.compact_cell, project.project_id, project.target_item)
+            for project in ledger.projects.values()
+            if project.compact_cell is not None and ledger.project_is_active(project.project_id)]
+
+
+def _fresh_compact_allocation(client, surface, force, item, reference_point, machine, storage_limit,
+                              demand_slot, quad_mall, options, *, claims, rejections=None):
+    allocation = None
+    if not quad_mall and not demand_slot:
+        allocation = _funded_packed_quad_allocation(
+            client, surface, force, item, reference_point, machine, storage_limit,
+            claims=claims, rejections=rejections,
+        )
+        if allocation is not None:
+            return allocation, True
+    preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
+    return preview(client, surface, item, reference_point, force=force, machine_name=machine,
+                   claims=claims, rejections=rejections, **options), False
+
+
+def _compact_allocation_options(client, surface, force, demand_slot, quad_mall):
+    if quad_mall:
+        return {"include_unconfigured": True}
+    return {**({"demand_slot": True} if demand_slot else {}),
+            **({"allow_bank_fallback": True} if _independent_mall_ready(client, surface, force) else {})}
+
+
+def _compact_seed_loan(client, bridge, surface, force, item, target, reference_point, emit,
+                       *, stock=None, observe=False):
+    """Seed a finite bill with spendable inputs and a complete existing half."""
+    spec = LINE_RECIPES[item]
+    if (spec["machine"] not in live_base.ASSEMBLER_TIERS or spec.get("fluid_ingredients")
+            or not spec.get("set_recipe", True)):
+        return None
+    try:
+        if stock is None:
+            stock = live_base.transferable_items(client, surface, force)
+        remaining = target - stock.get(item, 0)
+        if remaining <= 0:
+            return None
+        pending = live_base.pending_construction_items(client, surface, force)
+    except (OSError, RuntimeError, ValueError):
+        return None  # An unreadable bill cannot fund a fallback loan.
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    spendable = ledger.preview_allocatable_stock(
+        {name: max(0, count - pending.get(name, 0)) for name, count in stock.items()},
+        claimant=_material_project_id(item),
+    )
+    crafts = math.ceil(remaining / spec.get("product_amount", 1))
+    if any(spendable.get(name, 0) < math.ceil(amount * crafts)
+           for name, amount in zip(spec["ingredients"], spec["amounts"], strict=True)):
+        return None
+
+    # A half shares its requester and sometimes its provider. Fence the
+    # entire requester of each outstanding project, including packed hosts.
+    excluded = frozenset(
+        (claim.allocation[0][0] - 4.5, claim.allocation[0][1] - 1.5)
+        if claim.quad or claim.packed_quad else claim.allocation[0]
+        for claim, _, _ in _active_compact_claims(ledger)
+    )
+    lender_stock = _SEED_LENDER_STOCK_MULTIPLE * target
+    if observe:
+        loans = active_bootstrap_loans(client, surface, force)
+        return any(loan.target_item == item for loan in loans) or _borrow_free_mall_cell(
+            client, surface, force, item, reference_point, allowed_original_recipes=None,
+            allow_shared_provider=False, require_stocked_original=False,
+            excluded_origins=excluded | {_loan_cell_origin(loan) for loan in loans},
+            protected_lender_stock=lender_stock,
+        )
+    return _start_bootstrap_loan(
+        client, bridge, surface, force, item, target, reference_point, emit,
+        excluded_origins=excluded, seed_only=True, protected_lender_stock=lender_stock,
+    )
+
+
+def compact_mall_retry_available(client, surface, force, reference_point, facts) -> bool:
+    """Re-survey a recorded no-site search without declaring a bill or a loan."""
+    item, demand_slot = facts["item"], facts["demand_slot"]
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return False
+    active = _active_compact_claims(ledger)
+    if any(owner_item == item and claim.dispatch_started for claim, _, owner_item in active):
+        return True  # The operation now has an owned dispatch to reconcile.
+    capability = BaseCapability(
+        produces_tier2=_production_started(client, surface, force, "assembling-machine-2"),
+        produces_tier3=_production_started(client, surface, force, "assembling-machine-3"),
+        stock=live_base.available_items(client, surface, force),
+    )
+    machine = mall_machine(item, capability)
+    quad = _quad_bootstrap_mall_enabled(client, surface, force, reference_point, item)
+    allocation, _ = _fresh_compact_allocation(
+        client, surface, force, item, reference_point, machine, facts["storage_limit"],
+        demand_slot, quad, _compact_allocation_options(client, surface, force, demand_slot, quad),
+        claims=tuple((claim.allocation, owner) for claim, owner, owner_item in active if owner_item != item or claim.demand_slot != demand_slot),
+    )
+    if allocation is not None:
+        return True
+    line = live_base.find_line(client, surface, force, item, machine)
+    previous_positions = {tuple(position) for position in facts["existing_positions"]}
+    if line is not None and set(line.machine_positions) - previous_positions:
+        return True
+    target = facts.get("finite_stock_target")
+    return bool(target and _compact_seed_loan(
+        client, None, surface, force, item, target, reference_point, None, observe=True,
+    ))
+
+
 def _reserve_compact_mall_project(
     client: RconClient, surface: str, force: str, item: str,
     plan: _LinePlan, stock_gate_target: int | None,
     emit: Callable[[str], None], *, bridge: GameBridge | None = None,
-    reference_point: Point | None = None,
+    reference_point: Point | None = None, finite_stock_target: int | None = None,
 ) -> MaterialProject | None:
     """Protect the complete cell and its first craft before recursion starts."""
     ledger = _MATERIAL_RESERVATION_LEDGER
@@ -10362,6 +10474,7 @@ def _reserve_compact_mall_project(
     )
     allocation = None
     packed = False
+    pending_dispatch = None
     if reference_point is not None:
         active_projects = [
             project for project in ledger.projects.values()
@@ -10370,14 +10483,9 @@ def _reserve_compact_mall_project(
         ]
         existing_positions = set(getattr(getattr(plan, "existing", None), "machine_positions", ()))
         preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
-        allow_fallback = not quad_mall and _independent_mall_ready(client, surface, force)
-        options = (
-            {"include_unconfigured": True}
-            if quad_mall else {
-                **({"demand_slot": True} if demand_slot else {}),
-                **({"allow_bank_fallback": True} if allow_fallback else {}),
-            }
-        )
+        options = _compact_allocation_options(client, surface, force, demand_slot, quad_mall)
+        claims = tuple((claim.allocation, owner) for claim, owner, owner_item in _active_compact_claims(ledger)
+                       if owner_item != item or claim.demand_slot != demand_slot)
         while True:
             pending = next((
                 project for project in active_projects if project.compact_cell.dispatch_started
@@ -10408,13 +10516,13 @@ def _reserve_compact_mall_project(
             if previous is not None and previous.packed_quad:
                 allocation = _funded_packed_quad_allocation(
                     client, surface, force, item, reference_point, project_spec.get("machine"),
-                    plan.mall_storage_limit, required_allocation=previous.allocation,
+                    plan.mall_storage_limit, required_allocation=previous.allocation, claims=claims,
                 )
                 packed = allocation is not None
             elif previous is not None and previous.quad == quad_mall:
                 retry_options = {} if quad_mall and pending_dispatch is not None else options
                 allocation = preview(client, surface, item, reference_point,
-                                     required_allocation=previous.allocation, **placement, **retry_options)
+                                     required_allocation=previous.allocation, claims=claims, **placement, **retry_options)
             if allocation is not None or pending is None:
                 break
             if _session_lever("reconcile_superseded_pipe_claim") and item in _PIPE_PERMANENT_DONORS:
@@ -10437,18 +10545,31 @@ def _reserve_compact_mall_project(
                 code="compact_mall_dispatch_wait", state="constructing",
                 details={"item": item, "allocation": pending_dispatch.allocation, **resume},
             )
-        if allocation is None and not quad_mall and not demand_slot:
-            allocation = _funded_packed_quad_allocation(
-                client, surface, force, item, reference_point, project_spec.get("machine"),
-                plan.mall_storage_limit,
-            )
-            packed = allocation is not None
         if allocation is None:
-            allocation = preview(client, surface, item, reference_point, **placement, **options)
+            rejections = []
+            storage_limit = getattr(plan, "mall_storage_limit", 1)
+            allocation, packed = _fresh_compact_allocation(
+                client, surface, force, item, reference_point, project_spec.get("machine"), storage_limit,
+                demand_slot, quad_mall, options, claims=claims, rejections=rejections,
+            )
         if allocation is None and hasattr(client, "command"):
+            facts = {"item": item, "demand_slot": demand_slot, "quad": quad_mall,
+                     "bank_fallback": options.get("allow_bank_fallback", False),
+                     "machine": project_spec.get("machine"), "storage_limit": storage_limit,
+                     "existing_positions": sorted(existing_positions), "rejections": rejections}
+            if finite_stock_target is not None and bridge is not None:
+                facts["finite_stock_target"] = finite_stock_target
+                remedy = _compact_seed_loan(
+                    client, bridge, surface, force, item, finite_stock_target, reference_point, emit,
+                )
+                if remedy is not None:
+                    raise ProductionPrerequisiteDeferred(
+                        remedy, code="temporary_mall_batch", state="supply_wait",
+                        details={"item": item, "target": finite_stock_target, "allocator": facts},
+                    )
             raise ProductionPrerequisiteDeferred(
                 f"No compact mall allocation is available for {item}",
-                code="compact_mall_allocation_changed", state="planned", details={"item": item},
+                code="compact_mall_no_site", state="planned", details={"item": item, "allocator": facts},
             )
     claim = CompactCellClaim(allocation, demand_slot) if allocation is not None else None
     if packed:
@@ -10503,6 +10624,24 @@ def _reserve_compact_mall_project(
                 (x, y), group = claim.allocation
                 project_id = f"{project_id}:{x:g},{y:g}:{group}"
     stock = live_base.transferable_items(client, surface, force)
+    if (finite_stock_target is not None and bridge is not None and reference_point is not None
+            and pending_dispatch is None):
+        allocatable = ledger.preview_allocatable_stock(stock, claimant=project_id)
+        blocking_loans = [
+            loan for loan in active_bootstrap_loans(client, surface, force)
+            if not loan.releasing and bill.get(loan.target_item, 0) > allocatable.get(loan.target_item, 0)
+            and item in _loan_blocked_inputs(client, surface, force, loan)
+        ]
+        if blocking_loans:
+            remedy = _compact_seed_loan(
+                client, bridge, surface, force, item, finite_stock_target, reference_point, emit, stock=stock,
+            )
+            if remedy is not None:
+                raise ProductionPrerequisiteDeferred(
+                    remedy, code="temporary_mall_batch", state="supply_wait",
+                    details={"item": item, "target": finite_stock_target,
+                             "bootstrap_cycle": sorted({loan.target_item for loan in blocking_loans})},
+                )
     sources, rates = _material_sources_and_rates(
         client, surface, force, bill, stock,
     )
@@ -12190,6 +12329,8 @@ def ensure_produced(
             compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
+                **({"finite_stock_target": stock_target}
+                   if own_loan_only and not dedicated_positions and existing is None else {}),
             )
         if machine_cap is not None:
             # A consumer service names its own size. A reserve target elsewhere

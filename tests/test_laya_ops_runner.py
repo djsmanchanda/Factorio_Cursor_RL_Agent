@@ -26,6 +26,18 @@ def test_results_become_plate_stages_and_shortages():
     # The tooling's lifecycle is a hard order: no starter twice.
     assert "op.starter.iron-plate" not in ids
 
+    allocator = {"item": "transport-belt", "rejections": [{"reason": "claimed"}]}
+    no_site = {"ok": False, "operation": "produce", "params": {"item": "transport-belt"},
+               "code": "compact_mall_no_site", "details": {"allocator": allocator}}
+    history = results + [{"ok": True, "operation": "mall_slot", "params": {"item": "iron-gear-wheel"}}, no_site]
+    parked = compile_options(BOARD, history, compact_mall_retry_available=lambda facts: False)
+    parked_ids = {o["option_id"] for o in parked["options"]}
+    assert "op.produce.transport-belt" not in parked_ids
+    assert "op.foundation.copper-plate" in parked_ids
+    revised = compile_options(BOARD, history, compact_mall_retry_available=lambda facts: facts == allocator)
+    retry, = [o for o in revised["options"] if o["option_id"] == "op.produce.transport-belt"]
+    assert retry["features"]["compact_mall_retry_available"]
+
     # Seed 204101 passed the copper phase with a growth bill still held.
     copper = {"ok": True, "operation": "foundation", "params": {"recipe": "copper-plate"}}
     phase_c3 = {"needs": [{"item": "stone-brick", "condition": "short"}]}
