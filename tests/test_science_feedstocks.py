@@ -1082,3 +1082,64 @@ def test_wave7_green_mine_advances_under_preflight_pole_shortage(tmp_path, monke
     with pytest.raises(feed.StuckError, match='awaits installed hardware'):
         feed.ensure_science_feedstock(*args, **advance)
     assert feed.ensure_science_feedstock(*args, **advance) is not None
+
+
+def test_wave8_rail_steel_turns_its_outlet_clear_of_the_red_science_belt(tmp_path, monkeypatch):
+    # Wave 8 s204110, decision index 1183. The source ledger records the mine,
+    # iron furnace, and substation. Acknowledged row plans record these belts.
+    occupied = {
+        (33, 30),  # automation science, westbound
+        (36, 21), (36, 22), (36, 23), (37, 23),  # iron-stick feed
+        (31, 21), (31, 22), (31, 23), (28, 22),  # inserter and pipe feeds
+    }
+    west_pole = feed._ghost('substation', (27, 22))
+    occupied.update(feed.entity_footprint_tiles(west_pole))
+    native_observe = feed._observe
+    native_power_site = feed._has_smelter_power_site
+    bridge, ensure, sources, submitted = _shared_world(
+        tmp_path, monkeypatch, blocked=lambda action: bool(feed.entity_footprint_tiles(action) & occupied),
+    )
+    _, path = feed._identity(bridge, 'nauvis', 'player')
+    data = feed._load(path, 'test')
+    mine = _add(data, 'iron-ore', 'rail/steel-plate/iron-plate', (33.5, 12.5), 'south')
+    iron = _add(data, 'iron-plate', 'rail/steel-plate', (33.5, 18.5), 'south')
+    reservation = {'smelter': iron['centre'], 'direction': 'south', 'poles': [west_pole]}
+    mine_record = data['sources'][feed._key('iron-ore', mine['consumer'])]
+    mine_record.update(power_preflight=reservation, sha256=feed._source_sha(mine, reservation))
+    feed._atomic_write(path, data)
+
+    monkeypatch.setattr(feed, '_observe', lambda _c, manifest, *_a, **_kw:
+                        'hardware' if manifest['item'] == 'steel-plate' and not submitted else 'verified')
+    monkeypatch.setattr(feed, '_states', lambda _c, actions: {
+        (a['entity'], feed._position(a)): 'installed' if a == west_pole else 'unplaced' for a in actions
+    })
+
+    def advance():
+        return feed.ensure_science_feedstock(None, bridge, 'nauvis', 'player', 'steel-plate', (0, 0),
+                                             source_key='rail')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(feed, '_perpendicular', lambda _: ())
+        with pytest.raises(feed.StuckError, match='all candidate cells occupied') as wait:
+            advance()
+        assert wait.value.code == 'science_source_site_wait'
+
+    with monkeypatch.context() as patch:
+        patch.setattr(feed, '_has_smelter_power_site', lambda *a: False)
+        with pytest.raises(feed.StuckError, match='no ore-safe power hookup'):
+            advance()
+
+    monkeypatch.setattr(feed, '_has_smelter_power_site', native_power_site)
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *a, **kw: set(occupied))
+    assert ensure('steel-plate', 'rail', shared=False) == (33.5, 28.5, 'east')
+    steel = sources()[feed._key('steel-plate', 'rail')]['manifest']
+    assert (steel['centre'], steel['direction']) == ([33.5, 25.5], 'south')
+    assert feed._outlet_apron(steel) == ((34.5, 28.5), (35.5, 28.5))
+    assert submitted == [steel['plan']]
+
+    queries = []
+    monkeypatch.setattr(feed, '_query', lambda _c, _n, query, _lua: queries.append(query) or 'verified')
+    assert native_observe(None, steel, {'iron-plate': iron}) == 'verified'
+    assert queries[0]['cell'][-1] == feed._ghost('transport-belt', (33.5, 28.5), direction='east')
+    assert queries[0]['transfers'][0]['drop'] == ['transport-belt', (33.5, 28.5)]
+    assert queries[0]['solid_source'] == iron['endpoint'][:2]

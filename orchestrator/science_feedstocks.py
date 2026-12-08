@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import math
+from itertools import chain
 from pathlib import Path
 
 from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
@@ -84,7 +85,7 @@ def _outlet_apron(manifest):
 
 
 def _site_placements(manifest):
-    apron = [_ghost('transport-belt', p, direction=manifest['direction']) for p in _outlet_apron(manifest)]
+    apron = [_ghost('transport-belt', p, direction=manifest['endpoint'][2]) for p in _outlet_apron(manifest)]
     return manifest['plan']['phases'][0]['actions'] + apron
 
 
@@ -93,7 +94,7 @@ def _plan(actions):
             'phases': [{'name': 'physical_science_feedstock', 'actions': actions}]}
 
 
-def _cell(item, centre, direction):
+def _cell(item, centre, direction, *, outlet_direction=None):
     """A drill drops onto its terminal belt. A smelter or plant discharges onto its own belt."""
     centre = tuple(centre)
     ports = {}
@@ -134,10 +135,10 @@ def _cell(item, centre, direction):
         if item in FLUIDS:
             output = ports[item]
         else:
-            output = (*_shift(centre, direction, 3), direction)
+            output = (*_shift(centre, direction, 3), outlet_direction or direction)
             actions.extend([
                 _ghost('inserter', _shift(centre, direction, 2), direction=opposite(direction)),
-                _ghost('transport-belt', output, direction=direction),
+                _ghost('transport-belt', output, direction=output[2]),
             ])
     return actions, output, ports
 
@@ -153,8 +154,8 @@ def _identity(bridge, surface, force):
     return episode, path
 
 
-def _manifest(item, consumer, centre, direction, pipes, taps=None):
-    layout, output, ports = _cell(item, centre, direction)
+def _manifest(item, consumer, centre, direction, pipes, taps=None, *, outlet_direction=None):
+    layout, output, ports = _cell(item, centre, direction, outlet_direction=outlet_direction)
     return {'item': item, 'consumer': consumer, 'centre': list(centre), 'direction': direction,
             'endpoint': list(output), 'ports': {i: list(p) for i, p in ports.items()},
             'dependencies': {i: _dependency_key(item, consumer, i) for i in _inputs(item)},
@@ -347,7 +348,12 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             if (key != _key(item, consumer) or (item in FLUIDS and consumer) or direction not in _VECTORS
                     or not _valid_half_point(point)):
                 raise ValueError('Invalid science feedstock cell identity')
-            cells, _, _ = _cell(item, point, direction)
+            outlet_direction = m['endpoint'][2] if len(m['endpoint']) == 3 else None
+            if outlet_direction not in (None, direction) and (
+                SMELTING.get(item) not in SMELTING or outlet_direction not in _perpendicular(direction)
+            ):
+                raise ValueError('Invalid science smelter outlet heading')
+            cells, _, _ = _cell(item, point, direction, outlet_direction=outlet_direction)
             actions = m['plan']['phases'][0]['actions']
             pipes = actions[len(cells):]
             if any(a != _ghost('pipe', _position(a)) for a in pipes):
@@ -356,7 +362,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             if occupied & tiles:
                 raise ValueError('Overlapping science feedstock reservations')
             occupied.update(tiles)
-            if m != _manifest(item, consumer, point, direction, pipes, m.get('taps')):
+            if m != _manifest(item, consumer, point, direction, pipes, m.get('taps'),
+                              outlet_direction=outlet_direction):
                 raise ValueError('Unexpected science feedstock cell hardware')
             own_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
             pipe_tiles.update(own_pipes)
@@ -994,18 +1001,27 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         candidates = _solid_cell_candidates(parents[solid]['endpoint'])
     else:
         candidates = _fluid_cell_candidates(client, parents)
+    layouts = ((centre, direction, direction, preflight) for centre, direction, *preflight in candidates)
+    if item in SMELTING and solid in SMELTING:
+        # An inserter can discharge onto a sideways belt without moving the furnace.
+        layouts = chain(layouts, (
+            (centre, direction, outlet_direction, [])
+            for centre, direction in candidates
+            for outlet_direction in _perpendicular(direction)
+        ))
     reason = 'all candidate cells occupied'
-    for centre, direction, *preflight in candidates:
-        m = _manifest(item, consumer, centre, direction, [])
+    for centre, direction, outlet_direction, preflight in layouts:
+        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction)
         footprint = _site_placements(m)
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
-        if SMELTING.get(item) in ORES and not selected_smelter and not _has_smelter_power_site(client, footprint, reserved):
+        needs_power_check = outlet_direction != direction or (SMELTING.get(item) in ORES and not selected_smelter)
+        if needs_power_check and not _has_smelter_power_site(client, footprint, reserved):
             reason = 'no ore-safe power hookup for the smelter and inserters'
             continue
         try:
             pipes, taps = _pipe_routes(client, m, parents, reserved)
-            m = _manifest(item, consumer, centre, direction, pipes, taps)
+            m = _manifest(item, consumer, centre, direction, pipes, taps, outlet_direction=outlet_direction)
             validate_build_plan(m['plan'])
             _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
         except ValueError as error:
@@ -1520,7 +1536,8 @@ def installed_feedstock_counts(session, high_water):
 
 def _observe(client, m, parents, *, replacements=()):
     item, direction, centre = m['item'], m['direction'], m['centre']
-    cell, _, _ = _cell(item, centre, direction)
+    endpoint = m['endpoint']
+    cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None)
     # Long routes use the engine's native segment identity for continuity. Every selected
     # individual pipe is also installed before this source may be handed on.
     count = len(cell)
@@ -1832,7 +1849,10 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         dep_keys = set(
             _dependency_key(item, consumer, ingredient) for ingredient in parent_keys
         )
-        reserved = _reserved_tiles(data, bridge=bridge, exclude_key=key, parent_keys=dep_keys, include_aprons=False)
+        reserved = _reserved_tiles(
+            data, bridge=bridge, exclude_key=key, parent_keys=dep_keys,
+            include_aprons=smelter_ore in SMELTING,
+        )
         power_preflight = {}
         selected = data['sources'].get(powered_mine, {}).get('power_preflight')
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting,
@@ -1918,7 +1938,9 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             client, bridge, data, path, item, consumer, record, plan, record['sha256'],
             unsubmitted, reserved, emit, parents=parents, taps=bool(m.get('taps')),
             placeable_actions=_source_dispatch_placements(record),
-            substation_loads=_smelter_loads(actions) if SMELTING.get(item) in ORES else (),
+            substation_loads=_smelter_loads(actions) if smelter_ore in ORES or (
+                smelter_ore in SMELTING and m['endpoint'][2] != m['direction']
+            ) else (),
             observe_result=result, label='source', preflight_poles=poles,
         )
         # Every built target was checked above. A mismatched recipe, source or direction
