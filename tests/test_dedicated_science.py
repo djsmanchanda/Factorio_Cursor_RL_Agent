@@ -65,7 +65,7 @@ def test_return_bridge_turns_into_the_preserved_outlet_when_straight_approach_is
         science.plan_new_belt_link(None, "nauvis", allow_destination_turn=True, **kwargs)
 
 
-def test_four_pack_closure_real_routes_and_fanout(monkeypatch, graph):
+def test_four_pack_closure_real_routes_and_straight_trunks(monkeypatch, graph):
     _, inputs, consumers = graph
     built = set()
 
@@ -76,8 +76,8 @@ def test_four_pack_closure_real_routes_and_fanout(monkeypatch, graph):
             visit(predecessor)
         origin = (0, 0)
         plan, ports, feeds = science._row_layout(item, origin, 0, 2, consumers.get(item, set()))
-        assert set(ports) == (consumers.get(item) or {item})
-        assert len(ports) == len(set(map(tuple, ports.values())))
+        assert set(ports) == {item}
+        assert all(a["entity"] != "splitter" for a in actions(plan))
         sources = {}
         occupied = []
         fake_survey(monkeypatch, occupied)
@@ -140,6 +140,126 @@ def test_four_pack_closure_real_routes_and_fanout(monkeypatch, graph):
         "copper-cable",
         "electronic-circuit",
     } <= built
+
+
+@pytest.mark.parametrize("item", ["iron-gear-wheel", "electronic-circuit", "copper-cable"])
+def test_first_consumer_keeps_its_trunk_when_second_consumer_requests_a_splitter(monkeypatch, tmp_path, graph, item):
+    from orchestrator.parts_mall import MaterialShortage
+    from orchestrator.recoverable_retirement import RecoverableRetirementPending
+
+    _, _, consumers = graph
+    first, second, *later = sorted(consumers[item])
+    plan, ports, feeds = science._row_layout(item, (0, 0), 0, 1, consumers[item], consumer=first)
+    sources = {ingredient: [*science._after((*point, heading), -1), heading]
+               for ingredient, (point, heading) in feeds.items()}
+    for ingredient, (point, heading) in feeds.items():
+        plan["phases"].append({"name": f"feed_{ingredient}", "actions": [science._ghost("transport-belt", point, heading)]})
+    primary = ports[first].copy()
+    row = {"origin": [0, 0], "sources": sources, "ports": ports, "tap_count": len(consumers[item]) - 1,
+           "branches": {}, "packets": [{"count": 1, "plan": plan, "ack": science.plan_sha256(plan)}]}
+    record = {"version": 2, "episode_id": "fixture", "rows": {item: row}}
+    history = []
+    bridge = SimpleNamespace(operation_invocations=SimpleNamespace(returned_plans=lambda **_: history))
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, bridge=bridge, emit=lambda _: None)
+    installed = {(a["entity"], science._position(a)): a for a in actions(plan)}
+    ordered = set()
+    funded = False
+    coverage = []
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot", lambda *_: SimpleNamespace(
+        occupancy=RouteOccupancy(tuple(Occupant("live_entity", science.entity_footprint_tiles(a),
+                                                 name=a["entity"], direction=a.get("direction"))
+                                       for a in installed.values()))))
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: {
+        tile for a in installed.values() for tile in science.entity_footprint_tiles(a)
+    })
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
+    monkeypatch.setattr(live_base, "construction_entity_states",
+                        lambda _c, _s, _f, targets: {p: "installed" if p in installed else "unplaced" for p in targets})
+    monkeypatch.setattr(live_base, "deconstruction_tiles", lambda *_: ordered)
+    monkeypatch.setattr(science, "_tap_health", lambda _s, p: {
+        "found": ("transport-belt", p) in installed, "unit": 11, "direction": 12,
+    })
+    monkeypatch.setattr(science, "_ensure_plan_construction_coverage",
+                        lambda *a, reserved_tiles: coverage.append(reserved_tiles))
+    monkeypatch.setattr(science, "_observe_targets", lambda *_: {"reason": "verified"})
+
+    def fund(_c, _s, _f, plan, owner, _emit, *, reserve_project):
+        assert reserve_project
+        if not funded:
+            raise MaterialShortage(owner, {"splitter": 1}, {})
+
+    def retire(_c, _b, _s, _f, plan, _owner, _emit, *, await_completion):
+        belt, = actions(plan)
+        assert not await_completion and belt["action_type"] == "remove_entity" and coverage
+        ordered.add(tuple(map(math.floor, science._position(belt))))
+        raise RecoverableRetirementPending()
+
+    def submit(_c, _b, _s, plan, _owner, _emit, *, require_funded, **_kw):
+        assert require_funded
+        for a in actions(plan):
+            assert a["action_type"] == "place_ghost"
+            installed[a["entity"], science._position(a)] = a
+        receipt = {"ok": True, "tick": 2, "failed_placements": 0, "recipe_failures": 0}
+        history.append({"plan": plan, "report": receipt})
+        return receipt
+
+    monkeypatch.setattr(science, "assert_affordable", fund)
+    monkeypatch.setattr(science, "retire_entities_via_bots", retire)
+    monkeypatch.setattr(science, "_submit", submit)
+    science._save(session, record)
+    assert science._consumer_port(session, item, row, record, first) == primary
+    assert not any(entity == "splitter" for entity, _ in installed)
+    assert science._branch_apron_tiles(row)
+
+    with pytest.raises(MaterialShortage):
+        science._consumer_port(session, item, row, record, second)
+    assert not ordered and not history and row["ports"] == {first: primary}
+    funded = True
+    record = science._load(session)
+    row = record["rows"][item]
+    for _ in range(2):  # Order the belt once, then wait while the bot recovers it.
+        with pytest.raises(WorkStateSignal, match="dedicated_science_construction"):
+            science._reconcile(session, item, row, record)
+    assert len(ordered) == 1 and not history
+    tile, = ordered
+    del installed["transport-belt", (tile[0] + 0.5, tile[1] + 0.5)]
+    ordered.clear()
+    with pytest.raises(WorkStateSignal, match="dedicated_science_construction"):
+        science._reconcile(session, item, row, record)
+    assert len(history) == 1 and row["ports"] == {first: primary}
+
+    # Replay the returned layout receipt across the window before the row saved its ack.
+    row["branches"][second]["ack"] = None
+    science._save(session, record)
+    record = science._load(session)
+    row = record["rows"][item]
+    science._reconcile(session, item, row, record)
+    branch = science._consumer_port(session, item, row, record, second)
+    assert branch[2] == "south" and row["ports"][first] == primary and len(history) == 1
+    assert sum(entity == "splitter" for entity, _ in installed) == 1
+    claims = science._plan([{"name": "claims", "actions": list(science._claimed_actions(record))}])
+    link = science.plan_new_belt_link(
+        session.client, science.SURFACE, source=science._after(branch), source_heading="south",
+        destination=science._after(branch, 6), heading="south", owner=second, reserved_plan=claims,
+    )
+    assert science._position(link[-1]) == science._after(branch, 6)
+    assert science._hardware(row, item)
+    expected_ports = {first: primary, second: branch}
+    if later:
+        third = later[0]
+        with pytest.raises(WorkStateSignal, match="dedicated_science_construction"):
+            science._consumer_port(session, item, row, record, third)
+        tile, = ordered
+        del installed["transport-belt", (tile[0] + 0.5, tile[1] + 0.5)]
+        ordered.clear()
+        with pytest.raises(WorkStateSignal, match="dedicated_science_construction"):
+            science._reconcile(session, item, row, record)
+        science._reconcile(session, item, row, record)
+        expected_ports[third] = row["ports"][third]
+        assert len(history) == sum(entity == "splitter" for entity, _ in installed) == 2
+    extension = science._build_packet(session, item, row, sources, consumers[item], 2, record)
+    assert extension["count"] == 1
+    assert science._load(session)["rows"][item]["ports"] == expected_ports
 
 
 @pytest.mark.parametrize("enabled", [False, True])

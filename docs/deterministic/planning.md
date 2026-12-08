@@ -23,6 +23,11 @@ These names describe intended responsibilities, not permission to build speculat
   outlet. Its own pipe routing, construction coverage and power plans share
   that reservation so the downstream belt can connect later. The drill survey
   uses the same footprint as final placement when choosing a site and heading.
+  A new dedicated science row builds one straight output trunk and reserves
+  splitter tap clearances. Each additional consumer funds one tap. Construction
+  bots recover the selected trunk belt and install the splitter and branch.
+  The original outlet stays fixed, and the saved branch becomes routable after
+  acknowledgement and installation readback.
   An offset dedicated-row continuation can return to a clear surface corner
   when the fixed outlet's straight approach is physically blocked. The corner
   faces the original outlet and reserves its approach away from other feeds.
@@ -83,9 +88,11 @@ These names describe intended responsibilities, not permission to build speculat
   Compatible requester count/cap updates do not change the selected feed.
   This recovery covers the default fast-inserter/transport-belt, three-tile
   east-flow chest-fed topology. Other inserter tiers that change feeder counts
-  remain unresolved. It does not reinterpret sideload/full-bus layouts, missing recipe declarations, or a legacy
-  dispatch fence. Non-journalled deterministic callers retain the existing
-  constructor-default validation. Successful routing and craft recovery remain
+  remain unresolved. Recovery also matches the selected single-input permanent
+  conversion layout, which takes a full-bus inlet and unloads into one
+  inventory-capped provider when requested. Missing recipe declarations and
+  legacy dispatch fences keep repair unresolved. Non-journalled deterministic
+  callers retain the existing constructor-default validation. Successful routing and craft recovery remain
   runtime evidence, separate from choosing the correct contract.
 - Change the tier of an owned machine through Factorio's native upgrade order,
   never an overlapping ghost or a destroy-and-rebuild pair. Scope every order
