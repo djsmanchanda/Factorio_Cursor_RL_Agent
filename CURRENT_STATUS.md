@@ -1213,3 +1213,7 @@ Blue and purple row links now use bounded corridor reachability and can turn int
 ## 2026-12-08 21:53 IST — Phase B conversion and science belts
 
 Permanent single-input conversion rows use a direct belt inlet and, when requested, one capped terminal provider. Fresh dedicated science rows reserve taps on a straight trunk and install a splitter when an additional consumer connects. Offline replays verify the six-machine cable path and preserve science outlets through branch construction, restart and growth. Native delivery requires a future disposable Python freeze.
+
+## 2026-12-08 22:28 IST — Phase C foundation and intermediate supply
+
+Owned districts retain smelter-only growth targets and finish each cutover before dispatching more drills. Dedicated science reserves stable splitter branches on the iron and copper foundation trunks. Circuits, gears and cable can grow their dedicated rows for science and supply one capped mall provider. Offline verification passed 399 focused cases and the 2,220-case fast gate with 2,218 passes and two skips. Both exited 0. Native delivery and cutover verification require a fresh disposable Python runner freeze.

@@ -1208,6 +1208,12 @@ def _direct_single_belt_feed(
         key=lambda point: point[0] * vector[0] + point[1] * vector[1],
     )
 
+def terminal_provider_limit(item: str, stock_target: int) -> dict:
+    """Size a passive provider's inventory bar for a requested item buffer."""
+    return {"name": item, "count": max(1, stock_target),
+            "minimum_stacks_by_group": dict.fromkeys(("production", "logistics", "intermediate-products"), 1)}
+
+
 def _publish_output_chest(
     plan: dict, limit: int | None = None, *, inventory_limit: dict | None = None,
 ) -> None:
@@ -1643,6 +1649,15 @@ def allocate_shared_consumer_port(
     if consumer_key in row["consumer_ports"]:
         return {"already_allocated": True, "actions": [], **row["consumer_ports"][consumer_key]}
 
+    entry = next_shared_consumer_port(row, destination)
+    row["consumer_ports"][consumer_key] = entry
+    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
+    return {"already_allocated": False, "actions": shared_consumer_placements(row, entry),
+            **saved["rows"][item]["consumer_ports"][consumer_key]}
+
+
+def next_shared_consumer_port(row: dict, destination: Point | None = None) -> dict:
+    """Allocate geometry beyond the existing trunk head without changing any consumer."""
     trunk_head = row["priority_trunk"]
     dx, dy = DIRECTION_VECTORS[trunk_head[2]]
     continuations = [p["trunk_continuation"] for p in row["consumer_ports"].values()
@@ -1661,19 +1676,13 @@ def allocate_shared_consumer_port(
         cont_2 = [tx, ty + 3 * dy, heading]
         port = [tx + 1, ty + 2 * dy, "east"]
 
-    entry = {
+    return {
         "port": port,
         "splitter_position": splitter_pos,
         "output_priority": priority,
         "trunk_continuation": cont_2,
         "destination": [float(destination[0]), float(destination[1])] if destination is not None else None,
     }
-    row["consumer_ports"][consumer_key] = entry
-    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
-    return {"already_allocated": False, "actions": shared_consumer_placements(row, entry),
-            **saved["rows"][item]["consumer_ports"][consumer_key]}
-
-
 def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
     """Reconstruct the exact additive packet after a retry or restart."""
     belt = row["belt_type"]

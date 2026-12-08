@@ -7,6 +7,13 @@ from orchestrator.mall_construction import observe as pending_cells, resume_for_
 def observe(session, item, stock_target):
     if type(stock_target) is not int or stock_target < 1:
         raise ValueError('finite batch needs a positive absolute stock target')
+    if getattr(session, "ops_dedicated_science_lines", False):
+        from orchestrator.dedicated_science import owns_shared_intermediate
+
+        if owns_shared_intermediate(session, item):
+            return {"item": item, "stock_target": stock_target, "supported": True, "known": True,
+                    "eligible": True, "reason": "dedicated_stock_provider", "candidates": [],
+                    "active_loans": [], "selected": None}
     spec = ab.LINE_RECIPES.get(item) or {}
     supported = (ab._rationed_batch_item(item) and item not in ab._MALL_RECIPE_ANCHORS
                  and spec.get('machine') in ab.live_base.ASSEMBLER_TIERS
@@ -70,6 +77,10 @@ def observe(session, item, stock_target):
 
 def execute(session, *, item, stock_target):
     facts = observe(session, item, stock_target)
+    if facts["reason"] == "dedicated_stock_provider":
+        from orchestrator.dedicated_science import advance_science_line
+
+        return advance_science_line(session, item=item, stock_target=stock_target, logistic_target=stock_target)
     if not facts['supported'] or not facts['known'] or not facts['eligible']:
         raise ab.ProductionPrerequisiteDeferred('finite bill batch is unavailable: ' + facts['reason'],
             code='finite_batch_unavailable', state='supply_wait', details=facts)

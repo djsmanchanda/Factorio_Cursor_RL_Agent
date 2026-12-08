@@ -16,7 +16,8 @@ import types
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from orchestrator.checkpoint_milestones import (
-    CheckpointEvaluator, CounterEvidence, FactorySnapshot, REEARNED_VERSIONS, PRODUCTION_PROVENANCE_FIELDS, validate_c5_ledger,
+    CheckpointEvaluator, CounterEvidence, FactorySnapshot, FoundationEvidence, REEARNED_VERSIONS,
+    PRODUCTION_PROVENANCE_FIELDS, validate_c5_ledger,
 )
 from orchestrator.oil_transaction import OilTransactionStore
 from orchestrator.operation_invocations import decode_record
@@ -39,6 +40,7 @@ _DIRECTORY_ROLES = {'bootstrap_district', 'operation_invocations'}
 _OPTIONAL_V5_ROLES = {
     "mall_overflow", "scale_oil", "dedicated_science",
     "science_feedstocks", "belt_research_labs", "shared_intermediates",
+    "foundation_plate_trunks",
 }
 #: Snapshot fields added after bundles were already captured: absent means "not observed" (None).
 #: Export omits them while None so a restored older bundle re-exports byte-identically.
@@ -84,6 +86,7 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
             "belt_research_labs": material.with_suffix(".belt-research-labs.json"),
             "dedicated_science": Path(script_output) / "dedicated-science" / episode_id / "nauvis-player.json",
             "science_feedstocks": Path(script_output) / "science-feedstocks" / episode_id / "nauvis-player.json",
+            "foundation_plate_trunks": Path(script_output) / "science-feedstocks" / episode_id / "foundation-plate-trunks.json",
             "shared_intermediates": Path(script_output) / "shared-intermediates" / episode_id / "nauvis-player.json",
             "bootstrap_work": logs / "deterministic-bootstrap-work" / f"{episode_id}.json",
             "bootstrap_district": logs / "deterministic-bootstrap-districts" / episode_id,
@@ -198,6 +201,9 @@ def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> Non
     elif role == "science_feedstocks":
         from orchestrator.science_feedstocks import decode_feedstock_record
         decode_feedstock_record(data, episode_id)
+    elif role == "foundation_plate_trunks":
+        from orchestrator.foundation_plate_trunks import decode_trunk_record
+        decode_trunk_record(data, episode_id)
     elif role == "shared_intermediates":
         from orchestrator.stage_transport import decode_shared_intermediates_record
         decode_shared_intermediates_record(data, episode_id)
@@ -276,7 +282,8 @@ def _decode_typed(value, annotation):
         hints = get_type_hints(annotation)
         names = {item.name for item in fields(annotation)}
         optional = (_LATER_SNAPSHOT_FIELDS if annotation is FactorySnapshot else
-                    PRODUCTION_PROVENANCE_FIELDS if annotation is CounterEvidence else frozenset())
+                    PRODUCTION_PROVENANCE_FIELDS if annotation is CounterEvidence else
+                    {"smelter_growth_target"} if annotation is FoundationEvidence else frozenset())
         if isinstance(value, dict) and names - optional <= set(value) <= names:
             return annotation(**{name: _decode_typed(value.get(name), hints[name]) for name in names})
     raise ValueError("Invalid snapshot shape or field type")
@@ -292,6 +299,9 @@ def _snapshot_record(snapshot: FactorySnapshot) -> dict:
             for name in PRODUCTION_PROVENANCE_FIELDS:
                 if counter[name] is None:
                     counter.pop(name)
+    for foundation in record["foundations"].values():
+        if foundation["smelter_growth_target"] is None:
+            foundation.pop("smelter_growth_target")
     return record
 
 

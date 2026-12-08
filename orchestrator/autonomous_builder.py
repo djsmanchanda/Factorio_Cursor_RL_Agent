@@ -1824,13 +1824,6 @@ def _planned_entity_positions(*plans: dict) -> set[tuple[str, float, float]]:
     }
 
 
-_BELT_TIER_UPGRADES = {
-    "transport-belt": "fast-transport-belt",
-    "underground-belt": "fast-underground-belt",
-    "splitter": "fast-splitter",
-}
-
-
 def _plate_expansion_foundation(
     client: RconClient, surface: str, force: str, recipe: str,
     smelter_delta: dict,
@@ -2179,6 +2172,16 @@ def _retained_iron_growth_poles(state: ManagedRefineryState) -> tuple[dict, ...]
                  if (action["entity"], action["position"]["x"], action["position"]["y"]) in carried)
 
 
+def _refinery_cutover_installed(client, surface, force, cutover, recipe, provider):
+    additions = {"phases": [p for p in cutover["phases"] if p["name"] == f"finish_refinery_cutover_{recipe}"]}
+    if missing_refinery_placements(client, surface, force, additions):
+        return False
+    targets = [("passive-provider-chest", provider)]
+    targets.extend((name, (x, y)) for name, x, y in sorted(_planned_entity_positions(additions)))
+    states = live_base.construction_entity_states(client, surface, force, targets)
+    return all(states.get(target) == "installed" for target in targets)
+
+
 def _extend_plate_smelter(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, state: ManagedRefineryState, target_machines: int,
@@ -2225,6 +2228,16 @@ def _extend_plate_smelter(
         current_variant=state.variant, target_variant=target_variant,
         vertical_mirror=state.vertical_mirror,
     )
+    district = _bootstrap_state(recipe)
+    ordinary = getattr(district, "refinery_growth_target", None) == target_machines
+    if bound_growth is None:
+        from orchestrator.foundation_plate_trunks import amend_refinery_delta
+
+        state, delta = amend_refinery_delta(bridge, surface, force, state, target_machines, delta)
+        if ordinary:
+            from orchestrator.foundation_capacity import reconcile_upgraded_removals
+
+            state, delta = reconcile_upgraded_removals(client, surface, force, state, delta)
     delta["surface"], delta["force"] = surface, force
     emit(
         f"SMELTER COHESION: expanding {recipe} at {origin} from "
@@ -2237,7 +2250,6 @@ def _extend_plate_smelter(
     protected_units = None
     if bound_growth is not None:
         protected_units = bound_growth.check_power(client, surface, force, built=False)
-        district = _bootstrap_state(recipe)
         if district is None or district.pending_refinery_growth != bound_growth.binding(state, protected_units):
             raise StuckError("Refinery growth differs from its committed packet or retained pole identity",
                              code="refinery_growth_binding_mismatch")
@@ -2268,6 +2280,33 @@ def _extend_plate_smelter(
                 emit, variant=target_variant, vertical_mirror=state.vertical_mirror,
             )
             return interface.provider
+    if ordinary:
+        from orchestrator.operation_invocations import acknowledged_layout
+
+        invocations = getattr(bridge, "operation_invocations", None)
+        acknowledged = invocations is not None and any(
+                entry["plan"] == cutover and acknowledged_layout(entry["report"])
+                for entry in invocations.returned_plans(phase_prefixes=(f"retire_refinery_cutover_{recipe}",)))
+        old_provider = ("passive-provider-chest", state.interfaces.provider)
+        removed = live_base.construction_entity_states(client, surface, force, (old_provider,))[old_provider] == "unplaced"
+        if acknowledged or removed:
+            if not removed or not _refinery_cutover_installed(client, surface, force, cutover, recipe, interface.provider):
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} refinery cutover awaits the installed output",
+                    code="refinery_growth_construction_wait", state="constructing",
+                    details={"recipe": recipe, "target_furnaces": target_machines},
+                )
+            _record_bootstrap_replacement(recipe, full, interface.provider, target_machines)
+            _bring_modular_refinery_up(client, bridge, surface, force, recipe, full, target_machines, origin,
+                                       emit, variant=target_variant, vertical_mirror=state.vertical_mirror)
+            return interface.provider
+        foundation = _plate_expansion_foundation(
+            client, surface, force, recipe, delta,
+            own_action_positions=_planned_entity_positions(delta) | live_refinery_placements(
+                client, surface, force, state),
+        )
+        if foundation is not None:
+            _place_plate_expansion_foundation(client, bridge, surface, force, recipe, foundation, emit)
     try:
         assert_refinery_removals_owned(client, surface, force, state, delta)
     except ValueError as error:
@@ -2356,12 +2395,18 @@ def _extend_plate_smelter(
     )
     _submit(client, bridge, surface, cutover, cutover_name, emit,
             **({**payment, "require_funded": True, "preserve_poles": True,
-                "max_retries": 0} if bound_growth is not None else {}))
+                "max_retries": 0} if bound_growth is not None or ordinary else {}))
     if bound_growth is not None:
         _, current_units = bound_growth.check_retained(client, surface, force)
         if current_units != protected_units:
             raise StuckError("The retained End pole identity changed across cutover",
                              code="refinery_retained_power_unverified")
+    if ordinary and not _refinery_cutover_installed(client, surface, force, cutover, recipe, interface.provider):
+        raise ProductionPrerequisiteDeferred(
+            f"{recipe} refinery cutover awaits the installed output",
+            code="refinery_growth_construction_wait", state="constructing",
+            details={"recipe": recipe, "target_furnaces": target_machines},
+        )
     # Keep the bound packet available for recovery until its acknowledgement
     # and retained power identity have both been verified.
     _record_bootstrap_replacement(
@@ -2382,7 +2427,7 @@ def _extend_plate_smelter(
 def _assert_atomic_plate_expansion_affordable(
     client: RconClient, surface: str, force: str, recipe: str, extraction,
     state: ManagedRefineryState, target_machines: int, emit: Callable[[str], None], *,
-    allow_unfunded_ghosts: bool = False,
+    allow_unfunded_ghosts: bool = False, bridge: GameBridge | None = None,
 ) -> dict | None:
     """Preflight the mine and exact modular refinery delta before either grows."""
     if target_machines <= state.furnace_count:
@@ -2410,6 +2455,12 @@ def _assert_atomic_plate_expansion_affordable(
         current_variant=state.variant, target_variant=target_variant,
         vertical_mirror=state.vertical_mirror,
     )
+    if bridge is not None:
+        from orchestrator.foundation_capacity import reconcile_upgraded_removals
+        from orchestrator.foundation_plate_trunks import amend_refinery_delta
+
+        state, smelter_delta = amend_refinery_delta(bridge, surface, force, state, target_machines, smelter_delta)
+        state, smelter_delta = reconcile_upgraded_removals(client, surface, force, state, smelter_delta)
     try:
         assert_refinery_removals_owned(
             client, surface, force, state, smelter_delta,
@@ -3574,10 +3625,6 @@ def build_mining_stage(
     try:
         post_plastic_growth = _post_plastic_extraction_growth(client, surface, force, recipe)
         post_plastic_iron = recipe == "iron-plate" and post_plastic_growth
-        if expand and post_plastic_iron:
-            _upgrade_owned_plate_transport(
-                client, bridge, surface, force, recipe, emit,
-            )
         belt_type = _essential_belt_type(client, surface, force)
         if (
             post_plastic_iron
@@ -3647,6 +3694,26 @@ def build_mining_stage(
             provider = _resume_bound_iron_refinery(client, bridge, surface, force, bootstrap, emit)
             UNBACKED_DRAWS.discard(recipe)
             return provider
+        if expand and isinstance(bootstrap, BootstrapDistrictState):
+            from orchestrator.foundation_capacity import capacity_observations, committed_refinery
+
+            state = committed_refinery(bootstrap)
+            if state is not None:
+                target = bootstrap.refinery_growth_target
+                if target is None:
+                    fact = capacity_observations(client, surface, force, {recipe: state}).get(recipe, {})
+                    target = fact.get("smelter_only_target")
+                    if fact.get("ore_exceeds_smelting") and target is None:
+                        raise ProductionPrerequisiteDeferred(
+                            f"{recipe} has more connected ore than its refinery tier can process",
+                            code="refinery_capacity_limit", state="supply_wait", details=fact,
+                        )
+                if target is not None:
+                    return _advance_ordinary_refinery_growth(
+                        client, bridge, surface, force, state, target, emit, earmark_unfunded,
+                    )
+        if expand and post_plastic_iron:
+            _upgrade_owned_plate_transport(client, bridge, surface, force, recipe, emit)
         owned_smelter_origin = (
             bootstrap.replacement_origin
             if bootstrap is not None
@@ -3886,12 +3953,15 @@ def build_mining_stage(
                 },
             )
     foundation = None
+    managed_growth = (cohesive_target is not None and isinstance(bootstrap, BootstrapDistrictState)
+                      and bootstrap.replacement_submitted and cohesive_target > bootstrap.replacement_furnaces)
     if cohesive_target is not None:
         try:
             foundation = _assert_atomic_plate_expansion_affordable(
                 client, surface, force, recipe, extraction, existing_smelter,
                 cohesive_target, emit,
                 allow_unfunded_ghosts=earmark_unfunded,
+                **({"bridge": bridge} if managed_growth else {}),
             )
         except StuckError as error:
             if (error.code != "managed_extension_infrastructure_conflict"
@@ -3904,9 +3974,16 @@ def build_mining_stage(
             if smaller_provider is not None:
                 UNBACKED_DRAWS.discard(recipe)
                 return smaller_provider
+            if managed_growth:
+                _BOOTSTRAP_DISTRICT_LEDGER.bind_ordinary_refinery_growth(recipe, cohesive_target)
             raise ProductionPrerequisiteDeferred(
                 str(error), details={**error.details, "refusal_code": error.code},
             ) from error
+    if managed_growth:
+        # The mine is reconsidered against installed capacity after cutover.
+        return _advance_ordinary_refinery_growth(
+            client, bridge, surface, force, existing_smelter, cohesive_target, emit, earmark_unfunded,
+        )
     if expand:
         _log_mining_expansion(extraction, emit)
     emit(
@@ -4003,6 +4080,17 @@ def build_mining_stage(
     # it. A stale entry would keep telling every later stall report that
     # nothing makes it -- observed live on a saturated copper provider.
     UNBACKED_DRAWS.discard(recipe)
+    return provider
+
+
+def _advance_ordinary_refinery_growth(client, bridge, surface, force, state, target, emit, earmark):
+    """Bind the ordinary target before funding or construction can yield."""
+    _BOOTSTRAP_DISTRICT_LEDGER.bind_ordinary_refinery_growth(state.recipe, target)
+    provider = _extend_plate_smelter(
+        client, bridge, surface, force, state.recipe, state, target, state.interfaces.ore_inputs[0], emit,
+        allow_unfunded_ghosts=earmark,
+    )
+    UNBACKED_DRAWS.discard(state.recipe)
     return provider
 
 
@@ -4263,13 +4351,15 @@ def _upgrade_owned_plate_transport(
     The operation is opportunistic and may upgrade a subset while production
     replenishes the fast-tier construction reserve.
     """
+    from orchestrator.foundation_capacity import REFINERY_BELT_UPGRADES
+
     state = _bootstrap_state(recipe)
     if state is None or not hasattr(client, "command"):
         return 0
     owned = (*state.transport_actions, *state.replacement_actions)
     stock = live_base.available_items(client, surface, force)
     upgraded = 0
-    for source, target in _BELT_TIER_UPGRADES.items():
+    for source, target in REFINERY_BELT_UPGRADES.items():
         if not _production_started(client, surface, force, target):
             continue
         positions = []
@@ -6019,12 +6109,12 @@ def build_conversion_stage(
             emit("  STEEL STARTER POWER: using the stocked substation; no new pole recipe required")
     provider_limit = None
     if terminal_provider_only and not zero_provider:
-        provider_limit = {
-            "name": recipe,
-            "count": max(1, provider_stock_target if provider_stock_target is not None
-                         else math.ceil(60 * output_per_machine(recipe) * machine_count)),
-            "minimum_stacks_by_group": dict.fromkeys(("production", "logistics", "intermediate-products"), 1),
-        }
+        from orchestrator.stage_transport import terminal_provider_limit
+
+        provider_limit = terminal_provider_limit(
+            recipe, provider_stock_target if provider_stock_target is not None
+            else math.ceil(60 * output_per_machine(recipe) * machine_count),
+        )
     _publish_output_chest(
         plan,
         limit=0 if zero_provider else (1 if terminal_provider_only else None),
