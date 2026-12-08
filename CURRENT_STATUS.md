@@ -1172,3 +1172,8 @@ Wave 4A replay resolved all 69 cable waits across seven jobs to acknowledged six
 ## 2026-12-08 07:58 IST — route Wave 4A science into the owned lab
 
 In seed 99602, the green line's inserter-input belt occupied the south loader and pole row of the existing red-fed lab. New lanes can use the free ends of an owned single lab while preserving its installed geometry. Offline replay used the recorded green crossing and green and blue outlets. Focused tests passed 52 of 52 and the fast gate passed 2,218 with two skips. Both exited 0. Native delivery requires a fresh disposable Python runner.
+
+
+## 2026-12-08 14:56 IST — set default Laya cohort speed to 6x
+
+Raised `DEFAULT_GAME_SPEED` in `tools/laya_regression_scheduler.py` and the Laya episode default `--speed` in `tools/opencode_campaign_orchestrator.py` from `2.0` to `6.0` (360 UPS) per owner directive following live post-RCON (`fe7fd335`) validation (`653/494` ticks/decision at `6x`, `0.458` dec/s, `~300–339` UPS) and Wave 5 (`c7177970`) live red+green multi-pack lab delivery (`automation-science-pack: 4`, `logistic-science-pack: 4`, `0` lab collision waits). Legacy roots without `game_speed` continue to keep `1.0`. Lifecycle requires no restart of running units; new freezes default to `6.0`.

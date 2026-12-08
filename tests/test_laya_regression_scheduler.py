@@ -247,11 +247,11 @@ def dispatched_run_command(root, registry, monkeypatch):
     return calls[-1]
 
 
-def test_new_cohorts_freeze_2x_speed_and_legacy_roots_keep_1x(tmp_path, monkeypatch):
+def test_new_cohorts_freeze_6x_speed_and_legacy_roots_keep_1x(tmp_path, monkeypatch):
     root, registry = frozen_suite(tmp_path)
-    assert scheduler.read(root/'regression.json')['game_speed'] == 2.0
+    assert scheduler.read(root/'regression.json')['game_speed'] == 6.0
     run = dispatched_run_command(root, registry, monkeypatch)
-    assert run[run.index('--speed')+1] == '2'
+    assert run[run.index('--speed')+1] == '6'
     assert run[run.index('--max-game-ticks')+1] == '1000'
     assert '--max-wall-seconds' not in run and '--campaign-deadline' not in run
     spec = scheduler.read(root/'regression.json')
