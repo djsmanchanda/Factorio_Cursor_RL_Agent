@@ -132,6 +132,7 @@ def test_interrupted_build_resumes_in_place_through_real_produce(rig, monkeypatc
     monkeypatch.setattr(ab, '_ensure_chemical_ladder_predecessor', lambda *_a: None)
     monkeypatch.setattr(ab, '_is_pre_core_temporary_mall_item', lambda *_a: False)
     monkeypatch.setattr(ab, '_service_bootstrap_loan', lambda *_a: None)
+    monkeypatch.setattr(ab, 'active_bootstrap_loans', lambda *_a: world.loans)
     monkeypatch.setattr(ab, '_effective_mall_stock_gate', lambda *_a, **kw: kw['requested'])
     monkeypatch.setattr(ab, '_allocate_dynamic_belt_capacity', lambda *_a, **kw: False)
     monkeypatch.setattr(ab, '_complete_material_producer', lambda *_a, **_k: None)

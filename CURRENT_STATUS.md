@@ -1193,3 +1193,7 @@ Compact-mall no-site receipts describe occupied, claimed and geometrically block
 ## 2026-12-08 16:36 IST — Wave 7 science source funding replay
 
 Wave 7 sequential seed 204110 repeatedly blocked the green iron mine before dispatch because its new power preflight coupled the drill to four corridor poles. The recorded restock target was 20 medium poles with two transferable. The source can now install the funded drill and resume its reserved pole route in funded steps, with installed poles counted as progress. The frozen replay failed with the recorded shortage and passed with the fix. Focused tests passed 223/223 and the fast gate passed 2,218 with two skips, exit 0. Lifecycle requires a new disposable runner freeze to measure green delivery.
+
+## 2026-12-08 16:47 IST — Wave 7 borrowed circuit-cell recovery
+
+Circuit stock requests now advance the lab loan that still owns the sole mall circuit cell, preserving its requester and craft gate. Wave 7 shared green commissioning stopped at the transport-belt prerequisite with gears present and a dry iron-plate inlet. The replay found no verified topology fault. Offline checks passed 175 focused tests and 2,218 fast tests with two skips, all exit 0. Native verification requires a fresh disposable runner freeze.
