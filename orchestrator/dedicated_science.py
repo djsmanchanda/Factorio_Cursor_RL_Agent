@@ -21,7 +21,7 @@ from orchestrator.stage_chemical import _ensure_plan_construction_coverage
 from orchestrator.stage_transport import _CARDINAL_DIRECTION, belt_discharges, plan_new_belt_link, terminal_provider_limit
 from orchestrator.work_state import WorkStateSignal
 from planners.assembler_tiers import BaseCapability, line_machine
-from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH
+from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH, opposite
 from planners.local_layout_planner import LocalLayoutPlanner
 from planners.plan_validation import actions, entity_footprint_tiles, validate_build_plan
 from planners.recipe_data import (
@@ -734,6 +734,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                         owner=owner,
                         reserved_plan=_plan([*plan["phases"], reserve]),
                         reserved_tiles=district_tiles,
+                        allow_source_turn=True,
                         allow_destination_turn=True,
                     )
                     plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
@@ -788,7 +789,10 @@ def _hardware(row, item):
     for pos, heading in sources.items():
         head = step(pos, heading)
         t = targets.get(head, {})
-        if (t.get("n") != "transport-belt" and t.get("u") != "input") or t.get("d") != heading:
+        surface_belt = t.get("n") == "transport-belt" and t.get("d") in DIRECTION_VECTORS
+        if (not surface_belt or t["d"] == opposite(heading)) and not (
+            t.get("u") == "input" and t.get("d") == heading
+        ):
             raise ValueError("Disconnected dedicated source belt")
         t["up"].append(pos)
         edge(pos, head)

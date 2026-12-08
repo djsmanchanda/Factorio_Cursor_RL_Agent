@@ -427,6 +427,7 @@ def plan_belt_route(
     max_search_nodes: int = _ROUTE_SEARCH_LIMIT,
     underground_reach: int | float | None = None,
     fresh_occupancy: RouteOccupancy | None = None,
+    allow_source_turn: bool = False,
     allow_destination_turn: bool = False,
     fresh_route_bounds: tuple[int, int, int, int] | None = None,
 ) -> RoutePlan | RouteFailure:
@@ -491,6 +492,12 @@ def plan_belt_route(
         return RouteFailure(
             "blocked_source", f"source tile {source_tile} is not a legal district interface",
         )
+    # A new surface belt can curve immediately after the standing producer.
+    # An existing source and a new underground entrance still face straight.
+    source_directions = (
+        _typed_direction_order(source_heading)
+        if allow_source_turn and source_disposition == "place" else (source_heading,)
+    )
     destination_disposition = occupancy.surface_disposition(
         destination_tile,
         district_id=district_id,
@@ -601,6 +608,15 @@ def plan_belt_route(
         state_labels = frontier.setdefault(state, [])
         if _label_is_dominated(state_labels, candidate):
             return False
+        # A change of heading can make a later label revisit a tile. Surface
+        # belts and tunnel mouths need distinct tiles, while buried spans can cross.
+        new_tiles = {candidate.tile, *(candidate.underground_span or ())}
+        ancestor = labels[candidate.parent_id]
+        while ancestor.segment_tiles:
+            if (ancestor.segment_tiles[0] in new_tiles
+                    or new_tiles.intersection(ancestor.underground_span or ())):
+                return False
+            ancestor = labels[ancestor.parent_id]
         frontier[state] = [
             existing for existing in state_labels
             if not (
@@ -656,7 +672,7 @@ def plan_belt_route(
             continue
 
         directions = (
-            (source_heading,) if label.incoming is None
+            source_directions if label.incoming is None
             else _typed_direction_order(label.incoming)
         )
         for direction in directions:
@@ -683,7 +699,7 @@ def plan_belt_route(
             if max_actions is not None and action_count > max_actions:
                 action_pruned = True
                 continue
-            turned = label.incoming is not None and direction != label.incoming
+            turned = direction != (label.incoming or source_heading)
             cost = label.cost + 1.0 + (_TYPED_ROUTE_TURN_COST if turned else 0.0)
             action = () if disposition == "reuse" else (
                 _surface_action(label.tile, belt_type, direction),

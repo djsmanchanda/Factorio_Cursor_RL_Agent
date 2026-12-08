@@ -1237,3 +1237,7 @@ Dedicated providers now accept native off-center inserter drops within the owned
 ## 2026-12-09 01:33 IST — Wave 16 supply and lab recovery
 
 Standing mall supply remains available until the dedicated tap verifies power, endpoints, its inventory bar and first delivery. Coverage bridges advance in funded prefixes, unchanged site refusals rank lower, and the first lab packet gains a readiness signal when its bill and science outlet verify. Offline checks passed 221 cases. The fast gate passed 2,218 cases with two skips, at the 2,220-case limit. Native four-pack lab consumption and strict C7+C8 require a fresh disposable Wave 16 Python freeze.
+
+## 2026-12-09 02:18 IST — Wave 17 post-red replay
+
+Wave 16 verified one powered lab with four red packs in each of four jobs. Green's iron feed can now turn around the crossing gear belt and roboport. The 24-furnace refinery retains its owned branches, and the refused 30-furnace cutover and unchanged mine searches stand down. The funded lab menu now grows from one to three to nine after all feeds verify. All 113 focused checks and the 2,220-case fast gate passed, with two fast skips. Native green delivery, lab expansion and strict C7+C8 require a fresh disposable Python freeze after Wave 16.

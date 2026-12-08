@@ -66,7 +66,9 @@ def _spine(state, row, tier=None):
     if y != head_y or x >= head_x:
         raise StuckError("The next refinery output requires a new connection to the owned plate trunk",
                          code="refinery_trunk_cutover_unroutable", state="planned",
-                         details={"recipe": state.recipe, "furnaces": state.furnace_count})
+                         details={"recipe": state.recipe, "furnaces": state.furnace_count,
+                                  "target_furnaces": tier or state.furnace_count,
+                                  "target_output": [x, y], "trunk_head": [head_x, head_y]})
     return [_ghost(row["belt_type"], x + i, y) for i in range(1, int(head_x - x) + 1)]
 
 
@@ -354,9 +356,20 @@ def amend_refinery_delta(bridge, surface, force, state, target, delta):
     if row is None:
         return state, delta
     _verify_row(state, row)
-    _spine(state, row, target)
     additions = [a for a in actions(delta) if a["action_type"] == "place_ghost"]
     covered = set().union(*(entity_footprint_tiles(a) for a in additions))
+    protected = [
+        _position(action)
+        for _, port in _ordered_ports(row)
+        for action in shared_consumer_placements(row, port)
+        if entity_footprint_tiles(action) & covered and action not in additions
+    ]
+    if protected:
+        raise StuckError("The refinery expansion overlaps allocated plate branches",
+                         code="refinery_trunk_cutover_unroutable", state="planned",
+                         details={"recipe": state.recipe, "furnaces": state.furnace_count,
+                                  "target_furnaces": target, "protected_branches": protected})
+    _spine(state, row, target)
     old_spine = [a for a in _spine(state, row) if entity_footprint_tiles(a) & covered]
     remove = [{**a, "action_type": "remove_entity"} for a in old_spine if a not in additions]
     amended = {**delta, "phases": [*([{"name": "retire_plate_spine_overlap", "actions": remove}] if remove else []),

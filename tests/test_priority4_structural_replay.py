@@ -50,7 +50,13 @@ def test_mining_signature_transmits_only_a_complete_bounded_reply():
     assert live_base.mining_site_geometry(client, "nauvis", (0, 0), (1, 1)) == "mine-site|bounded|end"
     assert lua.globals().signature == "0,0;1,1;stone,1,1,2,2"
     lua.globals().encoded = "x" * 3901
-    assert live_base.mining_site_geometry(client, "nauvis", (0, 0), (1, 1)) is None
+    digest = live_base.mining_site_geometry(client, "nauvis", (0, 0), (1, 1))
+    assert digest.startswith("mine-site|digest:")
+    lua.execute("local survey=game.surfaces.nauvis; local original=survey.find_entities_filtered; "
+                "survey.find_entities_filtered=function() local entities=original(); "
+                "entities[2]={type='construction-robot'}; return entities end")
+    assert live_base.mining_site_geometry(client, "nauvis", (0, 0), (1, 1)) == digest
+    assert live_base.mining_site_geometry(client, "nauvis", (0, 0), (2, 2)) != digest
 
 
 def _step(point, direction, distance=1):
