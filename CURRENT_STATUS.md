@@ -1189,3 +1189,7 @@ Lab receipts identify the first failed producer or feedstock and expose pack rep
 ## 2026-12-08 — Wave 6 compact-mall recovery
 
 Compact-mall no-site receipts describe occupied, claimed and geometrically blocked candidates. Laya rechecks allocator availability before offering a parked option. Finite requests can reuse a funded existing half when no site is available or a blocked loan would have to supply the new cell's hardware. Evidence is offline replay of the splitter and provider-chest failures. Lifecycle for adoption is a new runner freeze after the queued campaigns.
+
+## 2026-12-08 16:36 IST — Wave 7 science source funding replay
+
+Wave 7 sequential seed 204110 repeatedly blocked the green iron mine before dispatch because its new power preflight coupled the drill to four corridor poles. The recorded restock target was 20 medium poles with two transferable. The source can now install the funded drill and resume its reserved pole route in funded steps, with installed poles counted as progress. The frozen replay failed with the recorded shortage and passed with the fix. Focused tests passed 223/223 and the fast gate passed 2,218 with two skips, exit 0. Lifecycle requires a new disposable runner freeze to measure green delivery.

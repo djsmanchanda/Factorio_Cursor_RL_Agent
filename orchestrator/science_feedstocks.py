@@ -13,6 +13,7 @@ from orchestrator.construction_coverage import StuckError, _power_bridge_hops, _
 from orchestrator.mission_state import _atomic_write
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import _strict_json, plan_sha256
+from orchestrator.parts_mall import MaterialShortage
 from planners.belt_bridge import UNDERGROUND_REACH, opposite
 from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
 from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link
@@ -1497,7 +1498,8 @@ def installed_feedstock_counts(session, high_water):
     for source, record in sources.items():
         if record.get('dispatch_started') is not False:
             plans.append((('science_feedstock', source, record['sha256']),
-                          record['manifest']['plan']['phases'][0]['actions']))
+                          [*record['manifest']['plan']['phases'][0]['actions'],
+                           *record.get('power_preflight', {}).get('poles', ())]))
         for rep in record.get('replacements', ()):
             if rep.get('dispatch_started') is not False:
                 plans.append((('science_feedstock', source, rep['sha256']),
@@ -1708,7 +1710,7 @@ def _check_petroleum_tap(client, manifest, parents, actions):
 
 def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, plan, sha, unsubmitted,
                       reserved, emit, *, parents=None, taps=False, placeable_actions=None,
-                      substation_loads=(), observe_result='hardware', label='source'):
+                      substation_loads=(), observe_result='hardware', label='source', preflight_poles=()):
     actions = plan['phases'][0]['actions']
     states = {} if unsubmitted else _states(client, actions)
     unplaced = actions if unsubmitted else [
@@ -1730,9 +1732,25 @@ def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, 
                 record_entry['dispatch_started'] = True
                 _atomic_write(path, data)
 
-        remaining = _plan(unplaced)
-        _submit(client, bridge, 'nauvis', remaining, f'science_source_{item}_{sha[:12]}',
-                emit, require_funded=True, stage_coverage=prepare_dispatch)
+        owner = f'science_source_{item}_{sha[:12]}'
+
+        def submit(actions):
+            _submit(client, bridge, 'nauvis', _plan(actions), owner,
+                    emit, require_funded=True, stage_coverage=prepare_dispatch)
+
+        try:
+            submit(unplaced)
+        except MaterialShortage as error:
+            # Keep the surveyed corridor and smelter reservation. If their
+            # combined bill cannot be funded, place the drill first, then
+            # advance the exact pole route as stock becomes available.
+            if not preflight_poles or error.stage != owner:
+                raise
+            hardware = [action for action in unplaced if action not in preflight_poles]
+            step = hardware or unplaced[:1]
+            if step == unplaced:
+                raise
+            submit(step)
     if unplaced or 'pending' in states.values():
         raise StuckError(f'Dedicated {item} {label} awaits installed hardware',
                          code='science_source_construction', state='constructing', classification='intended_difficulty')
@@ -1901,7 +1919,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             unsubmitted, reserved, emit, parents=parents, taps=bool(m.get('taps')),
             placeable_actions=_source_dispatch_placements(record),
             substation_loads=_smelter_loads(actions) if SMELTING.get(item) in ORES else (),
-            observe_result=result, label='source',
+            observe_result=result, label='source', preflight_poles=poles,
         )
         # Every built target was checked above. A mismatched recipe, source or direction
         # stays unverified and cannot authorize new siting or logistics fallback.
