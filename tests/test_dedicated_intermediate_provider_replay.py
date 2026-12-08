@@ -13,7 +13,7 @@ from orchestrator.operation_session import DeterministicSession
 from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import DIRECTION_VECTORS
 from planners.plan_validation import actions, validate_build_plan
-from planners.recipe_data import LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS
+from planners.recipe_data import ITEM_STACK_SIZES, LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS
 from planners.transport_occupancy import Occupant, RouteOccupancy
 
 
@@ -43,6 +43,7 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
     logged, installed = [], {}
     provider_ghosts, bars = {}, {}
     stack_size = json.loads(CATALOG.read_text())["stack_sizes"][item]
+    monkeypatch.setitem(ITEM_STACK_SIZES, item, stack_size)
     session = object.__new__(DeterministicSession)
     session.ops_dedicated_science_lines = True
     session.shared_science_feedstocks_enabled = not legacy
@@ -51,7 +52,8 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
     session.client = None
     session.emit = lambda _: None
     session.reference_point = (0, 0)
-    journal = SimpleNamespace(returned_plans=lambda **_: logged)
+    journal = SimpleNamespace(returned_plans=lambda **_: logged, require_clear=lambda: None)
+    session.invocations = journal
     session.bridge = SimpleNamespace(operation_invocations=journal, export_recipe_catalog=lambda **_: CATALOG)
     # This row's recorded input outlets are already installed in the fixture.
     monkeypatch.setattr(science_feedstocks, "FEEDSTOCKS", science_feedstocks.FEEDSTOCKS | set(inputs[item]))
@@ -115,8 +117,13 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
 
     monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", feed)
     monkeypatch.setattr(science_feedstocks, "_placeable", lambda *_: True)
-    monkeypatch.setattr(autonomous_builder, "produce_to_demand",
-                        lambda *_a, **_k: pytest.fail("a compact mall cell duplicated the dedicated row"))
+    def absent_standing_provider(*_a, **kwargs):
+        assert kwargs["reuse_standing"]
+        raise autonomous_builder.ProductionPrerequisiteDeferred(
+            "no standing cell in this replay", code="standing_mall_provider_unavailable", state="supply_wait",
+        )
+
+    monkeypatch.setattr(autonomous_builder, "produce_to_demand", absent_standing_provider)
     monkeypatch.setattr(autonomous_builder, "ensure_produced",
                         lambda *_a, **_k: pytest.fail("a permanent service duplicated the dedicated row"))
     monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, keys: {
@@ -141,14 +148,27 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
     monkeypatch.setattr(construction_coverage, "ensure_logistic_coverage", lambda *_a, **_k: None)
 
     def health(_c, _s, _f, plan):
-        inserter, chest = list(actions(plan))
-        x, y = science._position(inserter)
-        dx, dy = DIRECTION_VECTORS[inserter["direction"]]
-        return {"entities": [{"found": True, "pickup_position": {"x": x + dx, "y": y + dy},
-                              "drop_position": {"x": x - 1.2 * dx, "y": y - 1.2 * dy}, "status": "working"},
-                             {"found": True, "unit": 300}]}
+        entities = []
+        directions = {"north": 0, "east": 4, "south": 8, "west": 12}
+        for action in actions(plan):
+            point = science._position(action)
+            built = installed.get(point, {})
+            row = {"found": action["entity"] == built.get("entity"), "deconstructing": False,
+                   "direction": directions.get(built.get("direction"))}
+            if action["entity"] == "inserter":
+                x, y = point
+                dx, dy = DIRECTION_VECTORS[action["direction"]]
+                row.update(pickup_position={"x": x + dx, "y": y + dy},
+                           drop_position={"x": x - 1.2 * dx, "y": y - 1.2 * dy},
+                           status="working", electric_network_id=1, energy=100)
+            elif action["entity"] == "passive-provider-chest":
+                row.update(unit=300, inventory_slots=48, inventory_bar=bars.get(point, 49),
+                           contents=[{"name": item, "count": 2}] if point in bars else [])
+            entities.append(row)
+        return {"entities": entities}
 
     monkeypatch.setattr(live_base, "plan_entity_health", health)
+    monkeypatch.setattr(live_base, "logistic_network_ids", lambda _c, _s, positions: dict.fromkeys(positions, 1))
 
     def ready(call):
         for _ in range(8):
@@ -390,7 +410,9 @@ def test_wave13_stock_request_reserves_science_within_the_single_cable_lane(
     monkeypatch.setattr(science, "_observe", lambda *_: {
         "reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1})
     monkeypatch.setattr(science, "_consumer_port", lambda _s, _i, row, _r, product: row["ports"][product])
-    monkeypatch.setattr(science, "_provider_tap", lambda *_: provider)
+    taps = []
+    monkeypatch.setattr(science, "_provider_tap", lambda *_: taps.append(provider) or provider)
+    monkeypatch.setattr(science, "_delivering_provider", lambda *_: taps[-1] if taps else None)
     monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", feed)
 
     # The stock request was op.produce.electronic-circuit on all three arms.

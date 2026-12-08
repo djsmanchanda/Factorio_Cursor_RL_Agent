@@ -1233,3 +1233,7 @@ Refinery cutovers use the Factorio 2.1.26 pole supply API. Dedicated and permane
 ## 2026-12-09 00:21 IST — Wave 14 shared provider repairs
 
 Dedicated providers now accept native off-center inserter drops within the owned chest tile. Legacy rows can bind a clear adjacent tap at another owned outlet and retain it on retry. The Wave 14 replay also located the red-science waits in upstream construction and power funding, before lab packets were submitted. All 77 focused offline checks passed. The fast gate passed 2,218 cases with two skips, for 2,220 selected cases. Both exited 0. Native delivery and lab commissioning require a fresh disposable Python runner freeze after Wave 14.
+
+## 2026-12-09 01:33 IST — Wave 16 supply and lab recovery
+
+Standing mall supply remains available until the dedicated tap verifies power, endpoints, its inventory bar and first delivery. Coverage bridges advance in funded prefixes, unchanged site refusals rank lower, and the first lab packet gains a readiness signal when its bill and science outlet verify. Offline checks passed 221 cases. The fast gate passed 2,218 cases with two skips, at the 2,220-case limit. Native four-pack lab consumption and strict C7+C8 require a fresh disposable Wave 16 Python freeze.

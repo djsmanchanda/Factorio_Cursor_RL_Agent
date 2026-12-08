@@ -78,9 +78,7 @@ def observe(session, item, stock_target):
 def execute(session, *, item, stock_target):
     facts = observe(session, item, stock_target)
     if facts["reason"] == "dedicated_stock_provider":
-        from orchestrator.dedicated_science import advance_science_line
-
-        return advance_science_line(session, item=item, stock_target=stock_target, logistic_target=stock_target)
+        return session._shared_intermediate_stock(item, stock_target)
     if not facts['supported'] or not facts['known'] or not facts['eligible']:
         raise ab.ProductionPrerequisiteDeferred('finite bill batch is unavailable: ' + facts['reason'],
             code='finite_batch_unavailable', state='supply_wait', details=facts)

@@ -120,7 +120,7 @@ identifies inherited decisions and missing observations.
 | `mission.ops-shortage` | Reconcile current material shortfalls and produce missing items before retrying the blocked transaction. |
 | `mission.ops-grow-feedstock` | Add a gear or cable producer when every existing one runs flat out while other mall cells starve for its output. |
 | `mission.ops-one-batch` | Let a feasible mall batch finish; interrupt when its inputs cannot arrive or its lender blocks a more urgent dependency. |
-| `mission.ops-no-blind-retry` | Retry a material-blocked transaction after its required stock or allocation changes; reuse its existing plan. |
+| `mission.ops-no-blind-retry` | Prefer a funded packet with verified inputs. Reuse its existing plan, and defer unchanged material or site failures until their funding or layout changes. |
 | `mission.ops-wait` | While relevant bots or coverage are advancing, wait or serve independent work. |
 | `mission.ops-retry-after-wait` | Retry a construction or coverage wait after observation shows progress or its retry horizon expires. |
 

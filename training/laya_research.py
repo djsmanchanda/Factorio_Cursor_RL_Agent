@@ -575,7 +575,8 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
 
 
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,
-                         research_board=None, incremental_lab_history=None):
+                         research_board=None, incremental_lab_history=None, funded_lab_packet=None,
+                         construction_projects=None):
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
@@ -656,12 +657,24 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
             bill = {item: amount - old.get(item, 0) for item, amount in new.items() if amount > old.get(item, 0)}
         else:
             bill = plan_material_bill(row_plan(packet_count, lab_packs))
+        features = {"goal_need": current_goal, "lab_capacity_needed": wanted}
+        receipt = lab_receipt or {}
+        owner = (receipt.get("details") or {}).get("stage")
+        project = (construction_projects or {}).get(owner) or {}
+        if (dedicated and pending_addition and funded_lab_packet is not None
+                and receipt.get("code") == "material_shortage"
+                and (receipt.get("params") or {}).get("count") == count
+                and project.get("state") == "ready"):
+            funded = funded_lab_packet(count=count, packs=lab_packs, owner=owner)
+            if funded is not None:
+                bill = funded["remaining"]
+                features.update(funded_ready=True, verified_science_sources=funded["verified_sources"])
         options.append({"option_id": f"op.research_labs.{count}", "family": "research_labs",
                         "need_id": "research:labs", "product": "lab",
                         "summary": f"fund and supply owned labs through {count} (currently {labs})",
                         "params": {"count": count, "packs": lab_packs},
                         ("row_bill" if dedicated else "bill"): bill,
-                        "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
+                        "features": features})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
     reconcile_count = labs if owned_state == "unknown" else 0
     if owned_state in {"repair", "pending"}:

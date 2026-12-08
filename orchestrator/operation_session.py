@@ -427,11 +427,10 @@ class DeterministicSession:
     def _produce(self, item, stock_target=1, finite=True):
         dedicated_positions = frozenset()
         if self.ops_dedicated_science_lines:
-            from orchestrator.dedicated_science import advance_science_line, dedicated_machine_positions, owns_shared_intermediate
+            from orchestrator.dedicated_science import dedicated_machine_positions, owns_shared_intermediate
 
             if owns_shared_intermediate(self, item):
-                result = advance_science_line(self, item=item, stock_target=stock_target, logistic_target=stock_target)
-                return result["details"]["provider"]
+                return self._shared_intermediate_stock(item, stock_target)["details"]["provider"]
             if finite:
                 dedicated_positions = dedicated_machine_positions(self, item)
         return ab.produce_to_demand(
@@ -439,6 +438,39 @@ class DeterministicSession:
             stock_target=stock_target, finite=finite,
             **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
         )
+
+    def _shared_intermediate_stock(self, item, stock_target, machines=1):
+        from orchestrator.dedicated_science import advance_science_line, dedicated_machine_positions
+
+        try:
+            return advance_science_line(
+                self, item=item, machines=machines, stock_target=stock_target,
+                logistic_target=stock_target, shared_stock=True,
+            )
+        except WorkStateSignal as error:
+            if error.classification != "intended_difficulty" or error.state not in {
+                "planned", "constructing", "coverage_wait", "power_wait", "supply_wait",
+            }:
+                raise
+            # An uncertain submission still fences any further operation.
+            self.invocations.require_clear()
+            self.emit(f"  SHARED PROVIDER WAIT: {error.code}; servicing bounded mall stock for {item}")
+            try:
+                provider = ab.produce_to_demand(
+                    self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
+                    stock_target=stock_target, dedicated_positions=dedicated_machine_positions(self, item),
+                    reuse_standing=True,
+                )
+            except WorkStateSignal as mall_wait:
+                if mall_wait.code != "standing_mall_provider_unavailable":
+                    raise
+                raise error from mall_wait
+            if provider is None:
+                raise
+            return {"ok": True, "code": "producing", "details": {
+                "item": item, "provider": provider, "provider_source": "standing_mall",
+                "stock_target": stock_target, "dedicated_wait": error.code,
+            }}
 
     def _grow(self, item, machines):
         if self.ops_dedicated_science_lines:
@@ -457,9 +489,11 @@ class DeterministicSession:
 
             if owns_shared_intermediate(self, item):
                 target = max(1, int(stock_target))
+                if not zero_provider:
+                    result = self._shared_intermediate_stock(item, target, max(1, int(minimum_machines)))
+                    return result["details"]["provider"]
                 result = advance_science_line(
                     self, item=item, machines=max(1, int(minimum_machines)), stock_target=target,
-                    logistic_target=None if zero_provider else target,
                 )
                 return result["details"].get("provider") or next(iter(result["details"]["physical_outputs"].values()))
         return ab.ensure_produced(
@@ -799,6 +833,36 @@ class DeterministicSession:
             if preview is not None:
                 option["operation_preview"] = preview
         return menu
+
+    def funded_lab_packet(self, **params) -> dict | None:
+        from orchestrator.research_operations import funded_belt_lab_packet
+
+        return funded_belt_lab_packet(self, **params)
+
+    def blocked_site_revision(self, bounds) -> str | None:
+        """Fingerprint a failed search's local occupancy and reserved footprints."""
+        from orchestrator import live_base
+        from orchestrator.science_feedstocks import _district_reserved_tiles, owned_feedstock_power_tiles
+        from tools.rcon_client import RconError
+
+        try:
+            low, high = (tuple(point) for point in bounds)
+            geometry = live_base.mining_site_geometry(self.client, SURFACE, low, high)
+            if geometry is None:
+                return None
+            claims = _district_reserved_tiles(self.bridge)
+            if self.ops_dedicated_science_lines:
+                from orchestrator.dedicated_science import _claimed_actions, _expansion_apron_actions, _load
+                from planners.plan_validation import entity_footprint_tiles
+
+                record = _load(self)
+                claims |= owned_feedstock_power_tiles(self.bridge, SURFACE, FORCE)
+                claims.update(tile for action in (*_claimed_actions(record), *_expansion_apron_actions(record))
+                              for tile in entity_footprint_tiles(action))
+            local_claims = sorted((x, y) for x, y in claims if low[0] <= x < high[0] and low[1] <= y < high[1])
+            return hashlib.sha256(json.dumps([geometry, local_claims]).encode()).hexdigest()
+        except (WorkStateSignal, OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
+            return None
 
     def refinery_output_observations(self, facts: Mapping) -> dict:
         """Use persisted ownership and the decision's existing native machine census."""

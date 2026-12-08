@@ -7365,6 +7365,7 @@ def produce_to_demand(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], *, stock_target: int, finite: bool = True,
     dedicated_positions: frozenset[Point] = frozenset(),
+    reuse_standing: bool = False,
 ) -> Point | None:
     """Make ``item`` up to an absolute network level and cap its cell there.
 
@@ -7384,6 +7385,7 @@ def produce_to_demand(
         stock_gate_target=None if item in _MALL_RECIPE_ANCHORS else target,
         **({"own_loan_only": True} if finite else {}),
         **({"dedicated_positions": dedicated_positions, "allow_promotion": False} if dedicated_positions else {}),
+        **({"reuse_standing": True} if reuse_standing else {}),
     )
     if output is not None and finite and item not in _NON_VACATABLE_STANDING_CELLS and hasattr(client, "command"):
         _tag_finite_mall_cells(client, bridge, surface, force, item, target, reference_point, emit)
@@ -12275,6 +12277,7 @@ def ensure_produced(
     machine_cap: int | None = None, promote_steel: bool = False,
     shared_line: bool = False, dedicated_positions: frozenset[Point] = frozenset(),
     own_loan_only: bool = False,
+    reuse_standing: bool = False,
 ) -> Point | None:
     """Returns the item's real output chest position if it's already producing;
     otherwise builds exactly ONE missing stage (the deepest unmet ingredient
@@ -12318,7 +12321,7 @@ def ensure_produced(
         )
     if item == "steel-plate":
         minimum_machines = max(minimum_machines, STEEL_BASELINE_FURNACES)
-    if item == "copper-cable":
+    if item == "copper-cable" and not reuse_standing:
         if _copper_cable_consumers_active(client, surface, force):
             minimum_machines = max(minimum_machines, 2)
     if item == "fast-transport-belt":
@@ -12400,7 +12403,7 @@ def ensure_produced(
     temporary_precore = False
     # An acknowledged dedicated row serves a belt consumer. The explicit mall
     # stock request can build its own compact cell without servicing that consumer's loan.
-    if not upgrade_bootstrap and not dedicated_positions:
+    if not upgrade_bootstrap and not dedicated_positions and not reuse_standing:
         temporary_precore = _is_pre_core_temporary_mall_item(
             client, surface, force, item,
         )
@@ -12509,11 +12512,23 @@ def ensure_produced(
     plan = _plan_line(
         client, surface, force, item, emit,
         upgrade_bootstrap=upgrade_bootstrap, stock_target=stock_target,
-        minimum_machines=minimum_machines, allow_promotion=allow_promotion,
+        minimum_machines=minimum_machines, allow_promotion=allow_promotion and not reuse_standing,
         storage_limit=storage_limit, fill_provider=fill_provider,
         shared_provider=False,
         **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
     )
+    if reuse_standing and plan.existing is None:
+        if _rationed_mall_batch(
+            client, bridge, surface, force, item, stock_target, reference_point, emit, reuse_only=True,
+        ):
+            raise ProductionPrerequisiteDeferred(
+                f"{item} is replenishing from a finite mall loan",
+                code="temporary_mall_batch", state="supply_wait",
+            )
+        raise ProductionPrerequisiteDeferred(
+            f"{item} has no standing mall provider or eligible loan",
+            code="standing_mall_provider_unavailable", state="supply_wait",
+        )
     if (not upgrade_bootstrap and hasattr(client, "command") and not _mineable(item)
             and (existing := plan.existing) and len(existing.machine_positions) == 1):
         for loan in active_bootstrap_loans(client, surface, force):
