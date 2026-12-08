@@ -226,8 +226,26 @@ def test_public_operation_advances_one_prerequisite_then_resumes(monkeypatch, tm
     receipt = science.advance_science_line(session, item=root, stock_target=50000)
     assert receipt["ok"] and receipt["details"]["crafts"] == 5
     assert list(science.physical_science_output(session, root)) == receipt["details"]["physical_outputs"][root]
-    observed.update(reason="first_craft")
+    flow = {"machines": [{"position": [1.5, 2.5], "status": "item_ingredient_shortage",
+                          "inlets": {"copper-plate": {"missing": 1, "belt": {"items": 0},
+                                                     "inserter": {"status": "waiting_for_source_items"}}}}],
+            "sources": {"copper-plate": {"items": 0}}, "outlets": {root: {"items": 0}}}
+    observed.update(reason="first_craft", flow=flow)
     assert science.physical_science_output(session, root) is None
+    with pytest.raises(WorkStateSignal) as exc:
+        science.advance_science_line(session, item=root, stock_target=50000)
+    assert exc.value.code == "dedicated_science_first_craft"
+    assert exc.value.details["item"] == "iron-gear-wheel"
+    assert exc.value.details["flow"] == flow
+    from training.laya_research import dedicated_science_options
+
+    menu = dedicated_science_options(
+        {"options": [], "needs": []}, {"targets": {root: 1}}, {"enabled_recipes": {root: True}},
+        [{"operation": "scale_production", "params": {"item": root}, "need_id": f"science-line:{root}",
+          "ok": False, "code": exc.value.code, "details": exc.value.details}],
+        None, measurement_only=False,
+    )
+    assert menu["options"][0]["operation_preview"] == {"blocked_row": "iron-gear-wheel", "flow": flow}
     observed.update(reason="verified")
     sources.clear()
     assert science.physical_science_output(session, root) is None
@@ -788,3 +806,83 @@ def test_compact_steel_seed_leaves_live_gear_feedstock_apron_clear(monkeypatch, 
     route = next(p["actions"] for p in packet()["plan"]["phases"] if p["name"] == "feed_iron-plate")
     assert science._position(route[0]) == (28.5, 4.5)
     assert len(surveys) == 4 and surveys[0] > surveys[1] == surveys[3]
+
+
+def test_first_craft_reads_inserter_inlet_delivery_and_output(monkeypatch):
+    lua = pytest.importorskip("lupa").LuaRuntime()
+    lua.execute("""
+        local function inv(items)
+          return {get_item_count=function(item) return items[item] or 0 end,
+                  get_insertable_count=function(_) return 42 end}
+        end
+        local function belt(item, count)
+          return {type='transport-belt', status=1, get_max_transport_line_index=function() return 1 end,
+                  get_transport_line=function() return {
+                    can_insert_at_back=function() return count==0 end,
+                    get_contents=function() return {{name=item,count=count}} end} end}
+        end
+        local machine={status=2, products_finished=0, crafting_progress=0,
+                       get_recipe=function() return {name='inserter',ingredients={
+                         {name='electronic-circuit',amount=1},{name='iron-gear-wheel',amount=1},
+                         {name='iron-plate',amount=1}}} end,
+                       get_inventory=function() return inv({['iron-plate']=2,['iron-gear-wheel']=1}) end,
+                       get_output_inventory=function() return inv({}) end}
+        local entities={
+          [0]=belt('electronic-circuit',3), [1]=belt('electronic-circuit',0),
+          [2]={status=3}, [3]=machine, [4]={status=1}, [5]=belt('inserter',0),
+          [6]=belt('iron-gear-wheel',1), [7]={status=1}, [8]=belt('iron-plate',2), [9]={status=1}}
+        game={surfaces={nauvis={find_entities_filtered=function(filter) return {entities[filter.position[1]]} end}}}
+        defines={entity_status={working=1,item_ingredient_shortage=2,waiting_for_source_items=3},
+                 inventory={crafter_input=1}}
+    """)
+    sources = {"electronic-circuit": [0, 0, "east"], "iron-gear-wheel": [6, 0, "east"],
+               "iron-plate": [8, 0, "east"]}
+    row = {"sources": sources, "ports": {"logistic-science-pack": [5, 0, "east"]}}
+    targets = [
+        {"p": (1, 0), "up": [(0, 0)]}, {"p": (2, 0), "pick": (1, 0), "drop": (3, 0)},
+        {"p": (3, 0), "recipe": "inserter"}, {"p": (4, 0), "pick": (3, 0), "drop": (5, 0)},
+        {"p": (7, 0), "pick": (6, 0), "drop": (3, 0)}, {"p": (9, 0), "pick": (8, 0), "drop": (3, 0)},
+    ]
+    monkeypatch.setattr(science, "_hardware", lambda *_: targets)
+    monkeypatch.setattr(science, "_observe_targets", lambda *_: {"reason": "verified", "crafts": 0})
+
+    def lua_table(value):
+        if isinstance(value, dict):
+            return lua.table_from({k: lua_table(v) for k, v in value.items()})
+        if isinstance(value, list):
+            return lua.table_from([lua_table(v) for v in value])
+        return value
+
+    def python_value(value):
+        if hasattr(value, "items"):
+            data = {k: python_value(v) for k, v in value.items()}
+            if data and set(data) == set(range(1, len(data) + 1)):
+                return [data[k] for k in range(1, len(data) + 1)]
+            return data
+        return value
+
+    responses = []
+    lua.globals().helpers = lua.table_from({
+        "json_to_table": lambda value: lua_table(json.loads(value)),
+        "table_to_json": lambda value: json.dumps(python_value(value)),
+    })
+    lua.globals().rcon = lua.table_from({"print": responses.append})
+
+    def command(script):
+        lua.execute(script.removeprefix("/sc "))
+        return responses.pop()
+
+    observed = science._observe(SimpleNamespace(client=SimpleNamespace(command=command)), row, "inserter")
+    assert observed["reason"] == "first_craft"
+    flow = observed["flow"]
+    machine, = flow["machines"]
+    assert machine["status"] == "item_ingredient_shortage"
+    assert flow["sources"]["electronic-circuit"]["items"] == 3
+    circuit = machine["inlets"]["electronic-circuit"]
+    assert (circuit["missing"], circuit["belt"]["items"], circuit["inserter"]["status"]) == (
+        1, 0, "waiting_for_source_items",
+    )
+    assert machine["inlets"]["iron-gear-wheel"]["missing"] == 0
+    assert machine["inlets"]["iron-plate"]["input"] == 2
+    assert machine["outputs"][0]["destination"]["free_belt_entries"] == 1
+    assert flow["outlets"]["logistic-science-pack"]["items"] == 0

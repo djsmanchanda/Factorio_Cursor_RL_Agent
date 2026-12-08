@@ -907,15 +907,141 @@ rcon.print(helpers.table_to_json({reason='verified',crafts=crafts,working=workin
 """
 
 
+_FLOW_READBACK = """
+local s=game.surfaces.nauvis
+local statuses={}
+for name,id in pairs(defines.entity_status) do statuses[id]=name end
+local function entity(p,kind)
+  return s.find_entities_filtered{position=p,radius=0.01,force='player',type=kind}[1]
+end
+local function status(e)
+  return e and (statuses[e.status] or 'unknown') or 'missing'
+end
+local function endpoint(p,item)
+  local e=entity(p,{'transport-belt','underground-belt','splitter','container','logistic-container'})
+  local result={position=p,status=status(e)}
+  if not e then return result end
+  if e.type=='container' or e.type=='logistic-container' then
+    local inv=e.get_inventory(defines.inventory.chest)
+    result.items=inv.get_item_count(item)
+    result.insertable=inv.get_insertable_count(item)
+  else
+    result.items=0
+    result.free_belt_entries=0
+    for lane=1,e.get_max_transport_line_index() do
+      local line=e.get_transport_line(lane)
+      if line.can_insert_at_back() then result.free_belt_entries=result.free_belt_entries+1 end
+      for _,stack in pairs(line.get_contents()) do
+        if stack.name==item then result.items=result.items+stack.count end
+      end
+    end
+  end
+  return result
+end
+local function arm(p)
+  local e=entity(p,'inserter')
+  local result={position=p,status=status(e)}
+  local h=e and e.held_stack
+  if h and h.valid_for_read then result.held={item=h.name,count=h.count} end
+  return result
+end
+local result={machines={},sources={},outlets={}}
+for item,p in pairs(q.sources) do result.sources[item]=endpoint(p,item) end
+for consumer,p in pairs(q.ports) do result.outlets[consumer]=endpoint(p,q.item) end
+for _,m in ipairs(q.machines) do
+  local e=entity(m.position,'assembling-machine')
+  local out={position=m.position,status=status(e),inlets={},outputs={}}
+  local r=e and e.get_recipe()
+  if r and r.name==q.item then
+    local input=e.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input)
+    local output=e.get_output_inventory()
+    out.crafts=e.products_finished
+    out.crafting_progress=e.crafting_progress
+    out.output_items=output.get_item_count(q.item)
+    out.output_insertable=output.get_insertable_count(q.item)
+    for _,part in pairs(r.ingredients) do
+      local inlet=m.inlets[part.name]
+      if inlet then
+        local belt=endpoint(inlet.pick,part.name)
+        local inserter=arm(inlet.p)
+        local count=input.get_item_count(part.name)
+        out.inlets[part.name]={belt=belt,inserter=inserter,input=count,required=part.amount,
+                               missing=math.max(0,part.amount-count)}
+      end
+    end
+    for _,a in ipairs(m.outputs) do
+      table.insert(out.outputs,{inserter=arm(a.p),destination=endpoint(a.drop,q.item)})
+    end
+  end
+  table.insert(result.machines,out)
+end
+rcon.print(helpers.table_to_json(result))
+"""
+
+
+def _lua_payload(value):
+    return "helpers.json_to_table(" + live_base.lua_string(json.dumps(value, separators=(",", ":"))) + ")"
+
+
+def _observe_flow(session, row, item, targets):
+    """Survey the actual delivery ends of the verified graph, in bounded batches."""
+    machines = {t["p"]: {"position": t["p"], "inlets": {}, "outputs": []}
+                for t in targets if t.get("recipe") == item}
+    # Walk each planned inlet backwards to its owned source. The graph already
+    # disallows overlap and has verified all planned paths and inserter ends.
+    upstream = {t["p"]: [tuple(p) for p in t.get("up", ())]
+                + ([t["peer"]] if t.get("u") == "output" else []) for t in targets}
+    origins = {tuple(p[:2]): ingredient for ingredient, p in row["sources"].items()}
+    extra = row.get("supplemental_input")
+    if extra and extra["ack"] is not None:
+        origins[tuple(extra["source"][:2])] = extra["ingredient"]
+    for t in targets:
+        if "pick" not in t:
+            continue
+        if t["pick"] in machines:
+            machines[t["pick"]]["outputs"].append(t)
+        if t["drop"] not in machines:
+            continue
+        todo, seen, ingredients = [t["pick"]], set(), set()
+        while todo:
+            p = todo.pop()
+            if p in seen:
+                continue
+            seen.add(p)
+            if p in origins:
+                ingredients.add(origins[p])
+            todo.extend(upstream.get(p, ()))
+        if len(ingredients) == 1:
+            machines[t["drop"]]["inlets"][ingredients.pop()] = t
+    result = {"machines": [], "sources": {}, "outlets": {}}
+    rows = list(machines.values())
+    for offset in range(0, len(rows), 24):
+        payload = {"item": item, "machines": rows[offset:offset + 24],
+                   "sources": {k: p[:2] for k, p in row["sources"].items()},
+                   "ports": {k: p[:2] for k, p in row["ports"].items()}}
+        proof = json.loads(live_base.run_silent_command(
+            session.client, "local q=" + _lua_payload(payload) + ";" + " ".join(_FLOW_READBACK.splitlines()),
+        ))
+        result["machines"].extend(proof["machines"])
+        for key in ("sources", "outlets"):
+            result[key].update(proof[key] or {})
+    return result
+
+
 def _observe(session, row, item):
-    proof = _observe_targets(session, _hardware(row, item), row["sources"])
-    return {"reason": "first_craft"} if proof["reason"] == "verified" and not proof["crafts"] else proof
+    targets = _hardware(row, item)
+    proof = _observe_targets(session, targets, row["sources"])
+    if proof["reason"] == "verified" and not proof["crafts"]:
+        proof["reason"] = "first_craft"
+    if proof["reason"] in {"first_craft", "power"}:
+        try:
+            proof["flow"] = _observe_flow(session, row, item, targets)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            proof["flow"] = {"state": "unverified"}
+    return proof
 
 
 def _observe_targets(session, targets, ingredients):
-    def payload(value):
-        return "helpers.json_to_table(" + json.dumps(json.dumps(value, separators=(",", ":"))) + ")"
-
     proof = {"reason": "verified", "crafts": 0, "working": 0, "crafted_machines": 0}
     # Keep readback bounded when an existing outlet row is expanded to hundreds of machines.
     for offset in range(0, len(targets), 96):
@@ -924,11 +1050,11 @@ def _observe_targets(session, targets, ingredients):
         box = [[min(p[i] for p in positions) - 4 for i in (0, 1)], [max(p[i] for p in positions) + 4 for i in (0, 1)]]
         lua = (
             "local q="
-            + payload(group)
+            + _lua_payload(group)
             + ";local box="
-            + payload(box)
+            + _lua_payload(box)
             + ";local inputs="
-            + payload(dict.fromkeys(ingredients, True))
+            + _lua_payload(dict.fromkeys(ingredients, True))
             + ";"
             + " ".join(_OBSERVE.splitlines())
         )
@@ -1257,11 +1383,21 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
                         session.emit,
                         reserved_tiles=reserved,
                     )
+                flow = observed.get("flow")
+                if flow:
+                    statuses = sorted({m["status"] for m in flow.get("machines", ())})
+                    dry = sorted({ingredient for m in flow.get("machines", ())
+                                  for ingredient, inlet in (m.get("inlets") or {}).items()
+                                  if inlet["missing"] and not inlet["belt"].get("items")
+                                  and not inlet["inserter"].get("held")})
+                    session.emit(f"  SCIENCE FLOW: {product} machines={statuses} dry_inlets={dry} "
+                                 f"sources={flow.get('sources')} outlets={flow.get('outlets')}")
                 _wait(
                     "dedicated_science_" + reason,
                     product,
                     "power_wait" if reason == "power" else "supply_wait",
                     position=observed.get("p"),
+                    **({"flow": flow} if flow else {}),
                 )
             checked[product] = row, observed
             return checked[product]

@@ -2824,6 +2824,41 @@ def entity_statuses(
     return statuses
 
 
+def machine_input_shortages(
+    client: RconClient, surface: str, force: str, recipe: str, positions: Sequence[Point],
+) -> dict[str, int]:
+    """Largest observed next-craft deficit per item across starved machines."""
+    if not positions:
+        return {}
+    lua = f"""local s=game.surfaces[{lua_string(surface)}];
+local f=game.forces[{lua_string(force)}];local expected={lua_string(recipe)};
+local positions=helpers.json_to_table({lua_string(json.dumps(positions))});""" + """
+local missing={}
+for _,p in ipairs(positions) do
+  for _,e in pairs(s.find_entities_filtered{position=p,radius=0.01,force=f,type={'assembling-machine','furnace'}}) do
+    local r=e.get_recipe()
+    local inv=e.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input)
+    if r and inv and r.name==expected and
+       (e.status==defines.entity_status.item_ingredient_shortage or e.status==defines.entity_status.no_ingredients) then
+      for _,part in pairs(r.ingredients) do
+        if part.type=='item' then
+          local deficit=part.amount-inv.get_item_count(part.name)
+          if deficit>0 then missing[part.name]=math.max(missing[part.name] or 0,deficit) end
+        end
+      end
+    end
+  end
+end
+rcon.print(helpers.table_to_json(missing))
+"""
+    missing = json.loads(_sc(client, lua))
+    if missing == []:
+        return {}
+    if not isinstance(missing, dict) or any(type(n) is not int or n <= 0 for n in missing.values()):
+        raise TelemetryError("Invalid machine input shortage readback")
+    return missing
+
+
 def progress_counters(
     client: RconClient, surface: str, positions: Sequence[Point],
 ) -> dict[Point, float]:
@@ -3179,10 +3214,12 @@ def loan_cell_input_supply(
         + " or m.products_finished~=" + str(products_finished)
         + " or m.status~=defines.entity_status.item_ingredient_shortage then rcon.print('UNKNOWN') return end;"
         "local p=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
-        "local net=p and p.logistic_network;if not net then rcon.print('UNKNOWN') return end;"
-        "local incoming=0;for _,delivery in pairs(p.targeted_items_deliver) do "
+        "local net=p and p.logistic_network;"
+        "local deliveries=p and p.targeted_items_deliver;"
+        "if net and not deliveries then rcon.print('UNKNOWN') return end;"
+        "local incoming=0;for _,delivery in pairs(deliveries or {}) do "
         "if delivery.name==item then incoming=incoming+delivery.count end end;"
-        "rcon.print(n..' '..net.get_item_count(item)..' '..incoming)"
+        "rcon.print(n..' '..(net and net.get_item_count(item) or 0)..' '..incoming)"
     )
     counts = _sc(client, lua).split()
     if len(counts) != 3 or not all(count.isdigit() for count in counts):

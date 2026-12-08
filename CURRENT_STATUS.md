@@ -1160,3 +1160,7 @@ The 6× C0 traces put 3.32–3.75 seconds per decision in socket reads. The Pyth
 ## 2026-12-08 06:48 IST — recover Wave 3 post-C6 oil and science work
 
 Opening oil now checks each output independently and accepts backed-up plastic when the expected recipe, force-owned provider, logistic coverage and stock are verified. An occupied dedicated-science draft releases its site and material reservation when the journal proves zero submissions. Offline replays of the reported 99602 and 99607 states passed. Focused tests passed 117 of 117 and the fast gate passed 2,218 with two skips. Both exited 0. Use a new frozen Python runner for native verification.
+
+## 2026-12-08 07:20 IST — expose Wave 4 supplier and first-craft waits
+
+Existing-line repair and stalled mall loans now report missing inputs in typed waits that Laya can use to offer upstream work. Dedicated science commissioning records machine, inlet and output readback when its first craft is pending. Wave 3 replay identified copper cable missing from both sampled pole loans. The acknowledged inserter row had nine first-craft waits without native inlet telemetry at those ticks. Focused tests passed 218 of 218. The fast gate passed 2,218 with two skips. Both exited 0. Use a fresh disposable Python runner for native validation.
