@@ -1010,3 +1010,75 @@ def test_wave4a_raw_site_dispatch_reserves_power_for_drill_and_smelter(tmp_path,
     assert all(any(max(abs(a - b) for a, b in zip(point, feed._position(pole)))
                    < feed.POLE_SPECS[pole['entity']]['supply'] + size / 2 for pole in poles)
                for point, size in loads)
+
+
+def test_wave7_green_mine_advances_under_preflight_pole_shortage(tmp_path, monkeypatch):
+    from collections import Counter
+
+    from orchestrator.construction_coverage import assert_affordable
+
+    # C6-sequential_packs-s204110, decision 121 at tick 749307.
+    # Four surveyed poles raised the first dispatch's network target to 20.
+    centre = (19.5, -7.5)
+    poles = [feed._ghost('medium-electric-pole', point) for point in
+             ((15.5, -2.5), (15.5, -3.5), (18.5, -9.5), (19.5, -9.5))]
+    preflight = {'smelter': [22.5, -10.5], 'direction': 'north', 'poles': poles}
+    mine = feed._manifest('iron-ore', 'inserter/iron-plate', centre, 'east', [])
+    # Use the recorded heading and verify the persisted intent on every retry.
+    assert feed._source_sha(mine, preflight).startswith('08553f6efd75')
+    bridge = SimpleNamespace(episode_id='wave7-green-power', script_output=tmp_path)
+    client = SimpleNamespace(command=lambda _: None)
+    installed, batches, shortfalls = set(), [], []
+    stock = {'medium-electric-pole': 2, 'electric-mining-drill': 23, 'transport-belt': 1337,
+             'electric-furnace': 26, 'inserter': 43}
+
+    monkeypatch.setattr(feed, '_solid_raw_site', lambda *_: (centre, 'east', preflight))
+    monkeypatch.setattr(feed, '_recipe_ready', lambda *_: None)
+    monkeypatch.setattr(feed, '_placeable', lambda *_: True)
+    monkeypatch.setattr(feed, '_observe', lambda *_: 'verified')
+    monkeypatch.setattr(stage_chemical, '_ensure_plan_construction_coverage', lambda *_, **__: None)
+    monkeypatch.setattr(feed.live_base, 'construction_entity_states',
+                        lambda _c, _s, _f, keys: {k: 'installed' if k in installed else 'unplaced' for k in keys})
+    monkeypatch.setattr(feed.live_base, 'transferable_items', lambda *_: stock)
+    monkeypatch.setattr(feed.live_base, 'pending_construction_items',
+                        lambda *_, **__: {'medium-electric-pole': 16})
+    monkeypatch.setattr(feed.live_base, 'plan_construction_status',
+                        lambda _c, _s, _f, plan: {
+                            'remaining': Counter(a['entity'] for a in plan['phases'][0]['actions']),
+                        })
+
+    def submit(client, _bridge, surface, plan, owner, emit, *, require_funded, stage_coverage):
+        assert require_funded
+        try:
+            assert_affordable(client, surface, 'player', plan, owner, emit)
+        except feed.MaterialShortage as error:
+            shortfalls.append(error.required)
+            raise
+        stage_coverage()
+        actions = plan['phases'][0]['actions']
+        batches.append(actions)
+        installed.update((a['entity'], feed._position(a)) for a in actions)
+
+    monkeypatch.setattr(feed, '_submit', submit)
+    args = (client, bridge, 'nauvis', 'player', 'iron-plate')
+    advance = dict(reference_point=centre, emit=lambda _: None, source_key='inserter')
+    with pytest.raises(feed.StuckError, match='awaits installed hardware'):
+        feed.ensure_science_feedstock(*args, **advance)
+    assert shortfalls == [{'medium-electric-pole': 20}]
+    assert batches == [mine['plan']['phases'][0]['actions']]
+    assert feed.science_feedstock_endpoint(*args[:4], 'iron-ore', source_key='inserter/iron-plate') is None
+
+    for installed_poles in range(1, 5):
+        # Once one pole beyond the foreign commitments becomes available,
+        # that pole is built and appears in the runner's progress census.
+        stock['medium-electric-pole'] = 17
+        with pytest.raises(feed.StuckError, match='awaits installed hardware'):
+            feed.ensure_science_feedstock(*args, **advance)
+        assert batches[-1] == [poles[installed_poles - 1]]
+        assert list(feed.installed_feedstock_counts(
+            SimpleNamespace(client=client, bridge=bridge), {}
+        ).values()) == [len(batches[0]) + installed_poles]
+
+    with pytest.raises(feed.StuckError, match='awaits installed hardware'):
+        feed.ensure_science_feedstock(*args, **advance)
+    assert feed.ensure_science_feedstock(*args, **advance) is not None
