@@ -1043,7 +1043,7 @@ def _reconcile(session, item, row, record):
         offset = sum(p["count"] for p in row["packets"][:index])
         owner = f"dedicated_science_{item}_{offset}"
         journal = getattr(session.bridge, "operation_invocations", None)
-        district_tiles = set()
+        unsubmitted = False
         if packet["ack"] is None:
             digest = plan_sha256(plan)
             receipts = [
@@ -1052,39 +1052,41 @@ def _reconcile(session, item, row, record):
             if any(acknowledged_layout(report) for report in receipts):
                 packet["ack"] = digest
                 _save(session, record)
-            if not receipts:
-                district_tiles = _district_reserved_tiles(session.bridge)
+            # The journal fences uncertain dispatches and includes returned calls
+            # whose receipts are missing. Only an absent submission proves this
+            # packet could not have placed the matching entities.
+            unsubmitted = journal is not None and not receipts
         placements = [(a["entity"], _position(a)) for a in actions(plan)]
         states = live_base.construction_entity_states(session.client, SURFACE, FORCE, placements)
         absent = [a for a, key in zip(actions(plan), placements, strict=True) if states[key] == "unplaced"]
-        if packet["ack"] is None and len(absent) != len(placements):
-            # Type and position alone can match somebody else's belts. Release only an
-            # incomplete draft with a confirmed district conflict and a clear journal.
-            if not (journal is not None and absent and district_tiles and all(
-                entity_footprint_tiles(a) & district_tiles
-                for a, key in zip(actions(plan), placements, strict=True) if states[key] != "unplaced"
-            )):
-                _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
-        blocked_draft = bool(district_tiles and district_tiles & _footprint(plan))
+        matching_occupants = len(absent) != len(placements)
+        if packet["ack"] is None and not unsubmitted and (journal is not None or matching_occupants):
+            _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+        blocked = unsubmitted and (
+            matching_occupants or bool(_district_reserved_tiles(session.bridge) & _footprint(plan))
+        )
         if absent:
             tiles = {tile for a in absent for tile in entity_footprint_tiles(a)}
             low = (min(x for x, y in tiles), min(y for x, y in tiles))
             high = (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1)
-            blocked = blocked_draft or bool(tiles & live_base.occupied_tiles(session.client, SURFACE, low, high))
-            closed_exit = (
-                not blocked and index == 0 and packet["ack"] is None and _exit_conflict(session.client, row["ports"])
-            )
-            if blocked or closed_exit:
-                if packet["ack"] is None:
-                    # Release the draft and bill so the next selection can choose another site.
-                    ledger = active_material_ledger()
-                    if ledger is not None:
-                        ledger.fail(owner)
-                    row["packets"].pop()
-                    if not row["packets"]:
-                        del record["rows"][item]
-                    _save(session, record)
-                _wait("dedicated_science_occupied", item, "planned", owner=owner)
+            blocked = blocked or bool(tiles & live_base.occupied_tiles(session.client, SURFACE, low, high))
+        closed_exit = (
+            not blocked and index == 0 and packet["ack"] is None and _exit_conflict(session.client, row["ports"])
+        )
+        if blocked or closed_exit:
+            if packet["ack"] is None:
+                if not unsubmitted:
+                    _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+                # Release the draft and bill so the next selection can choose another site.
+                ledger = active_material_ledger()
+                if ledger is not None:
+                    ledger.fail(owner)
+                row["packets"].pop()
+                if not row["packets"]:
+                    del record["rows"][item]
+                _save(session, record)
+            _wait("dedicated_science_occupied", item, "planned", owner=owner)
+        if absent:
             remaining = plan if packet["ack"] is None else _plan([{"name": "repair", "actions": absent}])
             reply = _submit(
                 session.client,
