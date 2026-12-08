@@ -157,7 +157,7 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
             or not isinstance(row, dict)
             or not {"origin", "sources", "ports", "packets"} <= set(row)
             or set(row) - {"origin", "sources", "ports", "packets", "supplemental_input", "tap_count", "branches",
-                           "logistic_slot", "logistic_target", "logistic_side", "science_rates"}
+                           "logistic_slot", "logistic_target", "logistic_side", "logistic_port", "science_rates"}
             or not _point(row["origin"])
             or not all(type(n) is int for n in row["origin"])
             or not isinstance(row["sources"], dict)
@@ -281,6 +281,9 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
                 or row["logistic_side"] not in {"north", "south", "east", "west"}
                 or "logistic_target" not in row):
             raise ValueError("Invalid dedicated logistic side tap")
+        if "logistic_port" in row and ("logistic_side" not in row or row["logistic_port"] not in row["ports"].values()
+                or not _perpendicular(row["logistic_port"][2], row["logistic_side"])):
+            raise ValueError("Invalid dedicated logistic side tap outlet")
         _hardware(row, item)
         if count > 256:
             raise ValueError("Dedicated science machine limit exceeded")
@@ -449,6 +452,10 @@ def _claimed_actions(record, *, skip_input=None):
         yield from _row_hardware_actions(row)
         for x, y in _branch_apron_tiles(row):
             yield _ghost("transport-belt", (x + 0.5, y + 0.5))
+        if "logistic_side" in row or LOGISTIC_CONSUMER in row["ports"]:
+            _, arm, chest, direction = _logistic_geometry(row, row.get("logistic_side"))
+            yield _ghost("inserter", arm, direction)
+            yield _ghost("passive-provider-chest", chest)
         if item != skip_input and "supplemental_input" in row:
             yield from actions(row["supplemental_input"]["plan"])
 
@@ -1555,16 +1562,38 @@ def _shared_input_machine_limit(product, part, record):
     return math.floor((ROW_BELT_CAPACITY - other_draw + 1e-9) / per_machine)
 
 
-def _logistic_geometry(row, side):
-    port = row["ports"].get(LOGISTIC_CONSUMER)
+def _perpendicular(heading, side):
+    dx, dy = DIRECTION_VECTORS[heading]
+    sx, sy = DIRECTION_VECTORS[side]
+    return dx * sx + dy * sy == 0
+
+
+def _logistic_geometry(row, side, *, port=None):
+    port = port or row["ports"].get(LOGISTIC_CONSUMER)
     if port is None:
-        main = next(v for k, v in row["ports"].items() if k not in row.get("branches", {}))
-        port = [*main[:2], side]
+        # Side taps saved before the outlet was stored used the first legacy port.
+        port = row.get("logistic_port") or next(v for k, v in row["ports"].items() if k not in row.get("branches", {}))
+    if side is not None:
+        port = [*port[:2], side]
     pickup = tuple(port[:2])
     arm, chest = _after(port), _after(port, 2)
     dx, dy = DIRECTION_VECTORS[port[2]]
     direction = next(key for key, v in DIRECTION_VECTORS.items() if v == (-dx, -dy))
     return pickup, arm, chest, direction
+
+
+def _select_logistic_side(session, item, row, record, reserved):
+    for port in row["ports"].values():
+        for side in DIRECTION_VECTORS:
+            if not _perpendicular(port[2], side):
+                continue
+            _, arm, chest, _ = _logistic_geometry(row, side, port=port)
+            tiles = {tuple(map(math.floor, p)) for p in (arm, chest)}
+            if not tiles & reserved and not _transport_conflict(session.client, tiles):
+                row.update(logistic_port=port, logistic_side=side)
+                _save(session, record)
+                return
+    _wait("dedicated_science_site_wait", item, "planned", consumer=LOGISTIC_CONSUMER)
 
 
 def _provider_tap(session, item, row, record):
@@ -1574,36 +1603,27 @@ def _provider_tap(session, item, row, record):
 
     if "logistic_slot" in row:
         _consumer_port(session, item, row, record, LOGISTIC_CONSUMER)
-    elif "logistic_side" not in row:
-        main = next(v for k, v in row["ports"].items() if k not in row.get("branches", {}))
-        dx, dy = DIRECTION_VECTORS[main[2]]
-        for side, (sx, sy) in DIRECTION_VECTORS.items():
-            if dx * sx + dy * sy:
-                continue
-            _, arm, chest, _ = _logistic_geometry(row, side)
-            tiles = {tuple(map(math.floor, p)) for p in (arm, chest)}
-            if not tiles & _district_reserved_tiles(session.bridge) and not _transport_conflict(session.client, tiles):
-                row["logistic_side"] = side
-                _save(session, record)
-                break
-        else:
-            _wait("dedicated_science_site_wait", item, "planned", consumer=LOGISTIC_CONSUMER)
+    reserved = _district_reserved_tiles(session.bridge) | owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
+    reserved.update(tile for a in _claimed_actions(record) for tile in entity_footprint_tiles(a))
+    reserved.update(tile for other in record["rows"].values() for tile in _exit_tiles(other["ports"]))
+    if "logistic_slot" not in row and "logistic_side" not in row:
+        _select_logistic_side(session, item, row, record, reserved)
     pickup, arm, chest, direction = _logistic_geometry(row, row.get("logistic_side"))
     owner = f"dedicated_science_provider_{item}"
     target = row["logistic_target"]
     limit = terminal_provider_limit(item, target)
     hardware = [_ghost("inserter", arm, direction), _ghost("passive-provider-chest", chest)]
-    reserved = _exit_tiles(row["ports"]) | _branch_apron_tiles(row) | _district_reserved_tiles(session.bridge)
-    reserved.update(tile for a in [*_row_hardware_actions(row), *hardware,
-                                   *_expansion_apron_actions(record)] for tile in entity_footprint_tiles(a))
+    reserved.update(tile for a in [*hardware, *_expansion_apron_actions(record)] for tile in entity_footprint_tiles(a))
     ensure_logistic_coverage(session.client, session.bridge, SURFACE, FORCE, [chest], session.emit, reserved_tiles=reserved)
     _install(session.client, session.bridge, SURFACE, FORCE, owner, hardware, session.emit, build=True)
     proof = live_base.plan_entity_health(session.client, SURFACE, FORCE, _plan([{"name": owner, "actions": hardware}]))
     inserter, provider = proof["entities"]
     if (not inserter["found"] or not provider["found"] or provider.get("unit") is None
-            or _position_of(inserter.get("pickup_position")) != pickup
-            or _position_of(inserter.get("drop_position")) != chest):
-        _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+            or not _same_endpoint_tile(inserter.get("pickup_position"), pickup)
+            or not _same_endpoint_tile(inserter.get("drop_position"), chest)):
+        _wait("dedicated_science_readback_required", item, "constructing", owner=owner,
+              pickup=pickup, drop=chest, inserter_found=inserter["found"], provider_found=provider["found"],
+              observed_pickup=inserter.get("pickup_position"), observed_drop=inserter.get("drop_position"))
     if inserter["status"] in {"no_power", "low_power"}:
         extend_power(session.client, session.bridge, SURFACE, FORCE, arm, session.emit, reserved_tiles=reserved)
         _wait("dedicated_science_power", item, "power_wait", owner=owner)
@@ -1623,8 +1643,12 @@ def _provider_tap(session, item, row, record):
     return chest
 
 
-def _position_of(value):
-    return (value.get("x"), value.get("y")) if isinstance(value, dict) else None
+def _same_endpoint_tile(value, expected):
+    # Native inserters drop off-center within the target tile.
+    if not isinstance(value, dict):
+        return False
+    point = [value.get("x"), value.get("y")]
+    return _point(point) and tuple(map(math.floor, point)) == tuple(map(math.floor, expected))
 
 
 def physical_science_output(session, item, *, failure=None):

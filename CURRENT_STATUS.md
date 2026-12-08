@@ -1229,3 +1229,7 @@ Standing plate capacity now admits funded taps during refinery growth. Cutovers 
 ## 2026-12-08 23:52 IST — Wave 13 cutovers, provider bars and cable capacity
 
 Refinery cutovers use the Factorio 2.1.26 pole supply API. Dedicated and permanent providers receive inventory bars after bot construction. Circuit stock requests reserve 6.333 cable/s for science or 7.383 cable/s with the copper-cable provider active. All 49 focused checks passed, and the 2,220-case fast gate recorded 2,218 passes and two skips. Both exited 0. Native verification requires a fresh disposable Python runner freeze.
+
+## 2026-12-09 00:21 IST — Wave 14 shared provider repairs
+
+Dedicated providers now accept native off-center inserter drops within the owned chest tile. Legacy rows can bind a clear adjacent tap at another owned outlet and retain it on retry. The Wave 14 replay also located the red-science waits in upstream construction and power funding, before lab packets were submitted. All 77 focused offline checks passed. The fast gate passed 2,218 cases with two skips, for 2,220 selected cases. Both exited 0. Native delivery and lab commissioning require a fresh disposable Python runner freeze after Wave 14.
