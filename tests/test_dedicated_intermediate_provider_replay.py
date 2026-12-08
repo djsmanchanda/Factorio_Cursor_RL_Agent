@@ -14,7 +14,7 @@ from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import DIRECTION_VECTORS
 from planners.plan_validation import actions, validate_build_plan
 from planners.recipe_data import LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS
-from planners.transport_occupancy import RouteOccupancy
+from planners.transport_occupancy import Occupant, RouteOccupancy
 
 
 CATALOG = Path(__file__).parent / "fixtures/player_recipe_catalog.json"
@@ -145,7 +145,7 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
         x, y = science._position(inserter)
         dx, dy = DIRECTION_VECTORS[inserter["direction"]]
         return {"entities": [{"found": True, "pickup_position": {"x": x + dx, "y": y + dy},
-                              "drop_position": chest["position"], "status": "working"},
+                              "drop_position": {"x": x - 1.2 * dx, "y": y - 1.2 * dy}, "status": "working"},
                              {"found": True, "unit": 300}]}
 
     monkeypatch.setattr(live_base, "plan_entity_health", health)
@@ -184,6 +184,156 @@ def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider
               if a["entity"] == "passive-provider-chest" and "inventory_limit" in a]
     assert limits == [20, larger_target]
     assert bars == {provider: 3}
+
+
+def test_wave14_cable_provider_accepts_off_center_drop_on_recorded_chest_tile(monkeypatch):
+    # The three failing jobs submitted this same legacy tap. The native
+    # inserter prototype has a 1.2-tile drop reach at the recorded east facing.
+    item = "copper-cable"
+    row = {"ports": {"advanced-circuit": [75.5, 32.5, "south"], "electronic-circuit": [73.5, 31.5, "west"]},
+           "packets": [], "logistic_side": "west", "logistic_target": 40}
+    record = {"rows": {item: row}}
+    receipts = []
+    bridge = SimpleNamespace(operation_invocations=SimpleNamespace(returned_plans=lambda **_: receipts))
+    session = SimpleNamespace(client=None, bridge=bridge, emit=lambda _: None)
+    monkeypatch.setattr(construction_coverage, "ensure_logistic_coverage", lambda *_a, **_k: None)
+    monkeypatch.setattr(foundation_plate_trunks, "_install", lambda *_a, **_k: True)
+    arm = {"found": True, "status": "working", "pickup_position": {"x": 75.5, "y": 32.5},
+           "drop_position": {"x": 72.9, "y": 32.5}}
+
+    def health(_c, _s, _f, plan):
+        assert [(a["entity"], science._position(a), a.get("direction")) for a in actions(plan)] == [
+            ("inserter", (74.5, 32.5), "east"), ("passive-provider-chest", (73.5, 32.5), None)]
+        return {"entities": [arm, {"found": True, "unit": 300}]}
+
+    def submit(_c, _b, _s, plan, _owner, _emit, **kwargs):
+        assert kwargs["require_funded"]
+        action, = actions(plan)
+        assert action["action_type"] == "configure_entity"
+        assert action["configuration_preconditions"] == {"unit_number": 300}
+        assert action["inventory_limit"]["count"] == 40
+        report = {"ok": True, "tick": 753311, "failed_placements": 0, "recipe_failures": 0}
+        receipts.append({"plan": plan, "report": report})
+        return report
+
+    monkeypatch.setattr(live_base, "plan_entity_health", health)
+    monkeypatch.setattr(science, "_submit", submit)
+    with pytest.raises(WorkStateSignal) as mismatch:
+        science._provider_tap(session, item, row, record)
+    assert mismatch.value.code == "dedicated_science_readback_required"
+    assert receipts == []
+
+    arm["drop_position"]["x"] = 73.3
+    assert science._provider_tap(session, item, row, record) == (73.5, 32.5)
+    assert science._provider_tap(session, item, row, record) == (73.5, 32.5)
+    assert len(receipts) == 1
+
+
+def test_wave14_circuit_provider_uses_another_owned_legacy_outlet(format_recipes, tmp_path, monkeypatch):
+    item, origin = "electronic-circuit", (86, 39)
+    consumers = ["advanced-circuit", "inserter", "productivity-module"]
+    plan, ports, feeds = science._row_layout(item, origin, 0, 1, set(consumers), consumer=consumers[-1])
+    outlets = {}
+    for slot, consumer in enumerate(consumers[:-1]):
+        belt, outlets[consumer], branch, _ = science._branch_geometry(origin, slot)
+        plan["phases"][0]["actions"] = [
+            a for a in actions(plan) if science._position(a) != belt
+        ] + list(actions(branch))
+    outlets.update(ports)
+    assert list(outlets.values()) == [[78.5, 46.5, "south"], [75.5, 46.5, "south"], [73.5, 45.5, "west"]]
+    sources = {part: [*science._after((*p, d), -1), d] for part, (p, d) in feeds.items()}
+    for part, (point, heading) in feeds.items():
+        plan["phases"].append({"name": f"feed_{part}", "actions": [science._ghost("transport-belt", point, heading)]})
+    row = {"origin": list(origin), "ports": outlets, "sources": sources, "logistic_target": 7,
+           "packets": [{"count": 1, "plan": plan, "ack": science.plan_sha256(plan)}]}
+    record = {"version": 2, "episode_id": "wave14-replay", "rows": {item: row}}
+    session = SimpleNamespace(client=None, bridge=SimpleNamespace(), emit=lambda _: None,
+                              episode_id="wave14-replay", script_output=tmp_path)
+    science._save(session, record)
+    occupants = tuple(Occupant("live_entity", science.entity_footprint_tiles(a), name=a["entity"],
+                               direction=a.get("direction")) for a in actions(plan))
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
+                        lambda *_: SimpleNamespace(occupancy=RouteOccupancy(occupants)))
+    # At the first recorded outlet, the two neighboring splitters occupy
+    # opposite sides. One also discharges into the other side's chest tile.
+    assert science._transport_conflict(None, {(79, 46), (80, 46)})
+    assert science._transport_conflict(None, {(77, 46), (76, 46)})
+    submitted = []
+
+    def install(_c, _b, _s, _f, _name, placements, _emit, *, build):
+        assert build
+        submitted.extend(placements)
+        raise WorkStateSignal("provider ghosts pending", code="science_source_construction", state="constructing",
+                              classification="intended_difficulty")
+
+    monkeypatch.setattr(construction_coverage, "ensure_logistic_coverage", lambda *_a, **_k: None)
+    monkeypatch.setattr(foundation_plate_trunks, "_install", install)
+    with pytest.raises(WorkStateSignal) as pending:
+        science._provider_tap(session, item, row, record)
+    assert pending.value.code == "science_source_construction"
+    assert row["logistic_port"] == outlets["inserter"]
+    pickup, arm, chest, direction = science._logistic_geometry(row, row["logistic_side"])
+    assert (pickup, arm, chest, direction) == ((75.5, 46.5), (74.5, 46.5), (73.5, 46.5), "east")
+    assert submitted == [science._ghost("inserter", arm, direction), science._ghost("passive-provider-chest", chest)]
+
+    loaded = science._load(session)["rows"][item]
+    assert loaded["ports"] == outlets
+    # Reload and reorder keys. The persisted outlet binds the same provider.
+    loaded["ports"] = dict(reversed(list(loaded["ports"].items())))
+    assert science._logistic_geometry(loaded, loaded["logistic_side"]) == (pickup, arm, chest, direction)
+
+
+def test_wave14_red_pack_funding_wait_precedes_lab_grid_commissioning(format_recipes, tmp_path, monkeypatch):
+    from orchestrator.parts_mall import MaterialShortage
+    from planners.research_labs import lab_grid_site
+    from training.laya_research import ResearchObjective, add_research_options, dedicated_science_options
+
+    red, gear = "automation-science-pack", "iron-gear-wheel"
+    poles = "medium-electric-pole"
+    session = SimpleNamespace(client=None, bridge=SimpleNamespace(export_recipe_catalog=lambda **_: CATALOG),
+                              emit=lambda _: None, reference_point=(0, 0), script_output=tmp_path,
+                              episode_id="wave14-red", foundation_plate_trunks_enabled=True)
+    targets = {red: 1, "logistic-science-pack": 1}
+    board = {"targets": targets, "needs": []}
+    facts = {"enabled_recipes": dict.fromkeys(targets, True)}
+    observation = {"available": True, "technology": {"science_packs": targets}, "queue": [],
+                   "labs": {"total": 0, "working": 0}, "owned_labs": {
+                       "state": "unowned", "baseline_labs": 0, "committed": 0, "packs": [],
+                       "grid": lab_grid_site((-30, -30))}}
+    params = {"item": red, "machines": 1, "stock_target": 1}
+    history = []
+
+    def options():
+        menu = add_research_options({"options": []}, board, observation, facts, ResearchObjective(),
+                                    dedicated=True, incremental_lab_history=history)
+        return dedicated_science_options(menu, board, facts, history, observation, measurement_only=False,
+                                         incremental_lab_feeds=True, sequential_packs=True)["options"]
+
+    def feed(_c, _b, _s, _f, item, _position, _emit, *, source_key, **_kwargs):
+        if source_key == gear:
+            return (150.5, 21.5, "south")
+        assert (item, source_key) == ("copper-plate", red)
+        return (137.5, -90.5, "south")
+
+    def block_gear(_session, item, _row, _sources, _consumers, _needed, _record, **_kwargs):
+        assert item == gear
+        raise MaterialShortage("dedicated_science_iron-gear-wheel_0",
+                               {"assembling-machine-1": 5, poles: 27}, {"assembling-machine-1": 4, poles: 8})
+
+    monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", feed)
+    monkeypatch.setattr(science, "_build_packet", block_gear)
+    with pytest.raises(MaterialShortage) as blocked:
+        science.advance_science_line(session, **params)
+    assert blocked.value.details["required"] == {"assembling-machine-1": 5, poles: 27}
+    attempt = {"operation": "scale_production", "need_id": f"science-line:{red}", "params": params}
+    history.append({**attempt, "ok": False, "code": blocked.value.code, "details": blocked.value.details})
+    assert [option["option_id"] for option in options()] == [f"op.scale_production.dedicated.{red}.1"]
+    assert science.physical_science_output(session, red) is None
+
+    history.append({**attempt, "ok": True, "code": "producing", "details": {
+        "crafts": 1, "machines": 1, "physical_outputs": {red: [151.5, -20.5, "west"]}}})
+    lab, = (option for option in options() if option["family"] == "research_labs")
+    assert lab["params"] == {"count": 1, "packs": {red: 1}}
 
 
 @pytest.mark.parametrize(("variant", "cable_provider"), [
