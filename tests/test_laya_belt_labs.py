@@ -64,7 +64,7 @@ def test_physical_lab_packet_funds_resumes_and_extends(monkeypatch, tmp_path):
     sources["automation-science-pack"] = (-8.5, 4.5, "north")
     missing_pack = next(iter(PACKS))
     monkeypatch.setattr(dedicated_science, "physical_science_output",
-                        lambda _s, pack: None if pack == missing_pack else sources[pack])
+                        lambda _s, pack, **_: None if pack == missing_pack else sources[pack])
     occupants = [Occupant("live_entity", frozenset({(math.floor(x), math.floor(y))}),
                           name="transport-belt", direction=heading)
                  for x, y, heading in sources.values()]
@@ -365,7 +365,7 @@ def test_wave4a_owned_lab_adds_feeds_around_green_line_crossing(monkeypatch):
     red_output = [belt(x + 0.5, 79.5, "west") for x in range(9, 13)]
     infrastructure = [*feed, *red_output, *actions(plan), belt(*outlets[green])]
     monkeypatch.setattr("orchestrator.dedicated_science.physical_science_output",
-                        lambda _, pack: outlets[pack])
+                        lambda _, pack, **__: outlets[pack])
 
     def occupied(_c, _s, low, high):
         return {tile for action in infrastructure for tile in entity_footprint_tiles(action)
@@ -449,3 +449,62 @@ def test_collect_research_reports_uses_inline_bundle_and_single_rcon_fallback():
     out2 = ops.collect_research_reports(bridge_rcon, surface="nauvis", force="player", requested="mining-productivity-4")
     assert len(rcon_cmds) == 1 and rcon_cmds[0].startswith("/sc ")
     assert out2["capacity"]["unit_energy"] == 3600 and out2["options"]["options"] == []
+
+
+def test_incremental_green_route_preserves_both_end_loaders_for_blue_and_purple(monkeypatch):
+    red, green, blue, purple = PACK_LANES
+    origin = (0, 0)
+    outlets = {red: (-8.5, 1.5, "east"), green: (8.5, 5.5, "west"),
+               blue: (-15.5, 10.5, "east"), purple: (14.5, 10.5, "west")}
+
+    def belt(x, y, heading):
+        return {"action_type": "place_ghost", "entity": "transport-belt", "direction": heading,
+                "position": {"x": x, "y": y}}
+
+    plan = belt_lab_row(1, {red: 1}, origin=origin)
+    plan.update(surface="nauvis", force="player")
+    plan["phases"].append({"name": "supply_" + red,
+                          "actions": [belt(x + .5, 1.5, "east") for x in range(-8, 0)]})
+    packet = {"id": "belt_research_labs_0", "count": 1, "origin": list(origin),
+              "sources": {red: list(outlets[red])}, "plan": plan}
+    hardware = [*actions(plan), belt(*outlets[red]), belt(*outlets[green])]
+    blocked = {(0, 0), (0, 8), (5, 6), (6, 6), (7, 6)}
+    # Without an end reservation the cheap green route crosses both end approaches
+    # on its way to the default south lane.
+    west_approach = (-2, 5)
+
+    def occupied(_client, _surface, low, high):
+        tiles = blocked.union(*(entity_footprint_tiles(a) for a in hardware))
+        return {tile for tile in tiles if low[0] <= tile[0] < high[0] and low[1] <= tile[1] < high[1]}
+
+    def snapshot(*_):
+        occupants = [Occupant("live_entity", entity_footprint_tiles(a), name=a["entity"],
+                              direction=a.get("direction"), underground_type=a.get("underground_type"))
+                     for a in hardware]
+        occupants.append(Occupant("terrain", frozenset(blocked)))
+        return SimpleNamespace(occupancy=RouteOccupancy(tuple(occupants)))
+
+    monkeypatch.setattr(live_base, "occupied_tiles", occupied)
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot", snapshot)
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
+    monkeypatch.setattr("orchestrator.dedicated_science.physical_science_output",
+                        lambda _, pack, **__: outlets[pack])
+    session = SimpleNamespace(client=None)
+    for pack in (green, blue, purple):
+        if pack != green:
+            hardware.append(belt(*outlets[pack]))
+        old = list(actions(packet["plan"]))
+        updated = ops._physical_lab_plan(session, packet, None, dict.fromkeys((*packet["sources"], pack), 1))
+        new = list(actions(updated["plan"]))
+        assert all(a in new for a in old)
+        added = [a for a in new if a not in old]
+        added_tiles = set().union(*(entity_footprint_tiles(a) for a in added))
+        assert added_tiles.isdisjoint(occupied(None, "nauvis", (-100, -100), (100, 100)))
+        if pack == green:
+            assert west_approach not in added_tiles
+            assert (4, 5) not in added_tiles
+        hardware.extend(added)
+        packet = updated
+    assert set(packet["side_feeds"]) == {blue, purple}
+    assert set(packet["side_feeds"].values()) == {"west", "east"}
+    assert len([target for target in lab_transport_targets(packet) if "lab" in target]) == 4

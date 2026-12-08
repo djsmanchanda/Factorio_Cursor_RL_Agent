@@ -964,3 +964,49 @@ observe()
     assert result.stdout.splitlines() == [
         'disconnected inserter', 'disconnected inserter drop', 'disconnected inserter pickup', 'verified',
     ]
+
+
+def test_wave4a_raw_site_dispatch_reserves_power_for_drill_and_smelter(tmp_path, monkeypatch):
+    # Decision 1165 selected this drill despite all 81 medium-pole sites being blocked.
+    bad, good = (33.5, 6.5), (64.5, 6.5)
+    ore = {(x, y) for x in range(19, 48) for y in range(-8, 22)}
+    installed, submitted = set(), []
+    bridge = SimpleNamespace(episode_id='wave4a-power', script_output=tmp_path)
+    monkeypatch.setattr(feed, '_query', lambda *_: json.dumps([(*bad, 'east'), (*good, 'east')]))
+    monkeypatch.setattr(feed, '_recipe_ready', lambda *_: None)
+    monkeypatch.setattr(feed.live_base, 'nearest_powered_pole', lambda *_: ((53.5, 6.5), 'medium-electric-pole'))
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_, **__: ore)
+    monkeypatch.setattr(feed, '_placeable', lambda *_: True)
+    monkeypatch.setattr(stage_chemical, '_ensure_plan_construction_coverage', lambda *_, **__: None)
+    monkeypatch.setattr(feed, '_observe', lambda *_: 'verified')
+    monkeypatch.setattr(feed.live_base, 'construction_entity_states',
+                        lambda _c, _s, _f, keys: {k: 'installed' if k in installed else 'unplaced' for k in keys})
+
+    def submit(_client, _bridge, _surface, plan, _owner, _emit, *, require_funded, stage_coverage):
+        assert require_funded
+        stage_coverage()
+        submitted.append(plan)
+        installed.update((a['entity'], feed._position(a)) for a in plan['phases'][0]['actions'])
+
+    monkeypatch.setattr(feed, '_submit', submit)
+    args = (None, bridge, 'nauvis', 'player', 'iron-plate', bad)
+    for _ in range(2):
+        with pytest.raises(feed.StuckError, match='awaits installed hardware'):
+            feed.ensure_science_feedstock(*args, emit=lambda _: None, source_key='rail/iron-stick')
+    episode, path = feed._identity(bridge, 'nauvis', 'player')
+    data = feed.decode_feedstock_record(path.read_bytes(), episode)
+    mine = data['sources'][feed._key('iron-ore', 'rail/iron-stick/iron-plate')]
+    assert tuple(mine['manifest']['centre']) == good
+    preflight = mine['power_preflight']
+    smelter_key, smelter = feed._smelter_reservation(mine['manifest'], preflight)
+    poles = preflight['poles']
+    assert poles and feed._placement_tiles(poles).isdisjoint(ore)
+    assert submitted[0]['phases'][0]['actions'] == mine['manifest']['plan']['phases'][0]['actions'] + poles
+    assert data['sources'][smelter_key]['manifest'] == smelter
+    assert feed._placement_tiles(poles) <= feed._reserved_tiles(data).keys()
+    assert tuple(feed.ensure_science_feedstock(
+        *args, emit=lambda _: None, source_key='rail/iron-stick')) == tuple(smelter['endpoint'])
+    loads = [(good, 3), *feed._smelter_loads(feed._site_placements(smelter))]
+    assert all(any(max(abs(a - b) for a, b in zip(point, feed._position(pole)))
+                   < feed.POLE_SPECS[pole['entity']]['supply'] + size / 2 for pole in poles)
+               for point, size in loads)

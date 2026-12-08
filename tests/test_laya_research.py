@@ -386,13 +386,55 @@ def test_background_production_cannot_repeatedly_credit_one_finite_obligation():
     assert finite_material_progress(memory,[],{}, {'inserter':30000})==[]
 
 
-def test_research_option_facts_follow_current_goal_and_unknown_capacity():
+def test_research_option_facts_follow_current_goal_and_unknown_capacity(monkeypatch):
     from training.laya_research import add_research_options
     observed,facts=pair(100)
     menu=add_research_options({'options':[]},{'targets':{'iron-plate':.5},'needs':[]},observed,facts,ResearchObjective())
     assert all(not o['features']['goal_need'] for o in menu['options'])
     # Existing working labs with unknown capacity cannot justify unlimited growth.
     assert not any(o['family']=='research_labs' and o['option_id']!='op.research_labs.reconcile' for o in menu['options'])
+    _check_wave4a_blue_lab_repair(monkeypatch)
+
+
+def _check_wave4a_blue_lab_repair(monkeypatch):
+    from orchestrator import dedicated_science, research_operations, science_feedstocks
+    from training.laya_research import SCIENCE_PACKS, dedicated_science_options
+
+    red, green, blue, purple = SCIENCE_PACKS
+    outlet = [-58.5, -23.5, "west"]
+    upstream = [-50.5, -20.5, "east"]
+    producer = "advanced-circuit"
+    rows = {
+        blue: {"sources": {producer: upstream}, "ports": {blue: outlet}, "packets": [{"ack": "blue"}]},
+        producer: {"sources": {"plastic-bar": upstream}, "ports": {blue: upstream},
+                   "packets": [{"ack": "circuit"}]},
+    }
+    monkeypatch.setattr(dedicated_science, "_load", lambda _: {"rows": rows})
+    monkeypatch.setattr(dedicated_science, "_observe", lambda *_: {"reason": "verified", "crafts": 24})
+    plastic = science_feedstocks._key("plastic-bar", producer)
+    monkeypatch.setattr(science_feedstocks, "_load", lambda *_: {"sources": {plastic: {
+        "manifest": {"item": "plastic-bar", "consumer": producer, "endpoint": upstream},
+    }}})
+    # An unavailable precursor makes the entire acknowledged outlet unusable.
+    session = SimpleNamespace(client=None, bridge=SimpleNamespace(episode_id="wave4a", script_output=Path(".")))
+    with pytest.raises(WorkStateSignal) as caught:
+        research_operations._physical_pack_sources(session, {blue}, {})
+    receipt = caught.value
+    assert receipt.code == "research_lab_source_wait"
+    assert receipt.details == {"item": blue, "expected_source": outlet, "source_failure": {
+        "product": "coal", "consumer": "advanced-circuit/plastic-bar", "reason": "missing_source", "recorded_outlet": outlet,
+    }}
+    history = [{"operation": "scale_production", "params": {"item": pack}, "need_id": f"science-line:{pack}",
+                "ok": True, "code": "producing", "details": {"machines": 1, "crafts": 24}}
+               for pack in (red, green, blue)]
+    history.append({"operation": "research_labs", "code": receipt.code, "details": receipt.details})
+    history.append({"operation": "scale_production", "params": {"item": purple},
+                    "need_id": f"science-line:{purple}", "ok": False, "code": "constructing"})
+    result = dedicated_science_options({"options": [], "needs": []},
+                                       {"targets": dict.fromkeys(SCIENCE_PACKS, 1)},
+                                       {"enabled_recipes": dict.fromkeys(SCIENCE_PACKS, True)}, history, None,
+                                       measurement_only=False, incremental_lab_feeds=True, sequential_packs=True)
+    assert {o["product"] for o in result["options"]} == {blue, purple}
 
 
 # --- C96d: research observation must stay fresh when the science report does not change ---

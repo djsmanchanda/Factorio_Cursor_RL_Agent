@@ -460,11 +460,21 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
             last = latest[item]
             installed = (last.get("details") or {}).get("machines", (last.get("params") or {}).get("machines", 1))
             wanted = scale.get(item, {}).get("params", {}).get("machines", 1)
-            if wanted > installed or (lab_block and lab_block[1] == item and lab_block[0] > latest_index[item]):
+            if wanted > installed:
+                candidates.append(item)
+    repair = None
+    if lab_block:
+        index, item = lab_block
+        if item in eligible and index > latest_index.get(item, -1):
+            repair = item
+            if item not in candidates:
                 candidates.append(item)
     for item in candidates:
         capacity = scale.get(item, {})
         params = {"item": item, "machines": 1, "stock_target": 1, **capacity.get("params", {})}
+        if item == repair:
+            last = latest.get(item, {})
+            params["machines"] = (last.get("details") or {}).get("machines", 1)
         if incremental_lab_feeds and item not in commissioned:
             # The lab option needs a verified outlet. Finish the first row
             # before a larger capacity request can start a pending extension.
