@@ -8381,9 +8381,21 @@ def _emit_loan_cell_telemetry(
         requester = ",".join(
             f"{item}={contents.get(item, 0)}" for item, _ in ingredients
         ) or "-"
+        net_stock = actual
+        transferable = {}
+        if hasattr(client, "command"):
+            net_stock = live_base.available_items(client, surface, force)
+            transferable = live_base.transferable_items(client, surface, force)
         net = ",".join(
-            f"{item}={int(actual.get(item, 0))}" for item, _ in ingredients
+            f"{item}={int(net_stock.get(item, 0))}" for item, _ in ingredients
         ) or "-"
+        sources = ",".join(
+            f"{item}={int(transferable.get(item, 0))}" for item, _ in ingredients
+        ) if hasattr(client, "command") else "?"
+        locked = ",".join(
+            f"{item}={max(0, net_stock.get(item, 0) - transferable.get(item, 0))}"
+            for item, _ in ingredients
+        ) if hasattr(client, "command") else "?"
         slot_limit = _bootstrap_mall_slot_limit(client, surface, force)
         pool = _mall_pool_text(committed, slot_limit)
         table = ",".join(
@@ -8418,6 +8430,7 @@ def _emit_loan_cell_telemetry(
             f"/{need if need is not None else '?'} "
             f"| requester {requester} net {net} missing {missing} "
             f"| pool {pool} free | loans {table}"
+            f" | transferable {sources} | locked {locked}"
             + (f" | starved {starved}" if missing == "-" and starved != "-" else "")
             + (f" | reachable {far}" if far != "?" else "")
             + (f" | electrical_network {near_network}" if near_network != "?" else "")
@@ -8525,16 +8538,31 @@ def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, m
         amounts = dict(zip(LINE_RECIPES[cell.recipe]["ingredients"],
                            LINE_RECIPES[cell.recipe]["amounts"], strict=True))
         for ingredient, amount in amounts.items():
-            if ingredient not in missing or usable.get(ingredient, 0) <= 0:
+            if ingredient not in missing:
+                continue
+            available, floor = usable.get(ingredient, 0), protected.get(ingredient, 0)
+            row = missing[ingredient]
+            if isinstance(row, dict):
+                row.setdefault("transferable", stock.get(ingredient, 0))
+                row["protected"] = floor
+                if "source_free" in row:
+                    pending = stock.get(ingredient, 0) - available - floor
+                    available = max(0, min(available, row["source_free"] - floor - pending))
+                    if not row["exclusive_request"] or row.get("incoming") is None:
+                        available = 0
+                row["sourceable"] = available
+            if available <= 0:
                 continue
             moved = live_base.deliver_loan_input(
                 client, surface, force, cell, counter, ingredient, math.ceil(amount),
-                usable[ingredient], protected.get(ingredient, 0), across_networks=True,
+                available, floor, across_networks=True,
                 **({"fill_request": True} if fill_request else {}),
             )
             if moved:
                 delivered[ingredient] = moved
                 emit(f"  CELL INPUT DELIVERED: {moved} {ingredient} to {target} requester at {cell.requester}")
+            elif isinstance(row, dict):
+                row["reason"] = "transfer_receipt_unverified" if moved is None else "transfer_unfulfilled"
     except (OSError, RuntimeError, ValueError) as error:
         emit(f"  CELL INPUT DELIVERY WAIT: {error}")
     return delivered
@@ -8629,17 +8657,104 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
     """Recover a legacy loan's next craft or report its observed deficit."""
     inputs = _starved_loan_inputs(client, surface, force, loan, step.recipe, counter)
     if inputs:
+        cell = _loan_cell_identity(loan)
+        try:
+            snapshot = live_base.observe_loan_cell(client, surface, force, cell, counter, list(inputs),
+                                                   across_networks=True)
+        except (OSError, RuntimeError, ValueError, TypeError):
+            snapshot = None
+        if snapshot is not None:
+            if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
+                return
+            cell = replace(cell, machine_unit=snapshot["machine_unit"], requester_unit=snapshot["requester_unit"])
+            for item, row in inputs.items():
+                observed = snapshot["items"][item]
+                local = observed["requester"] + observed["assembler_input"] + observed["feeding"]
+                remaining = row["missing_next_craft"] + row["local"] + row["incoming"] - local
+                incoming = observed.get("incoming")
+                row.update(observed, local=local, incoming=incoming, net=observed["aggregate"],
+                           locked=observed["aggregate"] - observed["transferable"],
+                           missing_next_craft=remaining - (incoming or 0))
+            inputs = {item: row for item, row in inputs.items() if row["missing_next_craft"] > 0}
+            if not inputs:
+                return
         if emit is not None and _deliver_blocked_mall_input(
-            client, surface, force, _loan_cell_identity(loan), counter, loan.target_item, inputs, emit,
+            client, surface, force, cell, counter, loan.target_item, inputs, emit,
         ):
             return
+        for item, row in inputs.items():
+            if emit is not None and snapshot is not None and _reclaim_blocked_loan_input(
+                client, surface, force, cell, counter, loan.target_item, item, row, emit,
+            ):
+                return
+            row.setdefault("reason", (
+                "request_ownership_unverified" if snapshot is not None and not row["exclusive_request"]
+                else "incoming_unknown" if row.get("incoming") is None
+                else "source_unreachable_committed_or_unknown" if row.get("transferable") or row.get("reachable")
+                else "stock_outside_owner_scope" if row.get("locked", 0) > 0
+                else "verified_exhaustion" if snapshot is not None else None
+            ))
         baseline = loan.step_baseline_finished
+        status = ", ".join(f"{item}: {row['reason'] or 'source_unverified'}" for item, row in sorted(inputs.items()))
         raise _loan_stock_blocker(
             loan, surface, force, "mall_loan_input_unavailable",
-            f"{step.recipe} needs {', '.join(sorted(inputs))}", inputs=inputs, counter=counter,
+            f"requester cannot satisfy the next craft ({status})", inputs=inputs, counter=counter,
             crafts_done=None if baseline is None else counter - baseline,
             blocked_inputs={item: row["missing_next_craft"] for item, row in inputs.items()},
         )
+
+
+def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, item, row, emit):
+    """Feed the next craft from another demonstrably starved loan's surplus WIP."""
+    if not row.get("exclusive_request") or row.get("incoming") is None:
+        return False
+    row["reclaimable"] = 0
+    spec = LINE_RECIPES[cell.recipe]
+    per_craft = math.ceil(spec["amounts"][spec["ingredients"].index(item)])
+    try:
+        for loan in active_bootstrap_loans(client, surface, force):
+            recipe = loan.current_recipe
+            spec = LINE_RECIPES.get(recipe)
+            if (loan.proposed or loan.releasing or not loan.machine_unit or not loan.requester_unit
+                    or loan.machine_position == cell.machine or loan.requester_position == cell.requester
+                    or (loan.step_recipe and loan.step_recipe != recipe) or spec is None
+                    or item not in spec["ingredients"]):
+                continue
+            amounts = dict(zip(spec["ingredients"], spec["amounts"], strict=True))
+            donor_counter = _bootstrap_loan_products_finished(client, surface, loan)
+            inputs = _starved_loan_inputs(client, surface, force, loan, recipe, donor_counter)
+            blocked = next((name for name, supply in inputs.items()
+                            if name != item and supply["reachable"] == supply["incoming"] == 0), None)
+            if blocked is None:
+                continue
+            donor = live_base.LoanInputDonor(_loan_cell_identity(loan), donor_counter, blocked,
+                                            math.ceil(amounts[blocked]), math.ceil(amounts[item]))
+            count = live_base.loan_donor_input_count(client, surface, force, donor, item)
+            if not count:
+                continue
+            row["reclaimable"] += count
+            stock = live_base.transferable_items(client, surface, force)
+            stock[item] = row["transferable"] + count
+            usable, protected = _cell_stock_scopes(client, surface, force, target, stock)
+            available, floor = usable.get(item, 0), protected.get(item, 0)
+            pending = stock[item] - available - floor
+            floor = max(floor, row.get("protected", 0))
+            sourceable = max(0, min(count, available, row["source_free"] + count - floor - pending))
+            row["sourceable"] = max(row.get("sourceable", 0), sourceable)
+            if sourceable <= 0:
+                continue
+            moved = live_base.deliver_loan_input(
+                client, surface, force, cell, counter, item, per_craft, sourceable, floor,
+                across_networks=True, donor=donor,
+            )
+            if moved:
+                emit(f"  LOAN INPUT RECLAIMED: {moved} {item} for {target} from {loan.target_item} "
+                     f"at {loan.requester_position} (blocked on {blocked}; {sourceable} sourceable)")
+                return True
+            row["reason"] = "transfer_receipt_unverified" if moved is None else "transfer_unfulfilled"
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        emit(f"  CELL INPUT RECLAIM WAIT: {error}")
+    return False
 
 
 def _reclaim_starved_standing_cell(client, bridge, surface, force, item, target, reference_point, emit,
@@ -8701,16 +8816,18 @@ def _reconcile_starved_loan(
         incoming, reachable = row.get("incoming"), row.get("reachable")
         owned = allocatable.get(item, 0)
         floor = protected.get(item, 0)
+        pending = stock[item] - owned - floor
+        sourceable = max(0, min(owned, row["source_free"] - floor - pending))
         if not row.get("exclusive_request"):
             reason = "request_ownership_unverified"
         elif incoming is None:
             reason = "incoming_unknown"
         elif local + incoming >= per_craft:
             continue  # Allow an assigned delivery to reach the same recipe.
-        elif owned > 0 and row["source_free"] > floor:
+        elif sourceable > 0:
             try:
                 moved = live_base.deliver_loan_input(
-                    client, surface, force, cell, counter, item, per_craft, owned, floor,
+                    client, surface, force, cell, counter, item, per_craft, sourceable, floor,
                 )
             except (OSError, RuntimeError, ValueError):
                 moved = None
@@ -8733,7 +8850,14 @@ def _reconcile_starved_loan(
         else:
             reason = "reachability_unknown"
         short[item] = {**row, "local": local, "allocatable": owned, "protected": protected.get(item, 0),
+                       "net": row["aggregate"], "locked": row["aggregate"] - row["transferable"],
+                       "sourceable": sourceable if row.get("exclusive_request") and incoming is not None else 0,
                        "missing_next_craft": per_craft - local - (incoming or 0), "reason": reason}
+        if _reclaim_blocked_loan_input(
+            client, surface, force, cell, counter, loan.target_item, item, short[item], emit,
+        ):
+            moved_total += 1
+            del short[item]
 
     if moved_total or not short:
         return None
@@ -8891,11 +9015,13 @@ def _submit_bootstrap_loan(
         )
     except ProductionPrerequisiteDeferred as error:
         native = (error.details.get("inputs") or {}).get(loan.original_recipe, {})
+        legacy_locked = (not _session_lever("loan_input_recovery") and native.get("sourceable") == 0
+                         and native.get("reason") == "stock_outside_owner_scope")
         if (error.code not in {"mall_loan_input_unavailable", "rotating_mall_prerequisite_wait"}
                 or loan.proposed or loan.current_recipe in {"", loan.original_recipe}
                 or error.details.get("group") != loan.live_group
                 or not native or native.get("reachable") != 0 or native.get("incoming") != 0
-                or native.get("reason") not in {None, "verified_exhaustion"}):
+                or (not legacy_locked and native.get("reason") not in {None, "verified_exhaustion"})):
             raise
         _restore_bootstrap_loan(
             client, bridge, surface, force, loan, emit, reference_point=reference_point,
@@ -9473,7 +9599,12 @@ def _advance_bootstrap_loan(
             client, surface, force, loan, step, actual, products_finished,
             emit, reference_point=reference_point,
         )
-        if not scoped_step:
+        # Verified starvation uses the bounded requester transfer after the poll.
+        # Provider staging cannot recover cargo owned by a different requester.
+        if not scoped_step and not (
+            products_finished is not None and hasattr(client, "command")
+            and _loan_machine_status(client, surface, loan.machine_position) == "item_ingredient_shortage"
+        ):
             _deliver_cell_ingredients(
                 client, bridge, surface, force, step.recipe,
                 loan.machine_position, emit,
@@ -14007,7 +14138,7 @@ def _emit_cell_delivery_stock(
     A bare `moved 0` cannot distinguish a routing stall (stock exists but
     never lands beside the requester) from consumed stock (nothing exists
     anywhere at delivery time). This names the delivery-time requester,
-    local-network, and force-wide triple from explicit live facts, so the
+    local-network, and force-wide stock scopes from explicit live facts, so the
     next identical verdict needs no cross-pass pairing.
     """
     try:
@@ -14019,11 +14150,15 @@ def _emit_cell_delivery_stock(
     except Exception:
         stock = {}
     try:
+        transferable = live_base.transferable_items(client, surface, force).get(ingredient, 0)
+    except Exception:
+        transferable = "?"
+    try:
         emit(
             f"  CELL DELIVERY STOCK: {ingredient} for the {item} cell "
             f"at {chest} requester={int(contents.get(ingredient, 0))} "
             f"local={int(local) if local is not None else '?'} "
-            f"net={int(stock.get(ingredient, 0))}"
+            f"net={int(stock.get(ingredient, 0))} transferable={transferable}"
         )
     except Exception as error:
         emit(f"  CELL DELIVERY STOCK skipped: {error}")

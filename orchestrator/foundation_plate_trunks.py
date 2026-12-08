@@ -13,11 +13,13 @@ from orchestrator.foundation_capacity import BELT_RATES, PLATES, capacity_observ
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.mission_state import _atomic_write
 from orchestrator.refinery_state import _matches_signature, recover_managed_refinery
-from orchestrator.stage_transport import next_shared_consumer_port, shared_consumer_placements
+from orchestrator.stage_transport import belt_discharges, next_shared_consumer_port, shared_consumer_placements
 from orchestrator.work_state import WorkStateSignal
+from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH
 from planners.plan_validation import actions, entity_footprint_tiles, validate_build_plan
 from planners.recipe_data import LINE_RECIPES, feeder_rate
 from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
+from planners.underground_pairing import UndergroundEndpoint
 
 
 def _position(action):
@@ -105,6 +107,11 @@ def _load(path, episode_id):
     return decode_trunk_record(path.read_bytes(), episode_id)["rows"]
 
 
+def _save(path, episode_id, surface, force, rows):
+    _atomic_write(path, {"version": 1, "episode_id": episode_id, "surface": surface,
+                         "force": force, "rows": rows})
+
+
 def _verify_row(state, row):
     reference = _new_row(state, row["belt_type"], row["source_tier"])
     if (set(row) != set(reference) or row["belt_type"] not in BELT_RATES
@@ -113,15 +120,37 @@ def _verify_row(state, row):
     expected = {**reference, "consumer_ports": {}}
     for consumer, entry in _ordered_ports(row):
         rate = entry["rate"]
+        gap = entry.get("trunk_gap", 0)
         if (not isinstance(consumer, str) or not consumer or
                 type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0 or
-                {k: v for k, v in entry.items() if k != "rate"} != next_shared_consumer_port(expected)):
+                type(gap) is not int or (gap != 0 and not 2 <= gap <= UNDERGROUND_REACH[row["belt_type"]] + 1) or
+                {k: v for k, v in entry.items() if k != "rate"} != next_shared_consumer_port(expected, trunk_gap=gap)):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
 
 
 def _ordered_ports(row):
     return sorted(row["consumer_ports"].items(), key=lambda pair: pair[1]["splitter_position"][0])
+
+
+def _branch_apron(row, port):
+    x, y, heading = port["port"]
+    dx, dy = DIRECTION_VECTORS[heading]
+    return {(math.floor(x + dx), math.floor(y + dy)),
+            *(tile for a in shared_consumer_placements(row, port) for tile in entity_footprint_tiles(a))}
+
+
+def reserved_branch_tiles(bridge, surface, force):
+    """Protect allocated packets and the next splitter, continuation and outlet approach."""
+    if not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None):
+        return set()
+    rows = _load(_path(bridge, surface, force), bridge.episode_id)
+    tiles = set()
+    for row in rows.values():
+        tiles.update(tile for port in row["consumer_ports"].values()
+                     for a in shared_consumer_placements(row, port) for tile in entity_footprint_tiles(a))
+        tiles.update(_branch_apron(row, next_shared_consumer_port(row)))
+    return tiles
 
 
 def _district(bridge, surface, force, item):
@@ -222,6 +251,49 @@ def _install(client, bridge, surface, force, name, placements, emit, *, build):
                           classification="intended_difficulty", details={"owner": name})
 
 
+def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, owner):
+    """Find a straight underground approach to the first clear downstream packet."""
+    from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
+
+    previous = row["consumer_ports"][consumer]
+    placements = shared_consumer_placements(row, previous)
+    signatures = live_base.entity_signatures_at(client, surface, force, list(map(_position, placements)))
+    if any(_matches_signature(a, signatures.get(_position(a))) for a in placements):
+        return None
+    journal = getattr(bridge, "operation_invocations", None)
+    if journal is not None and any(
+        phase["name"] == owner for entry in journal.returned_plans(phase_prefixes=(owner,))
+        for phase in entry["plan"]["phases"]
+    ):
+        return None
+
+    belt = row["belt_type"]
+    reach = live_base.belt_underground_reach(client, belt.replace("transport-belt", "underground-belt"))
+    row = {**row, "consumer_ports": {key: port for key, port in row["consumer_ports"].items() if key != consumer}}
+    reserved = _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+    x, y = map(math.floor, head)
+    occupancy = live_base.transport_occupancy_snapshot(
+        client, surface, (x - 2 * reach, y - 1), (x + 3 * reach + 5, y + 4),
+    ).occupancy
+    # Only the standing head may discharge into the first tile of the new branch.
+    blocked = reserved | {tile for o in occupancy.occupants for tile in o.tiles}
+    blocked.update(tile for tile, heading in belt_discharges(occupancy.occupants)
+                   if (tile, heading) != ((x + 1, y), "east"))
+    for gap in range(2, min(reach, UNDERGROUND_REACH[belt]) + 2):
+        port = next_shared_consumer_port(row, trunk_gap=gap)
+        if blocked & _branch_apron(row, port):
+            continue
+        placements = shared_consumer_placements(row, port)
+        entrance, exit_ = [
+            UndergroundEndpoint(tuple(map(math.floor, _position(a))), a["entity"], a["direction"], a["underground_type"])
+            for a in placements[-2:]
+        ]
+        if (not occupancy.underground_pairing_conflicts((entrance, exit_), {entrance.tile: exit_.tile}, reach=reach)
+                and _placeable(client, placements)):
+            return {**port, "rate": previous["rate"]}
+    return None
+
+
 def _verify_flow(client, surface, force, item, edges):
     """Require the engine's installed neighbors and reject a foreign feed into the published spine."""
     lua = """
@@ -229,16 +301,18 @@ local s=game.surfaces[SURFACE]
 local f=game.forces[FORCE]
 local function at(p)
   local e=s.find_entities_filtered{position=p,radius=0.01,force=f,
-     type={'transport-belt','splitter'}}[1]
+     type={'transport-belt','splitter','underground-belt'}}[1]
   if e and not e.to_be_deconstructed() then return e end
 end
 for _,edge in ipairs(helpers.json_to_table(EDGES)) do
   local source,destination=at(edge[1]),at(edge[2])
   if not source or not destination then rcon.print('missing') return end
-  local linked=false
+  local tunnel=source.type=='underground-belt' and destination.type=='underground-belt'
+  local linked=tunnel and source.belt_to_ground_type=='input' and destination.belt_to_ground_type=='output'
+    and source.underground_belt_neighbour==destination
   for _,e in pairs(destination.belt_neighbours.inputs) do
     if e~=source then rcon.print('foreign_inlet') return end
-    linked=true
+    if not tunnel then linked=true end
   end
   if not linked then rcon.print('disconnected') return end
   if destination.type=='transport-belt' then
@@ -318,10 +392,10 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
                           required_rate=rate, shortfall_rate=shortfall,
                           required_per_second=rate, reserved_per_second=reserved, mall_per_second=mall,
                           **facts)
-        ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}
-        rows[item] = row
-        _atomic_write(path, {"version": 1, "episode_id": bridge.episode_id, "surface": surface,
-                             "force": force, "rows": rows})
+        if previous is not None or not ports:
+            ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}
+            rows[item] = row
+            _save(path, bridge.episode_id, surface, force, rows)
     # One continuous spine. Recheck predecessor branches because each lies
     # on the transport path to later allocations.
     spine = _spine(state, row)
@@ -330,12 +404,35 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
     path_points = [tail, *map(_position, spine)]
     edges = list(zip(path_points, path_points[1:]))
     trunk_head = path_points[-1]
-    for index, (key, port) in enumerate(_ordered_ports(row)):
+    consumers = [key for key, _ in _ordered_ports(row)]
+    if consumer not in ports:
+        consumers.append(consumer)
+    for index, key in enumerate(consumers):
+        if key not in ports:
+            # Finish predecessor packets before binding another outlet downstream.
+            ports[key] = {**next_shared_consumer_port(row), "rate": rate}
+            _save(path, bridge.episode_id, surface, force, rows)
+        port = ports[key]
         placements = shared_consumer_placements(row, port)
-        if not _install(client, bridge, surface, force, f"foundation_branch_{item}_{index}", placements, emit, build=build):
+        owner = f"foundation_branch_{item}_{index}"
+        try:
+            installed = _install(client, bridge, surface, force, owner, placements, emit, build=build)
+        except StuckError as error:
+            if not build or error.code != "foundation_trunk_site_wait" or index != len(ports) - 1:
+                raise
+            port = _bypass_unbuilt_branch(client, bridge, surface, force, row, key, trunk_head, owner)
+            if port is None:
+                raise
+            ports[key] = port
+            _save(path, bridge.episode_id, surface, force, rows)
+            placements = shared_consumer_placements(row, port)
+            installed = _install(client, bridge, surface, force, owner, placements, emit, build=build)
+        if not installed:
             return None
-        splitter, continuation, next_head, outlet = map(_position, placements)
-        edges.extend(((trunk_head, splitter), (splitter, continuation), (continuation, next_head), (splitter, outlet)))
+        splitter, continuation, next_head, outlet, *approach = map(_position, placements)
+        branch_path = [trunk_head, *approach, splitter, continuation, next_head]
+        edges.extend(zip(branch_path, branch_path[1:]))
+        edges.append((splitter, outlet))
         trunk_head = next_head
         if key == consumer:
             if _verify_flow(client, surface, force, item, edges):
