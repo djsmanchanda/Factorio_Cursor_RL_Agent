@@ -12282,6 +12282,21 @@ def ensure_produced(
         shared_provider=False,
         **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
     )
+    if (not upgrade_bootstrap and hasattr(client, "command") and not _mineable(item)
+            and (existing := plan.existing) and len(existing.machine_positions) == 1):
+        for loan in active_bootstrap_loans(client, surface, force):
+            if (loan.machine_position == existing.machine_positions[0]
+                    and loan.original_recipe == loan.current_recipe == item
+                    and loan.target_item != item):
+                # A loan can run its donor's recipe as a prerequisite. It still
+                # owns the requester and craft gate until the loan releases it.
+                remedy = _submit_bootstrap_loan(
+                    client, bridge, surface, force, loan, emit, reference_point=reference_point,
+                )
+                raise ProductionPrerequisiteDeferred(
+                    remedy, code="temporary_mall_batch", state="supply_wait",
+                    details={"item": item, "target": stock_target, "loan_target": loan.target_item},
+                )
     mall_provider = _refresh_mall_cell(
         client, bridge, surface, force, item, plan, emit,
         upgrade_bootstrap=upgrade_bootstrap,
