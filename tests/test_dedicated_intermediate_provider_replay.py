@@ -1,0 +1,163 @@
+# Path: tests/test_dedicated_intermediate_provider_replay.py | Purpose: Exercise one shared logistic provider through the normal operation entry points.
+import copy
+import json
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from orchestrator import autonomous_builder, dedicated_science as science, finite_mall, live_base, science_feedstocks
+from orchestrator import construction_coverage, foundation_plate_trunks
+from orchestrator.operation_session import DeterministicSession
+from orchestrator.work_state import WorkStateSignal
+from planners.belt_bridge import DIRECTION_VECTORS
+from planners.plan_validation import actions, validate_build_plan
+from planners.recipe_data import LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS
+from planners.transport_occupancy import RouteOccupancy
+
+
+CATALOG = Path(__file__).parent / "fixtures/player_recipe_catalog.json"
+
+
+@pytest.fixture
+def format_recipes():
+    tables = LINE_RECIPES, MACHINE_CAPABILITIES, MACHINE_SPEEDS
+    originals = copy.deepcopy(tables)
+    catalog = json.loads(CATALOG.read_text())
+    science.install_catalog_line_recipes(catalog)
+    science.install_catalog_machines(catalog)
+    try:
+        yield science._graph(catalog, science_feedstocks.FEEDSTOCKS)
+    finally:
+        for table, original in zip(tables, originals, strict=True):
+            table.clear()
+            table.update(original)
+
+
+@pytest.mark.parametrize("item", sorted(science.SHARED_INTERMEDIATES))
+@pytest.mark.parametrize("legacy", [True, False])
+def test_mall_request_grows_the_owned_row_and_builds_exactly_one_capped_provider(
+        item, legacy, format_recipes, tmp_path, monkeypatch):
+    _, inputs, consumers = format_recipes
+    logged, installed = [], {}
+    session = object.__new__(DeterministicSession)
+    session.ops_dedicated_science_lines = True
+    session.shared_science_feedstocks_enabled = not legacy
+    session.script_output = tmp_path
+    session.episode_id = "c6-resumed-science"
+    session.client = None
+    session.emit = lambda _: None
+    session.reference_point = (0, 0)
+    journal = SimpleNamespace(returned_plans=lambda **_: logged)
+    session.bridge = SimpleNamespace(operation_invocations=journal, export_recipe_catalog=lambda **_: CATALOG)
+    # This row's recorded input outlets are already installed in the fixture.
+    monkeypatch.setattr(science_feedstocks, "FEEDSTOCKS", science_feedstocks.FEEDSTOCKS | set(inputs[item]))
+
+    consumer = sorted(consumers[item])[0]
+    allowed = {consumer} if legacy else {consumer, science.LOGISTIC_CONSUMER}
+    plan, ports, feeds = science._row_layout(item, (0, 0), 0, 1, allowed, consumer=consumer)
+    sources = {part: [*science._after((*point, heading), -1), heading]
+               for part, (point, heading) in feeds.items()}
+    for part, (point, heading) in feeds.items():
+        plan["phases"].append({"name": f"feed_{part}", "actions": [science._ghost("transport-belt", point, heading)]})
+    primary = ports[consumer].copy()
+    per_machine = science._recipe_rate(item, 1)
+    reserved = per_machine - 0.01
+    row = {"origin": [0, 0], "sources": sources, "ports": ports, "tap_count": 0 if legacy else 1,
+           "branches": {}, "packets": [{"count": 1, "plan": plan, "ack": science.plan_sha256(plan)}],
+           "science_rates": {consumer: reserved}}
+    if not legacy:
+        row["logistic_slot"] = 0
+    record = {"version": 2, "episode_id": session.episode_id, "rows": {item: row}}
+    science._save(session, record)
+
+    def install(plan):
+        for a in actions(plan):
+            if a["action_type"] == "remove_entity":
+                installed.pop(science._position(a))
+            elif a["action_type"] != "configure_entity":
+                installed[science._position(a)] = a
+
+    install(plan)
+    assert not any(a["entity"] in {"splitter", "passive-provider-chest"} for a in installed.values())
+
+    def submit(_c, _b, _s, plan, owner, _emit, **_kw):
+        validate_build_plan(plan)
+        install(plan)
+        receipt = {"ok": True, "tick": len(logged) + 1, "failed_placements": 0, "recipe_failures": 0}
+        logged.append({"plan": plan, "report": receipt, "owner": owner})
+        return receipt
+
+    def signatures(_c, _s, _f, points):
+        return {p: {"name": installed.get(p, {}).get("entity", "NONE"),
+                    "direction": {"east": 4, "west": 12, "north": 0, "south": 8}.get(
+                        installed.get(p, {}).get("direction")),
+                    "output_priority": installed.get(p, {}).get("output_priority")} for p in points}
+
+    def feed(*args, **kwargs):
+        assert kwargs["demand_rate"] > 0 and kwargs.get("shared", False) is not legacy
+        return tuple(sources[args[4]])
+
+    monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", feed)
+    monkeypatch.setattr(science_feedstocks, "_placeable", lambda *_: True)
+    monkeypatch.setattr(autonomous_builder, "produce_to_demand",
+                        lambda *_a, **_k: pytest.fail("a compact mall cell duplicated the dedicated row"))
+    monkeypatch.setattr(autonomous_builder, "ensure_produced",
+                        lambda *_a, **_k: pytest.fail("a permanent service duplicated the dedicated row"))
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, keys: {
+        key: "installed" if installed.get(key[1], {}).get("entity") == key[0] else "unplaced" for key in keys})
+    monkeypatch.setattr(live_base, "entity_signatures_at", signatures)
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: {
+        t for a in installed.values() for t in science.entity_footprint_tiles(a)})
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
+                        lambda *_: SimpleNamespace(occupancy=RouteOccupancy(())))
+    monkeypatch.setattr(live_base, "deconstruction_tiles", lambda *_: set())
+    monkeypatch.setattr(science, "_tap_health", lambda _s, p: {
+        "found": installed.get(p, {}).get("entity") == "transport-belt", "unit": 11, "direction": 12})
+    monkeypatch.setattr(science, "_observe_targets", lambda *_: {
+        "reason": "verified", "crafts": 7, "working": 1, "crafted_machines": 1})
+    monkeypatch.setattr(science, "_ensure_plan_construction_coverage", lambda *_a, **_k: None)
+    monkeypatch.setattr(science, "assert_affordable", lambda *_a, **_k: None)
+    monkeypatch.setattr(science, "retire_entities_via_bots", lambda _c, _b, _s, _f, p, *_a, **_k: install(p))
+    monkeypatch.setattr(science, "_submit", submit)
+    monkeypatch.setattr(foundation_plate_trunks, "_submit", submit)
+    monkeypatch.setattr(construction_coverage, "ensure_logistic_coverage", lambda *_a, **_k: None)
+
+    def health(_c, _s, _f, plan):
+        inserter, chest = list(actions(plan))
+        x, y = science._position(inserter)
+        dx, dy = DIRECTION_VECTORS[inserter["direction"]]
+        return {"entities": [{"found": True, "pickup_position": {"x": x + dx, "y": y + dy},
+                              "drop_position": chest["position"], "status": "working"},
+                             {"found": True, "unit": 300}]}
+
+    monkeypatch.setattr(live_base, "plan_entity_health", health)
+
+    def ready(call):
+        for _ in range(8):
+            try:
+                return call()
+            except WorkStateSignal as signal:
+                assert signal.state == "constructing", signal
+        pytest.fail("owned provider did not reconcile")
+
+    assert finite_mall.observe(session, item, 20)["reason"] == "dedicated_stock_provider"
+    provider = ready(lambda: session._produce(item, 20))
+    assert installed[provider]["entity"] == "passive-provider-chest"
+    current = science._load(session)["rows"][item]
+    assert current["ports"][consumer] == primary
+    assert current["science_rates"] == {consumer: reserved}
+    assert sum(p["count"] for p in current["packets"]) == math.ceil(
+        (reserved + science.feeder_rate("inserter")) / per_machine)
+    if not legacy:
+        assert next(a for a in installed.values() if a["entity"] == "splitter")["output_priority"] == "right"
+    result = ready(lambda: finite_mall.execute(session, item=item, stock_target=30))
+    assert result["details"]["provider"] == provider
+    assert result["details"]["provider_stock_target"] == 30
+    assert result["details"]["science_reserved_per_second"] == reserved
+    assert session._production_service(item, stock_target=30, minimum_machines=1) == provider
+    assert sum(a["entity"] == "passive-provider-chest" for a in installed.values()) == 1
+    limits = [a["inventory_limit"]["count"] for entry in logged for a in actions(entry["plan"])
+              if a["entity"] == "passive-provider-chest" and "inventory_limit" in a]
+    assert limits[0] == 20 and limits[-1] == 30

@@ -11,13 +11,14 @@ from pathlib import Path
 from orchestrator import live_base
 from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
 from orchestrator.construction_coverage import _submit, assert_affordable, extend_power
+from orchestrator.foundation_capacity import BELT_RATES
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
 from orchestrator.recoverable_retirement import RecoverableRetirementPending, retire_entities_via_bots
 from orchestrator.science_feedstocks import _district_reserved_tiles, owned_feedstock_power_tiles
 from orchestrator.stage_chemical import _ensure_plan_construction_coverage
-from orchestrator.stage_transport import _CARDINAL_DIRECTION, belt_discharges, plan_new_belt_link
+from orchestrator.stage_transport import _CARDINAL_DIRECTION, belt_discharges, plan_new_belt_link, terminal_provider_limit
 from orchestrator.work_state import WorkStateSignal
 from planners.assembler_tiers import BaseCapability, line_machine
 from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH
@@ -28,7 +29,9 @@ from planners.recipe_data import (
     CHAIN_SOUTH_JUNCTION_COL,
     CHAINED_BELT_WEST,
     LINE_RECIPES,
+    MACHINE_SPEEDS,
     MACHINE_WIDTH,
+    feeder_rate,
     install_catalog_line_recipes,
     install_catalog_machines,
 )
@@ -38,6 +41,9 @@ DEDICATED_PACKET_MAX = 12
 EXPANSION_APRON_SLICES = 4
 MAX_OUTPUT_TAPS = 32
 PACKS = (*MINING_PRODUCTIVITY_PACKS, "military-science-pack")
+SHARED_INTERMEDIATES = frozenset({"electronic-circuit", "iron-gear-wheel", "copper-cable"})
+LOGISTIC_CONSUMER = "logistic-provider"
+ROW_BELT_CAPACITY = BELT_RATES["transport-belt"] / 2
 ROW_ENTITIES = {
     "assembling-machine-1",
     "assembling-machine-2",
@@ -150,7 +156,8 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
             not _name(item)
             or not isinstance(row, dict)
             or not {"origin", "sources", "ports", "packets"} <= set(row)
-            or set(row) - {"origin", "sources", "ports", "packets", "supplemental_input", "tap_count", "branches"}
+            or set(row) - {"origin", "sources", "ports", "packets", "supplemental_input", "tap_count", "branches",
+                           "logistic_slot", "logistic_target", "logistic_side", "science_rates"}
             or not _point(row["origin"])
             or not all(type(n) is int for n in row["origin"])
             or not isinstance(row["sources"], dict)
@@ -260,6 +267,20 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
             seg_count += packet["count"]
             count += packet["count"]
         _validate_branches(row)
+        rates = row.get("science_rates", {})
+        if (not isinstance(rates, dict) or any(not _name(k) or k == LOGISTIC_CONSUMER
+                or type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for k, v in rates.items())):
+            raise ValueError("Invalid dedicated science demand")
+        if "logistic_target" in row and (item not in SHARED_INTERMEDIATES
+                or type(row["logistic_target"]) is not int or row["logistic_target"] < 1):
+            raise ValueError("Invalid dedicated logistic target")
+        if "logistic_slot" in row and (item not in SHARED_INTERMEDIATES or
+                type(row["logistic_slot"]) is not int or not 0 <= row["logistic_slot"] < row.get("tap_count", 0)):
+            raise ValueError("Invalid dedicated logistic tap slot")
+        if "logistic_side" in row and (item not in SHARED_INTERMEDIATES or "logistic_slot" in row
+                or row["logistic_side"] not in {"north", "south", "east", "west"}
+                or "logistic_target" not in row):
+            raise ValueError("Invalid dedicated logistic side tap")
         _hardware(row, item)
         if count > 256:
             raise ValueError("Dedicated science machine limit exceeded")
@@ -356,13 +377,13 @@ def _trunk_end(consumers):
     return -7 - 3 * (len(consumers) - 1) if len(consumers) > 1 else -1
 
 
-def _branch_geometry(origin, slot):
+def _branch_geometry(origin, slot, *, logistic=False):
     x, y = origin
     x -= 6.5 + 3 * slot
     belt = (x, y + 6.5)
     port = [x - 1, y + 7.5, "south"]
     plan = _plan([{"name": "science_output_branch", "actions": [
-        _ghost("splitter", (x, y + 7), "west"),
+        {**_ghost("splitter", (x, y + 7), "west"), **({"output_priority": "right"} if logistic else {})},
         _ghost("transport-belt", port[:2], port[2]),
     ]}])
     reserve = (_footprint(plan) - {(math.floor(x), y + 6)}) | _exit_tiles({"branch": port})
@@ -404,14 +425,17 @@ def _validate_branches(row):
                 or branch["slot"] in used or type(branch["unit"]) is not int or branch["unit"] <= 0):
             raise ValueError("Invalid dedicated science branch identity")
         used.add(branch["slot"])
-        _, port, plan, _ = _branch_geometry(row["origin"], branch["slot"])
+        logistic = consumer == LOGISTIC_CONSUMER
+        if logistic != (branch["slot"] == row.get("logistic_slot")):
+            raise ValueError("Incorrect dedicated logistic tap assignment")
+        _, port, plan, _ = _branch_geometry(row["origin"], branch["slot"], logistic=logistic)
         if (branch["ack"] not in (None, plan_sha256(plan))
                 or (consumer in row["ports"] and (row["ports"][consumer] != port or branch["ack"] is None))):
             raise ValueError("Invalid dedicated science branch port")
 
 
 def _row_hardware_actions(row):
-    branches = [_branch_geometry(row["origin"], branch["slot"])
+    branches = [_branch_geometry(row["origin"], branch["slot"], logistic=consumer == LOGISTIC_CONSUMER)
                 for consumer, branch in row.get("branches", {}).items() if consumer in row["ports"]]
     replaced = {belt for belt, _, _, _ in branches}
     for packet in row["packets"]:
@@ -480,6 +504,9 @@ def _bridge_specs(item, last_seg, new_origin):
 
 
 def _build_packet(session, item, row, sources, consumers, needed, record, *, consumer=None):
+    reserve_logistic = item in SHARED_INTERMEDIATES and getattr(session, "foundation_plate_trunks_enabled", False)
+    if reserve_logistic:
+        consumers = consumers | {LOGISTIC_CONSUMER}
     offset = sum(p["count"] for p in row["packets"]) if row else 0
     count = min(DEDICATED_PACKET_MAX, needed - offset)
     owner = f"dedicated_science_{item}_{offset}"
@@ -519,6 +546,8 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                   "tap_count": max(0, len(consumers) - 1), "branches": {}}
         )
         candidate["packets"] = [*(row["packets"] if row else []), packet]
+        if row is None and reserve_logistic and len(consumers) > 1:
+            candidate["logistic_slot"] = len(consumers) - 2
         validate_build_plan(plan)
         _hardware(candidate, item)
         record["rows"][item] = candidate
@@ -712,7 +741,8 @@ def _hardware(row, item):
         pos, name = _position(a), a["entity"]
         targets[pos] = {"p": pos, "n": name}
         t = targets[pos]
-        for field, key in (("direction", "d"), ("underground_type", "u"), ("recipe", "recipe")):
+        for field, key in (("direction", "d"), ("underground_type", "u"), ("recipe", "recipe"),
+                           ("output_priority", "priority")):
             if field in a:
                 t[key] = a[field]
         if name in belt_types:
@@ -912,6 +942,7 @@ for _,a in ipairs(q) do
   if a.unit and e.unit_number~=a.unit then return finish('belt_identity',a.p) end
   if not a.external then protect[e.unit_number]=a.feeders or {} end
   if a.d and e.direction~=defines.direction[a.d] then return finish('direction',a.p) end
+  if a.priority and e.splitter_output_priority~=a.priority then return finish('splitter_priority',a.p) end
   if a.u and (e.belt_to_ground_type~=a.u or not same(e.underground_belt_neighbour,a.peer)) then
     return finish('tunnel',a.p)
   end
@@ -1245,7 +1276,7 @@ def _tap_health(session, belt):
 
 
 def _reconcile_branch(session, item, row, record, consumer, branch):
-    belt, port, plan, apron = _branch_geometry(row["origin"], branch["slot"])
+    belt, port, plan, apron = _branch_geometry(row["origin"], branch["slot"], logistic=consumer == LOGISTIC_CONSUMER)
     owner = f"dedicated_science_branch_{item}_{branch['slot']}"
     journal = getattr(session.bridge, "operation_invocations", None)
     digest = plan_sha256(plan)
@@ -1333,7 +1364,7 @@ def _reconcile_branch(session, item, row, record, consumer, branch):
 def _consumer_port(session, item, row, record, consumer):
     if consumer in row["ports"]:
         return row["ports"][consumer]
-    if "tap_count" in row and item not in PACKS and item in row["ports"]:
+    if consumer != LOGISTIC_CONSUMER and "tap_count" in row and item not in PACKS and item in row["ports"]:
         # A directly requested precursor's trunk is unassigned until its first consumer.
         row["ports"][consumer] = row["ports"].pop(item)
         _save(session, record)
@@ -1342,7 +1373,10 @@ def _consumer_port(session, item, row, record, consumer):
     used = {branch["slot"] for branch in row.get("branches", {}).values()}
     district = _district_reserved_tiles(session.bridge) | owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
     for slot in range(row.get("tap_count", 0)):
-        belt, port, plan, apron = _branch_geometry(row["origin"], slot)
+        logistic = consumer == LOGISTIC_CONSUMER
+        if logistic != (slot == row.get("logistic_slot")):
+            continue
+        belt, port, plan, apron = _branch_geometry(row["origin"], slot, logistic=logistic)
         if slot in used or apron & district or _transport_conflict(session.client, apron):
             continue
         old = _tap_health(session, belt)
@@ -1468,6 +1502,104 @@ def dedicated_machine_positions(session, item):
                      for action in actions(packet["plan"]) if action.get("recipe") == item)
 
 
+def owns_shared_intermediate(session, item):
+    return item in SHARED_INTERMEDIATES and item in _load(session)["rows"]
+
+
+def _recipe_rate(item, machines, ingredient=None):
+    spec = LINE_RECIPES[item]
+    # Dedicated rows use the supported vanilla line tier chosen by _row_layout.
+    machine = line_machine(item, BaseCapability())
+    amount = (spec.get("product_amount", 1) if ingredient is None
+              else spec["amounts"][list(spec["ingredients"]).index(ingredient)])
+    return machines * MACHINE_SPEEDS[machine] * amount / spec["craft_time"]
+
+
+def _shared_demand(item, row, record, consumer, rate, mall):
+    rates = dict((row or {}).get("science_rates", {}))
+    for product in (row or {}).get("ports", {}):
+        if product in (item, LOGISTIC_CONSUMER) or product in rates or product not in LINE_RECIPES:
+            continue
+        downstream = record["rows"].get(product)
+        if item in LINE_RECIPES[product]["ingredients"]:
+            rates[product] = _recipe_rate(product, sum(p["count"] for p in downstream["packets"]) if downstream else 1, item)
+    if consumer is not None and rate is not None:
+        rates[consumer] = max(rates.get(consumer, 0), rate)
+    return rates, sum(rates.values()) + (feeder_rate("inserter") if mall else 0)
+
+
+def _logistic_geometry(row, side):
+    port = row["ports"].get(LOGISTIC_CONSUMER)
+    if port is None:
+        main = next(v for k, v in row["ports"].items() if k not in row.get("branches", {}))
+        port = [*main[:2], side]
+    pickup = tuple(port[:2])
+    arm, chest = _after(port), _after(port, 2)
+    dx, dy = DIRECTION_VECTORS[port[2]]
+    direction = next(key for key, v in DIRECTION_VECTORS.items() if v == (-dx, -dy))
+    return pickup, arm, chest, direction
+
+
+def _provider_tap(session, item, row, record):
+    """Attach one bounded provider to a verified row without moving any consumer endpoint."""
+    from orchestrator.construction_coverage import ensure_logistic_coverage
+    from orchestrator.foundation_plate_trunks import _install
+
+    if "logistic_slot" in row:
+        _consumer_port(session, item, row, record, LOGISTIC_CONSUMER)
+    elif "logistic_side" not in row:
+        main = next(v for k, v in row["ports"].items() if k not in row.get("branches", {}))
+        dx, dy = DIRECTION_VECTORS[main[2]]
+        for side, (sx, sy) in DIRECTION_VECTORS.items():
+            if dx * sx + dy * sy:
+                continue
+            _, arm, chest, _ = _logistic_geometry(row, side)
+            tiles = {tuple(map(math.floor, p)) for p in (arm, chest)}
+            if not tiles & _district_reserved_tiles(session.bridge) and not _transport_conflict(session.client, tiles):
+                row["logistic_side"] = side
+                _save(session, record)
+                break
+        else:
+            _wait("dedicated_science_site_wait", item, "planned", consumer=LOGISTIC_CONSUMER)
+    pickup, arm, chest, direction = _logistic_geometry(row, row.get("logistic_side"))
+    owner = f"dedicated_science_provider_{item}"
+    target = row["logistic_target"]
+    limit = terminal_provider_limit(item, target)
+    hardware = [_ghost("inserter", arm, direction), {**_ghost("passive-provider-chest", chest), "inventory_limit": limit}]
+    reserved = _exit_tiles(row["ports"]) | _branch_apron_tiles(row) | _district_reserved_tiles(session.bridge)
+    reserved.update(tile for a in [*_row_hardware_actions(row), *hardware,
+                                   *_expansion_apron_actions(record)] for tile in entity_footprint_tiles(a))
+    ensure_logistic_coverage(session.client, session.bridge, SURFACE, FORCE, [chest], session.emit, reserved_tiles=reserved)
+    _install(session.client, session.bridge, SURFACE, FORCE, owner, hardware, session.emit, build=True)
+    proof = live_base.plan_entity_health(session.client, SURFACE, FORCE, _plan([{"name": owner, "actions": hardware}]))
+    inserter, provider = proof["entities"]
+    if (not inserter["found"] or not provider["found"]
+            or _position_of(inserter.get("pickup_position")) != pickup
+            or _position_of(inserter.get("drop_position")) != chest):
+        _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+    if inserter["status"] in {"no_power", "low_power"}:
+        extend_power(session.client, session.bridge, SURFACE, FORCE, arm, session.emit, reserved_tiles=reserved)
+        _wait("dedicated_science_power", item, "power_wait", owner=owner)
+    # The layout executor's guarded inventory-limit operation verifies the
+    # native slot bar. Only reconfigure if the owned stock target changed.
+    cap = {"action_type": "configure_entity", "entity": "passive-provider-chest",
+           "position": {"x": chest[0], "y": chest[1]}, "inventory_limit": limit,
+           "configuration_preconditions": {"unit_number": provider["unit"]}}
+    plan = _plan([{"name": owner, "actions": [cap]}])
+    receipts = getattr(session.bridge, "operation_invocations", None)
+    if receipts is None or not any(entry["plan"] == plan and acknowledged_layout(entry["report"])
+                                   for entry in receipts.returned_plans(phase_prefixes=(owner,))):
+        reply = _submit(session.client, session.bridge, SURFACE, plan, owner, session.emit,
+                        require_funded=True, max_retries=0)
+        if not acknowledged_layout(reply):
+            _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+    return chest
+
+
+def _position_of(value):
+    return (value.get("x"), value.get("y")) if isinstance(value, dict) else None
+
+
 def physical_science_output(session, item, *, failure=None):
     """Read a pack's physical output, verifying every upstream line and feedstock without mutation."""
     from orchestrator.science_feedstocks import FEEDSTOCKS, science_feedstock_endpoint
@@ -1516,7 +1648,7 @@ def physical_science_output(session, item, *, failure=None):
     return outlet
 
 
-def advance_science_line(session, *, item, machines=1, stock_target=1):
+def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_target=None):
     """Advance the selected recipe through its recursive graph. Stock target records demand only."""
     import fcntl
 
@@ -1539,9 +1671,10 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
         record = _load(session)
         checked = {}
 
-        def advance(product, requested, active, consumer=None):
-            if product in checked:
-                return checked[product]
+        def advance(product, requested, active, consumer=None, demand_rate=None):
+            key = product, consumer, demand_rate
+            if key in checked:
+                return checked[key]
             recipe = recipes.get(product, {})
             spec = LINE_RECIPES.get(product, {})
             if not recipe.get("enabled"):
@@ -1557,6 +1690,20 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
                 or recipe["products"][0]["name"] != product
             ):
                 _wait("dedicated_science_unsupported", product, "planned")
+            row = record["rows"].get(product)
+            previous_count = sum(p["count"] for p in row["packets"]) if row else 0
+            requested = max(previous_count, requested)
+            use_trunks = getattr(session, "foundation_plate_trunks_enabled", False)
+            rates = None
+            target = logistic_target if product == item else None
+            if use_trunks and product in SHARED_INTERMEDIATES:
+                target = max(target or 0, (row or {}).get("logistic_target", 0))
+                rates, required = _shared_demand(product, row, record, consumer, demand_rate, target)
+                if required > ROW_BELT_CAPACITY or required > _recipe_rate(product, 256):
+                    _wait("dedicated_science_capacity", product, "supply_wait", required_per_second=required)
+                requested = max(requested, math.ceil(required / _recipe_rate(product, 1) - 1e-9))
+            # Request only the active packet's inputs so construction can advance in bounded steps.
+            supplied_machines = min(requested, previous_count + DEDICATED_PACKET_MAX)
             sources = {}
             for part in spec["ingredients"]:
                 if part in FEEDSTOCKS:
@@ -1572,11 +1719,13 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
                         # Default runs keep the legacy call; the opt-in factor may tap owned outlets.
                         **({"shared": True} if getattr(session, "shared_science_feedstocks_enabled", False) is True
                            else {}),
+                        **({"demand_rate": _recipe_rate(product, supplied_machines, part)} if use_trunks else {}),
                     )
                 else:
                     if part not in inputs:
                         _wait("dedicated_science_unsupported", part, "planned")
-                    upstream, _ = advance(part, 1, active | {product}, consumer=product)
+                    upstream, _ = advance(part, 1, active | {product}, consumer=product,
+                                          demand_rate=_recipe_rate(product, supplied_machines, part) if use_trunks else None)
                     pos = _consumer_port(session, part, upstream, record, product)
                 sources[part] = list(pos)
             row = record["rows"].get(product)
@@ -1623,10 +1772,18 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
                     position=observed.get("p"),
                     **({"flow": flow} if flow else {}),
                 )
-            checked[product] = row, observed
-            return checked[product]
+            if use_trunks and sum(p["count"] for p in row["packets"]) < requested:
+                _wait("dedicated_science_construction", product, "constructing")
+            if rates is not None and (rates != row.get("science_rates", {}) or target != row.get("logistic_target", 0)):
+                row["science_rates"] = rates
+                if target:
+                    row["logistic_target"] = target
+                _save(session, record)
+            checked[key] = row, observed
+            return checked[key]
 
         row, observed = advance(item, machines, set())
+        provider = _provider_tap(session, item, row, record) if logistic_target is not None else None
         return {
             "ok": True,
             "code": "producing",
@@ -1638,5 +1795,10 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
                 "working_machines": observed["working"],
                 "machines_with_crafts": observed["crafted_machines"],
                 "physical_outputs": row["ports"],
+                **({"belt_capacity_per_second": min(ROW_BELT_CAPACITY,
+                                                     _recipe_rate(item, sum(p["count"] for p in row["packets"]))),
+                    "science_reserved_per_second": sum(row.get("science_rates", {}).values())}
+                   if getattr(session, "foundation_plate_trunks_enabled", False) else {}),
+                **({"provider": provider, "provider_stock_target": row["logistic_target"]} if provider else {}),
             },
         }

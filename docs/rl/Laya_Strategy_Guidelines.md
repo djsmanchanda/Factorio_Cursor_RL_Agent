@@ -35,6 +35,12 @@ Apply these to the current objective, measured bottleneck, accessible stock,
 outstanding bills and relevant work already advancing. Missing facts stay
 unknown; a rule's presence does not prove the runner can observe its inputs.
 
+An iron or copper `extend` can remain available after the plate and ore goals
+are satisfied. Its `smelter_only` and `refinery_growth_target` facts mean the
+connected drill rate exceeds the installed furnace tier or the district has an
+unfinished refinery packet. A dedicated feedstock can also name the foundation
+extension it needs when the trunk lacks capacity for its reservation.
+
 | Rule | Preference |
 | --- | --- |
 | `mission.phase-goals-first` | Prefer actions that close current goal gaps or unblock them; preserve useful parallel progress. |

@@ -232,8 +232,11 @@ An `extend` option carries `refinery_output` when the native machine survey
 matches the exact furnace sites of the episode's submitted replacement. It
 records the district, provider position, sample tick, sample age and furnace
 status counts. `refinery_full_output_furnaces` is null if the same-tick
-census is incomplete. This fact describes furnace status at the sample tick.
-Eligibility and scoring still use the existing decision rules.
+census is incomplete. When native connectivity is available, `capacity`
+compares the connected drill ore rate with installed smelting throughput.
+Excess ore or a saved refinery target keeps `extend` available after the plate
+and ore leave the board. Its `smelter_only` and `refinery_growth_target` facts
+describe the same work that the selected operation will revalidate.
 
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation

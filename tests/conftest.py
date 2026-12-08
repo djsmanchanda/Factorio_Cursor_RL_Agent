@@ -99,6 +99,8 @@ _SCHEDULED_BREADTH_NODE_FRAGMENTS = {
     "test_laya_cohort_closeout.py::test_closeout_rejects_mixed_plan_and_skips_unstarted_cohort",
     "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[helper_agent/",
     "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[tools/",
+    "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[orchestrator/foundation_capacity.py]",
+    "test_module_integrity.py::test_module_calls_only_names_it_can_resolve[orchestrator/foundation_plate_trunks.py]",
 }
 # Markers that place a case outside the per-change fast gate by definition.
 _NEVER_FAST_MARKERS = frozenset({"deterministic_policy", "policy_constant", "experimental"})

@@ -169,7 +169,7 @@ def restore_session(session, state):
 
 
 _OWNED_CONTEXT_ROLES = ("scale_oil", "oil_transaction", "dedicated_science", "science_feedstocks",
-                        "belt_research_labs", "shared_intermediates")
+                        "belt_research_labs", "shared_intermediates", "foundation_plate_trunks")
 
 
 def _sidecars(root, episode_id):

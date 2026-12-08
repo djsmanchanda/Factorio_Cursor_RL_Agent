@@ -124,6 +124,7 @@ class FoundationEvidence:
     machines: tuple[Mapping[str, Any], ...] = ()
     # Why the census could not measure this foundation (counts are then unknown).
     census_error: str | None = None
+    smelter_growth_target: int | None = None
 
     @classmethod
     def from_mapping(cls, name: str, value: Mapping[str, Any] | Any) -> "FoundationEvidence":
@@ -145,6 +146,7 @@ class FoundationEvidence:
             district_revision=_as_int(value.get("district_revision")),
             machines=tuple(dict(machine) for machine in rows if isinstance(machine, Mapping)),
             census_error=value.get("census_error"),
+            smelter_growth_target=_as_int(value.get("smelter_growth_target")),
         )
 
 
@@ -467,6 +469,9 @@ def _foundation_ready(snapshot: FactorySnapshot, name: str) -> bool | None:
     foundation = snapshot.foundations.get(name)
     if foundation is None:
         return None
+    if foundation.smelter_growth_target is not None and (
+            foundation.machine_count is None or foundation.machine_count < foundation.smelter_growth_target):
+        return False
     values = (
         foundation.machine_count, foundation.healthy,
         foundation.producing, foundation.output_count,

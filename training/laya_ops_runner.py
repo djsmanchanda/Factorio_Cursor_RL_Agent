@@ -321,8 +321,7 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
 def extend_requests(results: list[dict]) -> dict[str, list[str]]:
     """Plate -> items whose latest outcome was a typed needs_extend naming that plate's extraction.
 
-    Only ops_no_hidden_extend_substitution produces the code: the gate refused instead of building the
-    extraction stage, so the plate's own lifecycle is what unblocks those items. A request retires
+    Production gates and dedicated feedstock reservations name the plate lifecycle that unblocks them. A request retires
     once its named remedy succeeds so the consumer can retry (and re-issue needs_extend if still short),
     while staying active through any prerequisite starter or foundation steps needed to reach it.
     """
@@ -1385,6 +1384,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     for plate, ready in (foundations or {}).items():
         if ready is True and stages.get(plate) == "starter":
             stages[plate] = "foundation"
+    for plate, observation in (refinery_outputs or {}).items():
+        if (observation.get("source_tick") == tick and
+                (observation.get("refinery_growth_target") or observation.get("capacity", {}).get("smelter_only_target"))):
+            stages[plate] = "foundation"
     prerequisites = named_prerequisites(results)
     for item, demand in prerequisites.items():
         sources.setdefault(item, set()).update(parent.split(":", 1)[1] for parent in demand["parents"])
@@ -1452,6 +1455,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     remedies = extend_remedies(extend_needs, stages, starters_done)
     projects = construction_projects or {}
     for plate, ore in PLATES.items():
+        output = (refinery_outputs or {}).get(plate)
+        growth_target = None
+        if output and output.get("source_tick") == tick:
+            growth_target = output.get("refinery_growth_target") or output.get("capacity", {}).get("smelter_only_target")
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
@@ -1474,7 +1481,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             # typed needs_extend names stays too: its consumer's demand is not on the board.
             legal = tuple(operation for operation in legal
                           if operation == "retire_starter" or (operation, plate) in remedies
-                          or (operation == "extend" and reserved_growth_ready))
+                          or (operation == "extend" and (reserved_growth_ready or growth_target)))
         for operation in legal:
             features = {"plate_stage": stages.get(plate, "none"), "last_code": codes.get((operation, plate), "new"),
                         "goal_need": plate in goal or bool(sources.get(plate, set()) & goal),
@@ -1485,6 +1492,9 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                 features["plate_condition"] = conditions[plate]
             if operation == "extend" and reserved_growth_ready:
                 features["reserved_growth_ready"] = True
+            if operation == "extend" and growth_target is not None:
+                features["smelter_only"] = True
+                features["refinery_growth_target"] = growth_target
             if (operation, plate) in remedies:
                 features["needs_extend_for"] = remedies[(operation, plate)]
             last_op = last_all_by_key.get((operation, plate))
@@ -1499,7 +1509,6 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                 "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": params,
                 "features": features}
             if operation == "extend":
-                output = (refinery_outputs or {}).get(plate)
                 source_tick = output.get("source_tick") if output else None
                 age = tick - source_tick if tick is not None and source_tick is not None else None
                 option["refinery_output"] = None if output is None else {**output, "source_age_ticks": age}

@@ -11,6 +11,7 @@ from pathlib import Path
 from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
 from orchestrator import chemical_survey, live_base
 from orchestrator.construction_coverage import StuckError, _power_bridge_hops, _submit, extend_power, hookup_pole_sites
+from orchestrator.foundation_capacity import PLATES as FOUNDATION_PLATES
 from orchestrator.mission_state import _atomic_write
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import _strict_json, plan_sha256
@@ -336,6 +337,15 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
         branches = []
         for key, record in data['sources'].items():
             m = record['manifest']
+            if m.get('foundation') is True:
+                item, consumer, outlet = m['item'], m['consumer'], m['endpoint']
+                if (item not in FOUNDATION_PLATES or key != _key(item, consumer)
+                        or set(record) != {'manifest', 'sha256'} or record['sha256'] != plan_sha256(m)
+                        or set(m) != {'foundation', 'item', 'consumer', 'endpoint', 'plan'}
+                        or m['plan'] != _plan([]) or len(outlet) != 3
+                        or not _valid_half_point(outlet[:2]) or outlet[2] not in _VECTORS):
+                    raise ValueError('Invalid foundation feedstock binding')
+                continue
             if _is_branch(m):
                 branches.append((key, record))
                 continue
@@ -1627,7 +1637,8 @@ def _branch_candidates(data, item, key):
             taken.setdefault(m['branch_of'], set()).add(m['direction'])
     for source_key, record in data['sources'].items():
         m = record['manifest']
-        if source_key == key or m['item'] != item or record.get('dispatch_started') is False:
+        if (source_key == key or m['item'] != item or record.get('dispatch_started') is False
+                or m.get('foundation') is True):
             continue
         sides = [d for d in _perpendicular(m['endpoint'][2]) if d not in taken.get(source_key, ())]
         if item in ORES and not _is_branch(m) and len(sides) < 2:
@@ -1796,11 +1807,26 @@ def _readback_failure(failure, product, consumer, reason, **details):
 
 
 def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelting=None, shared=False,
-          failure=None):
+          failure=None, demand_rate=None):
     if key in checked:
         return checked[key]
     item, consumer = json.loads(key)
     record = data['sources'].get(key)
+    allocated = record is not None and record['manifest'].get('foundation') is True
+    if allocated or (build and demand_rate is not None and item in FOUNDATION_PLATES
+                     and (record is None or record.get('dispatch_started') is False)):
+        from orchestrator.foundation_plate_trunks import endpoint
+
+        outlet = endpoint(client, bridge, 'nauvis', 'player', item, consumer,
+                          rate=demand_rate if build else None, emit=emit)
+        if outlet is None or (allocated and list(outlet) != record['manifest']['endpoint']):
+            return _readback_failure(failure, item, consumer, 'foundation_outlet_unverified')
+        if not allocated:
+            m = {'foundation': True, 'item': item, 'consumer': consumer, 'endpoint': list(outlet), 'plan': _plan([])}
+            data['sources'][key] = record = {'manifest': m, 'sha256': plan_sha256(m)}
+            _atomic_write(path, data)
+        checked[key] = record['manifest']
+        return checked[key]
     smelter_ore = SMELTING.get(item)
     powered_mine = (_dependency_key(item, consumer, smelter_ore) if smelter_ore in ORES else None)
     if not build and (record is None or record.get('dispatch_started') is False):
@@ -1831,8 +1857,14 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
     for ingredient in _inputs(item):
         k = _dependency_key(item, consumer, ingredient)
         next_smelter = item if SMELTING.get(item) == ingredient else None
+        parent_rate = demand_rate
+        if demand_rate is not None and next_smelter:
+            from planners.recipe_data import LINE_RECIPES
+
+            spec = LINE_RECIPES[item]
+            parent_rate = demand_rate * spec['amounts'][0] / spec.get('product_amount', 1)
         parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked,
-                       smelting=next_smelter, shared=shared, failure=failure)
+                       smelting=next_smelter, shared=shared, failure=failure, demand_rate=parent_rate)
         if parent is None:
             return None
         parents[ingredient] = parent
@@ -2017,7 +2049,7 @@ def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:
 
 
 def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None,
-                             shared=False) -> Endpoint:
+                             shared=False, demand_rate=None) -> Endpoint:
     """Advance funded construction and hand out only a recursively verified physical source.
 
     ``shared`` lets a new solid key tap an owned outlet of the same item before siting a fresh chain.
@@ -2029,7 +2061,10 @@ def ensure_science_feedstock(client, bridge, surface, force, item, reference_poi
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = _load(path, episode)
         m = _walk(client, bridge, data, key, reference_point, emit, build=True, path=path, checked={},
-                  shared=shared)
+                  shared=shared, demand_rate=demand_rate)
+    if m is None:
+        raise StuckError(f'Dedicated {item} has no verified source', code='science_source_unverified',
+                         state='supply_wait', details={'item': item})
     return tuple(m['endpoint'])
 
 

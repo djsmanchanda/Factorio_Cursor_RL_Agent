@@ -28,6 +28,23 @@ These names describe intended responsibilities, not permission to build speculat
   bots recover the selected trunk belt and install the splitter and branch.
   The original outlet stays fixed, and the saved branch becomes routable after
   acknowledgement and installation readback.
+  Dedicated iron and copper consumers reserve plate throughput on the owned
+  foundation output. The first consumer funds the trunk and its splitter.
+  Later consumers add one named outlet apiece. Native readback checks the
+  installed adapter, belt links and item purity. Admission accounts for the
+  existing mall provider's requester draw and the other science reservations.
+  A shortfall returns `needs_extend` with the plate and the required rate.
+  Existing feedstock bindings still resolve on checkpoint reload.
+  The 6, 12, 18 and 24 furnace layouts share an output heading. Growth hands
+  over the overlapping part of the trunk in the refinery cutover and retains
+  the consumer outlet positions. The district saves the selected tier before
+  construction or funding can yield. When connected drills supply more ore
+  than the installed tier can smelt, the next extension grows only the refinery.
+  The existing provider stays active while its replacement hardware builds.
+  Dedicated circuits, gears and copper cable reserve belt capacity for science.
+  A mall stock request can grow the same row for combined demand and commission
+  one capped passive provider. A reserved tap prioritizes the through belt.
+  Older rows can use a clear side pickup and reserve its draw before attaching it.
   An offset dedicated-row continuation can return to a clear surface corner
   when the fixed outlet's straight approach is physically blocked. The corner
   faces the original outlet and reserves its approach away from other feeds.
@@ -321,9 +338,9 @@ gated separately and is not changed by the release.
   ghosts before every construction item is stocked only when every missing
   item has a producer and every solid prerequisite traces back to active raw
   extraction. Collision, ownership, and duplicate-pending checks still run
-  first, and missing items stay queued. Submit the non-destructive mine growth
-  once before waiting on refinery-growth ghosts; a later survey defers while
-  those mine ghosts are pending instead of opening a duplicate batch. A
+  first, and missing items stay queued. An owned foundation with a larger
+  refinery tier selected completes that tier before it submits more drills.
+  A later mine survey defers while its own ghosts are pending. A
   construction/coverage/power/output wait yields to queued mall work instead
   of spending the whole pass polling. The pending district retains its bill
   and prevents another expansion from taking that pass; optional core-mall

@@ -306,6 +306,7 @@ class DeterministicSession:
     growable = ab.GROWABLE_PRODUCERS  # producers the "grow" operation may add a cell to
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
     ops_dedicated_science_lines = False
+    foundation_plate_trunks_enabled = True
     shared_science_feedstocks_enabled = False
     rocket_feed_enabled = False
     platform_starter_launch_enabled = False
@@ -425,13 +426,48 @@ class DeterministicSession:
 
     def _produce(self, item, stock_target=1, finite=True):
         dedicated_positions = frozenset()
-        if self.ops_dedicated_science_lines and finite:
-            from orchestrator.dedicated_science import dedicated_machine_positions
-            dedicated_positions = dedicated_machine_positions(self, item)
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_line, dedicated_machine_positions, owns_shared_intermediate
+
+            if owns_shared_intermediate(self, item):
+                result = advance_science_line(self, item=item, stock_target=stock_target, logistic_target=stock_target)
+                return result["details"]["provider"]
+            if finite:
+                dedicated_positions = dedicated_machine_positions(self, item)
         return ab.produce_to_demand(
             self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
             stock_target=stock_target, finite=finite,
             **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
+        )
+
+    def _grow(self, item, machines):
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_line, owns_shared_intermediate
+
+            if owns_shared_intermediate(self, item):
+                return advance_science_line(self, item=item, machines=machines + 1)
+        return ab.grow_producer(self.client, self.bridge, SURFACE, FORCE, item, self.reference_point,
+                                self.emit, machines=machines)
+
+    def _production_service(self, item, stock_target=10, minimum_machines=2,
+                            upgrade_bootstrap=True, allow_promotion=True, zero_provider=False,
+                            machine_cap=None, shared_line=False):
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_line, owns_shared_intermediate
+
+            if owns_shared_intermediate(self, item):
+                target = max(1, int(stock_target))
+                result = advance_science_line(
+                    self, item=item, machines=max(1, int(minimum_machines)), stock_target=target,
+                    logistic_target=None if zero_provider else target,
+                )
+                return result["details"].get("provider") or next(iter(result["details"]["physical_outputs"].values()))
+        return ab.ensure_produced(
+            self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
+            upgrade_bootstrap=bool(upgrade_bootstrap), stock_target=max(1, int(stock_target)),
+            minimum_machines=max(1, int(minimum_machines)), allow_promotion=bool(allow_promotion),
+            zero_provider=bool(zero_provider), machine_cap=None if machine_cap is None else max(1, int(machine_cap)),
+            **({"shared_line": True} if shared_line is True else {}),
         )
 
     def _mine(self, recipe, *, expand):
@@ -488,16 +524,9 @@ class DeterministicSession:
             # A permanent production service: the deterministic line builder, with the cell sized for a
             # real consumer line rather than a one-off batch. upgrade_bootstrap=True keeps it outside the
             # bootstrap mall cap.
-            "production_service": lambda item, stock_target=10, minimum_machines=2,
-                upgrade_bootstrap=True, allow_promotion=True, zero_provider=False,
-                machine_cap=None, shared_line=False: ab.ensure_produced(
-                c, b, SURFACE, FORCE, item, ref, emit, upgrade_bootstrap=bool(upgrade_bootstrap),
-                stock_target=max(1, int(stock_target)), minimum_machines=max(1, int(minimum_machines)),
-                allow_promotion=bool(allow_promotion), zero_provider=bool(zero_provider),
-                machine_cap=None if machine_cap is None else max(1, int(machine_cap)),
-                **({"shared_line": True} if shared_line is True else {})),
+            "production_service": self._production_service,
             # One more gear/cable cell when every existing one runs flat out and other cells starve for it.
-            "grow": lambda item, machines: ab.grow_producer(c, b, SURFACE, FORCE, item, ref, emit, machines=machines),
+            "grow": self._grow,
             # A standing slot in the bootstrap mall pool (the deterministic runner's "production prep").
             "mall_slot": lambda item: ab.ensure_produced(c, b, SURFACE, FORCE, item, ref, emit, upgrade_bootstrap=False,
                                                          stock_target=1, minimum_machines=1, allow_promotion=False),
@@ -766,6 +795,7 @@ class DeterministicSession:
 
     def refinery_output_observations(self, facts: Mapping) -> dict:
         """Use persisted ownership and the decision's existing native machine census."""
+        from orchestrator.foundation_capacity import capacity_observations, committed_refinery
         from orchestrator.operation_observation import refinery_output_observations
 
         if (facts.get("surface"), facts.get("force")) != (SURFACE, FORCE):
@@ -776,7 +806,13 @@ class DeterministicSession:
             districts = ledger.states()
         except (OSError, BootstrapLifecycleError):
             return {}
-        return refinery_output_observations(facts, districts)
+        outputs = refinery_output_observations(facts, districts)
+        states = {d.recipe: state for d in districts if d.recipe in outputs
+                  and outputs[d.recipe]["known_statuses"] == d.replacement_furnaces
+                  and (state := committed_refinery(d)) is not None}
+        for item, fact in capacity_observations(self.client, SURFACE, FORCE, states).items():
+            outputs[item]["capacity"] = fact
+        return outputs
 
     def registered_shared_inputs(self) -> frozenset[str]:
         """Expose episode-owned rows that previously passed first-craft readback."""

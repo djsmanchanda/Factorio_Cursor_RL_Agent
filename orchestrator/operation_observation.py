@@ -46,6 +46,11 @@ def refinery_output_observations(facts: Mapping, districts: tuple[BootstrapDistr
             "status_counts": dict(sorted(statuses.items())),
             "full_output_furnaces": statuses["full_output"] if known == expected else None,
         }
+        pending = district.refinery_growth_target
+        if pending is None and district.pending_refinery_growth is not None:
+            pending = district.pending_refinery_growth["target_tier"]
+        if pending is not None:
+            observations[district.recipe]["refinery_growth_target"] = pending
         if district.recipe == "iron-plate" and (sample := _pole_preserving_output(facts, district, by_site, sites)):
             observations[district.recipe]["cutover_production"] = sample
     return observations
