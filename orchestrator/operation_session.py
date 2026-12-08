@@ -45,6 +45,7 @@ from jsonschema import Draft7Validator, ValidationError
 from orchestrator import autonomous_builder as ab
 from orchestrator import construction_coverage, mall_control, operation_facts
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
+from orchestrator.bootstrap_steam_power import advance_bootstrap_steam_power
 from orchestrator.bootstrap_work import BootstrapWorkLedger
 from orchestrator.game_bridge import GameBridge, load_json
 from planners.sandbox_infrastructure import build_layout_authorization
@@ -221,7 +222,8 @@ def receipt(operation: str, params: dict, result: object) -> dict:
         return {"operation": operation, "params": params, **result}
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs",
                      "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil",
-                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed"}:
+                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed",
+                     "power_bridge", "bootstrap_steam"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
         submitted = isinstance(result, dict) and result.get("submitted") is True
@@ -581,6 +583,10 @@ class DeterministicSession:
             # Roboport chain toward a position (construction or logistic reach).
             "coverage": lambda x, y, purpose="construction": construction_coverage.extend_roboport_coverage(
                 c, b, SURFACE, FORCE, (x, y), emit, purpose=purpose),
+            "power_bridge": lambda x, y: construction_coverage.advance_power_bridge(
+                c, b, SURFACE, FORCE, (x, y), emit),
+            "bootstrap_steam": lambda x, y: advance_bootstrap_steam_power(
+                c, b, SURFACE, FORCE, (x, y), emit),
             # scale_oil lever: more basic refineries in the standing opening row's reserved growth
             # corridor, sized from petroleum demand, with crude to match (absent unless armed).
             **({"scale_oil": lambda required_petroleum_per_s, jack_radius=None: scale_oil(

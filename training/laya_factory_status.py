@@ -30,6 +30,7 @@ RAW_ITEMS = frozenset({"iron-ore", "copper-ore", "stone", "coal"})
 SMELTED_ITEMS = frozenset({"iron-plate", "copper-plate", "stone-brick", "steel-plate"})
 FURNACE_SPEEDS = {"stone-furnace": 1.0, "steel-furnace": 2.0, "electric-furnace": 2.0}
 ASSEMBLER_TIERS = ("assembling-machine-1", "assembling-machine-2", "assembling-machine-3")
+LOCAL_SUPPLY_ITEMS = frozenset({"copper-cable", "copper-plate", "iron-plate", "iron-gear-wheel"})
 # Satisfied means measured supply covers this share of the required rate.
 SATISFIED_SHARE = 0.95
 # Output-blocked machines whose accessible stock covers this many seconds of demand
@@ -173,6 +174,62 @@ def _measured(measurement: Mapping | None, kind: str, item: str) -> float | None
         return None
     entry = (measurement.get(kind) or {}).get(item)
     return None if entry is None else float(entry["per_second"])
+
+
+def local_production(current: Mapping | None, previous: Mapping | None) -> dict:
+    """Keep each native machine, arm, outlet and grid distinct across the sample window."""
+    if not current:
+        return {}
+    previous = previous or {}
+    tick, before = current["tick"], previous.get("tick")
+    window = tick - before if before is not None and tick > before else None
+    machines = defaultdict(list)
+    for unit, machine in (current.get("machines") or {}).items():
+        old = (previous.get("machines") or {}).get(unit, {})
+        craft_delta = delivery_delta = None
+        arms = machine.get("inserters") or {}
+        outputs = {key: arm for key, arm in arms.items() if arm["role"] == "output"}
+        if window and machine["item"] == old.get("item") and machine["position"] == old.get("position"):
+            count, baseline = machine.get("crafts"), old.get("crafts")
+            if (machine.get("current_recipe") and old.get("current_recipe")
+                    and type(count) is int and type(baseline) is int and count >= baseline):
+                craft_delta = count - baseline
+            if len(outputs) == 1 and craft_delta is not None:
+                key, arm = next(iter(outputs.items()))
+                old_outputs = {k: a for k, a in (old.get("inserters") or {}).items() if a["role"] == "output"}
+                old_arm = old_outputs.get(key, {})
+                outlet, old_outlet = (reading.get("outlet") or {} for reading in (arm, old_arm))
+                stock, old_stock = machine.get("output_stock"), old.get("output_stock")
+                held, old_held = arm.get("held_product"), old_arm.get("held_product")
+                batch = machine.get("fixed_yield")
+                # Balance finished items against local WIP. A replaced arm/outlet,
+                # variable yield, or a counter reset leaves the transfer unknown.
+                if (old_outputs.keys() == outputs.keys() and outlet.get("target_confirmed")
+                        and old_outlet.get("target_confirmed") and outlet.get("unit") is not None
+                        and outlet["unit"] == old_outlet.get("unit") and batch and batch == old.get("fixed_yield")
+                        and all(type(value) is int for value in (stock, old_stock, held, old_held))):
+                    transferred = craft_delta * batch + old_stock + old_held - stock - held
+                    if transferred >= 0:
+                        delivery_delta = transferred
+        row = {**machine, "grid": machine.get("grid"), "craft_delta": craft_delta,
+               "delivery_delta": delivery_delta,
+               "delivery_basis": "machine_output_and_inserter_balance" if delivery_delta is not None else None}
+        machines[machine["item"]].append(row)
+    return {"tick": tick, "window_ticks": window, "grids": current.get("grids") or {},
+            "machines": dict(machines)}
+
+
+def physical_supply(board: Mapping, local: Mapping, refinery_outputs: Mapping | None) -> dict:
+    """Preserve physical supply outside the depth-limited aggregate status rows."""
+    rates = {need["item"]: {key: need[key] for key in ("required_per_s", "measured_per_s", "goal_required_per_s")}
+             for need in board["needs"] if need["item"] in RAW_ITEMS or need["item"] == "copper-cable"}
+    ore = {}
+    for refinery in (refinery_outputs or {}).values():
+        if witness := (refinery.get("capacity") or {}).get("ore_outlets"):
+            ore[witness["ore"]] = witness
+    machines = {item: rows for item, rows in (local.get("machines") or {}).items() if item in LOCAL_SUPPLY_ITEMS}
+    return {"rates": rates, "ore_outlets": ore, "tick": local.get("tick"),
+            "window_ticks": local.get("window_ticks"), "machines": machines, "grids": local.get("grids") or {}}
 
 
 def _upgrade_fact(machines: Sequence[Mapping], item: str, recipe: Mapping | None,
@@ -365,7 +422,7 @@ def bottleneck_chain(board: Mapping) -> list[str]:
     return chains
 
 
-def compact_status(board: Mapping, limit: int = 12) -> dict:
+def compact_status(board: Mapping, limit: int = 12, *, physical: Mapping | None = None) -> dict:
     """Bounded model projection: goal items first, then the deepest unmet needs.
 
     Rows past ``limit`` are dropped by depth order, so goal items always remain.
@@ -393,6 +450,7 @@ def compact_status(board: Mapping, limit: int = 12) -> dict:
             row["upgrade"] = f"{need['upgrade']['from']}->{need['upgrade']['to']}x{need['upgrade']['eligible_machines']}"
         rows.append(row)
     return {"version": VERSION, "needs": rows, "omitted": max(0, len(board["needs"]) - limit),
+            **({"physical_supply": physical} if physical is not None else {}),
             "stock_targets": sorted(board.get("stock_targets") or {}),
             "mall_growth": {
                 "plate_surplus_per_s": {

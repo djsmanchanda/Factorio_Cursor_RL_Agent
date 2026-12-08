@@ -17,6 +17,22 @@ REFINERY_BELT_UPGRADES = {
     "splitter": "fast-splitter",
 }
 
+_BELT_OBSERVATION = """
+local belt_types={'transport-belt','underground-belt','splitter'}
+local function belt_at(p)
+  return s.find_entities_filtered{position=p,type=belt_types,force=f}
+end
+local function outlet(e,item)
+  local row={unit=e.unit_number,position=e.position,name=e.name,lanes={}}
+  for i=1,e.get_max_transport_line_index() do
+    local line=e.get_transport_line(i)
+    row.lanes[i]={items=line.get_item_count(),product=line.get_item_count(item),
+                  entry_open=line.can_insert_at_back()}
+  end
+  return row
+end
+"""
+
 
 def installed_transport_action(action, signature):
     """Recognize the existing owned transport upgrade without adopting a changed heading or splitter."""
@@ -134,12 +150,9 @@ local s=game.surfaces[SURFACE]
 local f=game.forces[FORCE]
 local req=helpers.json_to_table(REQUESTS)
 local result={}
-local belt_types={'transport-belt','underground-belt','splitter'}
+BELT_OBSERVATION
 local drills=s.find_entities_filtered{type='mining-drill',force=f}
 local bonus=1+f.mining_drill_productivity_bonus
-local function belts(p)
-  return s.find_entities_filtered{position=p,type=belt_types,force=f}
-end
 for recipe,r in pairs(req) do
   local seen,queue={},{}
   local installed=0
@@ -154,7 +167,7 @@ for recipe,r in pairs(req) do
       queue[#queue+1]=e
     end
   end
-  for _,p in pairs(r.inputs) do for _,e in pairs(belts(p)) do push(e) end end
+  for _,p in pairs(r.inputs) do for _,e in pairs(belt_at(p)) do push(e) end end
   local i=1
   while i<=#queue and i<=8192 do
     local e=queue[i]
@@ -163,17 +176,29 @@ for recipe,r in pairs(req) do
     i=i+1
   end
   if installed==#r.furnaces and #queue>0 and i>#queue then
-    local count,rate=0,0
+    local count,rate,outlets=0,0,{}
     for _,d in pairs(drills) do
-      if d.active and not d.to_be_deconstructed() and
-         (d.status==defines.entity_status.working or
-          d.status==defines.entity_status.waiting_for_space_in_destination) then
+      if not d.to_be_deconstructed() then
+        local ready=d.active and (d.status==defines.entity_status.working or
+          d.status==defines.entity_status.waiting_for_space_in_destination)
         local target=d.mining_target
-        if target and target.name==r.ore then
-          for _,e in pairs(belts(d.drop_position)) do
+        if target and target.name==r.ore and (ready or r.observe_outlets) then
+          for _,e in pairs(belt_at(d.drop_position)) do
             if seen[e.unit_number] then
-              count=count+1
-              rate=rate+d.prototype.mining_speed/target.prototype.mineable_properties.mining_time*bonus
+              local speed=d.prototype.mining_speed/target.prototype.mineable_properties.mining_time*bonus
+              if ready then count=count+1; rate=rate+speed end
+              if r.observe_outlets then
+                local key=tostring(e.unit_number)
+                local row=outlets[key]
+                if not row then
+                  row=outlet(e,r.ore); row.drills=0; row.available_drills=0; row.drill_statuses={}
+                  outlets[key]=row
+                end
+                row.drills=row.drills+1
+                if ready then row.available_drills=row.available_drills+1 end
+                local status=tostring(d.status)
+                row.drill_statuses[status]=(row.drill_statuses[status] or 0)+1
+              end
               break
             end
           end
@@ -181,26 +206,151 @@ for recipe,r in pairs(req) do
       end
     end
     result[recipe]={drills=count,rate=rate}
+    if r.observe_outlets then
+      local names={}
+      for name,id in pairs(defines.entity_status) do names[tostring(id)]=name end
+      for _,row in pairs(outlets) do
+        local statuses={}
+        for id,n in pairs(row.drill_statuses) do statuses[names[id] or id]=n end
+        row.drill_statuses=statuses
+      end
+      result[recipe].telemetry={tick=game.tick,ore=r.ore,outlets=outlets}
+    end
   end
 end
 rcon.print(helpers.table_to_json(result))
 """
-    lua = (lua.replace("SURFACE", json.dumps(surface)).replace("FORCE", json.dumps(force))
+    lua = (lua.replace("BELT_OBSERVATION", _BELT_OBSERVATION)
+           .replace("SURFACE", json.dumps(surface)).replace("FORCE", json.dumps(force))
            .replace("REQUESTS", json.dumps(json.dumps(requests))))
     rows = json.loads(live_base.run_silent_command(client, lua)) or {}
-    return {item: (int(row["drills"]), float(row["rate"])) for item, row in rows.items() if item in requests}
+    return {item: (int(row["drills"]), float(row["rate"]),
+                   *((row["telemetry"],) if "telemetry" in row else ()))
+            for item, row in rows.items() if item in requests}
 
 
 def capacity_observations(client, surface, force, states):
     if not states or not hasattr(client, "command"):
         return {}
     requests = {item: {"ore": LINE_RECIPES[item]["ingredients"][0], "inputs": state.interfaces.ore_inputs,
-                       "machine": LINE_RECIPES[item]["machine"], "furnaces": state.machine_positions}
+                       "machine": LINE_RECIPES[item]["machine"], "furnaces": state.machine_positions,
+                       "observe_outlets": True}
                 for item, state in states.items()}
     try:
         ore = connected_ore(client, surface, force, requests)
     except (RuntimeError, ValueError, TypeError, KeyError):
         return {}
-    return {item: capacity_fact(item, *ore[item], state.furnace_count,
-                                belt_rate=15 if state.variant == "basic" else 30)
-            for item, state in states.items() if item in ore}
+    observations = {}
+    for item, state in states.items():
+        if item not in ore:
+            continue
+        drills, rate, *telemetry = ore[item]
+        fact = capacity_fact(item, drills, rate, state.furnace_count,
+                             belt_rate=15 if state.variant == "basic" else 30)
+        if telemetry:
+            fact["ore_outlets"] = telemetry[0]
+        observations[item] = fact
+    return observations
+
+
+def production_survey(read_observation, surface, force, items):
+    """Read machines, their native inserter targets and network flows at one tick."""
+    payload = live_base.lua_string(json.dumps({"surface": surface, "force": force, "items": sorted(items)}))
+    lua = f"local request=helpers.json_to_table({payload});\n" + """
+local s=assert(game.surfaces[request.surface])
+local f=assert(game.forces[request.force])
+""" + _BELT_OBSERVATION + """
+local result={tick=game.tick, machines={}, grids={}}
+local wanted,names={},{}
+for _,item in pairs(request.items) do wanted[item]=true end
+for name,id in pairs(defines.entity_status) do names[id]=name end
+local function grid(e)
+  local source=e.electric_network
+  if not source then return nil end
+  local id=tostring(source.id)
+  if not result.grids[id] then
+    local row={has_generation=e.is_connected_to_electric_network()}
+    local flow=source.parent_network.flow_last_tick
+    row.generation_w=60*(flow.primary_output*flow.primary_output_usage+
+                         flow.secondary_output*flow.secondary_output_usage+
+                         flow.solar_output*flow.solar_output_usage)
+    row.storage_discharge_w=60*flow.tertiary_output*flow.tertiary_output_usage
+    row.available_generation_w=60*(flow.primary_output+flow.secondary_output+flow.solar_output)
+    row.requested_load_w=60*(flow.primary_demand+flow.secondary_demand)
+    row.delivered_load_w=60*(flow.primary_demand*flow.primary_demand_usage+
+                             flow.secondary_demand*flow.secondary_demand_usage)
+    row.satisfaction=flow.consumption_satisfaction
+    result.grids[id]=row
+  end
+  return id
+end
+local function grid_id(e)
+  local ok,id=pcall(grid,e)
+  if ok then return id end
+  local known,fallback=pcall(function() return e.electric_network_id end)
+  if known and fallback then return tostring(fallback) end
+end
+local function linked_entity(e, item, belt_position)
+  local bound=e~=nil
+  if not e and belt_position then
+    local belts=belt_at(belt_position)
+    if #belts==1 then e=belts[1] end
+  end
+  if not e or e.force~=f then return nil end
+  local is_belt=e.type=='transport-belt' or e.type=='underground-belt' or e.type=='splitter'
+  if is_belt then
+    local row=outlet(e,item)
+    row.target_confirmed=bound
+    return row
+  end
+  local row={unit=e.unit_number,position=e.position,name=e.name,target_confirmed=bound}
+  if e.type=='logistic-container' then
+    local net=e.logistic_network
+    local mode=e.prototype.logistic_mode
+    if net and (mode=='passive-provider' or mode=='active-provider' or mode=='storage') then
+      row.provider_network=tostring(net.network_id)
+    end
+  end
+  return row
+end
+for _,e in pairs(s.find_entities_filtered{type={'assembling-machine','furnace'},force=f}) do
+  local current=e.get_recipe()
+  local recipe=current or (e.type=='furnace' and e.previous_recipe)
+  if recipe and wanted[recipe.name] and not e.to_be_deconstructed() then
+    local item=recipe.name
+    local output=e.get_output_inventory()
+    local row={unit=e.unit_number,item=item,position=e.position,grid=grid_id(e),
+               status=names[e.status],crafts=e.products_finished,current_recipe=current~=nil,
+               output_stock=output and output.get_item_count(item),inserters={}}
+    if e.productivity_bonus==0 and #recipe.products==1 then
+      local product=recipe.products[1]
+      if product.name==item and product.type=='item' and product.amount
+          and (product.probability==nil or product.probability==1)
+          and (product.independent_probability==nil or product.independent_probability==1)
+          and (not product.shared_probability
+               or (product.shared_probability.min==0 and product.shared_probability.max==1))
+          and (product.extra_count_fraction or 0)==0 then
+        row.fixed_yield=product.amount
+      end
+    end
+    for _,i in pairs(s.find_entities_filtered{position=e.position,radius=4,type='inserter',force=f}) do
+      local feeds,drains=i.drop_target==e,i.pickup_target==e
+      if feeds or drains then
+        local h=i.held_stack
+        row.inserters[tostring(i.unit_number)]={unit=i.unit_number,position=i.position,
+          status=names[i.status],grid=grid_id(i),role=drains and 'output' or 'input',
+          held_product=h.valid_for_read and h.name==item and h.count or 0,
+          outlet=drains and linked_entity(i.drop_target,item,i.drop_position)
+                       or feeds and linked_entity(i.pickup_target,item,i.pickup_position) or nil}
+      end
+    end
+    result.machines[tostring(e.unit_number)]=row
+  end
+end
+return result
+"""
+    try:
+        result = read_observation(lua)
+        return result.get("value") if result.get("ok") else None
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError):
+        return None

@@ -12,6 +12,7 @@ from orchestrator import live_base
 from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
 from orchestrator.construction_coverage import _submit, assert_affordable, extend_power
 from orchestrator.foundation_capacity import BELT_RATES
+from orchestrator.foundation_plate_trunks import reserved_branch_tiles
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
@@ -535,6 +536,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
     owner = f"dedicated_science_{item}_{offset}"
     bridge = getattr(session, "bridge", None)
     district_tiles = _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, SURFACE, FORCE)
+    district_tiles.update(reserved_branch_tiles(bridge, SURFACE, FORCE))
     owned = list(_claimed_actions(record))
     # An earlier row may have a future consumer. Its first two outlet tiles must stay
     # available even while no downstream ghosts occupy them.
@@ -1259,11 +1261,12 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
             for other in record["rows"].values():
                 claimed.extend(_ghost("transport-belt", _after(port, n))
                                for port in other["ports"].values() for n in (1, 2))
-            power_tiles = owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
+            reserved_tiles = (owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
+                              | reserved_branch_tiles(session.bridge, SURFACE, FORCE))
             link = plan_new_belt_link(
                 session.client, SURFACE, source=_after(source[:3]), source_heading=source[2],
                 destination=_after((*intake[:2], approach), -1), heading=approach, owner=owner,
-                reserved_plan=_plan([{"name": "claimed", "actions": claimed}]), reserved_tiles=power_tiles,
+                reserved_plan=_plan([{"name": "claimed", "actions": claimed}]), reserved_tiles=reserved_tiles,
             )
             plan = {**_plan([{"name": owner, "actions": link}]), "atomic": True}
             if feed and plan != feed["plan"]:
@@ -1278,7 +1281,7 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
                 require_funded=True, max_retries=0,
                 stage_coverage=lambda: _ensure_plan_construction_coverage(
                     session.client, session.bridge, SURFACE, FORCE, plan, session.emit,
-                    reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]) | power_tiles,
+                    reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]) | reserved_tiles,
                 ),
             )
             if not acknowledged_layout(reply):
@@ -1445,6 +1448,7 @@ def _consumer_port(session, item, row, record, consumer):
 
 def _reconcile(session, item, row, record):
     """Reconcile the saved packet before considering more machines or a replacement site."""
+    trunk_tiles = reserved_branch_tiles(session.bridge, SURFACE, FORCE)
     replaced = {_branch_geometry(row["origin"], branch["slot"])[0] for branch in row.get("branches", {}).values()}
     for index, packet in enumerate(row["packets"]):
         plan = packet["plan"]
@@ -1473,9 +1477,9 @@ def _reconcile(session, item, row, record):
             _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
         power_tiles = owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
         branch_apron = _branch_apron_tiles(row)
-        reserved = _footprint(plan) | _exit_tiles(row["ports"]) | branch_apron | power_tiles
+        reserved = _footprint(plan) | _exit_tiles(row["ports"]) | branch_apron | power_tiles | trunk_tiles
         blocked = unsubmitted and (
-            matching_occupants or bool((_district_reserved_tiles(session.bridge) | power_tiles) & _footprint(plan))
+            matching_occupants or bool((_district_reserved_tiles(session.bridge) | power_tiles | trunk_tiles) & _footprint(plan))
         )
         if absent:
             tiles = {tile for a in absent for tile in entity_footprint_tiles(a)}

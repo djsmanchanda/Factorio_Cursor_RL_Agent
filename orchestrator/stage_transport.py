@@ -1665,7 +1665,7 @@ def allocate_shared_consumer_port(
             **saved["rows"][item]["consumer_ports"][consumer_key]}
 
 
-def next_shared_consumer_port(row: dict, destination: Point | None = None) -> dict:
+def next_shared_consumer_port(row: dict, destination: Point | None = None, *, trunk_gap: int = 0) -> dict:
     """Allocate geometry beyond the existing trunk head without changing any consumer."""
     trunk_head = row["priority_trunk"]
     dx, dy = DIRECTION_VECTORS[trunk_head[2]]
@@ -1674,6 +1674,7 @@ def next_shared_consumer_port(row: dict, destination: Point | None = None) -> di
     trunk_head = max([trunk_head, *continuations], key=lambda p: p[0] * dx + p[1] * dy)
     tx, ty, heading = float(trunk_head[0]), float(trunk_head[1]), str(trunk_head[2])
     dx, dy = DIRECTION_VECTORS[heading]
+    tx, ty = tx + trunk_gap * dx, ty + trunk_gap * dy
     if heading in {"east", "west"}:
         splitter_pos = [tx + dx, ty + 0.5]
         priority = "left" if heading == "east" else "right"
@@ -1691,7 +1692,10 @@ def next_shared_consumer_port(row: dict, destination: Point | None = None) -> di
         "output_priority": priority,
         "trunk_continuation": cont_2,
         "destination": [float(destination[0]), float(destination[1])] if destination is not None else None,
+        **({"trunk_gap": trunk_gap} if trunk_gap else {}),
     }
+
+
 def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
     """Reconstruct the exact additive packet after a retry or restart."""
     belt = row["belt_type"]
@@ -1699,7 +1703,7 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
     dx, dy = DIRECTION_VECTORS[heading]
     px, py, direction = entry["port"]
     sx, sy = entry["splitter_position"]
-    return [
+    placements = [
         {"action_type": "place_ghost", "entity": belt.replace("transport-belt", "splitter"),
          "position": {"x": sx, "y": sy}, "direction": heading, "output_priority": entry["output_priority"]},
         {"action_type": "place_ghost", "entity": belt,
@@ -1709,6 +1713,14 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
         {"action_type": "place_ghost", "entity": belt,
          "position": {"x": px, "y": py}, "direction": direction},
     ]
+    if gap := entry.get("trunk_gap"):
+        from planners.belt_bridge import _underground_action
+
+        # Bypass an obstruction between the old head and the relocated splitter.
+        for offset, role in ((gap + 2, "input"), (3, "output")):
+            tile = (math.floor(x - offset * dx), math.floor(y - offset * dy))
+            placements.append(_underground_action(tile, belt, heading, role))
+    return placements
 
 
 def _sidecar_scope_from_bridge(bridge: object | None) -> tuple[Path | None, str | None]:

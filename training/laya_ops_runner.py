@@ -44,7 +44,8 @@ if TYPE_CHECKING:
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
-from training.laya_factory_status import STATUS_BUCKETS, compact_status, compile_status
+from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, compact_status, compile_status,
+                                          local_production, physical_supply)
 from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
@@ -104,6 +105,7 @@ WAIT_TICKS = (300, 1800)
 # (the full catalog's geometry rules -- power variants, line sites, quad slots -- do not apply here).
 OPS_CATALOG = "docs/rl/laya_ops_guidelines.json"
 SATURATED_STOCK = 10  # a flat-out producer with fewer than this in the network is the limit, not a full mall
+POWER_OPERATIONS = frozenset({"power_bridge", "bootstrap_steam"})
 
 
 def plate_stages(results: list[dict]) -> dict[str, str]:
@@ -296,6 +298,146 @@ def shortages(results: list[dict], sources: dict | None = None) -> dict[str, int
                             product = "steel-plate"
                         sources.setdefault(item, set()).add(product)
     return dict(short)
+
+
+def construction_packets(menu: Mapping, results: list[dict], economics: Mapping) -> dict:
+    """Bind material and placement evidence to the exact request that can resume it."""
+    transactions = economics.get("transactions") or {}
+    projects = economics.get("projects") or {}
+    # Do not promote older attempts when a newer receipt supersedes their material bill.
+    latest = {(_key(r), r.get("need_id")): r for r in results}
+    active_receipts = {id(r) for r in material_results(list(latest.values()), transactions)}
+    packets = {}
+    for option in menu["options"]:
+        if (params := option.get("params")) is None:
+            continue
+        key = _operation_key(option["family"], params)
+        result = latest.get((key, option["need_id"])) or latest.get((key, None)) or {}
+        if result.get("params") != params:
+            result = {}
+        details = result.get("details") or {}
+        demands = list(_demand_bills(result)) if id(result) in active_receipts else []
+        demand = demands[-1] if demands else {}
+        placement = site_refusal(result)
+        if result.get("code") == "refinery_trunk_cutover_unroutable":
+            placement = result["code"]
+        ghosts = {
+            (ghost["entity"], tuple(ghost["position"])): ghost
+            for group in (details.get("entities"), details.get("diagnostics"))
+            for ghost in (group or ()) if ghost.get("entity") and ghost.get("position")
+        }
+        owner = (option.get("bill_owner") or demand.get("reservation_owner") or demand.get("owner")
+                 or demand.get("stage") or details.get("reservation_owner") or details.get("owner"))
+        tx, project = transactions.get(owner) or {}, projects.get(owner) or {}
+        bill = None
+        tick = None
+        basis = None
+        if not tx.get("error") and isinstance(tx.get("missing"), Mapping):
+            bill, basis = tx["missing"], "transaction"
+        elif project.get("active") and isinstance(project.get("missing"), Mapping):
+            bill, basis = project["missing"], "reservation"
+        elif demand.get("required"):
+            available = demand.get("available") or {}
+            allocation = demand.get("material_allocation") or {}
+            bill = {
+                item: (allocation[item]["plan_required"] - allocation[item]["allocatable"]
+                       if item in allocation else amount - available.get(item, 0))
+                for item, amount in demand["required"].items()
+            }
+            basis, tick = "last_attempt", result.get("tick")
+        planned_bill = option.get("row_bill")
+        if not (owner or placement or ghosts or bill is not None or planned_bill is not None
+                or (option.get("features") or {}).get("dedicated_science_line")):
+            continue
+        packets[option["option_id"]] = {
+            "name": demand.get("stage") or details.get("stage") or owner or option["option_id"],
+            "owner": owner, "unreserved_bill": None if bill is None else {i: n for i, n in bill.items() if n > 0},
+            "bill_basis": basis, "bill_tick": tick, "planned_bill": planned_bill,
+            "placement": placement, "placement_tick": result.get("tick") if placement else None,
+            "funding_can_resolve_placement": (False if placement in {
+                "no_second_site", "corridor_occupied", "refinery_trunk_cutover_unroutable"} else None),
+            "ghosts": ghosts,
+        }
+    return packets
+
+
+def packet_supply_items(packet: Mapping) -> set[str]:
+    return ((packet["unreserved_bill"] or {}).keys() | (packet["planned_bill"] or {}).keys()
+            | {ghost["item"] for ghost in packet["ghosts"].values() if ghost.get("item")})
+
+
+def add_construction_packet_facts(menu: dict, packets: Mapping, local: Mapping, facts: Mapping, observe_ghosts=None):
+    """Describe reachable supply and cargo only against identified packet destinations."""
+    for option in menu["options"]:
+        packet = packets.get(option["option_id"])
+        if packet is None:
+            continue
+        row = {key: value for key, value in packet.items() if key != "ghosts"}
+        known_ghosts = packet["ghosts"]
+        targets = set(known_ghosts)
+        survey = observe_ghosts(targets) if targets and observe_ghosts is not None else None
+        ghosts = {} if survey is None else {
+            (ghost["entity"], tuple(ghost["position"])): ghost for ghost in survey["ghosts"]
+            if (ghost["entity"], tuple(ghost["position"])) in targets
+        }
+        if survey is not None:
+            row["ghost_sample"] = survey["window"]
+        supply_items = packet_supply_items(packet) | {ghost["item"] for ghost in ghosts.values() if ghost.get("item")}
+        for item in sorted(supply_items):
+            current = [ghost for ghost in ghosts.values() if ghost.get("item") == item]
+            missing_targets = any(ghost.get("item") in (None, item) and key not in ghosts
+                                  for key, ghost in known_ghosts.items())
+            destinations = {str(ghost["network_id"]) for ghost in current if "network_id" in ghost}
+            coverage_known = (bool(current) and not missing_targets
+                              and all("network_id" in ghost or ghost.get("construction_covered") is False
+                                      for ghost in current))
+            transit = (sum(ghost["items_in_transit"] for ghost in current)
+                       if current and not missing_targets
+                       and all("items_in_transit" in ghost for ghost in current) else None)
+            suppliers = []
+            for machine in (local.get("machines") or {}).get(item, ()):
+                outputs = [arm.get("outlet") or {} for arm in (machine.get("inserters") or {}).values()
+                           if arm["role"] == "output"]
+                networks = {outlet["provider_network"] for outlet in outputs if "provider_network" in outlet}
+                reaches = True if networks & destinations else False if networks and coverage_known else None
+                suppliers.append({
+                    "unit": machine["unit"], "position": machine["position"], "status": machine.get("status"),
+                    "grid": machine.get("grid"),
+                    "provider_networks": sorted(networks), "reaches_packet": reaches,
+                    "craft_delta": machine.get("craft_delta"), "delivery_delta": machine.get("delivery_delta"),
+                    "delivery_basis": machine.get("delivery_basis"),
+                })
+            stock_sources = {}
+            for network in sorted(destinations):
+                if network in (facts.get("networks") or {}):
+                    observed = facts["networks"][network]
+                    stock_sources[network] = {"stock": (observed.get("items") or {}).get(item, 0),
+                                              "ghost_reserved": (observed.get("reserved") or {}).get(item, 0)}
+            row.setdefault("supply", {})[item] = {
+                "destination_networks": sorted(destinations) if coverage_known else None,
+                "observed_stock": stock_sources, "in_transit": transit, "suppliers": suppliers if local else None,
+                "supplier_tick": local.get("tick"), "supplier_window_ticks": local.get("window_ticks"),
+            }
+        if any(ghost.get("can_revive") is False for ghost in ghosts.values()):
+            row.update(placement="native_ghost_collision", placement_tick=survey["window"]["end_tick"],
+                       funding_can_resolve_placement=False)
+        option["construction_packet"] = row
+
+
+def observe_packet_ghosts(client, surface: str, force: str, targets: set[tuple]) -> dict | None:
+    """Reuse the native assignment and collision probe for the recorded packet's bounds."""
+    from orchestrator import live_base
+
+    xs, ys = zip(*(position for _, position in targets), strict=True)
+    bounds = ((min(xs) - 1, min(ys) - 1), (max(xs) + 1, max(ys) + 1))
+    try:
+        before = live_base.game_tick(client)
+        ghosts = live_base.ghost_blockages(client, surface, force, bounds, include_assignments=True)
+        after = live_base.game_tick(client)
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError):
+        return None
+    return {"window": {"start_tick": before, "end_tick": after},
+            "ghosts": [ghost for ghost in ghosts if (ghost["entity"], tuple(ghost["position"])) in targets]}
 
 
 def shortage_levels(results: list[dict]) -> dict[str, int]:
@@ -506,6 +648,8 @@ def _key(r: Mapping) -> tuple:
 def _operation_key(operation: str, params: Mapping) -> tuple:
     if operation == "production_service" and params.get("shared_line") is True:
         operation = "production_service.shared"
+    if operation in POWER_OPERATIONS:
+        return operation, (params.get("x"), params.get("y"))
     return operation, params.get("recipe") or params.get("item")
 
 
@@ -800,6 +944,8 @@ def with_economics(menu: dict, results: list[dict], economics: Mapping | None, *
         if option["family"] == "reconcile_mall_loan":
             option["features"]["bill_known"] = True  # Existing-cell transaction, not a construction bill.
             continue
+        if option["family"] in POWER_OPERATIONS:
+            continue  # Power bills are bound to the observed consumer by add_power_options.
         params = option["params"]
         bill = bills.get((option["family"], params.get("recipe") or params.get("item")))
         for tid, transaction in ((economics or {}).get("transactions") or {}).items():
@@ -1461,6 +1607,91 @@ def observed_imported_mall(manifest: Mapping, facts: Mapping, economics: Mapping
                     for cell in economics.get("cells") or ()))
 
 
+def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[dict],
+                      stock: Mapping, tick: int | None) -> None:
+    """Expose existing power operations from the native consumer and grid sample."""
+    grids = local.get("grids") or {}
+    candidates = {}
+    for item, machines in sorted((local.get("machines") or {}).items()):
+        consumers = [consumer for machine in machines
+                     for consumer in (machine, *(machine.get("inserters") or {}).values())]
+        for consumer in sorted(consumers, key=lambda row: (row["position"]["x"], row["position"]["y"])):
+            grid_id = consumer.get("grid")
+            grid = grids.get(grid_id, {})
+            satisfaction = grid.get("satisfaction")
+            status = consumer.get("status")
+            position = consumer["position"]
+            point = (position["x"], position["y"])
+            if grid_id is None and status == "no_power":
+                operation = "power_bridge"
+            elif grid.get("has_generation") is False and satisfaction != 1:
+                operation = "power_bridge"
+            elif (grid.get("has_generation") is True
+                  and (grid.get("requested_load_w") or 0) > 0
+                  and satisfaction is not None and 0 <= satisfaction < 1):
+                operation = "bootstrap_steam"
+            else:
+                continue
+            # One operation can repair the same grid for every consumer on it.
+            candidates.setdefault((operation, grid_id if grid_id is not None else point),
+                                  (item, point, status, grid_id, grid))
+    if not candidates:
+        return
+
+    goal = {need["item"] for need in board["needs"] if (need.get("goal_required_per_s") or 0) > 0}
+    last_attempts = {}
+    for result in results:
+        details = result.get("details") or {}
+        if result["operation"] in POWER_OPERATIONS:
+            last_attempts[_key(result)] = result
+        elif details.get("stage") == "power_bridge" and details.get("consumer_position"):
+            last_attempts[("power_bridge", tuple(details["consumer_position"]))] = result
+
+    needs = {need["need_id"]: need for need in menu["needs"]}
+    for (operation, _), (item, (x, y), status, grid_id, grid) in candidates.items():
+        key = (operation, (x, y))
+        previous = last_attempts.get(key, {})
+        details = previous.get("details") or {}
+        demand = next(_demand_bills(previous), {})
+        required = demand.get("required")
+        available = demand.get("available") or {}
+        code = last_codes([previous], tick)[_key(previous)] if previous else "new"
+        features = {
+            **history_features(results, key, operation),
+            **grid,
+            "machine_grid": grid_id, "consumer_status": status, "power_sample_tick": local.get("tick"),
+            "goal_need": item in goal, "last_code": code, "waiting": in_progress(code),
+            "unchanged_failure": bool(previous and unchanged_failures([previous], stock)),
+            "blocker_unchanged": blocker_unchanged(results, key, stock),
+            "bill_known": bool(required),
+        }
+        if previous and not previous.get("ok"):
+            features["last_attempt_tick"] = previous.get("tick")
+            features.update({name: details[name] for name in (
+                "prerequisite", "coal_source", "water_source", "coal_destination", "remaining_bridge_bill",
+            ) if name in details})
+        if required:
+            features.update(
+                last_construction_stage=demand.get("stage"),
+                last_construction_shortfall={item: count - available.get(item, 0)
+                                             for item, count in required.items() if count > available.get(item, 0)},
+            )
+        option_id = f"op.{operation}.{x},{y}"
+        need_id = f"item:{item}"
+        option = {
+            "option_id": option_id, "family": operation, "need_id": need_id, "product": item,
+            "summary": f"{operation} for {item} at ({x}, {y})", "params": {"x": x, "y": y},
+            "features": features,
+        }
+        if required:
+            option["bill"] = required
+        if need_id not in needs:
+            needs[need_id] = {"need_id": need_id, "condition": "available", "options": []}
+            menu["needs"].append(needs[need_id])
+        needs[need_id]["options"].append(option_id)
+        menu["options"].append(option)
+
+
 def compile_options(board: Mapping, results: list[dict], tick: int | None = None, recipes: Mapping | None = None,
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
@@ -1473,7 +1704,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     research_supply_requests: Mapping | None = None,
                     construction_networks: Mapping | None = None,
                     imported_mall_observed: bool = False,
-                    compact_mall_retry_available: Callable[[Mapping], bool] | None = None) -> dict:
+                    compact_mall_retry_available: Callable[[Mapping], bool] | None = None,
+                    local: Mapping | None = None) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1895,10 +2127,13 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         options.append({"option_id": f"wait.{ticks}", "family": "wait", "need_id": "wait", "wait_ticks": ticks,
                         "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck_now}})
     needs = sorted({o["need_id"] for o in options})
-    return {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
-                                                                          if o["need_id"] == n]} for n in needs],
+    menu = {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
+                                                                         if o["need_id"] == n]} for n in needs],
             "options": options, "shortfalls": short,
             **({"research_supply_refusals": research_refusals} if research_refusals else {})}
+    if local:
+        add_power_options(menu, board, local, results, stock or {}, tick)
+    return menu
 
 
 # What a restarted controller must know about the world it inherits: which plates have starters, foundations or
@@ -2277,6 +2512,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         check_acceptance("start")
         _append(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **c6.snapshot()})
     previous_service_facts = None
+    previous_local_production = None
     shared_demand_samples = []
     index = -1
     elapsed_before = recovery_wall_seconds
@@ -2608,7 +2844,30 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
-        compact = compact_status(board)
+        packets = construction_packets(menu, results, economics)
+        local = {}
+        observe_ghosts = None
+        read_observation = getattr(adapter, "_read_observation", None)
+        if (getattr(adapter, "runtime", None) == "disposable_saved_world" and callable(read_observation)
+                and (facts.get("surface"), facts.get("force")) == ("nauvis", "player")):
+            from orchestrator.foundation_capacity import production_survey
+
+            surface, force = facts["surface"], facts["force"]
+            native_items = LOCAL_SUPPLY_ITEMS.union(*(packet_supply_items(packet) for packet in packets.values()))
+            native_items |= {machine["recipe"] for machine in facts.get("machines") or ()
+                             if machine.get("recipe") and machine.get("status") in STATUS_BUCKETS["power"]}
+            sample = production_survey(read_observation, surface, force, native_items)
+            local = local_production(sample, previous_local_production)
+            if sample and (not previous_local_production or sample["tick"] != previous_local_production["tick"]):
+                previous_local_production = sample
+            if hasattr(session, "client"):
+                observe_ghosts = lambda targets: observe_packet_ghosts(session.client, surface, force, targets)
+        add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
+        # The survey's recipe scope includes suppliers named by the completed menu.
+        add_power_options(menu, board, local, results, stock, facts["tick"])
+        compact = compact_status(board, physical=physical_supply(
+            (support_board or board) if objective else board, local, refinery_outputs,
+        ))
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
         # The brief comes first and has its room reserved; the doc rules fill what is left.
@@ -2775,7 +3034,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                          run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
                          state=state, needs=menu.get("needs"), goal_reserve=menu.get("goal_reserve"),
                          options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
-                                                                      "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
+                                                                      "params", "features", "bill", "bill_owner", "construction_packet",
+                                                                      "operation_preview", "extension_search",
                                                                       "refinery_output",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill",
                                                                       "draws", "power", "slot", "next_slot")} for o in menu["options"]],

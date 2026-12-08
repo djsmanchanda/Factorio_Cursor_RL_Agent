@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import heapq
+import json
 import math
 import time
 from collections import Counter
@@ -1364,6 +1365,7 @@ def _defer_power_hookup(
         "pole_name": pole_name,
         "geometric_candidates": geometric_candidates,
         "blocked_candidates": blocked_candidates,
+        "prerequisite": "a free power hookup site",
     }
     if owners:
         details["occupying_entities"] = list(owners)
@@ -1436,6 +1438,75 @@ def _power_bridge_plan(surface, force, placements, *, prefix=False):
     return {"phases": [{"name": phase, "actions": actions}], "surface": surface, "force": force}
 
 
+def power_grid_anchor(
+    client: RconClient, surface: str, force: str, position: Point,
+) -> tuple[Point, str] | None:
+    """Find a pole on the exact consumer's electric network."""
+    x, y = position
+    if not all(math.isfinite(value) for value in (x, y)):
+        raise ValueError("power operation needs a finite position")
+    query = (
+        f"local s=game.surfaces[{json.dumps(surface)}];"
+        f"local f=game.forces[{json.dumps(force)}];local x,y={x},{y};"
+        "local grid=nil;"
+        "for _,e in pairs(s.find_entities_filtered{force=f,position={x,y},radius=0.01}) do "
+        "local ok,id=pcall(function() return e.electric_network_id end);"
+        "if ok and id then grid=id;break end end;"
+        "if not grid then rcon.print('NONE');return end;"
+        "local best,bd=nil,math.huge;"
+        "for _,p in pairs(s.find_entities_filtered{force=f,type='electric-pole'}) do "
+        "if p.electric_network_id==grid then "
+        "local d=(p.position.x-x)^2+(p.position.y-y)^2;"
+        "if d<bd then best,bd=p,d end end end;"
+        "rcon.print(best and (best.position.x..' '..best.position.y..' '..best.name) or 'NONE')"
+    )
+    raw = live_base.run_silent_command(client, query).strip()
+    if raw == "NONE":
+        return None
+    try:
+        x, y, name = raw.split()
+        anchor = (float(x), float(y))
+        if not all(math.isfinite(value) for value in anchor):
+            raise ValueError("invalid electric pole")
+        return anchor, name
+    except ValueError as error:
+        raise live_base.TelemetryError(f"malformed power anchor survey: {raw!r}") from error
+
+
+def advance_power_bridge(client, bridge, surface, force, position, emit) -> dict:
+    """Recover an unwired consumer or bridge its existing dead network."""
+    endpoint = position
+    try:
+        anchor = power_grid_anchor(client, surface, force, position)
+        if anchor is not None:
+            endpoint = anchor[0]
+        generation = live_base.network_generation_kw(client, surface, force, endpoint) if anchor else None
+        if generation is None or generation <= 0:
+            extend_power(client, bridge, surface, force, endpoint, emit, top_up_generation=False)
+            anchor = power_grid_anchor(client, surface, force, position)
+            generation = live_base.network_generation_kw(client, surface, force, anchor[0]) if anchor else None
+    except WorkStateSignal as error:
+        error.details.update(consumer_position=list(position), bridge_endpoint=list(endpoint))
+        raise
+    except live_base.TelemetryError as error:
+        raise WorkStateSignal(
+            f"Power bridge at {position} awaits valid grid telemetry",
+            code="power_bridge_anchor_wait", classification="intended_difficulty", state="power_wait",
+            details={"consumer_position": list(position), "bridge_endpoint": list(endpoint),
+                     "prerequisite": "verified grid generation", "telemetry_error": str(error)},
+        ) from error
+    if anchor is not None and generation is not None and generation > 0:
+        return {"ok": True, "code": "done", "details": {
+            "consumer_position": list(position), "powered_pole": list(anchor[0]),
+        }}
+    raise WorkStateSignal(
+        f"Power bridge at {position} awaits a generating anchor and a wired consumer",
+        code="power_bridge_anchor_wait", classification="intended_difficulty", state="power_wait",
+        details={"consumer_position": list(position), "bridge_endpoint": list(endpoint),
+                 "prerequisite": "generating_connection"},
+    )
+
+
 def extend_power(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     near_position: Point, emit: Callable[[str], None], *,
@@ -1443,6 +1514,8 @@ def extend_power(
     detailed: bool = False,
     avoid_resources: bool = True,
     substation_loads: Sequence[tuple[Point, int]] = (),
+    powered_anchor: tuple[Point, str] | None = None,
+    top_up_generation: bool = True,
     _retried: bool = False,
     _powered_anchor: tuple[Point, str] | None = None,
 ) -> bool | PowerExtensionResult:
@@ -1470,14 +1543,25 @@ def extend_power(
 
     Mine-side smelting may supply its full cell from one perimeter substation
     when no ore-safe medium-pole hookup exists. Relays keep their usual tier.
+
+    Steam commissioning can pin the generating grid to its measured anchor.
     """
     from orchestrator.research_operations import owned_lab_reservation_tiles
 
     invocations = getattr(bridge, "operation_invocations", None)
     resumable = getattr(invocations, "capturing_submissions", False)
     frontier = None
+    selected_network = (
+        live_base.pole_network_id(client, surface, powered_anchor[0]) if powered_anchor else None
+    )
+    if powered_anchor is not None and selected_network is None:
+        return _power_extension_result(False, False, detailed=detailed)
     if resumable and _powered_anchor is None and not _retried:
         ready, frontier = _resume_power_bridge(client, invocations, surface, force, near_position, emit)
+        if selected_network is not None:
+            ready = ready and live_base.pole_network_id(client, surface, near_position) == selected_network
+            if frontier is not None and live_base.pole_network_id(client, surface, frontier[0]) != selected_network:
+                frontier = None
         if ready:
             emit(f"  POWER BRIDGE VERIFIED: the acknowledged route now powers {near_position}")
             return _power_extension_result(True, False, detailed=detailed)
@@ -1491,10 +1575,12 @@ def extend_power(
             consume_wait(f"power_bridge_settle@{near_position}")
             time.sleep(remaining)
     own_network = live_base.pole_network_id(client, surface, near_position)
+    if selected_network is not None and own_network == selected_network:
+        return _power_extension_result(True, False, detailed=detailed)
     if (frontier is not None and own_network is not None
             and own_network == live_base.pole_network_id(client, surface, frontier[0])):
         return _power_extension_result(True, False, detailed=detailed)
-    target = _powered_anchor or frontier or live_base.nearest_powered_pole(
+    target = _powered_anchor or frontier or powered_anchor or live_base.nearest_powered_pole(
         client, surface, force, near_position, exclude_network_id=own_network,
         avoid_resources=avoid_resources,
     )
@@ -1689,7 +1775,7 @@ def extend_power(
             )
     except ValueError as error:
         source_tile = tuple(map(math.floor, target_position))
-        if _powered_anchor is None and (source_tile in district_tiles or frontier is not None):
+        if powered_anchor is None and _powered_anchor is None and (source_tile in district_tiles or frontier is not None):
             alternate = live_base.nearest_powered_pole(
                 client, surface, force, near_position, exclude_network_id=own_network,
                 avoid_resources=avoid_resources, exclude_tiles=district_tiles,
@@ -1699,7 +1785,8 @@ def extend_power(
                 return extend_power(
                     client, bridge, surface, force, near_position, emit,
                     reserved_tiles=reserved_tiles, detailed=detailed, avoid_resources=avoid_resources,
-                    substation_loads=substation_loads, _retried=_retried, _powered_anchor=alternate,
+                    substation_loads=substation_loads, top_up_generation=top_up_generation,
+                    _retried=_retried, _powered_anchor=alternate,
                 )
         district_details = {"district_reserved_tiles": {
             recipe: len(tiles) for recipe, tiles in district_claims.items()
@@ -1764,7 +1851,11 @@ def extend_power(
                 emit(f"  POWER ROUTE: stocked corridor ({bill_text}) instead of a medium-pole chain")
     if not hops:
         raise StuckError(f"power gap between {near_position} and {target_position} but no room "
-                          "for a bridging pole -- they may already be in reach; investigate directly")
+                         "for a bridging pole -- they may already be in reach; investigate directly",
+                         code="power_route_unavailable",
+                         details={"consumer_position": list(near_position), "source_position": list(target_position),
+                                  "endpoint": list(endpoint), "bridge_pole": bridge_pole,
+                                  "blocked_tiles": len(blocked)})
     chain_positions = [target_position, *hops]
     chain_names = [target_name, *action_names]
     if own_network is not None:
@@ -1846,6 +1937,8 @@ def extend_power(
             detailed=detailed,
             avoid_resources=avoid_resources,
             substation_loads=substation_loads,
+            powered_anchor=powered_anchor,
+            top_up_generation=top_up_generation,
             _retried=True,
         )
     if remaining_bill:
@@ -1872,7 +1965,10 @@ def extend_power(
     generation = live_base.network_generation_kw(
         client, surface, force, near_position,
     )
-    if generation is None or generation <= 0:
+    if (generation is None or generation <= 0 or
+            (selected_network is not None
+             and live_base.pole_network_id(client, surface, near_position)
+             != live_base.pole_network_id(client, surface, powered_anchor[0]))):
         if not _retried:
             emit(
                 "  power bridge placement remained electrically disconnected "
@@ -1884,13 +1980,20 @@ def extend_power(
                 detailed=detailed,
                 avoid_resources=avoid_resources,
                 substation_loads=substation_loads,
+                powered_anchor=powered_anchor,
+                top_up_generation=top_up_generation,
                 _retried=True,
             )
         raise StuckError(
             f"power bridge at {near_position} remained disconnected after "
-            "placement and one fresh retry"
+            "placement and one fresh retry",
+            code="power_route_unavailable",
+            details={"consumer_position": list(near_position), "source_position": list(target_position),
+                     "prerequisite": "a copper-wire connection to the generating grid"},
         )
     _PENDING_POWER_BRIDGES[bridge_key] = time.monotonic()
+    if not top_up_generation:
+        return _power_extension_result(True, True, detailed=detailed)
     # Connectivity is not capacity: every run has browned out as stages
     # stacked onto the starter array. Top the network's generation up from
     # stocked solar while we are already holding its powered anchor.
