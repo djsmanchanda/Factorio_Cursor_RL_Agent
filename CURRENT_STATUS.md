@@ -1201,3 +1201,7 @@ Circuit stock requests now advance the lab loan that still owns the sole mall ci
 ## 2026-12-08 17:13 IST — Wave 8 mall requester recovery
 
 Wave 8 replay found zero reachable cable at the pole requester with 16,033 reported in force stock, a standing circuit repair that never serviced its dry requester, and a single foreign pole loan intercepting supplier and unrelated production. Loan and standing recovery now use a bounded transfer into the verified requester, and explicit production services only its own loan. Focused checks passed 144/144 and the fast gate passed 2,218 with two skips. Both exited 0. Native delivery and craft verification require a fresh disposable Python runner freeze after Wave 8.
+
+## 2026-12-08 17:49 IST — Wave 8 rail steel outlet replay
+
+Seed 204110 delivered four each of red, green and blue. Rail steel stalled when the south furnace's second exit tile hit the red-science belt and both side footprints hit existing feeds or reserved power. Processed-plate smelters can now try a perpendicular output belt and retain two clear exit tiles. The frozen geometry replay passed. Focused tests passed 76 of 76 and the fast gate passed 2,218 with two skips, both exit 0. Purple delivery and research consumption require native verification on a fresh disposable Python freeze.
