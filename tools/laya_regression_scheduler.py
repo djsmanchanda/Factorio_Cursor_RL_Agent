@@ -50,10 +50,11 @@ TERMINAL = {"completed", "failed", "timeout", "cancelled", "cancelled_before_sta
 #: needed for strict_current_at_end and strict_reached is already computed.
 #: Keeping every row made one cohort's job-status.json 55 MB.
 STRICT_CURRENT_KEEP = 20
-# Live game speed is frozen per cohort. New cohorts run at 2x (120 UPS), as the
-# batch cohorts through C48 did; roots frozen before the field existed ran at
-# the runner's 1x default and keep it on resume, so no live cohort changes speed.
-DEFAULT_GAME_SPEED = 2.0
+# Live game speed is frozen per cohort. New cohorts default to 6x (360 UPS)
+# following owner directive 2026-12-08 after RCON packet coalescing (fe7fd335)
+# restored proportional decision cadence; historical 2x cohorts retain their
+# frozen field, and legacy roots without the field keep the runner's 1x default.
+DEFAULT_GAME_SPEED = 6.0
 LEGACY_GAME_SPEED = 1.0
 ACTION_PATH = 'deterministic'
 #: Full-cohort size by arm count, validation set included (user directive

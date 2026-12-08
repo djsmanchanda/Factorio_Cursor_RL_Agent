@@ -125,7 +125,7 @@ def test_laya_run_command_is_natural_goal_without_default_caps(tmp_path):
     config = laya_config(tmp_path, game_port=34555, rcon_port=27555)
     run_cmd = runtime.LayaRuntime().run_command(config)
     joined = " ".join(run_cmd)
-    assert "--speed 2" in joined and "--actions deterministic" in joined
+    assert "--speed 6" in joined and "--actions deterministic" in joined
     # The goal is the verified research target; no proxy checkpoint or cap ends a natural run by default.
     assert "--research-goal mining-productivity-4" in joined
     assert "--until-accepted" not in joined and "--max-game-ticks" not in joined and "--max-wall-seconds" not in joined
@@ -482,7 +482,7 @@ def test_two_real_adapter_cycles_use_distinct_frozen_sources_and_terminal_observ
     identities = [json.loads(path.read_text()) for path in frozen]
     assert {identity['revision'] for identity in identities} == {'rev-one', 'rev-two'}
     assert len({identity['world_root'] for identity in identities}) == 2
-    assert all(identity['requested_game_speed'] == 2 for identity in identities)
+    assert all(identity['requested_game_speed'] == 6 for identity in identities)
     # The frozen evidence records the verified research goal and that no proxy checkpoint/cap ended it.
     assert all(identity['research_goal'] == 'mining-productivity-4' for identity in identities)
     assert all(identity['until_accepted'] is None and identity['max_game_ticks'] is None

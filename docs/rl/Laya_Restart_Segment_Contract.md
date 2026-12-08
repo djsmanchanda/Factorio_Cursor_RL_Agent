@@ -167,13 +167,14 @@ Refresh after a representative code/mod change or repeated evidence of stale
 factories; a few calibrations cannot establish an optimal refresh interval.
 
 Game speed is a frozen cohort field. `enqueue` records `game_speed` in
-`regression.json` (default 2.0 = 120 UPS, as the batch cohorts through C48 ran)
+`regression.json` (default 6.0 = 360 UPS per owner directive 2026-12-08 after
+RCON coalescing `fe7fd335`; historical batch cohorts through C48 ran at 2.0)
 and every run receives `--speed`. Roots frozen before 2026-11-05 lack the field
 and keep the runner's 1x default on resume: C47 and C49–C57 ran at 60 UPS. Speed
 changes decision latency in game time, so it is its own factor like the engine:
 never pool or compare arms across speeds. The host gate judges 1x-equivalent UPS
 (measured ÷ the world's logged speed), so its floors mean the same share of
-target speed for 1x and 2x worlds.
+target speed for 1x, 2x, 6x, and 8x worlds.
 
 The working-tree interface also exposes an optional `--research-target` when
 the frozen reference runner supports the level-aware research objective. It is
