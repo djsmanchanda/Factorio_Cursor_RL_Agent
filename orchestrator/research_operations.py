@@ -754,6 +754,37 @@ def _read_belt_lab_record(path):
     return json.loads(raw)
 
 
+def funded_belt_lab_packet(session, *, count, packs, owner):
+    """Preview the selected shortage packet against exact stock and pack sources."""
+    from orchestrator import autonomous_builder as ab
+    from orchestrator.construction_coverage import _owner_construction_stock
+    from tools.rcon_client import RconError
+
+    ledger = ab._MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return None
+    try:
+        record = _read_belt_lab_record(ledger.path.with_suffix(".belt-research-labs.json"))
+        owned = record["packets"]
+        packet = next((p for p in owned if not p.get("complete")), None)
+        if (packet is None or packet["id"] != owner
+                or record["baseline_labs"] + sum(p["count"] for p in owned) != count
+                or not packs.keys() <= packet["sources"].keys()):
+            return None
+        surface, force = "nauvis", "player"
+        plan = packet["plan"]
+        remaining = live_base.plan_construction_status(session.client, surface, force, plan)["remaining"]
+        placements = [(a["entity"], (a["position"]["x"], a["position"]["y"]))
+                      for phase in plan["phases"] for a in phase["actions"]]
+        stock = _owner_construction_stock(session.client, surface, force, placements, owner)
+        if stock is None or any(stock.get(item, 0) < amount for item, amount in remaining.items()):
+            return None
+        sources = _physical_pack_sources(session, packet["sources"], packet["sources"])
+        return {"remaining": remaining, "verified_sources": sources}
+    except (WorkStateSignal, OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
+        return None
+
+
 def _lab_equipment_health(client, actions):
     powered = [a for a in actions if a["entity"] in {"lab", "inserter", "fast-inserter", "long-handed-inserter"}]
     return [row for offset in range(0, len(powered), 64)

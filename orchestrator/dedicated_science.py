@@ -28,6 +28,7 @@ from planners.recipe_data import (
     CHAIN_NORTH_JUNCTION_COL,
     CHAIN_SOUTH_JUNCTION_COL,
     CHAINED_BELT_WEST,
+    ITEM_STACK_SIZES,
     LINE_RECIPES,
     MACHINE_SPEEDS,
     MACHINE_WIDTH,
@@ -157,7 +158,8 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
             or not isinstance(row, dict)
             or not {"origin", "sources", "ports", "packets"} <= set(row)
             or set(row) - {"origin", "sources", "ports", "packets", "supplemental_input", "tap_count", "branches",
-                           "logistic_slot", "logistic_target", "logistic_side", "logistic_port", "science_rates"}
+                           "logistic_slot", "logistic_target", "logistic_side", "logistic_port",
+                           "logistic_delivery_unit", "science_rates"}
             or not _point(row["origin"])
             or not all(type(n) is int for n in row["origin"])
             or not isinstance(row["sources"], dict)
@@ -274,6 +276,9 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
         if "logistic_target" in row and (item not in SHARED_INTERMEDIATES
                 or type(row["logistic_target"]) is not int or row["logistic_target"] < 1):
             raise ValueError("Invalid dedicated logistic target")
+        if "logistic_delivery_unit" in row and ("logistic_target" not in row
+                or type(row["logistic_delivery_unit"]) is not int or row["logistic_delivery_unit"] <= 0):
+            raise ValueError("Invalid dedicated logistic delivery identity")
         if "logistic_slot" in row and (item not in SHARED_INTERMEDIATES or
                 type(row["logistic_slot"]) is not int or not 0 <= row["logistic_slot"] < row.get("tap_count", 0)):
             raise ValueError("Invalid dedicated logistic tap slot")
@@ -438,13 +443,17 @@ def _validate_branches(row):
 
 
 def _row_hardware_actions(row):
-    branches = [_branch_geometry(row["origin"], branch["slot"], logistic=consumer == LOGISTIC_CONSUMER)
-                for consumer, branch in row.get("branches", {}).items() if consumer in row["ports"]]
-    replaced = {belt for belt, _, _, _ in branches}
+    readback = row.get("_installed_branch_actions", {})
+    branches = []
+    for consumer, branch in row.get("branches", {}).items():
+        if consumer in readback or consumer in row["ports"]:
+            belt, _, plan, _ = _branch_geometry(row["origin"], branch["slot"], logistic=consumer == LOGISTIC_CONSUMER)
+            branches.append((belt, readback[consumer] if consumer in readback else list(actions(plan))))
+    replaced = {belt for belt, _ in branches}
     for packet in row["packets"]:
         yield from (a for a in actions(packet["plan"]) if _position(a) not in replaced)
-    for _, _, plan, _ in branches:
-        yield from actions(plan)
+    for _, branch_actions in branches:
+        yield from branch_actions
 
 
 def _claimed_actions(record, *, skip_input=None):
@@ -536,14 +545,17 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                 owned.extend(_ghost("transport-belt", _after(port, d)) for d in (1, 2))
     other_aprons = _expansion_apron_actions(record, exclude_item=item)
     other_apron_tiles = {tile for a in other_aprons for tile in entity_footprint_tiles(a)}
+    site_bounds = None
 
     def _space_clear(tiles):
-        if tiles & district_tiles:
-            return False
+        nonlocal site_bounds
         corners = (
             (min(x for x, y in tiles), min(y for x, y in tiles)),
             (max(x for x, y in tiles) + 1, max(y for x, y in tiles) + 1),
         )
+        site_bounds = corners
+        if tiles & district_tiles:
+            return False
         return not (
             tiles & live_base.occupied_tiles(session.client, SURFACE, *corners)
             or any(tiles & entity_footprint_tiles(a) for a in owned)
@@ -649,7 +661,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                             raise
                         trouble = str(exc)
                         continue
-        _wait("dedicated_science_site_wait", item, "planned", reason=trouble)
+        _wait("dedicated_science_site_wait", item, "planned", reason=trouble, owner=owner, site_bounds=site_bounds)
 
     template, _, _ = _row_layout(item, (0, 0), 0, count, consumers)
     tiles = _footprint(template)
@@ -733,7 +745,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                         raise
                     trouble = f"{ingredient} feed at {origin}, {_after(source)} to {destination}: {exc}"
                 continue
-    _wait("dedicated_science_site_wait", item, "planned", reason=trouble)
+    _wait("dedicated_science_site_wait", item, "planned", reason=trouble, owner=owner, site_bounds=site_bounds)
 
 
 def _hardware(row, item):
@@ -1289,6 +1301,24 @@ def _tap_health(session, belt):
     return live_base.plan_entity_health(session.client, SURFACE, FORCE, plan)["entities"][0]
 
 
+def _installed_branch_actions(session, row):
+    """Read an acknowledged splitter as soon as it restores the straight trunk."""
+    installed = {}
+    for consumer, branch in row.get("branches", {}).items():
+        if consumer in row["ports"] or branch["ack"] is None:
+            continue
+        _, _, plan, _ = _branch_geometry(
+            row["origin"], branch["slot"], logistic=consumer == LOGISTIC_CONSUMER,
+        )
+        branch_actions = list(actions(plan))
+        placements = [(a["entity"], _position(a)) for a in branch_actions]
+        states = live_base.construction_entity_states(session.client, SURFACE, FORCE, placements)
+        if states[placements[0]] == "installed":  # The splitter replaces the original trunk belt.
+            installed[consumer] = [a for a, key in zip(branch_actions, placements, strict=True)
+                                   if states[key] == "installed"]
+    return installed
+
+
 def _reconcile_branch(session, item, row, record, consumer, branch):
     belt, port, plan, apron = _branch_geometry(row["origin"], branch["slot"], logistic=consumer == LOGISTIC_CONSUMER)
     owner = f"dedicated_science_branch_{item}_{branch['slot']}"
@@ -1365,6 +1395,7 @@ def _reconcile_branch(session, item, row, record, consumer, branch):
         _wait("dedicated_science_construction", item, "constructing", consumer=consumer, owner=owner)
     if consumer not in row["ports"]:
         candidate = {**row, "ports": {**row["ports"], consumer: port}}
+        candidate["_installed_branch_actions"] = _installed_branch_actions(session, candidate)
         readback = _observe_targets(session, _hardware(candidate, item), row["sources"])
         if readback["reason"] not in {"verified", "power"}:
             _wait("dedicated_science_readback_required", item, "constructing", owner=owner, readback=readback)
@@ -1634,12 +1665,57 @@ def _provider_tap(session, item, row, record):
            "configuration_preconditions": {"unit_number": provider["unit"]}}
     plan = _plan([{"name": owner, "actions": [cap]}])
     receipts = getattr(session.bridge, "operation_invocations", None)
-    if receipts is None or not any(entry["plan"] == plan and acknowledged_layout(entry["report"])
-                                   for entry in receipts.returned_plans(phase_prefixes=(owner,))):
+    observed_bar = provider.get("inventory_bar")
+    expected_bar = _provider_bar(item, target, provider.get("inventory_slots"))
+    if (receipts is None or (expected_bar is not None and observed_bar != expected_bar)
+            or not any(entry["plan"] == plan and acknowledged_layout(entry["report"])
+                       for entry in receipts.returned_plans(phase_prefixes=(owner,)))):
         reply = _submit(session.client, session.bridge, SURFACE, plan, owner, session.emit,
                         require_funded=True, max_retries=0)
         if not acknowledged_layout(reply):
             _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+    return chest
+
+
+def _provider_bar(item, target, slots):
+    stack_size = ITEM_STACK_SIZES.get(item)
+    if stack_size and type(slots) is int and slots > 0:
+        return min(slots, math.ceil(target / stack_size)) + 1
+    return None
+
+
+def _delivering_provider(session, item, row, record, target):
+    """Verify the owned tap and remember first delivery for this exact chest."""
+    if (row.get("logistic_target", 0) < target
+            or ("logistic_side" not in row and LOGISTIC_CONSUMER not in row["ports"])):
+        return None
+    pickup, arm, chest, direction = _logistic_geometry(row, row.get("logistic_side"))
+    plan = _plan([{"name": "shared_provider_readback", "actions": [
+        _ghost("transport-belt", pickup), _ghost("inserter", arm, direction),
+        _ghost("passive-provider-chest", chest),
+    ]}])
+    belt, inserter, provider = live_base.plan_entity_health(session.client, SURFACE, FORCE, plan)["entities"]
+    unit = provider.get("unit")
+    expected_bar = _provider_bar(item, row["logistic_target"], provider.get("inventory_slots"))
+    port = (row["ports"].get(LOGISTIC_CONSUMER) or row.get("logistic_port")
+            or next(port for port in row["ports"].values() if tuple(port[:2]) == pickup))
+    if (any(not entity["found"] or entity.get("deconstructing") is not False
+            for entity in (belt, inserter, provider))
+            or type(unit) is not int or unit <= 0 or expected_bar is None
+            or provider.get("inventory_bar") != expected_bar
+            or _CARDINAL_DIRECTION.get(belt.get("direction")) != port[2]
+            or _CARDINAL_DIRECTION.get(inserter.get("direction")) != direction
+            or not _same_endpoint_tile(inserter.get("pickup_position"), pickup)
+            or not _same_endpoint_tile(inserter.get("drop_position"), chest)
+            or inserter.get("electric_network_id") is None or (inserter.get("energy") or 0) <= 0
+            or inserter.get("status") in {"no_power", "low_power"}
+            or live_base.logistic_network_ids(session.client, SURFACE, [chest]).get(chest) is None):
+        return None
+    if row.get("logistic_delivery_unit") != unit:
+        if not any(stack["name"] == item and stack["count"] > 0 for stack in provider.get("contents", ())):
+            return None
+        row["logistic_delivery_unit"] = unit
+        _save(session, record)
     return chest
 
 
@@ -1683,7 +1759,11 @@ def physical_science_output(session, item, *, failure=None):
                 outlet = inspect(part, product, active | {product})
                 if outlet != tuple(point):
                     return fail(part, product, "source_changed", expected=list(point), observed=outlet)
-            proof = _observe(session, {**row, "packets": packets}, product)
+            # A sibling's acknowledged replacement may already be installed
+            # before its port has been published. Verify the installed branch
+            # in the graph without assigning a new consumer in this read.
+            view = {**row, "packets": packets, "_installed_branch_actions": _installed_branch_actions(session, row)}
+            proof = _observe(session, view, product)
             if proof["reason"] != "verified":
                 details = {"position": proof["p"]} if "p" in proof else {}
                 return fail(product, consumer, proof["reason"], **details)
@@ -1699,13 +1779,15 @@ def physical_science_output(session, item, *, failure=None):
     return outlet
 
 
-def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_target=None):
+def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_target=None, shared_stock=False):
     """Advance the selected recipe through its recursive graph. Stock target records demand only."""
     import fcntl
 
     from orchestrator.science_feedstocks import FEEDSTOCKS, ensure_science_feedstock
 
-    if type(machines) is not int or not 1 <= machines <= 256 or type(stock_target) is not int or stock_target < 1:
+    if (type(machines) is not int or not 1 <= machines <= 256 or type(stock_target) is not int or stock_target < 1
+            or (shared_stock and (item not in SHARED_INTERMEDIATES or type(logistic_target) is not int
+                                  or logistic_target < 1))):
         raise ValueError("Invalid dedicated science capacity")
     catalog = load_json(session.bridge.export_recipe_catalog(force=FORCE))
     if catalog.get("force") != FORCE:
@@ -1720,6 +1802,21 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         record = _load(session)
+        owned = record["rows"].get(item)
+        if shared_stock and owned:
+            provider = _delivering_provider(session, item, owned, record, 1)
+            if provider:
+                if logistic_target > owned["logistic_target"]:
+                    owned["logistic_target"] = logistic_target
+                    _save(session, record)
+                    _provider_tap(session, item, owned, record)
+                    if not _delivering_provider(session, item, owned, record, logistic_target):
+                        _wait("dedicated_science_provider_delivery_wait", item, "supply_wait", provider=provider)
+                return {"ok": True, "code": "producing", "details": {
+                    "item": item, "provider": provider, "stock_target": stock_target,
+                    "provider_stock_target": owned["logistic_target"],
+                    "science_reserved_per_second": sum(owned.get("science_rates", {}).values()),
+                }}
         checked = {}
 
         def advance(product, requested, active, consumer=None, demand_rate=None):
@@ -1854,6 +1951,8 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
 
         row, observed = advance(item, machines, set())
         provider = _provider_tap(session, item, row, record) if logistic_target is not None else None
+        if shared_stock and not _delivering_provider(session, item, row, record, logistic_target):
+            _wait("dedicated_science_provider_delivery_wait", item, "supply_wait", provider=provider)
         return {
             "ok": True,
             "code": "producing",

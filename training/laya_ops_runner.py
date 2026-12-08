@@ -87,6 +87,7 @@ PREREQUISITE_HANDOFF_CODES = {"chemical_capability_handoff", "rotating_mall_prer
 # A plate's next lifecycle step by its stage: the remedy a typed needs_extend can actually be served by.
 NEXT_PLATE_STEP = {"none": "starter", "starter": "foundation", "foundation": "extend"}
 WAIT_EXPIRY = 1800  # ticks after which a "waiting" operation is worth retrying  # the tooling is already making it: wait, and count it as progress
+SITE_RECHECK_TICKS = 4 * WAIT_EXPIRY
 
 
 # Receipt facts about the operation boundary: a hidden extraction build, a blocking ladder rung, a named operation.
@@ -163,6 +164,54 @@ def unbuildable_cause(results: list[dict], operation: str, plate: str) -> str | 
     if last is None or last.get("ok") or last.get("code") != "district_expansion_unbuildable":
         return None
     return (last.get("details") or {}).get("cause") or "untyped"
+
+
+def site_refusal(result):
+    if result.get("ok"):
+        return None
+    details = result.get("details") or {}
+    if result.get("code") == "district_expansion_unbuildable" and details.get("cause") == "no_second_site":
+        return "no_second_site"
+    if result.get("code") == "dedicated_science_site_wait":
+        return "corridor_occupied" if details.get("reason") == "Owned expansion corridor is occupied" else "site_wait"
+    return None
+
+
+def site_retry_observation(result, stock, projects, observe_site):
+    """Capture only funding changes that can change the failed site choice."""
+    details = result.get("details") or {}
+    owner = details.get("owner")
+    project = projects.get(owner) or {}
+    bill = details.get("required") or project.get("required") or {}
+    return {
+        "topology": observe_site(details["site_bounds"]) if observe_site and details.get("site_bounds") else None,
+        "allocation": project.get("state"),
+        "funding": {item: min(stock.get(item, 0), amount) for item, amount in bill.items()},
+    }
+
+
+def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None):
+    latest = {_key(result): result for result in results}
+    for option in menu["options"]:
+        key = _operation_key(option["family"], option.get("params") or {})
+        previous = latest.get(key, {})
+        cause = site_refusal(previous)
+        if cause is None or previous.get("params") != option.get("params"):
+            continue
+        before = previous.get("site_retry_observation") or {}
+        now = site_retry_observation(previous, stock, projects, observe_site)
+        unchanged = now == before if before else now["topology"] is None
+        # A bounded site sample can miss changes elsewhere in the search.
+        # Reopen the ordinary rank periodically as well as on observed change.
+        if tick - previous.get("tick", tick) >= SITE_RECHECK_TICKS:
+            unchanged = False
+        features = option["features"]
+        features.update(site_blocker=cause, site_blocker_unchanged=unchanged)
+        if unchanged:
+            features["unchanged_failure"] = True
+        elif cause == "no_second_site":
+            features.pop("unbuildable_cause", None)
+            features.pop("terminal_extension_block", None)
 
 
 def _demand_bills(result: Mapping):
@@ -2447,7 +2496,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                     )
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
                                             lab_receipt=lab_receipt, research_board=support_board,
-                                            incremental_lab_history=results if settings.ops_incremental_lab_feeds else None)
+                                            incremental_lab_history=results if settings.ops_incremental_lab_feeds else None,
+                                            funded_lab_packet=getattr(session, "funded_lab_packet", None),
+                                            construction_projects=economics.get("projects"))
             else:
                 menu = add_research_options(menu, board, research, facts, objective)
         if hasattr(session, "preview_options"):
@@ -2496,6 +2547,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
+        observe_site = getattr(session, "blocked_site_revision", None)
+        apply_site_retry_facts(menu, results, facts["tick"], stock, economics.get("projects") or {}, observe_site)
         if settings.ops_hard_filter_terminal_extension_block:
             menu = apply_terminal_extension_filter(menu, enabled=True, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
@@ -2621,6 +2674,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if chosen["family"] != "wait" and not result.get("ok") and result.get("code") not in BUILT:
             # The blocker's signature: stock of the items the refusal names, to see later whether it changed.
             result["blocker_stock"] = {item: int(stock.get(item, 0)) for item in blocker_items(result)}
+        if site_refusal(result):
+            result["site_retry_observation"] = site_retry_observation(
+                result, stock, economics.get("projects") or {}, observe_site,
+            )
         results.append(result)
         after_extra = set(getattr(adapter, "extra_recipes", ()))
         after_shortages = bool(getattr(adapter, "observe_ingredient_shortages", False))
@@ -2671,6 +2728,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                                  "message", "result")},
                                   # Boundary facts (orchestrator.operation_session.boundary_facts) only when present.
                                   **{k: result[k] for k in BOUNDARY_FACT_FIELDS if k in result},
+                                  **({"site_retry_observation": result["site_retry_observation"]}
+                                     if "site_retry_observation" in result else {}),
                                   **({'configuration_receipt': {
                                       k: result[k] for k in ('submitted', 'submission_attempted', 'verified',
                                                             'observed', 'error') if k in result}}
