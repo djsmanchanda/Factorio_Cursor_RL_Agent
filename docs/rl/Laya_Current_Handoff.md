@@ -1370,3 +1370,39 @@ still showed `copper-cable:output_blocked` with `copper-ore:short`,
 `copper-plate:under_capacity` or `power_limited` chains. A read-only forensic
 audit of that copper and power wall is running; its ranked fixes are queued
 behind this cohort.
+
+### 2026-12-09 04:06 IST — Wave 19 queued behind Wave 18 (59286b7f)
+
+Cohort `laya-miniship-2126-c6-seq-shared-w19-12-20261209`, unit
+`laya-miniship-2126-c6-seq-shared-w19-12-20261209.service`, frozen `59286b7f`,
+`after: laya-miniship-2126-c6-seq-shared-w18-12-20261209`, deadline
+2026-12-09 10:30 IST, same C6 checkpoint, seeds, 6x speed and 1M ticks.
+Helper sample (`helper_sample_rate` 0.20): `C6-seq_shared-s99607` and
+`C6-seq_shared-s99602`.
+
+Wave 19 verifies five fixes, each with a falsifiable live signal:
+1. Dedicated science reserves the next owned trunk branch footprint, and a
+   blocked unsubmitted branch recovers through a funded underground bypass.
+   Signal: `foundation_trunk_site_wait` must not reappear on the two Wave 17
+   collision jobs, and green science must commission.
+2. Packet rows expose the unreserved bill, supplier reachability, cargo, craft
+   and delivery deltas; the board exposes per-outlet occupancy and per-grid
+   generation, load and satisfaction. Signal: the menu must distinguish a
+   filling bill from a starved supplier and an unresolvable placement.
+3. Loan telemetry separates net, transferable, locked and sourceable stock, and
+   the bounded transfer reclaims one craft's worth from a stalled sibling loan.
+   Signal on seed 99602: a positive reclaim receipt and advancing pole and
+   advanced-circuit craft counters. Network `reachable` may stay zero while a
+   direct reclaim delivers; repeated `moved 0` with positive `sourceable` stock
+   and flat craft counters would confirm a delivery defect.
+4. `power_bridge` and `bootstrap_steam` are selectable operations offered from a
+   dead local grid or a measured joined-network deficit. Signal: after a
+   dead-grid observation, usable pole stock must rise or a bridge must power
+   the affected grid before the next science-line attempt.
+5. No option IDs, weights or selection rules were added; the healthy-world menu
+   is unchanged.
+
+Wave 18 (`65c7ab19`) remains the live cohort: `owned_mall_resume_wait` fell
+27 -> 0, `producing` 167 -> 87, `mall_loan_input_unavailable` 72 -> 42, and both
+sampled jobs produced Muse Ember helper findings under the cohort's own
+`laya_helper_runs/`. No job progressed past red science.
