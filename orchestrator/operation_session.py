@@ -693,6 +693,13 @@ class DeterministicSession:
         from orchestrator.stage_recovery import observe_conversion_inputs
         return observe_conversion_inputs(self.client, self.bridge, SURFACE, FORCE, machines)
 
+    @_scoped
+    def reserve_belt_lab_grid(self, *, dimensions=None):
+        from orchestrator.research_operations import reserve_belt_lab_grid
+
+        return reserve_belt_lab_grid(self, dimensions=dimensions)
+
+    @_scoped
     def owned_lab_observation(self, packs):
         from orchestrator.research_operations import observe_owned_belt_labs
 

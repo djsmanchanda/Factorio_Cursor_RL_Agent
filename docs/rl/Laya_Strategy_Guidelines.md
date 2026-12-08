@@ -178,11 +178,15 @@ If the ore survey leaves no medium-pole anchor for a mine-side smelter, one
 funded perimeter substation may cover the furnace and both inserters from
 ore-clear ground. Use ordinary relay poles to reach that terminal when needed.
 
-Dedicated lab construction starts once all required pack outlets have been
-verified. When labs are idle, inspect their feeds. Add capacity when all labs
-are working and measured demand calls for more. With inherited labs and no
-owned belt-fed row, the first owned lab establishes the new feed. Pack crafts,
-pack consumption and completed research remain separate observations.
+Dedicated research reserves a central 3 × 3 lab grid and six two-lane
+approaches at the opening observation. The first funded bill can build just
+the intake lab and the active feeds. Opposing feeders put red and purple on
+the first belt and green and blue on the second. The unbuilt feeders and
+lab positions stay available as the factory grows. Funded `research_labs`
+choices can extend the intact grid toward its reserved capacity once the
+required feeds are verified. The native readback reports lane contents and
+research activity at the furthest installed lab. Force-scoped production and
+consumption deltas still determine the research milestones.
 
 Select the [dedicated science variant](laya_variants/ops-dedicated-science-lines.json)
 in a fresh disposable runner.
@@ -191,6 +195,10 @@ Two default-off candidates each change one factor of the
 [incremental lab feed variant](laya_variants/ops-dedicated-science-incremental-lab-feeds.json).
 [Sequential packs](laya_variants/ops-dedicated-science-sequential-packs.json)
 opens only the first unfinished pack chain in red, green, blue, purple order.
+The incremental-feed variants expose each verified outlet as soon as it is
+available. Blue fills green's reserved second lane and purple fills red's.
+The default dedicated arm offers its first bill once every required outlet
+is available. Checkpoint continuation retains the existing site and routes.
 [Shared feedstocks](laya_variants/ops-shared-science-feedstocks.json) lets a new
 solid feedstock consumer tap an owned, verified source of the same item. An
 inserter beside the source outlet lifts onto the consumer's own belt, leaving

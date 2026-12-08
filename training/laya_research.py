@@ -396,6 +396,10 @@ def _incremental_lab_packs(observation, results):
                 packs[item] = targets[item]
 
     owned = observation.get("owned_labs") or {}
+    if owned.get("grid"):
+        if owned.get("reason") == "missing_lane" and packs.keys() <= set(owned["packs"]):
+            return {}
+        return packs
     previous_packs = ((last_lab or {}).get("params") or {}).get("packs") or {}
     if (packs.keys() < targets.keys() and owned.get("reason") == "missing_lane"
             and (last_lab or {}).get("ok") and packs.keys() <= previous_packs.keys()):
@@ -445,7 +449,7 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
             lab_block = (index, (result.get("details") or {}).get("item")) if result.get("code") == "research_lab_source_wait" else None
     active = next((p for p in eligible if p in latest and not latest[p].get("ok")), None)
     remaining = [p for p in eligible if not latest.get(p, {}).get("ok")]
-    if not targets or set(targets) - set(eligible) or (remaining and not incremental_lab_feeds):
+    if not targets or (not incremental_lab_feeds and (set(targets) - set(eligible) or remaining)):
         kept = [o for o in kept if o["family"] != "research_labs"]
     ids_needed = set()
     if active:
@@ -575,7 +579,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
-    from planners.research_labs import LAB_PACKET_MAX, logistic_lab_row
+    from planners.research_labs import LAB_PACKET_MAX, SCIENCE_GRID_PACKS, belt_lab_grid, logistic_lab_row
     from orchestrator.material_reservations import plan_material_bill
     row_plan = logistic_lab_row
     if dedicated:
@@ -593,10 +597,13 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     lab_packs = packs
     if dedicated and incremental_lab_history is not None:
         lab_packs = _incremental_lab_packs(observation, incremental_lab_history)
-    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= set(SCIENCE_PACKS)
     working = observation["labs"]["working"]
     count = None
     owned = (observation.get("owned_labs") or {}) if dedicated else {}
+    grid = owned.get("grid")
+    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= (
+        SCIENCE_GRID_PACKS if grid else set(SCIENCE_PACKS)
+    )
     owned_state = owned.get("state", "unknown")
     legacy_unowned = lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned"
     first_owned_lab = dedicated and (owned_state == "unowned" or (owned_state == "unknown" and legacy_unowned))
@@ -613,7 +620,16 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         if pending_addition:
             count = pending
         elif first_owned_lab or (not labs and owned_state == "unknown"):
-            count = labs + 1
+            packet_base = owned.get("baseline_labs", labs)
+            count = packet_base + 1
+        elif grid and owned_state == "ready":
+            committed = owned["committed"]
+            # Expand by one row's worth per bill, preserving the commissioned prefix.
+            capacity_limit = grid["rows"] * grid["columns"]
+            proposed = min(capacity_limit, committed + grid["columns"])
+            if proposed > committed:
+                count = owned["target_count"] + proposed - committed
+                packet_base = owned["target_count"]
         elif owned_state == "ready":
             owned_committed = owned.get("committed")
             owned_working = owned.get("working")
@@ -632,20 +648,36 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     if lab_supported and count is not None and labs < 256:
         count = min(256, count)
         packet_count = max(1, min(LAB_PACKET_MAX, count - packet_base))
+        if grid:
+            old_count = owned.get("committed", 0)
+            new_count = old_count + packet_count if not pending_addition else old_count
+            new = plan_material_bill(belt_lab_grid(grid, new_count, set(owned["packs"]) | lab_packs.keys()))
+            old = plan_material_bill(belt_lab_grid(grid, old_count, owned["packs"])) if old_count and not pending_addition else {}
+            bill = {item: amount - old.get(item, 0) for item, amount in new.items() if amount > old.get(item, 0)}
+        else:
+            bill = plan_material_bill(row_plan(packet_count, lab_packs))
         options.append({"option_id": f"op.research_labs.{count}", "family": "research_labs",
                         "need_id": "research:labs", "product": "lab",
                         "summary": f"fund and supply owned labs through {count} (currently {labs})",
                         "params": {"count": count, "packs": lab_packs},
-                        ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(packet_count, lab_packs)),
+                        ("row_bill" if dedicated else "bill"): bill,
                         "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
     reconcile_count = labs if owned_state == "unknown" else 0
     if owned_state in {"repair", "pending"}:
         reconcile_count = owned["target_count"]
     if reconcile_count and lab_supported and not (first_owned_lab or pending_addition):
-        options.append({"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
+        option = {"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
-                        "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}})
+                        "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}}
+        if grid and owned_state == "repair" and lab_packs.keys() - set(owned["packs"]):
+            installed = plan_material_bill(belt_lab_grid(grid, owned["committed"], owned["packs"]))
+            proposed = plan_material_bill(
+                belt_lab_grid(grid, owned["committed"], set(owned["packs"]) | lab_packs.keys())
+            )
+            option["row_bill"] = {item: n - installed.get(item, 0) for item, n in proposed.items()
+                                  if n > installed.get(item, 0)}
+        options.append(option)
     for candidate in observation.get("selection_candidates", []):
         target = candidate["technology"]
         canonical = candidate["canonical_name"]

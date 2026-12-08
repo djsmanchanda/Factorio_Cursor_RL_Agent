@@ -453,6 +453,13 @@ def _claimed_actions(record, *, skip_input=None):
             yield from actions(row["supplemental_input"]["plan"])
 
 
+def owned_science_layout_tiles(session):
+    """Owned rows and their open consumer exits, including unfunded intentions."""
+    rows = _load(session)["rows"]
+    return ({tile for a in _claimed_actions({"rows": rows}) for tile in entity_footprint_tiles(a)}
+            | {tile for row in rows.values() for tile in _exit_tiles(row["ports"])})
+
+
 def _exit_tiles(ports, distances=(1, 2)):
     return {tuple(map(math.floor, _after(port, d))) for port in ports.values() for d in distances}
 

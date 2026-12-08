@@ -1445,6 +1445,8 @@ def extend_power(
     Mine-side smelting may supply its full cell from one perimeter substation
     when no ore-safe medium-pole hookup exists. Relays keep their usual tier.
     """
+    from orchestrator.research_operations import owned_lab_reservation_tiles
+
     invocations = getattr(bridge, "operation_invocations", None)
     resumable = getattr(invocations, "capturing_submissions", False)
     if resumable and _powered_anchor is None and not _retried and _resume_power_bridge(
@@ -1560,7 +1562,7 @@ def extend_power(
             blocked -= resource_patches.resource_tiles(
                 client, surface, corridor_min, corridor_max,
             )
-    blocked |= reserved_tiles or set()
+    blocked |= (reserved_tiles or set()) | owned_lab_reservation_tiles(surface, force)
     district_claims = {}
     districts = getattr(bridge, "bootstrap_districts", None)
     if isinstance(districts, BootstrapDistrictLedger) and (
@@ -2032,6 +2034,8 @@ def extend_roboport_coverage(
     roboports out to it (each within link distance of the previous one). Returns
     True if roboports were added (caller should re-check ghost completion),
     False if coverage was already fine."""
+    from orchestrator.research_operations import owned_lab_reservation_tiles
+
     if client is not None:
         repaired = _repair_existing_roboport_power(
             client, bridge, surface, force, emit
@@ -2086,6 +2090,9 @@ def extend_roboport_coverage(
          f"{gap:.0f} tiles from {target_position} "
          f"({purpose} radius is {radius:.0f}) -- chaining roboports out")
     ideals = roboport_chain(nearest, target_position, radius)
+    lab_reservation = owned_lab_reservation_tiles(surface, force)
+    if lab_reservation:
+        reserved_tiles = (reserved_tiles or set()) | lab_reservation
     try:
         placed = clear_chain_positions(
             client, surface, nearest, target_position, ideals,

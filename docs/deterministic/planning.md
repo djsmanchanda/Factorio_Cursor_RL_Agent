@@ -854,6 +854,47 @@ re-enables Group 2A (`ops_main_geometry_safety`), Groups 2A and 2B
 (`ops_main_full_semantics`) or named behaviours (`main_behavior_overrides`)
 only by opt-in variant; the protected return never flips.
 
+## Chained research lab grid
+
+Fresh dedicated-science episodes reserve one central lab district before
+producer and mall placement. The site is chosen near the base reference using
+terrain, resources, existing entities and committed corridors. The
+`dual-lane-lab-grid-v1` sidecar fixes the site's origin, row and column counts,
+and the full grid and approach footprint before any ghosts are submitted.
+MP4 reserves a 3 × 3 grid. The same template supports rectangular grids up to
+the controller's 256-lab limit when the dimensions are selected at reservation.
+
+Labs have 3 × 3 footprints on a four-tile pitch. Fast inserters carry packs east
+along each row and south down the first column. Every lab is reachable from
+the northwest intake lab. Medium poles occupy clear gap intersections on the
+lattice and the grid takes its power from the existing network. Construction
+can start with the intake lab and grow a reachable prefix through additional
+funded bills. Each expansion retains installed equipment and pack routes.
+
+| Approach | Belt | Left lane | Right lane |
+|---|---:|---|---|
+| North | 1 | Automation (red) | Production (purple) |
+| North | 2 | Logistic (green) | Chemical (blue) |
+| North | 3 | Military | Utility |
+| West | 4 | Space | Metallurgic |
+| West | 5 | Electromagnetic | Agricultural |
+| West | 6 | Cryogenic | Promethium |
+
+Each producer connects to its own feeder. Opposing side feeds enter a straight
+trunk and load their near lane. An empty rear belt keeps the merge straight
+from the first pack onward. Each trunk turns into a separate intake inserter.
+Uncommissioned feeders and approaches stay reserved, including the four
+future Space Age belts. The dedicated MP4 producers supply belts 1 and 2.
+
+The lab sidecar retains exact source outlets, installed directions, routes
+and construction state. Older belt-fed row sidecars remain readable and
+reconcile their original geometry. Native readback verifies producer outlets,
+both transport lines on merged belts, merge parents, underground neighbors,
+inserter targets, and power. Terminal-lane counts and the furthest installed
+lab's inventory and working status describe the delivery sample. C7, C8 and
+C9 still require the force-scoped science counters and, for C9, the earned
+Mining Productivity 4 level.
+
 ## Deterministic power districts
 
 Solar expansion uses fixed rectangular templates rather than opportunistic
