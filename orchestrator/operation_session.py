@@ -689,6 +689,15 @@ class DeterministicSession:
         return ab.preview_chemical_ladder_next(self.client, SURFACE, FORCE, target_item)
 
     @_scoped
+    def compact_mall_retry_available(self, facts):
+        """Read the same allocator used by the operation, without reserving a site."""
+        try:
+            return ab.compact_mall_retry_available(self.client, SURFACE, FORCE, self.reference_point, facts)
+        except (OSError, RuntimeError, ValueError, WorkStateSignal) as error:
+            self.emit(f"  COMPACT MALL RETRY SURVEY: {error}")
+            return False
+
+    @_scoped
     def finite_batch_facts(self, item, stock_target):
         """Read existing finite-loan feasibility; unknown never means a free slot."""
         from orchestrator.finite_mall import observe

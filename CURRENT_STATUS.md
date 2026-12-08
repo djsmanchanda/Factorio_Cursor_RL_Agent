@@ -1185,3 +1185,7 @@ Cable repair now resolves the released refinery's recorded provider. The belt su
 ## 2026-12-08 15:21 IST — C7–C9 four-pack lab readiness
 
 Lab receipts identify the first failed producer or feedstock and expose pack repair during sequential commissioning. New mine-side smelters reserve a buildable power corridor for both cells, and early single-lab belts preserve approaches for later packs. Offline verification passed 105 focused checks and 2,218 fast checks with two skips. Both exited 0. Verify pack delivery and native research consumption in a fresh disposable Python freeze.
+
+## 2026-12-08 — Wave 6 compact-mall recovery
+
+Compact-mall no-site receipts describe occupied, claimed and geometrically blocked candidates. Laya rechecks allocator availability before offering a parked option. Finite requests can reuse a funded existing half when no site is available or a blocked loan would have to supply the new cell's hardware. Evidence is offline replay of the splitter and provider-chest failures. Lifecycle for adoption is a new runner freeze after the queued campaigns.
