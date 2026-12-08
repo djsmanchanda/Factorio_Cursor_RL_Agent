@@ -1152,3 +1152,7 @@ Staged private Factorio **2.1.26 (build 88119)** runtime and GUI selector from `
 ## 2026-12-08 04:46 IST — protect dedicated science outlets and screen smelter taps
 
 Compact steel seed siting now honors saved science feedstock aprons, and dedicated rows try narrower surveys when wider sites fail validation. Shared taps check downstream smelter placement and power before dispatch. Offline replay reproduced the blocked outlet at (28, 4) and verified the corrected route. Focused tests passed 218 of 218, the fast gate passed 2,218 with two skips, and Lua syntax passed. Lifecycle requires a fresh disposable run for native validation.
+
+## 2026-12-08 06:25 IST — reduce Laya RCON latency and gate compact-steel retries
+
+The 6× C0 traces put 3.32–3.75 seconds per decision in socket reads. The Python client now sends the command and response barrier together and requests quick ACKs on Linux. Live waits use native ticks with fewer reads, and feedstock upkeep surveys both anchors together. The 8× preflight replays withhold the compact-steel operation while its reported drill or inserter bill is short. The 92 focused checks passed. Lifecycle requires a new frozen Python runner for the next disposable comparison.
