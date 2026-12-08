@@ -222,7 +222,9 @@ write_server_files() {
   "game_password": "",
   "require_user_verification": false,
   "auto_pause": false,
-${autosave_line}  "auto_pause_when_players_connect": false
+${autosave_line}  "auto_pause_when_players_connect": false,
+  "minimum_segment_size": 32768,
+  "maximum_segment_size": 32768
 }
 EOF
   fi

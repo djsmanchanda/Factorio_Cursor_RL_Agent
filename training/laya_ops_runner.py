@@ -537,11 +537,12 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             f"{item} {(needs.get(item) or {}).get('measured_per_s') or 0:.2f}/{rate}/s"
             + ("" if (needs.get(item) or {}).get("condition") == "satisfied" else " short")
             for item, rate in phase["targets"].items())]
-        later = ids.index(phase["phase_id"]) + 1
-        if later < len(PHASES):
-            step = PHASES[later]
-            sections["NEXT"] = [f"{step['phase_id']} {step['name']}: "
-                                + ", ".join(f"{i} {r}/s" for i, r in step["targets"].items())]
+        if phase["phase_id"] in ids:
+            later = ids.index(phase["phase_id"]) + 1
+            if later < len(PHASES):
+                step = PHASES[later]
+                sections["NEXT"] = [f"{step['phase_id']} {step['name']}: "
+                                    + ", ".join(f"{i} {r}/s" for i, r in step["targets"].items())]
     minutes = lambda tick: f"+{(tick - start_tick) / 3600:.1f}min"
     last_by_key = {_key(r): r for r in results}
     major = [(start_tick + t, f"{pid} reached") for pid, t in phase_ticks.items()]
