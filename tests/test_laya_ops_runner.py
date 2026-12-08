@@ -402,6 +402,10 @@ def test_brief_layers_goal_next_major_and_recent_within_budget():
     assert "electric-mining-drill -> rotating_mall_prerequisite_handoff" in brief([handoff], board, PHASES[1], {}, 1000)
     many = [dict(drill, params={"item": f"item-{i}"}) for i in range(200)]
     assert len(brief([starter] * 300 + many, board, PHASES[1], {"C0": 8000}, 1000, limit=600)) <= 600
+    # Dynamic research phase R1 is not in static PHASES; brief must render NOW without crashing on NEXT.
+    r1_phase = {"phase_id": "R1", "name": "research_completion", "targets": {"automation-science-pack": 0.25}}
+    r1_text = brief([starter], board, r1_phase, {"S1": 839739, "R1": 839739}, 1000)
+    assert "NOW: R1 research_completion:" in r1_text and "NEXT:" not in r1_text
     # The doc rules get what is left after the brief; hard rules always stay.
     from training.laya_ops_runner import fit_rules
     rules = [{"rule_id": "hard", "kind": "hard", "statement": "x" * 50}] + [
