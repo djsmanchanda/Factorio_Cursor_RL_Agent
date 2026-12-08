@@ -52,10 +52,23 @@ def _ghost(name, x, y, direction=None):
     return action
 
 
-def belt_lab_row(count, packs, *, origin=(0, 0)):
+def lab_lane_input(origin, pack, side_feeds):
+    side = side_feeds.get(pack)
+    if side:
+        return (origin[0] + (-1.5 if side == "west" else 4.5), origin[1] + 4.5), "north"
+    return lane_head(origin, pack), "east"
+
+
+def belt_lab_row(count, packs, *, origin=(0, 0), side_feeds=None):
     if (type(count) is not int or not 1 <= count <= LAB_PACKET_MAX or not packs or set(packs) - PACK_LANES.keys()
             or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in packs.values())):
         raise ValueError(f"physical lab row requires 1..{LAB_PACKET_MAX} labs and positive MP4 pack coefficients")
+    side_feeds = {} if side_feeds is None else side_feeds
+    if (not isinstance(side_feeds, dict) or side_feeds.keys() - packs.keys()
+            or (side_feeds and (count != 1 or side_feeds.keys() == packs.keys()))
+            or any(side not in ("west", "east") for side in side_feeds.values())
+            or len(set(side_feeds.values())) != len(side_feeds)):
+        raise ValueError("Invalid single-lab side feeds")
     ox, oy = origin
     template = LocalLayoutPlanner().generate_lab_row(count, ox, oy + 1, inserter_type="inserter")
     labs = [a for p in template["phases"] for a in p["actions"] if a["entity"] == "lab"]
@@ -63,12 +76,19 @@ def belt_lab_row(count, packs, *, origin=(0, 0)):
     for pack, (belt_y, arm_y, facing, reach) in PACK_LANES.items():
         if pack not in packs:
             continue
+        if pack in side_feeds:
+            pickup, heading = lab_lane_input(origin, pack, side_feeds)
+            facing = side_feeds[pack]
+            arm_x, arm_y_on_side = _step(pickup, facing, -1)
+            actions.extend((_ghost("transport-belt", *pickup, heading),
+                            _ghost("inserter", arm_x, arm_y_on_side, facing)))
+            continue
         actions.extend(_ghost("transport-belt", ox + x + 0.5, oy + belt_y + 0.5, "east")
                        for x in range(3 * count))
         arm = "long-handed-inserter" if reach == 2 else "inserter"
         for lab in labs:
             actions.append(_ghost(arm, lab["position"]["x"] + reach - 1, oy + arm_y + 0.5, facing))
-    for arm_y in sorted({PACK_LANES[pack][1] for pack in packs}):
+    for arm_y in sorted({PACK_LANES[pack][1] for pack in packs if pack not in side_feeds}):
         for first in range(0, count, 2):
             pole_x = ox + 3 * min(first + 1, count - 1) + 0.5
             actions.append(_ghost("medium-electric-pole", pole_x, oy + arm_y + 0.5))
@@ -97,9 +117,10 @@ def lab_lane_connection(pack, outlet, previous):
     if previous is None:
         x, y, direction = outlet
     else:
-        x, y = lane_head(previous["origin"], pack)
-        x += 3 * previous["count"] - 1
-        direction = "east"
+        side_feeds = previous.get("side_feeds", {})
+        (x, y), direction = lab_lane_input(previous["origin"], pack, side_feeds)
+        if pack not in side_feeds:
+            x += 3 * previous["count"] - 1
     return (x, y), _step((x, y), direction), direction
 
 
@@ -118,7 +139,10 @@ def lab_transport_targets(packet, previous=None):
             or len({tuple(p[:2]) for p in sources.values()}) != len(sources)):
         raise ValueError("Invalid physical lab origin or pack sources")
     plan = packet["plan"]
-    row = belt_lab_row(packet["count"], dict.fromkeys(sources, 1), origin=origin)
+    side_feeds = packet.get("side_feeds", {})
+    if not isinstance(side_feeds, dict):
+        raise ValueError("Invalid single-lab side feeds")
+    row = belt_lab_row(packet["count"], dict.fromkeys(sources, 1), origin=origin, side_feeds=side_feeds)
     phases = plan["phases"]
     if not phases or phases[0] != row["phases"][0]:
         raise ValueError("Invalid physical lab row geometry")
@@ -139,13 +163,16 @@ def lab_transport_targets(packet, previous=None):
         if action["entity"].endswith("inserter"):
             point, facing = _position(action), action["direction"]
             reach = 2 if action["entity"] == "long-handed-inserter" else 1
-            lab_y = point[1] + (2 if facing == "north" else -2)
-            lab = point[0] - (reach - 1), lab_y
+            if facing in ("west", "east"):
+                lab = _step(point, facing, -2)
+            else:
+                lab_y = point[1] + (2 if facing == "north" else -2)
+                lab = point[0] - (reach - 1), lab_y
             lab_loaders.setdefault(lab, []).append(point)
             targets.append(target(action, pickup=_step(point, facing, reach), lab=lab))
     targets.extend({"name": "lab", "pos": lab, "loaders": loaders} for lab, loaders in lab_loaders.items())
     for pack, source in sources.items():
-        head = lane_head(origin, pack)
+        head, heading = lab_lane_input(origin, pack, side_feeds)
         route = routes.get("supply_" + pack, [])
         if any(a.get("action_type") != "place_ghost"
                or set(a) - {"action_type", "position", "direction", "entity", "underground_type"}
@@ -183,9 +210,9 @@ def lab_transport_targets(packet, previous=None):
                 targets.append(target(belt, belt=True, up=upstream))
             upstream = point
             point = _step(point, facing)
-        for n in range(packet["count"] * 3):
-            point = head[0] + n, head[1]
-            targets.append({"name": "transport-belt", "dir": "east", "pos": point, "belt": True, "up": upstream})
+        for n in range(1 if pack in side_feeds else packet["count"] * 3):
+            point = _step(head, heading, n)
+            targets.append({"name": "transport-belt", "dir": heading, "pos": point, "belt": True, "up": upstream})
             upstream = point
         if belts:
             raise ValueError("Unused belts on physical lab pack route")

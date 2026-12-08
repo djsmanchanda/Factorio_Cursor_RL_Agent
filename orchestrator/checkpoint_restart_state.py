@@ -144,7 +144,7 @@ def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
         actions = [action for phase in phases for action in phase["actions"]]
         allowed_keys = {"id", "count", "plan", "complete", "construction_ack", "coverage_target"}
         if dedicated:
-            if set(packet) - (allowed_keys | {"origin", "sources"}):
+            if set(packet) - (allowed_keys | {"origin", "sources", "side_feeds"}):
                 raise ValueError("Invalid belt-fed lab packet fields")
             from planners.research_labs import validate_belt_lab_packet
             validate_belt_lab_packet(packet, previous=packets[index - 1] if index else None)

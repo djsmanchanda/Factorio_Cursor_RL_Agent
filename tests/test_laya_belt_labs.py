@@ -14,7 +14,9 @@ from orchestrator.science_diagnosis import SCIENCE_STATUS_VERSION
 from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import DIRECTION_VECTORS
 from planners.plan_validation import actions, entity_footprint_tiles
-from planners.research_labs import PACK_LANES, belt_lab_row, lane_head, logistic_lab_row, validate_belt_lab_packet
+from planners.research_labs import (
+    PACK_LANES, belt_lab_row, lab_transport_targets, lane_head, logistic_lab_row, validate_belt_lab_packet,
+)
 from planners.transport_occupancy import Occupant, RouteOccupancy
 
 pytestmark = pytest.mark.deterministic
@@ -336,6 +338,84 @@ def test_off_axis_lab_routing_reserves_source_plus_one_corridor(monkeypatch):
             for other, pt in source_plus_one.items():
                 if other != pack:
                     assert pt not in positions
+
+
+def test_wave4a_owned_lab_adds_feeds_around_green_line_crossing(monkeypatch):
+    red, green, blue, purple = PACKS
+    origin = (10, 80)
+
+    def belt(x, y, direction):
+        return {"action_type": "place_ghost", "entity": "transport-belt", "direction": direction,
+                "position": {"x": x, "y": y}}
+
+    # C6-sequential_packs-s99602, first wait at tick 867937. The green line's
+    # inserter ingredient feed crosses the red-fed lab's south loader row.
+    outlets = {red: (9.5, 79.5, "west"), green: (-16.5, 94.5, "west"),
+               blue: (-58.5, -23.5, "west"), purple: (25.5, 94.5, "west")}
+    plan = belt_lab_row(1, {red: 1}, origin=origin)
+    plan.update(surface="nauvis", force="player")
+    plan["phases"].append({"name": "supply_" + red, "actions": [
+        belt(8.5, 79.5, "west"), belt(7.5, 79.5, "south"), belt(7.5, 80.5, "south"),
+        *(belt(x + 0.5, 81.5, "east") for x in range(7, 10)),
+    ]})
+    packet = {"id": "belt_research_labs_0", "count": 1, "origin": list(origin),
+              "complete": True, "sources": {red: list(outlets[red])}, "plan": plan}
+    feed = [belt(x + 0.5, 86.5, "west") for x in range(-16, 64)]
+    feed.extend(belt(-16.5, y + 0.5, "south") for y in (86, 87))
+    red_output = [belt(x + 0.5, 79.5, "west") for x in range(9, 13)]
+    infrastructure = [*feed, *red_output, *actions(plan), belt(*outlets[green])]
+    monkeypatch.setattr("orchestrator.dedicated_science.physical_science_output",
+                        lambda _, pack: outlets[pack])
+
+    def occupied(_c, _s, low, high):
+        return {tile for action in infrastructure for tile in entity_footprint_tiles(action)
+                if low[0] <= tile[0] < high[0] and low[1] <= tile[1] < high[1]}
+
+    def snapshot(*_):
+        occupants = tuple(Occupant("live_entity", entity_footprint_tiles(a), name=a["entity"],
+                                   direction=a.get("direction"), underground_type=a.get("underground_type"))
+                          for a in infrastructure)
+        return SimpleNamespace(occupancy=RouteOccupancy(occupants))
+
+    monkeypatch.setattr(live_base, "occupied_tiles", occupied)
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot", snapshot)
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda *_a, **_kw: pytest.fail("lab is already sited"))
+
+    sources = {pack: list(outlets[pack]) for pack in (red, green)}
+    with pytest.raises(WorkStateSignal) as collision:
+        ops._route_lab_packet(None, packet, None, sources, origin, side_feeds={})
+    assert collision.value.code == "research_lab_collision_wait"
+    assert collision.value.details["tile"] == (10, 86)
+
+    session = SimpleNamespace(client=None)
+    for pack in (green, blue, purple):
+        if pack != green:
+            # Purple had no recorded outlet. Use a separate east approach to exercise both end faces.
+            infrastructure.append(belt(*outlets[pack]))
+        old = list(actions(packet["plan"]))
+        updated = ops._physical_lab_plan(session, packet, None, dict.fromkeys((*packet["sources"], pack), 1))
+        assert updated["origin"] == list(origin) and updated["count"] == 1
+        assert pack in updated["sources"]
+        current = list(actions(updated["plan"]))
+        assert all(a in current for a in old)
+        additions = [a for a in current if a not in old]
+        assert not {t for a in additions for t in entity_footprint_tiles(a)} & occupied(
+            None, "nauvis", (-200, -200), (200, 200)
+        )
+        _validate_research_labs(json.dumps({"baseline_labs": 0, "packets": [updated]}).encode(), dedicated=True)
+        infrastructure.extend(additions)
+        packet = updated
+
+    assert packet["side_feeds"] == {green: "west", purple: "east"}
+    targets = lab_transport_targets(packet)
+    loaders = {a["pos"]: (a["pickup"], a["lab"]) for a in targets if "lab" in a}
+    assert loaders == {
+        (11.5, 82.5): ((11.5, 81.5), (11.5, 84.5)),
+        (9.5, 84.5): ((8.5, 84.5), (11.5, 84.5)),
+        (12.5, 82.5): ((12.5, 80.5), (11.5, 84.5)),
+        (13.5, 84.5): ((14.5, 84.5), (11.5, 84.5)),
+    }
 
 
 def test_collect_research_reports_uses_inline_bundle_and_single_rcon_fallback():

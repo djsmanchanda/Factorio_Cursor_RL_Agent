@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import json
 from collections.abc import Mapping
+from itertools import product
 
 from orchestrator.game_bridge import load_json
 from orchestrator.science_diagnosis import diagnose_science_status, report_identity
@@ -288,10 +289,10 @@ def _physical_pack_sources(session, packs, expected):
     return sources
 
 
-def _check_lab_placement_space(client, actions):
+def _check_lab_placement_space(client, actions, *, clear_tiles=()):
     from planners.plan_validation import entity_footprint_tiles
 
-    tiles = set().union(*(entity_footprint_tiles(a) for a in actions))
+    tiles = set(clear_tiles).union(*(entity_footprint_tiles(a) for a in actions))
     if not tiles:
         return
     xs, ys = zip(*tiles)
@@ -322,38 +323,76 @@ def _physical_lab_plan(session, packet, previous, packs):
                                           avoid_resources=True, resource_clearance=5)
         origins = list(dict.fromkeys((round(x) + apron, round(y)) for x, y in filter(None, sites.values())))
     last_error = None
+    old_sides = packet.get("side_feeds", {})
+    missing = sorted(sources.keys() - old_sources.keys())
+    # An installed single lab has two free end faces. Try them for new
+    # loaders when the original north/south row or its approach is blocked.
+    approaches = [old_sides]
+    if old_sources and amount == 1:
+        free_sides = [side for side in ("west", "east") if side not in old_sides.values()]
+        for choices in product((None, *free_sides), repeat=len(missing)):
+            sides = [side for side in choices if side is not None]
+            if sides and len(sides) == len(set(sides)):
+                approaches.append({**old_sides, **{pack: side for pack, side in zip(missing, choices) if side}})
+        approaches.sort(key=len)
     for origin in origins:
-        try:
-            return _route_lab_packet(c, packet, previous, sources, origin)
-        except WorkStateSignal as error:
-            if error.code not in {"dedicated_belt_route_wait", "research_lab_collision_wait"}:
-                raise
-            last_error = error
+        for side_feeds in approaches:
+            try:
+                return _route_lab_packet(c, packet, previous, sources, origin, side_feeds=side_feeds)
+            except WorkStateSignal as error:
+                if error.code not in {"dedicated_belt_route_wait", "research_lab_collision_wait"}:
+                    raise
+                last_error = error
     if last_error:
         raise last_error
     raise WorkStateSignal("No clear physical lab row", code="research_lab_site_wait", state="planned",
                           classification="intended_difficulty")
 
 
-def _route_lab_packet(client, packet, previous, sources, origin):
+def _route_lab_packet(client, packet, previous, sources, origin, *, side_feeds=None):
     from orchestrator.stage_transport import plan_new_belt_link
     from planners.belt_bridge import DIRECTION_VECTORS
-    from planners.research_labs import PACK_LANES, belt_lab_row, lab_lane_connection, lane_head, validate_belt_lab_packet
+    from planners.research_labs import (
+        PACK_LANES, belt_lab_row, lab_lane_connection, lab_lane_input, validate_belt_lab_packet,
+    )
 
     old_sources = packet.get("sources", {})
+    side_feeds = packet.get("side_feeds", {}) if side_feeds is None else side_feeds
     amount = packet["count"]
-    plan = belt_lab_row(amount, dict.fromkeys(sources, 1), origin=origin)
+    plan = belt_lab_row(amount, dict.fromkeys(sources, 1), origin=origin, side_feeds=side_feeds)
     plan.update(surface="nauvis", force="player")
     plan["phases"].extend(packet.get("plan", {}).get("phases", [])[1:])
-    # Allow later research to add a missing lane without routing today's links over its row.
-    all_lanes = (belt_lab_row(amount, dict.fromkeys(PACK_LANES, 1), origin=origin)["phases"][0]
+    existing = {(a["entity"], a["position"]["x"], a["position"]["y"])
+                for phase in packet.get("plan", {}).get("phases", []) for a in phase["actions"]}
+
+    def additions(actions):
+        return [a for a in actions if (a["entity"], a["position"]["x"], a["position"]["y"]) not in existing]
+
+    # Reserve the lane rows and entrances of future packs as well.
+    all_lanes = (belt_lab_row(amount, dict.fromkeys(PACK_LANES, 1), origin=origin,
+                             side_feeds=side_feeds)["phases"][0]
                  if set(sources) != PACK_LANES.keys() else plan["phases"][0])
+
+    def approach(pack, distance):
+        (x, y), heading = lab_lane_input(origin, pack, side_feeds)
+        dx, dy = DIRECTION_VECTORS[heading]
+        return x - distance * dx, y - distance * dy
+
+    # An end belt must not discharge science onto an unrelated installed belt.
+    new_side_exits = {
+        tuple(map(math.floor, approach(pack, -1))) for pack in side_feeds.keys() - old_sources.keys()
+    }
+    _check_lab_placement_space(client, additions(plan["phases"][0]["actions"]), clear_tiles=new_side_exits)
+
     for pack in sorted(sources.keys() - old_sources.keys()):
-        head_x, head_y = lane_head(origin, pack)
-        # Keep the entry to each other lane open, including future pack additions.
-        entrances = [{"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
-                      "position": {"x": head_x - distance, "y": lane_head(origin, other)[1]}}
-                     for other in PACK_LANES if other != pack for distance in (1, 2)]
+        head, heading = lab_lane_input(origin, pack, side_feeds)
+        entrances = []
+        for other in PACK_LANES.keys() - {pack}:
+            _, other_heading = lab_lane_input(origin, other, side_feeds)
+            for distance in (1, 2):
+                x, y = approach(other, distance)
+                entrances.append({"action_type": "place_ghost", "entity": "transport-belt",
+                                  "direction": other_heading, "position": {"x": x, "y": y}})
         # Reserve each sibling lane's (source, source + 1) discharge corridor so off-axis
         # routes expanding past obstacles route around rather than crowding adjacent outlets.
         exits = []
@@ -361,7 +400,7 @@ def _route_lab_packet(client, packet, previous, sources, origin):
             if other == pack:
                 continue
             _, other_start, other_dir = lab_lane_connection(other, sources[other], previous)
-            if other_start == lane_head(origin, other):
+            if other_start == lab_lane_input(origin, other, side_feeds)[0]:
                 continue
             dx, dy = DIRECTION_VECTORS[other_dir]
             for distance in (0, 1):
@@ -370,20 +409,19 @@ def _route_lab_packet(client, packet, previous, sources, origin):
                                            "y": other_start[1] + dy * distance}})
         reserved = [all_lanes, *plan["phases"][1:], {"name": "lab_lane_entrances", "actions": entrances},
                     {"name": "lab_lane_exits", "actions": exits}]
-        kwargs = dict(destination=(head_x - 1, head_y), heading="east", owner=packet["id"],
-                      reserved_plan={"phases": reserved}, max_search_nodes=48000)
+        kwargs = dict(destination=approach(pack, 1), heading=heading, owner=packet["id"],
+                      reserved_plan={"phases": reserved}, max_search_nodes=48000,
+                      allow_destination_turn=pack in side_feeds)
         _, start, direction = lab_lane_connection(pack, sources[pack], previous)
-        if start == (head_x, head_y):
+        if start == head:
             continue
         route = plan_new_belt_link(client, "nauvis", source=start, source_heading=direction, **kwargs)
         plan["phases"].append({"name": "supply_" + pack, "actions": route})
     updated = {**packet, "plan": plan, "origin": list(origin), "sources": sources}
+    if side_feeds:
+        updated["side_feeds"] = side_feeds
     validate_belt_lab_packet(updated, previous)
-    existing = {(a["entity"], a["position"]["x"], a["position"]["y"])
-                for phase in packet.get("plan", {}).get("phases", []) for a in phase["actions"]}
-    additions = [a for phase in plan["phases"] for a in phase["actions"]
-                 if (a["entity"], a["position"]["x"], a["position"]["y"]) not in existing]
-    _check_lab_placement_space(client, additions)
+    _check_lab_placement_space(client, additions(a for phase in plan["phases"] for a in phase["actions"]))
     return updated
 
 
