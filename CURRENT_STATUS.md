@@ -1168,3 +1168,7 @@ Existing-line repair and stalled mall loans now report missing inputs in typed w
 ## 2026-12-08 07:51 IST — recover Wave 4A cable feed transport
 
 Wave 4A replay resolved all 69 cable waits across seven jobs to acknowledged six-machine belt-fed rows. Repair now selects the owned row from the recipe-wide survey and resumes its recorded ingredient transport. First-craft telemetry now reports both ingredients when they share an inlet arm. Focused tests passed 69 of 69. The fast gate passed 2,218 with two skips. Both exited 0. Use a fresh disposable Python runner to verify copper delivery and cable crafts in Wave 5.
+
+## 2026-12-08 07:58 IST — route Wave 4A science into the owned lab
+
+In seed 99602, the green line's inserter-input belt occupied the south loader and pole row of the existing red-fed lab. New lanes can use the free ends of an owned single lab while preserving its installed geometry. Offline replay used the recorded green crossing and green and blue outlets. Focused tests passed 52 of 52 and the fast gate passed 2,218 with two skips. Both exited 0. Native delivery requires a fresh disposable Python runner.
