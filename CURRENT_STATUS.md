@@ -1197,3 +1197,7 @@ Wave 7 sequential seed 204110 repeatedly blocked the green iron mine before disp
 ## 2026-12-08 16:47 IST — Wave 7 borrowed circuit-cell recovery
 
 Circuit stock requests now advance the lab loan that still owns the sole mall circuit cell, preserving its requester and craft gate. Wave 7 shared green commissioning stopped at the transport-belt prerequisite with gears present and a dry iron-plate inlet. The replay found no verified topology fault. Offline checks passed 175 focused tests and 2,218 fast tests with two skips, all exit 0. Native verification requires a fresh disposable runner freeze.
+
+## 2026-12-08 17:13 IST — Wave 8 mall requester recovery
+
+Wave 8 replay found zero reachable cable at the pole requester with 16,033 reported in force stock, a standing circuit repair that never serviced its dry requester, and a single foreign pole loan intercepting supplier and unrelated production. Loan and standing recovery now use a bounded transfer into the verified requester, and explicit production services only its own loan. Focused checks passed 144/144 and the fast gate passed 2,218 with two skips. Both exited 0. Native delivery and craft verification require a fresh disposable Python runner freeze after Wave 8.

@@ -945,6 +945,7 @@ def test_scoped_lua_loan_transfer_uses_only_unassigned_source_stock_and_current_
         source_point={targeted_items_pickup={{name='electronic-circuit',count=1}},
                       logistic_network={network_id=9}}
         construction_ghosts={}
+        inserters={}
         section={group='loan:generation-1',active=true,filters_count=1,
                  get_slot=function() return {value={name='electronic-circuit'}} end}
         local function chest(inv, mode, force, point)
@@ -968,6 +969,7 @@ def test_scoped_lua_loan_transfer_uses_only_unassigned_source_stock_and_current_
             if q.name then return {entities[q.name]} end
             if type(q.type)=='table' then return {requester,source,provider,chest(work,'buffer',player)} end
             if q.type=='entity-ghost' then return construction_ghosts end
+            if q.type=='inserter' then return inserters end
             return {}
         end}
         game={tick=605535,surfaces={nauvis=surface},forces={player=player,other=other}}
@@ -1005,6 +1007,13 @@ def test_scoped_lua_loan_transfer_uses_only_unassigned_source_stock_and_current_
     assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3) == 1
     assert lua.eval("requester_inv.get_item_count()") == 1
     assert lua.eval("source_inv.get_item_count()") == 4  # ledger floor plus the committed pickup
+    lua.execute("source_point.logistic_network.network_id=2")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 2, across_networks=True) is None
+    lua.execute("inserters={{pickup_target=requester,drop_target=machine}}")
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 3, across_networks=True) == 0
+    assert deliver_loan_input(client, "nauvis", "player", cell, 51, item, 2, 5, 2, across_networks=True) == 1
+    assert lua.eval("requester_inv.get_item_count()") == 2
+    assert lua.eval("source_inv.get_item_count()") == 3
 
 
 def test_loan_cell_telemetry_names_missing_ingredient_pool_and_loans(
