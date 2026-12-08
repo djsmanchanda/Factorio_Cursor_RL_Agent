@@ -1348,3 +1348,25 @@ isolated paused preflight. Its actual lab bill requires red, green, blue and
 purple packs. The ensuing paired C0 smoke uses the same research mission in
 both arms and stops on strict C7 or its time budget. Its job plan lives in
 the local experiment registry under laya-c7-cell-reservations-smoke-20261122.
+
+### 2026-12-09 03:36 IST — Wave 18 started (C6 resume, 3 arms x 4 seeds, 6x)
+
+Cohort `laya-miniship-2126-c6-seq-shared-w18-12-20261209`, unit
+`laya-miniship-2126-c6-seq-shared-w18-12-20261209.service`, frozen `65c7ab19`,
+deadline 2026-12-09 09:00 IST, 1M ticks, `max_workers` 4, dynamic ports
+40000-46999, C6 checkpoint generation `laya-542ea1b0b8b4474681076e01757ae58a`.
+
+Wave 18 verifies three Wave 17 findings that are not yet live-confirmed: starved
+loan donors return their native feedstock cells, repeated `producing` pokes cool
+down for 1,800 ticks, and paired-mall resume tolerates a sibling chest section.
+It is also the first live exercise of the reproducible 20% helper sample:
+`freeze.json` records `helper_sampled_jobs` `C6-seq_shared-s99602` and
+`C6-control-s99602`, which run the post-run helper on `opencode/muse-ember-1.1-free`
+with reports, state and transcripts under the cohort's `laya_helper_runs/`.
+The other ten jobs keep `--no-helper`; all twelve stay in cohort accounting.
+
+Wave 17 (`3e35b540`) closed 12/12 without progressing past red science: every job
+still showed `copper-cable:output_blocked` with `copper-ore:short`,
+`copper-plate:under_capacity` or `power_limited` chains. A read-only forensic
+audit of that copper and power wall is running; its ranked fixes are queued
+behind this cohort.
