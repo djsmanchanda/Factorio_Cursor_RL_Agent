@@ -8598,19 +8598,20 @@ def _scoped_loan_inventory(client, surface, force, loan, counter, items):
     return snapshot
 
 
-def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=None):
-    """Recover a legacy loan's next craft or report its observed deficit."""
+def _starved_loan_inputs(client, surface, force, loan, recipe, counter):
     if counter is None or not hasattr(client, "command"):
-        return
+        return {}
     if _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
-        return
-    spec = LINE_RECIPES[step.recipe]
+        return {}
+    spec = LINE_RECIPES.get(recipe)
+    if spec is None:
+        return {}
     inputs = {}
     for item, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
         try:
             supply = live_base.loan_cell_input_supply(
                 client, surface, force, loan.requester_position, loan.machine_position,
-                step.recipe, item, counter,
+                recipe, item, counter,
             )
         except (OSError, RuntimeError, ValueError):
             continue
@@ -8621,6 +8622,12 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
         if deficit > 0:
             inputs[item] = {"local": local, "reachable": reachable, "incoming": incoming,
                             "missing_next_craft": deficit}
+    return inputs
+
+
+def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=None):
+    """Recover a legacy loan's next craft or report its observed deficit."""
+    inputs = _starved_loan_inputs(client, surface, force, loan, step.recipe, counter)
     if inputs:
         if emit is not None and _deliver_blocked_mall_input(
             client, surface, force, _loan_cell_identity(loan), counter, loan.target_item, inputs, emit,
@@ -8632,6 +8639,34 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
             f"{step.recipe} needs {', '.join(sorted(inputs))}", inputs=inputs, counter=counter,
             crafts_done=None if baseline is None else counter - baseline,
             blocked_inputs={item: row["missing_next_craft"] for item, row in inputs.items()},
+        )
+
+
+def _reclaim_starved_standing_cell(client, bridge, surface, force, item, target, reference_point, emit,
+                                  dedicated_positions):
+    """Recover a loaned native producer when the bounded fallback needs its stock."""
+    if (not hasattr(client, "command")
+            or _transferable_or_available_stock(client, surface, force).get(item, 0) >= target):
+        return
+    for loan in active_bootstrap_loans(client, surface, force):
+        if (loan.original_recipe != item or loan.target_item == item or loan.proposed
+                or loan.machine_position in dedicated_positions):
+            continue
+        if not loan.releasing:
+            if not loan.step_recipe or loan.current_recipe in {item, ""} or loan.step_recipe != loan.current_recipe:
+                continue
+            counter = _bootstrap_loan_products_finished(client, surface, loan)
+            inputs = _starved_loan_inputs(client, surface, force, loan, loan.current_recipe, counter)
+            if not any(row["reachable"] == row["incoming"] == 0 for row in inputs.values()):
+                continue
+        _restore_bootstrap_loan(
+            client, bridge, surface, force, loan, emit, reference_point=reference_point,
+            reason=f"standing stock request for {item} needs its loaned cell",
+        )
+        raise ProductionPrerequisiteDeferred(
+            f"restored standing {item} from a starved {loan.target_item} loan",
+            code="prerequisite_advanced", state="supply_wait",
+            details={"item": item, "target": target, "loan_target": loan.target_item},
         )
 
 
@@ -8848,6 +8883,32 @@ def _submit_bootstrap_loan(
     loan: MallBootstrapLoan, emit: Callable[[str], None], *,
     preempt_for: str | None = None, reference_point: Point | None = None,
     release_when_met: bool = False,
+) -> str:
+    try:
+        return _advance_bootstrap_loan(
+            client, bridge, surface, force, loan, emit, preempt_for=preempt_for,
+            reference_point=reference_point, release_when_met=release_when_met,
+        )
+    except ProductionPrerequisiteDeferred as error:
+        native = (error.details.get("inputs") or {}).get(loan.original_recipe, {})
+        if (error.code not in {"mall_loan_input_unavailable", "rotating_mall_prerequisite_wait"}
+                or loan.proposed or loan.current_recipe in {"", loan.original_recipe}
+                or error.details.get("group") != loan.live_group
+                or not native or native.get("reachable") != 0 or native.get("incoming") != 0
+                or native.get("reason") not in {None, "verified_exhaustion"}):
+            raise
+        _restore_bootstrap_loan(
+            client, bridge, surface, force, loan, emit, reference_point=reference_point,
+            reason=f"{loan.target_item} is blocked on its donor's {loan.original_recipe}",
+        )
+        error.details["donor_restored"] = True
+        raise
+
+
+def _advance_bootstrap_loan(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    loan: MallBootstrapLoan, emit: Callable[[str], None], *,
+    preempt_for: str | None, reference_point: Point | None, release_when_met: bool,
 ) -> str:
     """Advance, finish, promote or restore one loan.
 
@@ -12518,6 +12579,8 @@ def ensure_produced(
         **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
     )
     if reuse_standing and plan.existing is None:
+        _reclaim_starved_standing_cell(client, bridge, surface, force, item, stock_target, reference_point, emit,
+                                       dedicated_positions)
         if _rationed_mall_batch(
             client, bridge, surface, force, item, stock_target, reference_point, emit, reuse_only=True,
         ):
