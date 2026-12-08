@@ -14,7 +14,7 @@ from orchestrator.construction_coverage import _submit, extend_power
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
-from orchestrator.science_feedstocks import _district_reserved_tiles
+from orchestrator.science_feedstocks import _district_reserved_tiles, owned_feedstock_power_tiles
 from orchestrator.stage_chemical import _ensure_plan_construction_coverage
 from orchestrator.stage_transport import belt_discharges, plan_new_belt_link
 from orchestrator.work_state import WorkStateSignal
@@ -418,7 +418,8 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
     offset = sum(p["count"] for p in row["packets"]) if row else 0
     count = min(DEDICATED_PACKET_MAX, needed - offset)
     owner = f"dedicated_science_{item}_{offset}"
-    district_tiles = _district_reserved_tiles(getattr(session, "bridge", None))
+    bridge = getattr(session, "bridge", None)
+    district_tiles = _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, SURFACE, FORCE)
     owned = list(_claimed_actions(record))
     # An earlier row may have a future consumer. Its first two outlet tiles must stay
     # available even while no downstream ghosts occupy them.
@@ -1124,10 +1125,11 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
             for other in record["rows"].values():
                 claimed.extend(_ghost("transport-belt", _after(port, n))
                                for port in other["ports"].values() for n in (1, 2))
+            power_tiles = owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
             link = plan_new_belt_link(
                 session.client, SURFACE, source=_after(source[:3]), source_heading=source[2],
                 destination=_after((*intake[:2], approach), -1), heading=approach, owner=owner,
-                reserved_plan=_plan([{"name": "claimed", "actions": claimed}]),
+                reserved_plan=_plan([{"name": "claimed", "actions": claimed}]), reserved_tiles=power_tiles,
             )
             plan = {**_plan([{"name": owner, "actions": link}]), "atomic": True}
             if feed and plan != feed["plan"]:
@@ -1142,7 +1144,7 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
                 require_funded=True, max_retries=0,
                 stage_coverage=lambda: _ensure_plan_construction_coverage(
                     session.client, session.bridge, SURFACE, FORCE, plan, session.emit,
-                    reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]),
+                    reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]) | power_tiles,
                 ),
             )
             if not acknowledged_layout(reply):
@@ -1190,8 +1192,10 @@ def _reconcile(session, item, row, record):
         matching_occupants = len(absent) != len(placements)
         if packet["ack"] is None and not unsubmitted and (journal is not None or matching_occupants):
             _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+        power_tiles = owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
+        reserved = _footprint(plan) | _exit_tiles(row["ports"]) | power_tiles
         blocked = unsubmitted and (
-            matching_occupants or bool(_district_reserved_tiles(session.bridge) & _footprint(plan))
+            matching_occupants or bool((_district_reserved_tiles(session.bridge) | power_tiles) & _footprint(plan))
         )
         if absent:
             tiles = {tile for a in absent for tile in entity_footprint_tiles(a)}
@@ -1231,7 +1235,7 @@ def _reconcile(session, item, row, record):
                     FORCE,
                     plan,
                     session.emit,
-                    reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]),
+                    reserved_tiles=reserved,
                 ),
             )
             if not acknowledged_layout(reply):
@@ -1247,7 +1251,7 @@ def _reconcile(session, item, row, record):
                 FORCE,
                 plan,
                 session.emit,
-                reserved_tiles=_footprint(plan) | _exit_tiles(row["ports"]),
+                reserved_tiles=reserved,
             )
             _wait("dedicated_science_construction", item, "constructing", owner=owner)
         ledger = active_material_ledger()
@@ -1264,37 +1268,52 @@ def dedicated_machine_positions(session, item):
                      for action in actions(packet["plan"]) if action.get("recipe") == item)
 
 
-def physical_science_output(session, item):
+def physical_science_output(session, item, *, failure=None):
     """Read a pack's physical output, verifying every upstream line and feedstock without mutation."""
     from orchestrator.science_feedstocks import FEEDSTOCKS, science_feedstock_endpoint
 
     if item not in PACKS:
         return None
     record = _load(session)
-    checked = {}
+    checked = set()
+
+    def fail(product, consumer, reason, **details):
+        if failure is not None and not failure:
+            failure.update(product=product, consumer=consumer, reason=reason, **details)
+        return None
 
     def inspect(product, consumer, active):
         if product in FEEDSTOCKS:
-            return science_feedstock_endpoint(
-                session.client, session.bridge, SURFACE, FORCE, product, source_key=consumer
+            outlet = science_feedstock_endpoint(
+                session.client, session.bridge, SURFACE, FORCE, product, source_key=consumer, failure=failure
             )
+            return outlet or fail(product, consumer, "feedstock_unverified")
         row = record["rows"].get(product)
         if not row or product in active:
-            return None
+            return fail(product, consumer, "cyclic_source" if row else "missing_row")
         if product not in checked:
             # An unfunded extension shares the existing outlet. Survey all acknowledged hardware.
             packets = [packet for packet in row["packets"] if packet["ack"] is not None]
-            checked[product] = (
-                bool(packets)
-                and all(
-                    inspect(part, product, active | {product}) == tuple(point) for part, point in row["sources"].items()
-                )
-                and _observe(session, {**row, "packets": packets}, product)["reason"] == "verified"
-            )
+            if not packets:
+                return fail(product, consumer, "unacknowledged_row")
+            for part, point in row["sources"].items():
+                outlet = inspect(part, product, active | {product})
+                if outlet != tuple(point):
+                    return fail(part, product, "source_changed", expected=list(point), observed=outlet)
+            proof = _observe(session, {**row, "packets": packets}, product)
+            if proof["reason"] != "verified":
+                details = {"position": proof["p"]} if "p" in proof else {}
+                return fail(product, consumer, proof["reason"], **details)
+            checked.add(product)
         port = row["ports"].get(consumer)
-        return tuple(port) if checked[product] and port else None
+        return tuple(port) if port else fail(product, consumer, "missing_outlet")
 
-    return inspect(item, item, set())
+    outlet = inspect(item, item, set())
+    if outlet is None and failure is not None:
+        row = record["rows"].get(item)
+        if row and any(packet["ack"] is not None for packet in row["packets"]):
+            failure["recorded_outlet"] = row["ports"].get(item)
+    return outlet
 
 
 def advance_science_line(session, *, item, machines=1, stock_target=1):
@@ -1376,6 +1395,7 @@ def advance_science_line(session, *, item, machines=1, stock_target=1):
             if reason != "verified":
                 if reason == "power":
                     reserved = _exit_tiles(row["ports"]).union(*(_footprint(p["plan"]) for p in row["packets"]))
+                    reserved.update(owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE))
                     extend_power(
                         session.client,
                         session.bridge,

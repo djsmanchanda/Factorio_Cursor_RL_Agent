@@ -183,7 +183,7 @@ def test_public_operation_advances_one_prerequisite_then_resumes(monkeypatch, tm
     monkeypatch.setattr(
         science_feedstocks,
         "science_feedstock_endpoint",
-        lambda c, b, s, f, item, source_key: sources.get((item, source_key)),
+        lambda c, b, s, f, item, source_key, **_: sources.get((item, source_key)),
     )
     fake_survey(monkeypatch, occupied)
     monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set().union(*(o.tiles for o in occupied)))
