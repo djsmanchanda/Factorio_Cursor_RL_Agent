@@ -3240,7 +3240,7 @@ class LoanCellIdentity:
     requester_unit: int | None = None
 
 
-def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, counter: int) -> str:
+def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, counter: int | None) -> str:
     """Bind every observation or move to the exact current recipe and requester tag."""
     def at(position: Point, name: str) -> str:
         return (f"s.find_entities_filtered{{position={{{position[0]},{position[1]}}},"
@@ -3255,7 +3255,8 @@ def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, count
         + (f"if m.unit_number~={cell.machine_unit} then return unknown() end;" if cell.machine_unit else "")
         + (f"if c.unit_number~={cell.requester_unit} then return unknown() end;" if cell.requester_unit else "")
         + f"local recipe=m.get_recipe();if not recipe or recipe.name~={lua_string(cell.recipe)} "
-        f"or m.products_finished~={counter} then return unknown() end;"
+        + (f"or m.products_finished~={counter} " if counter is not None else "")
+        + "then return unknown() end;"
         "local sections=c.get_logistic_sections();if not sections then return unknown() end;"
         "local groups={};local owned=0;local own_items,other_items={},{};"
         "for _,section in pairs(sections.sections) do "
@@ -3356,14 +3357,26 @@ def observe_loan_cell(
 
 def deliver_loan_input(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
-    counter: int, item: str, per_craft: int, limit: int, protected: int,
+    counter: int | None, item: str, per_craft: int, limit: int, protected: int,
+    *, across_networks: bool = False,
 ) -> int | None:
     """Move only the still-needed units unreserved at execution into this tagged requester."""
     lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
         f"local item={lua_string(item)};if not own_items[item] or other_items[item] "
-        "or not deliveries or m.status~=defines.entity_status.item_ingredient_shortage "
+        + ("or (net and not deliveries) " if across_networks else "or not deliveries ")
+        + "or m.status~=defines.entity_status.item_ingredient_shortage "
         "then return unknown() end;"
-        f"local need=math.min({limit},{per_craft}-ci.get_item_count(item)-mi.get_item_count(item)"
+        + (
+            "local linked=false;for _,i in pairs(s.find_entities_filtered{position=m.position,radius=4,"
+            "type='inserter',force=f}) do if i.pickup_target==c and i.drop_target==m then linked=true end end;"
+            "if not linked then return unknown() end;"
+            "pickup=function(chest) if chest.type=='container' then return {} end;"
+            "local lp=chest.get_logistic_point(defines.logistic_member_index.logistic_container);"
+            "if lp and lp.logistic_network then return lp.targeted_items_pickup end;"
+            "if lp then return {} end end;"
+            if across_networks else ""
+        )
+        + f"local need=math.min({limit},{per_craft}-ci.get_item_count(item)-mi.get_item_count(item)"
         "-(feeding[item] or 0)-(incoming[item] or 0));"
         "if need<=0 then rcon.print(0);return end;"
         "local sources={};local total=0;"

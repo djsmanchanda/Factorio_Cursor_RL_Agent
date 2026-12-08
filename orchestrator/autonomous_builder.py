@@ -6718,6 +6718,9 @@ def _repair_stalled_line(
         )
     except (OSError, RuntimeError, ValueError):
         missing = {}
+    if missing and mall_provider is not None and hasattr(client, "command") and len(idle) == 1:
+        position, = idle
+        _deliver_standing_mall_input(client, surface, force, item, position, mall_provider, missing, emit)
     powered = not any(status in {"no_power", "low_power", "not_connected_to_electric_network"}
                       for status in idle.values())
     raise ProductionPrerequisiteDeferred(
@@ -8316,21 +8319,66 @@ def _require_loan_executor(client, surface, force, loan):
 
 def _loan_stock_scopes(client, surface, force, loan, stock):
     try:
-        pending = live_base.pending_construction_items(client, surface, force)
+        return _cell_stock_scopes(client, surface, force, loan.target_item, stock)
     except (RuntimeError, OSError, ValueError) as error:
         raise _loan_stock_blocker(
-            loan, surface, force, "mall_loan_scope_unverified", "outstanding construction could not be verified",
+            loan, surface, force, "mall_loan_scope_unverified", "outstanding stock obligations could not be verified",
         ) from error
+
+
+def _cell_stock_scopes(client, surface, force, target, stock):
+    pending = live_base.pending_construction_items(client, surface, force)
     remaining = {item: max(0, count - pending.get(item, 0)) for item, count in stock.items()}
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         return remaining, {}
     if (ledger.surface, ledger.force) != (surface, force):
-        raise _loan_stock_blocker(
-            loan, surface, force, "mall_loan_scope_unverified", "material ledger belongs to another surface or force",
-        )
+        raise ValueError("material ledger belongs to another surface or force")
     # The transfer separately rechecks pending ghosts in its execution tick.
-    return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(loan.target_item))
+    return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(target))
+
+
+def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, missing, emit):
+    """Move one craft's deficit into a verified requester from transferable stock."""
+    try:
+        stock = live_base.transferable_items(client, surface, force)
+        usable, protected = _cell_stock_scopes(client, surface, force, target, stock)
+        amounts = dict(zip(LINE_RECIPES[cell.recipe]["ingredients"],
+                           LINE_RECIPES[cell.recipe]["amounts"], strict=True))
+        delivered = False
+        for ingredient, amount in amounts.items():
+            if ingredient not in missing or usable.get(ingredient, 0) <= 0:
+                continue
+            moved = live_base.deliver_loan_input(
+                client, surface, force, cell, counter, ingredient, math.ceil(amount),
+                usable[ingredient], protected.get(ingredient, 0), across_networks=True,
+            )
+            if moved:
+                delivered = True
+                emit(f"  CELL INPUT DELIVERED: {moved} {ingredient} to {target} requester at {cell.requester}")
+        return delivered
+    except (OSError, RuntimeError, ValueError) as error:
+        emit(f"  CELL INPUT DELIVERY WAIT: {error}")
+        return False
+
+
+def _deliver_standing_mall_input(client, surface, force, item, position, provider, missing, emit):
+    try:
+        rows = live_base.mall_gate_survey(client, surface, force, position=position)
+    except (OSError, RuntimeError, ValueError):
+        return
+    groups = {recipe_group_name(item, side) for side in (None, "left", "right")}
+    for row in rows:
+        if row["recipe"] != item:
+            continue
+        for requester in row["requesters"]:
+            for group in sorted(groups.intersection(requester["groups"])):
+                cell = live_base.LoanCellIdentity(
+                    position, tuple(requester["position"]), provider, row["entity"], item,
+                    group, row["unit_number"], requester["unit_number"],
+                )
+                if _deliver_blocked_mall_input(client, surface, force, cell, None, item, missing, emit):
+                    return
 
 
 def _loan_cell_identity(loan):
@@ -8369,8 +8417,8 @@ def _scoped_loan_inventory(client, surface, force, loan, counter, items):
     return snapshot
 
 
-def _report_starved_loan(client, surface, force, loan, step, counter):
-    """Read the legacy loan's deficit without opting it into scoped transfers."""
+def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=None):
+    """Recover a legacy loan's next craft or report its observed deficit."""
     if counter is None or not hasattr(client, "command"):
         return
     if _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
@@ -8393,6 +8441,10 @@ def _report_starved_loan(client, surface, force, loan, step, counter):
             inputs[item] = {"local": local, "reachable": reachable, "incoming": incoming,
                             "missing_next_craft": deficit}
     if inputs:
+        if emit is not None and _deliver_blocked_mall_input(
+            client, surface, force, _loan_cell_identity(loan), counter, loan.target_item, inputs, emit,
+        ):
+            return
         baseline = loan.step_baseline_finished
         raise _loan_stock_blocker(
             loan, surface, force, "mall_loan_input_unavailable",
@@ -9199,7 +9251,7 @@ def _submit_bootstrap_loan(
         except Exception:
             after_tick = None
         if not scoped_step and after == products_finished:
-            _report_starved_loan(client, surface, force, loan, step, after)
+            _report_starved_loan(client, surface, force, loan, step, after, emit=emit)
         if poll_seconds <= 0.0 and is_fast_execution():
             if after is not None and products_finished is not None and after > products_finished:
                 _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1
@@ -9415,7 +9467,7 @@ def _service_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
             )
-    if own_only or _session_lever("loan_input_recovery"):
+    if own_only or session_semantics.in_operation_session() or _session_lever("loan_input_recovery"):
         # Unrelated standing work can use its own project. Operations that
         # actually need a borrowed slot still go through the loan allocator.
         return None
