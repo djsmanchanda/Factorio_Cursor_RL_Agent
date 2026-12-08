@@ -3258,14 +3258,16 @@ def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, count
         + (f"or m.products_finished~={counter} " if counter is not None else "")
         + "then return unknown() end;"
         "local sections=c.get_logistic_sections();if not sections then return unknown() end;"
-        "local groups={};local owned=0;local own_items,other_items={},{};"
+        "local groups={};local owned=0;local own_items,other_items,own_min={},{},{};"
         "for _,section in pairs(sections.sections) do "
         "if section.group~='' then groups[#groups+1]=section.group end;"
         "if section.group==group and section.active then owned=owned+1 end;"
         "if section.active then for i=1,section.filters_count do "
         "local slot=section.get_slot(i);local value=slot and slot.value;"
         "if value and value.name then "
-        "local items=section.group==group and own_items or other_items;items[value.name]=true end end end end;"
+        "local items=section.group==group and own_items or other_items;items[value.name]=true;"
+        "if items==own_items then own_min[value.name]=(own_min[value.name] or 0)"
+        "+(slot.min or 0)*(section.multiplier or 1) end end end end end;"
         "if owned~=1 then return unknown() end;table.sort(groups);"
         "local ci=c.get_inventory(defines.inventory.chest);"
         "local mi=m.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input);"
@@ -3358,9 +3360,12 @@ def observe_loan_cell(
 def deliver_loan_input(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
     counter: int | None, item: str, per_craft: int, limit: int, protected: int,
-    *, across_networks: bool = False,
+    *, across_networks: bool = False, fill_request: bool = False,
 ) -> int | None:
-    """Move only the still-needed units unreserved at execution into this tagged requester."""
+    """Refill a tagged requester up to one craft or its configured request."""
+    # A standing cell can consume a single craft before its next controller pass.
+    # Cap the refill at the live request and deduct stock already in the feed.
+    target = "math.ceil(own_min[item] or 0)" if fill_request else str(per_craft)
     lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
         f"local item={lua_string(item)};if not own_items[item] or other_items[item] "
         + ("or (net and not deliveries) " if across_networks else "or not deliveries ")
@@ -3376,7 +3381,7 @@ def deliver_loan_input(
             "if lp then return {} end end;"
             if across_networks else ""
         )
-        + f"local need=math.min({limit},{per_craft}-ci.get_item_count(item)-mi.get_item_count(item)"
+        + f"local need=math.min({limit},{target}-ci.get_item_count(item)-mi.get_item_count(item)"
         "-(feeding[item] or 0)-(incoming[item] or 0));"
         "if need<=0 then rcon.print(0);return end;"
         "local sources={};local total=0;"

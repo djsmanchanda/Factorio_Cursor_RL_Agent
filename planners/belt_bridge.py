@@ -370,6 +370,49 @@ def _tunnel_changes_pairing(
     ))
 
 
+def _fresh_route_distances(occupancy, source, destination, bounds, reach, route_limit, effort):
+    """Reverse distances in a relaxed graph of new surface belts and tunnels.
+
+    Ignore headings and pairing here. The forward search still checks both.
+    A tunnel crosses occupied tiles but needs room for both endpoints and
+    advances onto a surface belt immediately after its exit.
+    """
+    west, north, east, south = bounds
+
+    @lru_cache(maxsize=None)
+    def clear(tile):
+        x, y = tile
+        return west < x < east and north < y < south and not occupancy.at(tile)
+
+    distances = {destination: 0}
+    queue = [(0, destination)]
+    steps = (1, *range(3, reach + 2))
+    while queue:
+        distance, tile = heapq.heappop(queue)
+        if distance != distances[tile]:
+            continue
+        if len(distances) > effort:
+            return None
+        for heading in _FACING_TO_VECTOR:
+            previous = _advance(tile, heading)
+            if not clear(previous):
+                continue
+            # Reverse a surface step or a tunnel whose exit is at previous.
+            for step in steps:
+                start = _advance(tile, heading, step)
+                if not clear(start):
+                    continue
+                if step > 1 and clear(_advance(start, _OPPOSITE[heading])):
+                    continue
+                length = distance + step
+                if length + sum(abs(a - b) for a, b in zip(start, source)) >= route_limit:
+                    continue
+                if length < distances.get(start, math.inf):
+                    distances[start] = length
+                    heapq.heappush(queue, (length, start))
+    return distances
+
+
 def plan_belt_route(
     source: Point,
     destination: Point,
@@ -385,6 +428,7 @@ def plan_belt_route(
     underground_reach: int | float | None = None,
     fresh_occupancy: RouteOccupancy | None = None,
     allow_destination_turn: bool = False,
+    fresh_route_bounds: tuple[int, int, int, int] | None = None,
 ) -> RoutePlan | RouteFailure:
     """Plan one legal belt route with surface and underground graph edges.
 
@@ -466,11 +510,12 @@ def plan_belt_route(
         )
 
     destination_arrivals = (destination_heading,)
-    if allow_destination_turn and destination_disposition == "place" and source_tile != destination_tile:
+    if source_tile != destination_tile:
         # A fresh surface belt can curve into its fixed outlet heading. Check
         # the last tile of each possible approach before exploring that route.
         arrivals = []
-        for heading in _FACING_TO_VECTOR:
+        turn_allowed = allow_destination_turn and destination_disposition == "place"
+        for heading in _FACING_TO_VECTOR if turn_allowed else destination_arrivals:
             if heading == _OPPOSITE[destination_heading]:
                 continue
             previous = _advance(destination_tile, _OPPOSITE[heading])
@@ -488,6 +533,16 @@ def plan_belt_route(
             return RouteFailure("blocked_destination_approach", f"no legal approach to {destination_tile}")
         if destination_heading not in arrivals:
             destination_arrivals = tuple(arrivals)
+
+    distances = None
+    if (fresh_route_bounds is not None
+            and all(o.identity is None for o in occupancy.occupants)):
+        distances = _fresh_route_distances(
+            occupancy, source_tile, destination_tile, fresh_route_bounds,
+            live_reach, max_route_tiles, max_search_nodes,
+        )
+        if distances is not None and source_tile not in distances:
+            return RouteFailure("no_legal_route", "no surface or underground corridor in the surveyed area")
 
     labels: dict[int, _TypedRouteLabel] = {
         0: _TypedRouteLabel(
@@ -528,8 +583,16 @@ def plan_belt_route(
         )
 
     def queue_candidate(candidate: _TypedRouteLabel) -> bool:
-        nonlocal next_id
+        nonlocal next_id, route_pruned
         assert candidate.incoming is not None
+        dx = destination_tile[0] - candidate.tile[0]
+        dy = destination_tile[1] - candidate.tile[1]
+        distance = abs(dx) + abs(dy)
+        if distances is not None:
+            distance = distances.get(candidate.tile, math.inf)
+        if candidate.route_count + distance > max_route_tiles:
+            route_pruned = True
+            return False
         final_turn = candidate.tile == destination_tile and candidate.incoming != destination_heading
         if final_turn:
             candidate = replace(candidate, turns=candidate.turns + 1,
@@ -548,8 +611,6 @@ def plan_belt_route(
         ]
         frontier[state].append(candidate)
         labels[next_id] = candidate
-        dx = destination_tile[0] - candidate.tile[0]
-        dy = destination_tile[1] - candidate.tile[1]
         x_heading = "east" if dx > 0 else "west" if dx < 0 else None
         y_heading = "south" if dy > 0 else "north" if dy < 0 else None
         if len(destination_arrivals) == 1:
@@ -562,7 +623,7 @@ def plan_belt_route(
                 _minimum_route_turns(candidate.incoming, arrival, x_heading, y_heading)
                 + (arrival != destination_heading) for arrival in destination_arrivals
             )
-        heuristic = abs(dx) + abs(dy) + turns * _TYPED_ROUTE_TURN_COST
+        heuristic = distance + turns * _TYPED_ROUTE_TURN_COST
         # Explore the more advanced label first among equal lower bounds.
         heapq.heappush(queue, (candidate.cost + heuristic, -candidate.cost, next_id))
         next_id += 1

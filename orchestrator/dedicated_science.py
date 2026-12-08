@@ -608,13 +608,16 @@ def _build_packet(session, item, row, sources, consumers, needed, record):
                         owner=owner,
                         reserved_plan=_plan([*plan["phases"], reserve]),
                         reserved_tiles=district_tiles,
+                        allow_destination_turn=True,
                     )
                     plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
                 return _commit(plan, candidate_origin=origin, candidate_ports=ports)
             except (WorkStateSignal, ValueError) as exc:
-                if isinstance(exc, WorkStateSignal) and exc.code != "dedicated_belt_route_wait":
-                    raise
                 trouble = str(exc)
+                if isinstance(exc, WorkStateSignal):
+                    if exc.code != "dedicated_belt_route_wait":
+                        raise
+                    trouble = f"{ingredient} feed at {origin}, {_after(source)} to {destination}: {exc}"
                 continue
     _wait("dedicated_science_site_wait", item, "planned", reason=trouble)
 
