@@ -1015,6 +1015,21 @@ def test_scoped_lua_loan_transfer_uses_only_unassigned_source_stock_and_current_
     assert lua.eval("requester_inv.get_item_count()") == 2
     assert lua.eval("source_inv.get_item_count()") == 3
 
+    # Standing circuit repair drains its small one-craft delivery between
+    # passes. Top up the same verified request window, net of incoming bots.
+    lua.execute("""
+        section.multiplier=20
+        section.get_slot=function() return {value={name='electronic-circuit'},min=3} end
+        requester_point.targeted_items_deliver={{name='electronic-circuit',count=3}}
+        source_inv.insert{name='electronic-circuit',count=25027}
+    """)
+    assert deliver_loan_input(client, "nauvis", "player", cell, None, item, 3, 25030, 2,
+                              across_networks=True, fill_request=True) == 55
+    assert lua.eval("requester_inv.get_item_count()") == 57
+    assert lua.eval("source_inv.get_item_count()") == 24975
+    assert deliver_loan_input(client, "nauvis", "player", cell, None, item, 3, 25030, 2,
+                              across_networks=True, fill_request=True) == 0
+
 
 def test_loan_cell_telemetry_names_missing_ingredient_pool_and_loans(
     monkeypatch,

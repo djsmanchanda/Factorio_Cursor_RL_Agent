@@ -26,9 +26,11 @@ def _mock_transfer(monkeypatch, stock):
     monkeypatch.setattr(builder.live_base, "pending_construction_items", lambda *_: {})
     transfers = []
 
-    def deliver(client, surface, force, cell, counter, item, per_craft, limit, floor, *, across_networks):
+    def deliver(client, surface, force, cell, counter, item, per_craft, limit, floor, *,
+                across_networks, fill_request=False):
         transfers.append((cell, counter, item, per_craft, limit, floor))
         assert across_networks
+        assert fill_request == (counter is None)
         return per_craft
 
     monkeypatch.setattr(builder.live_base, "deliver_loan_input", deliver)
@@ -54,11 +56,12 @@ def test_s99602_zero_reachable_and_incoming_recovers_one_pole_craft(monkeypatch)
     assert (counter, item, per_craft, limit, floor) == (3024, CABLE, 2, 16033, 0)
 
 
-def test_s99607_standing_circuit_repair_targets_its_own_requester(monkeypatch):
+@pytest.mark.parametrize("stock", [5362, 25030, 10206], ids=["wave8", "wave9-sequential", "wave9-shared"])
+def test_standing_circuit_repair_targets_its_own_requester(monkeypatch, stock):
     client = SimpleNamespace(command=None)
     position, provider = (39.5, 33.5), (36.5, 34.5)
     recipe = "electronic-circuit"
-    transfers = _mock_transfer(monkeypatch, stock=5362)
+    transfers = _mock_transfer(monkeypatch, stock=stock)
     existing = SimpleNamespace(machine_count=1, working_count=0, machine_positions=[position],
                                output_position=provider)
     monkeypatch.setattr(builder.live_base, "entity_statuses",
@@ -68,7 +71,7 @@ def test_s99607_standing_circuit_repair_targets_its_own_requester(monkeypatch):
     monkeypatch.setattr(builder, "bring_stage_up", lambda *a, **kw: None)
     monkeypatch.setattr(builder, "owned_starved_stage_rows", lambda *_: [])
     monkeypatch.setattr(builder, "mall_cell_needs_rebuild", lambda *_: False)
-    monkeypatch.setattr(builder.live_base, "machine_input_shortages", lambda *_: {CABLE: 1})
+    monkeypatch.setattr(builder.live_base, "machine_input_shortages", lambda *_: {CABLE: 3})
     monkeypatch.setattr(builder.live_base, "mall_gate_survey", lambda *a, **kw: [
         {"recipe": recipe, "entity": "assembling-machine-1", "unit_number": 7, "requesters": [
             {"position": (42.5, 33.5), "unit_number": 18, "groups": ["mall:iron-stick:left"]},
@@ -81,10 +84,11 @@ def test_s99607_standing_circuit_repair_targets_its_own_requester(monkeypatch):
             client, object(), SURFACE, FORCE, recipe, (0, 0), lambda _: None,
             SimpleNamespace(existing=existing), mall_provider=provider, upgrade_bootstrap=False,
         )
-    assert error.value.code == "existing_line_repair_wait"
+    assert error.value.code == "existing_line_input_delivery_wait"
+    assert error.value.details["delivered_inputs"] == {CABLE: 3}
     cell, counter, item, per_craft, limit, floor = transfers.pop()
     assert (cell.machine, cell.requester, cell.requester_unit) == (position, (36.5, 33.5), 19)
-    assert (counter, item, per_craft, limit, floor) == (None, CABLE, 3, 5362, 0)
+    assert (counter, item, per_craft, limit, floor) == (None, CABLE, 3, stock, 0)
 
 
 def test_s99605_pole_loan_does_not_intercept_explicit_supplier_or_unrelated_production(monkeypatch):

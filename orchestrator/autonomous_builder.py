@@ -6720,7 +6720,13 @@ def _repair_stalled_line(
         missing = {}
     if missing and mall_provider is not None and hasattr(client, "command") and len(idle) == 1:
         position, = idle
-        _deliver_standing_mall_input(client, surface, force, item, position, mall_provider, missing, emit)
+        delivered = _deliver_standing_mall_input(client, surface, force, item, position, mall_provider, missing, emit)
+        if delivered:
+            raise ProductionPrerequisiteDeferred(
+                f"restocked the {item} requester; waiting for the assembler to consume the delivery",
+                code="existing_line_input_delivery_wait", state="supply_wait",
+                details={"item": item, "position": position, "delivered_inputs": delivered},
+            )
     powered = not any(status in {"no_power", "low_power", "not_connected_to_electric_network"}
                       for status in idle.values())
     raise ProductionPrerequisiteDeferred(
@@ -8338,28 +8344,28 @@ def _cell_stock_scopes(client, surface, force, target, stock):
     return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(target))
 
 
-def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, missing, emit):
-    """Move one craft's deficit into a verified requester from transferable stock."""
+def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, missing, emit, *, fill_request=False):
+    """Move transferable stock into the verified requester for blocked ingredients."""
+    delivered = {}
     try:
         stock = live_base.transferable_items(client, surface, force)
         usable, protected = _cell_stock_scopes(client, surface, force, target, stock)
         amounts = dict(zip(LINE_RECIPES[cell.recipe]["ingredients"],
                            LINE_RECIPES[cell.recipe]["amounts"], strict=True))
-        delivered = False
         for ingredient, amount in amounts.items():
             if ingredient not in missing or usable.get(ingredient, 0) <= 0:
                 continue
             moved = live_base.deliver_loan_input(
                 client, surface, force, cell, counter, ingredient, math.ceil(amount),
                 usable[ingredient], protected.get(ingredient, 0), across_networks=True,
+                **({"fill_request": True} if fill_request else {}),
             )
             if moved:
-                delivered = True
+                delivered[ingredient] = moved
                 emit(f"  CELL INPUT DELIVERED: {moved} {ingredient} to {target} requester at {cell.requester}")
-        return delivered
     except (OSError, RuntimeError, ValueError) as error:
         emit(f"  CELL INPUT DELIVERY WAIT: {error}")
-        return False
+    return delivered
 
 
 def _deliver_standing_mall_input(client, surface, force, item, position, provider, missing, emit):
@@ -8377,8 +8383,11 @@ def _deliver_standing_mall_input(client, surface, force, item, position, provide
                     position, tuple(requester["position"]), provider, row["entity"], item,
                     group, row["unit_number"], requester["unit_number"],
                 )
-                if _deliver_blocked_mall_input(client, surface, force, cell, None, item, missing, emit):
-                    return
+                delivered = _deliver_blocked_mall_input(
+                    client, surface, force, cell, None, item, missing, emit, fill_request=True,
+                )
+                if delivered:
+                    return delivered
 
 
 def _loan_cell_identity(loan):

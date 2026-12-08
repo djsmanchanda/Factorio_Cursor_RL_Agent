@@ -1205,3 +1205,7 @@ Wave 8 replay found zero reachable cable at the pole requester with 16,033 repor
 ## 2026-12-08 17:49 IST — Wave 8 rail steel outlet replay
 
 Seed 204110 delivered four each of red, green and blue. Rail steel stalled when the south furnace's second exit tile hit the red-science belt and both side footprints hit existing feeds or reserved power. Processed-plate smelters can now try a perpendicular output belt and retain two clear exit tiles. The frozen geometry replay passed. Focused tests passed 76 of 76 and the fast gate passed 2,218 with two skips, both exit 0. Purple delivery and research consumption require native verification on a fresh disposable Python freeze.
+
+## 2026-12-08 18:14 IST — Wave 9 science routes and standing circuit supply
+
+Blue and purple row links now use bounded corridor reachability and can turn into a clear inlet. Wave 9 retained the search-limit outcomes, while the offline fixtures reproduce the cap on both sealed and routable geometry. Circuit repair had delivered just three cable per pass and then reported its earlier shortage. It now fills against the live requester window and reports delivery pending consumption. Focused tests passed 154 of 154 and the fast gate passed 2,218 with two skips, both exit 0. Native route placement and sustained crafting require a later disposable Python freeze.

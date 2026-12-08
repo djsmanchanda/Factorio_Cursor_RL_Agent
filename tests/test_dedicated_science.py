@@ -329,6 +329,36 @@ def test_new_gear_feed_routes_around_district_tiles(monkeypatch, tmp_path, graph
     assert science._footprint(plan()).isdisjoint(district)
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("item", ["chemical-science-pack", "production-science-pack"])
+def test_three_lane_science_row_uses_side_approach_at_its_clear_site(monkeypatch, tmp_path, graph, item):
+    plan, _, feeds = science._row_layout(item, (0, 0), 0, 1, set())
+    sources = {}
+    for ingredient, (p, heading) in feeds.items():
+        dx, dy = DIRECTION_VECTORS[heading]
+        distance = 3 if heading == "north" else 5
+        sources[ingredient] = [p[0] - distance * dx, p[1] - distance * dy, heading]
+        if heading == "east":
+            sources[ingredient][1] += 6
+    north_feed = next(p for p, heading in feeds.values() if heading == "south")
+    blocked = (math.floor(north_feed[0]), math.floor(north_feed[1]) - 1)
+    fake_survey(monkeypatch, [Occupant("live_entity", frozenset({blocked}), name="pipe")])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: {blocked})
+    left = min(x for x, _ in science._footprint(plan)) - 3
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda _c, _s, anchors, *a, **kw: {
+        anchors[0]: (left, -3),
+    })
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None)
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    packet = science._build_packet(session, item, None, sources, set(), 1, record)
+    assert record["rows"][item]["origin"] == [0, 0]
+    assert blocked not in science._footprint(packet["plan"])
+    feed = next(phase["actions"] for phase in packet["plan"]["phases"]
+                if science._position(phase["actions"][-1]) == north_feed)
+    assert feed[-2]["direction"] in {"east", "west"}
+    assert feed[-1]["direction"] == "south"
+
+
 @pytest.mark.parametrize("prior_dispatch", [False, True])
 def test_overlapped_gear_draft_requires_a_clear_dispatch_history(monkeypatch, tmp_path, prior_dispatch):
     item = "iron-gear-wheel"

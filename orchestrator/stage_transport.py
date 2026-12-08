@@ -1332,6 +1332,7 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
             underground_reach=reach,
             max_search_nodes=max_search_nodes,
             allow_destination_turn=allow_destination_turn,
+            fresh_route_bounds=(west, north, east, south),
         )
         if isinstance(route, RouteFailure):
             failure = route.detail
