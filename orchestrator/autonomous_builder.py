@@ -170,7 +170,7 @@ from planners.resource_layouts import mine_substation_positions
 from planners.assembler_tiers import (
     UPGRADE_RESERVE, BaseCapability, entity_upgrade_plan, mall_machine,
 )
-from orchestrator.stage_recovery import repair_existing_ingredient_transport
+from orchestrator.stage_recovery import owned_starved_stage_rows, repair_existing_ingredient_transport
 from orchestrator.stage_services import (
     StuckError,
     _BLOCKAGE_INTERVAL,
@@ -6633,8 +6633,12 @@ def _repair_stalled_line(
             details={"item": item, "position": existing.machine_positions[0]},
         )
 
-    if statuses and all(status in starved for status in statuses.values()) and not _mineable(item):
-        if mall_cell_needs_rebuild(
+    if not _mineable(item):
+        all_starved = bool(statuses) and all(status in starved for status in statuses.values())
+        rows = owned_starved_stage_rows(bridge, item, statuses or {}) if any(
+            status in starved for status in (statuses or {}).values()
+        ) else []
+        if all_starved and not rows and mall_cell_needs_rebuild(
             client, surface, item, existing.machine_positions[0], reference_point,
         ) and rebuild_incomplete_mall_cell(
             client, bridge, surface, force, item,
@@ -6643,10 +6647,13 @@ def _repair_stalled_line(
             report_rebuild()
         # Compact requester cells do not have the belt geometry owned by the
         # transport repair. Keep their transport and report the supply block.
-        if mall_provider is None and upgrade_bootstrap:
+        legacy_repair = not rows and all_starved and mall_provider is None and upgrade_bootstrap
+        if legacy_repair:
+            rows = [existing.machine_positions]
+        for row in rows:
             try:
                 repair_existing_ingredient_transport(
-                    client, bridge, surface, force, item, existing.machine_positions,
+                    client, bridge, surface, force, item, row,
                     lambda ingredient: ensure_produced(
                         client, bridge, surface, force, ingredient, reference_point, emit,
                         upgrade_bootstrap=upgrade_bootstrap,
@@ -6654,12 +6661,13 @@ def _repair_stalled_line(
                     emit,
                 )
             except StuckError:
-                if rebuild_incomplete_mall_cell(
+                if legacy_repair and rebuild_incomplete_mall_cell(
                     client, bridge, surface, force, item,
                     existing.machine_positions[0], reference_point, emit,
                 ):
                     report_rebuild()
                 raise
+        if rows:
             statuses = live_base.entity_statuses(client, surface, existing.machine_positions)
     if any(status == "working" for status in statuses.values()) or (
         len(statuses) == len(existing.machine_positions)

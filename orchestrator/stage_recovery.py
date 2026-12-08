@@ -226,6 +226,31 @@ def _existing_stage_feed_positions(
     return feeds, modes
 
 
+def owned_starved_stage_rows(bridge, recipe: str, statuses: Mapping[Point, str]) -> list[list[Point]]:
+    """Find submitted chest rows among the base-wide machines of one recipe."""
+    invocations = getattr(bridge, "operation_invocations", None)
+    if invocations is None:
+        return []
+    starved = {"item_ingredient_shortage", "no_ingredients"}
+    idle = starved | {"full_output", "disabled_by_control_behavior"}
+    rows = set()
+    for entry in invocations.returned_plans(phase_prefixes=("line_scaffolding",)):
+        if not acknowledged_layout(entry.get("report")):
+            continue
+        plan = entry["plan"]
+        if not any(p["name"] == f"line_{recipe}" for p in plan["phases"]):
+            continue
+        row = tuple(sorted({
+            tuple(a["position"][axis] for axis in ("x", "y"))
+            for phase in plan["phases"] for a in phase["actions"]
+            if a.get("action_type") in _PLACEMENTS and a.get("recipe") == recipe
+            and a.get("entity") in live_base.ASSEMBLER_TIERS
+        }))
+        if row and all(statuses.get(p) in idle for p in row) and any(statuses[p] in starved for p in row):
+            rows.add(row)
+    return [list(row) for row in sorted(rows)]
+
+
 def repair_existing_ingredient_transport(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, machine_positions: Sequence[Point],
@@ -289,6 +314,10 @@ def repair_existing_ingredient_transport(
         bridge=bridge, force=force,
     )
     if stuck:
+        stuck = [(p, status) for p, status in stuck
+                 if status not in {"full_output", "disabled_by_control_behavior"}]
+        if not stuck:
+            return True
         starved = [p for p, status in stuck if status in {"item_ingredient_shortage", "no_ingredients"}]
         if len(starved) == len(stuck):
             try:

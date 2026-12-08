@@ -1164,3 +1164,7 @@ Opening oil now checks each output independently and accepts backed-up plastic w
 ## 2026-12-08 07:20 IST — expose Wave 4 supplier and first-craft waits
 
 Existing-line repair and stalled mall loans now report missing inputs in typed waits that Laya can use to offer upstream work. Dedicated science commissioning records machine, inlet and output readback when its first craft is pending. Wave 3 replay identified copper cable missing from both sampled pole loans. The acknowledged inserter row had nine first-craft waits without native inlet telemetry at those ticks. Focused tests passed 218 of 218. The fast gate passed 2,218 with two skips. Both exited 0. Use a fresh disposable Python runner for native validation.
+
+## 2026-12-08 07:51 IST — recover Wave 4A cable feed transport
+
+Wave 4A replay resolved all 69 cable waits across seven jobs to acknowledged six-machine belt-fed rows. Repair now selects the owned row from the recipe-wide survey and resumes its recorded ingredient transport. First-craft telemetry now reports both ingredients when they share an inlet arm. Focused tests passed 69 of 69. The fast gate passed 2,218 with two skips. Both exited 0. Use a fresh disposable Python runner to verify copper delivery and cable crafts in Wave 5.

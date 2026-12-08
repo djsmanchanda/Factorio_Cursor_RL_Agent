@@ -105,9 +105,8 @@ def test_reassigned_half_clears_only_its_stale_recipe_group(monkeypatch) -> None
     ]
 
 
-def test_science_call_repairs_starved_paired_mall_transport(monkeypatch) -> None:
-    """The live fault: two valid mall gear assemblers were passed to line
-    recovery, which rejected their six-tile spacing as invalid line geometry."""
+def test_starved_paired_mall_reports_supply_wait_without_belt_repair(monkeypatch) -> None:
+    """Paired mall assemblers have requester service and no owned chest row."""
     machines = ((50.5, 32.5), (56.5, 32.5))
     provider = (53.5, 31.5)
     existing = SimpleNamespace(
@@ -138,13 +137,17 @@ def test_science_call_repairs_starved_paired_mall_transport(monkeypatch) -> None
         builder, "repair_existing_ingredient_transport",
         lambda *_a, **_k: repaired.append(True) or True,
     )
+    monkeypatch.setattr(builder.live_base, "machine_input_shortages", lambda *_: {"iron-plate": 2})
 
-    output = builder.ensure_produced(
-        object(), object(), "nauvis", "player", "iron-gear-wheel",
-        (3.0, -1.0), lambda _message: None, upgrade_bootstrap=True,
-    )
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as error:
+        builder.ensure_produced(
+            object(), object(), "nauvis", "player", "iron-gear-wheel",
+            (3.0, -1.0), lambda _message: None, upgrade_bootstrap=True,
+        )
 
-    assert output == provider
+    assert error.value.code == "existing_line_repair_wait"
+    assert error.value.details["supplier"]["output"] == provider
+    assert error.value.details["blocked_inputs"] == {"iron-plate": 2}
     assert repaired == []
 
 
