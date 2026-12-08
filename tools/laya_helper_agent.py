@@ -38,6 +38,7 @@ CONFIG = REPO_ROOT / "docs/rl/laya_helper.json"
 RUN_INDEX = REPO_ROOT / "data/laya-saved-world/laya-runs.jsonl"
 REPORT_ROOT = REPO_ROOT / "docs/rl/laya_helper_runs"
 DATA_ROOT = Path.home() / ".local/share/factorio-rl/laya_helper"
+CAMPAIGN_ROOT_ENV = "LAYA_HELPER_ROOT"
 LOG_BUDGET = 24_000  # characters of runner log per run in the packet
 KEY_EVENTS = ("RUN START", "PLAN", "PHASE REACHED", "FAILURE", "SAFE STOP", "SUMMARY", "STOP REQUESTED", "RUN END",
               "STUCK", "BLOCKER", "GOAL MET", "LOG COMPACTION", "CHEMICAL LADDER")
@@ -594,13 +595,18 @@ steer the guided policy). Remain read-only: no file writes, code edits, commits,
 
 def launch(run_id: str, log: Path, root: Path | None = None, comparators_path: Path | None = None) -> str:
     """Start the helper detached from the runner; with ``root`` it observes live from RUN START."""
-    out = DATA_ROOT / run_id / "helper.log"
-    out.parent.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, str(Path(__file__)), "--run-id", run_id, "--log", str(log)]
+    data_root = DATA_ROOT
+    if owned := os.environ.get(CAMPAIGN_ROOT_ENV):
+        helper_root = Path(owned)
+        data_root = helper_root / "state"
+        command += ["--report-root", str(helper_root / "reports"), "--data-root", str(data_root)]
     if root is not None:
         command += ["--observe-root", str(root)]
     if comparators_path is not None:
         command += ["--comparators", str(comparators_path)]
+    out = data_root / run_id / "helper.log"
+    out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("ab") as handle:
         process = subprocess.Popen(command, cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=handle,
                                    stderr=subprocess.STDOUT, start_new_session=True)
@@ -646,7 +652,7 @@ def main(argv=None) -> int:
         except OSError:
             pass
         line = f"LAYA HELPER: stopped after failure: {type(error).__name__}: {str(error)[:300]}"
-    if args.log:
+    if args.log and not os.environ.get(CAMPAIGN_ROOT_ENV):
         with args.log.open("a") as out:
             out.write(line + "\n")
     print(line)

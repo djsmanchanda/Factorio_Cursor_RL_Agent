@@ -15,5 +15,5 @@ def test_matched_reporting_quarantines_tool_failures_and_interruptions():
 
 
 def test_helper_extracts_only_final_text_and_preserves_exact_requested_model():
- assert MODEL=='opencode-go/muse-spark-1.3-contributor'
+ assert MODEL=='opencode/muse-ember-1.1-free'
  assert text_output('{"type":"reasoning","part":{"text":"private"}}\n{"type":"text","part":{"text":"findings"}}')=='findings'
