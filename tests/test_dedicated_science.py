@@ -808,7 +808,7 @@ def test_compact_steel_seed_leaves_live_gear_feedstock_apron_clear(monkeypatch, 
     assert len(surveys) == 4 and surveys[0] > surveys[1] == surveys[3]
 
 
-def test_first_craft_reads_inserter_inlet_delivery_and_output(monkeypatch):
+def test_first_craft_reads_mixed_belt_inlet_delivery_and_output(monkeypatch):
     lua = pytest.importorskip("lupa").LuaRuntime()
     lua.execute("""
         local function inv(items)
@@ -839,9 +839,10 @@ def test_first_craft_reads_inserter_inlet_delivery_and_output(monkeypatch):
                "iron-plate": [8, 0, "east"]}
     row = {"sources": sources, "ports": {"logistic-science-pack": [5, 0, "east"]}}
     targets = [
-        {"p": (1, 0), "up": [(0, 0)]}, {"p": (2, 0), "pick": (1, 0), "drop": (3, 0)},
+        # Wave 4A green science reached both ingredient origins via one arm.
+        {"p": (1, 0), "up": [(0, 0), (8, 0)]}, {"p": (2, 0), "pick": (1, 0), "drop": (3, 0)},
         {"p": (3, 0), "recipe": "inserter"}, {"p": (4, 0), "pick": (3, 0), "drop": (5, 0)},
-        {"p": (7, 0), "pick": (6, 0), "drop": (3, 0)}, {"p": (9, 0), "pick": (8, 0), "drop": (3, 0)},
+        {"p": (7, 0), "pick": (6, 0), "drop": (3, 0)},
     ]
     monkeypatch.setattr(science, "_hardware", lambda *_: targets)
     monkeypatch.setattr(science, "_observe_targets", lambda *_: {"reason": "verified", "crafts": 0})
@@ -884,5 +885,6 @@ def test_first_craft_reads_inserter_inlet_delivery_and_output(monkeypatch):
     )
     assert machine["inlets"]["iron-gear-wheel"]["missing"] == 0
     assert machine["inlets"]["iron-plate"]["input"] == 2
+    assert machine["inlets"]["iron-plate"]["inserter"]["position"] == circuit["inserter"]["position"]
     assert machine["outputs"][0]["destination"]["free_belt_entries"] == 1
     assert flow["outlets"]["logistic-science-pack"]["items"] == 0

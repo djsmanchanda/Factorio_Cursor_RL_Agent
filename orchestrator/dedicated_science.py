@@ -1011,8 +1011,10 @@ def _observe_flow(session, row, item, targets):
             if p in origins:
                 ingredients.add(origins[p])
             todo.extend(upstream.get(p, ()))
-        if len(ingredients) == 1:
-            machines[t["drop"]]["inlets"][ingredients.pop()] = t
+        # A mixed belt can legitimately feed two ingredients through one arm.
+        # The native readback still counts each ingredient independently.
+        for ingredient in ingredients:
+            machines[t["drop"]]["inlets"][ingredient] = t
     result = {"machines": [], "sources": {}, "outlets": {}}
     rows = list(machines.values())
     for offset in range(0, len(rows), 24):

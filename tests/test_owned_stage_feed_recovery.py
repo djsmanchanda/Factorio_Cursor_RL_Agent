@@ -34,21 +34,50 @@ def select(tmp_path, *, belt=True, tick=100, invocations=None, count=2,
 
 
 @pytest.mark.parametrize('belt', [True, False])
-def test_selected_override_survives_shortage_and_journal_reopen(tmp_path, monkeypatch, belt):
-    inv, _, feed, modes = select(tmp_path, belt=belt)
+def test_selected_row_recovers_from_mixed_survey_after_journal_reopen(tmp_path, monkeypatch, belt):
+    # The forced-belt arm reproduces the six-machine Wave 4A row and its
+    # separately owned full-output assembler. The requester arm keeps the
+    # original mode-preservation coverage.
+    count, origin = (6, (-10, 23)) if belt else (2, (-12, 23))
+    inv, _, feed, modes = select(tmp_path, belt=belt, count=count, origin=origin)
     assert recovery._transport_mode(RECIPE, 'copper-plate', 2) == 'logistic'
-    expected = 'steel-chest' if belt else 'requester-chest'
-    monkeypatch.setattr(live_base, 'entity_at', lambda *_: {'name': expected})
-    calls = []
-    monkeypatch.setattr(recovery, 'ensure_ingredient_transport', lambda *a, **kw: calls.append((a, kw)) or 12)
-    monkeypatch.setattr(recovery, '_diagnose_machines', lambda *a, **kw: [])
-    assert recovery.repair_existing_ingredient_transport(object(),
-        SimpleNamespace(operation_invocations=Invocations(tmp_path, 'episode')),
-        'nauvis', 'player', RECIPE, MACHINES, lambda _: SOURCE, lambda _: None)
-    args, kwargs = calls[0]
-    assert args[4:9] == (RECIPE, 'copper-plate', SOURCE, feed, 2)
-    assert kwargs == {'reuse_existing': True, 'mode': modes['copper-plate']}
-    assert len(calls) == 1 and len(list(inv.directory.glob('*.json'))) == 1
+    row = [(origin[0] + 1.5 + 3 * index, 26.5) for index in range(count)]
+    dedicated = (84.5, 28.5)
+    machines = [dedicated, *row]
+    statuses = {dedicated: "full_output", **dict.fromkeys(row, "item_ingredient_shortage")}
+    supply = []
+    routed = []
+    client = object()
+    bridge = SimpleNamespace(operation_invocations=Invocations(tmp_path, "episode"))
+    monkeypatch.setattr(live_base, "entity_statuses", lambda *_: statuses.copy())
+    monkeypatch.setattr(live_base, "nearest_pole_on_other_network", lambda *_: None)
+    prototype = "steel-chest" if belt else "requester-chest"
+    monkeypatch.setattr(live_base, "entity_at", lambda _c, _s, p: {"name": prototype} if p == feed else None)
+    monkeypatch.setattr(ab, "_existing_stage_chests", lambda *_: [])
+    monkeypatch.setattr(ab, "bring_stage_up", lambda *_, **__: None)
+    monkeypatch.setattr(recovery, "ensure_shared_consumer_outlet", lambda *_, **__: None)
+    monkeypatch.setattr(recovery, "ensure_ingredient_transport", lambda *a, **kw: routed.append((a, kw)) or 12)
+    monkeypatch.setattr(ab, "_serve_healthy_line", lambda *a, **kw: (6.5, 31.5))
+
+    def diagnose(_client, _surface, positions, _emit, **kwargs):
+        assert positions == row
+        statuses[row[0]] = "working"
+        return []
+
+    monkeypatch.setattr(recovery, "_diagnose_machines", diagnose)
+    monkeypatch.setattr(ab, "ensure_produced", lambda c, b, s, f, item, *_a, **_kw: supply.append(item) or SOURCE)
+    line = SimpleNamespace(machine_positions=machines, machine_count=len(machines), working_count=0)
+    output = ab._repair_stalled_line(
+        client, bridge, "nauvis", "player", RECIPE, (0, 0), lambda _: None,
+        SimpleNamespace(existing=line), mall_provider=None, upgrade_bootstrap=True,
+    )
+
+    assert output == (6.5, 31.5)
+    assert supply == ["copper-plate"]
+    (args, kwargs), = routed
+    assert args[4:9] == (RECIPE, "copper-plate", SOURCE, feed, len(row))
+    assert kwargs == {"reuse_existing": True, "mode": modes["copper-plate"]}
+    assert len(list(inv.directory.glob("*.json"))) == 1
 
 
 @pytest.mark.parametrize('belt,found', [(True, 'requester-chest'), (True, 'wooden-chest'),
