@@ -268,7 +268,7 @@ def _plan(rows, name):
 
 def owned_extra_poles(state):
     """Power service carried in the district ledger beyond its regular tier."""
-    if not state.owned_actions or state.recipe != "iron-plate":
+    if not state.owned_actions:
         return ()
     ordinary = generate_managed_refinery_plan(
         state.recipe, state.furnace_count, origin_x=state.origin[0], origin_y=state.origin[1],

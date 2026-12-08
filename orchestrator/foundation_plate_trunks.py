@@ -133,10 +133,7 @@ def _district(bridge, surface, force, item):
     return ledger.load(item)
 
 
-def _discover(client, bridge, surface, force, item):
-    district = _district(bridge, surface, force, item)
-    if district is not None:
-        return committed_refinery(district)
+def _discover_imported(client, surface, force, item):
     # An imported C6 can have the finished block before a local district
     # file exists. Require the full template signature and installed provider.
     machine = LINE_RECIPES[item]["machine"]
@@ -168,6 +165,26 @@ def _needs_extend(item, consumer, **details):
         f"{consumer} needs foundation {item} capacity",
         code="needs_extend", state="supply_wait", classification="intended_difficulty",
         details={"extraction": item, "target_item": consumer.split("/", 1)[0], "consumer": consumer, **details},
+    )
+
+
+def _cutover_has_started(bridge, surface, force, state):
+    from orchestrator.operation_invocations import acknowledged_layout
+
+    journal = getattr(bridge, "operation_invocations", None)
+    if journal is None:
+        return False
+    phase_name = f"retire_refinery_cutover_{state.recipe}"
+    # The old provider identifies this tier's cutover. A growth target alone
+    # leaves the standing output usable, even with growth ghosts on the map.
+    return any(
+        (entry["plan"].get("surface"), entry["plan"].get("force")) == (surface, force)
+        and acknowledged_layout(entry["report"])
+        and any(a["action_type"] == "remove_entity" and a["entity"] == "passive-provider-chest"
+                and _position(a) == state.interfaces.provider
+                for phase in entry["plan"]["phases"] if phase["name"] == phase_name
+                for a in phase["actions"])
+        for entry in journal.returned_plans(phase_prefixes=(phase_name,))
     )
 
 
@@ -259,10 +276,17 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
     row = rows.get(item)
     if not build and (row is None or consumer not in row["consumer_ports"]):
         return None
-    state = _discover(client, bridge, surface, force, item)
+    district = _district(bridge, surface, force, item)
+    state = (committed_refinery(district) if district is not None
+             else _discover_imported(client, surface, force, item))
     if state is None:
         if build:
             _needs_extend(item, consumer, reason="foundation_unverified")
+        return None
+    if (district is not None and (district.refinery_growth_target or district.pending_refinery_growth)
+            and _cutover_has_started(bridge, surface, force, state)):
+        if build:
+            _needs_extend(item, consumer, reason="refinery_cutover_pending")
         return None
     source = output_belts(client, surface, force, state)
     if source is None:
@@ -275,9 +299,6 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
     ports = row["consumer_ports"]
     previous = ports.get(consumer)
     if build and (previous is None or rate > previous["rate"]):
-        district = _district(bridge, surface, force, item)
-        if district is not None and (district.refinery_growth_target or district.pending_refinery_growth):
-            _needs_extend(item, consumer, reason="refinery_growth_pending")
         facts = capacity_observations(client, surface, force, {item: state}).get(item)
         if facts is None:
             raise WorkStateSignal(f"{item} connected ore capacity is unverified", code="foundation_capacity_unknown",
@@ -287,9 +308,12 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
         requests = live_base.logistic_request_total(client, surface, force, item)
         mall = min(feeder_rate("fast-inserter"), requests / 60)
         reserved = sum(p["rate"] for k, p in ports.items() if k != consumer)
-        available = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
-        if reserved + mall + rate > available + 1e-9:
+        standing = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
+        shortfall = reserved + mall + rate - standing
+        if shortfall > 1e-9:
             _needs_extend(item, consumer, reason="foundation_plate_capacity",
+                          standing_rate=standing, reserved_rate=reserved, baseline_rate=mall,
+                          required_rate=rate, shortfall_rate=shortfall,
                           required_per_second=rate, reserved_per_second=reserved, mall_per_second=mall,
                           **facts)
         ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}

@@ -795,6 +795,85 @@ def test_blocked_row_builds_parallel_continuation_past_x99_rail_and_extends_inli
         science.decode_science_record(json.dumps(bad_bridge).encode(), "tick2102490")
 
 
+@pytest.mark.parametrize("provider_target, requested_rate", [(0, 9.333333333333334), (10, 10.383333333333333)])
+def test_wave12_circuit_service_sizes_the_consumer_to_the_cable_lane(
+        monkeypatch, tmp_path, graph, provider_target, requested_rate):
+    cable, circuit = "copper-cable", "electronic-circuit"
+    copper_port, iron_port, cable_port = [1.5, 2.5, "east"], [4.5, 5.5, "east"], [7.5, 8.5, "east"]
+    supply = {"packets": [{"count": 6}], "sources": {"copper-plate": copper_port},
+              "ports": {circuit: cable_port, "advanced-circuit": [9.5, 10.5, "east"]}}
+    if provider_target:
+        supply["logistic_target"] = provider_target
+    consumer = {"packets": [{"count": 1}], "sources": {"iron-plate": iron_port, cable: cable_port}, "ports": {}}
+    record = {"rows": {cable: supply, circuit: consumer}}
+    _, demand = science._shared_demand(cable, supply, record, circuit, science._recipe_rate(circuit, 3, cable), provider_target)
+    assert demand == pytest.approx(requested_rate)
+    assert demand > science.ROW_BELT_CAPACITY
+    built = []
+
+    def build(_session, item, row, _sources, _consumers, wanted, _record, **_kwargs):
+        assert item == circuit
+        extra = wanted - sum(packet["count"] for packet in row["packets"])
+        built.append(extra)
+        row["packets"].append({"count": extra})
+
+    session = SimpleNamespace(
+        script_output=tmp_path, episode_id="fixture", client=object(), emit=lambda _: None, reference_point=(0, 0),
+        bridge=SimpleNamespace(export_recipe_catalog=lambda **_: CATALOG), foundation_plate_trunks_enabled=True,
+    )
+    monkeypatch.setattr(science, "_load", lambda _: record)
+    monkeypatch.setattr(science, "_save", lambda *_: None)
+    monkeypatch.setattr(science, "_reconcile", lambda *_: None)
+    monkeypatch.setattr(science, "_observe", lambda *_: {"reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1})
+    monkeypatch.setattr(science, "_build_packet", build)
+    monkeypatch.setattr(science, "_consumer_port", lambda _s, _i, row, _r, product: row["ports"][product])
+    monkeypatch.setattr(science, "_provider_tap", lambda *_: (11.5, 12.5))
+    monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock", lambda _c, _b, _s, _f, part, *_a, **_k: {
+        "copper-plate": copper_port, "iron-plate": iron_port,
+    }[part])
+
+    for _ in range(2):
+        result = science.advance_science_line(session, item=circuit, machines=3, logistic_target=10)
+        assert result["details"]["machines"] == 2
+    assert built == [1]
+    assert supply["science_rates"][circuit] == 6
+    assert sum(supply["science_rates"].values()) + (science.feeder_rate("inserter") if provider_target else 0) <= 7.5
+
+
+def test_wave12_detached_cable_packet_commissions_its_installed_pole_grid(monkeypatch, graph):
+    item = "copper-cable"
+    start, continuation = (83, 25), (103, -6)
+    first, ports, _ = science._row_layout(item, start, 0, 1, {"advanced-circuit"})
+    plan, _, _ = science._row_layout(item, continuation, 0, 5, set(), continuation=True)
+    row = {"origin": list(start), "ports": ports, "packets": [
+        {"count": 1, "plan": first, "ack": science.plan_sha256(first)},
+        {"count": 5, "origin": list(continuation), "plan": plan, "ack": science.plan_sha256(plan)},
+    ]}
+    record = {"rows": {item: row}}
+    session = SimpleNamespace(client=object(), bridge=object(), emit=lambda _: None)
+    grid_power = 0
+    called = []
+    completed = []
+
+    def extend(_client, _bridge, _surface, _force, anchor, _emit, *, reserved_tiles):
+        assert "dedicated_science_copper-cable_1" in completed
+        assert ("medium-electric-pole", anchor) in [(a["entity"], science._position(a)) for a in actions(plan)]
+        assert science._footprint(plan) <= reserved_tiles
+        called.append(anchor)
+
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda _c, _s, _f, keys: dict.fromkeys(keys, "installed"))
+    monkeypatch.setattr(live_base, "network_generation_kw", lambda *_: grid_power)
+    monkeypatch.setattr(science, "active_material_ledger", lambda: SimpleNamespace(complete=completed.append))
+    monkeypatch.setattr(science, "extend_power", extend)
+    with pytest.raises(WorkStateSignal) as waiting:
+        science._reconcile(session, item, row, record)
+    assert waiting.value.code == "dedicated_science_power"
+    assert called == [(103.5, -4.5)]
+    grid_power = 10000
+    science._reconcile(session, item, row, record)
+    assert len(called) == 1
+
+
 def test_dedicated_expansion_apron_reservation_and_packet_cap_twelve(monkeypatch, tmp_path, graph):
     # Future expansion apron reserves 4 eastward slices for existing rows when routing later rows.
     item = "iron-gear-wheel"

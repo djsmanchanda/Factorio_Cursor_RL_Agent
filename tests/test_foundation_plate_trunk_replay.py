@@ -15,6 +15,7 @@ from orchestrator.work_state import WorkStateSignal
 from planners.plan_validation import actions, validate_build_plan
 from planners.smelter_block import (
     generate_managed_refinery_extension_plan, generate_managed_refinery_plan, refinery_interfaces,
+    split_managed_refinery_extension_plan,
 )
 from training.laya_ops_runner import compile_options
 
@@ -60,6 +61,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(live_base, "entity_signatures_at", signatures)
     monkeypatch.setattr(live_base, "construction_entity_states", states)
     monkeypatch.setattr(live_base, "logistic_request_total", lambda *_: 60)
+    monkeypatch.setattr(live_base, "cutover_service_poles", lambda *_: set())
     monkeypatch.setattr(capacity, "connected_ore", lambda _c, _s, _f, req: {item: (24, 12.0) for item in req})
     monkeypatch.setattr(trunks, "_verify_flow", lambda _c, _s, _f, _i, edges: all(
         p in placed for edge in edges for p in edge))
@@ -101,6 +103,72 @@ def _ensure(world, item, consumer, rate, *, shared):
     pytest.fail("funded trunk construction never reconciled")
 
 
+@pytest.mark.parametrize("standing,target", [(6, 12), (12, 18)])
+def test_wave12_gear_tap_uses_standing_capacity_with_bound_growth(world, standing, target):
+    item = "iron-plate"
+    origin = (95., 8.)
+    world.foundation(item, origin, owned=True)
+    if standing != 6:
+        delta = generate_managed_refinery_extension_plan(
+            item, 6, standing, origin_x=origin[0], origin_y=origin[1], current_variant="basic",
+        )
+        world.sync(delta)
+        plan = generate_managed_refinery_plan(item, standing, origin_x=origin[0], origin_y=origin[1], variant="basic")
+        provider = refinery_interfaces(standing, origin_x=origin[0], origin_y=origin[1], variant="basic").provider
+        world.ledger.update_replacement(item, replacement_provider=provider, replacement_furnaces=standing,
+                                        replacement_actions=tuple(actions(plan)))
+    world.ledger.bind_ordinary_refinery_growth(item, target)
+
+    gear = _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    assert world.ledger.load(item).refinery_growth_target == target
+    assert science_feedstocks.science_feedstock_endpoint(
+        world.client, world.bridge, SURFACE, FORCE, item, source_key="iron-gear-wheel",
+    ) == gear
+    with pytest.raises(WorkStateSignal) as refused:
+        _ensure(world, item, "electronic-circuit", 5, shared=False)
+    assert refused.value.code == "needs_extend"
+    details = refused.value.details
+    assert details["standing_rate"] == standing * .625
+    assert details["reserved_rate"] == 2
+    assert details["baseline_rate"] == 1
+    assert details["required_rate"] == 5
+    assert details["shortfall_rate"] == 8 - standing * .625
+
+
+def test_wave12_trunk_does_not_restore_belt_retired_by_acknowledged_cutover(world):
+    item = "iron-plate"
+    geometry = {"origin_x": 95., "origin_y": 8., "variant": "basic"}
+    world.foundation(item, (95., 8.), owned=True)
+    old_plan = generate_managed_refinery_plan(item, 12, **geometry)
+    world.sync(generate_managed_refinery_extension_plan(item, 6, 12, origin_x=95., origin_y=8., current_variant="basic"))
+    world.ledger.update_replacement(item, replacement_provider=refinery_interfaces(12, **geometry).provider,
+                                    replacement_furnaces=12, replacement_actions=tuple(actions(old_plan)))
+    outlet = _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    state = capacity.committed_refinery(world.ledger.load(item))
+    delta = generate_managed_refinery_extension_plan(item, 12, 18, origin_x=95., origin_y=8., current_variant="basic")
+    _, delta = trunks.amend_refinery_delta(world.bridge, SURFACE, FORCE, state, 18, delta)
+    delta.update(surface=SURFACE, force=FORCE)
+    growth, cutover = split_managed_refinery_extension_plan(delta, item)
+    world.ledger.bind_ordinary_refinery_growth(item, 18)
+    world.sync(growth)
+    world.sync(cutover)
+    assert (132.5, 20.5) not in world.placed
+    assert world.placed[(132.5, 20.)]["entity"] == "splitter"
+    receipts = [{"plan": cutover, "report": {"ok": True, "tick": 750311, "failed_placements": 0, "recipe_failures": 0}}]
+    world.bridge.operation_invocations = SimpleNamespace(returned_plans=lambda **_: receipts)
+    before = len(world.sent)
+    with pytest.raises(WorkStateSignal) as refused:
+        _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    assert refused.value.code == "needs_extend"
+    assert refused.value.details["reason"] == "refinery_cutover_pending"
+    assert len(world.sent) == before
+    new_plan = generate_managed_refinery_plan(item, 18, **geometry)
+    world.ledger.update_replacement(item, replacement_provider=refinery_interfaces(18, **geometry).provider,
+                                    replacement_furnaces=18, replacement_actions=tuple(actions(new_plan)))
+    assert _ensure(world, item, "iron-gear-wheel", 2, shared=False) == outlet
+    assert len(world.sent) == before
+
+
 @pytest.mark.parametrize("item,shared,variant,mirror", [
     ("iron-plate", False, "basic", False),
     ("copper-plate", True, "standard", True),
@@ -134,7 +202,7 @@ def test_c6_native_layout_adoption_reserves_named_ports_and_returns_typed_shorta
     assert len(world.sent) == count
     assert all(a["entity"] not in {"electric-mining-drill", "electric-furnace"}
                for _, plan in world.sent for a in actions(plan))
-    state = trunks._discover(world.client, world.bridge, SURFACE, FORCE, item)
+    state = trunks._discover_imported(world.client, SURFACE, FORCE, item)
     growth = generate_managed_refinery_extension_plan(
         item, 6, 12, origin_x=state.origin[0], origin_y=state.origin[1],
         current_variant=variant, vertical_mirror=mirror,
@@ -234,6 +302,47 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
     assert initial_provider not in world.placed
     assert stages == ["grow", "cutover"] * 3
     assert all(a["entity"] != "electric-mining-drill" for _, plan in world.sent for a in actions(plan))
+
+
+def test_wave12_cutover_keeps_the_service_pole_after_retry(world, monkeypatch):
+    item = "iron-plate"
+    old_pole = (107.5, 23.5)
+    world.foundation(item, (95., 8.), owned=True)
+    world.ledger.bind_ordinary_refinery_growth(item, 12)
+    old_state = capacity.committed_refinery(world.ledger.load(item))
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_plate_expansion_foundation", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_prepare_replacement_services", lambda *_: None)
+    monkeypatch.setattr(builder, "assert_affordable", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_bring_modular_refinery_up", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_wait_for_ghosts", lambda *_: 0)
+    monkeypatch.setattr(live_base, "cutover_service_poles", lambda *_: {old_pole})
+    receipts = []
+    world.bridge.operation_invocations = SimpleNamespace(returned_plans=lambda **_: receipts)
+
+    def submit(*args, **kwargs):
+        world.submit(*args, **kwargs)
+        plan, name = args[3:5]
+        if name == "cutover_iron-plate_refinery_output":
+            assert not any(trunks._position(a) == old_pole for a in actions(plan))
+            receipts.append({"plan": plan, "report": {
+                "ok": True, "tick": 748705, "failed_placements": 0, "recipe_failures": 0,
+            }})
+
+    monkeypatch.setattr(builder, "_submit", submit)
+    installed = builder._refinery_cutover_installed
+    monkeypatch.setattr(builder, "_refinery_cutover_installed", lambda *_: False)
+    args = (world.client, world.bridge, SURFACE, FORCE, item, old_state, 12, old_state.interfaces.ore_inputs[0], lambda _: None)
+    with pytest.raises(WorkStateSignal, match="cutover awaits"):
+        builder._extend_plate_smelter(*args)
+    assert world.placed[old_pole]["entity"] == "medium-electric-pole"
+    assert world.ledger.load(item).replacement_furnaces == 6
+    monkeypatch.setattr(builder, "_refinery_cutover_installed", installed)
+    assert builder._extend_plate_smelter(*args) == (122.5, 22.5)
+    committed = capacity.committed_refinery(world.ledger.load(item))
+    assert committed.furnace_count == 12
+    assert [trunks._position(a) for a in builder.owned_extra_poles(committed)] == [old_pole]
+    assert len(receipts) == 1
 
 
 def test_capacity_stays_on_satisfied_laya_board_and_rejects_undersized_c2():

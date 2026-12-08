@@ -1496,6 +1496,18 @@ def _reconcile(session, item, row, record):
         ledger = active_material_ledger()
         if ledger is not None:
             ledger.complete(owner)
+        if "origin" in packet:
+            # The belt bridges on a detached continuation carry no power.
+            # Connect its installed pole grid before commissioning the row.
+            anchor = next(_position(a) for a in actions(plan) if a["entity"] == "medium-electric-pole")
+            if not live_base.network_generation_kw(session.client, SURFACE, FORCE, anchor):
+                extend_power(
+                    session.client, session.bridge, SURFACE, FORCE, anchor, session.emit,
+                    reserved_tiles=reserved | _district_reserved_tiles(session.bridge)
+                    | {tile for a in _claimed_actions(record) for tile in entity_footprint_tiles(a)},
+                )
+                if not live_base.network_generation_kw(session.client, SURFACE, FORCE, anchor):
+                    _wait("dedicated_science_power", item, "power_wait", owner=owner, position=anchor)
     for consumer, branch in row.get("branches", {}).items():
         _reconcile_branch(session, item, row, record, consumer, branch)
 
@@ -1533,6 +1545,14 @@ def _shared_demand(item, row, record, consumer, rate, mall):
     if consumer is not None and rate is not None:
         rates[consumer] = max(rates.get(consumer, 0), rate)
     return rates, sum(rates.values()) + (feeder_rate("inserter") if mall else 0)
+
+
+def _shared_input_machine_limit(product, part, record):
+    source = record["rows"].get(part)
+    rates, demand = _shared_demand(part, source, record, None, None, (source or {}).get("logistic_target"))
+    other_draw = demand - rates.get(product, 0)
+    per_machine = _recipe_rate(product, 1, part)
+    return math.floor((ROW_BELT_CAPACITY - other_draw + 1e-9) / per_machine)
 
 
 def _logistic_geometry(row, side):
@@ -1702,13 +1722,29 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             requested = max(previous_count, requested)
             use_trunks = getattr(session, "foundation_plate_trunks_enabled", False)
             rates = None
+            required = 0
             target = logistic_target if product == item else None
             if use_trunks and product in SHARED_INTERMEDIATES:
                 target = max(target or 0, (row or {}).get("logistic_target", 0))
                 rates, required = _shared_demand(product, row, record, consumer, demand_rate, target)
-                if required > ROW_BELT_CAPACITY or required > _recipe_rate(product, 256):
+                if required > ROW_BELT_CAPACITY + 1e-9 or required > _recipe_rate(product, 256):
                     _wait("dedicated_science_capacity", product, "supply_wait", required_per_second=required)
-                requested = max(requested, math.ceil(required / _recipe_rate(product, 1) - 1e-9))
+                per_machine = _recipe_rate(product, 1)
+                useful = math.ceil(ROW_BELT_CAPACITY / per_machine - 1e-9)
+                requested = max(previous_count, min(requested, useful), math.ceil(required / per_machine - 1e-9))
+            if use_trunks:
+                for part in spec["ingredients"]:
+                    if part not in SHARED_INTERMEDIATES:
+                        continue
+                    limit = _shared_input_machine_limit(product, part, record)
+                    minimum = max(previous_count, 1, math.ceil(required / _recipe_rate(product, 1) - 1e-9))
+                    if limit < minimum:
+                        upstream = record["rows"].get(part)
+                        _, demand = _shared_demand(part, upstream, record, product,
+                                                   _recipe_rate(product, minimum, part),
+                                                   (upstream or {}).get("logistic_target"))
+                        _wait("dedicated_science_capacity", part, "supply_wait", required_per_second=demand)
+                    requested = min(requested, limit)
             # Request only the active packet's inputs so construction can advance in bounded steps.
             supplied_machines = min(requested, previous_count + DEDICATED_PACKET_MAX)
             sources = {}
