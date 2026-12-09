@@ -1406,3 +1406,40 @@ Wave 18 (`65c7ab19`) remains the live cohort: `owned_mall_resume_wait` fell
 27 -> 0, `producing` 167 -> 87, `mall_loan_input_unavailable` 72 -> 42, and both
 sampled jobs produced Muse Ember helper findings under the cohort's own
 `laya_helper_runs/`. No job progressed past red science.
+
+### 2026-12-09 06:40 IST — Wave 20 queued behind Wave 19 (6f07dc61)
+
+Cohort `laya-miniship-2126-c6-seq-shared-w20-12-20261209`, unit
+`laya-miniship-2126-c6-seq-shared-w20-12-20261209.service`, frozen `6f07dc61`,
+`after: laya-miniship-2126-c6-seq-shared-w19-12-20261209`, deadline
+2026-12-09 12:00 IST, same C6 checkpoint, seeds, 6x speed and 1M ticks.
+Helper sample: `C6-seq_shared-s99605` and `C6-seq_shared-s99607`.
+
+Wave 20 verifies six changes, each with a falsifiable live signal:
+1. Typed faults attach to the attempted option, so a repeated
+   `infrastructure_collision` with unchanged stock, allocation and site sets the
+   unchanged-failure fact and the existing `mission.ops-no-blind-retry` rule
+   fires. Signal: identical collisions before an alternate or wait fall from
+   19 to <= 3.
+2. Steel checks its full footprint against live occupancy and reservations
+   before funding, and a blocked site with no legal alternate returns
+   `details.cause = "no_alternate_site"`.
+3. The board reports outlet delivery separately from installed capacity.
+   Signal: copper plate reports a delivery shortfall whenever measured delivery
+   is below 10% of demand.
+4. The lab grid reserves each of its twelve lane entrances and the upstream
+   tile. Signal: a validated green route, green and red in the same lab, and
+   continued red delivery. An already-installed belt on a lane predecessor
+   still blocks that lane, so this cannot rescue an existing world.
+5. Loan refusals name the ownership case, and donor probes report the candidate
+   and first rejected guard. Signal: a named ownership refusal followed by a
+   donor check once exclusive; a positive donor count followed by a reclaim
+   receipt and an advancing receiver craft.
+6. A blocked steel site offers an alternate `steel_site` parameter.
+   Signal: an attempt with a different `steel_site`, then steel past 5/10 rungs
+   or pumpjack stock 1.
+
+Wave 19 (`59286b7f`) remains the live cohort. Its audit corrected an earlier
+misread: the first lab IS built in every started job (eight in Wave 18, six in
+Wave 19) and red reaches it; "0 entities" was only the placement
+acknowledgement. The green route was the real gap.
