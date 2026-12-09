@@ -3266,6 +3266,7 @@ class LoanCellIdentity:
     group: str
     machine_unit: int | None = None
     requester_unit: int | None = None
+    provider_unit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -3278,7 +3279,7 @@ class LoanInputDonor:
 
 
 def _loan_cell_scope_lua(
-    surface: str, force: str, cell: LoanCellIdentity, counter: int | None, *, donor_probe: bool = False,
+    surface: str, force: str, cell: LoanCellIdentity, counter: int | None, *, diagnostic: bool = False,
 ) -> str:
     """Bind every observation or move to the exact current recipe and requester tag."""
     def at(position: Point, name: str) -> str:
@@ -3286,20 +3287,30 @@ def _loan_cell_scope_lua(
                 f"radius=0.01,name={lua_string(name)},force=f,limit=1}}[1]")
 
     return (
-        f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+        ("local function unknown(reason) if receipt then receipt.reason=reason end end;"
+         if diagnostic else "local function unknown() rcon.print('UNKNOWN') end;")
+        + f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+        "if not s or not f then return unknown('surface_or_force_missing') end;"
         f"local m={at(cell.machine, cell.machine_name)};local c={at(cell.requester, 'requester-chest')};"
         f"local p={at(cell.provider, 'passive-provider-chest')};local group={lua_string(cell.group)};"
-        + ("local function unknown(reason) if receipt then receipt.reason=reason end end;"
-           if donor_probe else "local function unknown() rcon.print('UNKNOWN') end;")
+        + ("if receipt then receipt.machine_unit=m and m.unit_number;"
+           "receipt.requester_unit=c and c.unit_number;receipt.provider_unit=p and p.unit_number end;"
+           if diagnostic else "")
         + "if not m or not c or not p or not m.unit_number or not c.unit_number "
         "then return unknown('cell_identity_missing') end;"
         + (f"if m.unit_number~={cell.machine_unit} then return unknown('machine_identity_changed') end;"
            if cell.machine_unit else "")
         + (f"if c.unit_number~={cell.requester_unit} then return unknown('requester_identity_changed') end;"
            if cell.requester_unit else "")
-        + f"local recipe=m.get_recipe();if not recipe or recipe.name~={lua_string(cell.recipe)} "
+        + (f"if p.unit_number~={cell.provider_unit} then return unknown('provider_identity_changed') end;"
+           if cell.provider_unit else "")
+        + "local recipe=m.get_recipe();"
+        + ("if receipt then receipt.recipe=recipe and recipe.name end;" if diagnostic else "")
+        + f"if not recipe or recipe.name~={lua_string(cell.recipe)} "
         "then return unknown('recipe_changed') end;"
-        + (f"if m.products_finished~={counter} then return unknown('craft_counter_changed') end;"
+        + "local products_finished=m.products_finished;"
+        + ("if receipt then receipt.products_finished=products_finished end;" if diagnostic else "")
+        + (f"if products_finished~={counter} then return unknown('craft_counter_changed') end;"
            if counter is not None else "")
         + "local sections=c.get_logistic_sections();if not sections then return unknown('request_sections_missing') end;"
         "local groups={};local owned=0;local owned_section;local own_items,other_items,own_min={},{},{};"
@@ -3372,7 +3383,7 @@ _LOAN_MACHINE_STATUS_LUA = (
 
 def _loan_donor_source_lua(surface: str, force: str, donor: LoanInputDonor, item: str) -> str:
     """Check that a donor still lacks another ingredient and can spare the requested input."""
-    return _loan_cell_scope_lua(surface, force, donor.cell, donor.counter, donor_probe=True) + (
+    return _loan_cell_scope_lua(surface, force, donor.cell, donor.counter, diagnostic=True) + (
         f"local item,blocked={lua_string(item)},{lua_string(donor.blocked_item)};"
         "local requester=ci.get_item_count(item);local input=mi.get_item_count(item);"
         "local blocked_local=ci.get_item_count(blocked)+mi.get_item_count(blocked)+(feeding[blocked] or 0);"
@@ -3430,13 +3441,23 @@ def loan_donor_input_count(client: RconClient, surface: str, force: str, donor: 
     }
 
 
+class LoanCellScopeRefused(TelemetryError):
+    """The first failed guard from a native loan cell observation."""
+
+    def __init__(self, receipt: dict) -> None:
+        super().__init__(receipt["reason"])
+        self.receipt = receipt
+
+
 def observe_loan_cell(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
     counter: int, items: Sequence[str], *, across_networks: bool = False,
-) -> dict | None:
+) -> dict:
     """Read cell WIP and force-owned stock at one tick without counting requests as cargo."""
     literal = ",".join(lua_string(item) for item in dict.fromkeys(items))
-    lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
+    lua = "local receipt={tick=game.tick};local function observe(receipt) " + (
+        _loan_cell_scope_lua(surface, force, cell, counter, diagnostic=True)
+    ) + (
         (_LOAN_FORCE_PICKUPS_LUA if across_networks else "") +
         _LOAN_MACHINE_STATUS_LUA +
         "local b=m.get_control_behavior();local gate=nil;"
@@ -3445,7 +3466,8 @@ def observe_loan_cell(
         "local con=rule and (rule.condition or rule);local sig=con and con.first_signal;"
         "if sig and (not sig.type or sig.type=='item') and (not sig.quality or sig.quality=='normal') "
         "and not con.second_signal then gate={signal=sig.name,comparator=con.comparator,constant=con.constant} end end;"
-        "local result={tick=game.tick,machine_unit=m.unit_number,requester_unit=c.unit_number,"
+        "local result={tick=receipt.tick,machine_unit=m.unit_number,requester_unit=c.unit_number,"
+        "provider_unit=p.unit_number,products_finished=products_finished,"
         "groups=groups,status=status,gate=gate,network_id=net and net.network_id,"
         "crafting=(m.crafting_progress>0),items={}};"
         "if b then result.circuit_enabled=b.circuit_enable_disable end;"
@@ -3471,18 +3493,39 @@ def observe_loan_cell(
         "local row=result.items[name];if row then row.aggregate=row.aggregate+count;"
         "if free then row.transferable=row.transferable+count;"
         "if pickups then row.source_free=row.source_free+math.max(0,count-(reserved[name] or 0)) end end end end end end;"
-        "rcon.print(helpers.table_to_json(result))"
+        "return result end;rcon.print(helpers.table_to_json(observe(receipt) or receipt))"
     )
-    raw = _sc(client, lua)
-    if raw == "UNKNOWN":
-        return None
-    result = json.loads(raw)
+    result = _diagnostic_json(_sc(client, lua))
+    if isinstance(result, dict) and "reason" in result:
+        if (
+            result["reason"] not in (
+                "surface_or_force_missing", "cell_identity_missing", "machine_identity_changed",
+                "requester_identity_changed", "provider_identity_changed", "recipe_changed",
+                "craft_counter_changed", "request_sections_missing", "owned_request_section_changed",
+                "cell_inventory_missing",
+            )
+            or type(result.get("tick")) is not int or result["tick"] < 0
+            or any(key in result and (type(result[key]) is not int or result[key] < 1)
+                   for key in ("machine_unit", "requester_unit", "provider_unit"))
+            or ("recipe" in result and not isinstance(result["recipe"], str))
+            or ("products_finished" in result
+                and (type(result["products_finished"]) is not int or result["products_finished"] < 0))
+        ):
+            raise TelemetryError("malformed loan cell scope refusal")
+        raise LoanCellScopeRefused(result)
     if (
         not isinstance(result, dict) or not isinstance(result.get("items"), dict)
         or set(result["items"]) != set(items) or not isinstance(result.get("groups"), list)
         or cell.group not in result["groups"] or type(result.get("crafting")) is not bool
         or not isinstance(result.get("status"), str)
-        or any(type(result.get(field)) is not int for field in ("tick", "machine_unit", "requester_unit"))
+        or type(result.get("tick")) is not int or result["tick"] < 0
+        or any(type(result.get(field)) is not int or result[field] < 1
+               or (expected is not None and result[field] != expected)
+               for field, expected in (("machine_unit", cell.machine_unit), ("requester_unit", cell.requester_unit)))
+        or ("provider_unit" in result
+            and (type(result["provider_unit"]) is not int or result["provider_unit"] < 1))
+        or (cell.provider_unit is not None and result.get("provider_unit") != cell.provider_unit)
+        or type(result.get("products_finished")) is not int or result["products_finished"] != counter
     ):
         raise TelemetryError("incomplete scoped loan inventory")
     counts = ("aggregate", "transferable", "source_free", "requester", "assembler_input", "feeding",

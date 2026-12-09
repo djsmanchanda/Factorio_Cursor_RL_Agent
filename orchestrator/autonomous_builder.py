@@ -8880,20 +8880,57 @@ def _loan_stock_blocker(loan, surface, force, code, problem, **facts):
     )
 
 
-def _scoped_loan_inventory(client, surface, force, loan, counter, items):
-    try:
-        snapshot = live_base.observe_loan_cell(
-            client, surface, force, _loan_cell_identity(loan), counter, items,
-        )
-    except (OSError, RuntimeError, ValueError):
-        snapshot = None
-    if snapshot is None:
-        raise _loan_stock_blocker(
-            loan, surface, force, "mall_loan_scope_unverified",
-            "requester identity, recipe generation or current inventory could not be verified",
-            counter=counter, items=list(items),
-        )
-    return snapshot
+def _scoped_loan_inventory(client, surface, force, loan, counter, items, *, recheck_on_progress=None):
+    cell = _loan_cell_identity(loan)
+    expected_counter = counter
+    first_refusal = None
+    for attempt in range(2):
+        try:
+            snapshot = live_base.observe_loan_cell(client, surface, force, cell, expected_counter, items)
+        except live_base.LoanCellScopeRefused as error:
+            refusal = error.receipt
+            observed_counter = refusal.get("products_finished")
+            if (
+                recheck_on_progress is not None and attempt == 0
+                and refusal["reason"] == "craft_counter_changed"
+                and observed_counter is not None and observed_counter > counter
+                and cell.machine_unit is not None and cell.requester_unit is not None
+                and refusal.get("machine_unit") == cell.machine_unit
+                and refusal.get("requester_unit") == cell.requester_unit
+                and refusal.get("provider_unit") is not None
+                and refusal.get("recipe") == cell.recipe
+            ):
+                # Recheck every guard with the new counter, including the same provider.
+                first_refusal = refusal
+                expected_counter = observed_counter
+                cell = replace(cell, provider_unit=refusal["provider_unit"])
+                continue
+        except (OSError, RuntimeError, ValueError) as error:
+            refusal = {
+                "reason": "invalid_readback" if isinstance(error, (live_base.TelemetryError, ValueError))
+                else "readback_unavailable",
+                "error_type": type(error).__name__,
+            }
+        else:
+            if first_refusal is None:
+                return snapshot
+            if snapshot["tick"] >= first_refusal["tick"]:
+                recheck_on_progress(
+                    f"  LOAN SCOPE RECHECK: {cell.recipe} at {cell.machine} "
+                    f"counter {counter} -> {expected_counter}, ticks {first_refusal['tick']} -> {snapshot['tick']}, "
+                    f"units {cell.machine_unit}/{cell.requester_unit}/{cell.provider_unit}, group {cell.group}"
+                )
+                return snapshot
+            refusal = {"reason": "scope_tick_regressed", "tick": snapshot["tick"]}
+        break
+    raise _loan_stock_blocker(
+        loan, surface, force, "mall_loan_scope_unverified",
+        f"scoped inventory could not be verified ({refusal['reason']})",
+        counter=counter, items=list(items), provider=list(cell.provider),
+        expected_machine_unit=cell.machine_unit, expected_requester_unit=cell.requester_unit,
+        scope_refusal=first_refusal or refusal,
+        **({"scope_recheck": refusal} if first_refusal is not None else {}),
+    )
 
 
 def _starved_loan_inputs(client, surface, force, loan, recipe, counter):
@@ -9089,10 +9126,11 @@ def _reconcile_starved_loan(
     spec = LINE_RECIPES[step.recipe]
     amounts = dict(zip(spec["ingredients"], spec["amounts"], strict=True))
     snapshot = _scoped_loan_inventory(
-        client, surface, force, loan, counter, [*amounts, loan.target_item],
+        client, surface, force, loan, counter, [*amounts, loan.target_item], recheck_on_progress=emit,
     )
     if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
         return None
+    counter = snapshot["products_finished"]
     crafts_done = counter - loan.step_baseline_finished
     remaining = loan.step_required_crafts - crafts_done
     if remaining <= 0:
@@ -9101,7 +9139,7 @@ def _reconcile_starved_loan(
     stock = {**transferable, **{item: row["transferable"] for item, row in items.items()}}
     allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
     cell = replace(_loan_cell_identity(loan), machine_unit=snapshot["machine_unit"],
-                   requester_unit=snapshot["requester_unit"])
+                   requester_unit=snapshot["requester_unit"], provider_unit=snapshot.get("provider_unit"))
     short = {}
     moved_total = 0
     for item, amount in amounts.items():
@@ -9214,15 +9252,17 @@ def _reconcile_starved_loan(
     )
 
 
-def _reconcile_finished_loan(client, surface, force, loan, counter, transferable):
+def _reconcile_finished_loan(client, surface, force, loan, counter, transferable, emit):
     """Protect the final generation until its output supports an owned handoff."""
-    snapshot = _scoped_loan_inventory(client, surface, force, loan, counter, [loan.target_item])
+    snapshot = _scoped_loan_inventory(
+        client, surface, force, loan, counter, [loan.target_item], recheck_on_progress=emit,
+    )
     output = snapshot["items"][loan.target_item]
     stock = {**transferable, loan.target_item: output["transferable"]}
     allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
     entitled = allocatable.get(loan.target_item, 0)
     if entitled >= loan.target_count:
-        return entitled
+        return entitled, snapshot["products_finished"]
     output = {**output, "allocatable": entitled, "protected": protected.get(loan.target_item, 0)}
     pending = output["assembler_output"] + output["output_hand"] + output["provider"]
     raise _loan_stock_blocker(
@@ -9231,7 +9271,8 @@ def _reconcile_finished_loan(client, surface, force, loan, counter, transferable
         "completed output is still in the cell or its provider" if pending else
         "completed output lacks an owned stock, transit, consumption or placement receipt",
         tick=snapshot["tick"], machine_unit=snapshot["machine_unit"], requester_unit=snapshot["requester_unit"],
-        crafts_done=counter - loan.step_baseline_finished, required=loan.target_count, output=output,
+        crafts_done=snapshot["products_finished"] - loan.step_baseline_finished,
+        required=loan.target_count, output=output,
     )
 
 
@@ -9400,7 +9441,9 @@ def _advance_bootstrap_loan(
             loan.step_recipe == loan.target_item
             and products_finished - loan.step_baseline_finished >= loan.step_required_crafts
         ):
-            entitled = _reconcile_finished_loan(client, surface, force, loan, products_finished, spendable)
+            entitled, products_finished = _reconcile_finished_loan(
+                client, surface, force, loan, products_finished, spendable, emit,
+            )
             usable[loan.target_item] = entitled
     if spendable is not None:
         # A missing key means zero spendable units: transferable reports omit
