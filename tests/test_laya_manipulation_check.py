@@ -9,9 +9,7 @@ from tools import laya_manipulation_check as check
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
 from tools.laya_checkpoint_regression import report
-from tests.test_laya_regression_scheduler import frozen_suite
-
-pytestmark = pytest.mark.fast
+from tests.support.laya_campaign import frozen_suite
 
 CABLE = 'op.production_service.copper-cable'
 OPS_SOURCE = {'training/laya_ops_fixture.py':
@@ -26,6 +24,7 @@ def record(chosen='op.wait', ok=False, offered=(), rules=(), stock=None):
     return row
 
 
+@pytest.mark.fast
 def test_each_form_counts_only_its_exposure():
     rows = [record(CABLE, ok=False, rules=['mission.serve-bottleneck'], stock={'long-handed-inserter': 5}),
             record(CABLE, ok=True, stock={'long-handed-inserter': 30}),

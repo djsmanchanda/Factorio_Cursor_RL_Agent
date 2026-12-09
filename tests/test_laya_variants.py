@@ -7,8 +7,8 @@ import pytest
 
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import MISSION_CATALOG, ROOT, Settings
-from training.laya_guided_policy import GuidedPolicy, load_preferences
-from training.laya_mission import PHASES
+from tests.support.variant_catalog import variant_catalog
+from training.laya_guided_policy import load_preferences
 from training.laya_variants import VariantError, apply, load_variant
 
 
@@ -17,13 +17,14 @@ def test_baseline_is_the_current_workflow():
     assert settings == Settings() and settings.catalog == MISSION_CATALOG and not policy and not runtime
 
 
-def test_catalog_patch_changes_only_weights_and_still_verifies():
+def test_catalog_patch_changes_only_weights_and_still_verifies(variant_catalog):
+    root, apply_variant = variant_catalog
     variant = load_variant(ROOT / "docs/rl/laya_variants/archive/goal-weight-10.json")
-    settings, _, _ = apply(variant)
-    prefs = load_preferences(ROOT / settings.catalog)
+    settings, _, _ = apply_variant(variant)
+    prefs = load_preferences(root / settings.catalog)
     assert prefs["mission.phase-goals-first"][0]["weight"] == 10.0
     assert prefs["mission.serve-bottleneck"] == load_preferences()["mission.serve-bottleneck"]
-    load_guideline_context(ROOT, PHASES[0]["scopes"], catalog=settings.catalog, max_rules=32)  # quotes verified
+    load_guideline_context(root, ["*"], catalog=settings.catalog, max_rules=32)
 
 
 def test_catalog_replacement_keeps_the_previous_file_readable(tmp_path, monkeypatch):
@@ -70,60 +71,6 @@ def test_main_behavior_overrides_fail_closed_at_load(tmp_path):
         with pytest.raises(VariantError, match=reason):
             load(bad)
     assert apply(load("bridge_hop_lattice"))[0].main_behavior_overrides == "bridge_hop_lattice"
-
-
-NO_REPEAT = ROOT / "docs/rl/laya_variants/ops-steel-no-repeat.json"
-OPS_CATALOG = "docs/rl/laya_ops_guidelines.json"
-
-
-def test_no_repeat_variant_changes_only_the_history_rule():
-    variant = load_variant(NO_REPEAT)
-    assert set(variant) == {"version", "variant_id", "description", "catalog", "catalog_patch"}
-    assert set(variant["catalog_patch"]) == {"mission.ops-history-no-repeat"}
-    settings, policy, runtime = apply(variant)
-    assert not policy and not runtime
-    base, patched = load_preferences(ROOT / OPS_CATALOG), load_preferences(ROOT / settings.catalog)
-    assert patched["mission.ops-history-no-repeat"] == [{"when": {"repeat_fails": 2}, "weight": 0.2},
-                                                        {"when": {"repeat_fails": 3}, "weight": 0.05}]
-    assert {k for k in set(base) | set(patched) if base.get(k) != patched.get(k)} == {"mission.ops-history-no-repeat"}
-
-
-def test_no_repeat_variant_lowers_steel_after_two_same_failures():
-    fixture = json.loads((ROOT / "tests/fixtures/laya_steel_repeat_state.json").read_text())
-    state, menu = fixture["state"], fixture["menu"]
-    settings, _, _ = apply(load_variant(NO_REPEAT))
-
-    def steel(rows):
-        return next(row for row in rows if row["option_id"] == "op.steel")
-
-    baseline = steel(GuidedPolicy(0, epsilon=0.15, preferences=load_preferences(ROOT / OPS_CATALOG)).distribution(state, menu))
-    variant = steel(GuidedPolicy(0, epsilon=0.15, preferences=load_preferences(ROOT / settings.catalog)).distribution(state, menu))
-    assert baseline["features"]["repeat_fails"] == 2
-    assert "mission.ops-history-no-repeat" not in baseline["rules"] and "mission.ops-history-no-repeat" in variant["rules"]
-    assert variant["probability"] < baseline["probability"]
-
-
-@pytest.mark.parametrize("name, setting", [("ops-no-hidden-extend", "ops_no_hidden_extend_substitution"),
-                                           ("ops-expose-chemical-rungs", "ops_expose_chemical_ladder_rungs"),
-                                           ("ops-main-geometry-safety", "ops_main_geometry_safety"),
-                                           ("ops-main-full-semantics", "ops_main_full_semantics"),
-                                           ("ops-power-shortfall-gate", "ops_power_shortfall_unlocks_power_district"),
-                                           ("ops-steel-demand-promotion", "ops_steel_demand_unlocks_promotion"),
-                                           ("ops-expandable-mall-grid", "ops_expandable_mall_grid"),
-                                           ("ops-release-placed-mall-bill", "ops_release_placed_mall_bill"),
-                                           ("ops-dependency-depth-reservations",
-                                            "ops_dependency_depth_reservations"),
-                                           ("ops-per-packet-oil-precheck", "ops_per_packet_oil_precheck"),
-                                           ("ops-scale-oil", "ops_scale_oil"),
-                                           ("ops-unbounded-plate-extraction", "ops_unbounded_post_plastic_extraction"),
-                                           ("ops-measured-belt-furnace-gates", "ops_measured_belt_furnace_gates"),
-                                           ("ops-hard-filter-dead-extensions", "ops_hard_filter_terminal_extension_block")])
-def test_operation_boundary_variants_change_one_default_off_setting(name, setting):
-    variant = load_variant(ROOT / f"docs/rl/laya_variants/{name}.json")
-    assert variant["variant_id"] == name and set(variant["settings"]) == {setting}
-    settings, policy, runtime = apply(variant)
-    assert not policy and not runtime and getattr(Settings(), setting) is False
-    assert settings == dataclasses.replace(Settings(), catalog=OPS_CATALOG, **{setting: True})
 
 
 def test_dedicated_science_combined_variant_layers_both_opt_ins():

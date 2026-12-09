@@ -421,3 +421,27 @@ def test_checkpoint_foundation_growth_is_optional_in_old_bundles():
         "machine_count": 6, "smelter_growth_target": 12}}})
     current = json.loads(json.dumps(_snapshot_record(snapshot)))
     assert _decode_typed(current, FactorySnapshot) == snapshot
+
+
+def test_existing_unserved_smelter_defers_without_duplicating_mining(monkeypatch) -> None:
+    existing = live_base.LineState(
+        recipe="iron-plate", machine_count=2, working_count=0,
+        output_position=(89.5, 85.5),
+        machine_positions=((86.5, 85.5), (89.5, 85.5)),
+    )
+    monkeypatch.setattr(live_base, "find_line", lambda *_a: existing)
+    monkeypatch.setattr(live_base, "nearest_container", lambda *_a, **_k: None)
+    monkeypatch.setattr(live_base, "nearest_pole_on_other_network", lambda *_a: None)
+    monkeypatch.setattr(live_base, "entity_statuses", lambda *_a: {})
+    monkeypatch.setattr(live_base, "available_items", lambda *_a, **_k: {})
+    monkeypatch.setattr(builder, "bring_stage_up", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        builder, "build_mining_stage",
+        lambda *_a, **_k: pytest.fail("pending smelter must not duplicate mining"),
+    )
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as deferred:
+        builder.ensure_produced(
+            object(), object(), SURFACE, FORCE, "iron-plate", (0.0, 0.0), lambda _: None,
+        )
+    assert deferred.value.state == "supply_wait"

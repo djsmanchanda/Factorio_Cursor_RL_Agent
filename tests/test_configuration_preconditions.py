@@ -169,6 +169,7 @@ def run_lua(tmp_path, body):
     assert result.returncode == 0, result.stderr or result.stdout
 
 
+@pytest.mark.lua
 @pytest.mark.parametrize('change,detail', [
     ('machine.unit_number=12', 'unit_number_mismatch'),
     ("recipe='copper-cable'", 'recipe_mismatch'),
@@ -210,6 +211,7 @@ assert(behavior == original_behavior and behavior.logistic_condition == original
 ''')
 
 
+@pytest.mark.lua
 def test_guard_success_and_nested_factorio_condition(tmp_path):
     run_lua(tmp_path, '''
 behavior.logistic_condition={condition=behavior.logistic_condition}
@@ -222,6 +224,7 @@ assert(report.wires_connected == 0)
 ''')
 
 
+@pytest.mark.lua
 def test_guard_accepts_engine_item_signal_without_type(tmp_path):
     # Live Factorio 2.1.21 readback (2026-10-18 probe): first_signal={name="transport-belt"}, no type.
     run_lua(tmp_path, '''
@@ -232,6 +235,7 @@ assert(behavior.logistic_condition.constant == 50)
 ''')
 
 
+@pytest.mark.lua
 def test_changed_after_python_snapshot_and_before_lua_write(tmp_path):
     run_lua(tmp_path, '''
 -- The captured guard is the earlier Python snapshot; the first Lua preflight
@@ -251,7 +255,7 @@ assert(mutations == 0)
 ''')
 
 
-@pytest.mark.integration
+@pytest.mark.lua
 @pytest.mark.parametrize("changed, reason", [
     ("machine.products_finished=41", "loan_state_changed"),
     ("machine.crafting_progress=.5", "loan_state_changed"),
@@ -287,6 +291,7 @@ assert(recipe=='steel-chest')
 '''))
 
 
+@pytest.mark.lua
 def test_legacy_configure_keeps_semantics(tmp_path):
     run_lua(tmp_path, '''
 action.configuration_preconditions=nil
@@ -298,6 +303,7 @@ assert(machine.splitter_input_priority == 'left')
 ''')
 
 
+@pytest.mark.lua
 @pytest.mark.parametrize('kind', ['place_entity', 'place_ghost', 'place_tile_ghost', 'remove_entity'])
 def test_executor_rejects_guard_on_wrong_action_kind(tmp_path, kind):
     run_lua(tmp_path, f'''
@@ -309,6 +315,7 @@ assert(mutations == 0 and machine.valid)
 ''')
 
 
+@pytest.mark.lua
 def test_capability_command_is_read_only(tmp_path):
     run_lua(tmp_path, '''
 registered.layout_executor_capabilities({})
@@ -317,6 +324,7 @@ assert(mutations == 0 and report == nil)
 ''')
 
 
+@pytest.mark.lua
 def test_stale_guard_prevents_earlier_plan_mutation(tmp_path):
     run_lua(tmp_path, '''
 local earlier={action_type='configure_entity',entity=machine.name,position={x=0,y=0},input_priority='right'}
@@ -357,6 +365,7 @@ end
 ''')
 
 
+@pytest.mark.lua
 def test_exact_group_identity_preserves_duplicates(tmp_path):
     run_lua(tmp_path, '''
 sections.sections[3]={valid=true,group='mall:pipe'}
@@ -390,6 +399,7 @@ def test_schema_empty_recipe_and_disabled_gate_are_exact():
         validate(action)
 
 
+@pytest.mark.lua
 @pytest.mark.parametrize('disabled', [False, True])
 def test_recipe_resume_from_unconfigured_machine(tmp_path, disabled):
     run_lua(tmp_path, ('guard.logistic_condition=false;behavior.connect_to_logistic_network=false\n'
@@ -405,6 +415,7 @@ assert(recipe == 'pipe' and behavior.logistic_condition.constant == 50)
 ''')
 
 
+@pytest.mark.lua
 @pytest.mark.parametrize('change,detail', [
     ("guard.recipe=''", 'recipe_mismatch'),
     ('guard.logistic_condition=false', 'logistic_condition_mismatch'),
@@ -418,6 +429,7 @@ assert(mutations == 0 and recipe == 'pipe')
 ''')
 
 
+@pytest.mark.lua
 def test_recipe_resume_checks_again_before_mutation(tmp_path):
     run_lua(tmp_path, '''
 recipe=nil;guard.recipe=''
@@ -434,6 +446,7 @@ assert(mutations == 0 and recipe == 'copper-cable')
 ''')
 
 
+@pytest.mark.lua
 @pytest.mark.parametrize('connection', ['nil', '0', '"false"'])
 def test_disabled_gate_requires_explicit_false(tmp_path, connection):
     run_lua(tmp_path, f'''

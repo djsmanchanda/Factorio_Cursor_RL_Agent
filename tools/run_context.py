@@ -142,7 +142,7 @@ def _build_context_lines(lines: list[str], log_path: Path, inventory_path: Path 
     sections = ["RUN CONTEXT — offline evidence; no live inspection",
                 f"Status: {'completed (RUN END observed; not mission success)' if ended else 'partial (RUN END absent)'}",
                 "Run header:\n" + excerpt(rows[0], 1000)]
-    terminals = [latest(pattern) for pattern in (r"\bBLOCKER:", r"\bSTUCK:", r"(?:\w+Error|Exception):|^Traceback ")]
+    terminals = [latest(pattern) for pattern in (r"\bBLOCKER:", r"\bSTUCK:", r"(?:\b\w+Error|Exception):|^Traceback ")]
     terminal_rows = sorted({row for row in terminals if row is not None})
     sections.append("Last terminal evidence:\n" + ("\n".join(excerpt(row, 1000) for row in terminal_rows) or "UNKNOWN: no terminal failure observed."))
     verdict = latest(r"NO PROGRESS VERDICT:")

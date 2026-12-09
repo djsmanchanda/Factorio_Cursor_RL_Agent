@@ -4,8 +4,7 @@
 # CURRENT_STATUS
 
 Append-only. Newest entries at the bottom. Entries older than about two weeks
-move to `docs/archive/status/<YYYY-MM>.md`; `tests/test_status_freshness.py`
-checks this file against the declared cut-off.
+move to `docs/archive/status/<YYYY-MM>.md`.
 
 Archive cut-off: 2026-11-13 (every entry dated before it is in the archive).
 
@@ -1269,3 +1268,8 @@ A site-blocked steel placement now has a legal way forward. When the builder fin
 ## 2026-12-09 07:20 IST — Wave 21 steel site search and repeat-deferral fact
 
 The steel district search keeps its original 24 splitter candidates first, then searches eight directions at radii 16, 32 and 48 around the iron output and 64, 80 and 96 around the mall, and also tries direct terminal and provider-chest feeds. An exhausted search now reports candidate counts, radii and rejection reasons. The frozen Wave 19 builder reproduced the recorded deferral for seed 99607, and with the same reconstructed occupancy the expanded search found a provider-fed site at (164, 4), outside the legacy candidate space. A repeated identical deterministic deferral with unchanged observed stock and site now sets the unchanged-failure fact after two matches, which the existing soft rule consumes; the 18,000-tick stall guard, option IDs, weights and rules are unchanged. Focused runs passed 28 cases plus the 66-case steel recovery and new-site files, and the 2,220-case fast gate recorded 2,218 passes and two skips. All exited 0. Lifecycle: no restart needed; verification requires a fresh disposable Python freeze after Wave 20.
+
+
+## 2026-12-10 01:30 IST — Stage 1 test suite purge
+
+Reduced 465 test modules to 105 and the fast gate from 2,220 cases to 861. Fixed log exception-scan time, the mission guideline quote, measurement-only power repair, and legacy scheduler dispatch refusal. The fast gate passed 860 cases in 30.04 s wall time. The routine non-integration suite passed 1,434 in 100.05 s. Each skipped the known processing-unit exception. Lifecycle: use the verified revision for the next cohort freeze.

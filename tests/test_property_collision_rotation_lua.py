@@ -37,7 +37,7 @@ import sys
 
 import pytest
 
-from tests.test_atomic_removal_preflight import EXECUTOR, _HARNESS
+from tests.support.lua_runtime import EXECUTOR, _HARNESS
 
 LATTICE = [step / 4 for step in range(-8, 9)]
 CARDINAL = {"north": (0, 0), "east": (4, 1), "south": (8, 2), "west": (12, 3)}

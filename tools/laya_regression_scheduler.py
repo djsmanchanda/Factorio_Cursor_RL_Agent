@@ -1237,8 +1237,6 @@ def _reserve_job(root):
     spec, freeze = read(root/'regression.json'), read(root/'freeze.json')
     if sha(root/'regression.json') != freeze.get('spec_sha256') or freeze['state'] != 'ready':
         raise ValueError('Suite is not ready or frozen specification changed')
-    if spec['max_game_ticks'] is None and freeze.get('run_budget') != _wall_only_budget(spec):
-        raise ValueError('Frozen wall-only run budget differs from specification')
     if 'restart_mod_migration' in spec and freeze.get('restart_launcher') != _restart_launcher_identity():
         raise ValueError('Frozen restart launcher changed')
     laya_experiment_contract.verify(root, spec, freeze, action_path=ACTION_PATH)
@@ -1248,6 +1246,11 @@ def _reserve_job(root):
         laya_experiment_contract.verify(root, spec, freeze, status, action_path=ACTION_PATH)
         if any(j.get('legacy_status_missing') for j in status['jobs']):
             raise laya_status_journal.JournalUnavailable('legacy job status missing; dispatch unavailable')
+        ticks = spec.get('max_game_ticks')
+        if 'max_game_ticks' not in spec or (ticks is not None and (type(ticks) is not int or ticks <= 0)):
+            raise ValueError('max_game_ticks must be supplied as a positive integer or explicit null')
+        if ticks is None and freeze.get('run_budget') != _wall_only_budget(spec):
+            raise ValueError('Frozen wall-only run budget differs from specification')
         now = time.time()
         if now + spec['trial_wall_seconds'] > datetime.fromisoformat(spec['until']).timestamp():
             for item in status['jobs']:

@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from tests.test_laya_regression_scheduler import frozen_suite
+from tests.support.laya_campaign import frozen_suite
 from tools.checkpoint_catalog import atomic_json
 from tools import laya_regression_scheduler as scheduler
 from tools import laya_restart_launch as launch

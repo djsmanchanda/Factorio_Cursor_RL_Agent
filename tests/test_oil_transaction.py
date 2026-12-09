@@ -10,6 +10,7 @@ import pytest
 from orchestrator import stage_chemical
 from orchestrator.oil_transaction import OilTransactionError, OilTransactionStore
 from orchestrator.work_state import WorkStateSignal
+from tests.support.oil_cell import stub_oil_cell_world
 
 
 def _bridge(tmp_path, episode="episode-a"):
@@ -64,9 +65,8 @@ def test_corruption_never_becomes_permission_to_replan(tmp_path, damage):
 def test_partial_submit_restart_reuses_layout_and_live_validator(monkeypatch, tmp_path):
     # Real planning/service path with deterministic surveys; inject failure only
     # at the packet submit boundary, then emulate new terrain at that boundary.
-    from tests.test_stage_chemical import _oil_cell_world
     real_submit = stage_chemical._submit_oil_cell_packets
-    _oil_cell_world(monkeypatch, [])
+    stub_oil_cell_world(monkeypatch, [])
     monkeypatch.setattr(stage_chemical, "_submit_oil_cell_packets", real_submit)
     monkeypatch.setattr(stage_chemical.live_base, "transferable_items", lambda *_a: {})
     monkeypatch.setattr(stage_chemical, "construction_supply_chain_is_scheduled", lambda *_a: True)
@@ -126,9 +126,8 @@ def test_target_change_finishes_reserved_plastic_before_sulfur(monkeypatch, tmp_
 )
 def test_99602_backed_up_opening_oil_reaches_deferred_sulfur(monkeypatch, tmp_path, blocker):
     from orchestrator import stage_services
-    from tests.test_stage_chemical import _oil_cell_world
 
-    _oil_cell_world(monkeypatch, [])
+    stub_oil_cell_world(monkeypatch, [])
     bridge = _bridge(tmp_path)
     store = OilTransactionStore.for_bridge(bridge, "nauvis", "player")
     noop = lambda *_a, **_kw: None
@@ -184,8 +183,7 @@ def test_99602_backed_up_opening_oil_reaches_deferred_sulfur(monkeypatch, tmp_pa
 
 
 def test_plastic_transaction_does_not_release_deferred_sulfur_power(monkeypatch):
-    from tests.test_stage_chemical import _oil_cell_world
-    _oil_cell_world(monkeypatch, [])
+    stub_oil_cell_world(monkeypatch, [])
     intent = stage_chemical._plan_opening_oil_cell(
         object(), object(), "nauvis", "player", (0, 0),
         lambda *_a, **_k: None, lambda _m: None, target_output="plastic-bar",
@@ -344,3 +342,39 @@ def test_session_retains_an_unreadable_transaction_as_unknown(tmp_path):
     assert session.material_transactions()["opening_oil"]["error"].startswith(
         "OilTransactionError: Invalid oil transaction"
     )
+
+
+def test_oil_packets_refuse_partial_submission_when_later_supply_is_missing(
+    monkeypatch,
+) -> None:
+    submitted: list[str] = []
+    packets = [
+        ("chemical_power_backbone", {"phases": [{"name": "power", "actions": [{
+            "action_type": "place_ghost", "entity": "substation",
+            "position": {"x": 0.0, "y": 0.0},
+        }]}]}),
+        ("chemical_water_pipeline", {"phases": [{"name": "water", "actions": [{
+            "action_type": "place_ghost", "entity": "pipe",
+            "position": {"x": 1.5, "y": 0.5},
+        }]}]}),
+    ]
+    monkeypatch.setattr(
+        stage_chemical.live_base, "transferable_items",
+        lambda *_args: {"substation": 1, "pipe": 0},
+    )
+    monkeypatch.setattr(
+        stage_chemical, "construction_supply_chain_is_scheduled",
+        lambda *_args: False,
+    )
+    monkeypatch.setattr(
+        stage_chemical, "_submit",
+        lambda *_args, **_kwargs: submitted.append(_args[4]),
+    )
+
+    with pytest.raises(stage_chemical.MaterialShortage):
+        stage_chemical._submit_oil_cell_packets(
+            object(), object(), "nauvis", "player", packets,
+            lambda _message: None,
+        )
+
+    assert submitted == []

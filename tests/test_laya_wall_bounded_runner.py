@@ -14,7 +14,7 @@ from tools import laya_regression_scheduler as scheduler, run_laya_clean, run_la
 from tools.checkpoint_catalog import atomic_json
 from training import laya_ops, laya_ops_checkpoint as checkpoint
 from training.laya_saved_world import file_hash
-from tests.test_laya_regression_scheduler import declared_contract, frozen_suite
+from tests.support.laya_campaign import declared_contract, frozen_suite
 
 
 pytestmark = pytest.mark.ops

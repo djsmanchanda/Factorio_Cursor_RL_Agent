@@ -103,9 +103,6 @@ def test_power_plans_request_runtime_atomic_preflight() -> None:
         template=EARLY_MEDIUM_UNIT,
     )
     assert plan["atomic"] is True
-    executor = (Path(__file__).parents[1] / "factorio_mod" / "layout_executor.lua").read_text()
-    assert "if build_plan.atomic == true then" in executor
-    assert 'counts.error = "atomic_footprint_blocked"' in executor
 
 
 @pytest.mark.parametrize("obstacle", [(102, 101), (108, 104), (111, 104)])

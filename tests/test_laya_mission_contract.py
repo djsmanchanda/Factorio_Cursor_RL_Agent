@@ -42,7 +42,7 @@ def test_explicit_and_legacy_missions():
 
 @pytest.mark.parametrize('mode', ['research_completion', 'measurement_only'])
 def test_dispatch_forwards_arm_specific_mission_before_runner_call(tmp_path, monkeypatch, mode):
-    from tests.test_laya_regression_scheduler import frozen_suite, dispatched_run_command
+    from tests.support.laya_campaign import frozen_suite, dispatched_run_command
     from tools import laya_regression_scheduler as scheduler
     from tools.checkpoint_catalog import atomic_json
     PM = frozen_runner(tmp_path)

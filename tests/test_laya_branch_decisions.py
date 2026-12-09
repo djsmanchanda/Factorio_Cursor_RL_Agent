@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from orchestrator.laya_state import measure_request
-from tests.test_laya_policy import _candidates, _state_builder
+from tests.support.laya_workflow import _candidates, _state_builder
 from training.laya_branch_decisions import BranchDecisionError, prepare_serve_goal, resolve_serve_goal
 from training.laya_supply_evidence import project_supply_evidence
 from training.laya_work_graph import (
