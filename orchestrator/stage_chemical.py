@@ -1054,7 +1054,13 @@ def ensure_coal_mine(
 
 def _existing_outputs(
     client: RconClient, surface: str, force: str,
+    resumable: Collection[str] = (),
 ) -> dict[str, Point]:
+    """Healthy oil outputs; defer on a half-built stage nobody owns a resume for.
+
+    ``resumable`` names stages whose own persisted packets the caller is about
+    to retry: those are omitted (not healthy yet) instead of deferring.
+    """
     result: dict[str, Point] = {}
     incomplete: list[str] = []
     for recipe in ("plastic-bar", "sulfur"):
@@ -1065,12 +1071,9 @@ def _existing_outputs(
                 names=("passive-provider-chest",),
             )
             healthy = line.working_count > 0 or getattr(line, "produced_count", 0) > 0
-            if chest:
-                if healthy:
-                    result[recipe] = chest
-                else:
-                    incomplete.append(recipe)
-            else:
+            if chest and healthy:
+                result[recipe] = chest
+            elif recipe not in resumable:
                 incomplete.append(recipe)
     if incomplete:
         # Repair-before-duplicate: a half-built cell is construction in
@@ -1901,12 +1904,23 @@ def ensure_oil_cell(
             client, bridge, surface, force, service_stage, emit,
             transaction, store, target_output,
         )
-    existing = _existing_outputs(client, surface, force) or {}
+    # A recorded, incomplete sulfur branch is this district's own construction
+    # in flight (e.g. its water pipeline refused for pipe). Resume its packets
+    # even while its half-built machines are idle: deferring on them would
+    # never reach the retry that names the actual gap.
+    sulfur_pending = target_output == "sulfur" and _load_scale_oil_record(
+        _scale_oil_record_path(bridge, surface, force),
+    ).get("deferred_sulfur", {}).get("complete") is False
+    existing = _existing_outputs(
+        client, surface, force, ("sulfur",) if sulfur_pending else (),
+    ) or {}
+    if sulfur_pending:
+        if "sulfur" not in existing:
+            emit("  SULFUR STAGE RESUME: retrying the owned deferred sulfur packets")
+        return _extend_sulfur_stage(
+            client, bridge, surface, force, service_stage, emit, existing,
+        )
     if target_output in existing:
-        if target_output == "sulfur":
-            record = _load_scale_oil_record(_scale_oil_record_path(bridge, surface, force))
-            if record.get("deferred_sulfur", {}).get("complete") is False:
-                return _extend_sulfur_stage(client, bridge, surface, force, service_stage, emit, existing)
         # A built output chest outside every logistic network supplies
         # nothing no matter how healthy its machines are (2026-09-04: the
         # plastic provider sat 28 tiles from its port). Re-check on every
