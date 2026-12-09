@@ -585,6 +585,10 @@ the surface lab census. Readback verifies route geometry and powered equipment.
 The menu offers reconciliation for unfinished packets or known damage and keeps
 the operation available when ownership or telemetry is unreadable. A complete,
 verified packet does not require another reconciliation decision.
+When the latest attempt with the same lab count and packs reports a remaining
+power or construction coverage bridge bill, the dedicated reconcile option
+shows it with the attempt tick. The network restock target can be higher when
+other construction already claims stock.
 Once a dedicated lab packet verifies, its research demand board supplies the
 pack capacity options even when a fresh controller is measuring earlier phase
 targets. Earlier phase acceptance still uses its own observed rates. The

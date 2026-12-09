@@ -297,6 +297,32 @@ def test_funded_lab_geometry_has_no_scaffolding_or_item_grants():
     assert all(a["logistic_sections"][0]["requests"] for a in actions if a["entity"] == "requester-chest")
 
 
+def test_lab_reconcile_exposes_the_last_bridge_bill_for_the_same_request():
+    from training.laya_research import add_research_options
+
+    # Wave 23 control 99605, decision 278. Eleven poles is the restock
+    # target after competing commitments, while four are for this bridge.
+    observed, facts = pair(907434)
+    observed["owned_labs"] = {"state": "pending", "target_count": 1}
+    params = {"count": 1, "packs": {PACK: 1}}
+    receipt = {"ok": False, "code": "material_shortage", "tick": 906353, "params": params,
+               "details": {"stage": "power_bridge", "required": {"medium-electric-pole": 11},
+                           "remaining_bridge_bill": {"medium-electric-pole": 4}}}
+
+    def option(last_receipt):
+        board = {"targets": {PACK: 0.25}, "needs": []}
+        menu = add_research_options({"options": []}, board, observed, facts, ResearchObjective(),
+                                    dedicated=True, lab_receipt=last_receipt)
+        return next(o for o in menu["options"] if o["option_id"] == "op.research_labs.reconcile")
+
+    reconcile = option(receipt)
+    assert reconcile["params"] == params
+    assert reconcile["features"]["remaining_bridge_bill"] == {"medium-electric-pole": 4}
+    assert reconcile["features"]["last_attempt_tick"] == 906353
+    assert "bill" not in reconcile and "row_bill" not in reconcile
+    assert "remaining_bridge_bill" not in option({**receipt, "params": {**params, "count": 2}})["features"]
+
+
 def test_research_selection_is_guarded_idempotent_and_checks_readback(monkeypatch):
     import orchestrator.research_operations as module
     monkeypatch.setattr(module, "load_json", lambda value: value)
