@@ -176,7 +176,7 @@ for recipe,r in pairs(req) do
     i=i+1
   end
   if installed==#r.furnaces and #queue>0 and i>#queue then
-    local count,rate,outlets=0,0,{}
+    local count,rate,outlets,unpowered=0,0,{},{}
     for _,d in pairs(drills) do
       if not d.to_be_deconstructed() then
         local ready=d.active and (d.status==defines.entity_status.working or
@@ -198,6 +198,13 @@ for recipe,r in pairs(req) do
                 if ready then row.available_drills=row.available_drills+1 end
                 local status=tostring(d.status)
                 row.drill_statuses[status]=(row.drill_statuses[status] or 0)+1
+                if d.status==defines.entity_status.no_power and d.unit_number
+                    and d.prototype.electric_energy_source_prototype
+                    and not d.is_connected_to_electric_network() then
+                  local grid=d.electric_network_id
+                  unpowered[tostring(d.unit_number)]={position=d.position, status='no_power',
+                    grid=grid and tostring(grid), has_generation=false}
+                end
               end
               break
             end
@@ -214,7 +221,7 @@ for recipe,r in pairs(req) do
         for id,n in pairs(row.drill_statuses) do statuses[names[id] or id]=n end
         row.drill_statuses=statuses
       end
-      result[recipe].telemetry={tick=game.tick,ore=r.ore,outlets=outlets}
+      result[recipe].telemetry={tick=game.tick,ore=r.ore,outlets=outlets,unpowered_drills=unpowered}
     end
   end
 end

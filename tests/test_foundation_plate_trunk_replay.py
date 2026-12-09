@@ -366,7 +366,8 @@ def test_native_capacity_counts_only_live_drills_connected_to_the_owned_ore_belt
 local force={mining_drill_productivity_bonus=0.5}
 local function belt(unit, kind)
     return {type=kind or 'transport-belt', unit_number=unit, valid=true, force=force,
-            to_be_deconstructed=function() return false end, belt_neighbours={inputs={}}}
+            position={x=2.5,y=1.5}, to_be_deconstructed=function() return false end,
+            belt_neighbours={inputs={}}, get_max_transport_line_index=function() return 0 end}
 end
 local input, down, up, collector, foreign=belt(1),belt(2,'underground-belt'),
                                          belt(3,'underground-belt'),belt(4),belt(5)
@@ -375,27 +376,32 @@ down.belt_to_ground_type='output'
 down.underground_belt_neighbour=up
 up.belt_to_ground_type='input'
 up.belt_neighbours.inputs={collector}
-local function drill(x, status, item)
-    return {active=true, status=status, drop_position={x,1}, prototype={mining_speed=0.5},
+local function drill(x, status, item, has_generation)
+    return {unit_number=x, active=true, status=status, drop_position={x,1}, position={x=x,y=3.5},
+            prototype={mining_speed=0.5,electric_energy_source_prototype={}}, electric_network_id=26,
+            is_connected_to_electric_network=function() return has_generation end,
             mining_target={name=item, prototype={mineable_properties={mining_time=1}}},
             to_be_deconstructed=function() return false end}
 end
-local drills={drill(1,1,'iron-ore'), drill(2,2,'iron-ore'), drill(3,3,'iron-ore'),
-              drill(4,1,'iron-ore'), drill(5,1,'copper-ore')}
+local drills={drill(1,1,'iron-ore',true), drill(2,2,'iron-ore',true), drill(3,3,'iron-ore',false),
+              drill(4,3,'iron-ore',false), drill(5,3,'copper-ore',false), drill(6,3,'iron-ore',true)}
 local surface={find_entities_filtered=function(q)
     if q.name=='electric-furnace' then return {{to_be_deconstructed=function() return false end}} end
     if q.type=='mining-drill' then return drills end
     if q.position[2]==0 then return {input} end
     return {q.position[1]==4 and foreign or collector}
 end}
-game={surfaces={nauvis=surface},forces={player=force}}
+game={tick=964586,surfaces={nauvis=surface},forces={player=force}}
 defines={entity_status={working=1,waiting_for_space_in_destination=2,no_power=3}}
 helpers={}
 rcon={}
 """)
     lua.globals().helpers.json_to_table = lambda raw: lua.table_from(json.loads(raw), recursive=True)
-    lua.globals().helpers.table_to_json = lambda rows: json.dumps(
-        {k: dict(v.items()) for k, v in rows.items()})
+
+    def lua_table(table):
+        return {key: lua_table(value) if hasattr(value, "items") else value for key, value in table.items()}
+
+    lua.globals().helpers.table_to_json = lambda rows: json.dumps(lua_table(rows))
     replies = []
     lua.globals().rcon.print = replies.append
 
@@ -405,9 +411,15 @@ rcon={}
 
     monkeypatch.setattr(live_base, "run_silent_command", query)
     observed = capacity.connected_ore(None, SURFACE, FORCE, {
-        "iron-plate": {"ore": "iron-ore", "inputs": [(0, 0)], "furnaces": [(1, 0)], "machine": "electric-furnace"},
+        "iron-plate": {"ore": "iron-ore", "inputs": [(0, 0)], "furnaces": [(1, 0)],
+                       "machine": "electric-furnace", "observe_outlets": True},
     })
-    assert observed == {"iron-plate": (2, 1.5)}
+    count, rate, telemetry = observed["iron-plate"]
+    assert (count, rate) == (2, 1.5)
+    assert telemetry["outlets"]["4"]["drill_statuses"]["no_power"] == 2
+    assert telemetry["unpowered_drills"] == {
+        "3": {"position": {"x": 3, "y": 3.5}, "status": "no_power", "grid": "26", "has_generation": False},
+    }
 
 
 def test_checkpoint_foundation_growth_is_optional_in_old_bundles():
