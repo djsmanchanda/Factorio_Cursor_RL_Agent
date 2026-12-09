@@ -20,7 +20,7 @@ logs, ledger and helper are shared.  Sequencing lives in the docs, not here.
 
 from __future__ import annotations
 
-from training.laya_operation_outcome import normalize, summarize_records
+from training.laya_operation_outcome import deterministic_deferral_cause, normalize, summarize_records
 from training import laya_milestone_report as milestone_report
 
 from orchestrator.build_decisions import supports_production_target
@@ -208,7 +208,7 @@ def site_retry_observation(result, stock, projects, observe_site):
         "funding": {item: min(stock.get(item, 0), amount) for item, amount in bill.items()},
         **({"reserved": dict(project.get("reserved") or {}),
             "stock": {item: stock.get(item, 0) for item in fault_stock_items(result)}}
-           if typed_fault(result) else {}),
+           if typed_fault(result) or deterministic_deferral_cause(result) is not None else {}),
     }
 
 
@@ -245,6 +245,21 @@ def _apply_steel_site_retry(option, previous, observe_site):
     return False
 
 
+def _unchanged_deterministic_deferral(attempts, option_id, latest, cause, last_progress, stock, projects, observe_site):
+    matching = (pair for pair in reversed(attempts)
+                if pair[1].get("option_id", option_id) == option_id)
+    _, current = next(matching)
+    prior_index, prior = next(matching, (-1, {}))
+    before = latest.get("site_retry_observation")
+    if (latest is not current or prior.get("params") != latest.get("params")
+            or deterministic_deferral_cause(prior) != cause or before is None
+            or before != prior.get("site_retry_observation")
+            or (before.get("topology") is None and last_progress > prior_index)
+            or any((attempt.get("product_delta") or 0) > 0 for attempt in (prior, latest))):
+        return False
+    return before == site_retry_observation(latest, stock, projects, observe_site)
+
+
 def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None):
     latest, exact, district_streaks, by_option = {}, {}, {}, {}
     last_progress = -1
@@ -273,7 +288,8 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
         if _apply_steel_site_retry(option, by_option.get((key, option["option_id"])), observe_site):
             blocked.add(option["option_id"])
             continue
-        attempt = next(((i, r) for i, r in reversed(exact.get(key, ()))
+        attempts = exact.get(key, ())
+        attempt = next(((i, r) for i, r in reversed(attempts)
                         if r.get("params") == option.get("params")
                         and r.get("option_id", option["option_id"]) == option["option_id"]), None)
         if attempt is None:
@@ -307,6 +323,10 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
                     features.pop("funded_ready", None)
             continue
         if cause is None:
+            deferral = deterministic_deferral_cause(previous)
+            if deferral is not None and _unchanged_deterministic_deferral(
+                    attempts, option["option_id"], previous, deferral, last_progress, stock, projects, observe_site):
+                features.update(last_code=previous["code"], unchanged_failure=True, repeat_without_output=True)
             continue
         if cause == "no_second_site" and features.get("smelter_only"):
             features.pop("unbuildable_cause", None)
@@ -804,6 +824,8 @@ def _outcome(r: Mapping, *, explain: bool = False) -> str:
         summary.append(details["waiting_for"])
     if explain and r.get("blocking_rung"):
         summary.append(f"waits for {r['blocking_rung']}")
+    if explain and details.get("site_search") and r.get("message"):
+        summary.append(r["message"])
     return (r.get("code") or "error") + (f" ({', '.join(summary)})" if summary else "")
 
 
@@ -3126,7 +3148,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             delta = int(after["production"].get(product, 0)) - int(facts["production"].get(product, 0))
             if delta >= 0:
                 result["product_delta"] = delta
-        if site_refusal(result) or typed_fault(result):
+        if site_refusal(result) or typed_fault(result) or deterministic_deferral_cause(result) is not None:
             after_projects = (cached_economics or {}).get("projects")
             result["site_retry_observation"] = site_retry_observation(
                 result, network_stock(after), projects if after_projects is None else after_projects, observe_site,

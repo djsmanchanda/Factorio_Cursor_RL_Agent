@@ -5706,7 +5706,9 @@ def _steel_district_collision(client, surface, force, plan, reserved, *, resume=
         (a["entity"], native_construction_position(a["entity"], a["position"]["x"], a["position"]["y"])): force
         for _, a in placements
     } if resume else None
-    occupied = live_base.occupied_tiles(client, surface, *_plan_area(plan, padding=3), ignore_exact=exact) | reserved
+    # Only a resumed district has own placements to ignore; keep the default call shape otherwise.
+    ignore = {"ignore_exact": exact} if exact else {}
+    occupied = live_base.occupied_tiles(client, surface, *_plan_area(plan, padding=3), **ignore) | reserved
     blockers = []
     for phase, action in placements:
         overlap = sorted(entity_footprint_tiles(action) & occupied)
@@ -5737,115 +5739,207 @@ def selecting_steel_site(steel_site: Mapping | None) -> Iterator[None]:
         _STEEL_SITE_SELECTION.reset(token)
 
 
-def _steel_site_refusal(collision, alternate=None):
+def _steel_site_search_summary(search):
+    radii = ", ".join(f"{anchor} {sorted(values)}" for anchor, values in search["radii"].items())
+    rejected = ", ".join(f"{reason}={count}" for reason, count in sorted(search["rejected"].items()))
+    return f"searched {search['candidate_count']} candidates (radii: {radii or 'none'}; rejected: {rejected or 'none'})"
+
+
+def _steel_site_refusal(collision, alternate=None, *, search=None):
     if alternate is None:
         collision.details["cause"] = "no_alternate_site"
         message = f"{collision}. No alternate steel district site is available"
+        if search is not None:
+            collision.details["site_search"] = search
+            message += f"; {_steel_site_search_summary(search)}"
     else:
         collision.details["alternate_steel_site"] = alternate["site"]
         message = f"{collision}. An alternate steel district site is available"
     return StuckError(message, code=collision.code, details=collision.details)
 
 
-def _plan_steel_district(client, surface, force, reference_point, reserved, steel_site, *, exclude_site=None):
+_STEEL_NEAR_RADII = (16, 32, 48)
+_STEEL_OUTER_RADII = (64, 80, 96)
+_STEEL_SOURCE_RADII = (16, 32, 48)
+_STEEL_AXES = ((1, 0), (-1, 0), (0, 1), (0, -1))
+_STEEL_RING = (*_STEEL_AXES, (1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+def _steel_district_ring(label, anchor, radius, directions):
+    return [(label, radius, (round(anchor[0] + dx * radius), round(anchor[1] + dy * radius)))
+            for dx, dy in directions]
+
+
+def _steel_district_feeds(client, surface, force, provider):
+    from planners.belt_bridge import DIRECTION_VECTORS
+    from orchestrator.stage_transport import _through_belt_source
+
+    source = _through_belt_source(client, surface, "iron-plate", provider)
+    split_feeds, other_feeds = [], []
+    anchor = provider
+    if source is not None:
+        # Follow the existing output to its unused terminal. Keep the provider tap
+        # and all live belts in place, whichever continuation fits.
+        for _ in range(64):
+            heading = live_base.transport_belt_direction_at(client, surface, source)
+            if heading not in DIRECTION_VECTORS:
+                break
+            dx, dy = DIRECTION_VECTORS[heading]
+            nxt = (source[0] + dx, source[1] + dy)
+            entity = live_base.entity_at(client, surface, nxt)
+            if entity is None:
+                anchor = source
+                for side in (-1, 1):
+                    px, py = -dy * side, dx * side
+                    split = {"name": "steel_iron_split", "actions": [{
+                        "action_type": "place_ghost", "entity": "splitter", "direction": heading,
+                        "position": {"x": nxt[0] + px / 2, "y": nxt[1] + py / 2},
+                    }]}
+                    branch = (nxt[0] + dx + px, nxt[1] + dy + py)
+                    split_feeds.append(({"split_side": side}, [split], branch, {
+                        "planned_belt_source": branch, "through_flow_direction": heading,
+                    }))
+                terminal = live_base.entity_at(client, surface, source) or {}
+                if terminal.get("type") == "transport-belt" and terminal.get("force") == force:
+                    other_feeds.append(({"feed": "terminal"}, [], nxt, {
+                        "planned_belt_source": nxt, "through_flow_direction": heading,
+                    }))
+                break
+            if entity.get("type") != "transport-belt":
+                break
+            source = nxt
+    chest = live_base.entity_at(client, surface, provider) or {}
+    if chest.get("type") in {"container", "logistic-container"} and chest.get("force") == force:
+        other_feeds.append(({"feed": "provider"}, [], provider, {
+            "allow_chest_source_to_belt": True, "use_chest_source": True,
+        }))
+    return anchor, split_feeds, other_feeds
+
+
+def _plan_steel_district(client, surface, force, reference_point, reserved, steel_site, *,
+                         exclude_site=None, search=None):
     """Find a complete clear district plan without reserving or building it."""
     from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
-    from planners.belt_bridge import DIRECTION_VECTORS
-    from planners.plan_validation import entity_footprint_tiles, validate_no_collisions
-    from orchestrator.stage_transport import _plan_belt_transport, _through_belt_source
+    from planners.plan_validation import occupied_tile_indices, validate_no_collisions
+    from orchestrator.stage_transport import _plan_belt_transport
+
+    if search is None:
+        search = {}
+    search.update(candidate_count=0, radii={}, feeds=[], rejected={})
+
+    def reject(reason):
+        search["rejected"][reason] = search["rejected"].get(reason, 0) + 1
+
     iron = _bootstrap_state("iron-plate")
     if iron is None or iron.replacement_provider is None:
+        reject("no_iron_source")
         raise ProductionPrerequisiteDeferred("steel district waits for its iron source")
-    source = _through_belt_source(client, surface, "iron-plate", iron.replacement_provider)
-    if source is None:
-        raise ProductionPrerequisiteDeferred("steel district has no observed iron output belt")
-    # Follow the existing output to an unused terminal. Branch beyond it,
-    # never replace/reverse a live belt or interrupt the provider side tap.
-    terminal = None
-    for _ in range(64):
-        heading = live_base.transport_belt_direction_at(client, surface, source)
-        if heading not in DIRECTION_VECTORS:
-            break
-        dx, dy = DIRECTION_VECTORS[heading]
-        nxt = (source[0] + dx, source[1] + dy)
-        entity = live_base.entity_at(client, surface, nxt)
-        if entity is None:
-            terminal = (source, heading)
-            break
-        if entity.get("type") != "transport-belt":
-            break
-        source = nxt
-    if terminal is None:
-        raise ProductionPrerequisiteDeferred("steel district needs an unused iron-output terminal")
-    source, heading = terminal
-    dx, dy = DIRECTION_VECTORS[heading]
-    plans = []
+    anchor, split_feeds, other_feeds = _steel_district_feeds(client, surface, force, iron.replacement_provider)
+    if not split_feeds and not other_feeds:
+        reject("no_available_iron_feed")
+
+    near = [site for radius in _STEEL_NEAR_RADII
+            for site in _steel_district_ring("mall", reference_point, radius, _STEEL_AXES)]
+    wider = [_steel_district_ring(label, centre, radius, _STEEL_RING)
+             for label, centre, radii in (("iron_output", anchor, _STEEL_SOURCE_RADII),
+                                           ("mall", reference_point, _STEEL_OUTER_RADII))
+             for radius in radii]
+    # Exhaust the old splitter shortlist first. Then try one ring at a time
+    # to avoid surveying distant routes when a closer site already works.
+    groups = ((split_feeds, near), *((split_feeds, ring) for ring in wider),
+              *(([feed], ring) for feed in other_feeds for ring in (*wider, near)))
     first_collision = None
     initial_collision = None
-    first_candidate = True
-    for side in (-1, 1):
-        if steel_site is not None and side != steel_site.get("split_side"):
-            continue
-        px, py = -dy * side, dx * side
-        split = (source[0]+dx+px/2, source[1]+dy+py/2)
-        branch = (source[0]+2*dx+px, source[1]+2*dy+py)
-        split_plan = {"phases": [{"name": "steel_iron_split", "actions": [{
-            "action_type": "place_ghost", "entity": "splitter", "direction": heading,
-            "position": {"x": split[0], "y": split[1]},
-        }]}]}
-        for radius in (16, 32, 48):
-            for sx, sy in ((1,0),(-1,0),(0,1),(0,-1)):
-                ox, oy = round(reference_point[0]+sx*radius), round(reference_point[1]+sy*radius)
-                site = {"split_side": side, "origin": [ox, oy]}
-                if site == exclude_site or (steel_site is not None and [ox, oy] != list(steel_site["origin"])):
+    tried = set()
+    feed_collisions = {}
+    for feeds, origins in groups:
+        plans = []
+        for feed, phases, source, route_kwargs in feeds:
+            feed_name = feed.get("feed", "splitter")
+            feed_key = tuple(feed.items())
+            for label, radius, (ox, oy) in origins:
+                site = {**feed, "origin": [ox, oy]}
+                key = (feed_key, ox, oy)
+                if key in tried or site == exclude_site or (steel_site is not None and site != steel_site):
                     continue
-                plan = generate_managed_refinery_plan(
-                    "steel-plate", _STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
-                plan["phases"] = split_plan["phases"] + plan["phases"]
-                collision = _steel_district_collision(client, surface, force, plan, reserved)
-                if first_candidate:
+                tried.add(key)
+                search["candidate_count"] += 1
+                radii = search["radii"].setdefault(label, [])
+                if radius not in radii:
+                    radii.append(radius)
+                if feed_name not in search["feeds"]:
+                    search["feeds"].append(feed_name)
+                if feed_key not in feed_collisions:
+                    fixed = phases
+                    if feed_name == "terminal":
+                        # The router treats its starting tile as owned. Check this
+                        # proposed handoff against real footprints and reservations first.
+                        fixed = [{"name": "steel_iron_feed", "actions": [{
+                            "action_type": "place_ghost", "entity": "transport-belt",
+                            "position": {"x": source[0], "y": source[1]},
+                        }]}]
+                    feed_collisions[feed_key] = (
+                        _steel_district_collision(client, surface, force, {"phases": fixed}, reserved) if fixed else None
+                    )
+                collision = feed_collisions[feed_key]
+                if not collision:
+                    plan = generate_managed_refinery_plan(
+                        "steel-plate", _STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
+                    collision = _steel_district_collision(client, surface, force, plan, reserved)
+                if search["candidate_count"] == 1:
                     # A later hypothetical footprint can overlap even when the first site works.
                     initial_collision = collision
-                    first_candidate = False
                 if collision:
-                    collision.details["steel_site"] = site
+                    collision.details.setdefault("steel_site", site)
                     first_collision = first_collision or collision
+                    reject("footprint_occupied_or_reserved")
                     continue
-                footprint = set().union(*(entity_footprint_tiles(a) for phase in plan["phases"]
-                                          for a in phase["actions"] if a.get("action_type") in {
-                                              "place_entity", "place_ghost"}))
                 interface = refinery_interfaces(_STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
+                plan["phases"] = phases + plan["phases"]
+                footprint = occupied_tile_indices([("steel_district", plan)])
                 try:
                     route, _, _ = _plan_belt_transport(
-                        client, surface, force, "iron-plate", branch, interface.ore_inputs[0],
+                        client, surface, force, "iron-plate", source, interface.ore_inputs[0],
                         reuse_existing=False, additional_blocked=footprint | reserved,
                         max_belt_route_tiles=256, destination_is_belt=True,
-                        planned_belt_source=branch, through_flow_direction=heading,
                         required_belt_type="transport-belt", defer_required_tier_affordability=True,
+                        **route_kwargs,
                     )
-                except (StuckError, ValueError):
+                except (StuckError, ProductionPrerequisiteDeferred, ValueError) as error:
+                    code = getattr(error, "code", "belt_route_invalid")
+                    reject("belt_route_unroutable" if code == "untyped_stuck" else code)
+                    continue
+                if feed_name == "terminal" and (
+                    not route or tuple(route[0]["position"][axis] for axis in ("x", "y")) != source
+                    or (route[0].get("underground_type") == "input"
+                        and route[0].get("direction") != route_kwargs["through_flow_direction"])
+                ):
+                    reject("terminal_handoff_unroutable")
                     continue
                 plan["phases"].append({"name": "steel_iron_feed", "actions": route})
                 plan.update(surface=surface, force=force)
                 try:
                     validate_no_collisions([("steel_district", plan)])
                 except ValueError:
+                    reject("plan_collision")
                     continue
                 plans.append((len(route), plan, interface, site))
-    for _, plan, interface, site in sorted(plans, key=lambda p: p[0]):
-        collision = _steel_district_collision(client, surface, force, plan, reserved)
-        if collision:
-            collision.details["steel_site"] = site
-            first_collision = first_collision or collision
-            initial_collision = initial_collision or collision
-            continue
-        return ({"plan": plan, "provider": interface.provider, "power": interface.power_anchor, "site": site},
-                initial_collision)
+        # Keep the existing shortlist and shortest-route choice where it works.
+        for _, plan, interface, site in sorted(plans, key=lambda p: p[0]):
+            collision = _steel_district_collision(client, surface, force, plan, reserved)
+            if collision:
+                collision.details["steel_site"] = site
+                first_collision = first_collision or collision
+                initial_collision = initial_collision or collision
+                reject("footprint_occupied_or_reserved")
+                continue
+            return ({"plan": plan, "provider": interface.provider, "power": interface.power_anchor, "site": site},
+                    initial_collision)
     return None, first_collision
 
 
 def _promote_compact_steel(client, bridge, surface, force, reference_point, emit, *, steel_site=None):
-    """Build a complete splitter-fed replacement before recovering its seed."""
+    """Build a complete replacement and observe delivery before recovering its seed."""
     from orchestrator.science_feedstocks import _district_reserved_tiles
     selection = _STEEL_SITE_SELECTION.get()
     if selection is not None and steel_site is None:
@@ -5873,39 +5967,45 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
             if installed["installed"] or installed["pending"]:
                 # A replacement with native construction evidence keeps its exact paid footprint.
                 if first_collision:
-                    raise _steel_site_refusal(first_collision)
+                    raise _steel_site_refusal(first_collision, search={
+                        "candidate_count": 0, "radii": {}, "feeds": [], "rejected": {"committed_site": 1},
+                    })
                 raise ProductionPrerequisiteDeferred(
                     "steel district has a committed site", code="steel_district_site_committed",
                     details={"steel_site": record.get("site")},
                 )
             record = None
     if record is None:
+        search = {}
         try:
             record, collision = _plan_steel_district(
-                client, surface, force, reference_point, reserved, steel_site,
+                client, surface, force, reference_point, reserved, steel_site, search=search,
                 exclude_site=(first_collision.details.get("steel_site")
                               if selection is not None and first_collision and steel_site is None else None),
             )
         except ProductionPrerequisiteDeferred:
             if first_collision:
-                raise _steel_site_refusal(first_collision) from None
+                raise _steel_site_refusal(first_collision, search=search) from None
             raise
         first_collision = first_collision or collision
         if selection is not None and first_collision and steel_site is not None and record is None:
             try:
                 alternate, _ = _plan_steel_district(
-                    client, surface, force, reference_point, reserved, None, exclude_site=steel_site,
+                    client, surface, force, reference_point, reserved, None, exclude_site=steel_site, search=search,
                 )
             except ProductionPrerequisiteDeferred:
-                raise _steel_site_refusal(first_collision) from None
-            raise _steel_site_refusal(first_collision, alternate)
+                raise _steel_site_refusal(first_collision, search=search) from None
+            raise _steel_site_refusal(first_collision, alternate, search=search)
         if first_collision and (record is None or (selection is not None and steel_site is None)):
-            raise _steel_site_refusal(first_collision, record)
+            raise _steel_site_refusal(first_collision, record, search=search)
         if record is None:
             raise ProductionPrerequisiteDeferred(
-                "no clear splitter-fed steel district fits near the mall",
-                **({"code": "steel_district_site_unavailable", "details": {"steel_site": steel_site}}
-                   if steel_site is not None else {}),
+                f"no clear steel district site; {_steel_site_search_summary(search)}",
+                code=("steel_district_site_unavailable" if steel_site is not None
+                      else "production_prerequisite_deferred"),
+                details={"cause": "no_alternate_site" if steel_site is None else "selected_site_unavailable",
+                         "steel_site": steel_site, "site_search": search,
+                         "item": "steel-plate", "prerequisite": "iron-plate"},
             )
         if first_collision or steel_site is not None:
             emit(f"STEEL DISTRICT ALTERNATE SITE: {record['site']}")
