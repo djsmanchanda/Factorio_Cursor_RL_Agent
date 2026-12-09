@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.laya_regression_scheduler import enqueue, read, run_one, run_campaign, recover, sha, TERMINAL
+from tools.laya_regression_scheduler import enqueue, lock, read, run_one, run_campaign, recover, sha, TERMINAL
 from tools import laya_experiment_contract, laya_manipulation_check
 from training.laya_restart_checkpoint import load
 from orchestrator.checkpoint_milestones import MILESTONE_IDS
@@ -279,7 +279,8 @@ def main(argv=None):
         predecessor.relative_to(args.registry.resolve())
         return 0 if handoff_ready(root, predecessor) else 1
     if args.action == 'cleanup':
-        recover(root)
+        with lock(root/'coordinator.lock'):
+            recover(root)
         print(json.dumps({'cleanup':'verified'}))
     elif args.action == 'catalog':
         rows = []
