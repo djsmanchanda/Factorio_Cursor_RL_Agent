@@ -44,8 +44,8 @@ if TYPE_CHECKING:
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
-from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, compact_status, compile_status,
-                                          local_production, physical_supply)
+from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, apply_measured_delivery,
+                                          compact_status, compile_status, local_production, physical_supply)
 from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
@@ -172,6 +172,8 @@ def site_refusal(result):
     if result.get("ok"):
         return None
     details = result.get("details") or {}
+    if result.get("code") == "infrastructure_collision":
+        return result["code"]
     if result.get("code") == "district_expansion_unbuildable" and details.get("cause") == "no_second_site":
         return "no_second_site"
     if result.get("code") == "dedicated_science_site_wait":
@@ -179,25 +181,56 @@ def site_refusal(result):
     return None
 
 
+def typed_fault(result):
+    return bool(not result.get("ok") and result.get("code") and (
+        result.get("state") == "failed" or normalize(result)["state"] == "fault"
+        or result["code"] == "infrastructure_collision"
+    ))
+
+
+def network_stock(facts):
+    stock = Counter()
+    for network in (facts.get("networks") or {}).values():
+        stock.update({item: int(count) for item, count in (network.get("items") or {}).items()})
+    return stock
+
+
 def site_retry_observation(result, stock, projects, observe_site):
-    """Capture only funding changes that can change the failed site choice."""
+    """Record the topology and material inputs a failed operation could observe."""
     details = result.get("details") or {}
-    owner = details.get("owner")
+    owner = details.get("reservation_owner") or details.get("owner") or details.get("plan")
     project = projects.get(owner) or {}
     bill = details.get("required") or project.get("required") or {}
+    bill = bill if isinstance(bill, Mapping) else {}
     return {
         "topology": observe_site(details["site_bounds"]) if observe_site and details.get("site_bounds") else None,
         "allocation": project.get("state"),
         "funding": {item: min(stock.get(item, 0), amount) for item, amount in bill.items()},
+        **({"reserved": dict(project.get("reserved") or {}),
+            "stock": {item: stock.get(item, 0) for item in fault_stock_items(result)}}
+           if typed_fault(result) else {}),
     }
 
 
+def fault_stock_items(result):
+    params = result.get("params") or {}
+    items = set(blocker_items(result))
+    if item := params.get("recipe") or params.get("item") or result.get("product"):
+        items.add(item)
+    return sorted(items)
+
+
 def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None):
-    latest, district_streaks = {}, {}
-    for result in results:
+    latest, exact, district_streaks = {}, {}, {}
+    last_progress = -1
+    for index, result in enumerate(results):
         key = _key(result)
         previous = latest.get(key, {})
         latest[key] = result
+        if result["operation"] != "wait":
+            exact.setdefault(key, []).append((index, result))
+            if result.get("ok") or result.get("code") in BUILT:
+                last_progress = index
         if key[0] == "extend" and site_refusal(result) == "no_second_site":
             current = result.get("site_retry_observation") or {}
             prior = previous.get("site_retry_observation") or {}
@@ -209,10 +242,15 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
             district_streaks.pop(key, None)
     for option in menu["options"]:
         key = _operation_key(option["family"], option.get("params") or {})
-        previous = latest.get(key, {})
-        if previous.get("params") != option.get("params"):
+        attempt = next(((i, r) for i, r in reversed(exact.get(key, ()))
+                        if r.get("params") == option.get("params")
+                        and r.get("option_id", option["option_id"]) == option["option_id"]), None)
+        if attempt is None:
             continue
+        index, previous = attempt
         features = option["features"]
+        if previous.get("product_delta") is not None:
+            features["repeat_without_output"] = previous["product_delta"] <= 0
         if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_trunk_cutover_unroutable":
             target = (previous.get("details") or {}).get("target_furnaces")
             if target is not None and target == features.get("refinery_growth_target"):
@@ -220,6 +258,23 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
                 features.update(extension_retry_wait=True, unchanged_failure=True)
             continue
         cause = site_refusal(previous)
+        details = previous.get("details") or {}
+        if cause == "infrastructure_collision" or (typed_fault(previous) and details.get("site_bounds")):
+            features["site_blocker_details"] = {k: details[k] for k in (
+                "plan", "phase", "blocker_positions", "site_bounds", "blocked_tiles", "steel_site",
+            ) if k in details}
+        if typed_fault(previous) and "site_retry_observation" in previous and cause != "no_second_site":
+            before = previous["site_retry_observation"]
+            now = site_retry_observation(previous, stock, projects, observe_site)
+            same_site = (before["topology"] == now["topology"]
+                         and (now["topology"] is not None or last_progress <= index))
+            unchanged = before == now and same_site
+            features.update(last_code=previous["code"], unchanged_failure=unchanged)
+            if cause is not None or details.get("site_bounds"):
+                features.update(site_blocker=cause or previous["code"], site_blocker_unchanged=same_site)
+                if same_site and cause == "infrastructure_collision":
+                    features.pop("funded_ready", None)
+            continue
         if cause is None:
             continue
         if cause == "no_second_site" and features.get("smelter_only"):
@@ -355,7 +410,8 @@ def construction_packets(menu: Mapping, results: list[dict], economics: Mapping)
             "bill_basis": basis, "bill_tick": tick, "planned_bill": planned_bill,
             "placement": placement, "placement_tick": result.get("tick") if placement else None,
             "funding_can_resolve_placement": (False if placement in {
-                "no_second_site", "corridor_occupied", "refinery_trunk_cutover_unroutable"} else None),
+                "no_second_site", "corridor_occupied", "refinery_trunk_cutover_unroutable",
+                "infrastructure_collision"} else None),
             "ghosts": ghosts,
         }
     return packets
@@ -802,13 +858,15 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
         else:
             recent.append([text, 1])
     sections["RECENT"] = [t + (f" x{n}" if n > 1 else "") for t, n in recent][-RECENT:]
-    tried: dict[str, list] = {}  # operation -> [attempts, last code], in order of last attempt
+    tried = {}  # Option -> (attempts, last code, streak), in order of last attempt.
     for r in results:
         if r["operation"] != "wait":
-            name = " ".join(str(k) for k in _key(r) if k)
-            attempts = tried.pop(name, [0])[0] + 1
-            tried[name] = [attempts, r.get("code") or ("ok" if r.get("ok") else "error")]
-    sections["TRIED"] = [f"{name} {n}x last {code}" for name, (n, code) in tried.items()]
+            name = r.get("option_id") or " ".join(str(k) for k in _key(r) if k)
+            attempts, previous, streak = tried.pop(name, (0, None, 0))
+            code = r.get("code") or ("ok" if r.get("ok") else "error")
+            tried[name] = (attempts + 1, code, streak + 1 if code == previous else 1)
+    sections["TRIED"] = [f"{name} {n}x last {code} (streak {streak})"
+                         for name, (n, code, streak) in list(tried.items())[-20:]]
     if economics is not None:
         value = lambda n: "?" if n is None else str(n)
         loans = economics.get("loans")
@@ -2735,10 +2793,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             break
         declare_plastic_target(session, board, declared_plastic)
         menu_started = time.monotonic()
-        stock: dict[str, int] = {}
-        for network in (facts.get("networks") or {}).values():
-            for name, count in (network.get("items") or {}).items():
-                stock[name] = stock.get(name, 0) + int(count)
+        stock = network_stock(facts)
         economics = economics_observation(economics, facts.get("networks"))
         economics["capacity"] = mall_capacity(economics, results)
         from orchestrator.operation_observation import assembler_utilization
@@ -2840,7 +2895,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)
-        apply_site_retry_facts(menu, results, facts["tick"], stock, economics.get("projects") or {}, observe_site)
+        projects = economics.get("projects") or {}
+        apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site)
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
@@ -2865,8 +2921,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
         # The survey's recipe scope includes suppliers named by the completed menu.
         add_power_options(menu, board, local, results, stock, facts["tick"])
+        if local:
+            apply_measured_delivery(board, local)
+            if support_board:
+                apply_measured_delivery(support_board, local)
         compact = compact_status(board, physical=physical_supply(
-            (support_board or board) if objective else board, local, refinery_outputs,
+            (support_board or board) if objective else board, local, refinery_outputs, include_machines=False,
         ))
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
@@ -2925,6 +2985,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             collector = session.platform_collector_observation()
             add_platform_collector_options(menu, collector, results)
             state["observation_digest"]["platform_collector"] = summary["platform_collector"] = collector
+        # Later builders add options that were absent from packet and extension assembly.
+        # Apply the same retry facts to those families without re-surveying earlier options.
+        apply_site_retry_facts({"options": [o for o in menu["options"] if o["family"] in {
+            *POWER_OPERATIONS, "rocket_feed", "platform_starter_launch", "platform_collector",
+        }]}, results, facts["tick"], stock, projects, observe_site)
         loop_timing.record("menu", menu_started)
         if process_trace is None:
             choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
@@ -2983,16 +3048,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 summary["failures"] += 1
         operation_seconds = loop_timing.record(operation_span, operation_started)
         result["tick"] = facts["tick"]
+        result["option_id"] = chosen["option_id"]
+        result["product"] = chosen.get("product")
         result["need_id"] = chosen["need_id"]  # per-need no-progress facts
         if result.get("code") == "material_shortage":  # What was in stock when it failed, to see change later.
             result["stock_at"] = {item: stock.get(item, 0) for item in ((result.get("details") or {}).get("required") or {})}
         if chosen["family"] != "wait" and not result.get("ok") and result.get("code") not in BUILT:
             # The blocker's signature: stock of the items the refusal names, to see later whether it changed.
             result["blocker_stock"] = {item: int(stock.get(item, 0)) for item in blocker_items(result)}
-        if site_refusal(result):
-            result["site_retry_observation"] = site_retry_observation(
-                result, stock, economics.get("projects") or {}, observe_site,
-            )
         results.append(result)
         after_extra = set(getattr(adapter, "extra_recipes", ()))
         after_shortages = bool(getattr(adapter, "observe_ingredient_shortages", False))
@@ -3021,6 +3084,17 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             post_batches = None
             post_network = None
             cached_economics = None
+        if (result["product"] is not None and isinstance(facts.get("production"), Mapping)
+                and isinstance(after.get("production"), Mapping)):
+            product = result["product"]
+            delta = int(after["production"].get(product, 0)) - int(facts["production"].get(product, 0))
+            if delta >= 0:
+                result["product_delta"] = delta
+        if site_refusal(result) or typed_fault(result):
+            after_projects = (cached_economics or {}).get("projects")
+            result["site_retry_observation"] = site_retry_observation(
+                result, network_stock(after), projects if after_projects is None else after_projects, observe_site,
+            )
         substituted = result.get("substituted_operation") or {}
         emit(f"  OUTCOME: {'ok' if result.get('ok') else result.get('code')}"
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else "")
@@ -3044,8 +3118,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                                  "message", "result")},
                                   # Boundary facts (orchestrator.operation_session.boundary_facts) only when present.
                                   **{k: result[k] for k in BOUNDARY_FACT_FIELDS if k in result},
-                                  **({"site_retry_observation": result["site_retry_observation"]}
-                                     if "site_retry_observation" in result else {}),
+                                  **{k: result[k] for k in ("site_retry_observation", "product_delta") if k in result},
                                   **({'configuration_receipt': {
                                       k: result[k] for k in ('submitted', 'submission_attempted', 'verified',
                                                             'observed', 'error') if k in result}}

@@ -178,6 +178,22 @@ class StuckError(WorkStateSignal):
         )
 
 
+def infrastructure_collision_details(plan, surface, force, blockers):
+    """Keep the failed placement and any separately observed obstruction distinct."""
+    positions = [b.get("blocker_position") or b.get("position") for b in blockers[:3]]
+    positions = [p for p in positions if p and "x" in p and "y" in p]
+    return {
+        "plan": plan, "surface": surface, "force": force,
+        "phase": blockers[0].get("phase"),
+        "blocking_count": len(blockers), "blockers": blockers[:3],
+        "blocker_positions": positions,
+        **({"site_bounds": [
+            [math.floor(min(p[axis] for p in positions)) - 1 for axis in ("x", "y")],
+            [math.ceil(max(p[axis] for p in positions)) + 2 for axis in ("x", "y")],
+        ]} if positions else {}),
+    }
+
+
 def _ghost_materials(plan: dict) -> dict[str, int]:
     """Items construction bots must consume to revive this plan's ghosts.
     Call after normalizing legacy direct placements; configuration and
@@ -1014,9 +1030,7 @@ def _submit(
                 f"{name}: blocked by real infrastructure, not map clutter -- needs a "
                 f"different placement (go around, not through): {blocking[:3]}",
                 code="infrastructure_collision",
-                details={"plan": name, "surface": surface,
-                         "force": plan.get("force", "player"),
-                         "blocking_count": len(blocking), "blockers": blocking[:3]},
+                details=infrastructure_collision_details(name, surface, plan.get("force", "player"), blocking),
             )
         if not cleared_any:
             raise StuckError(f"{name}: {report['failed_placements']} placement(s) failed: "
