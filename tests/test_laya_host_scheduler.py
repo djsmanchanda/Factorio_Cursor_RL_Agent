@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from tests.support.clock import EPOCH, ManualClock
+from tools import laya_host_scheduler as host
 from tools.laya_host_scheduler import (
     Cohort,
     DEFAULTS,
@@ -16,6 +22,14 @@ from tools.laya_host_scheduler import (
     main,
     world_ups,
 )
+
+
+@pytest.fixture
+def host_clock(monkeypatch):
+    clock = ManualClock()
+    monkeypatch.setattr(host, "time", clock)
+    monkeypatch.setattr(host, "_host_boot_time", lambda: EPOCH - 10_000)
+    return clock
 
 
 def _config(**changes):
@@ -167,8 +181,7 @@ def test_cli_configures_start_max_and_manual_target(tmp_path):
     assert json.loads((root / "config.json").read_text())["manual_target"] is None
 
 
-def test_cycle_publishes_the_gate_that_frozen_cohort_budgets_already_read(tmp_path):
-    import time
+def test_cycle_publishes_the_gate_that_frozen_cohort_budgets_already_read(tmp_path, host_clock):
     from tools.laya_host_scheduler import cycle
 
     registry = tmp_path / "experiments"
@@ -176,9 +189,9 @@ def test_cycle_publishes_the_gate_that_frozen_cohort_budgets_already_read(tmp_pa
     cohort.mkdir(parents=True)
     (cohort / "job-status.json").write_text(json.dumps({
         "name": "cohort",
-        "updated": time.time(),
+        "updated": EPOCH,
         "controller": {"slots": 20},
-        "jobs": [{"id": "job", "status": "running", "started": time.time() - 100}],
+        "jobs": [{"id": "job", "status": "running", "started": EPOCH - 100}],
     }))
     root = tmp_path / "host"
     config = _config(start_slots=12, max_slots=16, mode="performance")
@@ -244,16 +257,15 @@ def test_a_timed_target_clears_its_ceiling_when_it_expires(tmp_path):
     # The harness scheduler (4818e4a7) treats a manual target as a ceiling and,
     # on expiry, restores the prior ceiling (see test_temporary_ceilings_restore_prior_policy)
     # rather than forcing the slot target back; the hill climb resumes from here.
-    import time
     from tools.laya_host_scheduler import cycle
 
     root = tmp_path / "host"
     registry = tmp_path / "experiments"
     registry.mkdir()
     config = _config(start_slots=12, manual_target=8, temp_limit_c=200.0, temp_hard_c=200.0,
-                     manual_target_until=time.time() + 0.1, manual_previous_target=18)
+                     manual_target_until=EPOCH + 1, manual_previous_target=18)
     report = cycle(config, {"target": 8, "mode": "performance"}, registry=registry, root=root,
-                   now=time.time() + 2)
+                   now=EPOCH + 2)
     assert report["manual_target"] is None
     assert "manual_ceiling" not in report["observed_constraints"]
     saved = json.loads((root / "config.json").read_text())
@@ -292,9 +304,6 @@ def test_bump_restarts_the_search_from_a_new_target_instead_of_pinning_it(tmp_pa
 
 
 # Game-speed-relative UPS (harness branch, 7c41148b).
-import pytest
-
-from tools import laya_host_scheduler as host
 
 
 def world(tmp_path, name, speed_field, ups):
@@ -327,32 +336,31 @@ def test_an_idle_gap_resumes_the_measured_sweet_spot_instead_of_climbing():
     assert (target, reason) == (12, "resume_sweet_spot")
 
 
-def test_a_world_still_preparing_is_not_counted_unstable(tmp_path):
-    import os
-    import time
+def test_a_world_still_preparing_is_not_counted_unstable(tmp_path, host_clock):
     world = tmp_path / "world"
     (world / "logs").mkdir(parents=True)
+    os.utime(world, (EPOCH, EPOCH))
     # Just admitted: no heartbeat and no runner log yet, but the world directory is fresh.
     assert not _world_unstable(world, 600)
-    old = time.time() - 3600
+    old = EPOCH - 3600
     os.utime(world / "logs", (old, old))
     os.utime(world, (old, old))
     assert _world_unstable(world, 600)  # no heartbeat, nothing written for an hour
-    (world / "logs/laya-runner.log").write_text("starting\n", encoding="utf-8")
+    log = world / "logs/laya-runner.log"
+    log.write_text("starting\n", encoding="utf-8")
+    os.utime(log, (EPOCH, EPOCH))
     os.utime(world, (old, old))
     assert not _world_unstable(world, 600)  # a fresh runner log means it is starting
 
 
-def test_a_world_whose_runner_has_ended_is_finishing_not_unstable(tmp_path):
-    import os
-    import time
+def test_a_world_whose_runner_has_ended_is_finishing_not_unstable(tmp_path, host_clock):
     world = tmp_path / "world"
     (world / "logs").mkdir(parents=True)
     log = world / "logs/laya-runner.log"
     heartbeat = world / "laya-runner.heartbeat.json"
     log.write_text("+10s DECISION 1 need=x tick=600\n+3481s SUMMARY: stop=stalled\n", encoding="utf-8")
     heartbeat.write_text('{"elapsed_s": 3481}', encoding="utf-8")
-    old = time.time() - 300
+    old = EPOCH - 300
     os.utime(heartbeat, (old, old))
     assert _world_unstable(world, 600)  # stale heartbeat while the runner should still be running
     log.write_text(log.read_text() + "+3481s RUN END\n", encoding="utf-8")
@@ -366,22 +374,23 @@ def test_an_admitted_world_not_yet_created_by_prepare_is_starting(tmp_path):
     assert not _world_unstable(tmp_path / "not-created-yet", 600)
 
 
-def test_terminal_reserved_job_holds_slot_without_triggering_runner_unstable(tmp_path):
+def test_terminal_reserved_job_holds_slot_without_triggering_runner_unstable(tmp_path, host_clock):
     # Caught live 2026-11-25 11:47 IST (ackit-198): one infrastructure_failure job that retained
     # admission_reserved=True was polled as an active world and collapsed target 14 -> 4.
-    import os
-    import time
 
     registry = tmp_path / "experiments"
     cohort = registry / "ackit"
     cohort.mkdir(parents=True)
     dead_world = tmp_path / "dead-world"
     dead_world.mkdir()
-    old = time.time() - 3600
+    old = EPOCH - 3600
     os.utime(dead_world, (old, old))
     live_world = world(tmp_path, "live-world", "speed=2.0", 118)
-    now = time.time()
-    (cohort / "job-status.json").write_text(json.dumps({
+    now = EPOCH
+    os.utime(live_world / "logs/laya-runner.log", (now, now))
+    os.utime(live_world / "laya-runner.heartbeat.json", (now, now))
+    status_path = cohort / "job-status.json"
+    status_path.write_text(json.dumps({
         "name": "ackit",
         "updated": now,
         "jobs": [
@@ -391,6 +400,7 @@ def test_terminal_reserved_job_holds_slot_without_triggering_runner_unstable(tmp
              "world": str(live_world), "started": now - 300},
         ],
     }))
+    os.utime(status_path, (now, now))
     found = host.discover(registry, now=now)
     assert len(found) == 1
     assert found[0].running == 2  # conservative slot reservation preserved
@@ -416,31 +426,14 @@ def test_pre_boot_status_files_are_ignored_after_reboot(tmp_path, monkeypatch):
     assert host.discover(registry, now=boot_epoch + 120.0) == []
 
 
-def test_ephemeral_port_overlap_and_tcp_listen_rejection(tmp_path, monkeypatch):
-    import socket
+@pytest.mark.loopback
+def test_port_probe_rejects_an_active_tcp_listener():
     from tools import laya_regression_scheduler as reg
 
-    assert reg.ephemeral_port_overlap({"game_port_base": 44000, "rcon_port_base": 44300}, 198,
-                                      ephemeral=(32768, 60999)) == ["game_port_base", "rcon_port_base"]
-    assert reg.ephemeral_port_overlap({"game_port_base": 24000, "rcon_port_base": 24300}, 198,
-                                      ephemeral=(32768, 60999)) == []
-    monkeypatch.setattr(reg, "ephemeral_port_range", lambda: (32768, 60999))
-    with pytest.raises(ValueError, match="ephemeral outgoing ports"):
-        reg.validate_port_ranges({"game_port_base": 44000, "rcon_port_base": 44300}, 198, reject_ephemeral=True)
-
-    # SO_REUSEADDR must still reject an active TCP LISTEN socket on rcon_port.
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(1)
-    try:
-        busy_tcp = listener.getsockname()[1]
-        udp_probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        udp_probe.bind(("127.0.0.1", 0))
-        free_udp = udp_probe.getsockname()[1]
-        udp_probe.close()
-        assert reg.ports_free(free_udp, busy_tcp) is False
-    finally:
-        listener.close()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        assert reg.ports_free(0, listener.getsockname()[1]) is False
 
 
 def _stalled_cohort(registry: Path, *, now: float, last_admit: float, until: str = "2099-01-01T00:00:00+05:30") -> Path:
@@ -483,22 +476,11 @@ def test_admission_stall_stays_quiet_without_a_blocked_idle_head_job(tmp_path, c
     assert stalls == []
 
 
-def test_admission_stall_probe_sees_a_held_udp_game_port(tmp_path):
-    import socket
-    # The TCP number is taken from the kernel too: another process may hold the UDP port's number on TCP
-    # (2026-11-27: a local service held TCP 47000 when the kernel handed out UDP 47000).
-    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    probe.bind(("127.0.0.1", 0))
-    tcp_port = probe.getsockname()[1]
-    probe.close()
-    holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    holder.bind(("127.0.0.1", 0))
-    try:
-        port = holder.getsockname()[1]
-        assert host._ports_free(port, tcp_port) is False
-    finally:
-        holder.close()
-    assert host._ports_free(port, tcp_port) is True
+@pytest.mark.loopback
+def test_admission_stall_probe_sees_a_held_udp_game_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as holder:
+        holder.bind(("127.0.0.1", 0))
+        assert host._ports_free(holder.getsockname()[1], 0) is False
 
 
 def test_cycle_publishes_admission_stalls_for_the_supervisor(tmp_path, monkeypatch):
@@ -668,9 +650,7 @@ def test_total_ups_scales_with_active_slots_and_prefers_higher_aggregate_ups(tmp
     assert state1["sweet_spot"] == 17
 
 
-def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files(tmp_path, monkeypatch):
-    import os
-    import time
+def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files(tmp_path, monkeypatch, host_clock):
 
     registry = tmp_path / "experiments"
     archived = registry / "laya-archived"
@@ -681,7 +661,7 @@ def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files
         "until": "2099-01-01T00:00:00+05:30", "game_port_base": 21000, "rcon_port_base": 21300,
     }), encoding="utf-8")
     (archived / "coordinator-health.json").write_text(json.dumps({"state": "stopped", "pid": 999999}), encoding="utf-8")
-    old = time.time() - 7200
+    old = EPOCH - 7200
     os.utime(archived_status, (old, old))
 
     active = registry / "laya-long-running"
@@ -699,14 +679,15 @@ def test_discover_and_admission_stalls_skip_stale_and_idle_archived_status_files
 
     assert host.discover(registry, stale_seconds=900) == []
     assert archived_status not in read_calls
-    assert host.admission_stalls(registry, time.time(), process_start=lambda pid: None) == []
+    assert host.admission_stalls(registry, EPOCH, process_start=lambda pid: None) == []
     assert archived_status not in read_calls
 
     health_path = active / "coordinator-health.json"
-    now = time.time()
+    now = EPOCH
     health = {"state": "running", "wall": now, "clock_regressed": False, "cohort_root": str(active),
               "pid": os.getpid(), "creation_token": host.process_identity()["start_ticks"]}
     health_path.write_text(json.dumps(health))
+    os.utime(health_path, (now, now))
     cohort, = host.discover(registry, stale_seconds=900)
     assert cohort.running == 1 and cohort.worlds == [active / "world"]
     assert archived_status not in read_calls

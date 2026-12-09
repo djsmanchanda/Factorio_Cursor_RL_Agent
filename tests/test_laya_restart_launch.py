@@ -1,10 +1,10 @@
 # Path: tests/test_laya_restart_launch.py | Purpose: Verify checkpoint launcher migration binding and paused preflight offline.
 import json
 from types import SimpleNamespace
-import time
 
 import pytest
 
+from tests.support.clock import ManualClock
 from tests.support.laya_campaign import frozen_suite
 from tools.checkpoint_catalog import atomic_json
 from tools import laya_regression_scheduler as scheduler
@@ -63,13 +63,14 @@ def test_restart_migration_is_bound_and_preflight_runs_before_dispatch(tmp_path,
             return SimpleNamespace(returncode=preflight_exit if argv[1] == '-c' else 0)
         return scheduler.run_one(root, executor=fake_exec)
 
+    clock = ManualClock()
+    monkeypatch.setattr(scheduler, "time", clock)
     assert run_through(7) == 'infrastructure_failure'
     assert len(seen) == 2
     assert 'prepare' in seen[0] and '--mod-migration-contract' not in seen[0]
     assert seen[1][1:4] == launch.PROBE_ENTRY and seen[1][-3:] == [str(staged), '21', '50']
     seen.clear()
-    next_admission = time.time() + 11
-    monkeypatch.setattr(scheduler.time, 'time', lambda: next_admission)
+    clock.sleep(11)
     assert run_through(0) == 'completed'
     assert len(seen) == 3 and seen[2][-2:] == ['--mod-migration-contract', str(staged)]
     jobs = scheduler.read(root/'job-status.json')['jobs']

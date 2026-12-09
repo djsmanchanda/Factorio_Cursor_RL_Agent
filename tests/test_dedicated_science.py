@@ -874,7 +874,7 @@ def test_wave12_detached_cable_packet_commissions_its_installed_pole_grid(monkey
     assert len(called) == 1
 
 
-def test_dedicated_expansion_apron_reservation_and_packet_cap_twelve(monkeypatch, tmp_path, graph):
+def test_dedicated_expansion_apron_and_packet_size_validation():
     # Future expansion apron reserves 4 eastward slices for existing rows when routing later rows.
     item = "iron-gear-wheel"
     plan0, ports0, feeds0 = science._row_layout(item, (10, 10), 0, 1, {"automation-science-pack"})
@@ -889,14 +889,9 @@ def test_dedicated_expansion_apron_reservation_and_packet_cap_twelve(monkeypatch
     apron_xs = {math.floor(a["position"]["x"]) for a in aprons}
     assert {13, 16, 19, 22} <= apron_xs
     assert science._expansion_apron_actions(record, exclude_item=item) == []
-    # Packet cap 12 is allowed, 13 is rejected.
-    big = copy.deepcopy(record)
-    big_ext, _, _ = science._row_layout(item, (10, 10), 1, 12, set())
-    big["rows"][item]["packets"].append({"count": 12, "plan": big_ext, "ack": None})
-    assert science.decode_science_record(json.dumps(big).encode(), "apron") == big
+    assert science.decode_science_record(json.dumps(record).encode(), "apron") == record
     too_big = copy.deepcopy(record)
-    over_ext, _, _ = science._row_layout(item, (10, 10), 1, 13, set())
-    too_big["rows"][item]["packets"].append({"count": 13, "plan": over_ext, "ack": None})
+    too_big["rows"][item]["packets"][0]["count"] = science.DEDICATED_PACKET_MAX + 1
     with pytest.raises(ValueError, match="packet"):
         science.decode_science_record(json.dumps(too_big).encode(), "apron")
 

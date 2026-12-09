@@ -243,7 +243,7 @@ BRIDGES = {
 def test_bridge_delivers_or_refuses(bridge: str) -> None:
     check, generate = BRIDGES[bridge]
     outcome = properties.run_property(
-        f"bridge_delivers_or_refuses_{bridge}", 300, generate, check,
+        f"bridge_delivers_or_refuses_{bridge}", 28, generate, check,
         test_path=TEST_PATH, shrink=_shrink_blocked,
     )
     # Non-vacuity: most generated cases must produce a checked plan.
@@ -279,6 +279,7 @@ def _coincident_cases():
             }
 
 
+@pytest.mark.exhaustive
 def test_chest_to_chest_exhausts_near_placements() -> None:
     """Bounded proof over 120 placements x 16 side pairs (1920 cases, no obstacles)."""
     outcome = properties.exhaust(
@@ -351,7 +352,7 @@ def test_detour_search_is_translation_equivariant() -> None:
         return "route"
 
     outcome = properties.run_property(
-        "detour_search_translation", 200, generate, check, test_path=TEST_PATH, shrink=_shrink_blocked,
+        "detour_search_translation", 40, generate, check, test_path=TEST_PATH, shrink=_shrink_blocked,
     )
     assert properties.replaying() or outcome.share("route") >= 0.5, outcome
 

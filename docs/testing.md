@@ -22,9 +22,11 @@ Primary domains:
 Use behavioral assertions for policy and planner changes. A call-order recorder
 in `tests/support/run_loop.py` or a scripted survey in
 `tests/support/line_plan.py` can exercise the operation without a live world.
-Collection applies only explicit `source_tripwire` marks. The safety gate's
-static undefined-name check in `test_undefined_names.py` covers the runtime
-packages, `tools/`, and `helper_agent/`.
+The safety gate's static import-firewall, source-boundary, and undefined-name
+checks live in `test_training_isolation.py` (sharing one session-cached AST
+parse via `tests/support/source_ast.py`) and cover the runtime packages,
+`tools/`, and `helper_agent/`. Historical pre-purge breadth remains preserved in
+git history at commit `1ae5d696`.
 
 The per-change gate is capped at 900 cases in `tests/test_test_taxonomy.py`.
 Its reservation and stock contract runs in `test_reservation_stock_smoke.py`.

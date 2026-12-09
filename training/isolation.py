@@ -42,8 +42,11 @@ def assert_runtime_import_allowed(importer_layer: str, imported_module: str) -> 
         raise ImportError(f"{importer_layer} runtime cannot import {imported_module}")
 
 
-def _imported_modules(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+def _parse_module(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def _imported_modules(tree: ast.Module) -> list[str]:
     modules: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -64,14 +67,14 @@ def _active_python_files(repo_root: Path) -> list[Path]:
     return sorted(set(files))
 
 
-def find_import_violations(repo_root: Path) -> list[str]:
+def find_import_violations(repo_root: Path, *, parse_module=_parse_module) -> list[str]:
     """Return stable, human-readable dependency firewall violations."""
     root = Path(repo_root)
     groups = (("active", _active_python_files(root)), ("training", sorted((root / "training").rglob("*.py"))))
     violations: list[str] = []
     for layer, paths in groups:
         for path in paths:
-            for module_name in _imported_modules(path):
+            for module_name in _imported_modules(parse_module(path)):
                 try:
                     assert_runtime_import_allowed(layer, module_name)
                 except ImportError as exc:

@@ -17,12 +17,16 @@ def test_current_guidelines_retain_hard_rules_and_scope_soft_rules():
     ids = {rule["rule_id"] for rule in context["guidelines"]}
     assert "rule.repair-before-duplicate" in ids
     assert "rule.direct-transport" not in ids
-    assert sum(rule["kind"] == "hard" for rule in context["guidelines"]) == 4
     assert context["provenance_ref"]["hash"].startswith("sha256:")
     assert context["provenance"]["source_documents"]
-    assert len(load_guideline_context(ROOT, ["*"])["guidelines"]) == 8
-    with pytest.raises(LayaKnowledgeError, match="hard guideline set"):
-        load_guideline_context(ROOT, [], max_rules=3)
+    full = load_guideline_context(ROOT, ["*"], max_rules=32)["guidelines"]
+    hard = {rule["rule_id"] for rule in full if rule["kind"] == "hard"}
+    assert hard
+    assert hard <= ids
+    assert {rule["rule_id"] for rule in load_guideline_context(ROOT, [], max_rules=len(hard))["guidelines"]} == hard
+    if len(hard) > 1:
+        with pytest.raises(LayaKnowledgeError, match="hard guideline set"):
+            load_guideline_context(ROOT, [], max_rules=len(hard) - 1)
 
 
 def test_document_edits_change_provenance_and_stale_passages_are_rejected(tmp_path):
@@ -46,11 +50,12 @@ def test_document_edits_change_provenance_and_stale_passages_are_rejected(tmp_pa
 def test_mission_catalog_is_separate_and_scopes_the_users_transport_rule():
     mission = "docs/rl/laya_mission_guidelines.json"
     context = load_guideline_context(ROOT, ["mission.transport"], catalog=mission)
-    ids = [rule["rule_id"] for rule in context["guidelines"]]
-    assert ids == ["rule.plan-legality", "mission.bot-supply", "mission.belt-transfer"]
-    # Every quoted passage still matches the strategy document.
-    total = len(json.loads((ROOT / mission).read_text())["rules"])
-    assert len(load_guideline_context(ROOT, ["*"], catalog=mission, max_rules=16)["guidelines"]) == min(16, total)
+    rules = {rule["rule_id"]: rule for rule in context["guidelines"]}
+    assert rules["mission.belt-transfer"]["kind"] == "soft"
+    other = load_guideline_context(ROOT, ["recovery"], catalog=mission)
+    assert "mission.belt-transfer" not in {rule["rule_id"] for rule in other["guidelines"]}
+    # Wildcard selection verifies the active catalog's quotes.
+    load_guideline_context(ROOT, ["*"], catalog=mission, max_rules=32)
     # Existing runners' default catalog never sees mission rules.
     assert not any(r["rule_id"].startswith("mission.") for r in load_guideline_context(ROOT, ["*"])["guidelines"])
     with pytest.raises(LayaKnowledgeError, match="under docs/rl"):

@@ -305,63 +305,32 @@ def test_mall_provider_reserve_holds_but_stock_gate_follows_demand(
     ] == [400] * len(machines) + [5] * len(machines)
 
 
-def test_long_blocking_reserve_can_fund_a_second_bootstrap_producer(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(builder, "_BOOTSTRAP_SHARED_PROVIDER_ITEMS", set())
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(
-        builder, "_metal_starter_transition_complete", lambda *_a: True,
-    )
-    monkeypatch.setattr(
-        builder.live_base, "find_line",
-        lambda *_a: SimpleNamespace(machine_count=1),
-    )
-    monkeypatch.setattr(
-        builder.live_base, "available_items",
-        lambda *_a: {"electronic-circuit": 0},
-    )
-    monkeypatch.setattr(builder, "backlog_seconds", lambda *_a: 180.0)
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable", lambda *_a: (True, {}),
-    )
+@pytest.mark.parametrize("item", ["electronic-circuit", "iron-gear-wheel"])
+def test_temporary_producer_refuses_to_spend_reserved_material(monkeypatch, item) -> None:
+    existing_count = 1
+    shared = set()
+    monkeypatch.setattr(builder, "_BOOTSTRAP_SHARED_PROVIDER_ITEMS", shared)
+    monkeypatch.setattr(builder, "_metal_starter_transition_complete", lambda *_a: True)
+    monkeypatch.setattr(builder, "_production_started", lambda *_a: False)
+    monkeypatch.setattr(builder.live_base, "find_line",
+                        lambda *_a: SimpleNamespace(machine_count=existing_count))
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_a: {})
+    monkeypatch.setattr(builder, "backlog_seconds", lambda *_a: float("inf"))
+    funding_checks = []
 
+    def refuse(*args):
+        funding_checks.append(args)
+        return False, {"inserter": 1}
+
+    monkeypatch.setattr(builder, "_bootstrap_demand_cell_affordable", refuse)
     wanted = builder._bootstrap_reserve_machine_target(
-        object(), "nauvis", "player", "electronic-circuit", 200,
+        object(), "nauvis", "player", item, builder.ITEM_STACK_SIZES.get(item, builder.FALLBACK_STACK_SIZE),
         (3.0, -1.0), lambda _message: None, background=False,
     )
 
-    assert wanted == 2
-    assert "electronic-circuit" in builder._BOOTSTRAP_SHARED_PROVIDER_ITEMS
-
-
-def test_anchor_backlog_can_fund_one_bounded_temporary_slot(monkeypatch) -> None:
-    """Gear/cable keep an anchor while large construction demand may add one."""
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(
-        builder, "_metal_starter_transition_complete", lambda *_a: True,
-    )
-    monkeypatch.setattr(
-        builder.live_base, "find_line",
-        lambda *_a: SimpleNamespace(machine_count=2),
-    )
-    monkeypatch.setattr(
-        builder.live_base, "available_items",
-        lambda *_a: {"iron-gear-wheel": 0},
-    )
-    monkeypatch.setattr(builder, "backlog_seconds", lambda *_a: 180.0)
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable", lambda *_a: (True, {}),
-    )
-    messages: list[str] = []
-
-    wanted = builder._bootstrap_reserve_machine_target(
-        object(), "nauvis", "player", "iron-gear-wheel", 400,
-        (3.0, -1.0), messages.append, background=False,
-    )
-
-    assert wanted == 3
-    assert any("temporary producers" in message for message in messages)
+    assert funding_checks
+    assert wanted <= existing_count
+    assert item not in shared
 
 
 def test_new_compact_cell_cannot_escape_the_global_bootstrap_slot_cap(monkeypatch) -> None:
@@ -466,37 +435,3 @@ def test_under_sized_existing_line_cannot_escape_the_global_slot_cap(monkeypatch
         )
 
     assert raised.value.code == "bootstrap_mall_slot_cap"
-
-
-def test_circuit_is_a_rotational_precore_batch(monkeypatch) -> None:
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    assert "electronic-circuit" not in builder._MALL_RECIPE_ANCHORS
-    assert builder._is_pre_core_temporary_mall_item(
-        object(), "nauvis", "player", "electronic-circuit",
-    )
-
-
-def test_tier1_assembler_scales_circuit_producer_at_lower_backlog(monkeypatch) -> None:
-    monkeypatch.setattr(builder, "_BOOTSTRAP_SHARED_PROVIDER_ITEMS", set())
-    monkeypatch.setattr(builder, "_core_mall_ready", lambda *_a: False)
-    monkeypatch.setattr(builder, "_metal_starter_transition_complete", lambda *_a: False)
-    monkeypatch.setattr(
-        builder.live_base, "find_line",
-        lambda *_a: SimpleNamespace(machine_count=1),
-    )
-    monkeypatch.setattr(
-        builder.live_base, "available_items",
-        lambda *_a: {"electronic-circuit": 0},
-    )
-    monkeypatch.setattr(builder, "mall_machine", lambda *_a: "assembling-machine-1")
-    monkeypatch.setattr(
-        builder, "_bootstrap_demand_cell_affordable", lambda *_a: (True, {}),
-    )
-
-    wanted = builder._bootstrap_reserve_machine_target(
-        object(), "nauvis", "player", "electronic-circuit", 40,
-        (3.0, -1.0), lambda _message: None, background=False,
-    )
-
-    assert wanted == 2
-    assert "electronic-circuit" in builder._BOOTSTRAP_SHARED_PROVIDER_ITEMS

@@ -27,6 +27,11 @@ CATALOG = json.loads(
 )
 
 
+@pytest.fixture(scope="module")
+def science_chains():
+    return compile_all_science_chains(CATALOG)
+
+
 def test_science_registry_covers_the_twelve_space_age_packs() -> None:
     assert NAUVIS_SCIENCE_PACKS == (
         "automation-science-pack",
@@ -49,9 +54,9 @@ def test_science_registry_covers_the_twelve_space_age_packs() -> None:
 
 @pytest.mark.parametrize("science_pack", ALL_SCIENCE_PACKS)
 def test_every_science_pack_has_a_complete_structural_chain(
-    science_pack: str,
+    science_pack: str, science_chains,
 ) -> None:
-    chain = compile_science_chain(science_pack, CATALOG)
+    chain = science_chains[science_pack]
 
     assert chain["target"] == science_pack
     assert science_pack in {recipe["name"] for recipe in chain["recipes"]}
@@ -60,11 +65,8 @@ def test_every_science_pack_has_a_complete_structural_chain(
     assert chain["complete"] is True
 
 
-def test_all_science_compilation_is_deterministic_and_preserves_locations() -> None:
-    first = compile_all_science_chains(CATALOG)
-    second = compile_all_science_chains(CATALOG)
-
-    assert first == second
+def test_all_science_compilation_preserves_locations(science_chains) -> None:
+    first = science_chains
     assert first["automation-science-pack"]["location"] == ScienceLocation.NAUVIS.value
     assert first["space-science-pack"]["location"] == ScienceLocation.ORBIT.value
     assert (
@@ -81,11 +83,13 @@ def test_all_science_compilation_is_deterministic_and_preserves_locations() -> N
     )
 
 
-def test_structural_chains_keep_real_alternatives_but_drop_recovery_loops() -> None:
-    chemical = compile_science_chain("chemical-science-pack", CATALOG)
-    agricultural = compile_science_chain("agricultural-science-pack", CATALOG)
-    automation = compile_science_chain("automation-science-pack", CATALOG)
-    electromagnetic = compile_science_chain("electromagnetic-science-pack", CATALOG)
+def test_structural_chains_keep_real_alternatives_but_drop_recovery_loops(science_chains) -> None:
+    chemical = science_chains["chemical-science-pack"]
+    agricultural = science_chains["agricultural-science-pack"]
+    automation = science_chains["automation-science-pack"]
+    electromagnetic = science_chains["electromagnetic-science-pack"]
+    # Exercise deterministic producer resolution on a chain with alternative oil routes.
+    assert compile_science_chain("chemical-science-pack", CATALOG) == chemical
 
     petroleum_routes = chemical["producer_choices"]["petroleum-gas"]
     assert "advanced-oil-processing" in petroleum_routes
@@ -100,9 +104,9 @@ def test_structural_chains_keep_real_alternatives_but_drop_recovery_loops() -> N
     assert automation["primary_producers"]["copper-plate"] == "copper-plate"
 
 
-def test_structural_chain_keeps_coproduct_and_probabilistic_knowledge() -> None:
-    cryogenic = compile_science_chain("cryogenic-science-pack", CATALOG)
-    agricultural = compile_science_chain("agricultural-science-pack", CATALOG)
+def test_structural_chain_keeps_coproduct_and_probabilistic_knowledge(science_chains) -> None:
+    cryogenic = science_chains["cryogenic-science-pack"]
+    agricultural = science_chains["agricultural-science-pack"]
 
     cryogenic_recipe = next(
         recipe

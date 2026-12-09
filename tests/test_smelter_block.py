@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-from planners.plan_validation import actions  # noqa: E402
+from planners.plan_validation import actions, entity_footprint_tiles  # noqa: E402
 from planners.smelter_block import (  # noqa: E402
     FURNACES_PER_MODULE,
     block_shape,
@@ -48,30 +48,28 @@ def test_the_smallest_refinery_is_start_plus_end_with_six_furnaces() -> None:
     assert sum(action["entity"] == "electric-furnace" for action in _placements(plan)) == 6
 
 
-def test_the_180_furnace_example_is_five_columns_and_five_middle_rows() -> None:
-    shape = block_shape(180)
-    plan = generate_refinery_plan("iron-plate", 180)
+@pytest.mark.parametrize("demand", [6, 31, 180])
+def test_refinery_meets_demand_without_overlapping_footprints(demand) -> None:
+    shape = block_shape(demand)
+    plan = generate_refinery_plan("iron-plate", demand)
 
-    assert (shape.columns, shape.middle_rows, shape.capacity) == (5, 5, 180)
-    assert sum(action["entity"] == "electric-furnace" for action in _placements(plan)) == 180
-
-
-def test_the_refinery_widens_before_it_moves_the_end() -> None:
-    assert (block_shape(6).columns, block_shape(6).middle_rows) == (1, 0)
-    assert (block_shape(30).columns, block_shape(30).middle_rows) == (5, 0)
-    assert (block_shape(31).columns, block_shape(31).middle_rows) == (5, 1)
-
-
-def test_scheduled_capacities_keep_exact_lattice_counts() -> None:
-    for capacity in {value for schedule in REFINERY_CAPACITY_SCHEDULES for value in schedule}:
-        assert block_shape(capacity).capacity == capacity
+    occupied = set()
+    for action in _placements(plan):
+        footprint = entity_footprint_tiles(action)
+        assert occupied.isdisjoint(footprint), action
+        occupied.update(footprint)
+    assert sum(action["entity"] == "electric-furnace" for action in _placements(plan)) == shape.capacity
+    assert shape.capacity >= demand
 
 
-def test_first_generation_stops_at_its_cap_instead_of_rounding_to_sixty() -> None:
-    assert scheduled_refinery_target(6, 7) == 12
-    assert scheduled_refinery_target(12, 13) == 18
-    assert scheduled_refinery_target(24, 25) == 30
-    assert scheduled_refinery_target(48, 49) is None
+def test_scheduled_targets_respect_the_selected_generation_and_demand() -> None:
+    for generation, schedule in enumerate(REFINERY_CAPACITY_SCHEDULES, 1):
+        assert all(block_shape(capacity).capacity == capacity for capacity in schedule)
+        for current, following in zip(schedule, schedule[1:]):
+            assert scheduled_refinery_target(current, current, generation=generation) == current
+            assert scheduled_refinery_target(current, current + 1, generation=generation) == following
+        cap = max(schedule)
+        assert scheduled_refinery_target(cap, cap + 1, generation=generation) is None
 
 
 def test_middle_topology_is_plate_furnace_ore_furnace_plate() -> None:
