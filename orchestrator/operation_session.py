@@ -700,8 +700,11 @@ class DeterministicSession:
         with layout_capture:
             try:
                 with (ab.recording_substituted_operations() as substitutions,
+                      ab.selecting_steel_site(params.get("steel_site")),
                       operation_facts.capture(retain_fact) if capture_facts else nullcontext()):
-                    result = self._operations()[operation](**params)
+                    result = self._operations()[operation](
+                        **{key: value for key, value in params.items() if key != "steel_site"},
+                    )
             except WorkStateSignal as signal:
                 outcome = {"ok": False, "operation": operation, "params": params, "code": getattr(signal, "code", None),
                            "classification": getattr(signal, "classification", None),
