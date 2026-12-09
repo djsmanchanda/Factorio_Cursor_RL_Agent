@@ -9215,23 +9215,57 @@ def _reconcile_starved_loan(
 
 
 def _reconcile_finished_loan(client, surface, force, loan, counter, transferable):
-    """Protect the final generation until its output supports an owned handoff."""
+    """Verify owned output or a release-only handoff for a shared construction batch."""
     snapshot = _scoped_loan_inventory(client, surface, force, loan, counter, [loan.target_item])
-    output = snapshot["items"][loan.target_item]
-    stock = {**transferable, loan.target_item: output["transferable"]}
+    item = loan.target_item
+    output = snapshot["items"][item]
+    stock = {**transferable, item: output["transferable"]}
     allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
-    entitled = allocatable.get(loan.target_item, 0)
+    entitled = allocatable.get(item, 0)
     if entitled >= loan.target_count:
-        return entitled
-    output = {**output, "allocatable": entitled, "protected": protected.get(loan.target_item, 0)}
+        return entitled, None
+    floor = protected.get(item, 0)
+    output = {**output, "allocatable": entitled, "protected": floor}
+    facts = {
+        "tick": snapshot["tick"], "machine_unit": snapshot["machine_unit"],
+        "requester_unit": snapshot["requester_unit"], "crafts_done": counter - loan.step_baseline_finished,
+        "required": loan.target_count, "output": output,
+    }
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if (
+        ledger is not None and floor > 0 and item in BULK_CONSTRUCTION_ITEMS
+        and loan.original_recipe != item and not ledger.dependency_budget.get(item)
+        and snapshot["status"] == "disabled_by_control_behavior" and not snapshot["crafting"]
+        and output["assembler_output"] == output["output_hand"] == 0
+    ):
+        # The tag has no recipient IDs. Confirm the full named obligations for
+        # this item fit in physical stock before freeing its producer. The
+        # existing stock partition already took the ghost bill out once.
+        owner = _material_project_id(item)
+        obligations = {
+            project_id: project.required[item]
+            for project_id, project in ledger.projects.items()
+            if item in project.required and ledger.project_is_active(project_id)
+        }
+        ghost_commitment = output["transferable"] - entitled - floor
+        scoped_stock = max(0, min(output["transferable"], output["source_free"],
+                                  output.get("reachable", 0)) - ghost_commitment)
+        if (
+            floor == sum(count for project_id, count in obligations.items() if project_id != owner)
+            and scoped_stock >= max(loan.target_count, sum(obligations.values()))
+        ):
+            return entitled, {
+                **facts,
+                "scoped_stock": scoped_stock,
+                "protected_projects": {key: count for key, count in obligations.items() if key != owner},
+            }
     pending = output["assembler_output"] + output["output_hand"] + output["provider"]
     raise _loan_stock_blocker(
         loan, surface, force,
         "mall_loan_output_wait" if pending else "mall_loan_output_unreconciled",
         "completed output is still in the cell or its provider" if pending else
         "completed output lacks an owned stock, transit, consumption or placement receipt",
-        tick=snapshot["tick"], machine_unit=snapshot["machine_unit"], requester_unit=snapshot["requester_unit"],
-        crafts_done=counter - loan.step_baseline_finished, required=loan.target_count, output=output,
+        **facts,
     )
 
 
@@ -9400,7 +9434,18 @@ def _advance_bootstrap_loan(
             loan.step_recipe == loan.target_item
             and products_finished - loan.step_baseline_finished >= loan.step_required_crafts
         ):
-            entitled = _reconcile_finished_loan(client, surface, force, loan, products_finished, spendable)
+            entitled, handoff = _reconcile_finished_loan(client, surface, force, loan, products_finished, spendable)
+            if handoff is not None:
+                reason = "reachable stock covers the completed batch and its protected construction quantities"
+                _restore_bootstrap_loan(client, bridge, surface, force, loan, emit,
+                                        reason=reason, reference_point=reference_point)
+                if release_when_met:
+                    return f"released {loan.target_item} loan with stock held for construction"
+                raise _loan_stock_blocker(
+                    loan, surface, force, "mall_loan_yielded_to_reserved_stock",
+                    f"donor restored with {handoff['scoped_stock']} reachable items covering construction",
+                    donor_restored=True, **handoff,
+                )
             usable[loan.target_item] = entitled
     if spendable is not None:
         # A missing key means zero spendable units: transferable reports omit
