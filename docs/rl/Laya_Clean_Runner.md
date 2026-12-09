@@ -108,6 +108,11 @@ tiles. The historical `ops_district_clearance` setting remains readable in
 frozen variants. Footprint protection is now part of power routing legality.
 If a source pole inside those claims cannot reach a legal bridge route,
 routing tries a source outside the claims on the same generating network.
+The refinery survey exposes exact positions and grid IDs for unpowered
+electric drills that feed an installed refinery over connected ore belts.
+These drills can surface the existing power-bridge option, with one choice
+per known dead grid. Native ore and plate delivery remain separate evidence
+from the bridge receipt.
 
 [Stock-gate raises](Laya_Stock_Gate_Control.md) are explicit, bill-backed
 configuration alternatives on observed owned standing cells. They require the

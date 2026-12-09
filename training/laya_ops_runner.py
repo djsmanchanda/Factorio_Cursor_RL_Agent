@@ -1756,16 +1756,25 @@ def observed_imported_mall(manifest: Mapping, facts: Mapping, economics: Mapping
 
 
 def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[dict],
-                      stock: Mapping, tick: int | None) -> None:
+                      stock: Mapping, tick: int | None, *, refinery_outputs: Mapping | None = None) -> None:
     """Expose existing power operations from the native consumer and grid sample."""
     grids = local.get("grids") or {}
     candidates = {}
-    for item, machines in sorted((local.get("machines") or {}).items()):
-        consumers = [consumer for machine in machines
-                     for consumer in (machine, *(machine.get("inserters") or {}).values())]
+    consumer_groups = [
+        (item, local.get("tick"), [consumer for machine in machines
+                                  for consumer in (machine, *(machine.get("inserters") or {}).values())])
+        for item, machines in sorted((local.get("machines") or {}).items())
+    ]
+    for item, refinery in sorted((refinery_outputs or {}).items()):
+        ore = (refinery.get("capacity") or {}).get("ore_outlets") or {}
+        if unpowered := ore.get("unpowered_drills"):
+            consumer_groups.append((item, ore["tick"], unpowered.values()))
+    for item, sample_tick, consumers in consumer_groups:
         for consumer in sorted(consumers, key=lambda row: (row["position"]["x"], row["position"]["y"])):
             grid_id = consumer.get("grid")
             grid = grids.get(grid_id, {})
+            if "has_generation" in consumer and "has_generation" not in grid:
+                grid = {**grid, "has_generation": consumer["has_generation"]}
             satisfaction = grid.get("satisfaction")
             status = consumer.get("status")
             position = consumer["position"]
@@ -1782,7 +1791,7 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
                 continue
             # One operation can repair the same grid for every consumer on it.
             candidates.setdefault((operation, grid_id if grid_id is not None else point),
-                                  (item, point, status, grid_id, grid))
+                                  (item, point, status, grid_id, grid, sample_tick))
     if not candidates:
         return
 
@@ -1796,7 +1805,7 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
             last_attempts[("power_bridge", tuple(details["consumer_position"]))] = result
 
     needs = {need["need_id"]: need for need in menu["needs"]}
-    for (operation, _), (item, (x, y), status, grid_id, grid) in candidates.items():
+    for (operation, _), (item, (x, y), status, grid_id, grid, sample_tick) in candidates.items():
         key = (operation, (x, y))
         previous = last_attempts.get(key, {})
         details = previous.get("details") or {}
@@ -1807,7 +1816,7 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
         features = {
             **history_features(results, key, operation),
             **grid,
-            "machine_grid": grid_id, "consumer_status": status, "power_sample_tick": local.get("tick"),
+            "machine_grid": grid_id, "consumer_status": status, "power_sample_tick": sample_tick,
             "goal_need": item in goal, "last_code": code, "waiting": in_progress(code),
             "unchanged_failure": bool(previous and unchanged_failures([previous], stock)),
             "blocker_unchanged": blocker_unchanged(results, key, stock),
@@ -2279,8 +2288,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                                                                          if o["need_id"] == n]} for n in needs],
             "options": options, "shortfalls": short,
             **({"research_supply_refusals": research_refusals} if research_refusals else {})}
-    if local:
-        add_power_options(menu, board, local, results, stock or {}, tick)
+    if local is not None:
+        add_power_options(menu, board, local, results, stock or {}, tick, refinery_outputs=refinery_outputs)
     return menu
 
 
@@ -3010,8 +3019,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             if hasattr(session, "client"):
                 observe_ghosts = lambda targets: observe_packet_ghosts(session.client, surface, force, targets)
         add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
-        # The survey's recipe scope includes suppliers named by the completed menu.
-        add_power_options(menu, board, local, results, stock, facts["tick"])
+        # The production survey covers recipe machines. The refinery survey provides connected drills.
+        add_power_options(menu, board, local, results, stock, facts["tick"], refinery_outputs=refinery_outputs)
         if local:
             apply_measured_delivery(board, local)
             if support_board:

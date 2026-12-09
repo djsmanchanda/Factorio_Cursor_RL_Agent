@@ -967,3 +967,47 @@ def test_measurement_only_runner_dispatches_the_observed_power_repair(tmp_path, 
     assert session.calls == [(operation, position)]
     record = json.loads((tmp_path / "decision-states.jsonl").read_text())
     assert record["outcome"]["ok"]
+
+
+def test_wave22_runner_offers_bridge_for_connected_copper_drills(tmp_path):
+    class World(FakeWorld):
+        def query(self):
+            return {**super().query(), "surface": "nauvis", "force": "player"}
+
+    class Session(FakeSession):
+        def refinery_output_observations(self, facts):
+            ore = {"tick": facts["tick"] + 117, "ore": "copper-ore"}
+            if not self.calls:
+                ore["outlets"] = {
+                    str(unit): {"drill_statuses": {"no_power": 2}, "available_drills": 0}
+                    for unit in (12585, 12588, 12611)
+                }
+                # Drill positions and the grid come from the recorded mine
+                # submission and bridge attempt. The new survey joins them.
+                ore["unpowered_drills"] = {
+                    f"{x},{y}": {"position": {"x": x, "y": y}, "grid": "26",
+                                 "status": "no_power", "has_generation": False}
+                    for x in (110.5, 113.5, 116.5) for y in (-46.5, -42.5)
+                }
+            return {"copper-plate": {"capacity": {"ore_outlets": ore}}}
+
+    class ChooseRepair(GuidedPolicy):
+        def choose(self, state, menu):
+            repairs = [option for option in menu["options"] if option["family"] == "power_bridge"]
+            if not session.calls:
+                assert len(repairs) == 1
+                repair, = repairs
+                assert repair["product"] == "copper-plate"
+                assert repair["features"]["power_sample_tick"] == 964586
+                assert repair["features"]["machine_grid"] == "26"
+            else:
+                assert repairs == []
+                repair = next(option for option in menu["options"] if option["option_id"] == "wait.300")
+            return {"option_id": repair["option_id"], "need_id": repair["need_id"], "probability": 1, "rules": []}
+
+    session = Session()
+    world = World()
+    world.tick = 964469
+    run(world, ChooseRepair(1), journal=tmp_path / "journal.jsonl", decisions=2, measure_ticks=300,
+        seed=99605, run_id="wave22-copper-grid-replay", session=session)
+    assert session.calls == [("power_bridge", {"x": 110.5, "y": -46.5})]
