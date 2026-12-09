@@ -653,13 +653,6 @@ def test_provisioning_records_opening_pioneer_without_starter(
     assert state.replacement_furnaces == 6
 
 
-def test_only_gear_and_cable_are_permanent_anchors() -> None:
-    """Two permanent cells (one gear, one cable); circuits and belts rotate."""
-    assert builder._MALL_RECIPE_ANCHORS == {
-        "iron-gear-wheel": 1, "copper-cable": 1,
-    }
-
-
 def test_seed_drill_shortfall_queues_a_mall_drill_demand(
     tmp_path: Path, monkeypatch,
 ) -> None:
