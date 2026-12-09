@@ -1285,3 +1285,13 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 03:54 IST — Resume saved sulfur packets before idle-stage deferral
 
 Wave 22 seed 99605 installed the sulfur machines and petroleum feed before the water route stopped on a 137-pipe shortfall. Subsequent sulfur operations deferred on their own idle machines. An unfinished owned sulfur transaction now retries the saved packets and exposes the actionable material gap. The focused oil suite passed 27 checks and the fast gate passed 861 with one skip. Lifecycle requires a disposable matched comparison with the loan-recovery diagnostic setting common to both arms.
+
+## 2026-12-10 05:12 IST — Co-submit a paid roboport and its funded power route
+
+Wave 27 spent 12 chemical actions clearing a five-hop coverage chain
+before the plastic pipeline was submitted. The controller can now
+submit one funded roboport while its freshly acknowledged full power
+bridge is pending. Prefix and resumed waits retain their existing
+behavior. The repair uses existing footprint reservations. Parent
+verification passed 31 focused and 866 fast cases, with one fast skip.
+Native timing and pipe installation remain pending a matched comparison.

@@ -2141,7 +2141,7 @@ def roboport_chain(source: Point, target: Point, radius: float) -> list[Point]:
 
 def _repair_existing_roboport_power(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
-    emit: Callable[[str], None],
+    emit: Callable[[str], None], *, reserved_tiles: set[tuple[int, int]] | None = None,
 ) -> tuple[Point, ...]:
     """Repair powerless ports left by an earlier interrupted runner."""
     pending: list[Point] = []
@@ -2149,7 +2149,7 @@ def _repair_existing_roboport_power(
         client, surface, force
     ):
         emit(f"  existing roboport at {position} is {status} -- connecting it")
-        if not extend_power(client, bridge, surface, force, position, emit):
+        if not extend_power(client, bridge, surface, force, position, emit, reserved_tiles=reserved_tiles):
             raise StuckError(
                 f"existing roboport at {position} cannot be powered"
             )
@@ -2182,6 +2182,24 @@ def _defer_roboport_coverage_wave(
             **({"remaining_bridge_bill": {"roboport": remaining}} if remaining else {}),
         },
     )
+
+
+def _complete_bridge_is_building(error: WorkStateSignal, position: Point) -> bool:
+    """True when the bridge to `position` is fully funded and only awaits bots.
+
+    A funded prefix carries ``remaining_bridge_bill`` and a resumed wait has no
+    ``consumer_position``; both keep the port ghost behind its power route.
+    """
+    details = error.details
+    return (
+        error.code == "infrastructure_construction_wait"
+        and details.get("owner") == "power_bridge"
+        and details.get("submitted_plan_sha256")
+        and details.get("background_construction") is True
+        and details.get("consumer_position") == [position[0], position[1]]
+        and "remaining_bridge_bill" not in details
+    )
+
 
 def _await_roboport_charge(
     client: RconClient, surface: str, force: str,
@@ -2225,9 +2243,12 @@ def extend_roboport_coverage(
     False if coverage was already fine."""
     from orchestrator.research_operations import owned_lab_reservation_tiles
 
+    lab_reservation = owned_lab_reservation_tiles(surface, force)
+    if lab_reservation:
+        reserved_tiles = (reserved_tiles or set()) | lab_reservation
     if client is not None:
         repaired = _repair_existing_roboport_power(
-            client, bridge, surface, force, emit
+            client, bridge, surface, force, emit, reserved_tiles=reserved_tiles,
         )
         if repaired:
             _await_roboport_charge(
@@ -2279,9 +2300,6 @@ def extend_roboport_coverage(
          f"{gap:.0f} tiles from {target_position} "
          f"({purpose} radius is {radius:.0f}) -- chaining roboports out")
     ideals = roboport_chain(nearest, target_position, radius)
-    lab_reservation = owned_lab_reservation_tiles(surface, force)
-    if lab_reservation:
-        reserved_tiles = (reserved_tiles or set()) | lab_reservation
     try:
         placed = clear_chain_positions(
             client, surface, nearest, target_position, ideals,
@@ -2327,10 +2345,24 @@ def extend_roboport_coverage(
             for position in wave:
                 power_reserved = set(reserved_tiles or ())
                 power_reserved.update(footprint_tile_indices(position, 4))
-                if not extend_power(
-                    client, bridge, surface, force, position, emit,
-                    reserved_tiles=power_reserved,
-                ):
+                try:
+                    powered = extend_power(
+                        client, bridge, surface, force, position, emit,
+                        reserved_tiles=power_reserved,
+                    )
+                except StuckError as error:
+                    if not funded_wave or position != wave[-1] or not _complete_bridge_is_building(error, position):
+                        raise
+                    # The whole funded bridge is acknowledged and its poles
+                    # avoid this port's footprint, which is inside the current
+                    # port's reach. Dispatch the paid port ghost with it so bots
+                    # build both at once instead of a second controller pass
+                    # submitting the port after the poles finish (W27 s204110:
+                    # every hop of a five-port pipeline chain took two passes).
+                    _submit(client, bridge, surface, plan, "roboport_bridge", emit, require_funded=True)
+                    error.details["coverage_wave"] = [[x, y] for x, y in wave]
+                    raise
+                if not powered:
                     raise StuckError(
                         f"roboport at {position} cannot be connected to generated "
                         "power before its coverage ghost is submitted"
