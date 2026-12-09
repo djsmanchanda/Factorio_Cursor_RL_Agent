@@ -43,7 +43,7 @@ from pathlib import Path
 from jsonschema import Draft7Validator, ValidationError
 
 from orchestrator import autonomous_builder as ab
-from orchestrator import construction_coverage, mall_control, operation_facts
+from orchestrator import belt_route_evidence, construction_coverage, mall_control, operation_facts
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
 from orchestrator.bootstrap_steam_power import advance_bootstrap_steam_power
 from orchestrator.bootstrap_work import BootstrapWorkLedger
@@ -697,10 +697,18 @@ class DeterministicSession:
         capture_facts = self.capture_capability_facts or (
             self.pole_preserving_iron_growth_enabled and operation == "extend" and params.get("recipe") == "iron-plate"
         )
+        def append_route_fact(fact):
+            # A refused search needs no additional journal write before the next attempt.
+            record.setdefault("facts", []).append(fact)
+        route_evidence = (
+            operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)
+            if operation == "research_labs" else nullcontext()
+        )
         with layout_capture:
             try:
                 with (ab.recording_substituted_operations() as substitutions,
                       ab.selecting_steel_site(params.get("steel_site")),
+                      route_evidence,
                       operation_facts.capture(retain_fact) if capture_facts else nullcontext()):
                     result = self._operations()[operation](
                         **{key: value for key, value in params.items() if key != "steel_site"},
