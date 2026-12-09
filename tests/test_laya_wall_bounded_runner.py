@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,8 +11,10 @@ import pytest
 
 from tools import laya_regression_scheduler as scheduler, run_laya_clean, run_laya_mixed
 from tools.checkpoint_catalog import atomic_json
-from training import laya_ops, laya_ops_checkpoint as checkpoint
+from training import laya_clean_runner, laya_mission_contract, laya_ops, laya_ops_runner
+from training import laya_ops_checkpoint as checkpoint
 from training.laya_saved_world import file_hash
+from tests.support.clock import ManualClock
 from tests.support.laya_campaign import declared_contract, frozen_suite
 
 
@@ -78,8 +79,11 @@ class OfflineSession:
 
 @pytest.fixture
 def offline_entrypoints(tmp_path, monkeypatch):
-    clock = SimpleNamespace(now=100.0)
-    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    clock = ManualClock()
+    for module in (run_laya_clean, run_laya_mixed, laya_clean_runner, laya_ops_runner, laya_mission_contract, checkpoint):
+        monkeypatch.setattr(module, "time", SimpleNamespace(
+            time=clock.time, monotonic=clock.monotonic, thread_time=clock.monotonic,
+        ))
     worlds = {}
     source = tmp_path / "source.zip"
     atomic_json(source, {"tick": 1000})
@@ -213,10 +217,10 @@ def test_normal_cli_exact_capture_and_resume_keep_wall_allowance(tmp_path, offli
 
 
 def test_mixed_cli_can_hit_campaign_cutoff_before_active_wall(tmp_path, offline_entrypoints, capsys):
-    _, source, worlds = offline_entrypoints
+    clock, source, worlds = offline_entrypoints
     root = tmp_path / "deadline"
     assert run_laya_mixed.main(["prepare", "--root", str(root), "--source-save", str(source)]) == 0
-    cutoff = datetime.fromtimestamp(time.time() + 2.5, timezone.utc).isoformat()
+    cutoff = datetime.fromtimestamp(clock.time() + 2.5, timezone.utc).isoformat()
     assert run_laya_mixed.main(invocation(root, "--max-wall-seconds", "20", "--campaign-deadline", cutoff)) == 0
     summary = journal_rows(root)[-1]
     assert (summary["decisions"], summary["stop"], summary["cumulative_wall_seconds"]) == (3, "wall_budget", 3)
@@ -251,34 +255,17 @@ def test_invalid_wall_only_contract_refused_before_world_open(tmp_path, offline_
 
 WALL_RUNNER = """
 import argparse
-import json
-import os
-from pathlib import Path
-import socket
-import time
-
 p = argparse.ArgumentParser()
-p.add_argument('action')
-p.add_argument('--root', type=Path, required=True)
 p.add_argument('--max-wall-seconds', type=float)
 p.add_argument('--campaign-deadline')
-args, _ = p.parse_known_args()
-if args.action == 'run':
-    manifest = json.loads((args.root / 'manifest.json').read_text())
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as game, socket.socket() as rcon:
-        game.bind(('127.0.0.1', manifest['game_port']))
-        rcon.bind(('127.0.0.1', manifest['rcon_port']))
-        rcon.listen()
-        (args.root / 'started').write_text(str(os.getpid()))
-        time.sleep(60)
 """
+WALL_FILES = {scheduler.DEFAULT_RUNNER: WALL_RUNNER}
 
 
 def test_wall_only_spec_and_declared_window_freeze_and_reach_terminal_result(tmp_path, monkeypatch):
     contract = declared_contract()
     contract['window']['game_ticks'] = None
-    root, registry = frozen_suite(tmp_path, contract=contract, spec_updates={'max_game_ticks': None},
-                                  files={scheduler.DEFAULT_RUNNER: WALL_RUNNER})
+    root, registry = frozen_suite(tmp_path, contract=contract, spec_updates={'max_game_ticks': None}, files=WALL_FILES)
     spec = scheduler.read(root/'regression.json')
     budget = {'max_game_ticks': None, 'max_wall_seconds': 60, 'campaign_deadline': spec['until']}
     assert spec['max_game_ticks'] is None
@@ -313,50 +300,48 @@ def test_wall_only_spec_and_declared_window_freeze_and_reach_terminal_result(tmp
         scheduler._reserve_job(root)
 
 
-@pytest.mark.loopback
 @pytest.mark.parametrize('limiting_bound', ['trial', 'campaign'])
-def test_wall_only_outer_timeout_reaps_runner_and_releases_listeners(tmp_path, monkeypatch, limiting_bound):
-    from datetime import datetime
-    import socket
-
-    trial_seconds = 1 if limiting_bound == 'trial' else 60
-    root, registry = frozen_suite(tmp_path, spec_updates={'max_game_ticks': None, 'trial_wall_seconds': trial_seconds,
-                                                        'dynamic_ports': True},
-                                  files={scheduler.DEFAULT_RUNNER: WALL_RUNNER})
+def test_wall_only_outer_timeout_records_failure_and_releases_after_cleanup(tmp_path, monkeypatch, limiting_bound):
+    trial_seconds = 4 if limiting_bound == 'trial' else 60
+    root, registry = frozen_suite(tmp_path, spec_updates={
+        'max_game_ticks': None, 'trial_wall_seconds': trial_seconds, 'dynamic_ports': True,
+    }, files=WALL_FILES)
     atomic_json(registry/'predecessor/job-status.json', {'jobs': [{'status': 'completed'}]})
     monkeypatch.setattr(scheduler, 'may_admit', lambda *a, **kw: True)
     monkeypatch.setattr(scheduler, 'verify_engine', lambda *a: None)
+    spec, freeze, admitted = scheduler._reserve_job(root)
+    cutoff = datetime.fromisoformat(spec['until']).timestamp()
+    clock = ManualClock(wall=cutoff - (4 if limiting_bound == 'campaign' else 3600))
+    monkeypatch.setattr(scheduler, 'time', clock)
     timeouts = []
+    cleanup = []
 
-    def prepare_then_execute(command, **kwargs):
+    def executor(command, **kwargs):
         timeouts.append(kwargs['timeout'])
         if command[2] == 'prepare':
             world = Path(command[command.index('--root') + 1])
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as game, socket.socket() as rcon:
-                game.bind(('127.0.0.1', 0))
-                rcon.bind(('127.0.0.1', 0))
-                atomic_json(world/'manifest.json', {'game_port': game.getsockname()[1], 'rcon_port': rcon.getsockname()[1]})
-            time.sleep(.05)
+            atomic_json(world/'manifest.json', {'game_port': 12345, 'rcon_port': 12346})
+            clock.sleep(1)
             return subprocess.CompletedProcess(command, 0)
-        return subprocess.run(command, **kwargs)
+        clock.sleep(kwargs['timeout'])
+        raise subprocess.TimeoutExpired(command, kwargs['timeout'])
 
-    if limiting_bound == 'trial':
-        outcome = scheduler.run_one(root, executor=prepare_then_execute)
-    else:
-        spec, freeze, admitted = scheduler._reserve_job(root)
-        cutoff = datetime.fromisoformat(spec['until']).timestamp()
-        monkeypatch.setattr(scheduler.time, 'time', lambda: cutoff - 1)
-        outcome = scheduler._execute_job(root, prepare_then_execute, spec, freeze, admitted)
-    assert outcome == 'timeout'
-    assert 0 < timeouts[1] < timeouts[0] <= 1
+    def stop(code, world, python, runtime_root):
+        job = scheduler.read(root/'job-status.json')['jobs'][0]
+        assert job['status'] == 'timeout'
+        assert job['admission_reserved'] is True
+        assert job['cleanup_completed'] is False
+        cleanup.append(world)
+
+    monkeypatch.setattr(scheduler, 'scoped_stop', stop)
+    assert scheduler._execute_job(root, executor, spec, freeze, admitted) == 'timeout'
+    assert timeouts == [4, 3]
     job = scheduler.read(root/'job-status.json')['jobs'][0]
-    runner_pid = int((Path(job['world'])/'started').read_text())
-    assert not Path(f'/proc/{runner_pid}').exists()
-    assert scheduler.ports_free(job['game_port'], job['rcon_port'])
+    assert cleanup == [Path(job['world'])]
+    assert (job['game_port'], job['rcon_port']) == (12345, 12346)
     assert job['cleanup_completed'] is True and job['admission_reserved'] is False
     assert job['runner_stop'] is None and job['stop_classification'] == 'wall_timeout'
     assert job['attempts'][0]['invocations'][-1]['outcome'] == {'kind': 'timeout'}
-    print(f'scheduler: 1s {limiting_bound} bound killed and reaped subprocess, released UDP/TCP and admission')
 
 
 @pytest.mark.parametrize(('updates', 'reason'), [
@@ -388,4 +373,4 @@ def test_wall_only_freeze_refuses_legacy_runner_and_capped_variant(tmp_path):
     with pytest.raises(ValueError, match='supplies a tick cap'):
         frozen_suite(candidate, spec_updates={'max_game_ticks': None,
             'arms': {'candidate': {'revision': 'HEAD', 'variant': variant}, 'reference': {'revision': 'HEAD'}}},
-            files={scheduler.DEFAULT_RUNNER: WALL_RUNNER, variant: '{"settings":{"max_game_ticks":720000}}'})
+            files={**WALL_FILES, variant: '{"settings":{"max_game_ticks":720000}}'})

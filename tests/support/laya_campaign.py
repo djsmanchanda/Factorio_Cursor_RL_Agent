@@ -2,9 +2,50 @@
 
 import subprocess
 import sys
+from concurrent.futures import Future, wait
 
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
+from tests.support.clock import ManualClock
+
+
+class InlineExecutor:
+    """Complete each fake worker before the next batch poll."""
+
+    def __init__(self, max_workers):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def submit(self, fn, *args):
+        future = Future()
+        try:
+            future.set_result(fn(*args))
+        except Exception as error:
+            future.set_exception(error)
+        return future
+
+
+def drive_campaign_polls(monkeypatch, ready):
+    """Advance admissions until the test's release condition, then await worker events."""
+    clock = ManualClock()
+
+    def poll(active, *, timeout, return_when):
+        if not active or not ready(active):
+            clock.sleep(timeout)
+            assert clock.monotonic() < 1_000, "scripted campaign made no progress"
+            return set(), active
+        done, pending = wait(active, timeout=10, return_when=return_when)
+        assert done, "released workers did not complete"
+        return done, pending
+
+    monkeypatch.setattr(scheduler, "time", clock)
+    monkeypatch.setattr(scheduler, "wait", poll)
+    return clock
 
 
 def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_updates=None, files=None):

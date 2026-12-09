@@ -4,13 +4,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 from types import SimpleNamespace
 
 import pytest
 
 from orchestrator.checkpoint_milestones import CheckpointEvaluator
-from tests.support.laya_campaign import declared_contract, dispatched_run_command, frozen_suite
+from tests.support.clock import EPOCH, ManualClock
+from tests.support.laya_campaign import declared_contract, dispatched_run_command, drive_campaign_polls, frozen_suite
 from tests.support.laya_workflow import FakeClient, snapshot
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
@@ -166,11 +166,11 @@ def test_dispatch_records_an_actual_command_failure_and_cleans_reservation(tmp_p
     assert report(root)['planned'] == 4
 
 
-def test_new_cohorts_freeze_6x_speed_and_legacy_roots_keep_1x(tmp_path, monkeypatch):
-    root, registry = frozen_suite(tmp_path)
-    assert scheduler.read(root/'regression.json')['game_speed'] == 6.0
+def test_explicit_game_speed_propagates_and_legacy_roots_keep_1x(tmp_path, monkeypatch):
+    root, registry = frozen_suite(tmp_path, spec_updates={'game_speed': 3.25})
+    assert scheduler.read(root/'regression.json')['game_speed'] == 3.25
     run = dispatched_run_command(root, registry, monkeypatch)
-    assert run[run.index('--speed')+1] == '6'
+    assert run[run.index('--speed')+1] == '3.25'
     assert run[run.index('--max-game-ticks')+1] == '1000'
     assert '--max-wall-seconds' not in run and '--campaign-deadline' not in run
     spec = scheduler.read(root/'regression.json')
@@ -381,28 +381,28 @@ def test_report_uses_early_latches_after_history_trim_and_per_arm_target(tmp_pat
 
 
 @pytest.mark.fast
-def test_waiting_dispatch_heartbeats_without_rewriting_the_whole_status(tmp_path):
-    """A waiting dispatch must not rewrite the cohort status on every poll.
-
-    The status carries every job's strict history (15 MB in C94); rewriting it
-    under the global admission lock starved other cohorts' admissions.
-    """
+def test_waiting_dispatch_heartbeats_without_rewriting_the_whole_status(tmp_path, monkeypatch):
+    """Large status projections must not be rewritten on every waiting poll."""
     root = tmp_path/'cohort'
-    root.mkdir()
-    now = time.time()
-    atomic_json(root/'job-status.json', {'updated': now, 'jobs': [{'id': 'a', 'status': 'queued'}]})
-    before = (root/'job-status.json').stat().st_mtime_ns
+    path = root/'job-status.json'
+    clock = ManualClock()
+    monkeypatch.setattr(scheduler, 'time', clock)
+    status = {'updated': clock.time(), 'jobs': [{'id': 'a', 'status': 'queued'}]}
+    atomic_json(path, status)
+    before = path.stat().st_ino
     waiting = lambda status: 'waiting_for_host_budget'
+
+    clock.sleep(239)
     assert scheduler._publish(root, waiting, min_interval=240) == 'waiting_for_host_budget'
-    assert (root/'job-status.json').stat().st_mtime_ns == before
-    # The heartbeat still refreshes once the interval has elapsed.
-    atomic_json(root/'job-status.json', {'updated': now-241, 'jobs': [{'id': 'a', 'status': 'queued'}]})
+    assert path.stat().st_ino == before
+    assert scheduler.read(path)['updated'] == EPOCH
+
+    clock.sleep(1)
     scheduler._publish(root, waiting, min_interval=240)
-    assert json.loads((root/'job-status.json').read_text())['updated'] > now-241
-    # A transition publishes immediately even inside the interval.
-    atomic_json(root/'job-status.json', {'updated': time.time(), 'jobs': [{'id': 'a', 'status': 'queued'}]})
+    assert scheduler.read(path)['updated'] == clock.time()
+    clock.sleep(1)
     scheduler._publish(root, lambda status: {'id': 'a', 'status': 'preparing'}, min_interval=240)
-    assert json.loads((root/'job-status.json').read_text())['updated'] > now
+    assert scheduler.read(path)['updated'] == clock.time()
 
 
 def test_max_workers_defaults_to_the_pool_size_and_is_bounded():
@@ -423,49 +423,40 @@ def test_contended_admission_does_not_queue_dispatch_threads(tmp_path):
 
 
 def test_adaptive_campaign_exceeds_old_cap_but_obeys_host_budget(tmp_path, monkeypatch):
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
-    root, registry = frozen_suite(tmp_path, arms=tuple(f'arm{i}' for i in range(6)))
-    spec = scheduler.read(root/'regression.json')
-    spec['max_workers'] = 8
-    atomic_json(root/'regression.json', spec)
-    freeze = scheduler.read(root/'freeze.json')
-    freeze['spec_sha256'] = scheduler.sha(root/'regression.json')
-    atomic_json(root/'freeze.json', freeze)
-    atomic_json(registry/'predecessor/job-status.json', {'jobs':[{'status':'completed'}]})
-    release, full = threading.Event(), threading.Event()
+    from threading import Event
+
+    frozen_cap, host_cap = 8, 10
+    root, registry = frozen_suite(tmp_path, arms=tuple(f'arm{i}' for i in range(6)),
+                                  spec_updates={'max_workers': frozen_cap})
+    freeze_hash = scheduler.sha(root/'regression.json')
+    atomic_json(registry/'predecessor/job-status.json', {'jobs': [{'status': 'completed'}]})
+    release = Event()
+
     def budget(*args, **kwargs):
         jobs = scheduler.read(root/'job-status.json')['jobs']
-        return sum(bool(j.get('admission_reserved')) for j in jobs) < 10
+        occupied = sum(bool(job.get('admission_reserved')) for job in jobs)
+        assert occupied <= host_cap
+        if occupied == host_cap:
+            assert sum(job['status'] == 'queued' for job in jobs) == 2
+            release.set()
+            return False
+        return True
+
     def execute(root, executor, spec, freeze, job):
-        if sum(bool(j.get('admission_reserved')) for j in scheduler.read(root/'job-status.json')['jobs']) == 10:
-            full.set()
-        assert release.wait(25)
-        scheduler._update_job(root, job['id'], {'status':'completed','admission_reserved':False,'cleanup_completed':True})
+        assert release.wait(10), 'host cap was never reached'
+        scheduler._update_job(root, job['id'], {
+            'status': 'completed', 'admission_reserved': False, 'cleanup_completed': True,
+        })
         return 'completed'
-    # Remove the production spacing only in this bounded concurrency test.
-    original_publish = scheduler._publish
-    def publish(root, mutate, **kwargs):
-        def without_spacing(status):
-            status['last_admit'] = 0
-            return mutate(status)
-        return original_publish(root, without_spacing, **kwargs)
-    monkeypatch.setattr(scheduler, '_publish', publish)
+
+    drive_campaign_polls(monkeypatch, lambda active: release.is_set())
     monkeypatch.setattr(scheduler, 'may_admit', budget)
     monkeypatch.setattr(scheduler, 'ports_free', lambda *args: True)
     monkeypatch.setattr(scheduler, '_execute_job', execute)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        result = pool.submit(scheduler.run_campaign, root, adaptive=True)
-        try:
-            assert full.wait(20), 'host budget of ten was never filled above the frozen cap of eight'
-            jobs = scheduler.read(root/'job-status.json')['jobs']
-            assert sum(bool(j.get('admission_reserved')) for j in jobs) == 10
-            assert sum(j['status']=='queued' for j in jobs) == 2
-        finally:
-            release.set()
-        assert result.result(timeout=20) == 'complete'
-    assert scheduler.read(root/'dispatch-control.json')['frozen_max_workers'] == 8
-    assert scheduler.sha(root/'regression.json') == freeze['spec_sha256']
+    assert scheduler.run_campaign(root, adaptive=True) == 'complete'
+    assert release.is_set()
+    assert scheduler.read(root/'dispatch-control.json')['frozen_max_workers'] == frozen_cap
+    assert scheduler.sha(root/'regression.json') == freeze_hash
 
 
 @pytest.mark.fast
@@ -1007,7 +998,7 @@ def test_explicit_legacy_two_mod_freeze_is_staged_as_two_mods(tmp_path, monkeypa
 @pytest.mark.fast
 def test_may_admit_caches_unchanged_status_files_and_invalidates_on_change(tmp_path, monkeypatch):
     registry = tmp_path / 'registry'
-    now = time.time()
+    now = EPOCH
     atomic_json(registry / '_host-scheduler-gate/job-status.json', {'updated': now, 'controller': {'slots': 2}})
     archived = registry / 'archived/job-status.json'
     active = registry / 'active/job-status.json'

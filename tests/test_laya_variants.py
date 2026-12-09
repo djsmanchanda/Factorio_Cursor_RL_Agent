@@ -7,7 +7,7 @@ import pytest
 
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import MISSION_CATALOG, ROOT, Settings
-from tests.support.variant_catalog import variant_catalog
+from training import laya_variants as variants
 from training.laya_guided_policy import load_preferences
 from training.laya_variants import VariantError, apply, load_variant
 
@@ -17,18 +17,33 @@ def test_baseline_is_the_current_workflow():
     assert settings == Settings() and settings.catalog == MISSION_CATALOG and not policy and not runtime
 
 
-def test_catalog_patch_changes_only_weights_and_still_verifies(variant_catalog):
-    root, apply_variant = variant_catalog
-    variant = load_variant(ROOT / "docs/rl/laya_variants/archive/goal-weight-10.json")
-    settings, _, _ = apply_variant(variant)
-    prefs = load_preferences(root / settings.catalog)
-    assert prefs["mission.phase-goals-first"][0]["weight"] == 10.0
-    assert prefs["mission.serve-bottleneck"] == load_preferences()["mission.serve-bottleneck"]
-    load_guideline_context(root, ["*"], catalog=settings.catalog, max_rules=32)
+def test_catalog_patch_changes_only_selected_preference_and_preserves_quotes(tmp_path, monkeypatch):
+    monkeypatch.setattr(variants, "ROOT", tmp_path)
+    monkeypatch.setattr(variants, "GENERATED", tmp_path / "docs/rl/generated")
+    catalog = "docs/rl/fixture.json"
+    (tmp_path / "docs/rl").mkdir(parents=True)
+    (tmp_path / "docs/rules.md").write_text("Build when funded. Wait for delivery.")
+    base = {"version": "1.0.0", "rules": [
+        {"rule_id": name, "kind": "hard" if name == "wait" else "soft", "source": "docs/rules.md", "quote": quote,
+         "scopes": ["*"], "prefer": [{"when": {"family": name}, "weight": weight}]}
+        for name, quote, weight in (("build", "Build when funded.", 1.5), ("wait", "Wait for delivery.", 2.25))
+    ]}
+    (tmp_path / catalog).write_text(json.dumps(base))
+    prefer = [{"when": {"family": "build"}, "weight": 4.5}]
+    variant = {**load_variant(None), "variant_id": "fixture", "catalog": catalog,
+               "catalog_patch": {"build": {"prefer": prefer}}}
+    settings, _, _ = apply(variant)
+
+    patched = json.loads((tmp_path / settings.catalog).read_text())
+    patched_rules = {rule["rule_id"]: rule for rule in patched["rules"]}
+    assert patched_rules == {"build": {**base["rules"][0], "prefer": prefer}, "wait": base["rules"][1]}
+    assert load_preferences(tmp_path / settings.catalog)["build"] == prefer
+    context = load_guideline_context(tmp_path, ["*"], catalog=settings.catalog)
+    assert {r["statement"] for r in context["guidelines"]} == {r["quote"] for r in base["rules"]}
+    assert json.loads((tmp_path / catalog).read_text()) == base
 
 
 def test_catalog_replacement_keeps_the_previous_file_readable(tmp_path, monkeypatch):
-    from training import laya_variants as variants
     monkeypatch.setattr(variants, "ROOT", tmp_path)
     monkeypatch.setattr(variants, "GENERATED", tmp_path / "generated")
     base = tmp_path / "base.json"

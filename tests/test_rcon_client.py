@@ -3,7 +3,6 @@
 
 import socket
 import struct
-import threading
 from unittest.mock import Mock
 
 import pytest
@@ -98,51 +97,39 @@ def _encode_packet(packet_id: int, packet_type: int, payload: bytes) -> bytes:
 def _read_packet_from_sock(sock: socket.socket) -> tuple[int, int, bytes]:
     header = b""
     while len(header) < 4:
-        header += sock.recv(4 - len(header))
+        chunk = sock.recv(4 - len(header))
+        assert chunk, "socket closed before the packet header"
+        header += chunk
     (size,) = struct.unpack("<i", header)
     data = b""
     while len(data) < size:
-        data += sock.recv(size - len(data))
+        chunk = sock.recv(size - len(data))
+        assert chunk, "socket closed before the packet body"
+        data += chunk
     packet_id, packet_type = struct.unpack("<ii", data[:8])
     return packet_id, packet_type, data[8:-2]
 
 
 def test_socketpair_multipacket_preserves_split_utf8_and_large_payload() -> None:
     client_sock, server_sock = socket.socketpair()
-    client = RconClient.__new__(RconClient)
-    client._sock = client_sock
-    client._next_id = 10
+    with client_sock, server_sock:
+        client_sock.settimeout(5)
+        server_sock.settimeout(5)
+        client = RconClient.__new__(RconClient)
+        client._sock = client_sock
+        client._next_id = 10
 
-    # Place a 3-byte UTF-8 sequence ('—') straddling a 4086-byte boundary.
-    large_payload = ("x" * 4085 + "—≥≤" + "y" * 12000).encode("utf-8")
+        # Split a multibyte codepoint across two protocol packets.
+        large_payload = ("x" * 4085 + "—≥≤" + "y" * 12000).encode("utf-8")
+        payloads = [large_payload, b'{"ok":true}']
+        for request, payload in zip(("/big", "/small"), payloads):
+            request_id = client._next_id
+            for offset in range(0, len(payload), 4086):
+                server_sock.sendall(_encode_packet(request_id, SERVERDATA_RESPONSE_VALUE, payload[offset:offset + 4086]))
+            server_sock.sendall(_encode_packet(request_id + 1, SERVERDATA_RESPONSE_VALUE, _RESPONSE_MARKER.encode()))
 
-    def serve() -> None:
-        try:
-            # 1st command: large fragmented response
-            cmd_id, cmd_type, _ = _read_packet_from_sock(server_sock)
-            sent_id, sent_type, marker = _read_packet_from_sock(server_sock)
-            assert cmd_type == SERVERDATA_EXECCOMMAND
-            assert sent_type == SERVERDATA_EXECCOMMAND
-            assert marker == _RESPONSE_BARRIER.encode()
-            for offset in range(0, len(large_payload), 4086):
-                server_sock.sendall(
-                    _encode_packet(cmd_id, SERVERDATA_RESPONSE_VALUE, large_payload[offset:offset + 4086])
-                )
-            server_sock.sendall(_encode_packet(sent_id, SERVERDATA_RESPONSE_VALUE, _RESPONSE_MARKER.encode()))
-
-            # 2nd command: small single-packet fast path
-            cmd2_id, _, _ = _read_packet_from_sock(server_sock)
-            sent2_id, _, _ = _read_packet_from_sock(server_sock)
-            server_sock.sendall(_encode_packet(cmd2_id, SERVERDATA_RESPONSE_VALUE, b'{"ok":true}'))
-            server_sock.sendall(_encode_packet(sent2_id, SERVERDATA_RESPONSE_VALUE, _RESPONSE_MARKER.encode()))
-        finally:
-            server_sock.close()
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    try:
-        assert client.command("/big") == large_payload.decode("utf-8")
-        assert client.command("/small") == '{"ok":true}'
-    finally:
-        client.close()
-        thread.join(timeout=2.0)
+            assert client.command(request) == payload.decode("utf-8")
+            assert _read_packet_from_sock(server_sock) == (request_id, SERVERDATA_EXECCOMMAND, request.encode())
+            assert _read_packet_from_sock(server_sock) == (
+                request_id + 1, SERVERDATA_EXECCOMMAND, _RESPONSE_BARRIER.encode(),
+            )

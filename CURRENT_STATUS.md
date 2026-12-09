@@ -1273,3 +1273,7 @@ The steel district search keeps its original 24 splitter candidates first, then 
 ## 2026-12-10 01:30 IST — Stage 1 test suite purge
 
 Reduced 465 test modules to 105 and the fast gate from 2,220 cases to 861. Fixed log exception-scan time, the mission guideline quote, measurement-only power repair, and legacy scheduler dispatch refusal. The fast gate passed 860 cases in 30.04 s wall time. The routine non-integration suite passed 1,434 in 100.05 s. Each skipped the known processing-unit exception. Lifecycle: use the verified revision for the next cohort freeze.
+
+## 2026-12-10 01:50 IST — Stage 2 test suite purge and flake cleanup
+
+Consolidated the suite further to 95 test modules (29,793 LOC, 1,621 total collected cases in 0.66 s), eliminated all real `time.sleep` waits, wall-clock races, and remaining policy/weight/source-tripwire pins, and unified static AST checks under `tests/test_training_isolation.py` with `tests/support/source_ast.py`. Verified `-m fast` across three independent `PYTHONHASHSEED` runs (17, 83, 203: 856 passed, 1 skipped in ~14.5 s each, exit 0), the full routine suite (1,423 passed, 1 skipped in 50.22 s, exit 0), and `-m lua` (179 passed, exit 0). Pre-purge suite remains in git history at `1ae5d696`. Lifecycle: no restart or redeploy needed; next cohort freeze picks up the verified revision.
