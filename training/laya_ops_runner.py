@@ -304,6 +304,32 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
                 # Ordinary growth binds this tier. Reissuing the delta cannot move the owned trunk.
                 features.update(extension_retry_wait=True, unchanged_failure=True)
             continue
+        if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_growth_construction_wait":
+            prev_details = previous.get("details") or {}
+            prev_ghosts = prev_details.get("remaining_ghosts")
+            prev_target = prev_details.get("target_furnaces")
+            age = tick - previous.get("tick", tick)
+            short_unchanged = bool(prev_details.get("missing_items") and unchanged_failures([previous], stock))
+            prior_same = any(
+                i < index
+                and r.get("params") == previous.get("params")
+                and r.get("option_id", option["option_id"]) == option["option_id"]
+                and not r.get("ok")
+                and r.get("code") == "refinery_growth_construction_wait"
+                and (r.get("details") or {}).get("remaining_ghosts") == prev_ghosts
+                and (r.get("details") or {}).get("target_furnaces") == prev_target
+                for i, r in attempts[-3:-1]
+            )
+            if short_unchanged or (prev_ghosts and prior_same and age < WAIT_EXPIRY):
+                features.update(extension_retry_wait=True, unchanged_failure=True)
+            continue
+        if (
+            not previous.get("ok")
+            and previous.get("code") == "material_shortage"
+            and not features.get("unchanged_failure")
+            and unchanged_failures([previous], stock)
+        ):
+            features["unchanged_failure"] = True
         cause = site_refusal(previous)
         details = previous.get("details") or {}
         if cause == "infrastructure_collision" or (typed_fault(previous) and details.get("site_bounds")):
@@ -367,6 +393,13 @@ def _demand_bills(result: Mapping):
         return
     details = result.get("details") or {}
     if result.get("code") == "material_shortage":
+        yield details
+    elif (
+        result.get("code") == "refinery_growth_construction_wait"
+        and isinstance(details.get("required"), Mapping)
+        and isinstance(details.get("missing_items"), Mapping)
+        and details.get("missing_items")
+    ):
         yield details
     claim = details.get("slot_claim")
     if isinstance(claim, Mapping) and isinstance(claim.get("required"), Mapping):

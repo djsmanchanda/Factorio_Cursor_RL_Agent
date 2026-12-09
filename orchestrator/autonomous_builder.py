@@ -2378,20 +2378,51 @@ def _extend_plate_smelter(
             client, surface, force, _plan_area(growth, padding=0.0),
         )
         if remaining:
+            missing_after = missing_refinery_placements(client, surface, force, growth)
+            ghost_bill = (
+                plan_material_bill({"phases": [{"name": "missing", "actions": missing_after}]})
+                if missing_after else {}
+            )
+            short_items: dict[str, int] = {}
+            available_items: dict[str, int] = {}
+            if ghost_bill and hasattr(client, "command"):
+                try:
+                    transferable = live_base.transferable_items(client, surface, force)
+                except Exception:
+                    transferable = {}
+                for item_name, need_count in ghost_bill.items():
+                    have_count = int(transferable.get(item_name, 0))
+                    available_items[item_name] = have_count
+                    if need_count > have_count:
+                        short_items[item_name] = need_count - have_count
+            short_note = (
+                " [short: " + ", ".join(f"{k}={v}" for k, v in sorted(short_items.items())) + "]"
+                if short_items else ""
+            )
             emit(
                 f"SMELTER CUTOVER WAIT: {recipe} has {remaining} growth "
-                f"ghost(s); keeping the {state.furnace_count}-furnace provider live"
+                f"ghost(s){short_note}; keeping the {state.furnace_count}-furnace provider live"
             )
+            details = {
+                "recipe": recipe,
+                "committed_furnaces": state.furnace_count,
+                "observed_furnaces": observed_furnaces,
+                "target_furnaces": target_machines,
+                "remaining_ghosts": remaining,
+            }
+            if short_items:
+                short_required = {k: ghost_bill[k] for k in short_items}
+                short_available = {k: available_items[k] for k in short_items}
+                details.update(
+                    missing_items=short_items,
+                    required=short_required,
+                    available=short_available,
+                    stock_at=short_available,
+                )
             raise ProductionPrerequisiteDeferred(
                 f"{recipe} refinery growth must finish before its provider moves",
                 code="refinery_growth_construction_wait", state="constructing",
-                details={
-                    "recipe": recipe,
-                    "committed_furnaces": state.furnace_count,
-                    "observed_furnaces": observed_furnaces,
-                    "target_furnaces": target_machines,
-                    "remaining_ghosts": remaining,
-                },
+                details=details,
             )
         absent = missing_refinery_placements(
             client, surface, force, growth,
@@ -7523,13 +7554,14 @@ _RATIONED_MALL_EXTRA_SPARES = 2
 #: needed, rounded up, so a few belts spent on splitters never stall the
 #: blueprint they were made for.
 _RATIONED_MALL_SPARE_FRACTION = 0.20
-#: The two permanent mall anchors: one gear and one cable assembler that no
-#: recipe loan may borrow or reconfigure. Second gear/cable cells, circuits,
-#: and belts are rotational -- covered by the same guard as duplicates, never
-#: as last producers.
+#: The three permanent mall anchors: one gear, one cable, and one electronic-circuit
+#: assembler that no recipe loan may borrow or reconfigure. Second cells and
+#: construction parts remain rotational -- covered by the same guard as duplicates,
+#: never as last producers.
 _MALL_RECIPE_ANCHORS = {
     "iron-gear-wheel": 1,
     "copper-cable": 1,
+    "electronic-circuit": 1,
 }
 #: Gear and cable cells stop at 10 stacks and at most 1k items in their OWN
 #: provider, read over a green wire (user 2026-10-15: "it shouldn't stock more
@@ -12146,6 +12178,25 @@ def _chemical_capability_started(
             return result
     with operation_facts.collect("production_capability") as capability:
         result = _production_started(client, surface, force, item)
+    if (
+        not result
+        and item == "steel-plate"
+        and hasattr(client, "command")
+        and _MATERIAL_RESERVATION_LEDGER is not None
+        and (
+            _MATERIAL_RESERVATION_LEDGER.path.with_suffix(".steel-seed.json").exists()
+            or _MATERIAL_RESERVATION_LEDGER.path.with_suffix(".steel-district.json").exists()
+        )
+    ):
+        try:
+            steel_stock = int(live_base.transferable_items(client, surface, force).get("steel-plate", 0))
+        except Exception:
+            steel_stock = 0
+        if steel_stock >= 5:
+            operation_facts.record("chemical_capability", item=item, result=True,
+                                   basis="steel_seed_stocked", stock=steel_stock,
+                                   surface=surface, force=force)
+            return True
     operation_facts.record("chemical_capability", item=item, result=result,
                            basis="production_started", surface=surface, force=force,
                            query_evidence=capability[0]["query_evidence"] if len(capability) == 1 else {
@@ -12749,7 +12800,7 @@ def ensure_produced(
     resume_for_item(client, bridge, surface, force, item, reference_point, emit)
     # Laya's explicit promotion request (steel_demand_unlocks_promotion only) never falls back silently.
     promote_typed = promote_steel and item == "steel-plate" and _session_lever("steel_demand_unlocks_promotion")
-    if item == "steel-plate" and hasattr(client, "command") and (
+    if item == "steel-plate" and (allow_promotion or promote_steel) and hasattr(client, "command") and (
         _power_generation_capability_started(client, surface, force)
         or _steel_demand_unlocks_promotion(client, surface, force, stock_target, emit, refuse_typed=promote_typed)
     ):
@@ -13208,13 +13259,20 @@ def _rationed_mall_spare_target(
     """Bound optional rotating-slot output without delaying its current bill."""
     reserve = mall_reserve_for(client, surface, force, item, required)
     if _metal_starter_transition_complete(client, surface, force):
-        # Once starter metal is gone, cheap high-volume construction stock is
-        # cheaper to carry than to recipe-switch repeatedly. Expensive
-        # production machines retain their exact deployment bill: a stack of
-        # 50 AM2s consumed minutes and starved useful expansion in the 15:59
-        # run without any downstream need for those machines.
-        if item in _POST_STARTER_FULL_STACK_BATCH_ITEMS:
-            return max(required, reserve.storage_count)
+        # Once starter metal is gone, size rotating construction batches to the
+        # active demand plus bounded 20% headroom instead of rounding small bills
+        # up to a full stack (50 splitters for a need of 3). Expensive machines
+        # keep their exact deployment bill.
+        if item in BULK_CONSTRUCTION_ITEMS:
+            extra = 10 if item == "transport-belt" else _RATIONED_MALL_EXTRA_SPARES
+            spare = max(
+                extra,
+                math.ceil(required * _RATIONED_MALL_SPARE_FRACTION),
+                _rationed_mall_wip_gap(client, surface, force, item),
+            )
+            stack_size = ITEM_STACK_SIZES.get(item, FALLBACK_STACK_SIZE)
+            ceiling = max(required, reserve.storage_count, stack_size)
+            return min(ceiling, required + spare)
         return required
     if item == "splitter":
         iron_available = (
@@ -13956,21 +14014,6 @@ def _ensure_mall_item(
                 "rung": "steel-plate",
             },
         )
-    if (
-        item in _POST_STARTER_FULL_STACK_BATCH_ITEMS
-        and LINE_RECIPES[item].get("machine") in live_base.ASSEMBLER_TIERS
-        and _metal_starter_transition_complete(client, surface, force)
-    ):
-        stack_target = mall_reserve_for(
-            client, surface, force, item, target,
-        ).storage_count
-        if stack_target > target:
-            emit(
-                f"  POST-STARTER STACK BATCH: {item} demand {target} rounds "
-                f"to {stack_target}; finish the complete stack before "
-                "switching recipes"
-            )
-            target = stack_target
     mode = "background reserve" if background else "stock target"
     if item == "steel-plate":
         emit(
@@ -14093,11 +14136,9 @@ def _ensure_mall_item(
         return True, None
     try:
         reserve = mall_reserve_for(client, surface, force, item, target)
-        if temporary_precore and _scarce_metal_startup(client, surface, force):
-            # Scarce opening only: a pre-advanced-circuit construction item is a demand
-            # batch, not a one-stack standing reserve. Keep the current bill
-            # plus at least a 20% spare margin (rounded up); advanced circuits
-            # release permanent per-item slots.
+        if temporary_precore:
+            # A pre-advanced-circuit rotating batch is demand-sized (bill plus
+            # bounded headroom), never inflated to a whole standing stack.
             temporary_target = _rationed_mall_spare_target(
                 client, surface, force, item, target,
             )
@@ -14112,13 +14153,6 @@ def _ensure_mall_item(
                 f"  MALL TEMPORARY RESERVE: {item} is limited to "
                 f"need {target} + margin {temporary_target - target} "
                 "until advanced circuits release the independent mall"
-            )
-        elif temporary_precore:
-            emit(
-                f"  MALL STANDING RESERVE: {item} keeps its grown reserve "
-                f"{reserve.storage_count} past the {target} bill now that "
-                "metal flows; production stays ahead instead of stopping "
-                "at need-plus-margin"
             )
         production_target = (
             reserve.storage_count
@@ -17146,20 +17180,38 @@ def mall_reserve_for(
     startup_cap = _startup_mall_item_cap(client, surface, force, item)
     if startup_cap is not None:
         return MallReserve(startup_cap, startup_cap, None)
+    mature = _has_producer(
+        client, surface, force, "assembling-machine-3",
+    )
     if transitioned:
+        if mature:
+            return MallReserve(None, max(1, target), None, fill_chest=True)
         stack_size = ITEM_STACK_SIZES.get(item, FALLBACK_STACK_SIZE)
-        stack_count = max(1, math.ceil(max(1, target) / stack_size))
-        stack_target = stack_count * stack_size
+        bounded_target = max(1, target)
+        stack_count = max(1, math.ceil(bounded_target / stack_size))
+        stack_ceiling = stack_count * stack_size
+        if item in _MALL_RECIPE_ANCHORS:
+            return MallReserve(stack_ceiling, stack_ceiling, stack_count, fill_chest=True)
+        if item in BULK_CONSTRUCTION_ITEMS:
+            floor = min(stack_size, 100 if item == "transport-belt" else 25)
+            extra = 10 if item == "transport-belt" else _RATIONED_MALL_EXTRA_SPARES
+            reserve_count = min(
+                stack_ceiling,
+                max(bounded_target + max(extra, math.ceil(bounded_target * _RATIONED_MALL_SPARE_FRACTION)), floor),
+            )
+        else:
+            reserve_count = min(
+                stack_ceiling,
+                bounded_target + max(1, math.ceil(bounded_target * _RATIONED_MALL_SPARE_FRACTION)),
+            )
         return MallReserve(
-            stack_target, stack_target, stack_count,
+            reserve_count, reserve_count, max(1, math.ceil(reserve_count / stack_size)),
         )
     return mall_reserve(
         item,
         target,
         stack_sizes=ITEM_STACK_SIZES,
-        mature=_has_producer(
-            client, surface, force, "assembling-machine-3",
-        ),
+        mature=mature,
     )
 
 
