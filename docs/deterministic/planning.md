@@ -58,6 +58,17 @@ These names describe intended responsibilities, not permission to build speculat
   destination and surveyed belt endpoints, direction constraints, attempted
   tiers, route limit, and planner reason. These details survive mission-blocker
   persistence; diagnostics do not relax route legality.
+  For selected `research_labs` operations, the first `search_limit` from a
+  dedicated belt link also records a `belt_route_search_limit` invocation fact.
+  It captures the failed attempt's endpoint headings, reach, bounds, turn
+  flags, search budget, and ordered typed occupancy. The occupancy includes
+  the native survey, pending footprints, combined reserved tiles, perimeter,
+  discharge exclusions and any exclusions from earlier tunnel-pair checks.
+  The complete compressed snapshot is capped at 96 KiB before base64 encoding.
+  An `over_limit` fact marks a case without a complete snapshot. In the frozen
+  Python revision, pass the invocation fact to
+  `orchestrator.belt_route_evidence.replay_search_limit` to rerun that search
+  offline.
 - Diagnose supply, delivery, inserter throughput, machine speed, and machine count in that order.
 - Repair existing capacity before duplicating it.
   A compact steel seed tries the nearest legal direct-starter sites in survey

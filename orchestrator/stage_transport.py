@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable
 
-from orchestrator import live_base
+from orchestrator import belt_route_evidence, live_base, operation_facts
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import plan_material_bill
 from orchestrator.parts_mall import MaterialShortage
@@ -1295,7 +1295,6 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     from planners.plan_validation import actions, entity_footprint_tiles
     from planners.transport_occupancy import Occupant, RouteOccupancy
 
-    belt = "transport-belt"
     # The planner may detour. Keep its whole search within surveyed terrain.
     margin = 18
     west = math.floor(min(source[0], destination[0])) - margin
@@ -1336,22 +1335,20 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     reach = live_base.belt_underground_reach(client, "underground-belt")
     failure = "no route preserves nearby underground pairs"
     turn_at_source = False
-    for _ in range(3 + int(allow_source_turn)):
-        route = plan_belt_route(
-            source,
-            destination,
-            belt_type=belt,
-            occupancy=RouteOccupancy(tuple(occupants)),
-            district_id=owner,
-            source_heading=source_heading,
-            destination_heading=heading,
-            underground_reach=reach,
-            max_search_nodes=max_search_nodes,
-            allow_source_turn=turn_at_source,
-            allow_destination_turn=allow_destination_turn,
-            fresh_route_bounds=(west, north, east, south),
-        )
+    for attempt in range(1, 4 + int(allow_source_turn)):
+        occupancy = RouteOccupancy(tuple(occupants))
+        parameters = dict(belt_type="transport-belt", district_id=owner, source_heading=source_heading,
+                          destination_heading=heading, underground_reach=reach, max_search_nodes=max_search_nodes,
+                          allow_source_turn=turn_at_source, allow_destination_turn=allow_destination_turn,
+                          fresh_route_bounds=(west, north, east, south))
+        route = plan_belt_route(source, destination, occupancy=occupancy, **parameters)
         if isinstance(route, RouteFailure):
+            if route.reason == "search_limit":
+                operation_facts.record_first(
+                    belt_route_evidence.SEARCH_LIMIT_FACT,
+                    lambda: belt_route_evidence.search_limit_fact(
+                        surface, source, destination, attempt, parameters, occupancy, route.detail),
+                )
             failure = route.detail
             if allow_source_turn and not turn_at_source:
                 turn_at_source = True
