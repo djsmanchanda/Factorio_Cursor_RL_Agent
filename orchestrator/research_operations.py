@@ -593,7 +593,8 @@ def _physical_grid_plan(session, packet, grid, count, packs, *, verified_sources
     from orchestrator.stage_transport import plan_new_belt_link
     from planners.plan_validation import actions, entity_footprint_tiles
     from planners.research_labs import (
-        _step, belt_lab_grid, grid_pack_entrances, grid_transport_targets, lab_grid_reserved_tiles,
+        _step, belt_lab_grid, grid_pack_approach_tiles, grid_pack_entrances, grid_transport_targets,
+        lab_grid_reserved_tiles,
     )
 
     old_sources = packet.get("sources", {})
@@ -610,11 +611,17 @@ def _physical_grid_plan(session, packet, grid, count, packs, *, verified_sources
              for pack, port in sources.items()}
     for pack in sorted(missing_packs):
         x, y, direction = sources[pack]
-        ex, ey, heading = entrances[pack]
+        entrance = entrances[pack]
+        ex, ey, heading = entrance
+        blocked = reserved - grid_pack_approach_tiles(entrance)
+        source_tile = math.floor(x), math.floor(y)
+        if source_tile in blocked:
+            raise WorkStateSignal("Dedicated lab source overlaps the reserved grid",
+                                  code="research_lab_collision_wait", state="planned",
+                                  classification="intended_difficulty", details={"item": pack, "tile": source_tile})
         start = _step((x, y), direction)
         if start == _step((ex, ey), heading):
             continue
-        blocked = reserved - {(math.floor(ex), math.floor(ey))}
         blocked |= external
         blocked.update(tile for sibling, tiles in exits.items() if sibling != pack for tile in tiles)
         route = plan_new_belt_link(

@@ -286,7 +286,7 @@ def _lane_side(edge, lane):
 
 
 def grid_pack_entrances(grid):
-    """Return the bottom tile of each external route and its incoming heading."""
+    """Return the last tile of each external route and its incoming heading."""
     return {
         pack: (*_edge_point(grid, edge, station + 2 * _lane_side(edge, lane), -_APPROACH_DEPTH - 1),
                "south" if edge == "north" else "east")
@@ -295,8 +295,15 @@ def grid_pack_entrances(grid):
     }
 
 
-def lab_grid_reserved_tiles(grid):
-    """The whole grid block and both approach aprons, including dry lanes."""
+def grid_pack_approach_tiles(entrance):
+    """Return a lane's entrance and the predecessor for its straight approach."""
+    x, y, heading = entrance
+    entry = math.floor(x), math.floor(y)
+    predecessor = tuple(map(math.floor, _step((x, y), heading, -1)))
+    return {entry, predecessor}
+
+
+def _lab_grid_footprint(grid):
     validate_lab_grid_site(grid)
     ox, oy = grid["origin"]
     width, height = (LAB_PITCH * grid[k] - 1 for k in ("columns", "rows"))
@@ -307,6 +314,14 @@ def lab_grid_reserved_tiles(grid):
         | {(ox + x, oy + y) for x in range(span) for y in range(-reach, 0)}
         | {(ox + x, oy + y) for x in range(-reach, 0) for y in range(span)}
     )
+
+
+def lab_grid_reserved_tiles(grid):
+    """Claim the grid, both aprons and the straight approaches for all lanes."""
+    reserved = _lab_grid_footprint(grid)
+    for entrance in grid_pack_entrances(grid).values():
+        reserved.update(grid_pack_approach_tiles(entrance))
+    return reserved
 
 
 def _lab_grid_geometry(grid, count, packs):
@@ -410,7 +425,9 @@ def grid_transport_targets(packet, grid):
     routes = {p["name"]: p["actions"] for p in phases[1:]}
     if len(routes) != len(phases) - 1 or set(routes) - {"supply_" + pack for pack in sources}:
         raise ValueError("Invalid lab grid supply phases")
-    footprint = lab_grid_reserved_tiles(grid)
+    # Saved feeds may predate the predecessor claim. Trace their existing
+    # hardware using the grid and apron footprint they were built against.
+    footprint = _lab_grid_footprint(grid)
     entrances = grid_pack_entrances(grid)
     for pack, (x, y, heading) in sources.items():
         entry_x, entry_y, entry_heading = entrances[pack]
