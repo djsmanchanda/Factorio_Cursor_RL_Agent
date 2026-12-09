@@ -135,6 +135,38 @@ def test_wave12_gear_tap_uses_standing_capacity_with_bound_growth(world, standin
     assert details["shortfall_rate"] == 8 - standing * .625
 
 
+def test_wave21_trunk_allocated_after_growth_defers_to_its_end_splitter(world):
+    # C6-sequential_packs-s99607: growth placed before the iron row existed, so
+    # its End splitter (120.5, 20.0) stood on the tier-6 spine belt (120.5, 20.5).
+    item = "iron-plate"
+    geometry = {"origin_x": 95., "origin_y": 8., "variant": "basic"}
+    world.foundation(item, (95., 8.), owned=True)
+    state = capacity.committed_refinery(world.ledger.load(item))
+    delta = generate_managed_refinery_extension_plan(item, 6, 12, origin_x=95., origin_y=8., current_variant="basic")
+    _, delta = trunks.amend_refinery_delta(world.bridge, SURFACE, FORCE, state, 12, delta)
+    delta.update(surface=SURFACE, force=FORCE)
+    growth, cutover = split_managed_refinery_extension_plan(delta, item)
+    world.ledger.bind_ordinary_refinery_growth(item, 12)
+    world.sync(growth)
+    assert world.placed[(120.5, 20.)]["entity"] == "splitter"
+    before = len(world.sent)
+    with pytest.raises(WorkStateSignal) as refused:
+        _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    assert refused.value.code == "needs_extend"
+    assert refused.value.details["reason"] == "refinery_growth_owns_spine"
+    assert refused.value.details["target_furnaces"] == 12
+    assert refused.value.details["occupants"] == [
+        {"entity": "splitter", "position": [120.5, 20.], "planned_direction": "east"}]
+    assert len(world.sent) == before
+    world.sync(cutover)
+    plan = generate_managed_refinery_plan(item, 12, **geometry)
+    world.ledger.update_replacement(item, replacement_provider=refinery_interfaces(12, **geometry).provider,
+                                    replacement_furnaces=12, replacement_actions=tuple(actions(plan)))
+    assert _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    assert world.placed[(120.5, 20.)]["entity"] == "splitter"
+    assert all(trunks._position(a) != (120.5, 20.5) for _, sent in world.sent[before:] for a in actions(sent))
+
+
 def test_wave12_trunk_does_not_restore_belt_retired_by_acknowledged_cutover(world):
     item = "iron-plate"
     geometry = {"origin_x": 95., "origin_y": 8., "variant": "basic"}
