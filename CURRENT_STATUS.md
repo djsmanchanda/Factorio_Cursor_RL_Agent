@@ -1285,3 +1285,13 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 03:54 IST — Resume saved sulfur packets before idle-stage deferral
 
 Wave 22 seed 99605 installed the sulfur machines and petroleum feed before the water route stopped on a 137-pipe shortfall. Subsequent sulfur operations deferred on their own idle machines. An unfinished owned sulfur transaction now retries the saved packets and exposes the actionable material gap. The focused oil suite passed 27 checks and the fast gate passed 861 with one skip. Lifecycle requires a disposable matched comparison with the loan-recovery diagnostic setting common to both arms.
+
+## 2026-12-10 05:00 IST — Off-patch power for paid mine-fed science sources
+
+Wave 27 sulfur-resume seed 204110 had an installed plastic source whose
+output inserter could not use any of the 49 surveyed medium-pole sites.
+Allow the existing off-ore substation fallback to cover a mine-fed
+chemical source's installed loads. The case replay reached a legal
+substation on its fixture. Parent checks passed 49 focused and 862 fast
+cases, with one fast skip. Native placement and plastic output remain
+pending a fresh disposable Python freeze.
