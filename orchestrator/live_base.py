@@ -8,7 +8,7 @@ import logging
 import math
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from orchestrator import operation_facts, resource_patches
@@ -3278,7 +3278,7 @@ class LoanInputDonor:
 
 
 def _loan_cell_scope_lua(
-    surface: str, force: str, cell: LoanCellIdentity, counter: int | None, *, quiet: bool = False,
+    surface: str, force: str, cell: LoanCellIdentity, counter: int | None, *, donor_probe: bool = False,
 ) -> str:
     """Bind every observation or move to the exact current recipe and requester tag."""
     def at(position: Point, name: str) -> str:
@@ -3289,42 +3289,48 @@ def _loan_cell_scope_lua(
         f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
         f"local m={at(cell.machine, cell.machine_name)};local c={at(cell.requester, 'requester-chest')};"
         f"local p={at(cell.provider, 'passive-provider-chest')};local group={lua_string(cell.group)};"
-        + ("local function unknown() end;" if quiet else "local function unknown() rcon.print('UNKNOWN') end;")
-        + "if not m or not c or not p or not m.unit_number or not c.unit_number then return unknown() end;"
-        + (f"if m.unit_number~={cell.machine_unit} then return unknown() end;" if cell.machine_unit else "")
-        + (f"if c.unit_number~={cell.requester_unit} then return unknown() end;" if cell.requester_unit else "")
+        + ("local function unknown(reason) if receipt then receipt.reason=reason end end;"
+           if donor_probe else "local function unknown() rcon.print('UNKNOWN') end;")
+        + "if not m or not c or not p or not m.unit_number or not c.unit_number "
+        "then return unknown('cell_identity_missing') end;"
+        + (f"if m.unit_number~={cell.machine_unit} then return unknown('machine_identity_changed') end;"
+           if cell.machine_unit else "")
+        + (f"if c.unit_number~={cell.requester_unit} then return unknown('requester_identity_changed') end;"
+           if cell.requester_unit else "")
         + f"local recipe=m.get_recipe();if not recipe or recipe.name~={lua_string(cell.recipe)} "
-        + (f"or m.products_finished~={counter} " if counter is not None else "")
-        + "then return unknown() end;"
-        "local sections=c.get_logistic_sections();if not sections then return unknown() end;"
-        "local groups={};local owned=0;local own_items,other_items,own_min={},{},{};"
-        "for _,section in pairs(sections.sections) do "
+        "then return unknown('recipe_changed') end;"
+        + (f"if m.products_finished~={counter} then return unknown('craft_counter_changed') end;"
+           if counter is not None else "")
+        + "local sections=c.get_logistic_sections();if not sections then return unknown('request_sections_missing') end;"
+        "local groups={};local owned=0;local owned_section;local own_items,other_items,own_min={},{},{};"
+        "for index,section in pairs(sections.sections) do "
         "if section.group~='' then groups[#groups+1]=section.group end;"
-        "if section.group==group and section.active then owned=owned+1 end;"
+        "local own=section.group==group;local identity={index=index,group=section.group};"
+        "if own and section.active then owned=owned+1;owned_section=identity end;"
         "if section.active then for i=1,section.filters_count do "
         "local slot=section.get_slot(i);local value=slot and slot.value;"
-        "if value and value.name then "
-        "local items=section.group==group and own_items or other_items;items[value.name]=true;"
-        "if items==own_items then own_min[value.name]=(own_min[value.name] or 0)"
-        "+(slot.min or 0)*(section.multiplier or 1) end end end end end;"
-        "if owned~=1 then return unknown() end;table.sort(groups);"
+        "if value and value.name then local name=value.name;"
+        "if own then own_items[name]=true;own_min[name]=(own_min[name] or 0)"
+        "+(slot.min or 0)*(section.multiplier or 1) "
+        "else local others=other_items[name] or {};others[index]=identity;other_items[name]=others end end end end end;"
+        "if owned~=1 then return unknown('owned_request_section_changed') end;table.sort(groups);"
         "local ci=c.get_inventory(defines.inventory.chest);"
         "local mi=m.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input);"
         "local mo=m.get_output_inventory();local pi=p.get_inventory(defines.inventory.chest);"
-        "if not ci or not mi or not mo or not pi then return unknown() end;"
+        "if not ci or not mi or not mo or not pi then return unknown('cell_inventory_missing') end;"
         "local point=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
         "local net=point and point.logistic_network;"
         "local deliveries=point and point.targeted_items_deliver;"
-        "local incoming,feeding,outgoing={},{},{};"
+        "local incoming,feeding,outgoing={},{},{};local linked=false;"
         "for _,d in pairs(deliveries or {}) do incoming[d.name]=(incoming[d.name] or 0)+d.count end;"
         "for _,i in pairs(s.find_entities_filtered{position=m.position,radius=4,type='inserter',force=f}) do "
+        "if i.pickup_target==c and i.drop_target==m then linked=true end;"
         "local h=i.held_stack;if h and h.valid_for_read then "
         "if i.drop_target==m then feeding[h.name]=(feeding[h.name] or 0)+h.count end;"
         "if i.pickup_target==m and i.drop_target==p then "
         "outgoing[h.name]=(outgoing[h.name] or 0)+h.count end end end;"
-        "local function movable(chest) if chest.type=='container' then return true end;"
-        "local mode=chest.prototype.logistic_mode;return mode=='passive-provider' or mode=='storage' end;"
-        "local function pickup(chest) "
+        + _LOAN_MOVABLE_LUA
+        + "local function pickup(chest) "
         "if not net then return nil end;"
         "if chest.type=='container' then "
         "local cover=s.find_logistic_network_by_position(chest.position,f);"
@@ -3335,6 +3341,12 @@ def _loan_cell_scope_lua(
     )
 
 
+_LOAN_MOVABLE_LUA = (
+    "local function movable(chest) if chest.type=='container' then return true end;"
+    "local mode=chest.prototype.logistic_mode;return mode=='passive-provider' or mode=='storage' end;"
+)
+
+
 _LOAN_FORCE_PICKUPS_LUA = (
     "pickup=function(chest) if chest.type=='container' then return {} end;"
     "local lp=chest.get_logistic_point(defines.logistic_member_index.logistic_container);"
@@ -3343,36 +3355,79 @@ _LOAN_FORCE_PICKUPS_LUA = (
 )
 
 
+_LOAN_GENERAL_SOURCES_LUA = (
+    "local sources={};local total=0;"
+    "for _,chest in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
+    "if movable(chest) then local inv=chest.get_inventory(defines.inventory.chest);"
+    "local pickups=pickup(chest);if inv and pickups then local count=inv.get_item_count(item);"
+    "for _,d in pairs(pickups) do if d.name==item then count=count-d.count end end;if count>0 then "
+    "sources[#sources+1]={inv=inv,count=count};total=total+count end end end end;"
+)
+
+
+_LOAN_MACHINE_STATUS_LUA = (
+    "local status=nil;for k,v in pairs(defines.entity_status) do if v==m.status then status=k end end;"
+)
+
+
 def _loan_donor_source_lua(surface: str, force: str, donor: LoanInputDonor, item: str) -> str:
     """Check that a donor still lacks another ingredient and can spare the requested input."""
-    return _loan_cell_scope_lua(surface, force, donor.cell, donor.counter, quiet=True) + (
+    return _loan_cell_scope_lua(surface, force, donor.cell, donor.counter, donor_probe=True) + (
         f"local item,blocked={lua_string(item)},{lua_string(donor.blocked_item)};"
-        "if m.status~=defines.entity_status.item_ingredient_shortage or m.crafting_progress~=0 "
-        "or not own_items[item] or other_items[item] or not own_items[blocked] or other_items[blocked] "
-        "or (net and (not deliveries or net.get_item_count(blocked)>0)) "
-        "or (incoming[blocked] or 0)>0 then return end;"
-        f"if ci.get_item_count(blocked)+mi.get_item_count(blocked)+(feeding[blocked] or 0)>={donor.blocked_amount} "
-        "then return end;"
-        "local linked=false;for _,i in pairs(s.find_entities_filtered{position=m.position,radius=4,"
-        "type='inserter',force=f}) do if i.pickup_target==c and i.drop_target==m then linked=true end end;"
-        "if not linked then return end;"
-        # Keep a craft with the donor. Reclaim requester stock before touching its assembler input.
-        f"local keep=math.max(0,{donor.retained_amount}-(feeding[item] or 0));"
-        "local input=mi.get_item_count(item);local committed=0;"
+        "local requester=ci.get_item_count(item);local input=mi.get_item_count(item);"
+        "local blocked_local=ci.get_item_count(blocked)+mi.get_item_count(blocked)+(feeding[blocked] or 0);"
+        "local blocked_reachable=net and net.get_item_count(blocked) or 0;local committed=0;"
         "for _,d in pairs(point and point.targeted_items_pickup or {}) do "
         "if d.name==item then committed=committed+d.count end end;"
-        "return ci,math.max(0,ci.get_item_count(item)-committed-math.max(0,keep-input)),"
-        "mi,math.max(0,input-keep);"
+        "if receipt then "
+        + _LOAN_MACHINE_STATUS_LUA
+        + "receipt.status=status;receipt.crafting_progress=m.crafting_progress;receipt.inserter_linked=linked;"
+        "receipt.input_stock={requester=requester,assembler_input=input,feeding=feeding[item] or 0};"
+        "receipt.blocked_stock={local_stock=blocked_local,reachable=blocked_reachable,"
+        "incoming=(deliveries or not net) and (incoming[blocked] or 0) or nil};"
+        "receipt.committed_pickups=committed end;"
+        "if m.status~=defines.entity_status.item_ingredient_shortage then return unknown('machine_not_starved') end;"
+        "if m.crafting_progress~=0 then return unknown('craft_in_progress') end;"
+        "if not own_items[item] or other_items[item] then return unknown('reclaim_item_request_not_exclusive') end;"
+        "if not own_items[blocked] or other_items[blocked] then return unknown('blocked_item_request_not_exclusive') end;"
+        "if net and not deliveries then return unknown('blocked_incoming_unknown') end;"
+        "if blocked_reachable>0 then return unknown('blocked_item_reachable') end;"
+        "if (incoming[blocked] or 0)>0 then return unknown('blocked_item_incoming') end;"
+        f"if blocked_local>={donor.blocked_amount} then return unknown('blocked_input_sufficient') end;"
+        "if not linked then return unknown('requester_inserter_unlinked') end;"
+        # Keep a craft with the donor. Reclaim requester stock before touching its assembler input.
+        f"local keep=math.max(0,{donor.retained_amount}-(feeding[item] or 0));"
+        "local chest=math.max(0,requester-committed-math.max(0,keep-input));local wip=math.max(0,input-keep);"
+        "if chest+wip==0 then return unknown(requester+input<=keep and 'retained_craft' or 'committed_pickups') end;"
+        "return ci,chest,mi,wip;"
     )
 
 
-def loan_donor_input_count(client: RconClient, surface: str, force: str, donor: LoanInputDonor, item: str) -> int:
-    """Read reclaimable WIP with the same guard used by the transfer."""
-    raw = _sc(client, "local function source() " + _loan_donor_source_lua(surface, force, donor, item)
-              + "end;local _,chest,_,input=source();rcon.print((chest or 0)+(input or 0))")
-    if not raw.isdigit():
-        raise TelemetryError(f"malformed loan donor inventory: {raw[:80]!r}")
-    return int(raw)
+def loan_donor_input_count(client: RconClient, surface: str, force: str, donor: LoanInputDonor, item: str) -> dict:
+    """Read general stock and the guarded donor count, with the first failed guard at the same tick."""
+    lua = (
+        f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+        f"local item={lua_string(item)};local pickup;"
+        + _LOAN_MOVABLE_LUA + _LOAN_FORCE_PICKUPS_LUA + _LOAN_GENERAL_SOURCES_LUA
+        + "local receipt={tick=game.tick,general_stock=total};local function source(receipt) "
+        + _loan_donor_source_lua(surface, force, donor, item)
+        + "end;local _,chest,_,input=source(receipt);receipt.donor_stock=(chest or 0)+(input or 0);"
+        "rcon.print(helpers.table_to_json(receipt))"
+    )
+    receipt = json.loads(_sc(client, lua))
+    if (
+        not isinstance(receipt, dict)
+        or any(type(receipt.get(key)) is not int or receipt[key] < 0
+               for key in ("tick", "general_stock", "donor_stock"))
+        or (receipt["donor_stock"] == 0 and not isinstance(receipt.get("reason"), str))
+        or (receipt["donor_stock"] > 0 and ("reason" in receipt or receipt.get("inserter_linked") is not True))
+    ):
+        raise TelemetryError("malformed loan donor probe")
+    return {
+        **receipt, "candidate": asdict(donor.cell), "counter": donor.counter, "item": item,
+        "blocked_item": donor.blocked_item, "blocked_amount": donor.blocked_amount,
+        "retained_amount": donor.retained_amount,
+    }
 
 
 def observe_loan_cell(
@@ -3383,7 +3438,7 @@ def observe_loan_cell(
     literal = ",".join(lua_string(item) for item in dict.fromkeys(items))
     lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
         (_LOAN_FORCE_PICKUPS_LUA if across_networks else "") +
-        "local status=nil;for k,v in pairs(defines.entity_status) do if v==m.status then status=k end end;"
+        _LOAN_MACHINE_STATUS_LUA +
         "local b=m.get_control_behavior();local gate=nil;"
         "if b and b.connect_to_logistic_network==false then gate=false end;"
         "if b and b.connect_to_logistic_network==true then local rule=b.logistic_condition;"
@@ -3395,11 +3450,16 @@ def observe_loan_cell(
         "crafting=(m.crafting_progress>0),items={}};"
         "if b then result.circuit_enabled=b.circuit_enable_disable end;"
         f"for _,item in ipairs({{{literal}}}) do "
+        "local others={};for _,section in pairs(other_items[item] or {}) do others[#others+1]=section end;"
+        "table.sort(others,function(a,b) return a.index<b.index end);"
+        "local ownership=not own_items[item] and 'item_absent_from_owned_section' "
+        "or other_items[item] and 'item_requested_by_other_active_section' or 'exclusive';"
         "result.items[item]={aggregate=0,transferable=0,source_free=0,requester=ci.get_item_count(item),"
         "assembler_input=mi.get_item_count(item),feeding=feeding[item] or 0,"
         "incoming=(deliveries or not net) and (incoming[item] or 0) or nil,"
         "reachable=net and net.get_item_count(item) or 0,"
         "exclusive_request=own_items[item]==true and not other_items[item],"
+        "request_ownership={case=ownership,owned_section=owned_section,other_sections=#others>0 and others or nil},"
         "assembler_output=mo.get_item_count(item),output_hand=outgoing[item] or 0,provider=pi.get_item_count(item)} end;"
         "for _,chest in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
         "local inventory=chest.get_inventory(defines.inventory.chest);if inventory then "
@@ -3435,6 +3495,13 @@ def observe_loan_cell(
                    for field in ("reachable", "incoming"))
         ):
             raise TelemetryError("malformed scoped loan item counts")
+        ownership = row.get("request_ownership")
+        if (
+            not isinstance(ownership, dict) or not isinstance(ownership.get("case"), str)
+            or not isinstance(ownership.get("owned_section"), dict)
+            or not isinstance(ownership.setdefault("other_sections", []), list)
+        ):
+            raise TelemetryError("malformed scoped loan request ownership")
     return result
 
 
@@ -3453,7 +3520,7 @@ def deliver_loan_input(
     if donor is not None:
         donor_source = (
             # Ordinary providers still count toward obligations. Only the verified donor supplies this reclaim.
-            "sources={};local function donor_source() " + _loan_donor_source_lua(surface, force, donor, item)
+            "sources={};local function donor_source(receipt) " + _loan_donor_source_lua(surface, force, donor, item)
             + "end;local chest,count,input,wip=donor_source();"
             "if chest and count>0 then sources[#sources+1]={inv=chest,count=count};total=total+count end;"
             "if input and wip>0 then sources[#sources+1]={inv=input,count=wip};total=total+wip end;"
@@ -3465,8 +3532,6 @@ def deliver_loan_input(
         + ("or m.crafting_progress~=0 " if donor is not None else "")
         + "then return unknown() end;"
         + (
-            "local linked=false;for _,i in pairs(s.find_entities_filtered{position=m.position,radius=4,"
-            "type='inserter',force=f}) do if i.pickup_target==c and i.drop_target==m then linked=true end end;"
             "if not linked then return unknown() end;"
             + _LOAN_FORCE_PICKUPS_LUA
             if across_networks else ""
@@ -3474,12 +3539,7 @@ def deliver_loan_input(
         + f"local need=math.min({limit},{target}-ci.get_item_count(item)-mi.get_item_count(item)"
         "-(feeding[item] or 0)-(incoming[item] or 0));"
         "if need<=0 then rcon.print(0);return end;"
-        "local sources={};local total=0;"
-        "for _,chest in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
-        "if movable(chest) then local inv=chest.get_inventory(defines.inventory.chest);"
-        "local pickups=pickup(chest);if inv and pickups then local count=inv.get_item_count(item);"
-        "for _,d in pairs(pickups) do if d.name==item then count=count-d.count end end;if count>0 then "
-        "sources[#sources+1]={inv=inv,count=count};total=total+count end end end end;"
+        + _LOAN_GENERAL_SOURCES_LUA
         + donor_source
         # Submitted construction can still owe material after its ledger hold
         # is released. Recheck ghosts alongside pickups in the transfer tick.

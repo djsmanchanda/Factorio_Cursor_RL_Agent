@@ -8722,11 +8722,24 @@ def _starved_loan_inputs(client, surface, force, loan, recipe, counter):
         if supply is None:
             continue
         local, reachable, incoming = supply
-        deficit = math.ceil(amount) - local - incoming
+        per_craft = math.ceil(amount)
+        deficit = per_craft - local - incoming
         if deficit > 0:
             inputs[item] = {"local": local, "reachable": reachable, "incoming": incoming,
-                            "missing_next_craft": deficit}
+                            "next_craft_quantity": per_craft, "missing_next_craft": deficit}
     return inputs
+
+
+def _loan_input_wait_text(item, row):
+    text = f"{item}: {row.get('reason') or 'source_unverified'} (needs {row['missing_next_craft']} more"
+    ownership = row.get("request_ownership")
+    if ownership and not row["exclusive_request"]:
+        owned = ownership["owned_section"]
+        others = ", ".join(f"#{section['index']} {section['group']!r}"
+                           for section in ownership["other_sections"]) or "none"
+        text += (f" of {row['next_craft_quantity']} per craft, {ownership['case']}, "
+                 f"owned section #{owned['index']} {owned['group']!r}, other active sections {others}")
+    return text + ")"
 
 
 def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=None):
@@ -8746,7 +8759,7 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
             for item, row in inputs.items():
                 observed = snapshot["items"][item]
                 local = observed["requester"] + observed["assembler_input"] + observed["feeding"]
-                remaining = row["missing_next_craft"] + row["local"] + row["incoming"] - local
+                remaining = row["next_craft_quantity"] - local
                 incoming = observed.get("incoming")
                 row.update(observed, local=local, incoming=incoming, net=observed["aggregate"],
                            locked=observed["aggregate"] - observed["transferable"],
@@ -8771,12 +8784,14 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
                 else "verified_exhaustion" if snapshot is not None else None
             ))
         baseline = loan.step_baseline_finished
-        status = ", ".join(f"{item}: {row['reason'] or 'source_unverified'}" for item, row in sorted(inputs.items()))
+        status = ", ".join(_loan_input_wait_text(item, row) for item, row in sorted(inputs.items()))
         raise _loan_stock_blocker(
             loan, surface, force, "mall_loan_input_unavailable",
             f"requester cannot satisfy the next craft ({status})", inputs=inputs, counter=counter,
             crafts_done=None if baseline is None else counter - baseline,
             blocked_inputs={item: row["missing_next_craft"] for item, row in inputs.items()},
+            **({"tick": snapshot["tick"], "machine_unit": cell.machine_unit, "requester_unit": cell.requester_unit}
+               if snapshot is not None else {}),
         )
 
 
@@ -8785,6 +8800,8 @@ def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, i
     if not row.get("exclusive_request") or row.get("incoming") is None:
         return False
     row["reclaimable"] = 0
+    row["general_sourceable"] = row.get("sourceable", 0)
+    row["donor_sourceable"] = 0
     spec = LINE_RECIPES[cell.recipe]
     per_craft = math.ceil(spec["amounts"][spec["ingredients"].index(item)])
     try:
@@ -8802,10 +8819,19 @@ def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, i
             blocked = next((name for name, supply in inputs.items()
                             if name != item and supply["reachable"] == supply["incoming"] == 0), None)
             if blocked is None:
+                row.setdefault("donor_screening", []).append({
+                    "target": loan.target_item, "machine_unit": loan.machine_unit,
+                    "requester_unit": loan.requester_unit, "group": loan.live_group, "counter": donor_counter,
+                    "reason": "no_distinct_unsupplied_blocked_ingredient", "blocked_inputs": inputs,
+                })
                 continue
             donor = live_base.LoanInputDonor(_loan_cell_identity(loan), donor_counter, blocked,
                                             math.ceil(amounts[blocked]), math.ceil(amounts[item]))
-            count = live_base.loan_donor_input_count(client, surface, force, donor, item)
+            probe = live_base.loan_donor_input_count(client, surface, force, donor, item)
+            probe["donor_target"] = loan.target_item
+            row.setdefault("donor_probes", []).append(probe)
+            emit(f"  LOAN DONOR PROBE for {target} requester at {cell.requester}: {json.dumps(probe, sort_keys=True)}")
+            count = probe["donor_stock"]
             if not count:
                 continue
             row["reclaimable"] += count
@@ -8816,6 +8842,7 @@ def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, i
             pending = stock[item] - available - floor
             floor = max(floor, row.get("protected", 0))
             sourceable = max(0, min(count, available, row["source_free"] + count - floor - pending))
+            row["donor_sourceable"] = max(row["donor_sourceable"], sourceable)
             row["sourceable"] = max(row.get("sourceable", 0), sourceable)
             if sourceable <= 0:
                 continue
@@ -8928,6 +8955,7 @@ def _reconcile_starved_loan(
         short[item] = {**row, "local": local, "allocatable": owned, "protected": protected.get(item, 0),
                        "net": row["aggregate"], "locked": row["aggregate"] - row["transferable"],
                        "sourceable": sourceable if row.get("exclusive_request") and incoming is not None else 0,
+                       "next_craft_quantity": per_craft,
                        "missing_next_craft": per_craft - local - (incoming or 0), "reason": reason}
         if _reclaim_blocked_loan_input(
             client, surface, force, cell, counter, loan.target_item, item, short[item], emit,
@@ -8988,7 +9016,7 @@ def _reconcile_starved_loan(
     raise _loan_stock_blocker(
         loan, surface, force, "mall_loan_input_unavailable",
         "requester cannot satisfy the next craft (" +
-        ", ".join(f"{item}: {row['reason']}" for item, row in short.items()) + ")", **facts,
+        ", ".join(_loan_input_wait_text(item, row) for item, row in short.items()) + ")", **facts,
     )
 
 
@@ -12785,9 +12813,11 @@ def ensure_produced(
         shared_provider=False,
         **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
     )
-    if reuse_standing and plan.existing is None:
+    # A named stock request can recover its old producer before opening a new cell.
+    if (reuse_standing or own_loan_only) and plan.existing is None:
         _reclaim_starved_standing_cell(client, bridge, surface, force, item, stock_target, reference_point, emit,
                                        dedicated_positions)
+    if reuse_standing and plan.existing is None:
         if _rationed_mall_batch(
             client, bridge, surface, force, item, stock_target, reference_point, emit, reuse_only=True,
         ):
