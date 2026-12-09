@@ -1,4 +1,5 @@
 # Path: tests/test_laya_regression_scheduler.py | Purpose: Verify earned restart bundles, shared admission, planned accounting and crash recovery.
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from orchestrator.checkpoint_milestones import CheckpointEvaluator
 from tests.support.clock import EPOCH, ManualClock
 from tests.support.laya_campaign import declared_contract, dispatched_run_command, drive_campaign_polls, frozen_suite
 from tests.support.laya_workflow import FakeClient, snapshot
+from tools import laya_checkpoint_regression as regression
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
 from tools.laya_checkpoint_regression import handoff_ready, report
@@ -209,6 +211,70 @@ def test_recovery_preserves_a_published_terminal_result(tmp_path, monkeypatch):
     assert job['status'] == 'completed' and job['termination_cause'] == 'stalled'
     assert job['strict_reached'] == {'C6':123}
     assert job['cleanup_completed'] and not job['admission_reserved']
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize('dynamic, observed, requested, free, process_kind, error', [
+    (True, 41002, 0, False, None, None),
+    (False, 41002, 0, True, None, None),
+    (False, 41002, 0, False, None, 'ports remain occupied'),
+    (True, 41003, 0, False, None, 'ports remain occupied'),
+    (True, 41002, 41002, False, None, 'ports remain occupied'),
+    (True, 41002, 0, False, 'runner', 'Owned runner remains alive'),
+    (True, 41002, 0, False, 'server', 'Owned Factorio remains alive'),
+    (True, 41002, 0, False, 'reused_pid', 'Server identity cannot be established'),
+])
+def test_cleanup_releases_reused_ports_only_with_verified_dynamic_scope(
+        tmp_path, monkeypatch, dynamic, observed, requested, free, process_kind, error):
+    root = tmp_path/'old'
+    code = root/'arms/a/code'
+    world = code/'data/laya-saved-world/old/job'
+    atomic_json(root/'regression.json', {
+        'dynamic_ports': dynamic, 'python': sys.executable, 'factorio_binary': sys.executable,
+    })
+    atomic_json(root/'job-status.json', {'jobs': [{
+        'id': 'job', 'arm': 'a', 'world': str(world), 'status': 'running',
+        'admission_reserved': True, 'game_port': 41001, 'rcon_port': observed,
+    }]})
+    atomic_json(world/'manifest.json', {
+        'game_port': 41001, 'rcon_port': 41002, 'requested_game_port': 0, 'requested_rcon_port': requested,
+    })
+    proc = tmp_path/'proc'
+    process = proc/'100'
+    process.mkdir(parents=True)
+    config = str(world/'server/config.ini')
+    runner = str(code/'tools/run_laya_clean.py')
+    args = ['factorio', '--config', f'{config}.other-world', '--rcon-port', '41002']
+    owned_args = {
+        'runner': [sys.executable, runner, 'run', '--root', str(world)],
+        'server': ['factorio', '--config', config],
+    }
+    if process_kind == 'reused_pid':
+        (world/'server').mkdir()
+        (world/'server/factorio.pid').write_text(process.name)
+    (process/'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in owned_args.get(process_kind, args)) + b'\0')
+    monkeypatch.setattr(scheduler, 'Path', lambda path: proc if path == '/proc' else Path(path))
+    monkeypatch.setattr(scheduler, 'time', ManualClock())
+    monkeypatch.setattr(scheduler, 'ports_free', lambda *ports: free)
+
+    def recover_under_lock(path):
+        with (path/'coordinator.lock').open('a') as handle:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        scheduler.recover(path)
+
+    monkeypatch.setattr(regression, 'recover', recover_under_lock)
+    command = ['cleanup', '--root', str(root), '--registry', str(tmp_path)]
+    if error:
+        with pytest.raises(ValueError, match=error):
+            regression.main(command)
+    else:
+        assert regression.main(command) == 0
+    job = scheduler.read(root/'job-status.json')['jobs'][0]
+    assert job['admission_reserved'] is bool(error)
+    assert job['cleanup_completed'] is (error is None)
+    assert job['status'] == 'infrastructure_failure'
+    assert job['termination_cause'] == 'coordinator_interrupted_attempt'
 
 
 @pytest.mark.fast
