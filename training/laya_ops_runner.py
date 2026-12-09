@@ -220,8 +220,33 @@ def fault_stock_items(result):
     return sorted(items)
 
 
+def _apply_steel_site_retry(option, previous, observe_site):
+    """Carry the selected site through waits and withhold a known blocked footprint."""
+    if previous is None or previous.get("ok"):
+        return False
+    attempt = previous.get("params") or {}
+    details = previous.get("details") or {}
+    site = attempt.get("steel_site")
+    code = previous.get("code")
+    if code == "steel_district_site_committed":
+        site = details.get("steel_site")
+    elif code == "infrastructure_collision" and details.get("plan") == "steel_district":
+        if alternate := details.get("alternate_steel_site"):
+            site = alternate
+            option["features"].pop("funded_ready", None)
+        elif details.get("cause") == "no_alternate_site":
+            before = (previous.get("site_retry_observation") or {}).get("topology")
+            bounds = details.get("site_bounds")
+            now = observe_site(bounds) if before is not None and bounds and observe_site else None
+            if now is None or now == before:
+                return True
+    if site is not None:
+        option["params"] = {**option["params"], "steel_site": site}
+    return False
+
+
 def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None):
-    latest, exact, district_streaks = {}, {}, {}
+    latest, exact, district_streaks, by_option = {}, {}, {}, {}
     last_progress = -1
     for index, result in enumerate(results):
         key = _key(result)
@@ -229,6 +254,8 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
         latest[key] = result
         if result["operation"] != "wait":
             exact.setdefault(key, []).append((index, result))
+            if option_id := result.get("option_id"):
+                by_option[(key, option_id)] = result
             if result.get("ok") or result.get("code") in BUILT:
                 last_progress = index
         if key[0] == "extend" and site_refusal(result) == "no_second_site":
@@ -240,8 +267,12 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
             )
         else:
             district_streaks.pop(key, None)
+    blocked = set()
     for option in menu["options"]:
         key = _operation_key(option["family"], option.get("params") or {})
+        if _apply_steel_site_retry(option, by_option.get((key, option["option_id"])), observe_site):
+            blocked.add(option["option_id"])
+            continue
         attempt = next(((i, r) for i, r in reversed(exact.get(key, ()))
                         if r.get("params") == option.get("params")
                         and r.get("option_id", option["option_id"]) == option["option_id"]), None)
@@ -304,6 +335,10 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
         elif cause == "no_second_site":
             features.pop("unbuildable_cause", None)
             features.pop("terminal_extension_block", None)
+    if blocked:
+        menu["options"] = [option for option in menu["options"] if option["option_id"] not in blocked]
+        for need in menu.get("needs", ()):
+            need["options"] = [option_id for option_id in need["options"] if option_id not in blocked]
 
 
 def _demand_bills(result: Mapping):
@@ -3006,7 +3041,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                   "phase": phase["phase_id"], "choice": {k: choice[k] for k in ("option_id", "need_id", "probability")},
                   "summary": chosen["summary"], "operation_preview": chosen.get("operation_preview"),
                   "extension_search": chosen.get("extension_search"),
-                  "refinery_output": chosen.get("refinery_output")}
+                  "refinery_output": chosen.get("refinery_output"),
+                  **({"params": chosen["params"]} if "steel_site" in (chosen.get("params") or {}) else {})}
         append_journal(journal, record)
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
