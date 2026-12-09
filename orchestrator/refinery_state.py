@@ -257,6 +257,26 @@ def missing_refinery_placements(
     )
 
 
+def unbuilt_refinery_placements(
+    client: RconClient, surface: str, force: str, plan: dict,
+) -> tuple[tuple[dict, str], ...]:
+    """Return exact owned placements not yet installed, with their pending/unplaced state.
+
+    Unlike ``missing_refinery_placements`` an owned ghost still counts as unbuilt,
+    while ghosts at any other position (sibling work) are never reported here.
+    """
+    expected = [
+        action for action in plan_actions(plan)
+        if action.get("action_type") in {"place_entity", "place_ghost"}
+    ]
+    keys = [(action["entity"], _action_position(action)) for action in expected]
+    states = live_base.construction_entity_states(client, surface, force, keys)
+    return tuple(
+        (action, states[key]) for action, key in zip(expected, keys)
+        if states[key] != "installed"
+    )
+
+
 def _identity(action):
     position = action["position"]
     return action["entity"], (position["x"], position["y"])

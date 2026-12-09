@@ -151,6 +151,7 @@ from orchestrator.refinery_state import (
     assert_refinery_removals_owned,
     infer_refinery_state, live_refinery_placements,
     missing_refinery_placements, owned_extra_poles, recover_managed_refinery,
+    unbuilt_refinery_placements,
 )
 from orchestrator.stage_chemical import (
     ensure_battery_cell, ensure_coal_mine, ensure_oil_cell,
@@ -2377,11 +2378,18 @@ def _extend_plate_smelter(
         remaining = _wait_for_ghosts(
             client, surface, force, _plan_area(growth, padding=0.0),
         )
-        if remaining:
-            missing_after = missing_refinery_placements(client, surface, force, growth)
-            ghost_bill = (
-                plan_material_bill({"phases": [{"name": "missing", "actions": missing_after}]})
-                if missing_after else {}
+        # The area count also sees sibling ghosts inside the growth bounds. Gate
+        # on the exact owned placements, and bill the owned ghosts too: they are
+        # the funded/unfunded work the wait actually depends on.
+        unbuilt = unbuilt_refinery_placements(client, surface, force, growth) if remaining else ()
+        if remaining and not unbuilt:
+            emit(
+                f"SMELTER CUTOVER: {recipe} growth is installed; {remaining} unrelated "
+                "ghost(s) in its area are left untouched"
+            )
+        if unbuilt:
+            ghost_bill = plan_material_bill(
+                {"phases": [{"name": "unbuilt", "actions": [action for action, _ in unbuilt]}]}
             )
             short_items: dict[str, int] = {}
             available_items: dict[str, int] = {}
@@ -2409,6 +2417,8 @@ def _extend_plate_smelter(
                 "observed_furnaces": observed_furnaces,
                 "target_furnaces": target_machines,
                 "remaining_ghosts": remaining,
+                "owned_pending_ghosts": sum(status == "pending" for _, status in unbuilt),
+                "owned_unplaced": sum(status == "unplaced" for _, status in unbuilt),
             }
             if short_items:
                 short_required = {k: ghost_bill[k] for k in short_items}

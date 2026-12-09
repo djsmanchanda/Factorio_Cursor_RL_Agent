@@ -242,12 +242,16 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
     wait_growth = True
     stages = []
     pending_cutover = set()
+    growth_chests = set()
     native_states = live_base.construction_entity_states
 
     def construction_states(*args):
-        return {key: "pending" if key in pending_cutover else value for key, value in native_states(*args).items()}
+        # While growth waits, its new provider is an owned ghost (as in the live wave).
+        pending = pending_cutover | (growth_chests if wait_growth else set())
+        return {key: "pending" if key in pending else value for key, value in native_states(*args).items()}
 
     monkeypatch.setattr(live_base, "construction_entity_states", construction_states)
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_: {})
 
     def submit(*args, **kwargs):
         owner = args[4]
@@ -255,6 +259,8 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
             district = world.ledger.load(item)
             stages.append("grow")
             assert world.placed[district.replacement_provider]["entity"] == "passive-provider-chest"
+            growth_chests.update((a["entity"], trunks._position(a)) for a in actions(args[3])
+                                 if a["entity"] == "passive-provider-chest")
         if owner.startswith("cutover_"):
             assert not wait_growth
             stages.append("cutover")
@@ -268,11 +274,13 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
     monkeypatch.setattr(builder, "_wait_for_ghosts", lambda *_: 1 if wait_growth else 0)
     for previous, tier in ((6, 12), (12, 18), (18, 24)):
         wait_growth = True
+        growth_chests.clear()
         old = world.ledger.load(item)
         with pytest.raises(WorkStateSignal) as waiting:
             builder.build_mining_stage(world.client, world.bridge, SURFACE, FORCE, item, (0, 0),
                                        lambda _: None, expand=True)
         assert waiting.value.code == "refinery_growth_construction_wait"
+        assert waiting.value.details["missing_items"] == {"passive-provider-chest": 1}
         reloaded = world.ledger.load(item)
         assert reloaded.refinery_growth_target == tier
         assert reloaded.replacement_furnaces == previous and reloaded.replacement_provider == old.replacement_provider
@@ -343,6 +351,53 @@ def test_wave12_cutover_keeps_the_service_pole_after_retry(world, monkeypatch):
     assert committed.furnace_count == 12
     assert [trunks._position(a) for a in builder.owned_extra_poles(committed)] == [old_pole]
     assert len(receipts) == 1
+
+
+@pytest.mark.parametrize("ghost", ["foreign", "owned_unfunded", "owned_funded"])
+def test_growth_wait_gates_on_owned_ghosts_not_sibling_area_ghosts(world, monkeypatch, ghost):
+    # Wave 21 s99607: one ghost stayed in each growth area while the owned list was empty.
+    item = "iron-plate"
+    world.foundation(item, (95., 8.), owned=True)
+    world.ledger.bind_ordinary_refinery_growth(item, 12)
+    old_state = capacity.committed_refinery(world.ledger.load(item))
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_plate_expansion_foundation", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_prepare_replacement_services", lambda *_: None)
+    monkeypatch.setattr(builder, "assert_affordable", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_refinery_cutover_installed", lambda *_: False)
+    monkeypatch.setattr(builder, "_wait_for_ghosts", lambda *_: 1)  # one ghost inside the growth bounds
+    stock = {"passive-provider-chest": 5} if ghost == "owned_funded" else {}
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_: stock)
+    owned_ghosts, sent = set(), []
+    native_states = live_base.construction_entity_states
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda *args: {
+        key: "pending" if key in owned_ghosts else value for key, value in native_states(*args).items()})
+
+    def submit(*args, **kwargs):
+        world.submit(*args, **kwargs)
+        sent.append(args[4])
+        if args[4].startswith("prepare_") and ghost != "foreign":
+            owned_ghosts.update((a["entity"], trunks._position(a)) for a in actions(args[3])
+                                if a["entity"] == "passive-provider-chest")
+
+    monkeypatch.setattr(builder, "_submit", submit)
+    with pytest.raises(WorkStateSignal) as waiting:
+        builder._extend_plate_smelter(world.client, world.bridge, SURFACE, FORCE, item, old_state, 12,
+                                      old_state.interfaces.ore_inputs[0], lambda _: None)
+    assert waiting.value.code == "refinery_growth_construction_wait"
+    cutover = "cutover_iron-plate_refinery_output"
+    if ghost == "foreign":
+        # The owned packet is installed; the sibling ghost neither blocks nor is touched.
+        assert "cutover awaits" in str(waiting.value) and cutover in sent
+        return
+    assert "growth must finish" in str(waiting.value) and cutover not in sent
+    details = waiting.value.details
+    assert details["owned_pending_ghosts"] == len(owned_ghosts) == 1 and details["owned_unplaced"] == 0
+    if ghost == "owned_unfunded":
+        assert details["missing_items"] == details["required"] == {"passive-provider-chest": 1}
+        assert details["available"] == {"passive-provider-chest": 0}
+    else:
+        assert "missing_items" not in details
 
 
 def test_capacity_stays_on_satisfied_laya_board_and_rejects_undersized_c2():
