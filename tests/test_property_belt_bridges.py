@@ -308,6 +308,8 @@ PROOF_WINDOW = frozenset((x, y) for x in range(1, 6) for y in range(0, 2))
 PROOF_TIERS = ("transport-belt", "turbo-transport-belt")
 
 
+@pytest.mark.slow
+@pytest.mark.exhaustive
 def test_chest_to_chest_bounded_obstacle_proof() -> None:
     cases = _window_cases(PROOF_SOURCE, PROOF_DEST, PROOF_WINDOW, PROOF_TIERS)
     outcome = properties.exhaust("chest_to_chest_bounded_obstacles", cases, check_chest_to_chest, test_path=TEST_PATH)

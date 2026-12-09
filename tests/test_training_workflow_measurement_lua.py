@@ -1,10 +1,10 @@
 # Path: tests/test_training_workflow_measurement_lua.py | Purpose: Verify simultaneous output, transient-item audits and branch-owned construction in Lua.
 
-from tests.test_training_item_telemetry_lua import _run_lua
+from tests.support.lua_runtime import run_training_telemetry
 
 
 def test_separate_historical_output_successes_do_not_complete_joint_service():
-    _run_lua("""
+    run_training_telemetry("""
         local primary_items, secondary_items = 0, 0
         sink_inventory.get_item_count = function() return primary_items end
         sink_inventory.remove = function() primary_items = 0 end
@@ -53,7 +53,7 @@ def test_separate_historical_output_successes_do_not_complete_joint_service():
 
 
 def test_dropped_items_are_not_infrastructure_but_illegal_entities_still_fail():
-    _run_lua("""
+    run_training_telemetry("""
         local dropped = {name='item-on-ground', type='item-entity', force={name='neutral'},
           position={x=100,y=100}}
         training_surface.find_entities = function() return {dropped} end
@@ -75,7 +75,7 @@ def test_dropped_items_are_not_infrastructure_but_illegal_entities_still_fail():
 
 
 def test_phase_ownership_is_idempotent_and_does_not_transfer_on_retries():
-    _run_lua("""
+    run_training_telemetry("""
         local built, next_unit = {}, 100
         package.loaded.training_geometry = {fits=function() return true end}
         training_surface.find_entities_filtered = function(filter)
@@ -127,7 +127,7 @@ def test_phase_ownership_is_idempotent_and_does_not_transfer_on_retries():
 
 
 def test_phase_report_counts_only_surviving_entities_in_the_episode_scope():
-    _run_lua("""
+    run_training_telemetry("""
         storage.training_lab.report_sequence = 0
         episode_state.scenario.resource_patch.bounds = {x1=20,y1=20,x2=21,y2=21}
         local owned = {valid=true, name='electric-furnace', type='furnace',

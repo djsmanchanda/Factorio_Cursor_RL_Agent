@@ -1,10 +1,10 @@
 # Path: tests/test_training_factory_health_lua.py | Purpose: Exercise actual Lua stock, status and consumption sampling.
 
-from tests.test_training_item_telemetry_lua import _run_lua
+from tests.support.lua_runtime import run_training_telemetry
 
 
 def test_phase_stock_health_and_samples_exclude_foreign_and_destroyed_entities():
-    _run_lua('''
+    run_training_telemetry('''
       defines.inventory.furnace_source, defines.inventory.furnace_result = 2, 3
       defines.entity_status.working, defines.entity_status.no_ingredients = 1, 2
       local machine = {valid=true, type='furnace', name='electric-furnace',
@@ -42,7 +42,7 @@ def test_phase_stock_health_and_samples_exclude_foreign_and_destroyed_entities()
 
 
 def test_consumption_is_separate_from_production_and_counter_reset_breaks_window():
-    _run_lua('''
+    run_training_telemetry('''
       local consumed = 2
       stats.get_output_count = function(item) if item == 'iron-plate' then return consumed end; return 0 end
       local measurement = require('episode_measurement')

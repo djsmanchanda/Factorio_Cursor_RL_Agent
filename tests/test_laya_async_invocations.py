@@ -1,12 +1,13 @@
 # Path: tests/test_laya_async_invocations.py | Purpose: Exercise selected-operation evidence across decisions and reopening.
-import json
 import copy
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from orchestrator.operation_invocations import Invocations
 from orchestrator.operation_session import DeterministicSession, receipt
+from tests.support.laya_workflow import PLAN
 from training.laya_guided_policy import GuidedPolicy
 from training.laya_ops_runner import run
 from training.laya_operation_outcome import summarize_records
@@ -22,10 +23,6 @@ class FakeWorld:
                 "ports": [], "resources": [], "recipes": {}}
     def advance(self, ticks):
         self.tick += ticks
-
-PLAN = {'surface': 'nauvis', 'force': 'player', 'atomic': True, 'phases': [{'name': 'p', 'actions': [
-    {'action_type': 'place_ghost', 'entity': 'transport-belt', 'position': {'x': 10, 'y': 10}}]}]}
-
 
 def session(tmp_path, plan=PLAN):
     s = DeterministicSession.__new__(DeterministicSession)

@@ -5,7 +5,7 @@ import copy
 
 import pytest
 
-from tests.test_laya_toolkit import Bridge
+from tests.support.laya_workflow import Bridge
 from training.candidates.connected_workflow import connected_workflow_candidates
 from training.laya_repair import restoration_candidates
 from training.laya_toolkit import LayaToolkit, StaleLayaOption

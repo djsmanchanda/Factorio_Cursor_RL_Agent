@@ -2786,6 +2786,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             for operation_id, observation in session.observe_invocations():
                 append_journal(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
                         "operation_id": operation_id, "tick": facts["tick"], "outcome": observation})
+        support_board = None
         if objective:
             research, support_board, first, eligibility, evidence = observe_research(reports, facts)
             if first:

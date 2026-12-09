@@ -3,37 +3,12 @@
 
 from __future__ import annotations
 
-import copy
-
 import pytest
 
+from tests.support.laya_workflow import Bridge
 from training.laya_toolkit import LayaToolkit, LayaToolkitError, StaleLayaOption
 from training.scenarios.mining_delivery import generate_mining_delivery_scenario
 from training.scenarios.furnace_refining import generate_furnace_refining_scenario
-
-
-class Bridge:
-    def __init__(self, scenario):
-        self.report = {
-            "status": "ready",
-            "scenario_id": scenario["scenario_id"],
-            "surface": scenario["environment"]["surface_name"],
-            "force": scenario["environment"]["force_name"],
-            "tick": 1,
-            "objective": {
-                "target_rate_per_tick": scenario["objective"]["target_rate_per_tick"],
-                "stage_index": 1,
-            },
-            "metrics": {"rate_per_tick": 0.0, "sustained_ticks": 0},
-        }
-        self.executions = []
-
-    def observe(self, _episode_id):
-        return copy.deepcopy(self.report)
-
-    def execute(self, episode_id, authorization, plan):
-        self.executions.append((episode_id, authorization, plan))
-        return {"succeeded_placements": 1, "failed_placements": 0}
 
 
 def test_candidate_handler_revalidates_exact_plan_and_scope_before_execution() -> None:

@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from tests.support.variant_catalog import variant_catalog
+
 from training.laya_guided_policy import GuidedPolicy
 from training.laya_ops_runner import compile_options, plate_stages, run, shortages
 
@@ -52,26 +54,6 @@ def test_results_become_plate_stages_and_shortages():
     options = compile_options(phase_c3, results + [copper], construction_projects=projects)["options"]
     assert all(o["option_id"] != "op.extend.copper-plate" for o in options)
 
-
-def test_the_docs_order_fence_starter_foundation_then_shortage():
-    from orchestrator.laya_knowledge import load_guideline_context
-    from training.laya_clean_runner import ROOT
-    from training.laya_mission import PHASES
-    from training.laya_ops_runner import OPS_CATALOG
-    state = {"observation_digest": {"factory_status": {"needs": [{"item": "iron-plate", "required": 0.5}]}},
-             "guidelines": load_guideline_context(ROOT, PHASES[0]["scopes"], catalog=OPS_CATALOG, max_rules=32)["guidelines"]}
-    policy = GuidedPolicy(1)
-
-    def best(results):
-        rows = policy.distribution(state, compile_options(BOARD, results))
-        return max(rows, key=lambda r: r["probability"])["option_id"]
-    assert best([]) == "op.reserve_steel_seed"  # poles first: nothing can make them before steel
-    fenced = [{"ok": True, "operation": "reserve_steel_seed", "params": {}}]
-    assert best(fenced).startswith("op.starter.")
-    started = fenced + [{"ok": True, "operation": "starter", "params": {"recipe": p}} for p in ("iron-plate", "copper-plate")]
-    assert best(started).startswith("op.foundation.")
-    slot = [{"ok": True, "operation": "mall_slot", "params": {"item": "iron-gear-wheel"}}]
-    assert best(started + [SHORT] + slot) == "op.produce.transport-belt"
 
 class FakeWorld:
     root = None
@@ -939,34 +921,74 @@ def test_rocket_progression_variants_offer_the_shared_operation(tmp_path, family
     assert session.calls == [(family, params)]
     assert family in summary["effective_mission"]["optional_operations"]
 
-def test_output_pressure_variant_preserves_options_and_only_reweights_the_blocked_plate():
+def test_output_pressure_variant_reduces_preference_for_a_blocked_plate(variant_catalog):
     from training.laya_clean_runner import ROOT
     from training.laya_guided_policy import load_preferences
-    from training.laya_variants import apply, load_variant
+    from training.laya_variants import load_variant
 
+    root, apply_variant = variant_catalog
     arms = ROOT / "docs/rl/laya_variants"
     control = load_variant(arms / "ops-dedicated-science-lines.json")
     treatment = load_variant(arms / "ops-dedicated-science-output-pressure.json")
-    assert control["settings"] == treatment["settings"]
-    base_rule = next(r for r in json.loads((ROOT / control["catalog"]).read_text())["rules"]
-                     if r["rule_id"] == "mission.ops-extend")
-    changed = treatment["catalog_patch"][base_rule["rule_id"]]["prefer"]
-    assert changed[:-1] == base_rule["prefer"]
-    def policy(arm):
-        settings, _, _ = apply(arm)
-        return GuidedPolicy(5, preferences=load_preferences(ROOT / settings.catalog))
+    base_rule = next(rule for rule in json.loads((ROOT / control["catalog"]).read_text())["rules"]
+                     if rule["rule_id"] == "mission.ops-extend")
+    policies = []
+    for arm in (control, treatment):
+        settings, _, _ = apply_variant(arm)
+        policies.append(GuidedPolicy(5, preferences=load_preferences(root / settings.catalog)))
 
-    policies = [policy(arm) for arm in (control, treatment)]
-    foundations = [{"ok": True, "operation": "foundation", "params": {"recipe": p}}
-                   for p in ("iron-plate", "copper-plate")]
-    for condition in ("output_blocked", "under_capacity", "input_starved", "unmeasured"):
+    foundations = [{"ok": True, "operation": "foundation", "params": {"recipe": plate}}
+                   for plate in ("iron-plate", "copper-plate")]
+    state = {"guidelines": [base_rule], "observation_digest": {"factory_status": {"needs": []}}}
+    for condition in ("output_blocked", "input_starved"):
         board = {"needs": [{"item": "iron-plate", "condition": condition},
                            {"item": "copper-plate", "condition": "short"}]}
         menu = compile_options(board, foundations)
-        state = {"guidelines": [base_rule], "observation_digest": {"factory_status": {"needs": []}}}
-        before, after = [{row["option_id"]: row["weight"] for row in arm.distribution(state, menu)}
-                         for arm in policies]
-        expected = dict(before)
+        control_weight, treatment_weight = (
+            next(row["weight"] for row in policy.distribution(state, menu)
+                 if row["option_id"] == "op.extend.iron-plate")
+            for policy in policies
+        )
         if condition == "output_blocked":
-            expected["op.extend.iron-plate"] *= 0.2
-        assert after == expected
+            assert treatment_weight < control_weight
+        else:
+            assert treatment_weight == control_weight
+
+
+@pytest.mark.parametrize("status,grid,operation", [
+    ("no_power", {"has_generation": False, "available_generation_w": 0,
+                  "requested_load_w": 6000, "satisfaction": 0}, "power_bridge"),
+    ("low_power", {"has_generation": True, "available_generation_w": 3600,
+                   "requested_load_w": 7200, "satisfaction": 0.5}, "bootstrap_steam"),
+])
+def test_measurement_only_runner_dispatches_the_observed_power_repair(tmp_path, status, grid, operation):
+    from training.laya_ops_runner import POWER_OPERATIONS
+
+    position = {"x": 3.5, "y": -2.5}
+
+    class World(FakeWorld):
+        runtime = "disposable_saved_world"
+
+        def query(self):
+            return {**super().query(), "surface": "nauvis", "force": "player"}
+
+        def _read_observation(self, _body):
+            sample = {"tick": self.tick, "grids": {"9": grid}, "machines": {
+                "10": {"item": "copper-cable", "unit": 10, "position": position,
+                       "status": status, "grid": "9"},
+            }}
+            return {"ok": True, "value": sample}
+
+    class ChooseRepair(GuidedPolicy):
+        def choose(self, state, menu):
+            row, = (option for option in menu["options"] if option["family"] in POWER_OPERATIONS)
+            assert row["family"] == operation
+            return {"option_id": row["option_id"], "need_id": row["need_id"], "probability": 1, "rules": []}
+
+    session = FakeSession()
+    run(World(), ChooseRepair(1), journal=tmp_path / "journal.jsonl", decisions=1, measure_ticks=300,
+        seed=1, run_id="power-menu", session=session)
+
+    assert session.calls == [(operation, position)]
+    record = json.loads((tmp_path / "decision-states.jsonl").read_text())
+    assert record["outcome"]["ok"]

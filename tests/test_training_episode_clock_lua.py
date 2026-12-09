@@ -1,10 +1,10 @@
 # Path: tests/test_training_episode_clock_lua.py | Purpose: Prevent the global server phase from shifting episode measurement windows.
 
-from tests.test_training_item_telemetry_lua import _run_lua
+from tests.support.lua_runtime import run_training_telemetry
 
 
 def test_window_covers_600_episode_ticks_for_every_start_phase():
-    _run_lua('''
+    run_training_telemetry('''
       local measurement = require('episode_measurement')
       for phase=0,59 do
         episode_state.started_tick = phase
@@ -35,7 +35,7 @@ def test_window_covers_600_episode_ticks_for_every_start_phase():
 
 
 def test_observation_finishes_paused_endpoint_sample_once():
-    _run_lua('''
+    run_training_telemetry('''
       local measurement = require('episode_measurement')
       episode_state.started_tick = 37
       episode_state.last_sample_tick = 37

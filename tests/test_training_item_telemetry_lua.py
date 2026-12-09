@@ -3,62 +3,13 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 import json
-from pathlib import Path
 
 import pytest
+
+from tests.support.lua_runtime import run_training_telemetry
 from training.canonical import scenario_hash
 from training.scenarios.mining_delivery import generate_mining_delivery_scenario
-
-ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "factorio_training_lab"
-
-LUA_FIXTURES = """
-        storage = {training_lab={episodes={}}}
-        defines = {inventory={chest=1}, entity_status={}}
-        production = {['iron-plate']=5, ['iron-ore']=0}
-        stats = {get_input_count=function(item) return production[item] end,
-          get_output_count=function() error('consumption counter is not production') end}
-        training_force = {name='training-telemetry-00000001',
-          get_item_production_statistics=function(surface)
-            assert(surface.name == 'training/telemetry-00000001')
-            return stats
-          end}
-        sink_inventory = {get_item_count=function() return 0 end,
-          remove=function() return 0 end}
-        sink_entity = {valid=true, name='infinity-chest', type='container', unit_number=1,
-          position={x=0, y=0}, surface={name='training/telemetry-00000001'},
-          get_inventory=function() return sink_inventory end}
-        training_surface = {name='training/telemetry-00000001',
-          find_entities=function() return {} end,
-          find_entities_filtered=function() return {sink_entity} end}
-        game = {tick=60,
-          surfaces={['training/telemetry-00000001']=training_surface},
-          forces={['training-telemetry-00000001']=training_force}}
-        episode_state = {owner='factorio_training_lab', episode_id='ep-1',
-          surface_name='training/telemetry-00000001', force_name='training-telemetry-00000001',
-          started_tick=0, last_sample_tick=0, status='ready',
-          sink_fixture_id='sink', sink_fixture_ids={'sink'},
-          fixtures={sink={kind='item_sink', name='infinity-chest', unit_number=1,
-            position={x=0, y=0}},}, obstacle_units={},
-          scenario={objective={item='iron-plate', input_item='iron-ore',
-            destination_fixture_id='sink', target_rate_per_tick=1/60, sustain_ticks=180},
-            resource_patch={resource='iron-ore'},
-            constraints={allowed_entities={}, allowed_build_area={x_min=-10,x_max_exclusive=10,
-              y_min=-10,y_max_exclusive=10}, max_episode_ticks=10000}, construction_budget={}}}
-        storage.training_lab.episodes['ep-1'] = episode_state
-        """
-
-
-def _run_lua(body: str) -> None:
-    lua = shutil.which("lua")
-    if lua is None:
-        pytest.skip("Lua interpreter is required for behavioral telemetry tests")
-    source = f'package.path = "{LAB.as_posix()}/?.lua;" .. package.path\n{LUA_FIXTURES}\n{body}\n'
-    result = subprocess.run([lua, "-"], input=source, text=True, capture_output=True, check=False)
-    assert result.returncode == 0, result.stderr or result.stdout
 
 
 def _lua_literal(value):
@@ -78,7 +29,7 @@ def _lua_literal(value):
 
 
 def test_item_telemetry_is_force_scoped_bounded_and_tracks_rates() -> None:
-    _run_lua(
+    run_training_telemetry(
         """
         local measurement = require('episode_measurement')
         measurement.sample_all(60)
@@ -121,7 +72,7 @@ def test_item_telemetry_is_force_scoped_bounded_and_tracks_rates() -> None:
 
 
 def test_unavailable_statistics_are_reported_as_unknown() -> None:
-    _run_lua(
+    run_training_telemetry(
         """
         training_force.get_item_production_statistics = function() error('unavailable') end
         require('episode_measurement').sample_all(60)
@@ -147,7 +98,7 @@ def test_unavailable_statistics_are_reported_as_unknown() -> None:
 
 
 def test_extra_workflow_items_are_measured_without_skipping_patch_resource() -> None:
-    _run_lua(
+    run_training_telemetry(
         """
         episode_state.scenario.objective.input_item = nil
         episode_state.scenario.objective.workflow_items = {'iron-gear-wheel', 'transport-belt'}
@@ -166,7 +117,7 @@ def test_lua_validator_accepts_bounded_workflow_item_request() -> None:
     scenario = generate_mining_delivery_scenario(7)
     scenario["objective"]["workflow_items"] = ["iron-plate", "iron-gear-wheel", "transport-belt"]
     scenario["scenario_hash"] = scenario_hash(scenario)
-    _run_lua(
+    run_training_telemetry(
         "local scenario = " + _lua_literal(scenario) + "\n"
         "assert(require('scenario_validation').validate_scenario(scenario))\n"
         "scenario.objective.workflow_items[4] = 'iron-gear-wheel'\n"

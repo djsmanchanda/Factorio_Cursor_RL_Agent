@@ -15,6 +15,7 @@ def test_latest_run_isolated_and_unfinished(tmp_path: Path) -> None:
     log.write_text("RUN START: ts=2026-09-10T00:00:00+00:00 target=old\n"
                    "+3s BLOCKER: old-failure\n+3s RUN END\n"
                    f"RUN START: ts={START} target=new\n+1s PRIORITY: splitter\n"
+                   "+1s PendingTaskException: typed stop\n"
                    "+2s LOG COMPACTION: suppressed 8; top=4x PRIORITY: wrong-task\n")
     packet = build_context(log)
     assert "old-failure" not in packet
@@ -22,6 +23,7 @@ def test_latest_run_isolated_and_unfinished(tmp_path: Path) -> None:
     assert "partial (RUN END absent)" in packet
     assert f"{log}:4: RUN START: ts={START} target=new" in packet
     assert "PRIORITY: splitter" in packet
+    assert "PendingTaskException: typed stop" in packet
     priority = packet.split("Latest selected priority:\n")[1].split("\n\n")[0]
     assert "splitter" in priority and "wrong-task" not in priority
 

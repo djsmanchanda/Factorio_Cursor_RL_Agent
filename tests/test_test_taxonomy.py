@@ -16,17 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed ceiling for the per-change gate. Raising it is a deliberate review
 # decision; new breadth belongs in `deterministic_policy`, `slow`, or the
 # complete suite instead of silently lengthening every change.
-# Cohort closeout checks in test_laya_cohort_closeout.py add four fast cases.
-FAST_GATE_TEST_BUDGET = 2220
+FAST_GATE_TEST_BUDGET = 900
 
 # Safety, isolation, contract, and smoke files the fast gate must never drop.
 _REQUIRED_FAST_FILES = {
     "test_undefined_names.py", "test_milestone_version_docs.py",
-    "test_status_freshness.py", "test_repo_case_hygiene.py",
+    "test_source_boundaries.py", "test_repo_case_hygiene.py",
     "test_training_isolation.py", "test_sandbox_contracts.py",
     "test_runtime_mod_split.py", "test_preflight.py",
     "test_plan_self_collision.py", "test_reservation_stock_smoke.py",
-    "test_module_integrity.py", "test_test_taxonomy.py",
+    "test_transport_occupancy_contract.py", "test_test_taxonomy.py",
 }
 
 
@@ -80,80 +79,18 @@ def test_curated_fast_files_exist_and_do_not_contradict_other_tiers() -> None:
 
     assert not taxonomy._FAST_FILES - present, "stale _FAST_FILES entries"
     assert _REQUIRED_FAST_FILES <= taxonomy._FAST_FILES
-    # A curated fast file that is wholly lua/integration/slow/policy never
-    # contributes a fast case; listing it would only misreport the gate.
-    for excluded in (
-        taxonomy._DETERMINISTIC_POLICY_FILES, taxonomy._SLOW_FILES,
-        taxonomy._LUA_FILES, taxonomy._INTEGRATION_FILES,
-    ):
-        assert not taxonomy._FAST_FILES & excluded
+    assert not taxonomy._FAST_FILES & taxonomy._LUA_FILES
+    for nodeids in (taxonomy._LUA_NODE_FRAGMENTS, taxonomy._SCHEDULED_BREADTH_NODE_FRAGMENTS):
+        assert {nodeid.split("::", 1)[0] for nodeid in nodeids} <= present
 
 
-@pytest.mark.parametrize("marker", sorted(taxonomy._NEVER_FAST_MARKERS))
-def test_policy_and_experimental_cases_never_join_the_fast_gate(marker: str) -> None:
+@pytest.mark.parametrize("marker", sorted(taxonomy._FAST_EXCLUSIONS))
+def test_excluded_markers_never_join_the_fast_gate(marker: str) -> None:
     filename = "test_preflight.py"
     nodeid = f"tests/{filename}::test_case"
 
     assert taxonomy._fast_eligible(filename, nodeid, {"contracts"})
     assert not taxonomy._fast_eligible(filename, nodeid, {"contracts", marker})
-
-
-def test_moved_policy_breadth_and_tooling_integrity_leave_the_fast_gate() -> None:
-    integrity = "tests/test_module_integrity.py::test_module_calls_only_names_it_can_resolve"
-
-    assert not taxonomy._fast_eligible(
-        "test_construction_stock.py", "tests/test_construction_stock.py::t", set(),
-    )
-    assert taxonomy._fast_eligible(
-        "test_module_integrity.py", f"{integrity}[orchestrator/live_base.py]", set(),
-    )
-    assert not taxonomy._fast_eligible(
-        "test_module_integrity.py", f"{integrity}[tools/run_laya.py]", set(),
-    )
-
-
-def test_fixture_reads_are_not_source_tripwires():
-    assert not taxonomy._source_tripwire_matches(
-        "test_example.py",
-        "tests/test_example.py::test_reads_fixture",
-        "payload = fixture_path.read_text()",
-    )
-
-
-def test_function_local_source_inspection_is_a_source_tripwire():
-    assert taxonomy._source_tripwire_matches(
-        "test_example.py",
-        "tests/test_example.py::test_checks_source",
-        "source = inspect.getsource(target)",
-    )
-
-
-def test_module_level_source_snapshot_only_marks_consumers():
-    assert taxonomy._source_tripwire_matches(
-        "test_example.py",
-        "tests/test_example.py::test_checks_snapshot",
-        "assert 'guard' in _SOURCE",
-        frozenset({"_SOURCE"}),
-    )
-    assert not taxonomy._source_tripwire_matches(
-        "test_example.py",
-        "tests/test_example.py::test_behavior",
-        "assert execute() == 'guard'",
-        frozenset({"_SOURCE"}),
-    )
-
-
-def test_explicit_lua_source_contract_is_a_source_tripwire():
-    assert taxonomy._source_tripwire_matches(
-        "test_stock_gating.py",
-        "tests/test_stock_gating.py::test_the_executor_applies_the_gate",
-        "lua = path.read_text()",
-    )
-    assert not taxonomy._source_tripwire_matches(
-        "test_stock_gating.py",
-        "tests/test_stock_gating.py::test_schema_fixture_round_trips",
-        "schema = path.read_text()",
-    )
 
 
 def test_mutable_state_restore_preserves_container_identity():

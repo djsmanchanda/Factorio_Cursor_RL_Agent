@@ -319,7 +319,7 @@ def test_ops_capture_restores_invocation_fence_to_real_constructor(tmp_path, mon
     from orchestrator.checkpoint_restart_state import sidecar_registry
     from orchestrator.operation_invocations import Invocations
     from orchestrator.operation_session import DeterministicSession
-    from tests.test_laya_async_invocations import PLAN
+    from tests.support.laya_workflow import PLAN
     adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
     (adapter.root / 'server/logs/deterministic-material-reservations/logical.json').unlink()
     inv = Invocations(adapter.root / 'server/script-output', 'logical')

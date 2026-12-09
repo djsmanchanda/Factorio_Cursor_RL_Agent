@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CHECKED_PACKAGES = ("orchestrator", "planners", "training", "tools", "core")
+CHECKED_PACKAGES = ("orchestrator", "planners", "training", "tools", "core", "helper_agent")
 
 # Module attributes the interpreter supplies without any binding in the file.
 _IMPLICIT_NAMES = frozenset(dir(builtins)) | {

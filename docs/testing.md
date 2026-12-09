@@ -3,9 +3,9 @@
 # Test suites
 
 Tests have one primary domain marker and may also carry cost or environment
-markers. Marker assignment is centralized in `tests/conftest.py`; adding a new
-test module requires placing it in the right domain or accepting the pure
-contract fallback deliberately.
+markers. `tests/conftest.py` supplies a domain when a module leaves it implicit
+and selects the curated fast gate. Mark slow, exhaustive, Lua, loopback and
+integration cases where they are defined.
 
 Default discovery is limited to `tests/`. Frozen campaign copies under `data/`
 retain their historical tests as evidence; collecting them together imports
@@ -19,37 +19,17 @@ Primary domains:
 - `training`: disposable RL scenarios, rewards, policies, and evaluation;
 - `ops`: dashboards, runners, shell managers, logging, and retention.
 
-Orthogonal markers are `fast`, `slow`, `exhaustive`, `lua`, `loopback`,
-`integration`, `source_tripwire`, `live_regression`, `deterministic_policy`,
-`policy_constant`, and `experimental`. Source tripwires prove only that an
-implementation shape remains present. They are never evidence that a lifecycle
-completed or that deployed/live behavior succeeded. Prefer a behavioral test
-(a call-order recorder such as `tests/support/run_loop.py`, or a scripted
-survey such as `tests/support/line_plan.py`) over a new source-text assertion.
+Use behavioral assertions for policy and planner changes. A call-order recorder
+in `tests/support/run_loop.py` or a scripted survey in
+`tests/support/line_plan.py` can exercise the operation without a live world.
+Collection applies only explicit `source_tripwire` marks. The safety gate's
+static undefined-name check in `test_undefined_names.py` covers the runtime
+packages, `tools/`, and `helper_agent/`.
 
-Policy and quarantine markers never join the fast gate:
-
-- `deterministic_policy`: deterministic-showcase policy and breadth
-  (`test_construction_stock.py` and `test_material_reservations.py` in full,
-  plus marked cases elsewhere). Run it before freezing a campaign and on the
-  scheduled suite. `test_reservation_stock_smoke.py` keeps the highest-value
-  reservation and stock-gate invariants in the fast gate.
-- `policy_constant`: a pin of one tunable value (a machine limit, rate limit,
-  ladder, or fixed order). A failure after a deliberate retune means update the
-  pin in the same change; it is not a safety regression. Express ordering and
-  capacity checks relative to exported constants instead of adding new pins.
-- `experimental`: cases that exercise quarantined
-  `experimental/legacy_autonomy` code. They run only in the complete suite or
-  on request and are never acceptance evidence.
-
-The fast gate has a reviewed size budget in `tests/test_test_taxonomy.py`.
-Repository-wide but cheap breadth (module-integrity checks over `tools/` and
-`helper_agent/`) runs only in the complete suite; `test_undefined_names.py`
-keeps the stronger undefined-name check over the runtime packages fast.
-
-Default discovery is restricted to `tests/`. Frozen experiments and nested
-worktrees under `data/` are evidence copies and must not be collected as the
-current suite. Explicit paths still work for deliberate replay verification.
+The per-change gate is capped at 900 cases in `tests/test_test_taxonomy.py`.
+Its reservation and stock contract runs in `test_reservation_stock_smoke.py`.
+Scheduled and manual runs include the generated lifecycle checks in
+`test_property_material_ledger.py` and `test_property_campaign_accounting.py`.
 
 Use compact commands:
 
@@ -59,6 +39,9 @@ python -m pip install -r requirements.txt
 
 # Per-change safety gate used by pull requests and pushes.
 python -m pytest -m fast
+
+# All routine non-integration cases.
+python -m pytest -m "not slow and not exhaustive and not integration"
 
 # One domain without its expensive or external-boundary cases.
 python -m pytest -m "contracts and not slow and not integration"
@@ -70,23 +53,13 @@ python -m pytest -m "ops and not slow and not integration"
 python -m pytest -m lua
 python -m pytest -m loopback
 
-# Deterministic policy breadth and tuned-value pins (pre-freeze, scheduled).
-python -m pytest -m "deterministic_policy or policy_constant"
-
-# Quarantined legacy autonomy (explicit request only; never acceptance evidence).
-python -m pytest -m experimental
-
 # Truthful complete run, including breadth and integration.
 python -m pytest
 ```
 
-The fast gate is intentionally curated rather than defined as “everything not
-currently slow.” This prevents a new expensive test from silently bloating every
-change. The fast scaffolding contract uses a small real managed backbone; the
-complete electronics bundle is still checked by the slow composition cases
-using the same payload assertions. Scheduled and manually dispatched CI install
-`lupa` and Lua 5.4 and run the complete suite. Loopback tests need permission to
-bind `127.0.0.1`; Lua tests need `lua`/`luac` or their explicit `lupa` fallback.
+Scheduled and manually dispatched CI install `lupa` and Lua 5.4 and run
+the complete suite. Loopback tests bind `127.0.0.1`. Lua tests need
+`lua`/`luac` or their explicit `lupa` fallback.
 
 All filesystem-writing tests use `tmp_path` or `tmp_path_factory`. Test files
 rely on the repository `pythonpath` configured by `pytest.ini`; they must not

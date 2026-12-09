@@ -9,55 +9,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from orchestrator.checkpoint_milestones import CheckpointEvaluator
+from tests.support.laya_campaign import declared_contract, dispatched_run_command, frozen_suite
+from tests.support.laya_workflow import FakeClient, snapshot
 from tools import laya_regression_scheduler as scheduler
 from tools.checkpoint_catalog import atomic_json
 from tools.laya_checkpoint_regression import handoff_ready, report
 from training import laya_restart_checkpoint as checkpoint
-from orchestrator.checkpoint_milestones import CheckpointEvaluator
 from training.laya_restart_state import export_restart_state
-from tests.test_laya_restart_state import snapshot
-from tests.test_milestone_checkpoint import FakeClient
-
-pytestmark = pytest.mark.fast
 
 
-def test_successor_handoff_requires_a_real_tail_and_an_unstarted_freeze(tmp_path, monkeypatch):
-    from datetime import datetime, timedelta, timezone
-
-    predecessor, successor = (tmp_path / name for name in ('predecessor', 'successor'))
-    predecessor.mkdir()
-    successor.mkdir()
-    job = {'id': 'prior', 'status': 'queued', 'admission_reserved': False}
-    prior_freeze = {'unit': 'predecessor.service'}
-    atomic_json(predecessor/'planned-jobs.json', {'jobs': [job]})
-    atomic_json(predecessor/'freeze.json', prior_freeze)
-    spec = {'until': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
-    atomic_json(successor/'regression.json', spec)
-    atomic_json(successor/'freeze.json', {'state': 'ready', 'planned_jobs': 1,
-                                         'spec_sha256': scheduler.sha(successor/'regression.json')})
-    fresh = {'id': 'next', 'status': 'queued', 'admission_reserved': False}
-    atomic_json(successor/'job-status.json', {'jobs': [fresh]})
-    state = SimpleNamespace(stdout='inactive\n')
-    monkeypatch.setattr(subprocess, 'run', lambda *_a, **_k: state)
-
-    for status in ('queued', 'preparing', 'running'):
-        atomic_json(predecessor/'job-status.json',
-                    {'jobs': [{**job, 'status': status, 'admission_reserved': status != 'queued'}]})
-        assert not handoff_ready(successor, predecessor)
-    state.stdout = 'active\n'
-    assert handoff_ready(successor, predecessor)
-    atomic_json(successor/'job-status.json', {'jobs': [{**fresh, 'attempts': [{}]}]})
-    assert not handoff_ready(successor, predecessor)
-    atomic_json(successor/'job-status.json', {'jobs': [fresh]})
-    atomic_json(predecessor/'job-status.json', {'jobs': [{**job, 'status': 'completed', 'world': 'world'}]})
-    assert not handoff_ready(successor, predecessor)
-    atomic_json(predecessor/'job-status.json',
-                {'jobs': [{**job, 'status': 'completed', 'world': 'world', 'cleanup_completed': True}]})
-    assert handoff_ready(successor, predecessor)
-    atomic_json(successor/'regression.json', {**spec, 'unfrozen_change': True})
-    assert not handoff_ready(successor, predecessor)
-
-
+@pytest.mark.fast
 def test_real_strict_baseline_save_bundle_roundtrip_and_tamper_rejection(tmp_path):
     root = tmp_path/'source'
     server = root/'server'
@@ -114,6 +76,7 @@ def test_real_strict_baseline_save_bundle_roundtrip_and_tamper_rejection(tmp_pat
         checkpoint.load(bundle)
 
 
+@pytest.mark.fast
 def test_host_admission_counts_stale_and_reserved_worlds_and_stale_gate_blocks(tmp_path):
     registry = tmp_path/'registry'
     atomic_json(registry/'_host-scheduler-gate/job-status.json', {'updated': 100, 'controller': {'slots': 2}})
@@ -126,37 +89,7 @@ def test_host_admission_counts_stale_and_reserved_worlds_and_stale_gate_blocks(t
     assert not scheduler.may_admit(registry, 100, available_gb=2)
 
 
-def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_updates=None, files=None):
-    repo = tmp_path/'repo'
-    repo.mkdir()
-    sources = {name: '# fixture source\n' for name in ('training/laya_restart_checkpoint.py','training/laya_restart_state.py',
-               'orchestrator/checkpoint_milestones.py','tools/run_laya_clean.py')}
-    for name, text in {**sources, **(files or {})}.items():
-        file=repo/name
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(text)
-    (repo/'.gitignore').write_text('data/\n')
-    subprocess.run(['git','init','-q',str(repo)],check=True)
-    subprocess.run(['git','add','.'],cwd=repo,check=True)
-    subprocess.run(['git','-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
-                    'commit','-qm','fixture'],cwd=repo,check=True)
-    source = tmp_path/'source.zip'
-    source.write_bytes(b'fixture source')
-    mods = tmp_path/'mods'
-    mods.mkdir()
-    (mods/'mod-list.json').write_text('{"mods":[]}')
-    spec = {'name':'regression-test','arms':{arm:{'revision':'HEAD'} for arm in arms},
-        'seeds':[1,2], 'max_game_ticks':1000,'trial_wall_seconds':60,'until':'2099-01-01T00:00:00+00:00',
-        'source_save':str(source),'mods_source':str(mods),'python':sys.executable,
-        'factorio_binary':sys.executable, 'after':['predecessor'], 'game_port_base':29100,'rcon_port_base':29200}
-    if contract is not None:
-        spec['experiment_contract'] = contract
-    spec.update(spec_updates or {})
-    registry = tmp_path/'registry'
-    root = scheduler.enqueue(repo,registry,spec)
-    return root, registry
-
-
+@pytest.mark.fast
 def test_freeze_requires_predecessor_host_budget_and_full_window(tmp_path, monkeypatch):
     from datetime import datetime
 
@@ -215,6 +148,7 @@ def test_capture_selection_rejects_invalid_or_nonsetup_lanes(tmp_path):
     assert not (tmp_path/'registry').exists()
 
 
+@pytest.mark.fast
 def test_dispatch_records_an_actual_command_failure_and_cleans_reservation(tmp_path, monkeypatch):
     root, registry = frozen_suite(tmp_path)
     atomic_json(registry/'predecessor/job-status.json', {'jobs':[{'status':'completed'}]})
@@ -230,21 +164,6 @@ def test_dispatch_records_an_actual_command_failure_and_cleans_reservation(tmp_p
     assert 'CalledProcessError' in job['termination_cause']
     assert calls[0][2] == 'prepare'
     assert report(root)['planned'] == 4
-
-
-def dispatched_run_command(root, registry, monkeypatch):
-    atomic_json(registry/'predecessor/job-status.json', {'jobs':[{'status':'completed'}]})
-    monkeypatch.setattr(scheduler,'may_admit',lambda *a,**kw: True)
-    monkeypatch.setattr(scheduler,'ports_free',lambda *a: True)
-    monkeypatch.setattr(scheduler,'verify_engine',lambda *a: None)
-    calls=[]
-    def record(command, **kwargs):
-        calls.append(command)
-        if command[2] == 'run':
-            raise subprocess.CalledProcessError(7,command)
-        return subprocess.CompletedProcess(command, 0)
-    scheduler.run_one(root, executor=record)
-    return calls[-1]
 
 
 def test_new_cohorts_freeze_6x_speed_and_legacy_roots_keep_1x(tmp_path, monkeypatch):
@@ -264,6 +183,7 @@ def test_new_cohorts_freeze_6x_speed_and_legacy_roots_keep_1x(tmp_path, monkeypa
     assert run[run.index('--speed')+1] == '1'
 
 
+@pytest.mark.fast
 def test_recovery_retains_reservation_when_owned_cleanup_cannot_be_verified(tmp_path, monkeypatch):
     root, registry = frozen_suite(tmp_path)
     data=scheduler.read(root/'job-status.json')
@@ -276,6 +196,7 @@ def test_recovery_retains_reservation_when_owned_cleanup_cannot_be_verified(tmp_
     assert scheduler.read(root/'job-status.json')['jobs'][0]['admission_reserved'] is True
 
 
+@pytest.mark.fast
 def test_recovery_preserves_a_published_terminal_result(tmp_path, monkeypatch):
     root, _ = frozen_suite(tmp_path)
     status = scheduler.read(root/'job-status.json')
@@ -290,6 +211,7 @@ def test_recovery_preserves_a_published_terminal_result(tmp_path, monkeypatch):
     assert job['cleanup_completed'] and not job['admission_reserved']
 
 
+@pytest.mark.fast
 def test_missing_telemetry_is_unknown_and_success_is_not_fresh_acceptance(tmp_path):
     job={'strict_target':'C6','bundle':'checkpoint'}
     result=scheduler.collect_result(tmp_path,job)
@@ -389,6 +311,7 @@ def test_invalid_port_range_rejected_before_freeze(tmp_path, field, base):
     assert not (tmp_path/'registry').exists()
 
 
+@pytest.mark.fast
 def test_ports_conflict_only_with_same_protocol_or_unreleased_worlds(tmp_path):
     registry = tmp_path/'registry'
     root = registry/'old'
@@ -409,6 +332,7 @@ def test_ports_conflict_only_with_same_protocol_or_unreleased_worlds(tmp_path):
     scheduler.validate_port_ranges(spec, 4, registry)
 
 
+@pytest.mark.fast
 def test_dynamic_ports_opt_in_bypasses_static_port_ranges_and_conflicts(tmp_path):
     registry = tmp_path/'registry'
     root = registry/'old'
@@ -456,6 +380,7 @@ def test_report_uses_early_latches_after_history_trim_and_per_arm_target(tmp_pat
     assert group['research']['target'] == 'mining-productivity-4'
 
 
+@pytest.mark.fast
 def test_waiting_dispatch_heartbeats_without_rewriting_the_whole_status(tmp_path):
     """A waiting dispatch must not rewrite the cohort status on every poll.
 
@@ -488,6 +413,7 @@ def test_max_workers_defaults_to_the_pool_size_and_is_bounded():
             scheduler.cohort_workers({'max_workers': bad})
 
 
+@pytest.mark.fast
 def test_contended_admission_does_not_queue_dispatch_threads(tmp_path):
     root, _ = frozen_suite(tmp_path)
     atomic_json(root.parent/'predecessor/job-status.json', {'jobs':[{'status':'completed'}]})
@@ -542,15 +468,7 @@ def test_adaptive_campaign_exceeds_old_cap_but_obeys_host_budget(tmp_path, monke
     assert scheduler.sha(root/'regression.json') == freeze['spec_sha256']
 
 
-def declared_contract():
-    return {'version': 1, 'hypothesis': 'Treatment improves completion', 'factor': 'policy weight',
-            'arms': {'control': 'reference', 'treatment': ['candidate']}, 'action_path': 'deterministic',
-            'eligible_start': 'all full-origin starts', 'endpoint': 'C1 completion', 'predicate_version': 'c1-v1',
-            'window': {'game_ticks': 1000, 'wall_seconds': 60}, 'sampling_unit': 'job',
-            'sampling_rule': 'each planned seed and arm', 'missing_outcome_rule': 'retain_all_planned_jobs',
-            'adoption_rule': 'docs/rl/laya_variants/README.md'}
-
-
+@pytest.mark.fast
 def test_declared_contract_freeze_reservation_and_missing_outcomes(tmp_path, monkeypatch):
     root, registry = frozen_suite(tmp_path, contract=declared_contract())
     freeze = scheduler.read(root/'freeze.json')
@@ -674,6 +592,7 @@ def test_contract_publication_is_durable_and_exclusive(tmp_path, monkeypatch):
     assert list(failed.iterdir()) == []
 
 
+@pytest.mark.fast
 def test_binding_boolean_version_and_changed_spec_are_refused(tmp_path):
     root, _ = frozen_suite(tmp_path, contract=declared_contract())
     from tools import laya_experiment_contract as contract
@@ -763,6 +682,7 @@ def test_assignment_rejects_incomplete_blocks_before_publication(tmp_path, monke
     assert not (tmp_path/'registry').exists()
 
 
+@pytest.mark.fast
 def test_assignment_rotations_balance_remainders_and_reject_bad_blocks():
     from collections import Counter
     from tools.laya_experiment_assignment import assign
@@ -1084,6 +1004,7 @@ def test_explicit_legacy_two_mod_freeze_is_staged_as_two_mods(tmp_path, monkeypa
         frozen_suite(tmp_path/'bad', spec_updates={**spec, 'runtime_mod_set': 'four-mod'}, files=_arm_files())
 
 
+@pytest.mark.fast
 def test_may_admit_caches_unchanged_status_files_and_invalidates_on_change(tmp_path, monkeypatch):
     registry = tmp_path / 'registry'
     now = time.time()
@@ -1158,6 +1079,7 @@ def test_a_cohort_frozen_in_the_ephemeral_range_still_starts(tmp_path, monkeypat
         scheduler.run_campaign(tmp_path)
 
 
+@pytest.mark.fast
 def test_a_wound_up_predecessor_releases_its_successor(tmp_path, monkeypatch):
     # 2026-11-26: scaleup-200c's 9 never-started rows (cancelled_before_start, no world) held the factorial back.
     registry = tmp_path/'registry'

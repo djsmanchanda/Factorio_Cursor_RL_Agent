@@ -492,3 +492,11 @@ def test_grid_sidecar_rejects_invalid_version_geometry_and_missing_route():
     with pytest.raises(ValueError, match="Disconnected"):
         _validate_research_labs(json.dumps(invalid).encode(), dedicated=True)
     assert grid["version"] == LAB_GRID_VERSION
+
+
+def test_unbuilt_science_lanes_reserve_their_approach_predecessors():
+    grid = lab_grid_site((0, 0))
+    reserved = lab_grid_reserved_tiles(grid)
+    entrances = grid_pack_entrances(grid)
+    for x, y, heading in entrances.values():
+        assert tuple(map(math.floor, step((x, y), heading, -1))) in reserved

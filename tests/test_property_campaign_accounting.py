@@ -699,6 +699,7 @@ def test_predecessor_closure_matches_ownership_model_exhaustively(tmp_path) -> N
     assert outcome.outcomes["released"] and outcome.outcomes["blocked"], outcome
 
 
+@pytest.mark.fast
 def test_legacy_journal_import_preserves_plan_and_blocks_missing_rows(tmp_path) -> None:
     planned = [
         {"id": f"j{i}", "arm": arm, "seed": seed, "origin": "C0"}
