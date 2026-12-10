@@ -3,6 +3,7 @@
 
 import copy
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -416,3 +417,101 @@ def test_99605_idle_owned_sulfur_stage_resumes_to_its_material_gap(monkeypatch, 
         assert any("SULFUR STAGE RESUME" in line for line in emitted)
     else:
         assert "incomplete stage(s) sulfur" in str(error.value)
+
+
+def _sulfur_commissioning_branch():
+    sulfur = stage_chemical.strip_local_power(
+        stage_chemical.generate_fluid_machine_row("sulfur", 2, -300, -23),
+        remove_substations=False,
+    )
+    stage_chemical._publish_output_chest(sulfur)
+    links = [
+        {"phases": [{"name": fluid, "actions": [
+            {"action_type": "place_ghost", "entity": "pipe",
+             "position": {"x": x + 0.5, "y": y}}
+            for x in range(count)
+        ]}]}
+        for fluid, y, count in (("petroleum", -36.5, 9), ("water", 24.5, 244))
+    ]
+    return {"complete": False, "packets": list(zip(
+        stage_chemical._SULFUR_PACKETS, [*stage_chemical._split_plan_power(sulfur), *links], strict=True,
+    )), "feed": None}
+
+
+@pytest.mark.parametrize("continuation", ["intact", "lost_ghost", "deterministic"])
+def test_sulfur_commissioning_preserves_scheduled_supply(monkeypatch, tmp_path, continuation):
+    from orchestrator import construction_coverage
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    client = SimpleNamespace(command=lambda *_: pytest.fail("live call"))
+    bridge = _bridge(tmp_path)
+    surface, force = "nauvis", "player"
+    branch = _sulfur_commissioning_branch()
+    path = stage_chemical._scale_oil_record_path(bridge, surface, force)
+    states, submitted, serviced, checked_fluids, messages = {}, [], [], [], []
+    noop = lambda *_args, **_kwargs: None
+    monkeypatch.setattr(stage_chemical, "_plan_deferred_sulfur", lambda *_: branch)
+    monkeypatch.setattr(stage_chemical, "_verify_deferred_sulfur_feed", noop)
+    monkeypatch.setattr(stage_chemical, "_connect_oil_cell_power", noop)
+    monkeypatch.setattr(stage_chemical, "_ensure_plan_construction_coverage", noop)
+    monkeypatch.setattr(stage_chemical, "_diagnose_machines", lambda *_a, **_k: [])
+    monkeypatch.setattr(construction_coverage, "clear_plan_clutter", noop)
+    monkeypatch.setattr(construction_coverage, "relocate_obstructing_poles", noop)
+    monkeypatch.setattr(construction_coverage, "_await_bot_built_infrastructure", noop)
+    monkeypatch.setattr(construction_coverage, "append_plan_reservation", noop)
+    monkeypatch.setattr(construction_coverage.live_base, "find_line", lambda *_: object())
+    monkeypatch.setattr(construction_coverage.extraction_state, "resource_drill_count", lambda *_: 1)
+    stock = {a["entity"]: 1000 for _, packet in branch["packets"] for a in stage_chemical.actions(packet)}
+    stock["pipe"] = 87
+    monkeypatch.setattr(stage_chemical.live_base, "transferable_items", lambda *_: stock)
+    monkeypatch.setattr(stage_chemical.live_base, "pending_construction_items", lambda *_a, **_k: {})
+    monkeypatch.setattr(stage_chemical.live_base, "_construction_placement_states", lambda _c, _s, _f, targets: [
+        states.get((a["name"], a["x"], a["y"]), "unplaced") for a in targets
+    ])
+    monkeypatch.setattr(stage_chemical.chemical_survey, "pipeline_pipe_conflict",
+                        lambda _c, _s, _f, fluid, _a: checked_fluids.append(fluid))
+
+    def build_layout(_authorization, plan):
+        submitted.append(plan)
+        placements = list(stage_chemical.actions(plan))
+        for action in placements:
+            entity, pos = action["entity"], action["position"]
+            x, y = stage_chemical.live_base.native_construction_position(entity, pos["x"], pos["y"])
+            states.setdefault((entity, x, y), "installed" if entity == "substation" else "pending")
+        return {"ok": True, "tick": 777829, "failed_placements": 0, "recipe_failures": 0,
+                "attempted_placements": len(placements), "succeeded_placements": len(placements),
+                "placed_ghosts": len(placements), "placed_entities": 0}
+
+    bridge.build_layout = build_layout
+
+    def run():
+        scope = nullcontext() if continuation == "deterministic" else use_session_config(OperationSessionConfig())
+        with scope:
+            return stage_chemical._extend_sulfur_stage(
+                client, bridge, surface, force, lambda *_a, **_k: serviced.append(True), messages.append, {},
+            )
+
+    if continuation != "deterministic":
+        with pytest.raises(WorkStateSignal) as waiting:
+            run()
+        assert waiting.value.code == "sulfur_construction_wait"
+        assert not serviced
+        assert waiting.value.details["construction"]["pending"]["pipe"] >= 244
+        assert len(submitted) == 4
+        assert not stage_chemical._load_scale_oil_record(path)["deferred_sulfur"]["complete"]
+        states = dict.fromkeys(states, "installed")
+        if continuation == "lost_ghost":
+            last_pipe = next(key for key in reversed(states) if key[0] == "pipe")
+            del states[last_pipe]
+    assert "sulfur" in run()
+    assert serviced == [True]
+    assert any("short pipe=157" in line and "scheduled producers catch up" in line for line in messages)
+    if continuation == "lost_ghost":
+        (retried_pipe,) = stage_chemical.actions(submitted[-1])
+        assert (retried_pipe["entity"], *retried_pipe["position"].values()) == last_pipe
+        assert states[last_pipe] == "pending"
+    else:
+        assert len(submitted) == 4
+    if continuation != "deterministic":
+        assert {"water", "petroleum-gas"} <= set(checked_fluids)
+    assert stage_chemical._load_scale_oil_record(path)["deferred_sulfur"]["complete"]
