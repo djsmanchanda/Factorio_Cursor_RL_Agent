@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:50 IST — Belt search-limit replay evidence
 
 The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-11 00:11 IST — Recheck steam fuel approaches on the Wave 40 base
+
+Wave 40 finite-steel seed 99602 recorded eight refusals where the steam layout's own fuel inserter blocked its fixed south approach at two terminal tiles. The existing alternate-heading fix clears both cases in offline replay on the Wave 40 shared control. The original funding and ownership checks still apply. The focused gate passed 51 cases and the fast gate passed 872 with one skip. Lifecycle requires a separate disposable comparison before any adoption.

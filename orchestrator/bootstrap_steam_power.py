@@ -27,16 +27,14 @@ from pathlib import Path
 
 from orchestrator import chemical_survey, live_base
 from orchestrator.construction_coverage import extend_power, power_grid_anchor
-from orchestrator.extraction_transport import (
-    planned_footprint_tiles,
-    preflight_ingredient_transport,
-)
+from orchestrator.extraction_transport import preflight_ingredient_transport
 from orchestrator.power_district import (
     SAFETY_MARGIN,
     usable_metrics,
 )
+from orchestrator.stage_transport import _direct_belt_approach_tiles
 from orchestrator.work_state import WorkStateSignal
-from planners.plan_validation import validate_build_plan
+from planners.plan_validation import entity_footprint_tiles, validate_build_plan
 from planners.resource_layouts import verified_offshore_pump_output_tile
 
 Point = tuple[float, float]
@@ -243,7 +241,7 @@ def _submit_steam_state(state, client, bridge, surface, force, emit) -> None:
             client, bridge, surface, plan, state["project_id"], emit,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,
-                reserved_tiles=planned_footprint_tiles(plan),
+                reserved_tiles=_own_footprint_tiles(plan),
             ),
             require_funded=True,
         )
@@ -318,12 +316,16 @@ def recent_consumption_kw(client, surface: str, force: str, near: Point) -> floa
     return value if math.isfinite(value) and value >= 0 else None
 
 
-def build_bootstrap_steam_unit(site: dict) -> tuple[dict, Point]:
+def build_bootstrap_steam_unit(
+    site: dict, fuel_belt_direction: str = "south",
+) -> tuple[dict, Point]:
     """Build one boiler/engine pair beside a verified offshore-pump outlet.
 
     This is the canonical north-facing Factorio 2.1.17 boiler geometry.  The
     boiler's west/east water ports and north steam port connect to two
-    north-facing engines.  A direct belt and inserter feed coal from below.
+    north-facing engines.  A direct belt and inserter feed coal from below;
+    the terminal belt's heading is free because the inserter takes from either
+    lane, so callers choose it with ``fuel_belt_headings``.
     """
     output = verified_offshore_pump_output_tile(site)
     if output is None:
@@ -380,7 +382,7 @@ def build_bootstrap_steam_unit(site: dict) -> tuple[dict, Point]:
             {"name": "bootstrap_steam_direct_coal_feed", "actions": [
                 {"action_type": "place_ghost", "entity": "transport-belt",
                  "position": {"x": fuel_belt[0], "y": fuel_belt[1]},
-                 "direction": "south"},
+                 "direction": fuel_belt_direction},
                 {"action_type": "place_ghost", "entity": "inserter",
                  "position": {"x": fuel_inserter[0], "y": fuel_inserter[1]},
                  "direction": "south"},
@@ -389,6 +391,36 @@ def build_bootstrap_steam_unit(site: dict) -> tuple[dict, Point]:
     }
     validate_build_plan(plan)
     return plan, fuel_belt
+
+
+def _own_footprint_tiles(plan: dict) -> set[tuple[int, int]]:
+    """Oriented tiles of every unit placement (boiler 3x2, engines 3x5)."""
+    return {
+        tile
+        for phase in plan["phases"] for action in phase["actions"]
+        if action.get("action_type") == "place_ghost"
+        for tile in entity_footprint_tiles(action)
+    }
+
+
+def fuel_belt_headings(plan: dict, fuel_belt: Point, coal_source: Point) -> tuple[str, ...]:
+    """Terminal fuel-belt headings whose inline approach the unit leaves open.
+
+    The direct-belt rule only admits an inline, dual-lane approach from
+    upstream.  A heading whose upstream tiles are the unit's own inserter or
+    boiler can never be fed (a south heading waited on its own inserter in
+    the retained Wave 24 run), so it is not a candidate. Live
+    and foreign occupancy is still judged by the shared route survey.
+    """
+    own = _own_footprint_tiles(plan) - {(math.floor(fuel_belt[0]), math.floor(fuel_belt[1]))}
+    legal = [
+        heading for heading in ("north", "east", "south", "west")
+        if not _direct_belt_approach_tiles(fuel_belt, heading) & own
+    ]
+    return tuple(sorted(legal, key=lambda heading: min(
+        math.dist(coal_source, (x + 0.5, y + 0.5))
+        for x, y in _direct_belt_approach_tiles(fuel_belt, heading)
+    )))
 
 
 def maybe_ensure_bootstrap_steam_power(
@@ -505,17 +537,35 @@ def _advance_steam_unit(
                            **facts)
     plan, fuel_belt = build_bootstrap_steam_unit(site)
     facts["water_source"] = list(site["position"])
-    plan["surface"], plan["force"] = surface, force
-    route = preflight_ingredient_transport(
-        client, surface, force, "bootstrap-steam", "coal", coal_source,
-        fuel_belt, 1, max_belt_route_tiles=MAX_COAL_ROUTE_TILES,
-        additional_blocked=planned_footprint_tiles(plan), mode="belt",
-        destination_is_belt=True,
-        destination_belt_direction="south",
-    )
+    headings = fuel_belt_headings(plan, fuel_belt, coal_source)
+    route = None
+    approach_wait: WorkStateSignal | None = None
+    for heading in headings:
+        plan, fuel_belt = build_bootstrap_steam_unit(site, fuel_belt_direction=heading)
+        plan["surface"], plan["force"] = surface, force
+        try:
+            route = preflight_ingredient_transport(
+                client, surface, force, "bootstrap-steam", "coal", coal_source,
+                fuel_belt, 1, max_belt_route_tiles=MAX_COAL_ROUTE_TILES,
+                additional_blocked=_own_footprint_tiles(plan),
+                mode="belt", destination_is_belt=True,
+                destination_belt_direction=heading,
+            )
+        except WorkStateSignal as error:
+            # Foreign infrastructure on this approach stays authoritative;
+            # another free heading of the same terminal belt may still fit.
+            if error.code not in {"direct_belt_approach_wait", "belt_bridge_unroutable"}:
+                raise
+            approach_wait = error
+            continue
+        break
+    if route is None and approach_wait is not None:
+        approach_wait.details["attempted_fuel_belt_headings"] = list(headings)
+        raise approach_wait
     if route is None:
         return _steam_wait("bootstrap_steam_coal_route_unavailable", "a clear coal belt approach",
                            coal_destination=list(fuel_belt), **facts)
+    facts["fuel_belt_direction"] = heading
     route_actions, belt_type = route
     plan["phases"].append({
         "name": "bridge_coal_to_bootstrap_steam",
