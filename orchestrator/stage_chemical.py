@@ -17,6 +17,7 @@ from orchestrator.construction_coverage import reservation_metadata
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.parts_mall import MaterialShortage
+from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from orchestrator.extraction_transport import (
     planned_footprint_tiles, preflight_ingredient_transport,
@@ -1195,6 +1196,8 @@ def decode_scale_oil_record(raw: bytes) -> dict:
         sulfur = record["deferred_sulfur"]
         if not isinstance(sulfur, dict) or type(sulfur.get("complete")) is not bool:
             raise ValueError("Invalid deferred sulfur record")
+        if type(sulfur.get("commissioning_deferred", False)) is not bool:
+            raise ValueError("Invalid deferred sulfur commissioning state")
         packets = sulfur.get("packets")
         if (not isinstance(packets, list) or len(packets) != len(_SULFUR_PACKETS)
                 or any(not isinstance(packet, list) or len(packet) != 2 or packet[0] != name
@@ -1470,16 +1473,38 @@ def _extend_sulfur_stage(
     packets = branch["packets"]
     sulfur = _merge(packets[0][1], packets[1][1])
     links = packets[2:]
-    _submit_oil_cell_packets(
-        client, bridge, surface, force, packets, emit,
-        after_packet=lambda name: (
-            _connect_oil_cell_power(
-                client, bridge, surface, force, [sulfur], emit,
-                reserved_tiles=_oil_cell_power_reserve_tiles([sulfur], links),
+    cooperative = path is not None and hasattr(client, "command") and active_session_config() is not None
+    deferred = cooperative and branch.get("commissioning_deferred", False)
+    if cooperative:
+        selected = _merge(*(plan for _, plan in packets))
+    if deferred and not live_base.plan_construction_status(client, surface, force, selected)["unplaced"]:
+        # The owned placements survived the yield. Run the same fluid checks
+        # as packet replay without putting pending ghosts through the bill again.
+        for (_, link), fluid in zip(links, ("petroleum-gas", "water"), strict=True):
+            _omit_installed_pipeline_pipes(client, surface, force, fluid, link)
+    else:
+        _submit_oil_cell_packets(
+            client, bridge, surface, force, packets, emit,
+            after_packet=lambda name: (
+                _connect_oil_cell_power(
+                    client, bridge, surface, force, [sulfur], emit,
+                    reserved_tiles=_oil_cell_power_reserve_tiles([sulfur], links),
+                )
+                if name == "chemical_sulfur_power" else None
+            ),
+        )
+    if cooperative and not deferred:
+        construction = live_base.plan_construction_status(client, surface, force, selected)
+        if construction["pending"] and not construction["unplaced"]:
+            # Give the director one turn to advance other work. The next
+            # attempt uses ordinary commissioning, including its remedies.
+            branch["commissioning_deferred"] = True
+            _save_scale_oil_record(path, record)
+            raise WorkStateSignal(
+                "owned sulfur packets are awaiting bot construction",
+                code="sulfur_construction_wait", classification="intended_difficulty",
+                state="constructing", details={"recipe": "sulfur", "construction": construction},
             )
-            if name == "chemical_sulfur_power" else None
-        ),
-    )
     positions = _positions(sulfur, "chemical-plant")
     service_stage(
         client, bridge, surface, force, "sulfur stage", positions[0],

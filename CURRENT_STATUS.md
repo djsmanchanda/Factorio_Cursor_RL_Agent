@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 03:54 IST — Resume saved sulfur packets before idle-stage deferral
 
 Wave 22 seed 99605 installed the sulfur machines and petroleum feed before the water route stopped on a 137-pipe shortfall. Subsequent sulfur operations deferred on their own idle machines. An unfinished owned sulfur transaction now retries the saved packets and exposes the actionable material gap. The focused oil suite passed 27 checks and the fast gate passed 861 with one skip. Lifecycle requires a disposable matched comparison with the loan-recovery diagnostic setting common to both arms.
+
+## 2026-12-10 05:47 IST — Yield once during owned sulfur construction
+
+Wave 28 control seed 99602 spent 43.255 seconds polling ghosts in a 50.989-second sulfur action after the existing scheduled-supply gate admitted 244 water-pipe ghosts with 157 pipes short. Laya now returns one construction wait after the saved packets are submitted and exact readback finds pending placements. It resumes intact placements with the existing commissioning checks and retries the saved plan if a placement disappeared. The exact-packet replay and 30 focused tests passed. The fast gate passed 861 with one skip. Lifecycle requires a fresh matched disposable freeze to verify the delay and first sulfur delivery.
