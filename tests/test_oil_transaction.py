@@ -378,3 +378,41 @@ def test_oil_packets_refuse_partial_submission_when_later_supply_is_missing(
         )
 
     assert submitted == []
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_99605_idle_owned_sulfur_stage_resumes_to_its_material_gap(monkeypatch, tmp_path, recorded):
+    # 99605: the sulfur machines were ghosted, the water pipeline was refused
+    # for pipe, and every later produce.sulfur deferred on the idle machines.
+    from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+
+    def ghost(entity, x):
+        return {"phases": [{"name": "p", "actions": [{
+            "action_type": "place_ghost", "entity": entity, "position": {"x": x + 0.5, "y": 0.5},
+        }]}]}
+
+    packets = [[name, ghost(entity, x)] for x, (name, entity) in enumerate(zip(
+        stage_chemical._SULFUR_PACKETS, ("substation", "chemical-plant", "pipe", "pipe"), strict=True,
+    ))]
+    record = {"version": 1, "rows": []}
+    if recorded:
+        record["deferred_sulfur"] = {"complete": False, "packets": packets, "feed": None}
+    monkeypatch.setattr(stage_chemical, "_load_scale_oil_record", lambda _path: copy.deepcopy(record))
+    monkeypatch.setattr(stage_chemical.live_base, "find_line", lambda _c, _s, _f, recipe, _m: SimpleNamespace(
+        machine_positions=[(0, 0)], working_count=int(recipe == "plastic-bar"),
+    ))
+    monkeypatch.setattr(stage_chemical.live_base, "nearest_container", lambda *_a, **_k: (5.5, 5.5))
+    monkeypatch.setattr(stage_chemical.live_base, "transferable_items", lambda *_a: {})
+    monkeypatch.setattr(stage_chemical, "construction_supply_chain_is_scheduled", lambda *_a: False)
+    emitted = []
+    expected = stage_chemical.MaterialShortage if recorded else ProductionPrerequisiteDeferred
+    with pytest.raises(expected) as error:
+        stage_chemical.ensure_oil_cell(
+            object(), _bridge(tmp_path), "nauvis", "player", (0, 0),
+            lambda *_a, **_k: None, emitted.append, target_output="sulfur",
+        )
+    if recorded:
+        assert error.value.required["pipe"] == 2
+        assert any("SULFUR STAGE RESUME" in line for line in emitted)
+    else:
+        assert "incomplete stage(s) sulfur" in str(error.value)
