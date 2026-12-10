@@ -227,3 +227,47 @@ def test_flying_robot_does_not_block_ghost_placement(tmp_path: Path) -> None:
     script.write_text(_HARNESS + scenario, encoding="utf-8")
     result = subprocess.run(["lua", str(script)], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+@pytest.mark.parametrize("existing_ghost", [False, True])
+@pytest.mark.parametrize("direction", ["north", "west"])
+def test_atomic_belt_reuse_checks_existing_direction_before_any_placement(
+    tmp_path: Path, existing_ghost: bool, direction: str,
+) -> None:
+    # Wave 41 d260: the red lab belt and the saved steam route needed
+    # different directions at (4.5, -27.5). The earlier steam ghosts must wait.
+    scenario = f"""
+      dofile("{EXECUTOR.as_posix()}")
+      local occupied_name = {"'entity-ghost'" if existing_ghost else "'transport-belt'"}
+      add_entity(occupied_name, 4.5, -27.5)
+      local existing = entities[1]
+      existing.ghost_name = {"'transport-belt'" if existing_ghost else "nil"}
+      payload = {{
+        authorization = {{ approved_actions = {{ "project_more_ghosts" }} }},
+        build_plan = {{ surface = "planner-sandbox", force = "planner", atomic = true, phases = {{
+          {{ name = "steam-unit", actions = {{
+            {{ action_type = "place_ghost", entity = "transport-belt",
+               position = {{ x = 3.5, y = -27.5 }}, direction = "west" }},
+            {{ action_type = "place_ghost", entity = "transport-belt",
+               position = {{ x = 4.5, y = -27.5 }}, direction = "{direction}" }},
+          }} }},
+        }} }},
+      }}
+      registered["build_layout_plan"]({{ parameter = "ignored" }})
+      assert(existing.valid and existing.direction == defines.direction.north)
+      if "{direction}" == "west" then
+        assert(captured_report.ok == false)
+        assert(captured_report.error == "atomic_footprint_blocked")
+        assert(captured_report.placement_failures[1].reason == "direction_mismatch")
+        assert(captured_report.placement_failures[1].position.x == 4.5)
+        assert(captured_report.placed_ghosts == 0)
+        assert(#mutation_log == 1 and mutation_log[1] == "preflight:transport-belt")
+      else
+        assert(captured_report.ok == true)
+        assert(captured_report.placed_ghosts == 1 and captured_report.already_present_ghosts == 1)
+      end
+    """
+    script = tmp_path / "atomic_belt_direction.lua"
+    script.write_text(_HARNESS + scenario, encoding="utf-8")
+    result = subprocess.run(["lua", str(script)], text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr or result.stdout

@@ -197,13 +197,26 @@ local function blocked_only_by_removals(surface, action, direction, removals)
   return saw_removal
 end
 
+local function placement_direction_error(entity, direction)
+  if direction ~= nil and entity.direction ~= direction then
+    return "direction_mismatch"
+  end
+  return nil
+end
+
 local function atomic_placement_blocked(surface, force, action, removals)
   local direction = action.direction and defines.direction[action.direction] or nil
   local position = placement_position(action, direction)
-  if find_exact_entity(surface, force, action.entity, position) ~= nil then
-    return false
-  end
-  if find_exact_ghost(surface, force, "entity-ghost", action.entity, position) ~= nil then
+  local existing = find_exact_entity(surface, force, action.entity, position)
+    or find_exact_ghost(surface, force, "entity-ghost", action.entity, position)
+  if existing then
+    local prototype = prototypes.entity[action.entity]
+    local kind = prototype and prototype.type
+    -- Exact position is idempotent only when the retained belt runs the right way.
+    if not removals[existing] and (kind == "transport-belt" or kind == "underground-belt" or kind == "splitter") then
+      local mismatch = placement_direction_error(existing, direction)
+      if mismatch then return true, mismatch end
+    end
     return false
   end
   local check_type = defines.build_check_type.manual
@@ -388,9 +401,8 @@ local function configuration_error(entity, action, direction)
     local reason=cell_release.verify(entity, action.release_cell)
     if reason then return reason end
   end
-  if direction ~= nil and entity.direction ~= direction then
-    return "direction_mismatch"
-  end
+  local direction_error = placement_direction_error(entity, direction)
+  if direction_error then return direction_error end
   if action.mirroring ~= nil then
     local ok, actual = pcall(function() return entity.mirroring end)
     if not ok then return "mirroring_read_failed" end
@@ -1300,12 +1312,12 @@ local function execute_build_plan(authorization, build_plan)
         if action.action_type == "place_entity" or action.action_type == "place_ghost" then
           counts.attempted_placements = counts.attempted_placements + 1
           local planned_entry = planned_placement_entry(action)
-          local blocked = atomic_placement_blocked(surface, force, action, removals)
+          local blocked, reason = atomic_placement_blocked(surface, force, action, removals)
           if atomic_planned_placement_blocked(action, planned_placements, planned_entry) then
             blocked = true
           end
           if blocked then
-            record_failure(phase, action, "atomic_footprint_blocked")
+            record_failure(phase, action, reason or "atomic_footprint_blocked")
           end
           add_planned_placement(planned_placements, planned_entry)
         end
