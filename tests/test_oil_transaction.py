@@ -3,6 +3,7 @@
 
 import copy
 import json
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -416,3 +417,213 @@ def test_99605_idle_owned_sulfur_stage_resumes_to_its_material_gap(monkeypatch, 
         assert any("SULFUR STAGE RESUME" in line for line in emitted)
     else:
         assert "incomplete stage(s) sulfur" in str(error.value)
+
+
+def _wave28_sulfur_branch():
+    sulfur = stage_chemical.strip_local_power(
+        stage_chemical.generate_fluid_machine_row("sulfur", 2, -300, -23), remove_substations=False,
+    )
+    stage_chemical._publish_output_chest(sulfur)
+
+    def pipes(fluid, points):
+        return {"phases": [{"name": f"fluid_link_{fluid}", "actions": [{
+            "action_type": "place_ghost", "entity": "pipe", "position": {"x": x, "y": y},
+        } for x, y in points]}]}
+
+    return {"complete": False, "packets": list(zip(stage_chemical._SULFUR_PACKETS, [
+        *stage_chemical._split_plan_power(sulfur),
+        pipes("petroleum-gas", [(-300.5, y - 36.5) for y in range(9)]),
+        pipes("water", [(x - 300.5, 24.5) for x in range(244)]),
+    ], strict=True)), "feed": {"refineries": [[-315.5, -43.5]], "headers": [[-301, -38]],
+                               "source": [-301, -38], "reused": True}}
+
+
+def test_99602_funds_only_the_missing_owned_sulfur_placement(monkeypatch, tmp_path):
+    from orchestrator import construction_coverage as coverage
+    from orchestrator.material_reservations import MaterialReservationLedger
+    from orchestrator.operation_invocations import Invocations, acknowledged_layout
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    client = SimpleNamespace(command=lambda *_: pytest.fail("unexpected native call"))
+    bridge = _bridge(tmp_path)
+    bridge.operation_invocations = invocations = Invocations(bridge.script_output, bridge.episode_id)
+    surface, force = "nauvis", "player"
+    ledger = MaterialReservationLedger(bridge.script_output, episode_id=bridge.episode_id, surface=surface, force=force)
+    branch = _wave28_sulfur_branch()
+    power, machines, gas, water = [plan for _, plan in branch["packets"]]
+    positions = stage_chemical._positions(machines, "chemical-plant")
+    provider = stage_chemical._provider(machines)
+    path = stage_chemical._scale_oil_record_path(bridge, surface, force)
+
+    def entity_key(name, x, y):
+        return name, stage_chemical.live_base.native_construction_position(name, x, y)
+
+    def keys(plan):
+        return [entity_key(a["entity"], a["position"]["x"], a["position"]["y"]) for a in stage_chemical.actions(plan)]
+
+    states = dict.fromkeys(keys(power), "installed")
+    other_pipes = sum(name == "pipe" for name, _ in keys(machines) + keys(gas))
+    stock = {name: 100 for plan in (power, machines, gas, water) for name, _ in keys(plan)}
+    stock["pipe"] = 87 + other_pipes
+    dispatched, serviced = [], []
+    healthy = recipe_verified = provider_served = conflict = False
+    feed_verified = True
+
+    def read_placements(_client, actual_surface, actual_force, targets):
+        assert (actual_surface, actual_force) == (surface, force)
+        return [states.get(entity_key(p["name"], p["x"], p["y"]), "unplaced") for p in targets]
+
+    def pending(_client, _surface, _force, *, exclude):
+        excluded = {entity_key(name, *position) for name, position in exclude}
+        return Counter(key[0] for key, state in states.items() if state == "pending" and key not in excluded)
+
+    def build_layout(_authorization, plan):
+        placed = keys(plan)
+        assert placed and all(states.get(key, "unplaced") == "unplaced" for key in placed)
+        assert all(a["action_type"] == "place_ghost" for a in stage_chemical.actions(plan))
+        states.update(dict.fromkeys(placed, "pending"))
+        dispatched.append(placed)
+        return {"ok": True, "tick": 775636 + len(dispatched), "attempted_placements": len(placed),
+                "succeeded_placements": len(placed), "placed_ghosts": len(placed), "placed_entities": 0,
+                "failed_placements": 0, "recipe_failures": 0}
+
+    def install(placements):
+        for key in placements:
+            assert states[key] == "pending"
+            stock[key[0]] -= 1
+            states[key] = "installed"
+
+    def find_line(_client, _surface, _force, recipe, _machine, *, include_ghosts=True):
+        if recipe == "plastic-bar":
+            return SimpleNamespace(machine_positions=[(1, 1)], working_count=1)
+        if (include_ghosts and any(states.get(("chemical-plant", point)) for point in positions)) or recipe_verified:
+            return SimpleNamespace(machine_positions=positions, working_count=int(healthy))
+        return None
+
+    def service(*_args, **_kwargs):
+        assert all(states.get(key) == "installed" for key in keys(power) + keys(machines) + keys(gas) + keys(water))
+        serviced.append(_kwargs["logistic_chest_positions"])
+
+    def noop(*_args, **_kwargs):
+        pass
+
+    bridge.build_layout = build_layout
+    monkeypatch.setattr(stage_chemical, "_plan_deferred_sulfur", lambda *_: branch)
+    monkeypatch.setattr(stage_chemical, "_connect_oil_cell_power", noop)
+    monkeypatch.setattr(stage_chemical, "_ensure_plan_construction_coverage", noop)
+    monkeypatch.setattr(coverage, "clear_plan_clutter", noop)
+    monkeypatch.setattr(coverage, "relocate_obstructing_poles", noop)
+    monkeypatch.setattr(coverage, "active_material_ledger", lambda: ledger)
+    monkeypatch.setattr(stage_chemical, "active_material_ledger", lambda: ledger)
+    monkeypatch.setattr(stage_chemical, "construction_supply_chain_is_scheduled", lambda *_: True)
+    monkeypatch.setattr(coverage, "_shortage_has_complete_supply_chains", lambda *_: True)
+    monkeypatch.setattr(stage_chemical.live_base, "_construction_placement_states", read_placements)
+    monkeypatch.setattr(stage_chemical.live_base, "pending_construction_items", pending)
+    monkeypatch.setattr(stage_chemical.live_base, "transferable_items", lambda *_: dict(stock))
+    monkeypatch.setattr(stage_chemical.live_base, "available_items", lambda *_: dict(stock))
+    monkeypatch.setattr(stage_chemical.live_base, "find_line", find_line)
+    monkeypatch.setattr(stage_chemical.live_base, "nearest_container", lambda *_a, **_kw: provider)
+    monkeypatch.setattr(stage_chemical.live_base, "logistic_network_ids", lambda *_: {provider: 1} if provider_served else {})
+    monkeypatch.setattr(stage_chemical.chemical_survey, "petroleum_pipes",
+                        lambda *_: ([tuple(branch["feed"]["source"])] if feed_verified else [], [], []))
+    monkeypatch.setattr(stage_chemical.chemical_survey, "pipeline_pipe_conflict",
+                        lambda _c, _s, _f, fluid, _a: "foreign fluid" if conflict and fluid == "water" else None)
+    monkeypatch.setattr(stage_chemical, "_diagnose_machines", lambda *_a, **_kw: [] if healthy else ["idle"])
+
+    def run():
+        record = invocations.begin("produce", {"recipe": "sulfur"})
+        with (use_session_config(OperationSessionConfig(per_packet_oil_precheck=True)),
+              invocations.capture_submissions(record, bridge)):
+            return stage_chemical.ensure_oil_cell(
+                client, bridge, surface, force, (0, 0), service, noop, target_output="sulfur",
+            )
+
+    def refuse(code):
+        with pytest.raises(WorkStateSignal) as error:
+            run()
+        assert error.value.code == code
+        return error.value
+
+    shortage = refuse("material_shortage")
+    assert shortage.required["pipe"] - shortage.available["pipe"] == 157
+    assert shortage.details["construction"]["unplaced"] == {"pipe": 244}
+    assert dispatched == [keys(machines), keys(gas)]
+    install(keys(machines) + keys(gas))
+
+    monkeypatch.setattr(stage_chemical, "_plan_deferred_sulfur", lambda *_: pytest.fail("relocated owned sulfur"))
+    stock["pipe"] += 157
+    assert refuse("sulfur_construction_wait").details["construction"]["pending"] == {"pipe": 244}
+    water_owner = stage_chemical._SULFUR_PACKETS[-1]
+    # Simulate an acknowledged layout with a transient material hold left by an interrupted caller.
+    ledger.declare(water_owner, {"pipe": 244}, stock, priority=stage_chemical.CHEMICAL_PACKET_RESERVATION_PRIORITY)
+    assert ledger.projects[water_owner].reserved == {"pipe": 244}
+    assert refuse("sulfur_construction_wait").details["construction"]["pending"] == {"pipe": 244}
+    assert ledger.projects[water_owner].reserved == {}
+    assert dispatched == [keys(machines), keys(gas), keys(water)]
+    water_ack = next(
+        entry for entry in invocations.returned_plans() if keys(entry["plan"]) == keys(water)
+    )
+    assert acknowledged_layout(water_ack["report"])
+
+    install(keys(water)[:-2])
+    lost = keys(water)[-1]
+    del states[lost]
+    stock["pipe"] = 1  # The already pending sibling holds the only spare pipe.
+    shortage = refuse("material_shortage")
+    assert shortage.details["construction"]["unplaced"] == {"pipe": 1}
+    assert (shortage.required["pipe"], shortage.available["pipe"]) == (2, 1)
+    assert len(dispatched) == 3
+
+    stock["pipe"] = 2
+    feed_verified = False
+    refuse("sulfur_petroleum_tap_unverified")
+    feed_verified, conflict = True, True
+    refuse("installed_pipeline_pipe_conflict")
+    assert len(dispatched) == 3
+    conflict = False
+    for _ in range(2):
+        assert refuse("sulfur_construction_wait").details["construction"]["pending"] == {"pipe": 2}
+    assert dispatched[3:] == [[lost]]
+    assert ledger.projects[water_owner].required == {"pipe": 1}
+    assert ledger.projects[water_owner].reserved == {}
+    assert serviced == []
+
+    install(keys(water)[-2:])
+    refuse("sulfur_recipe_unverified")
+    recipe_verified = True
+    refuse("sulfur_provider_coverage_wait")
+    provider_served = True
+    assert "built but not healthy" in str(refuse("untyped_stuck"))
+    assert stage_chemical._load_scale_oil_record(path)["deferred_sulfur"]["complete"] is False
+    healthy = True
+    assert run()["sulfur"] == provider
+    assert len(dispatched) == 4
+    assert stage_chemical._load_scale_oil_record(path)["deferred_sulfur"]["complete"] is True
+
+
+def test_funded_sulfur_cannot_repair_past_an_uncertain_dispatch(tmp_path):
+    from orchestrator.operation_invocations import Invocations, ReadbackRequired
+    from planners.sandbox_infrastructure import build_layout_authorization
+
+    bridge = _bridge(tmp_path)
+    bridge.operation_invocations = invocations = Invocations(bridge.script_output, bridge.episode_id)
+    name, plan = _wave28_sulfur_branch()["packets"][-1]
+    plan.update(surface="nauvis", force="player")
+
+    def lost_acknowledgement(*_args):
+        raise TimeoutError("native dispatch may have succeeded")
+
+    bridge.build_layout = lost_acknowledgement
+    record = invocations.begin("produce", {"recipe": "sulfur"})
+    with invocations.capture_submissions(record, bridge), pytest.raises(TimeoutError):
+        bridge.build_layout(build_layout_authorization([(name, plan)]), plan)
+    assert record["submissions"][0]["dispatch"] == "uncertain"
+
+    def unexpected(*_args):
+        pytest.fail("unknown dispatch allowed a world read or mutation")
+
+    client = SimpleNamespace(command=unexpected)
+    with pytest.raises(ReadbackRequired):
+        stage_chemical._resume_funded_sulfur_packets(
+            client, bridge, "nauvis", "player", [(name, plan)], unexpected, unexpected,
+        )
