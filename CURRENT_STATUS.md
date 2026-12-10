@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:50 IST — Belt search-limit replay evidence
 
 The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-11 02:12 IST — Wave 41 green science route search replay
+
+Rebased the existing tunnel-cost change from `a9313aff` onto the Wave 41 control. The frozen planner reached its 48,000-label cap on all 23 captured green-feed searches across four jobs. With the original occupancy, headings and limits, the candidate found 23 legal routes and reached the intended lab intake headings in the belt-flow trace. The focused gate passed 28 and the fast gate passed 866 with one skip. Native funding, installed continuity and green delivery remain open. Native comparison requires fresh disposable Python runners.
