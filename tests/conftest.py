@@ -18,6 +18,7 @@ _DETERMINISTIC_HINTS = (
 _FAST_FILES = {
     "test_action_catalog.py",
     "test_bootstrap_district.py",
+    "test_bootstrap_steam_fuel_approach.py",
     "test_campaign_ownership.py",
     "test_campaign_runtime.py",
     "test_capacity_model.py",

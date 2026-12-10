@@ -86,6 +86,7 @@ def _direct_belt_approach_tiles(
 def _defer_direct_belt_approach(
     client: RconClient, surface: str, feed_position: Point,
     blocked: set[tuple[int, int]], belt_direction: str,
+    reserved: set[tuple[int, int]] | None = None,
 ) -> None:
     """Yield a packed bus head for a later route/siting retry."""
     # Import lazily: this module is imported by autonomous_builder, while the
@@ -124,6 +125,12 @@ def _defer_direct_belt_approach(
     }
     if owner_sample:
         details["occupying_entities"] = owner_sample
+    # Planned (not yet placed) reservations have no live owner to sample;
+    # name them so a self-reserved approach is distinguishable from foreign
+    # infrastructure.
+    reserved_approach = sorted(approach_tiles & (reserved or set()))
+    if reserved_approach:
+        details["reserved_approach_tiles"] = [[x, y] for x, y in reserved_approach]
     raise ProductionPrerequisiteDeferred(
         f"direct belt approach to {feed_position} is occupied; waiting for "
         "a retryable tap placement opportunity",
@@ -731,7 +738,7 @@ def _survey_belt_route(
         except StuckError:
             _defer_direct_belt_approach(
                 client, surface, feed_position, blocked,
-                destination_belt_direction,
+                destination_belt_direction, reserved=additional_blocked,
             )
     if entry_direction is None:
         raise StuckError(
