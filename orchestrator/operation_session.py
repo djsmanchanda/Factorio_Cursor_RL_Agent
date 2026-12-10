@@ -1201,6 +1201,62 @@ class DeterministicSession:
         except Exception as error:
             return {"opening_oil": {"error": f"{type(error).__name__}: {error}"[:200]}}
 
+    def _bootstrap_steam_transaction(self, bundle: Mapping) -> dict:
+        """Project a prepared, unfunded steam unit's bill as a selected transaction, read-only.
+
+        A nested power top-up can leave the unit prepared and waiting on the ledger while its
+        outer operation succeeds, so no shortage receipt carries the bill. Offer it only while the
+        saved plan, its ledger project and this bundle's tick still agree; otherwise stay silent
+        (absent, funded or submitted) or report unknown, never a stale or foreign bill.
+        """
+        from orchestrator import bootstrap_steam_power as steam
+        from orchestrator.material_reservations import plan_material_bill
+
+        script_output = getattr(self.bridge, "script_output", None)
+        ledger = ab._MATERIAL_RESERVATION_LEDGER
+        if script_output is None or ledger is None:
+            return {}
+        try:
+            episode = getattr(self.bridge, "episode_id", None)
+            state = steam._load_state(script_output, SURFACE, FORCE, episode_id=episode)
+            if state is None or state["lifecycle"] != "prepared":
+                return {}
+            if (not episode or (ledger.episode_id, ledger.surface, ledger.force) != (episode, SURFACE, FORCE)
+                    or state["project_id"] != f"bootstrap-steam:{episode}"):
+                raise ValueError("prepared steam project scope differs from this session")
+            project = ledger.projects.get(state["project_id"])
+            if project is None or not ledger.project_is_active(project.project_id) or project.state == "constructing":
+                return {}
+            plan_bill = plan_material_bill(state["plan"])
+            if any(plan_bill.get(item, 0) < count for item, count in project.required.items()):
+                raise ValueError("ledger bill is not this prepared plan's bill")
+            owned = tuple(
+                (str(action["entity"]), (float(action["position"]["x"]), float(action["position"]["y"])))
+                for phase in state["plan"]["phases"] for action in phase["actions"]
+                if action.get("action_type") in {"place_entity", "place_ghost"}
+            )
+            pending = _pending_construction_items_from_ghosts(bundle["ghosts"])
+            if pending != _pending_construction_items_from_ghosts(bundle["ghosts"], exclude=owned):
+                raise ValueError("prepared steam unit already has ghosts; submission is uncertain")
+            stock = dict(bundle["transferable"])
+            uncommitted = {item: max(0, count - pending.get(item, 0)) for item, count in stock.items()}
+            # The execution allocator on an isolated projection: holds are previewed, never taken.
+            available = ledger.preview_allocatable_stock(uncommitted, claimant=project.project_id)
+            missing = {item: count - available.get(item, 0) for item, count in project.required.items()
+                       if count > available.get(item, 0)}
+            return {"bootstrap_steam": {
+                "identity": {"episode_id": state["episode_id"], "surface": SURFACE, "force": FORCE},
+                "project_id": project.project_id, "intent_sha256": state["plan_sha256"],
+                "source_tick": bundle["tick"], "target_item": None, "complete": False,
+                "replaces_shortage_stages": [project.project_id],
+                "remaining": dict(project.required), "transferable_stock": stock,
+                "available_to_owner": {item: available.get(item, 0) for item in project.required},
+                "foreign_pending": pending, "missing": missing,
+                "stock_levels": {item: stock.get(item, 0) + count for item, count in missing.items()},
+            }}
+        except Exception as error:
+            return {"bootstrap_steam": {"error": f"{type(error).__name__}: {error}"[:200]}}
+
     def _material_transactions_uncached(self, store) -> dict:
         transactions = {}
         try:
@@ -1345,8 +1401,10 @@ class DeterministicSession:
         if bundle is None:
             return self._build_economics(transactions_override=tx_override)
         loans_parsed, statuses, counters, loans_raw = self._loans_and_health_from_bundle(bundle)
-        if tx_override is None and not tx_overridden:
-            tx_override = self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle)
+        if not tx_overridden:
+            if tx_override is None:
+                tx_override = self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle)
+            tx_override = {**tx_override, **self._bootstrap_steam_transaction(bundle)}
         return self._build_economics(
             bundle=bundle, transactions_override=tx_override,
             loans_raw=loans_raw, loans_parsed=loans_parsed, statuses=statuses, counters=counters,
@@ -1395,10 +1453,10 @@ class DeterministicSession:
         loans_parsed, statuses, counters, loans_raw = self._loans_and_health_from_bundle(bundle)
         if tx_overridden:
             transactions = self.material_transactions()
-        elif oil_error is not None:
-            transactions = oil_error
         else:
-            transactions = self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle)
+            oil = (oil_error if oil_error is not None
+                   else self._material_transactions_from_bundle(store, transaction, keys, packet_keys, bundle))
+            transactions = {**oil, **self._bootstrap_steam_transaction(bundle)}
         batches = (
             self.active_batch_crafts(bounded=bounded)
             if crafts_overridden
