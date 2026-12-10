@@ -1285,3 +1285,15 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:23 IST — Route steam coal around the unit's planned footprint
 
 Wave 24 control seed 99607 selected bootstrap steam twelve times. The fixed south-heading fuel belt needed an inline approach through the unit's own planned inserter, and none of those attempts submitted. Steam now tries legal terminal headings against the complete oriented footprint, including on a clear but unroutable approach. The existing belt and construction validators still govern dispatch. The 34 focused checks and 867 fast checks passed with one fast skip. Lifecycle requires a fresh disposable comparison from submission through verified generation.
+
+### 2026-12-10 08:44 IST — Resume steam prepared during coal startup
+
+A nested coal-mine power hookup can prepare the exact steam plan
+before the outer construction pass regains control. The outer pass
+now resumes that owned plan and propagates its funded placement
+shortage through the deterministic caller's existing mall demand
+path. Regression covers identical-plan retry, already-submitted
+state, and demand without changing the successful outer action.
+Verified offline on the Wave 29 steam-fuel revision with nine
+focused tests and the fast suite. Native comparison requires a new
+disposable freeze. No mod redeploy or server restart is needed.
