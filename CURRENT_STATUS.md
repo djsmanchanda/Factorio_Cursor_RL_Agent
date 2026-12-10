@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:50 IST — Belt search-limit replay evidence
 
 The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-11 02:32 IST — Acknowledged lab grid placements can yield while bots build
+
+A newly acknowledged, funded lab-grid delta now uses the existing background construction wait with its exact submitted digest. The grid retains its acknowledgement and resumes through its established physical, ownership and power readback. Wave 41 seed 99607 spent 14.67 seconds of its final green-feed call waiting for bots. A modeled-clock replay with the 339 native ghost placements returned after 10.15 seconds while construction was pending. The focused gate passed 38 and the fast gate passed 866 with one skip. A fresh disposable Python comparison is required to measure live overlap with other decisions and delivery.

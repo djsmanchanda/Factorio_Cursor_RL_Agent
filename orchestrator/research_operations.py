@@ -994,6 +994,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                     except WorkStateSignal as error:
                         error.details.update(scope)
                         raise
+        submitted_hash = None
         if missing:
             if physical:
                 _check_lab_placement_space(c, missing, reserved_tiles=power_tiles)
@@ -1009,6 +1010,8 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
             if acknowledged_layout(report):
                 packet["construction_ack"] = plan_hash
                 save()
+                if grid:
+                    submitted_hash = plan_sha256(delta)
             elif hasattr(c, "command"):
                 raise WorkStateSignal(
                     "Owned lab placement acknowledgement is unavailable",
@@ -1016,7 +1019,10 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                     classification="intended_difficulty", details=scope,
                 )
         try:
-            _await_bot_built_infrastructure(c, surface, force, placements, emit, owner=owner, plan_hash=plan_hash)
+            _await_bot_built_infrastructure(
+                c, surface, force, placements, emit, owner=owner, plan_hash=plan_hash,
+                submitted_hash=submitted_hash, yield_while_pending=submitted_hash is not None,
+            )
         except WorkStateSignal as error:
             if error.code == "construction_coverage_required":
                 packet["coverage_target"] = error.details["target"]
