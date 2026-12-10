@@ -2726,6 +2726,20 @@ def construction_entity_states(
     return dict(zip(placements, states, strict=True))
 
 
+def construction_placement_states(
+    client: RconClient, surface: str, force: str,
+    placements: Sequence[tuple[bool, str, float, float]],
+) -> dict[tuple[bool, str, float, float], str]:
+    """Read exact entity and tile placements, keyed by the selected plan coordinates."""
+    targets = []
+    for tile, name, x, y in placements:
+        if not tile:
+            x, y = native_construction_position(name, x, y)
+        targets.append({"tile": tile, "name": name, "x": x, "y": y})
+    states = _construction_placement_states(client, surface, force, targets)
+    return dict(zip(placements, states, strict=True))
+
+
 def _construction_placement_states(
     client: RconClient, surface: str, force: str, placements: Sequence[dict],
 ) -> list[str]:
