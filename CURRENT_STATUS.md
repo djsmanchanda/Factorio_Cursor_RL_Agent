@@ -1297,3 +1297,15 @@ state, and demand without changing the successful outer action.
 Verified offline on the Wave 29 steam-fuel revision with nine
 focused tests and the fast suite. Native comparison requires a new
 disposable freeze. No mod redeploy or server restart is needed.
+
+### 2026-12-10 08:54 IST — Expose pending steam funding to Laya
+
+The normal construction demand menu now sees the exact shortages
+for a prepared steam plan with a matching active reservation.
+The read-only projection uses the bundled stock and ghost census
+with the existing allocator, and leaves placement and recipe
+eligibility with their existing checks. The Wave 29 journal
+replay offered one boiler, one offshore pump and two steam engines.
+The focused and fast suites passed offline. Native funding,
+installation, fuel delivery and generation need a new matched
+disposable freeze. No mod redeploy or Factorio restart is needed.
