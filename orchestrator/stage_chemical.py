@@ -2428,30 +2428,34 @@ def _execute_opening_oil_cell(
         output_plans["sulfur"] = sulfur
     outputs = {recipe: _provider(plan) for recipe, plan in output_plans.items()}
     ensure_logistic_coverage(client, bridge, surface, force, list(outputs.values()), emit)
+
+    def backed_up_delivery(recipe, provider, positions):
+        line = live_base.find_line(
+            client, surface, force, recipe, "chemical-plant", include_ghosts=False,
+        )
+        delivered = (
+            line is not None and all(position in line.machine_positions for position in positions)
+            and live_base.passive_provider_retirement_state(client, surface, force, provider) == "stocked"
+            and live_base.logistic_network_ids(client, surface, [provider]).get(provider) is not None
+            and live_base.chest_contents(client, surface, provider).get(recipe, 0) > 0
+        )
+        if delivered:
+            emit(f"  OIL DELIVERY: backed-up {recipe} has stock at its served provider {provider}")
+        return delivered
+
     for recipe, plan in output_plans.items():
         positions = _positions(plan, "chemical-plant")
+        provider = outputs[recipe]
         stuck = _diagnose_machines(
             client, surface, positions, emit,
             grace_seconds=coal_grace, bridge=bridge, force=force,
+            confirm_initial_full_output=lambda full: backed_up_delivery(recipe, provider, full),
         )
         if not stuck:
             continue
-        if any(status == "full_output" for _, status in stuck):
-            provider = outputs[recipe]
-            line = live_base.find_line(
-                client, surface, force, recipe, "chemical-plant", include_ghosts=False,
-            )
-            expected_recipe = line is not None and all(
-                position in line.machine_positions for position, status in stuck
-                if status == "full_output"
-            )
-            if (
-                expected_recipe
-                and live_base.passive_provider_retirement_state(client, surface, force, provider) == "stocked"
-                and live_base.logistic_network_ids(client, surface, [provider]).get(provider) is not None
-                and live_base.chest_contents(client, surface, provider).get(recipe, 0) > 0
-            ):
-                emit(f"  OIL DELIVERY: backed-up {recipe} has stock at its served provider {provider}")
+        full = [position for position, status in stuck if status == "full_output"]
+        if full:
+            if backed_up_delivery(recipe, provider, full):
                 continue
             raise WorkStateSignal(
                 f"Oil cell cannot verify delivery of backed-up {recipe} at {provider}",
