@@ -131,6 +131,8 @@ def capacity_fact(recipe, connected_drills, ore_per_second, installed_furnaces, 
                       if tier > installed_furnaces), None)
     over_capacity = ore_per_second > furnace_ore_rate + 1e-9
     plate_rate = min(ore_per_second, furnace_ore_rate) / spec["amounts"][0] * spec.get("product_amount", 1)
+    # Furnaces that already fill the output belt gain no output by adding a tier.
+    belt_saturated = plate_rate >= belt_rate - 1e-9
     return {
         "connected_drills": connected_drills,
         "connected_ore_per_second": ore_per_second,
@@ -138,8 +140,9 @@ def capacity_fact(recipe, connected_drills, ore_per_second, installed_furnaces, 
         "furnace_ore_per_second": furnace_ore_rate,
         "plate_per_second": min(plate_rate, belt_rate),
         "ore_exceeds_smelting": over_capacity,
+        "output_belt_saturated": belt_saturated,
         "next_furnace_tier": next_tier,
-        "smelter_only_target": next_tier if over_capacity else None,
+        "smelter_only_target": next_tier if over_capacity and not belt_saturated else None,
     }
 
 
@@ -245,8 +248,18 @@ def capacity_observations(client, surface, force, states):
         if item not in ore:
             continue
         drills, rate, *telemetry = ore[item]
-        fact = capacity_fact(item, drills, rate, state.furnace_count,
-                             belt_rate=15 if state.variant == "basic" else 30)
+        belt_rate = 15 if state.variant == "basic" else 30
+        fact = capacity_fact(item, drills, rate, state.furnace_count, belt_rate=belt_rate)
+        if fact["ore_exceeds_smelting"] and fact["output_belt_saturated"]:
+            try:
+                adapter = output_belts(client, surface, force, state)
+            except (RuntimeError, ValueError, TypeError, KeyError):
+                adapter = None
+            # Only an installed slow adapter proves that the template's outlet
+            # bottleneck still exists after possible in-place belt upgrades.
+            if adapter is None or BELT_RATES.get(adapter[1], float("inf")) * len(state.interfaces.plate_outputs) > belt_rate:
+                fact["output_belt_saturated"] = None
+                fact["smelter_only_target"] = fact["next_furnace_tier"]
         if telemetry:
             fact["ore_outlets"] = telemetry[0]
         observations[item] = fact
