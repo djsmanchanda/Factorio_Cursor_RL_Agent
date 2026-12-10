@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:50 IST — Belt search-limit replay evidence
 
 The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-11 00:19 IST — Recheck off-patch plastic outlet power on the Wave 40 base
+
+Wave 40 oil-grace seed 99605 stopped ten blue-science attempts at the same plastic source and 49 blocked pole sites seen earlier. Its persisted source manifest is identical to Wave 39 treatment seed 99605. The off-patch substation fix is now verified on the Wave 40 shared control, with 51 focused cases and 867 fast cases passing, plus one fast skip. A matched disposable Python cohort must still verify legal placement, connected power and material delivery to the advanced-circuit consumer.

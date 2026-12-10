@@ -889,9 +889,16 @@ def _fluid_cell_candidates(client, parents):
                 yield (site[0] + 4.5, site[1] + 4.5), 'east'
 
 
-def _smelter_loads(actions):
+def _source_power_loads(actions):
     return tuple((_position(a), ENTITY_FOOTPRINTS.get(a['entity'], 1)) for a in actions
-                 if a['entity'] in {'electric-furnace', 'inserter'})
+                 if a['entity'] in {'electric-furnace', 'chemical-plant', 'inserter'})
+
+
+def _source_substation_loads(item, manifest, actions):
+    """Loads one off-patch substation may cover when medium hookups would sit on ore."""
+    mine_fed = any(ingredient in ORES for ingredient in _inputs(item))
+    sideways = SMELTING.get(item) in SMELTING and manifest['endpoint'][2] != manifest['direction']
+    return _source_power_loads(actions) if mine_fed or sideways else ()
 
 
 def _solid_cell_candidates(source):
@@ -973,14 +980,14 @@ def _mine_smelter_power(client, mine, smelting, reserved):
         drill_poles = _cover_power_loads(client, [(centre, 3)], obstacles, anchor)
         if drill_poles is None:
             continue
-        poles = _cover_power_loads(client, _smelter_loads(layout), obstacles, anchor, drill_poles)
+        poles = _cover_power_loads(client, _source_power_loads(layout), obstacles, anchor, drill_poles)
         if poles is not None:
             return {'smelter': list(point), 'direction': heading, 'poles': poles}
     return None
 
 
 def _has_smelter_power_site(client, footprint, reserved):
-    loads = _smelter_loads(footprint)
+    loads = _source_power_loads(footprint)
     low, high = _bounds([point for point, _ in loads], POLE_SPECS['substation']['supply'] + 3)
     blocked = live_base.occupied_tiles(client, 'nauvis', low, high, include_resources=True) | reserved.keys()
     blocked.update(tile for a in footprint for tile in entity_footprint_tiles(a))
@@ -1983,9 +1990,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             client, bridge, data, path, item, consumer, record, plan, record['sha256'],
             unsubmitted, reserved, emit, parents=parents, taps=bool(m.get('taps')),
             placeable_actions=_source_dispatch_placements(record),
-            substation_loads=_smelter_loads(actions) if smelter_ore in ORES or (
-                smelter_ore in SMELTING and m['endpoint'][2] != m['direction']
-            ) else (),
+            substation_loads=_source_substation_loads(item, m, actions),
             observe_result=result, label='source', preflight_poles=poles,
             construction_states=construction_states,
         )
