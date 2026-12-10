@@ -1546,7 +1546,7 @@ def installed_feedstock_counts(session, high_water):
     return counts
 
 
-def _observe(client, m, parents, *, replacements=()):
+def _observe(client, m, parents, *, replacements=(), construction_states=None):
     item, direction, centre = m['item'], m['direction'], m['centre']
     endpoint = m['endpoint']
     cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None)
@@ -1554,8 +1554,10 @@ def _observe(client, m, parents, *, replacements=()):
     # individual pipe is also installed before this source may be handed on.
     count = len(cell)
     route = m['plan']['phases'][0]['actions'][count:]
-    if route and any(state != 'installed' for state in _states(client, route).values()):
-        return 'incomplete pipe route'
+    if route:
+        states = _states(client, route) if construction_states is None else construction_states
+        if any(states.get((a['entity'], _position(a))) != 'installed' for a in route):
+            return 'incomplete pipe route'
     solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
     offsets = []
     if item not in FLUIDS and item not in ORES:
@@ -1740,9 +1742,12 @@ def _check_petroleum_tap(client, manifest, parents, actions):
 
 def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, plan, sha, unsubmitted,
                       reserved, emit, *, parents=None, taps=False, placeable_actions=None,
-                      substation_loads=(), observe_result='hardware', label='source', preflight_poles=()):
+                      substation_loads=(), observe_result='hardware', label='source', preflight_poles=(),
+                      construction_states=None):
     actions = plan['phases'][0]['actions']
-    states = {} if unsubmitted else _states(client, actions)
+    states = construction_states
+    if states is None:
+        states = {} if unsubmitted else _states(client, actions)
     unplaced = actions if unsubmitted else [
         a for a in actions if states[a['entity'], _position(a)] == 'unplaced'
     ]
@@ -1922,6 +1927,12 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         result = _observe(client, m, parents, replacements=dispatched_reps)
     else:
         result = 'hardware' if unsubmitted else _observe(client, m, parents)
+    construction_states = None
+    if build and result == 'incomplete pipe route':
+        # Bots can finish the route between observation and reconciliation.
+        # Use the same fresh survey to verify it and to decide what still needs work.
+        construction_states = _states(client, m['plan']['phases'][0]['actions'])
+        result = _observe(client, m, parents, construction_states=construction_states)
     if result == 'verified' and poles and not reps:
         if any(state != 'installed' for state in _states(client, poles).values()):
             result = 'hardware'
@@ -1976,6 +1987,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
                 smelter_ore in SMELTING and m['endpoint'][2] != m['direction']
             ) else (),
             observe_result=result, label='source', preflight_poles=poles,
+            construction_states=construction_states,
         )
         # Every built target was checked above. A mismatched recipe, source or direction
         # stays unverified and cannot authorize new siting or logistics fallback.
