@@ -11570,6 +11570,8 @@ def _ingredient_sources(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan, *,
     upgrade_bootstrap: bool,
+    finite_stock_gate: int | None = None,
+    compact_project: MaterialProject | None = None,
 ) -> dict[str, Point] | None:
     """Find a real source for every input this stage needs.
 
@@ -11618,6 +11620,29 @@ def _ingredient_sources(
                 f"({stocked[ingredient]}/{required}) for {item}"
                 + ("" if backed else " -- NOTHING IS PRODUCING IT")
             )
+            ledger = _MATERIAL_RESERVATION_LEDGER
+            if (
+                not backed and ingredient == "steel-plate" and finite_stock_gate is not None
+                and compact_project is not None and compact_project.state == "ready"
+                and compact_project.compact_cell is not None
+                and compact_project.compact_cell.allocation[1] in {"left", "right"}
+                and ledger is not None
+            ):
+                # Size against the entire output gate, plus stock the request
+                # section can still hold when the machine reaches that gate.
+                batch_crafts = math.ceil(finite_stock_gate / spec.get("product_amount", 1))
+                request_crafts = plan.mall_request_multiplier or standard_mall_request_multiplier(
+                    spec["machine"], spec["craft_time"],
+                )
+                steel_needed = required * (batch_crafts + request_crafts)
+                owner = compact_project.project_id
+                allocatable = ledger.preview_allocatable_stock(stocked, claimant=owner)
+                if allocatable.get(ingredient, 0) >= steel_needed and all(
+                    allocatable.get(name, 0) >= count for name, count in compact_project.required.items()
+                ):
+                    emit(f"  FINITE MALL STEEL: {owner} can cover its gated order "
+                         f"from allocatable stock ({allocatable[ingredient]}/{steel_needed})")
+                    continue
             # A dense-bay producer of the ingredient needs this item as its own
             # support inserter, so the seed draws stock now and the permanent
             # producer follows once the item exists (live 2026-10-08 and
@@ -11747,6 +11772,7 @@ def _build_assembled_stage(
     zero_provider: bool = False,
     compact_project: MaterialProject | None = None,
     require_shared_line: bool = False,
+    finite_stock: bool = False,
 ) -> None:
     """Build one stage for an assembled item, once its inputs have sources."""
     # The pre-advanced-circuit budget is global. Previously only optional demand cells
@@ -11801,6 +11827,8 @@ def _build_assembled_stage(
     sources = _ingredient_sources(
         client, bridge, surface, force, item, reference_point, emit, plan,
         upgrade_bootstrap=upgrade_bootstrap,
+        finite_stock_gate=stock_gate_target if finite_stock else None,
+        compact_project=compact_project,
     )
     if sources is None:
         return
@@ -13096,6 +13124,7 @@ def ensure_produced(
         )
     if not _mineable(item):
         compact_project = None
+        finite_stock = own_loan_only and not dedicated_positions and existing is None
         if (
             not upgrade_bootstrap
             and not getattr(plan, "promote_to_line", False)
@@ -13104,8 +13133,7 @@ def ensure_produced(
             compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
-                **({"finite_stock_target": stock_target}
-                   if own_loan_only and not dedicated_positions and existing is None else {}),
+                **({"finite_stock_target": stock_target} if finite_stock else {}),
             )
         if machine_cap is not None:
             # A consumer service names its own size. A reserve target elsewhere
@@ -13118,6 +13146,7 @@ def ensure_produced(
             stock_gate_target=stock_gate_target,
             machine_count=max(1, int(minimum_machines)),
             zero_provider=zero_provider,
+            finite_stock=finite_stock,
             **({"compact_project": compact_project} if compact_project is not None else {}),
         )
         return None
