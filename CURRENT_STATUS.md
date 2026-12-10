@@ -1292,3 +1292,7 @@ guard replies, so the original causes remain unknown. The parent ran
 47 focused checks and the fast gate passed 861 with one skip. Lifecycle
 requires a fresh disposable Python comparison of native scope and
 subsequent moves or releases.
+
+## 2026-12-10 06:15 IST — Capture malformed scoped loan readback
+
+Wave 30 treatment seed 99602 returned a JSON decode error at decision 37 and made no submission. The scoped read now retains safe parser and reply facts and reports the native serialized byte count in the same response. Offline replay distinguished a short framed JSON body from empty and non-JSON replies. Malformed reads still stop before moves or release, and the existing typed advancing-counter recheck still applies. The focused and exact-scope replay suite passed 36 checks. The fast gate passed 861 with one skip. Lifecycle requires a fresh disposable comparison. A reply with no native length remains ambiguous unless it has a recognizable engine error shape.
