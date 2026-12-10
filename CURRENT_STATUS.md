@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:50 IST — Belt search-limit replay evidence
 
 The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-10 06:48 IST — Bound a lab belt route search with tunnel cost
+
+Wave 31 treatment seed 204110 exhausted 48,000 labels while routing into the lab's south-facing approach. The reverse search now estimates travel cost including new underground crossings, with a separate tile bound for route length. The first exact replay found a legal 296-tile route in 7,673 labels under the existing cap. All seven captures across six occupancies produced the same route and passed tunnel pairing and belt-flow validation. Integration checks passed 48 focused cases and 862 fast checks with one skip. Lifecycle requires a fresh disposable comparison through funded dispatch, installed topology and actual lab input.
