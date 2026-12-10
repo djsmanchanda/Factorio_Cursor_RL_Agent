@@ -144,7 +144,14 @@ def test_99602_backed_up_opening_oil_reaches_deferred_sulfur(monkeypatch, tmp_pa
     provider = stage_chemical._provider(plastic)
     store.save(intent, complete=False)
     monkeypatch.setattr(stage_chemical, "_diagnose_machines", stage_services._diagnose_machines)
-    monkeypatch.setattr(stage_chemical, "transport_grace_seconds", lambda *_: 0)
+    monkeypatch.setattr(stage_chemical, "transport_grace_seconds", lambda *_: 8)
+    monkeypatch.setattr(stage_services, "scaled_wait_seconds", lambda seconds, **_: seconds)
+    elapsed = [0.0]
+
+    def wait(seconds):
+        elapsed[0] += seconds
+
+    monkeypatch.setattr(stage_services, "time", SimpleNamespace(monotonic=lambda: elapsed[0], sleep=wait))
     counters = dict.fromkeys(positions, 0)
     monkeypatch.setattr(stage_chemical.live_base, "progress_counters", lambda *_: counters)
     monkeypatch.setattr(stage_chemical.live_base, "machine_health", lambda _c, _s, targets: (
@@ -173,11 +180,14 @@ def test_99602_backed_up_opening_oil_reaches_deferred_sulfur(monkeypatch, tmp_pa
         )
     assert store.load()["complete"] is (blocker is None)
     if blocker is None:
+        assert elapsed[0] == 0
         assert error.value.required == {"chemical-plant": 1}
     elif blocker == "sulfur_idle":
+        assert elapsed[0] == 8
         assert isinstance(error.value, stage_chemical.StuckError)
         assert "sulfur is not healthy" in str(error.value)
     else:
+        assert elapsed[0] == 8
         assert error.value.code == "opening_oil_delivery_blocked"
         assert error.value.details["item"] == "plastic-bar"
 
