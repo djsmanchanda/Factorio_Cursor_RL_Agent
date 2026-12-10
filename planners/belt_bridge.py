@@ -370,8 +370,8 @@ def _tunnel_changes_pairing(
     ))
 
 
-def _fresh_route_distances(occupancy, source, destination, bounds, reach, route_limit, effort):
-    """Reverse distances in a relaxed graph of new surface belts and tunnels.
+def _fresh_route_estimates(occupancy, source, destination, bounds, reach, route_limit, effort):
+    """Reverse tile and cost bounds for new surface belts and tunnels.
 
     Ignore headings and pairing here. The forward search still checks both.
     A tunnel crosses occupied tiles but needs room for both endpoints and
@@ -384,15 +384,9 @@ def _fresh_route_distances(occupancy, source, destination, bounds, reach, route_
         x, y = tile
         return west < x < east and north < y < south and not occupancy.at(tile)
 
-    distances = {destination: 0}
-    queue = [(0, destination)]
     steps = (1, *range(3, reach + 2))
-    while queue:
-        distance, tile = heapq.heappop(queue)
-        if distance != distances[tile]:
-            continue
-        if len(distances) > effort:
-            return None
+
+    def previous_steps(tile):
         for heading in _FACING_TO_VECTOR:
             previous = _advance(tile, heading)
             if not clear(previous):
@@ -404,13 +398,40 @@ def _fresh_route_distances(occupancy, source, destination, bounds, reach, route_
                     continue
                 if step > 1 and clear(_advance(start, _OPPOSITE[heading])):
                     continue
-                length = distance + step
-                if length + sum(abs(a - b) for a, b in zip(start, source)) >= route_limit:
+                yield start, step
+
+    def search(tile_distances=None):
+        estimates = {destination: 0}
+        queue = [(0, destination)]
+        uses_tunnels = False
+        while queue:
+            distance, tile = heapq.heappop(queue)
+            if distance != estimates[tile]:
+                continue
+            if len(estimates) > effort:
+                return None, False
+            for start, step in previous_steps(tile):
+                estimate = distance + step
+                if tile_distances is None:
+                    if estimate + abs(start[0] - source[0]) + abs(start[1] - source[1]) >= route_limit:
+                        continue
+                elif start not in tile_distances:
                     continue
-                if length < distances.get(start, math.inf):
-                    distances[start] = length
-                    heapq.heappush(queue, (length, start))
-    return distances
+                elif step > 1:
+                    estimate += _TYPED_UNDERGROUND_COST
+                if estimate < estimates.get(start, math.inf):
+                    estimates[start] = estimate
+                    heapq.heappush(queue, (estimate, start))
+                    uses_tunnels |= step > 1
+        return estimates, uses_tunnels
+
+    distances, uses_tunnels = search()
+    if distances is None or source not in distances or not uses_tunnels:
+        return distances, distances
+    # Every route that fits the tile budget stays inside the first search's
+    # corridor. Price crossovers on that graph without trimming it by cost.
+    costs, _ = search(distances)
+    return distances, costs
 
 
 def plan_belt_route(
@@ -541,10 +562,10 @@ def plan_belt_route(
         if destination_heading not in arrivals:
             destination_arrivals = tuple(arrivals)
 
-    distances = None
+    distances = costs = None
     if (fresh_route_bounds is not None
             and all(o.identity is None for o in occupancy.occupants)):
-        distances = _fresh_route_distances(
+        distances, costs = _fresh_route_estimates(
             occupancy, source_tile, destination_tile, fresh_route_bounds,
             live_reach, max_route_tiles, max_search_nodes,
         )
@@ -639,7 +660,10 @@ def plan_belt_route(
                 _minimum_route_turns(candidate.incoming, arrival, x_heading, y_heading)
                 + (arrival != destination_heading) for arrival in destination_arrivals
             )
-        heuristic = distance + turns * _TYPED_ROUTE_TURN_COST
+        # The reverse estimate already prices tunnel penalties. Only the
+        # independent lower bound on turning costs still needs to be added.
+        travel_cost = costs.get(candidate.tile, distance) if costs is not None else distance
+        heuristic = travel_cost + turns * _TYPED_ROUTE_TURN_COST
         # Explore the more advanced label first among equal lower bounds.
         heapq.heappush(queue, (candidate.cost + heuristic, -candidate.cost, next_id))
         next_id += 1
