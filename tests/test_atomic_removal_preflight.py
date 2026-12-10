@@ -271,3 +271,47 @@ def test_atomic_belt_reuse_checks_existing_direction_before_any_placement(
     script.write_text(_HARNESS + scenario, encoding="utf-8")
     result = subprocess.run(["lua", str(script)], text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+@pytest.mark.parametrize("existing_ghost", [False, True])
+@pytest.mark.parametrize("existing_role", ["input", "output"])
+def test_atomic_underground_reuse_checks_endpoint_role(tmp_path: Path, existing_ghost: bool, existing_role: str) -> None:
+    # The recorded Wave 41 advanced-circuit packet needs this south-facing
+    # input. Model both a compatible endpoint and a prior route's output.
+    scenario = f"""
+      dofile("{EXECUTOR.as_posix()}")
+      prototype("underground-belt")
+      prototypes.entity["underground-belt"].type = "underground-belt"
+      add_entity({"'entity-ghost'" if existing_ghost else "'underground-belt'"}, 40.5, -46.5)
+      local existing = entities[1]
+      existing.ghost_name = {"'underground-belt'" if existing_ghost else "nil"}
+      existing.direction = defines.direction.south
+      existing.belt_to_ground_type = "{existing_role}"
+      payload = {{
+        authorization = {{ approved_actions = {{ "project_more_ghosts" }} }},
+        build_plan = {{ surface = "planner-sandbox", force = "planner", atomic = true, phases = {{
+          {{ name = "circuit-plastic-feed", actions = {{
+            {{ action_type = "place_ghost", entity = "transport-belt",
+               position = {{ x = 40.5, y = -47.5 }}, direction = "south" }},
+            {{ action_type = "place_ghost", entity = "underground-belt",
+               position = {{ x = 40.5, y = -46.5 }}, direction = "south", underground_type = "input" }},
+          }} }},
+        }} }},
+      }}
+      registered["build_layout_plan"]({{ parameter = "ignored" }})
+      assert(existing.valid and existing.belt_to_ground_type == "{existing_role}")
+      if "{existing_role}" == "output" then
+        assert(captured_report.ok == false)
+        assert(captured_report.error == "atomic_footprint_blocked")
+        assert(captured_report.placement_failures[1].reason == "underground_type_mismatch:expected=input,actual=output")
+        assert(captured_report.placed_ghosts == 0)
+        assert(#mutation_log == 1 and mutation_log[1] == "preflight:transport-belt")
+      else
+        assert(captured_report.ok == true)
+        assert(captured_report.placed_ghosts == 1 and captured_report.already_present_ghosts == 1)
+      end
+    """
+    script = tmp_path / "atomic_underground_endpoint.lua"
+    script.write_text(_HARNESS + scenario, encoding="utf-8")
+    result = subprocess.run(["lua", str(script)], text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr or result.stdout
