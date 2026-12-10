@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -3449,6 +3450,40 @@ class LoanCellScopeRefused(TelemetryError):
         self.receipt = receipt
 
 
+class MalformedLoanCellReadback(TelemetryError):
+    """Structural facts about a scoped reply rejected by the JSON decoder."""
+
+    def __init__(
+        self, returned: str, payload: str, error: ValueError, *,
+        across_networks: bool, emitted_bytes: int | None,
+    ) -> None:
+        super().__init__("invalid_readback")
+        if not payload:
+            shape = "empty"
+        elif payload.startswith(("Cannot execute command. Error:", "Error while running command:")):
+            shape = "engine_error_like"
+        elif payload.startswith(("{", "[")):
+            shape = "json_like"
+        else:
+            shape = "non_json"
+        readback = {
+            "across_networks": across_networks,
+            "returned_chars": len(returned),
+            "stripped_chars": len(returned.strip()),
+            "shape": shape,
+            "parser_offset": error.pos if isinstance(error, json.JSONDecodeError) else None,
+            "decoded_sha256": hashlib.sha256(returned.encode("utf-8", errors="surrogatepass")).hexdigest(),
+        }
+        if emitted_bytes is not None:
+            readback["emitted_json_bytes"] = emitted_bytes
+            readback["received_json_bytes"] = len(payload.encode("utf-8", errors="surrogatepass"))
+        self.receipt = {
+            "reason": "invalid_readback",
+            "error_type": type(error).__name__,
+            "readback": readback,
+        }
+
+
 def observe_loan_cell(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
     counter: int, items: Sequence[str], *, across_networks: bool = False,
@@ -3493,9 +3528,24 @@ def observe_loan_cell(
         "local row=result.items[name];if row then row.aggregate=row.aggregate+count;"
         "if free then row.transferable=row.transferable+count;"
         "if pickups then row.source_free=row.source_free+math.max(0,count-(reserved[name] or 0)) end end end end end end;"
-        "return result end;rcon.print(helpers.table_to_json(observe(receipt) or receipt))"
+        "return result end;local body=helpers.table_to_json(observe(receipt) or receipt);"
+        "rcon.print('loan-json:'..#body..':'..body)"
     )
-    result = _diagnostic_json(_sc(client, lua))
+    returned = run_silent_command(client, lua)
+    payload = returned.strip()
+    emitted_bytes = None
+    if payload.startswith("loan-json:"):
+        # A size from this very reply can show whether a malformed JSON
+        # body is shorter than what the native command serialized.
+        length, separator, body = payload.removeprefix("loan-json:").partition(":")
+        if separator and len(length) <= 9 and length.isascii() and length.isdecimal():
+            emitted_bytes, payload = int(length), body
+    try:
+        result = _diagnostic_json(payload)
+    except ValueError as error:
+        raise MalformedLoanCellReadback(
+            returned, payload, error, across_networks=across_networks, emitted_bytes=emitted_bytes,
+        ) from None
     if isinstance(result, dict) and "reason" in result:
         if (
             result["reason"] not in (

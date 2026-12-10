@@ -8905,6 +8905,8 @@ def _scoped_loan_inventory(client, surface, force, loan, counter, items, *, rech
                 expected_counter = observed_counter
                 cell = replace(cell, provider_unit=refusal["provider_unit"])
                 continue
+        except live_base.MalformedLoanCellReadback as error:
+            refusal = error.receipt
         except (OSError, RuntimeError, ValueError) as error:
             refusal = {
                 "reason": "invalid_readback" if isinstance(error, (live_base.TelemetryError, ValueError))
