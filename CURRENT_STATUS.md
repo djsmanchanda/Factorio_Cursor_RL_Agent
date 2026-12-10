@@ -1285,3 +1285,7 @@ Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 
 ## 2026-12-10 04:50 IST — Belt search-limit replay evidence
 
 The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-11 01:32 IST — Atomic belt direction preflight
+
+Atomic layout submissions now check the direction of retained belts, underground belts and splitters before placing ghosts. Wave 41 steam seed 99607 placed 151 ghosts before refusing a west-facing steam belt over a north-facing lab belt. The full recorded packet replay preserved the lab belt and created zero ghosts on the candidate with modeled occupancy. Validation passed 183 Lua cases and 866 fast cases with one skip. Native verification requires a fresh matched disposable mod comparison and a compatible checkpoint reload.
