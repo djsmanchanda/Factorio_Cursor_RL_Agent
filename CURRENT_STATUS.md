@@ -1289,3 +1289,7 @@ The first exhausted dedicated belt search in a selected lab operation now retain
 ## 2026-12-11 01:32 IST — Atomic belt direction preflight
 
 Atomic layout submissions now check the direction of retained belts, underground belts and splitters before placing ghosts. Wave 41 steam seed 99607 placed 151 ghosts before refusing a west-facing steam belt over a north-facing lab belt. The full recorded packet replay preserved the lab belt and created zero ghosts on the candidate with modeled occupancy. Validation passed 183 Lua cases and 866 fast cases with one skip. Native verification requires a fresh matched disposable mod comparison and a compatible checkpoint reload.
+
+## 2026-12-11 01:51 IST — Atomic preflight verifies the role of underground belts
+
+The executor now checks the input or output role of an existing underground endpoint before an atomic packet can place ghosts. A replay used two actual Wave 41 advanced-circuit plan placements and modeled an incompatible existing endpoint at the input tile. The earlier executor placed one ghost before reporting the mismatch. The corrected executor places zero and accepts the existing input when its role agrees. The focused gate passed 29, the Lua gate 187, and the fast gate 866 with one skip. Native verification requires a matched disposable mod comparison.

@@ -204,6 +204,16 @@ local function placement_direction_error(entity, direction)
   return nil
 end
 
+local function underground_role_error(entity, expected)
+  if not expected then return nil end
+  local ok, actual = pcall(function() return entity.belt_to_ground_type end)
+  if not ok then return "underground_type_read_failed" end
+  if actual ~= expected then
+    return "underground_type_mismatch:expected=" .. expected .. ",actual=" .. tostring(actual)
+  end
+  return nil
+end
+
 local function atomic_placement_blocked(surface, force, action, removals)
   local direction = action.direction and defines.direction[action.direction] or nil
   local position = placement_position(action, direction)
@@ -212,9 +222,10 @@ local function atomic_placement_blocked(surface, force, action, removals)
   if existing then
     local prototype = prototypes.entity[action.entity]
     local kind = prototype and prototype.type
-    -- Exact position is idempotent only when the retained belt runs the right way.
+    -- Reuse requires a compatible direction and, for underground belts, endpoint role.
     if not removals[existing] and (kind == "transport-belt" or kind == "underground-belt" or kind == "splitter") then
       local mismatch = placement_direction_error(existing, direction)
+        or underground_role_error(existing, action.underground_type)
       if mismatch then return true, mismatch end
     end
     return false
@@ -408,14 +419,8 @@ local function configuration_error(entity, action, direction)
     if not ok then return "mirroring_read_failed" end
     if actual ~= action.mirroring then return "mirroring_mismatch" end
   end
-  if action.underground_type then
-    local ok, actual = pcall(function() return entity.belt_to_ground_type end)
-    if not ok then return "underground_type_read_failed" end
-    if actual ~= action.underground_type then
-      return "underground_type_mismatch:expected=" .. action.underground_type
-        .. ",actual=" .. tostring(actual)
-    end
-  end
+  local role_error = underground_role_error(entity, action.underground_type)
+  if role_error then return role_error end
   if action.recipe then
     local actual, read_error = recipe_name(entity)
     if read_error then return read_error end
