@@ -12933,7 +12933,7 @@ def ensure_produced(
                     code="temporary_mall_batch",
                     state="supply_wait",
                     details={"item": item, "target": max(1, stock_target),
-                             **({"slot_claim": rejected_slot} if rejected_slot else {})},
+                             **({"standing_slot_claim": rejected_slot} if rejected_slot else {})},
                 )
         if temporary_precore:
             temporary_target = _rationed_mall_spare_target(

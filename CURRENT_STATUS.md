@@ -1293,3 +1293,7 @@ Wave 40 oil-grace seed 99605 stopped ten blue-science attempts at the same plast
 ## 2026-12-11 01:42 IST — Finite mall fallback retains the standing-cell bill
 
 When an eligible permanent mall cell lacks allocatable materials and a finite loan starts, the operation now includes the rejected cell bill, the stock used by the gate and other project holders. The existing shortage consumer can request the missing hardware while the finite batch proceeds. Wave 41 seed 99602 demonstrated the loss of this fact when producing underground belts. Offline cases cover a modeled material shortage on the same held stock and a case without a legal site. The focused suite passed 79 cases and the fast gate passed 869 with one skip. Native verification requires a fresh frozen Python runner.
+
+## 2026-12-11 01:47 IST — Standing mall hardware demand during a finite loan
+
+The operations runner uses a rejected permanent-cell claim to request hardware. It keeps the immediate bill and construction packet of the active loan at their recorded values. The Wave 41 seed 99602 decision 218 replay offers AM1 and passive provider chest production at network targets of two while retaining the underground belt loan. The replay used the saved history and stock, a compact board, the later retained recipe catalog and modeled one-item requirements. The focused gate passed 79 and the fast gate passed 869 with one skip. Native verification requires a disposable Python freeze.

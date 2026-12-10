@@ -351,7 +351,7 @@ def test_core_wait_after_real_loan_transition_requires_reobservation(monkeypatch
 def test_post_ac_loan_reports_rejected_standing_cell_bill(monkeypatch, tmp_path, legal_site):
     from orchestrator import mall_construction
     from orchestrator.material_reservations import MaterialReservationLedger
-    from training.laya_ops_runner import shortage_levels, shortages
+    from training.laya_ops_runner import blocker_items, construction_packets, shortage_levels, shortages, with_economics
 
     item = "underground-belt"
     assembler = "assembling-machine-1"
@@ -403,10 +403,18 @@ def test_post_ac_loan_reports_rejected_standing_cell_bill(monkeypatch, tmp_path,
     assert wait.value.code == "temporary_mall_batch"
     assert loans == [(item, 2)]
     assert ledger.path.read_bytes() == before
-    result = {"operation": "produce", "params": {"item": item}, "ok": False,
+    request = {"item": item, "stock_target": 2}
+    result = {"operation": "produce", "params": request, "ok": False,
               "code": wait.value.code, "details": wait.value.details}
+    option = {"option_id": f"op.produce.{item}", "family": "produce", "product": item,
+              "need_id": f"stock:{item}", "params": request, "features": {}}
+    menu = {"options": [option], "needs": []}
+    with_economics(menu, [result], {})
+    assert not option["features"]["bill_known"]
+    assert construction_packets(menu, [result], {}) == {}
+    assert blocker_items(result) == [item]
     if legal_site:
-        assert result["details"]["slot_claim"] == {
+        assert result["details"]["standing_slot_claim"] == {
             "owner": "paired_mall_underground-belt",
             "required": {assembler: 1, provider: 1},
             "available": {assembler: 0, provider: 0},
@@ -419,5 +427,5 @@ def test_post_ac_loan_reports_rejected_standing_cell_bill(monkeypatch, tmp_path,
         assert shortages([result]) == {assembler: 1, provider: 1}
         assert shortage_levels([result]) == {assembler: 2, provider: 2}
     else:
-        assert "slot_claim" not in result["details"]
+        assert "standing_slot_claim" not in result["details"]
         assert shortages([result]) == {}
