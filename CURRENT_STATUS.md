@@ -1289,3 +1289,7 @@ The first exhausted dedicated belt search in a selected lab operation now retain
 ## 2026-12-11 00:19 IST — Recheck off-patch plastic outlet power on the Wave 40 base
 
 Wave 40 oil-grace seed 99605 stopped ten blue-science attempts at the same plastic source and 49 blocked pole sites seen earlier. Its persisted source manifest is identical to Wave 39 treatment seed 99605. The off-patch substation fix is now verified on the Wave 40 shared control, with 51 focused cases and 867 fast cases passing, plus one fast skip. A matched disposable Python cohort must still verify legal placement, connected power and material delivery to the advanced-circuit consumer.
+
+## 2026-12-11 01:42 IST — Finite mall fallback retains the standing-cell bill
+
+When an eligible permanent mall cell lacks allocatable materials and a finite loan starts, the operation now includes the rejected cell bill, the stock used by the gate and other project holders. The existing shortage consumer can request the missing hardware while the finite batch proceeds. Wave 41 seed 99602 demonstrated the loss of this fact when producing underground belts. Offline cases cover a modeled material shortage on the same held stock and a case without a legal site. The focused suite passed 79 cases and the fast gate passed 869 with one skip. Native verification requires a fresh frozen Python runner.

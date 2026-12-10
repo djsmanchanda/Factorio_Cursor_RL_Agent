@@ -12922,16 +12922,18 @@ def ensure_produced(
             and _is_post_ac_finite_batch_item(client, surface, force, item, census=census)
         )
         if temporary_mall or temporary_precore or post_ac_finite:
+            rejected_slot: dict[str, object] = {}
             if _rationed_mall_batch(
                 client, bridge, surface, force, item, max(1, stock_target),
-                reference_point, emit, force_temporary=temporary_mall,
+                reference_point, emit, force_temporary=temporary_mall, rejected_slot=rejected_slot,
                 **({"post_ac_fallback": True, "census": census} if post_ac_finite else {}),
             ):
                 raise ProductionPrerequisiteDeferred(
                     f"{item} is being made as a temporary bootstrap mall batch",
                     code="temporary_mall_batch",
                     state="supply_wait",
-                    details={"item": item, "target": max(1, stock_target)},
+                    details={"item": item, "target": max(1, stock_target),
+                             **({"slot_claim": rejected_slot} if rejected_slot else {})},
                 )
         if temporary_precore:
             temporary_target = _rationed_mall_spare_target(
@@ -13351,7 +13353,7 @@ def _drain_aware_pop_due(
 
 def _bootstrap_demand_cell_affordable(
     client: RconClient, surface: str, force: str, item: str, target: int,
-    reference_point: Point, *, strict_unreserved: bool = False,
+    reference_point: Point, *, strict_unreserved: bool = False, rejected_slot: dict[str, object] | None = None,
 ) -> tuple[bool, dict[str, int]]:
     """Whether one more shared-output cell can be funded without stealing."""
     independent_mall = _independent_mall_ready(client, surface, force)
@@ -13423,15 +13425,13 @@ def _bootstrap_demand_cell_affordable(
             include_substation=True,
         )
     stock = _transferable_or_available_stock(client, surface, force)
-    if _MATERIAL_RESERVATION_LEDGER is not None:
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    owner = _material_project_id(item)
+    if ledger is not None:
         available = (
-            _MATERIAL_RESERVATION_LEDGER.preview_allocatable_stock(
-                stock, claimant=_material_project_id(item),
-            )
+            ledger.preview_allocatable_stock(stock, claimant=owner)
             if strict_unreserved else
-            _MATERIAL_RESERVATION_LEDGER.allocatable_stock(
-                stock, claimant=_material_project_id(item),
-            )
+            ledger.allocatable_stock(stock, claimant=owner)
         )
     else:
         available = stock
@@ -13459,6 +13459,20 @@ def _bootstrap_demand_cell_affordable(
                 flowed.add(ingredient)
         for ingredient in flowed:
             del shortage[ingredient]
+    if shortage and rejected_slot is not None:
+        rejected_slot.update(
+            owner=owner,
+            required=shortage,
+            available={name: int(available.get(name, 0)) for name in shortage},
+            stock_at={name: int(stock.get(name, 0)) for name in shortage},
+            reserved_by={
+                project.project_id: {name: project.reserved[name] for name in shortage
+                                     if project.reserved.get(name, 0) > 0}
+                for project in (ledger.projects.values() if ledger else ())
+                if ledger._active(project) and project.project_id != owner
+                and any(project.reserved.get(name, 0) > 0 for name in shortage)
+            },
+        )
     return not shortage, shortage
 
 
@@ -13606,6 +13620,7 @@ def _rationed_mall_batch(
     item: str, target: int, reference_point: Point,
     emit: Callable[[str], None], *, force_temporary: bool = False, reuse_only: bool = False,
     post_ac_fallback: bool = False, census: _StandingProducerCensus | None = None,
+    rejected_slot: dict[str, object] | None = None,
 ) -> bool:
     """Make a finite construction batch in a borrowed cell when necessary.
 
@@ -13616,6 +13631,8 @@ def _rationed_mall_batch(
     opening starter already has enough belts for its first craft.
     ``reuse_only`` exposes the same loan/vacancy machinery as an explicit
     finite operation; it never chooses new demand-owned cell admission.
+    ``rejected_slot`` retains the hardware bill when a funded loan can proceed
+    but a permanent cell cannot.
     """
     pipe_batch = item == "pipe" and _pipe_is_temporary_batch(
         client, surface, force,
@@ -13830,7 +13847,7 @@ def _rationed_mall_batch(
                     },
                 )
             return True
-    slot_claim = None
+    slot_claim = rejected_slot if rejected_slot is not None else {}
     own_loan = any(loan.target_item == item for loan in active)
     if post_ac_fallback and not own_loan:
         for tier in live_base.ASSEMBLER_TIERS:
@@ -13841,7 +13858,7 @@ def _rationed_mall_batch(
                 return False
         affordable, shortage = _bootstrap_demand_cell_affordable(
             client, surface, force, item, target, reference_point,
-            strict_unreserved=True,
+            strict_unreserved=True, rejected_slot=slot_claim,
         )
         if affordable:
             return False
@@ -13862,6 +13879,7 @@ def _rationed_mall_batch(
             return False
         affordable, shortage = _bootstrap_demand_cell_affordable(
             client, surface, force, item, target, reference_point,
+            rejected_slot=slot_claim,
         )
         if affordable:
             _BOOTSTRAP_SHARED_PROVIDER_ITEMS.add(item)
@@ -13873,26 +13891,6 @@ def _rationed_mall_batch(
             )
             return False
         if shortage:
-            # Preserve the rejected claim as a bill, even when borrowing also
-            # fails. Its allocatable stock can be zero while network stock is
-            # reserved for other projects; callers need both to request output.
-            claim_stock = _transferable_or_available_stock(client, surface, force)
-            owner = _material_project_id(item)
-            ledger = _MATERIAL_RESERVATION_LEDGER
-            available = ledger.allocatable_stock(claim_stock, claimant=owner) if ledger else claim_stock
-            slot_claim = {
-                "owner": owner,
-                "required": dict(shortage),
-                "available": {name: int(available.get(name, 0)) for name in shortage},
-                "stock_at": {name: int(claim_stock.get(name, 0)) for name in shortage},
-                "reserved_by": {
-                    project.project_id: {name: project.reserved[name] for name in shortage
-                                         if project.reserved.get(name, 0) > 0}
-                    for project in (ledger.projects.values() if ledger else ())
-                    if ledger._active(project) and project.project_id != owner
-                    and any(project.reserved.get(name, 0) > 0 for name in shortage)
-                },
-            }
             emit(
                 f"  BOOTSTRAP MALL CAPACITY WAIT: {item} cannot claim another "
                 "slot without consuming reserved "
