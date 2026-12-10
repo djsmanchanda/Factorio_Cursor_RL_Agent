@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from orchestrator import autonomous_builder as builder, construction_coverage as coverage, science_feedstocks, stage_transport
+from orchestrator.material_reservations import CompactCellClaim, MaterialReservationLedger
 from planners import smelter_block
 from planners.plan_validation import actions, entity_footprint_tiles, occupied_tile_indices, validate_no_collisions
 
@@ -88,6 +89,78 @@ def steel_world(tmp_path, monkeypatch):
 def promote(world, site=None):
     with builder.selecting_steel_site(site):
         return builder._promote_compact_steel(world.client, world.bridge, "nauvis", "player", MALL, lambda _: None)
+
+
+@pytest.mark.parametrize(
+    ("finite", "other_steel", "builds"),
+    [(True, 10, True), (False, 10, False), (True, 291, False)],
+    ids=["funded-finite-order", "standing-order", "steel-held-by-other-project"],
+)
+def test_funded_pole_order_can_use_steel_without_promoting_the_seed(
+    monkeypatch, tmp_path, finite, other_steel, builds,
+):
+    # Wave 38 control 99602 d331: a ready compact bill, 293 transferable steel,
+    # no working steel producer, and a blocked 240-candidate district search.
+    item = "medium-electric-pole"
+    spec = {"machine": "assembling-machine-1", "craft_time": 0.5, "product_amount": 1,
+            "ingredients": ("steel-plate", "iron-stick", "copper-cable"), "amounts": (2, 4, 2)}
+    monkeypatch.setitem(builder.LINE_RECIPES, item, spec)
+    stock = {"steel-plate": 293, "iron-stick": 19, "copper-cable": 874, item: 10,
+             "assembling-machine-1": 5, "inserter": 71, "requester-chest": 2, "passive-provider-chest": 3}
+    monkeypatch.setattr(builder.live_base, "transferable_items", lambda *_: stock)
+    ledger = MaterialReservationLedger(tmp_path / "script-output", episode_id="pole-order",
+                                       surface="nauvis", force="player")
+    ledger.declare("other_project", {"steel-plate": other_steel}, stock, priority=110)
+    claim = CompactCellClaim(((38, 44), "left"), False)
+    project = ledger.declare(
+        "paired_mall_medium-electric-pole",
+        {"assembling-machine-1": 1, "inserter": 2, "requester-chest": 1, "passive-provider-chest": 1,
+         "steel-plate": 2, "iron-stick": 4, "copper-cable": 2},
+        stock, target_item=item, priority=100, compact_cell=claim,
+    )
+    assert project.state == "ready"
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    monkeypatch.setattr(builder, "_reserve_compact_mall_project", lambda *_, **_kw: project)
+    monkeypatch.setattr(builder, "_plan_line", lambda *_, **_kw: builder._LinePlan(
+        existing=None, spec=spec, production_target=13, mall_storage_limit=13,
+        fill_provider=False, mall_request_multiplier=None, demand=0.0, saturated=False,
+        promoted_count=None, promote_to_line=False, at_size=False,
+    ))
+    monkeypatch.setattr(builder, "_has_producer", lambda *args: args[-1] != "steel-plate")
+    for name in ("_ensure_chemical_ladder_predecessor", "_is_pre_core_temporary_mall_item",
+                 "_is_post_ac_finite_batch_item", "_service_bootstrap_loan", "_reclaim_starved_standing_cell",
+                 "_refresh_mall_cell", "_startup_mall_item_cap", "_quad_bootstrap_mall_enabled"):
+        monkeypatch.setattr(builder, name, lambda *_, **_kw: None)
+    monkeypatch.setattr(builder, "_rationed_mall_wip_gap", lambda *_: 0)
+    monkeypatch.setattr(builder, "_power_generation_capability_started", lambda *_: True)
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
+    monkeypatch.setattr("orchestrator.mall_construction.resume_managed_paired_mall", lambda *_: None)
+    monkeypatch.setattr("orchestrator.mall_construction.resume_for_item", lambda *_: None)
+
+    def blocked_district(*_):
+        raise builder.StuckError("steel district site rejected", code="infrastructure_collision", details={
+            "plan": "steel_district", "site_search": {"candidate_count": 240},
+        })
+
+    monkeypatch.setattr(builder, "_promote_compact_steel", blocked_district)
+    placements = []
+
+    def compact_build(_c, _b, _s, _f, recipe, sources, *_args, **kwargs):
+        placements.append((recipe, sources, kwargs["reservation_owner"], kwargs["stock_gate_target"]))
+
+    monkeypatch.setattr(builder, "build_compact_mall_stage", compact_build)
+    client = SimpleNamespace(command=lambda *_: pytest.fail("unexpected native read"))
+    logs = []
+    args = (client, object(), "nauvis", "player", item, MALL, logs.append)
+    if builds:
+        builder.produce_to_demand(*args, stock_target=13, finite=finite)
+        assert placements == [(item, {}, project.project_id, 13)]
+    else:
+        with pytest.raises(builder.StuckError) as refused:
+            builder.produce_to_demand(*args, stock_target=13, finite=finite)
+        assert refused.value.details["site_search"]["candidate_count"] == 240
+        assert not placements
+    assert ledger.projects["other_project"].reserved["steel-plate"] == other_steel
 
 
 def plan(world, site=None, search=None):
