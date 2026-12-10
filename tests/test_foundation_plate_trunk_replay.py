@@ -11,6 +11,7 @@ from orchestrator import live_base, science_feedstocks
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
 from orchestrator.checkpoint_milestones import FactorySnapshot, _foundation_ready
 from orchestrator.operation_session import boundary_facts
+from orchestrator.stage_transport import shared_consumer_placements
 from orchestrator.work_state import WorkStateSignal
 from planners.plan_validation import actions, validate_build_plan
 from planners.smelter_block import (
@@ -445,3 +446,56 @@ def test_existing_unserved_smelter_defers_without_duplicating_mining(monkeypatch
             object(), object(), SURFACE, FORCE, "iron-plate", (0.0, 0.0), lambda _: None,
         )
     assert deferred.value.state == "supply_wait"
+
+
+def test_capacity_does_not_bind_a_tier_that_cannot_raise_belt_capped_output():
+    # Wave 27 decision 222: 24 drills feed 15.6 ore/s into 24 furnaces on one 15/s belt.
+    capped = capacity.capacity_fact("iron-plate", 24, 15.6, 24, belt_rate=15)
+    assert capped["ore_exceeds_smelting"] and capped["output_belt_saturated"]
+    assert capped["plate_per_second"] == 15 and capped["smelter_only_target"] is None
+    assert capacity.capacity_fact("iron-plate", 24, 15.6, 18, belt_rate=15)["smelter_only_target"] == 24
+    assert capacity.capacity_fact("iron-plate", 24, 20.0, 24, belt_rate=30)["smelter_only_target"] == 30
+
+
+def test_w27_belt_capped_iron_refinery_defers_instead_of_widening_through_paid_branch(world, monkeypatch):
+    item, origin = "iron-plate", (95., 8.)
+    geometry = {"origin_x": origin[0], "origin_y": origin[1], "variant": "basic"}
+    world.foundation(item, origin, owned=True)
+    for previous, tier in ((6, 12), (12, 18), (18, 24)):
+        world.sync(generate_managed_refinery_extension_plan(item, previous, tier, origin_x=origin[0],
+                                                            origin_y=origin[1], current_variant="basic"))
+    world.ledger.update_replacement(item, replacement_provider=refinery_interfaces(24, **geometry).provider,
+                                    replacement_furnaces=24,
+                                    replacement_actions=tuple(actions(generate_managed_refinery_plan(item, 24, **geometry))))
+    # The frozen row: opened at tier 6, its first paid branch feeds gears at splitter (149.5, 21.0).
+    row = {"origin": list(origin), "variant": "basic", "vertical_mirror": False, "source_tier": 6,
+           "belt_type": "transport-belt", "priority_trunk": [148.5, 20.5, "east"],
+           "consumer_ports": {"iron-gear-wheel": {
+               "destination": None, "output_priority": "left", "port": [150.5, 21.5, "south"], "rate": 6.0,
+               "splitter_position": [149.5, 21.0], "trunk_continuation": [151.5, 20.5, "east"]}}}
+    path = trunks._path(world.bridge, SURFACE, FORCE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    trunks._save(path, EPISODE, SURFACE, FORCE, {item: row})
+    world.sync({"phases": [{"name": "w27", "actions": shared_consumer_placements(row, row["consumer_ports"]["iron-gear-wheel"])}]})
+    monkeypatch.setattr(capacity, "connected_ore", lambda _c, _s, _f, req: {i: (24, 15.6) for i in req})
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_post_plastic_extraction_growth", lambda *_: False)
+    monkeypatch.setattr(builder, "_essential_belt_type", lambda *_: "transport-belt")
+    monkeypatch.setattr(live_base, "direct_plate_starter", lambda *_: None)
+    monkeypatch.setattr(builder, "plan_local_extraction", lambda *_a, **_k: pytest.fail("mine planning ran"))
+    before = len(world.sent)
+    with pytest.raises(WorkStateSignal) as deferred:
+        builder.build_mining_stage(world.client, world.bridge, SURFACE, FORCE, item, (0, 0),
+                                   lambda _: None, expand=True)
+    assert deferred.value.code == "refinery_capacity_limit"
+    assert deferred.value.details["output_belt_saturated"] is True
+    assert world.ledger.load(item).refinery_growth_target is None
+    assert len(world.sent) == before
+    assert world.placed[(149.5, 21.0)]["entity"] == "splitter"
+
+    state = capacity.committed_refinery(world.ledger.load(item))
+    outlet, _ = capacity.output_belts(world.client, SURFACE, FORCE, state)
+    world.placed[outlet] = {**world.placed[outlet], "entity": "fast-transport-belt"}
+    upgraded = capacity.capacity_observations(world.client, SURFACE, FORCE, {item: state})[item]
+    assert upgraded["output_belt_saturated"] is None
+    assert upgraded["smelter_only_target"] == 30
