@@ -470,6 +470,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   build progress, changed or unknown budget, or after 7,200 ticks. No slots are freed,
   no menu entries removed, and material reservations do not establish admission.
   Check actual refusals, productive alternatives and lab deliveries, not just weights.
+- `ops-science-flow-trace`: on a dry first-craft handoff, sample verified upstream
+  producers, competing provider and directed belt segments together. Sparse samples
+  are not proof of disconnection. Use this as the **control** for
+  `ops-provider-cap-before-power`: same trace, but set the unit-guarded inventory
+  bar on a verified installed tap before power repair can yield to the mall. Keep the
+  power wait and require independent physical delivery. Check the actual bar and
+  downstream flow; an inventory bar restricts slots, not the total rate of withdrawals.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
