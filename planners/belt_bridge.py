@@ -430,13 +430,15 @@ def plan_belt_route(
     allow_source_turn: bool = False,
     allow_destination_turn: bool = False,
     fresh_route_bounds: tuple[int, int, int, int] | None = None,
+    prefer_surface: bool = False,
 ) -> RoutePlan | RouteFailure:
     """Plan one legal belt route with surface and underground graph edges.
 
     The search never overlays tunnels onto a chosen route. Underground pairs
     are bounded, straight crossover edges whose endpoints are checked before
     entering the queue. A second occupancy snapshot can invalidate the entire
-    result before any action is returned to the caller.
+    result before any action is returned to the caller. ``prefer_surface``
+    reprices only newly constructed pairs, never existing owned tunnels.
     """
     if belt_type not in UNDERGROUND_REACH:
         return RouteFailure(
@@ -456,6 +458,10 @@ def plan_belt_route(
             f"underground reach must be a finite positive integer, got {underground_reach!r}",
         )
     live_reach = int(underground_reach)
+    tunnel_cost = _TYPED_UNDERGROUND_COST
+    if prefer_surface:
+        # Allow a four-corner detour around a crossing, out and back by one reach.
+        tunnel_cost += 4 * _TYPED_ROUTE_TURN_COST + 2 * live_reach
     if source_heading not in _FACING_TO_VECTOR or destination_heading not in _FACING_TO_VECTOR:
         return RouteFailure(
             "invalid_heading",
@@ -827,7 +833,7 @@ def plan_belt_route(
             if max_actions is not None and action_count > max_actions:
                 action_pruned = True
                 continue
-            cost = label.cost + span + 1 + _TYPED_UNDERGROUND_COST
+            cost = label.cost + span + 1 + tunnel_cost
             segment_tiles = tuple(
                 _advance(label.tile, tunnel_direction, distance)
                 for distance in range(span + 1)

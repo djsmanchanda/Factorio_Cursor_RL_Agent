@@ -1044,7 +1044,7 @@ rcon.print(helpers.table_to_json({reason='verified',crafts=crafts,working=workin
 """
 
 
-_FLOW_READBACK = """
+_FLOW_ENTITIES = """
 local s=game.surfaces.nauvis
 local statuses={}
 for name,id in pairs(defines.entity_status) do statuses[id]=name end
@@ -1082,7 +1082,9 @@ local function arm(p)
   if h and h.valid_for_read then result.held={item=h.name,count=h.count} end
   return result
 end
-local result={machines={},sources={},outlets={}}
+"""
+
+_FLOW_ROW = """local result={machines={},sources={},outlets={}}
 for item,p in pairs(q.sources) do result.sources[item]=endpoint(p,item) end
 for consumer,p in pairs(q.ports) do result.outlets[consumer]=endpoint(p,q.item) end
 for _,m in ipairs(q.machines) do
@@ -1112,7 +1114,75 @@ for _,m in ipairs(q.machines) do
   end
   table.insert(result.machines,out)
 end
-rcon.print(helpers.table_to_json(result))
+"""
+
+_FLOW_READBACK = _FLOW_ENTITIES + _FLOW_ROW + "rcon.print(helpers.table_to_json(result))\n"
+
+# One tick for all traced producers, their competing outlets and both sides of
+# the handoff. Empty samples describe stock at that tick, not a broken route.
+_FLOW_TRACE = _FLOW_ENTITIES + """
+local function trace(q)
+""" + _FLOW_ROW + """
+  for i,m in ipairs(result.machines) do
+    local e=entity(m.position,'assembling-machine')
+    if not e or e.name~=q.machines[i].name or e.to_be_deconstructed() or not m.crafts then
+      return {state='unverified'}
+    end
+    m.unit=e.unit_number
+  end
+  local function sample(a)
+    local e=entity(a.position,a.entity)
+    if not e or e.name~=a.entity or e.to_be_deconstructed() or e.direction~=defines.direction[a.direction]
+       or (a.underground_type and e.belt_to_ground_type~=a.underground_type) then
+      return {index=a.index,position=a.position,status='unverified'}
+    end
+    a.unit=e.unit_number
+    a.status=status(e)
+    if e.type=='splitter' then a.priority=e.splitter_output_priority end
+    a.items=0
+    a.other_items=0
+    for lane=1,e.get_max_transport_line_index() do
+      for _,stack in pairs(e.get_transport_line(lane).get_contents()) do
+        if stack.name==q.item then a.items=a.items+stack.count else a.other_items=a.other_items+stack.count end
+      end
+    end
+    return a
+  end
+  for _,key in ipairs({'collection','delivery'}) do
+    result[key]={}
+    for i,a in ipairs(q[key]) do result[key][i]=sample(a) end
+  end
+  if q.provider then
+    local p=q.provider
+    local a=entity(p.arm,'inserter')
+    local chest=entity(p.chest,'logistic-container')
+    result.provider={pickup=p.pickup,target=p.target,recorded_unit=p.unit,
+                     inserter={position=p.arm,status=a and 'unverified' or 'missing'},
+                     chest={position=p.chest,status=chest and 'unverified' or 'missing'}}
+    if a and a.name=='inserter' and not a.to_be_deconstructed() and a.direction==defines.direction[p.direction] then
+      local hand=arm(p.arm)
+      hand.unit=a.unit_number
+      hand.pickup_position=a.pickup_position
+      hand.drop_position=a.drop_position
+      result.provider.inserter=hand
+    end
+    if chest and chest.name=='passive-provider-chest' and not chest.to_be_deconstructed()
+       and (not p.unit or chest.unit_number==p.unit) then
+      local inv=chest.get_inventory(defines.inventory.chest)
+      local stock=endpoint(p.chest,q.item)
+      stock.unit=chest.unit_number
+      stock.inventory_slots=#inv
+      if inv.supports_bar() then stock.inventory_bar=inv.get_bar() end
+      result.provider.chest=stock
+    end
+  end
+  result.tick=game.tick
+  result.state='sampled'
+  return result
+end
+local traces={}
+for part,q in pairs(probes) do traces[part]=trace(q) end
+rcon.print(helpers.table_to_json(traces))
 """
 
 
@@ -1120,10 +1190,12 @@ def _lua_payload(value):
     return "helpers.json_to_table(" + live_base.lua_string(json.dumps(value, separators=(",", ":"))) + ")"
 
 
-def _observe_flow(session, row, item, targets):
-    """Survey the actual delivery ends of the verified graph, in bounded batches."""
+def _flow_machines(row, item, targets, *, limit=None):
     machines = {t["p"]: {"position": t["p"], "inlets": {}, "outputs": []}
                 for t in targets if t.get("recipe") == item}
+    if limit is not None:
+        points = list(machines)
+        machines = {points[i]: machines[points[i]] for i in _sample_indices(len(points), limit)}
     # Walk each planned inlet backwards to its owned source. The graph already
     # disallows overlap and has verified all planned paths and inserter ends.
     upstream = {t["p"]: [tuple(p) for p in t.get("up", ())]
@@ -1152,8 +1224,13 @@ def _observe_flow(session, row, item, targets):
         # The native readback still counts each ingredient independently.
         for ingredient in ingredients:
             machines[t["drop"]]["inlets"][ingredient] = t
+    return list(machines.values())
+
+
+def _observe_flow(session, row, item, targets):
+    """Survey the actual delivery ends of the verified graph, in bounded batches."""
     result = {"machines": [], "sources": {}, "outlets": {}}
-    rows = list(machines.values())
+    rows = _flow_machines(row, item, targets)
     for offset in range(0, len(rows), 24):
         payload = {"item": item, "machines": rows[offset:offset + 24],
                    "sources": {k: p[:2] for k, p in row["sources"].items()},
@@ -1165,6 +1242,110 @@ def _observe_flow(session, row, item, targets):
         for key in ("sources", "outlets"):
             result[key].update(proof[key] or {})
     return result
+
+
+def _sample_indices(size, limit):
+    if size <= limit:
+        return range(size)
+    return [i * (size - 1) // (limit - 1) for i in range(limit)]
+
+
+def _trace_segment(targets, start, end, limit):
+    """Walk only directed belt edges, including underground pairs and mixed-lane joins."""
+    onward, todo = {end: None}, [end]
+    for pos in todo:
+        if pos == start:
+            break
+        belt = targets.get(pos, {})
+        for prev in ([belt["peer"]] if belt.get("u") == "output" else belt.get("up", ())):
+            if prev not in onward:
+                onward[prev] = pos
+                todo.append(prev)
+    if start not in onward:
+        raise ValueError("No owned delivery path to sampled pickup")
+    path = []
+    while start is not None:
+        path.append(targets[start])
+        start = onward[start]
+    # Keep the nearest diverging splitters even on a long collection trunk.
+    taps = [i for i, t in enumerate(path) if t["n"] == "splitter"][-(limit - 2):]
+    indices = sorted(set(taps).union(_sample_indices(len(path), limit - len(taps))))
+    return [{"index": i, "position": path[i]["p"], "entity": path[i]["n"], "direction": path[i]["d"],
+             **({"underground_type": path[i]["u"]} if "u" in path[i] else {})}
+            for i in indices]
+
+
+def _dry_pickup(flow, part, delivery):
+    for machine in flow["machines"]:
+        inlet = (machine.get("inlets") or {}).get(part)
+        if (not inlet or not inlet["missing"] or inlet["belt"].get("items") != 0
+                or inlet["inserter"].get("held")):
+            continue
+        arm = delivery[tuple(inlet["inserter"]["position"])]
+        if arm["drop"] == tuple(machine["position"]) and arm["pick"] == tuple(inlet["belt"]["position"]):
+            return arm["pick"]
+    return None
+
+
+def _trace_delivery(session, item, row, flow, dry, checked):
+    """Sample one hop of this invocation's verified sources, never a nearby or draft row."""
+    sources = {part: source for (part, consumer, _), (source, proof) in checked.items()
+               if consumer == item and part in dry and proof["reason"] == "verified"}
+    traced = {part: {"state": "unverified"} for part in sources}
+    if not sources:
+        return traced
+    try:
+        delivery = {t["p"]: t for t in _hardware(row, item)}
+        probes = {}
+        # At most three ingredients, four assemblers and six outlets per producer,
+        # independent of total machine count, branch count or distance.
+        for part, source in sources.items():
+            port = row["sources"][part]
+            if (source["ports"].get(item) != port or flow["sources"][part]["position"] != port[:2]
+                    or not all(p["ack"] for p in source["packets"])):
+                continue
+            pickup = _dry_pickup(flow, part, delivery)
+            if pickup is None:
+                continue
+            targets = _hardware(source, part)
+            collection = {t["p"]: t for t in targets}
+            outlet = tuple(port[:2])
+            delivery[outlet] = collection[outlet]
+            sample = _flow_machines(source, part, targets, limit=4)
+            for machine in sample:
+                machine["name"] = collection[machine["position"]]["n"]
+            ports = sorted(source["ports"], key=lambda k: (k != item, k != LOGISTIC_CONSUMER, k))[:6]
+            probes[part] = {
+                "item": part, "machines": sample,
+                "sources": {k: v[:2] for k, v in source["sources"].items()},
+                "ports": {k: source["ports"][k][:2] for k in ports},
+                "collection": _trace_segment(collection, sample[0]["outputs"][0]["drop"], outlet, 6),
+                "delivery": _trace_segment(delivery, outlet, pickup, 8),
+            }
+            if LOGISTIC_CONSUMER in ports or "logistic_side" in source:
+                pickup, arm, chest, direction = _logistic_geometry(source, source.get("logistic_side"))
+                probes[part]["provider"] = {"pickup": pickup, "arm": arm, "chest": chest,
+                                            "direction": direction, "target": source.get("logistic_target"),
+                                            "unit": source.get("logistic_delivery_unit")}
+        if probes:
+            data = live_base._diagnostic_json(live_base.run_silent_command(
+                session.client, "local probes=" + _lua_payload(probes) + ";" + " ".join(_FLOW_TRACE.splitlines()),
+            ))
+            for part, probe in probes.items():
+                result = data[part]
+                if (result["state"] == "sampled" and type(result["tick"]) is int and result["tick"] >= 0
+                        and all([v["position"] for v in result[k]] == [list(v["position"]) for v in probe[k]]
+                                for k in ("machines", "collection", "delivery"))
+                        and set(result["outlets"]) == set(probe["ports"])
+                        and set(result["sources"]) == set(probe["sources"])):
+                    source = sources[part]
+                    traced[part] = {**result, "consumer": item, "origin": source["origin"],
+                                    "machine_count": sum(p["count"] for p in source["packets"]),
+                                    "outlet_count": len(source["ports"])}
+    except (OSError, RuntimeError, ValueError, KeyError, IndexError, TypeError):
+        # An optional read cannot discard the original flow or change the wait.
+        pass
+    return traced
 
 
 def _observe(session, row, item):
@@ -1663,9 +1844,23 @@ def _provider_tap(session, item, row, record):
         _wait("dedicated_science_readback_required", item, "constructing", owner=owner,
               pickup=pickup, drop=chest, inserter_found=inserter["found"], provider_found=provider["found"],
               observed_pickup=inserter.get("pickup_position"), observed_drop=inserter.get("drop_position"))
-    if inserter["status"] in {"no_power", "low_power"}:
+    needs_power = inserter["status"] in {"no_power", "low_power"}
+    # A power extension yields the operation and the mall may take over permanently.
+    # Bound this verified pickup first, without treating its bar as delivered stock.
+    if needs_power and getattr(session, "provider_cap_before_power_enabled", False) is True:
+        if (type(provider["unit"]) is not int or provider["unit"] <= 0
+                or any(e.get("deconstructing") is not False for e in (inserter, provider))
+                or row.get("logistic_delivery_unit", provider["unit"]) != provider["unit"]):
+            _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
+        _configure_provider(session, item, target, limit, owner, chest, provider)
+    if needs_power:
         extend_power(session.client, session.bridge, SURFACE, FORCE, arm, session.emit, reserved_tiles=reserved)
         _wait("dedicated_science_power", item, "power_wait", owner=owner)
+    _configure_provider(session, item, target, limit, owner, chest, provider)
+    return chest
+
+
+def _configure_provider(session, item, target, limit, owner, chest, provider):
     # The layout executor's guarded inventory-limit operation verifies the
     # native slot bar. Only reconfigure if the owned stock target changed.
     cap = {"action_type": "configure_entity", "entity": "passive-provider-chest",
@@ -1682,7 +1877,6 @@ def _provider_tap(session, item, row, record):
                         require_funded=True, max_retries=0)
         if not acknowledged_layout(reply):
             _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
-    return chest
 
 
 def _provider_bar(item, target, slots):
@@ -1938,6 +2132,10 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                                   for ingredient, inlet in (m.get("inlets") or {}).items()
                                   if inlet["missing"] and not inlet["belt"].get("items")
                                   and not inlet["inserter"].get("held")})
+                    if reason == "first_craft" and dry and getattr(session, "science_flow_trace_enabled", False) is True:
+                        upstream = _trace_delivery(session, product, row, flow, dry, checked)
+                        if upstream:
+                            flow = {**flow, "upstream": upstream}
                     session.emit(f"  SCIENCE FLOW: {product} machines={statuses} dry_inlets={dry} "
                                  f"sources={flow.get('sources')} outlets={flow.get('outlets')}")
                 _wait(

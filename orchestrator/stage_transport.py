@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable
 
-from orchestrator import belt_route_evidence, live_base, operation_facts
+from orchestrator import belt_route_evidence, live_base, operation_facts, session_config
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import plan_material_bill
 from orchestrator.parts_mall import MaterialShortage
@@ -1294,6 +1294,45 @@ def _underground_conflicts(spans, occupants, reach):
     return conflicts
 
 
+def _science_belt_alternative_limits(client, surface, owner, reserved_plan, route):
+    """Bill limits for one useful detour, or None to keep the preferred link."""
+    config = session_config.active_session_config()
+    if config is None or not config.science_belt_budget or not route.underground_spans:
+        return None
+
+    from orchestrator.construction_coverage import _owner_construction_stock
+    from planners.research_labs import LAB_GRID_PHASE
+
+    phases = reserved_plan.get("phases", ())
+    # Only these callers supply the actual packet. Other links may carry
+    # hypothetical future lanes or be revalidating a persisted, immutable feed.
+    if not phases or phases[0].get("name") not in {"row", LAB_GRID_PHASE}:
+        return None
+    underground = sum(a["entity"] == "underground-belt" for a in route.actions)
+    if not underground:
+        return None
+    force = reserved_plan.get("force", "player")
+    # Charge all pending ghosts once, then debit only unplaced work below.
+    stock = _owner_construction_stock(client, surface, force, (), owner)
+    if not stock or not stock.get("transport-belt"):
+        return None
+    if phases[0]["name"] == LAB_GRID_PHASE:
+        # Grid extensions carry installed feeders forward in their plan.
+        try:
+            bill = live_base.plan_construction_status(client, surface, force, reserved_plan)["unplaced"]
+        except (RuntimeError, OSError, ValueError):
+            return None
+    else:
+        # The new row and earlier feeds are purchases, not the spatial claims.
+        bill = plan_material_bill({"phases": [p for p in phases if p.get("name") != "other_claims"]})
+    surface_left = stock["transport-belt"] - bill.get("transport-belt", 0)
+    if surface_left <= 0 or underground + bill.get("underground-belt", 0) <= stock.get("underground-belt", 0):
+        return None
+    # Save at least one pair without creating a surface shortage. Unavoidable
+    # crossings can still require supply; the funded submission gate owns that wait.
+    return {"transport-belt": surface_left, "underground-belt": underground - 2}
+
+
 def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan,
                        reserved_tiles=(), max_search_nodes=12000, allow_source_turn=False,
                        allow_destination_turn=False):
@@ -1340,6 +1379,20 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     if discharge:
         occupants.append(Occupant("terrain", frozenset(discharge)))
     reach = live_base.belt_underground_reach(client, "underground-belt")
+
+    def search(occupancy, parameters, attempt):
+        route = plan_belt_route(source, destination, occupancy=occupancy, **parameters)
+        if isinstance(route, RouteFailure) and route.reason == "search_limit":
+            operation_facts.record_first(
+                belt_route_evidence.SEARCH_LIMIT_FACT,
+                lambda: belt_route_evidence.search_limit_fact(
+                    surface, source, destination, attempt, parameters, occupancy, route.detail),
+            )
+        return route
+
+    def in_survey(route):
+        return all(west < x < east and north < y < south for x, y in route.route_tiles)
+
     failure = "no route preserves nearby underground pairs"
     turn_at_source = False
     for attempt in range(1, 4 + int(allow_source_turn)):
@@ -1348,26 +1401,36 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
                           destination_heading=heading, underground_reach=reach, max_search_nodes=max_search_nodes,
                           allow_source_turn=turn_at_source, allow_destination_turn=allow_destination_turn,
                           fresh_route_bounds=(west, north, east, south))
-        route = plan_belt_route(source, destination, occupancy=occupancy, **parameters)
+        route = search(occupancy, parameters, attempt)
         if isinstance(route, RouteFailure):
-            if route.reason == "search_limit":
-                operation_facts.record_first(
-                    belt_route_evidence.SEARCH_LIMIT_FACT,
-                    lambda: belt_route_evidence.search_limit_fact(
-                        surface, source, destination, attempt, parameters, occupancy, route.detail),
-                )
             failure = route.detail
             if allow_source_turn and not turn_at_source:
                 turn_at_source = True
                 continue
             break
-        if any(not (west < x < east and north < y < south) for x, y in route.route_tiles):
+        if not in_survey(route):
             failure = "route leaves surveyed area"
             break
         conflicts = _underground_conflicts(route.underground_spans, occupants, reach)
-        if not conflicts:
-            return list(route.actions)
-        occupants.append(Occupant("terrain", frozenset(conflicts)))
+        if conflicts:
+            occupants.append(Occupant("terrain", frozenset(conflicts)))
+            continue
+        limits = _science_belt_alternative_limits(client, surface, owner, reserved_plan, route)
+        if limits is not None:
+            # One bounded alternative, retaining the validated route on any miss.
+            reranked = {**parameters, "prefer_surface": True, "max_actions": sum(limits.values())}
+            alternative = search(occupancy, reranked, attempt + 1)
+            bill = None
+            if (not isinstance(alternative, RouteFailure) and in_survey(alternative)
+                    and not _underground_conflicts(alternative.underground_spans, occupants, reach)):
+                bill = plan_material_bill({"phases": [{"actions": alternative.actions}]})
+            selected = bool(bill) and all(count <= limits.get(item, 0) for item, count in bill.items())
+            operation_facts.record("science_belt_budget", owner=owner, source=source, destination=destination,
+                                   preferred=plan_material_bill({"phases": [{"actions": route.actions}]}),
+                                   limits=limits, alternative=bill, selected=selected)
+            if selected:
+                return list(alternative.actions)
+        return list(route.actions)
     raise StuckError(
         f"{owner}: {failure}",
         code="dedicated_belt_route_wait",

@@ -70,6 +70,9 @@ class OperationSessionConfig:
     power_shortfall_unlocks_power_district: bool = False
     batch_intermediate_demand: bool = False
     chemical_source_power: bool = False
+    science_belt_budget: bool = False
+    science_flow_trace: bool = False
+    provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The
     # iron line must still have capacity for the district's draw.
     steel_demand_unlocks_promotion: bool = False
