@@ -146,6 +146,7 @@ class Settings:
     ops_sustained_grid_deficit: bool = False
     ops_remote_power_consumers: bool = False
     ops_science_workfront: bool = False
+    ops_science_project_demand: bool = False
     ops_mall_capacity_retry: bool = False
     ops_early_input_capacity: bool = False
     ops_incremental_lab_feeds: bool = False

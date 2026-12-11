@@ -486,6 +486,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   bar on a verified installed tap before power repair can yield to the mall. Keep the
   power wait and require independent physical delivery. Check the actual bar and
   downstream flow; an inventory bar restricts slots, not the total rate of withdrawals.
+- `ops-science-project-demand`: mark an existing `produce` offer as serving a goal
+  when a current goal lab or dedicated science request last reported that item short
+  and its exact owner still has a matching, balanced `supply_wait` deficit. Unrelated
+  decisions do not erase the link. This is goal ancestry, not proof of transferable
+  stock or delivery. It adds no offers and changes no stock targets, reservations,
+  legality checks, weights or exploration. Check funded dispatch, physical lab feeds
+  and native research against the same-code control; watch for displaced science work.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
