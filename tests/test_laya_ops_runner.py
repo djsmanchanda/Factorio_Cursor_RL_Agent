@@ -967,3 +967,59 @@ def test_measurement_only_runner_dispatches_the_observed_power_repair(tmp_path, 
     assert session.calls == [(operation, position)]
     record = json.loads((tmp_path / "decision-states.jsonl").read_text())
     assert record["outcome"]["ok"]
+
+
+def test_grid_deficit_requires_independent_contiguous_samples_and_resets():
+    from training.laya_factory_status import grid_pressure
+
+    def observe(tick, prior, grid='0', **changes):
+        row = {'has_generation': True, 'requested_load_w': 16e6, 'satisfaction': .625, **changes}
+        return grid_pressure({'tick': tick, 'grids': {grid: row}}, prior)
+
+    prior = {}
+    for tick in (100, 100, 1900, 3700):
+        prior = observe(tick, prior)
+    assert prior['0']['samples'] == 3 and not prior['0']['sustained']
+    sustained = observe(3800, prior)
+    assert sustained['0']['sustained'] and sustained['0']['span_ticks'] == 3700
+    for reset in ({'satisfaction': .95}, {'satisfaction': None}, {'requested_load_w': 0}, {'has_generation': False}):
+        assert not observe(3900, sustained, **reset)
+    assert not grid_pressure({}, sustained)
+    assert not observe(3900, sustained, '1')['1']['sustained']
+    assert not observe(5601, sustained)['0']['sustained']
+    assert not observe(3000, sustained)['0']['sustained']
+
+
+def test_sustained_grid_variant_ignores_spikes_but_not_disconnected_drills(tmp_path):
+    from training.laya_clean_runner import Settings
+
+    class World(FakeWorld):
+        runtime = 'disposable_saved_world'
+
+        def query(self):
+            return {**super().query(), 'surface': 'nauvis', 'force': 'player'}
+
+        def _read_observation(self, body):
+            return {'ok': True, 'value': {'tick': self.tick, 'grids': {'0': {
+                'has_generation': True, 'requested_load_w': 20e6,
+                'satisfaction': 1 if self.tick == 1300 else .5}},
+                'machines': {'1': {'unit': 1, 'item': 'iron-plate', 'grid': '0',
+                                   'position': {'x': 2, 'y': 3}, 'status': 'working'}},
+                'remote_consumers': [{'item': 'copper-ore', 'position': {'x': 40, 'y': 50}, 'status': 'no_power'}]}}
+
+    world = World()
+    offers = []
+
+    class Observe(GuidedPolicy):
+        def choose(self, state, menu):
+            bridge, = (o for o in menu['options'] if o['family'] == 'power_bridge')
+            assert bridge['params'] == {'x': 40, 'y': 50}
+            if any(o['family'] == 'bootstrap_steam' for o in menu['options']):
+                offers.append(world.tick)
+            wait = next(o for o in menu['options'] if o['option_id'] == 'wait.300')
+            return {'option_id': 'wait.300', 'need_id': wait['need_id'], 'probability': 1, 'rules': []}
+
+    run(world, Observe(1), journal=tmp_path/'journal.jsonl', decisions=15, measure_ticks=300,
+        seed=1, run_id='pressure', session=FakeSession(),
+        settings=Settings(ops_sustained_grid_deficit=True, ops_remote_power_consumers=True))
+    assert offers == [5200]

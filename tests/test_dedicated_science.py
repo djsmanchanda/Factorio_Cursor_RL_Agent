@@ -695,11 +695,11 @@ def test_dedicated_precursor_growth_requires_owned_repeated_shortage_and_low_cap
     prior = {**facts, "tick": 100}
     owned = {(item, machine, (1.5, 3.5)), (pack, machine, (7.5, 3.5))}
 
-    def menu(previous=prior, acknowledged=owned, current=facts, demand=0.08):
+    def menu(previous=prior, acknowledged=owned, current=facts, demand=0.08, early=False):
         options = {"options": [], "needs": []}
         board = {"targets": {pack: 0.25}, "needs": [
             {"item": pack, "goal_required_per_s": 0.25}, {"item": item, "goal_required_per_s": demand}]}
-        add_dedicated_input_capacity(options, board, current, previous, acknowledged)
+        add_dedicated_input_capacity(options, board, current, previous, acknowledged, require_working=early)
         return options
 
     option, = menu()["options"]
@@ -715,6 +715,12 @@ def test_dedicated_precursor_growth_requires_owned_repeated_shortage_and_low_cap
                     "missing_solid_ingredients": {item: 1, "rail": 1}}]})["options"]
     assert not menu(current={**facts, "recipes": {}})["options"]
     assert not menu(demand=0.03)["options"]
+    busy = {**precursor, "status": "working"}
+    prior_busy = {**prior, "machines": [busy, consumer]}
+    assert menu(prior_busy, current={**facts, "machines": [busy, consumer]}, early=True)["options"]
+    for status in ("full_output", "low_power", "item_ingredient_shortage"):
+        assert not menu(prior_busy, current={**facts, "machines": [{**busy, "status": status}, consumer]},
+                        early=True)["options"]
 
 
 def test_blocked_row_builds_parallel_continuation_past_x99_rail_and_extends_inline(monkeypatch, tmp_path, graph):

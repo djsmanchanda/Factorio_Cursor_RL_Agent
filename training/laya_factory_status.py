@@ -176,6 +176,32 @@ def _measured(measurement: Mapping | None, kind: str, item: str) -> float | None
     return None if entry is None else float(entry["per_second"])
 
 
+def grid_pressure(local: dict, previous: Mapping) -> dict:
+    """Track sampled shortfalls, not instantaneous demand spikes or nameplate watts.
+
+    Keep constant space per current network. A missing survey, healthy sample,
+    replaced grid, backwards clock or long observation gap breaks continuity.
+    """
+    tick = local.get("tick")
+    if type(tick) is not int:
+        return {}
+    streaks = {}
+    for grid_id, grid in (local.get("grids") or {}).items():
+        demand, satisfaction = grid.get("requested_load_w"), grid.get("satisfaction")
+        if not (grid.get("has_generation") is True and type(demand) in (int, float)
+                and math.isfinite(demand) and demand > 0 and type(satisfaction) in (int, float)
+                and 0 <= satisfaction < SATISFIED_SHARE):
+            continue
+        last = previous.get(grid_id)
+        if not last or not 0 <= tick - last["tick"] <= 1800:
+            last = {"start": tick, "tick": tick, "samples": 1}
+        count = last["samples"] + int(tick > last["tick"])
+        duration = tick - last["start"]
+        streaks[grid_id] = {"start": last["start"], "tick": tick, "samples": count,
+                            "span_ticks": duration, "sustained": duration >= 3600 and count >= 4}
+    return streaks
+
+
 def local_production(current: Mapping | None, previous: Mapping | None) -> dict:
     """Keep each native machine, arm, outlet and grid distinct across the sample window."""
     if not current:

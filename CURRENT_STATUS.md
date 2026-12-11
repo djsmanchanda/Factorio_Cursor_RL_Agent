@@ -1289,3 +1289,7 @@ The first exhausted dedicated belt search in a selected lab operation now retain
 ## 2026-12-11 00:11 IST — Recheck steam fuel approaches on the Wave 40 base
 
 Wave 40 finite-steel seed 99602 recorded eight refusals where the steam layout's own fuel inserter blocked its fixed south approach at two terminal tiles. The existing alternate-heading fix clears both cases in offline replay on the Wave 40 shared control. The original funding and ownership checks still apply. The focused gate passed 51 cases and the fast gate passed 872 with one skip. Lifecycle requires a separate disposable comparison before any adoption.
+
+## 2026-12-12 02:50 IST — MP4 planner and power experiments
+
+Isolated five default-off treatments from the Wave 41 steam arm: two-chain science work, earlier owned precursor relief, a sustained-deficit steam trigger, remote drill/lab power and a single-tick intermediate demand read. In 19 historical W41/green-trace jobs, 15 showed sampled grid deficits for ≥60 game seconds, four for ≥180 and two for ≥300. Replay retains 293 of 830 grid-0 steam offers; no throughput claim. Focused tests 116 passed, fast 875 passed/one skipped. Requires a fresh frozen disposable comparison; no installed mod, production or running-arm changes.

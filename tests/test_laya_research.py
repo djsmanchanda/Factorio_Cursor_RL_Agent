@@ -533,3 +533,31 @@ def test_valid_unresearched_target_with_labs_offers_select_and_labs(tmp_path, mo
     assert "op.research_select.night-vision-equipment" in ids
     assert any(i.startswith("op.research_labs.") and i != "op.research_labs.reconcile" for i in ids)
     assert {o["family"] for o in menu["options"]} >= {"research_select", "research_labs"}
+
+
+def test_two_pack_frontier_overlaps_only_verified_final_row_waits():
+    from training.laya_research import SCIENCE_PACKS, dedicated_science_options
+    red, green, blue, purple = SCIENCE_PACKS
+
+    def event(item, code, blocked=None):
+        return {'operation': 'scale_production', 'need_id': f'science-line:{item}', 'params': {'item': item},
+                'code': code, 'ok': code == 'producing', 'details': {'item': blocked or item}}
+
+    def products(history, enabled=True, measure=False):
+        menu = dedicated_science_options({'options': [], 'needs': []}, {'targets': dict.fromkeys(SCIENCE_PACKS, 1)},
+                                         {'enabled_recipes': dict.fromkeys(SCIENCE_PACKS, True)}, history, None,
+                                         measurement_only=measure, incremental_lab_feeds=True,
+                                         sequential_packs=True, workfront=enabled)
+        assert {o['option_id'] for o in menu['options']} == {i for n in menu['needs'] for i in n['options']}
+        return [o['product'] for o in menu['options']]
+
+    done = event(red, 'producing')
+    waiting = event(green, 'dedicated_science_first_craft')
+    building = event(blue, 'dedicated_science_construction')
+    assert products([done, waiting], enabled=False) == [green]
+    assert products([done, waiting]) == [green, blue]
+    assert products([done, waiting, building]) == [green, blue]
+    assert products([done, waiting, building, event(green, 'producing')]) == [blue, purple]
+    assert products([done, event(green, 'dedicated_science_first_craft', 'inserter')]) == [green]
+    assert products([done, event(green, 'material_shortage')]) == [green]
+    assert not products([done, waiting], measure=True)
