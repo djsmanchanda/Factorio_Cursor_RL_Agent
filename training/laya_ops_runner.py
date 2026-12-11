@@ -2531,6 +2531,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
     session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
+    session.chemical_source_power_enabled = settings.ops_chemical_source_power
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
     session.release_placed_mall_bill_enabled = settings.ops_release_placed_mall_bill
@@ -2581,6 +2582,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
             ("ops_batch_intermediate_demand", settings.ops_batch_intermediate_demand),
+            ("ops_chemical_source_power", settings.ops_chemical_source_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
             ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),

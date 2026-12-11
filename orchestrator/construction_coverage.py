@@ -1555,7 +1555,7 @@ def extend_power(
     patch and are leaf-pruned when the starter retires. Persistent power
     corridors continue to preserve mineable resource tiles.
 
-    Mine-side smelting may supply its full cell from one perimeter substation
+    A caller supplying cell loads may use one perimeter substation
     when no ore-safe medium-pole hookup exists. Relays keep their usual tier.
 
     Steam commissioning can pin the generating grid to its measured anchor.
@@ -1728,7 +1728,7 @@ def extend_power(
                 endpoint = min(sites, key=lambda point: distance(point, target_position))
                 endpoint_pole = name
                 blocked.update(footprint_tile_indices(endpoint, int(POLE_SPECS[name]["size"])))
-                emit(f"  POWER HOOKUP: perimeter substation at {endpoint} covers the mine-side smelter")
+                emit(f"  POWER HOOKUP: perimeter substation at {endpoint} covers the requested loads")
         if endpoint is None:
             blocked_candidates = len(geometric_candidates)
             owner_sample: list[dict[str, object]] = []

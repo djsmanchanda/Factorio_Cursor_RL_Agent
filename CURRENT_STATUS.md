@@ -1293,3 +1293,7 @@ Wave 40 finite-steel seed 99602 recorded eight refusals where the steam layout's
 ## 2026-12-12 02:50 IST — MP4 planner and power experiments
 
 Isolated five default-off treatments from the Wave 41 steam arm: two-chain science work, earlier owned precursor relief, a sustained-deficit steam trigger, remote drill/lab power and a single-tick intermediate demand read. In 19 historical W41/green-trace jobs, 15 showed sampled grid deficits for ≥60 game seconds, four for ≥180 and two for ≥300. Replay retains 293 of 830 grid-0 steam offers; no throughput claim. Focused tests 116 passed, fast 875 passed/one skipped. Requires a fresh frozen disposable comparison; no installed mod, production or running-arm changes.
+
+## 2026-12-12 04:31 IST — MP4 frontier closeout and chemical power preflight
+
+Miniship ab28418d, 24/24 C6 continuations stalled and cleaned, no C7–9 or MP4 RU. Four jobs had 43 dedicated chemical refusals plus two explicit bridge refusals at the same unpowered plastic outlet. Default-off ops-chemical-source-power screens routed sites and offers an ore-safe whole-cell substation on source repair. Offline partial maps reproduced 4/4 refusals and found candidate sites, not live installation or delivery. Focus 82 passed; fast 878 passed/one skipped. Requires a fresh authorized frozen comparison; no adoption or deployment.
