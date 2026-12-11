@@ -463,10 +463,36 @@ def shortages(results: list[dict], sources: dict | None = None) -> dict[str, int
     return dict(short)
 
 
-def construction_packets(menu: Mapping, results: list[dict], economics: Mapping) -> dict:
-    """Bind material and placement evidence to the exact request that can resume it."""
+def _science_project_items(option: Mapping, demand: Mapping, owner: str, project: Mapping) -> set[str]:
+    """Link a goal packet's refusal to its still-unfunded items, not to a stock estimate."""
+    features = option["features"]
+    science_line = option["family"] == "scale_production" and features.get("dedicated_science_line") is True
+    if (features.get("goal_need") is not True or not (option["family"] == "research_labs" or science_line)
+            or not isinstance(owner, str) or not owner or demand.get("stage") != owner
+            or project.get("active") is not True or project.get("state") != "supply_wait"):
+        return set()
+    required, reserved, missing = (project.get(k) for k in ("required", "reserved", "missing"))
+    refused, available = demand.get("required"), demand.get("available")
+    if not all(isinstance(m, Mapping) for m in (required, reserved, missing, refused, available)):
+        return set()
+    # The refusal names network targets (possibly including foreign commitments).
+    # Only the project's own ledger counts must balance.
+    items = set()
+    for item in refused.keys() & missing.keys():
+        bill, held, gap = required.get(item), reserved.get(item, 0), missing[item]
+        target, prior = refused[item], available.get(item, 0)
+        if (all(type(n) is int for n in (bill, held, gap, target, prior)) and target > prior >= 0
+                and held >= 0 and gap > 0 and held + gap == bill):
+            items.add(item)
+    return items
+
+
+def construction_packets(menu: Mapping, results: list[dict], economics: Mapping, *,
+                         science_project_demand: bool = False) -> dict:
+    """Bind evidence to the exact resumable request and optionally pass its goal to existing supply."""
     transactions = economics.get("transactions") or {}
     projects = economics.get("projects") or {}
+    goal_items = set()
     # Do not promote older attempts when a newer receipt supersedes their material bill.
     latest = {(_key(r), r.get("need_id")): r for r in results}
     active_receipts = {id(r) for r in material_results(list(latest.values()), transactions)}
@@ -499,6 +525,9 @@ def construction_packets(menu: Mapping, results: list[dict], economics: Mapping)
             bill, basis = tx["missing"], "transaction"
         elif project.get("active") and isinstance(project.get("missing"), Mapping):
             bill, basis = project["missing"], "reservation"
+            if (science_project_demand and result.get("code") == "material_shortage"
+                    and result.get("need_id") == option["need_id"] and demand is details):
+                goal_items.update(_science_project_items(option, demand, owner, project))
         elif demand.get("required"):
             available = demand.get("available") or {}
             allocation = demand.get("material_allocation") or {}
@@ -522,6 +551,10 @@ def construction_packets(menu: Mapping, results: list[dict], economics: Mapping)
                 "infrastructure_collision"} else None),
             "ghosts": ghosts,
         }
+    if goal_items:
+        for option in menu["options"]:
+            if option["family"] == "produce" and option["product"] in goal_items:
+                option["features"]["goal_need"] = True
     return packets
 
 
@@ -2595,6 +2628,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_sustained_grid_deficit", settings.ops_sustained_grid_deficit),
             ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
             ("ops_science_workfront", settings.ops_science_workfront),
+            ("ops_science_project_demand", settings.ops_science_project_demand),
             ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
             ("ops_early_input_capacity", settings.ops_early_input_capacity),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
@@ -3042,7 +3076,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
-        packets = construction_packets(menu, results, economics)
+        packets = construction_packets(menu, results, economics, science_project_demand=(
+            settings.ops_science_project_demand and objective is not None and not measurement_only
+            and research.get("available") is True and research["technology"]["target_completed"] is False))
         local = {}
         observe_ghosts = None
         read_observation = getattr(adapter, "_read_observation", None)
