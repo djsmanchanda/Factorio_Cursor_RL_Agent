@@ -2455,7 +2455,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
              "batches": {}, "installed": {}, "network": None, "rungs": None, "mark": None, "mark_tick": None}
     c6 = LayaC6Acceptance(run_id)
     from training.laya_research import (ResearchObjective, SUPPORT, add_research_options,
-                                        decision_research_sample, dedicated_pack_commissioned)
+                                        decision_research_sample, dedicated_pack_commissioned, first_lab_arrivals)
     from training.laya_mission import research_phase
     from orchestrator.research_operations import collect_research_reports, research_observation
     from orchestrator.work_state import WorkStateSignal
@@ -2595,6 +2595,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
             ("ops_early_input_capacity", settings.ops_early_input_capacity),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
+            ("ops_first_lab_arrival", settings.ops_first_lab_arrival),
             ("ops_dedicated_science_sequential_packs", settings.ops_dedicated_science_sequential_packs),
             ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
@@ -3355,6 +3356,15 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                             "owned_batch": advancing, "installed": delivered, "network": extended, "ladder": climbed}
         if settings.ops_dedicated_science_lines:
             progress_signals["pack_commissioned"] = dedicated_pack_commissioned(result, results[:-1])
+        track_arrivals = objective and settings.ops_dedicated_science_lines and settings.ops_first_lab_arrival
+        if track_arrivals:
+            seen = stall.setdefault("lab_arrivals", {})
+            arrivals = first_lab_arrivals(research, objective, seen)
+            if arrivals:
+                # Do not credit time spent in a long operation after this survey.
+                stall["tick"] = research["owned_labs"]["transport"]["frontier"]["tick"]
+                stall["last_reset"] = {"tick": stall["tick"], "reasons": ["first_lab_arrival"],
+                                       "material_obligations": []}
         research_completed = None
         if (objective and stall["tick"] is not None and after["tick"] - stall["tick"] >= STALL_TICKS
                 and not any(progress_signals.values())):
@@ -3363,7 +3373,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             reports = collect_research_reports(session.bridge, surface="nauvis", force="player",
                                                requested=settings.research_target)
             after = cached_after_facts = query()
-            _, _, _, _, evidence = observe_research(reports, after)
+            fresh, _, _, _, evidence = observe_research(reports, after)
+            if track_arrivals:
+                progress_signals["first_lab_arrival"] = bool(first_lab_arrivals(fresh, objective, seen))
             progress_signals["research_units"] = evidence["progressed"]
             if evidence["earned"]:
                 research_completed = evidence
@@ -3376,6 +3388,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   "material_obligations": finite_credits}
         summary["progress_guard"] = {"last_reset": stall.get("last_reset"), "observed_tick": after["tick"],
                                      "stall_after_ticks": STALL_TICKS, "remaining_shortages": short}
+        if track_arrivals:
+            summary["progress_guard"]["lab_arrivals"] = dict(seen)
         if research_completed is not None:
             finish_research(after["tick"], research_completed)
             break
