@@ -143,6 +143,10 @@ class Settings:
     ops_stage_delivery_yield: bool = False
     ops_research_supply_deficit: bool = False
     ops_dedicated_science_lines: bool = False
+    ops_sustained_grid_deficit: bool = False
+    ops_remote_power_consumers: bool = False
+    ops_science_workfront: bool = False
+    ops_early_input_capacity: bool = False
     ops_incremental_lab_feeds: bool = False
     # Open dedicated pack chains strictly in red, green, blue, purple order.
     ops_dedicated_science_sequential_packs: bool = False
@@ -160,6 +164,7 @@ class Settings:
     # ops-steel-demand-promotion promotes the steel district when requested steel exceeds the seed
     # and iron covers the district; ops-expandable-mall-grid adds bounded overflow mall rows post-AC.
     ops_power_shortfall_unlocks_power_district: bool = False
+    ops_batch_intermediate_demand: bool = False
     ops_steel_demand_unlocks_promotion: bool = False
     ops_expandable_mall_grid: bool = False
     # Reservation lifecycle levers (docs/rl/laya_variants/README.md), each one factor:

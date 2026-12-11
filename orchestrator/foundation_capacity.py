@@ -253,9 +253,10 @@ def capacity_observations(client, surface, force, states):
     return observations
 
 
-def production_survey(read_observation, surface, force, items):
+def production_survey(read_observation, surface, force, items, *, remote_power=False):
     """Read machines, their native inserter targets and network flows at one tick."""
-    payload = live_base.lua_string(json.dumps({"surface": surface, "force": force, "items": sorted(items)}))
+    payload = live_base.lua_string(json.dumps({"surface": surface, "force": force, "items": sorted(items),
+                                              "remote_power": remote_power}))
     lua = f"local request=helpers.json_to_table({payload});\n" + """
 local s=assert(game.surfaces[request.surface])
 local f=assert(game.forces[request.force])
@@ -289,6 +290,18 @@ local function grid_id(e)
   if ok then return id end
   local known,fallback=pcall(function() return e.electric_network_id end)
   if known and fallback then return tostring(fallback) end
+end
+if request.remote_power then
+  result.remote_consumers={}
+  for _,e in pairs(s.find_entities_filtered{type={'mining-drill','lab'},force=f}) do
+    local status=names[e.status]
+    if (status=='no_power' or status=='not_plugged_in_electric_network' or status=='low_power')
+       and not e.to_be_deconstructed() then
+      local resource=e.type=='mining-drill' and e.mining_target
+      table.insert(result.remote_consumers,{unit=e.unit_number,position=e.position,status=status,
+        grid=grid_id(e),item=resource and resource.name or e.name})
+    end
+  end
 end
 local function linked_entity(e, item, belt_position)
   local bound=e~=nil

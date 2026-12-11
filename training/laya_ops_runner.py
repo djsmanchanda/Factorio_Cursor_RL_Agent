@@ -45,7 +45,7 @@ from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
 from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, apply_measured_delivery,
-                                          compact_status, compile_status, local_production, physical_supply)
+                                          compact_status, compile_status, grid_pressure, local_production, physical_supply)
 from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
@@ -1760,7 +1760,12 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
     """Expose existing power operations from the native consumer and grid sample."""
     grids = local.get("grids") or {}
     candidates = {}
-    for item, machines in sorted((local.get("machines") or {}).items()):
+    by_item = {item: list(rows) for item, rows in (local.get("machines") or {}).items()}
+    # A drill is a power consumer, not another assembler for the delivery census.
+    for consumer in local.get("remote_consumers") or ():
+        item = consumer["item"]
+        by_item.setdefault(item, []).append(consumer)
+    for item, machines in sorted(by_item.items()):
         consumers = [consumer for machine in machines
                      for consumer in (machine, *(machine.get("inserters") or {}).values())]
         for consumer in sorted(consumers, key=lambda row: (row["position"]["x"], row["position"]["y"])):
@@ -1770,13 +1775,15 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
             status = consumer.get("status")
             position = consumer["position"]
             point = (position["x"], position["y"])
-            if grid_id is None and status == "no_power":
+            if grid_id is None and status in {"no_power", "not_plugged_in_electric_network"}:
                 operation = "power_bridge"
             elif grid.get("has_generation") is False and satisfaction != 1:
                 operation = "power_bridge"
             elif (grid.get("has_generation") is True
                   and (grid.get("requested_load_w") or 0) > 0
                   and satisfaction is not None and 0 <= satisfaction < 1):
+                if "brownout" in grid and not grid["brownout"].get("sustained"):
+                    continue
                 operation = "bootstrap_steam"
             else:
                 continue
@@ -2523,6 +2530,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
+    session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
     session.release_placed_mall_bill_enabled = settings.ops_release_placed_mall_bill
@@ -2560,6 +2568,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
             ("ops_stage_delivery_yield", settings.ops_stage_delivery_yield),
             ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
+            ("ops_sustained_grid_deficit", settings.ops_sustained_grid_deficit),
+            ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
+            ("ops_science_workfront", settings.ops_science_workfront),
+            ("ops_early_input_capacity", settings.ops_early_input_capacity),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
             ("ops_dedicated_science_sequential_packs", settings.ops_dedicated_science_sequential_packs),
             ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
@@ -2568,6 +2580,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
+            ("ops_batch_intermediate_demand", settings.ops_batch_intermediate_demand),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
             ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),
@@ -2661,6 +2674,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         _append(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **c6.snapshot()})
     previous_service_facts = None
     previous_local_production = None
+    pressure = recovery.get("grid_pressure", {}) if recovery else {}
     shared_demand_samples = []
     index = -1
     elapsed_before = recovery_wall_seconds
@@ -2715,6 +2729,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                       "research": objective.snapshot() if objective else None,
                       "elapsed_wall": elapsed_before + time.monotonic() - active_started,
                       "checkpoint_tick": tick, "extra_recipes": tuple(adapter.extra_recipes)}
+        if settings.ops_sustained_grid_deficit:
+            controller["grid_pressure"] = pressure
         if force_extend is True:
             controller["force_extend"] = True
         if settings.ops_shared_intermediate_lines:
@@ -2930,7 +2946,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 if "owned_labs" in research:
                     # Collect the extra native inventory facts on the next observation.
                     adapter.observe_ingredient_shortages = (
-                        settings.ops_shared_intermediate_lines or research["owned_labs"]["state"] == "ready"
+                        settings.ops_shared_intermediate_lines or settings.ops_early_input_capacity
+                        or research["owned_labs"]["state"] == "ready"
                     )
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
                                             lab_receipt=lab_receipt, research_board=support_board,
@@ -2956,7 +2973,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             if shared_inputs:
                 add_production_service_options(menu, board, facts, shared_inputs=shared_inputs)
         science_capacity_ready = (settings.ops_dedicated_science_lines and objective and support_board
-                                  and research.get("owned_labs", {}).get("state") == "ready")
+                                  and not measurement_only and (settings.ops_early_input_capacity
+                                      or research.get("owned_labs", {}).get("state") == "ready"))
         owned_science = frozenset()
         if (settings.ops_dedicated_science_lines and (settings.ops_shared_intermediate_lines or science_capacity_ready)
                 and hasattr(session, "acknowledged_science_machines")):
@@ -2980,9 +2998,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             menu = dedicated_science_options(menu, board, facts, results, research if objective else None,
                                              measurement_only=measurement_only,
                                              incremental_lab_feeds=settings.ops_incremental_lab_feeds,
-                                             sequential_packs=settings.ops_dedicated_science_sequential_packs)
+                                             sequential_packs=settings.ops_dedicated_science_sequential_packs,
+                                             workfront=settings.ops_science_workfront)
             if science_capacity_ready:
-                add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science)
+                add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science,
+                                             require_working=research.get("owned_labs", {}).get("state") != "ready")
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)
@@ -3003,12 +3023,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             native_items = LOCAL_SUPPLY_ITEMS.union(*(packet_supply_items(packet) for packet in packets.values()))
             native_items |= {machine["recipe"] for machine in facts.get("machines") or ()
                              if machine.get("recipe") and machine.get("status") in STATUS_BUCKETS["power"]}
-            sample = production_survey(read_observation, surface, force, native_items)
+            sample = production_survey(read_observation, surface, force, native_items,
+                                       remote_power=settings.ops_remote_power_consumers)
             local = local_production(sample, previous_local_production)
+            if settings.ops_remote_power_consumers and sample:
+                local["remote_consumers"] = sample.get("remote_consumers") or []
             if sample and (not previous_local_production or sample["tick"] != previous_local_production["tick"]):
                 previous_local_production = sample
             if hasattr(session, "client"):
                 observe_ghosts = lambda targets: observe_packet_ghosts(session.client, surface, force, targets)
+        if settings.ops_sustained_grid_deficit:
+            pressure = grid_pressure(local, pressure)
+            local["grids"] = {key: {**grid, "brownout": pressure.get(key, {"sustained": False})}
+                              for key, grid in (local.get("grids") or {}).items()}
         add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
         # The survey's recipe scope includes suppliers named by the completed menu.
         add_power_options(menu, board, local, results, stock, facts["tick"])

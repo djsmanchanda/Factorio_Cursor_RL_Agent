@@ -408,11 +408,11 @@ def _incremental_lab_packs(observation, results):
 
 
 def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
-                              incremental_lab_feeds=False, sequential_packs=False):
-    """Expose one unfinished pack chain at a time and preserve unrelated construction choices.
+                              incremental_lab_feeds=False, sequential_packs=False, workfront=False):
+    """Expose unfinished pack chains without displacing unrelated construction choices.
 
     ``sequential_packs`` opens only the first unfinished pack in ``SCIENCE_PACKS`` order,
-    so a later chain cannot claim the run before the earlier packs produce.
+    unless ``workfront`` lets a second chain overlap a pending final row.
     """
     # A fresh C0 still needs its construction mall. Its stock and machines cannot
     # qualify as material sources for the dedicated operation.
@@ -452,7 +452,16 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     if not targets or (not incremental_lab_feeds and (set(targets) - set(eligible) or remaining)):
         kept = [o for o in kept if o["family"] != "research_labs"]
     ids_needed = set()
-    if active:
+    if active and workfront:
+        # Keep both resumptions reachable, even if the newer one changes state.
+        # Never fan out from a blocked shared precursor, bill or unknown readback.
+        candidates = [p for p in remaining if p in latest]
+        prior = latest[active]
+        if (len(candidates) == 1 and prior.get("code") in {
+                "dedicated_science_construction", "dedicated_science_first_craft"}
+                and (prior.get("details") or {}).get("item") == active):
+            candidates.extend([p for p in remaining if p not in latest][:1])
+    elif active:
         candidates = [active]
     elif remaining:
         candidates = remaining[:1] if sequential_packs else remaining
@@ -522,7 +531,7 @@ def dedicated_pack_commissioned(result, earlier):
         for r in previous)
 
 
-def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowledged):
+def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowledged, *, require_working=False):
     """Expose an upstream row when an owned consumer repeatedly lacks its sole input."""
     from training.laya_chain_facts import _repeated_shortages
     from training.laya_factory_status import machine_rate, observed_recipes
@@ -542,8 +551,8 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
         return {"surface": world.get("surface"), "force": world.get("force"),
                 "tick": world.get("tick"), "machines": machines}
 
-    current = scoped(facts)
-    shortages = _repeated_shortages(current, scoped(previous))
+    current, prior = scoped(facts), scoped(previous)
+    shortages = _repeated_shortages(current, prior)
     if not shortages:
         return
     needs = {n["item"]: n["goal_required_per_s"] for n in research_board["needs"] if n["goal_required_per_s"] > 0}
@@ -552,6 +561,15 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
     for machine in current["machines"]:
         owned[machine["recipe"]].append(machine["name"])
     candidates = (shortages.keys() & needs.keys() & owned.keys()) - set(SCIENCE_PACKS)
+    if require_working:
+        # A dry consumer with a full, unpowered or idle source needs delivery
+        # or power, not more machines. Require the same producers both times.
+        def working(world):
+            return {(m["recipe"], m["unit_number"]) for m in world["machines"]
+                    if type(m.get("unit_number")) is int and m.get("status") == "working"}
+
+        productive = Counter(recipe for recipe, _ in working(current) & working(prior))
+        candidates = {item for item in candidates if productive[item] == len(owned[item])}
     for item in sorted(candidates):
         consumers = {consumer: quantity for consumer, quantity in shortages[item].items() if consumer in needs}
         recipe = recipes.get(item)

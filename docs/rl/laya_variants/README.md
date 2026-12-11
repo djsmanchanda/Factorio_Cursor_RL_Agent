@@ -432,3 +432,34 @@ jobs, and a family, option family or rule absent from the frozen arm. It cannot
 see a default-off switch, so declare an exposure the control cannot produce.
 Arms without the field, and cohorts with none, behave as before. A passed check
 shows exposure only, not efficacy or adoption eligibility.
+
+## MP4 planner diagnostics — 2026-12-12 (not adopted)
+
+Against `ops-dedicated-science-seq-shared-no-scoped-loan-recovery` on the **same code**,
+each of the following changes one setting. Use disposable C6 reloads only, not inherited
+MP4, and keep the native grid, pack consumption, research, timing and stall receipts.
+
+- `ops-sustained-grid-deficit`: qualify the explicit steam option by observed load and
+  same-grid satisfaction below 95% for at least 3,600 ticks across four or more distinct
+  samples, maximum gap 1,800 ticks. A healthy or unknown sample resets the streak.
+  Expose the streak in `physical_supply.grids`. This rejects short bursts, not all
+  possible roboport charging. It does not change nested deterministic power paths,
+  the one-minute consumption check, or the independent local wiring option.
+- `ops-remote-power-consumers`: include distressed drills and labs on the same native
+  survey as the assemblers. Keep them out of product delivery totals. Measure verified
+  reconnections, not just option selections or pole placements.
+- `ops-science-workfront`: permit a second chain in pack order when the selected
+  final pack row is under construction or awaiting first craft. Retain both resumptions;
+  do not treat a shared precursor, shortage or uncertain readback as permission to open
+  another chain. Lab source repairs remain independent. Check first physical delivery,
+  unfunded bills and whether the earlier chain loses service.
+- `ops-early-input-capacity`: before lab readiness, use the same repeated single-input
+  shortage and theoretical rate test as after readiness, but require all owned suppliers
+  to be working on both samples. Do not grow a blocked source to fix a dry destination.
+- `ops-batch-intermediate-demand`: group compatible working consumer surveys into one
+  read at a single tick. Keep unknown speed unknown. Compare operation wall and RCON
+  counts as well as goal outcomes; batching does not change any construction check.
+
+Non-goals: automatic adoption, exemptions from material ownership or site validation,
+and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
+science and native MP4 completion under equal budgets, not the option count.

@@ -7,6 +7,7 @@ from collections.abc import Collection, Mapping
 import math
 
 from orchestrator import live_base
+from orchestrator.session_config import active_session_config
 from orchestrator.extraction_capacity import EXTRACTION_DRILL_PHASES
 from tools.rcon_client import RconClient
 from planners.recipe_data import (
@@ -115,14 +116,24 @@ def live_intermediate_demand(
     This is instantaneous potential input draw, not sustained delivery. Unknown
     effective speed cannot be replaced with zero or a recipe's declared tier.
     """
+    consumers = {name: spec["machine"] for name, spec in LINE_RECIPES.items()
+                 if item in spec.get("ingredients", ()) and name != item and name not in exclude_consumers}
+    config = active_session_config()
+    speeds = None
+    if config and config.batch_intermediate_demand and len(consumers) > 1:
+        speeds = live_base.working_recipe_speeds(client, surface, force, consumers)
+        if speeds is None:
+            return None
     total = 0.0
-    for consumer, spec in LINE_RECIPES.items():
-        if item not in spec.get("ingredients", ()) or consumer == item or consumer in exclude_consumers:
-            continue
-        line = live_base.find_line(client, surface, force, consumer, spec["machine"])
-        if line is None or line.working_count <= 0:
-            continue
-        speed = getattr(line, 'working_crafting_speed', None)
+    for consumer, machine in consumers.items():
+        spec = LINE_RECIPES[consumer]
+        if speeds is not None:
+            speed = speeds[consumer]
+        else:
+            line = live_base.find_line(client, surface, force, consumer, machine)
+            if line is None or line.working_count <= 0:
+                continue
+            speed = getattr(line, 'working_crafting_speed', None)
         if type(speed) not in (int, float) or not math.isfinite(speed) or speed < 0:
             return None
         for index, ingredient in enumerate(spec["ingredients"]):

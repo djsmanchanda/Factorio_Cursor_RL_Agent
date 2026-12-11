@@ -304,6 +304,43 @@ def find_line(
 _DEFAULT_FIND_LINE = find_line
 
 
+def working_recipe_speeds(client: RconClient, surface: str, force: str,
+                          requests: Mapping[str, str]) -> dict[str, float] | None:
+    """One native observation of effective crafting speed per requested recipe.
+
+    Match find_line's tier compatibility and working status, but do not enumerate
+    ghosts, read output inventories, or retain a cache across world mutations.
+    """
+    if not requests:
+        return {}
+    tiers = set(ASSEMBLER_TIERS)
+    names = sorted(set(requests.values()) | (tiers if tiers.intersection(requests.values()) else set()))
+    payload = json.dumps({"machines": names, "tiers": list(ASSEMBLER_TIERS),
+                          "recipes": list(requests.items())}, separators=(",", ":"))
+    lua = (
+        f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+        f"local req=helpers.json_to_table({lua_string(payload)});"
+        "local tier,idx,out={},{},{};for _,name in ipairs(req.tiers) do tier[name]=true end;"
+        "for i,pair in ipairs(req.recipes) do idx[pair[1]]=i;out[i]=0 end;"
+        "for _,e in pairs(s.find_entities_filtered{name=req.machines,force=f}) do "
+        "if e.status==defines.entity_status.working then "
+        "local ok,r=pcall(function() return e.get_recipe() end);local i=ok and r and idx[r.name];"
+        "if i then local want=req.recipes[i][2];if e.name==want or (tier[e.name] and tier[want]) then "
+        "local known,v=pcall(function() return e.crafting_speed end);"
+        "if not known or type(v)~='number' or not (v>=0 and v<math.huge) then rcon.print('?');return end;"
+        "out[i]=out[i]+v end end end end;rcon.print(table.concat(out,','))"
+    )
+    raw = _sc(client, lua)
+    operation_facts.record("working_recipe_speeds", query=lua, raw_reply=raw, request=dict(requests))
+    try:
+        values = [float(value) for value in raw.split(",")]
+    except ValueError:
+        return None
+    if len(values) != len(requests) or not all(math.isfinite(v) and v >= 0 for v in values):
+        return None
+    return dict(zip(requests, values))
+
+
 def find_assembler_lines(
     client: RconClient, surface: str, force: str,
 ) -> dict[str, tuple[Point, ...]]:
