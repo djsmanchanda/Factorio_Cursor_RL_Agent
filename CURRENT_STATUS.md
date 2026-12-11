@@ -1301,3 +1301,7 @@ Miniship ab28418d, 24/24 C6 continuations stalled and cleaned, no C7–9 or MP4 
 ## 2026-12-12 04:34 IST — Recheck rejected mall capacity separately from materials
 
 Default-off ops-mall-capacity-retry supplies the existing soft retry preference with recent zero-output refusals against an unchanged full bank. On 6,667 frontier decisions, same-history replay reproduced logged probabilities; of 72 flagged selections, 67 hit the cap again and five lacked materials. Mean retry probability across 250 affected menus fell from 29.6% to 6.8% in replay, not a measured throughput gain. Focus 54 passed, fast 879 passed/one skipped. Needs a separate matched disposable arm, no production changes.
+
+### 2026-12-12 05:13 IST — MP4 lab arrival, route funding and circuit commissioning diagnostics
+
+- Default-off sibling branches `88d37534`, `a5755463`, `604da225` integrated for further disposable work. Combined focused tests 158/158, fast 880 passed/1 skipped. No adoption, redeploy or production change. Compare only newly frozen arms; never restart a live cohort to pick these up.

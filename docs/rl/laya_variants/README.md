@@ -475,6 +475,17 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   while other lanes are missing. Require new production and no initial lab stock of
   that pack. Persist receipts across resumes. This changes stall timing alone, not
   research acceptance, and never credits continuing output or rebuilding the lane.
+- `ops-science-belt-budget`: for a new science row or lab feed short of underground
+  belts, compare one surface-favoring route on the same survey. Require fewer pairs and
+  enough owner-available surface belts after obligations and earlier work. No edits
+  to installed feeds; dispatch still verifies the full bill and route legality.
+- `ops-science-flow-trace`: on a dry first-craft handoff, sample verified upstream
+  producers, competing provider and directed belt segments together. Sparse samples
+  are not proof of disconnection. Use this as the **control** for
+  `ops-provider-cap-before-power`: same trace, but set the unit-guarded inventory
+  bar on a verified installed tap before power repair can yield to the mall. Keep the
+  power wait and require independent physical delivery. Check the actual bar and
+  downstream flow; an inventory bar restricts slots, not the total rate of withdrawals.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

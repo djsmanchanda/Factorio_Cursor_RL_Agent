@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 05:13 IST — Miniship MP4 pilots, in progress
+
+`laya-miniship-2126-mp4-mini-{lab,power}-4-20261212` opened 04:53–55 IST
+on `88d37534` and `ddcd3242` respectively. Four planned each: C6, 99605 and
+99607, paired, 600k ticks/2700 s, 6×, strict C7–9 and native MP4. Belt
+`a5755463` and circuit `604da225` are separate diagnostics, not adopted.
+`laya-miniship-2126-mp4-gui-1-20261212` opened 05:07 IST, `604da225`, one
+C6 trace-only 99607 at 6×. An isolated spectator changes the run conditions;
+this is for visual diagnosis, not a matched control. Check the registry and
+closeout receipts before inferring any outcome. No production authority.
+
 ## 2026-12-07 03:15 IST — complete the midnight Miniship cutoff
 
 The recurring review is disabled and independent scheduler readback showed no next run. All five cohorts cleaned up. The 20 jobs ended with 19 completions and one wall timeout. The cutoff census verified zero scoped units, processes, cgroups, listeners, or reservations. The four trial commits have archive tags. All 16 matched pairs held strict C6 and C6a. Labs consumed zero packs and completed zero research levels. Default adoption remains on hold. [Final audit](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/final-audit.json) · [Matched seed results](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/matched-seed-results.md) · [Later observations](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/later-observations.md)
