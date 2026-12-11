@@ -221,7 +221,8 @@ and parallel cell-kit planning remain separate work.
 Distinguish a local missing connection from insufficient generation. Ignore short
 roboport startup bursts when budgeting generation: require repeated, time-spanning
 shortfall on the affected network. A full output with a dry downstream consumer is
-first a delivery problem. In the bounded parallel experiment, one installed or
+first a delivery problem. Check local hookups for the whole chemical cell, including
+its output inserter, before committing the routed footprint. In the bounded parallel experiment, one installed or
 constructing final row can await its first craft while another pack starts; neither
 becomes a lab source until physically verified. See the isolated settings and
 acceptance checks in [the variants index](laya_variants/README.md#mp4-planner-diagnostics--2026-12-12-not-adopted).

@@ -340,6 +340,7 @@ class DeterministicSession:
     expose_chemical_ladder_rungs_enabled = False
     power_shortfall_unlocks_power_district_enabled = False
     batch_intermediate_demand_enabled = False
+    chemical_source_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False
     expandable_mall_grid_enabled = False
     release_placed_mall_bill_enabled = False

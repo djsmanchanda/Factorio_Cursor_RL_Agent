@@ -459,6 +459,11 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
 - `ops-batch-intermediate-demand`: group compatible working consumer surveys into one
   read at a single tick. Keep unknown speed unknown. Compare operation wall and RCON
   counts as well as goal outcomes; batching does not change any construction check.
+- `ops-chemical-source-power`: check pole footprints for the plant/refinery and
+  inserters after pipe routing and again before first dispatch. If medium poles
+  cannot reach an installed load, allow a perimeter substation covering the cell.
+  A site is not a wire route, funded build, or delivery: check native power, first
+  output transfer and downstream science separately. Explicit bridge calls are unchanged.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

@@ -165,6 +165,7 @@ class Settings:
     # and iron covers the district; ops-expandable-mall-grid adds bounded overflow mall rows post-AC.
     ops_power_shortfall_unlocks_power_district: bool = False
     ops_batch_intermediate_demand: bool = False
+    ops_chemical_source_power: bool = False
     ops_steel_demand_unlocks_promotion: bool = False
     ops_expandable_mall_grid: bool = False
     # Reservation lifecycle levers (docs/rl/laya_variants/README.md), each one factor:

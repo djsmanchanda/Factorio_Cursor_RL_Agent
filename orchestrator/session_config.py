@@ -69,6 +69,7 @@ class OperationSessionConfig:
     # measured fact.  A measured generation shortfall admits power construction before AC.
     power_shortfall_unlocks_power_district: bool = False
     batch_intermediate_demand: bool = False
+    chemical_source_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The
     # iron line must still have capacity for the district's draw.
     steel_demand_unlocks_promotion: bool = False
