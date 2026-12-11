@@ -1023,3 +1023,32 @@ def test_sustained_grid_variant_ignores_spikes_but_not_disconnected_drills(tmp_p
         seed=1, run_id='pressure', session=FakeSession(),
         settings=Settings(ops_sustained_grid_deficit=True, ops_remote_power_consumers=True))
     assert offers == [5200]
+
+
+def test_mall_capacity_retry_requires_current_matching_refusal_and_preserves_choices():
+    from training.laya_ops_runner import SITE_RECHECK_TICKS, apply_site_retry_facts
+
+    params = {'item': 'rail', 'stock_target': 1, 'finite': False}
+    refusal = {'operation': 'produce', 'option_id': 'op.produce.rail', 'params': params, 'ok': False,
+               'code': 'bootstrap_mall_slot_cap', 'tick': 200, 'product_delta': 0,
+               'details': {'slot_cap': 8, 'committed_slots': 11, 'item': 'rail'}}
+    slots = {'scope': 'bootstrap', 'capacity': 8, 'occupied': 11, 'free': 0, 'unlimited': False}
+
+    def retry(history, current=slots, tick=500):
+        options = [{'family': 'produce', 'option_id': refusal['option_id'], 'params': params, 'features': {}},
+                   {'family': 'produce_finite', 'option_id': 'finite.rail', 'params': params, 'features': {}}]
+        menu = {'options': options}
+        apply_site_retry_facts(menu, history, tick, {}, {}, mall_slots=current)
+        assert len(menu['options']) == 2 and not options[1]['features']
+        return options[0]['features']
+
+    assert retry([refusal]) == {'unchanged_failure': True, 'mall_cap_unchanged': True, 'repeat_without_output': True}
+    for current in (None, {}, dict(slots, unlimited=True), dict(slots, capacity=12, free=1),
+                    dict(slots, occupied=10), dict(slots, free=None), dict(slots, scope='demand')):
+        assert not retry([refusal], current).get('unchanged_failure')
+    assert not retry([refusal], tick=200 + SITE_RECHECK_TICKS).get('unchanged_failure')
+    for newer in (dict(refusal, product_delta=1), dict(refusal, product_delta=None),
+                  dict(refusal, params=dict(params, stock_target=2)),
+                  dict(refusal, details=dict(refusal['details'], item='inserter')),
+                  dict(refusal, code='producing', ok=True), {'operation': 'grow', 'ok': True}):
+        assert not retry([refusal, newer]).get('unchanged_failure')

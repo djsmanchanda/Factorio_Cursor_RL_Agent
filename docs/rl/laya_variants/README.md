@@ -464,6 +464,12 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   cannot reach an installed load, allow a perimeter substation covering the cell.
   A site is not a wire route, funded build, or delivery: check native power, first
   output transfer and downstream science separately. Explicit bridge calls are unchanged.
+- `ops-mall-capacity-retry`: a newly observed full bootstrap bank matching the last
+  refusal's cap and occupancy is a site-retry fact for that exact zero-output request.
+  Use the existing soft retry preference. Forget the fact on a newer request, observed
+  build progress, changed or unknown budget, or after 7,200 ticks. No slots are freed,
+  no menu entries removed, and material reservations do not establish admission.
+  Check actual refusals, productive alternatives and lab deliveries, not just weights.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

@@ -260,7 +260,23 @@ def _unchanged_deterministic_deferral(attempts, option_id, latest, cause, last_p
     return before == site_retry_observation(latest, stock, projects, observe_site)
 
 
-def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None):
+def _same_mall_cap(receipt, slots, tick):
+    """Material readiness does not establish that the rejected slot is now available."""
+    details = receipt.get("details") or {}
+    cap, occupied = slots.get("capacity"), slots.get("occupied")
+    item = (receipt.get("params") or {}).get("item")
+    return (
+        receipt.get("code") == "bootstrap_mall_slot_cap" and not receipt.get("ok")
+        and receipt.get("operation") in ("produce", "mall_slot") and item and details.get("item") == item
+        and type(receipt.get("tick")) is int and 0 <= tick - receipt["tick"] < SITE_RECHECK_TICKS
+        and receipt.get("product_delta") == 0
+        and slots.get("scope") == "bootstrap" and slots.get("unlimited") is False
+        and type(cap) is int and type(occupied) is int and occupied >= cap > 0
+        and slots.get("free") == 0 and (cap, occupied) == (details.get("slot_cap"), details.get("committed_slots"))
+    )
+
+
+def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None, *, mall_slots=None):
     latest, exact, district_streaks, by_option = {}, {}, {}, {}
     last_progress = -1
     for index, result in enumerate(results):
@@ -298,6 +314,10 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
         features = option["features"]
         if previous.get("product_delta") is not None:
             features["repeat_without_output"] = previous["product_delta"] <= 0
+        if (mall_slots and latest[key] is previous and last_progress <= index
+                and _same_mall_cap(previous, mall_slots, tick)):
+            # Keep loans, other targets and the original option available to exploration.
+            features.update(mall_cap_unchanged=True, unchanged_failure=True)
         if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_trunk_cutover_unroutable":
             target = (previous.get("details") or {}).get("target_furnaces")
             if target is not None and target == features.get("refinery_growth_target"):
@@ -2572,6 +2592,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_sustained_grid_deficit", settings.ops_sustained_grid_deficit),
             ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
             ("ops_science_workfront", settings.ops_science_workfront),
+            ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
             ("ops_early_input_capacity", settings.ops_early_input_capacity),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
             ("ops_dedicated_science_sequential_packs", settings.ops_dedicated_science_sequential_packs),
@@ -3009,7 +3030,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)
         projects = economics.get("projects") or {}
-        apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site)
+        apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site,
+                               mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None)
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
