@@ -1297,3 +1297,7 @@ Isolated five default-off treatments from the Wave 41 steam arm: two-chain scien
 ## 2026-12-12 04:31 IST — MP4 frontier closeout and chemical power preflight
 
 Miniship ab28418d, 24/24 C6 continuations stalled and cleaned, no C7–9 or MP4 RU. Four jobs had 43 dedicated chemical refusals plus two explicit bridge refusals at the same unpowered plastic outlet. Default-off ops-chemical-source-power screens routed sites and offers an ore-safe whole-cell substation on source repair. Offline partial maps reproduced 4/4 refusals and found candidate sites, not live installation or delivery. Focus 82 passed; fast 878 passed/one skipped. Requires a fresh authorized frozen comparison; no adoption or deployment.
+
+## 2026-12-12 04:34 IST — Recheck rejected mall capacity separately from materials
+
+Default-off ops-mall-capacity-retry supplies the existing soft retry preference with recent zero-output refusals against an unchanged full bank. On 6,667 frontier decisions, same-history replay reproduced logged probabilities; of 72 flagged selections, 67 hit the cap again and five lacked materials. Mean retry probability across 250 affected menus fell from 29.6% to 6.8% in replay, not a measured throughput gain. Focus 54 passed, fast 879 passed/one skipped. Needs a separate matched disposable arm, no production changes.
