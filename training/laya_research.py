@@ -517,6 +517,37 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     return {**menu, "needs": needs, "options": kept}
 
 
+def first_lab_arrivals(observation, objective, seen):
+    """One stall-clock signal per newly supplied pack, never consumption or earned RU."""
+    current, initial = objective.state.get("previous"), objective.state.get("initial")
+    if (not _scoped_observation(observation) or not objective.state.get("available") or not initial or not current
+            or current["tick"] != observation["tick"] or current["tick"] <= initial["tick"]):
+        return {}
+    owned = observation.get("owned_labs") or {}
+    # Incremental grids report repair until the other lanes exist. Missing lanes
+    # alone do not invalidate the equipment and route checks on installed lanes.
+    if not owned.get("grid") or not (owned.get("state") == "ready" or (
+            owned.get("state") == "repair" and owned.get("reason") == "missing_lane")):
+        return {}
+    transport = owned.get("transport") or {}
+    frontier = transport.get("frontier") or {}
+    if not isinstance(frontier, Mapping):
+        return {}
+    tick, unit, inventory = frontier.get("tick"), frontier.get("unit"), frontier.get("inventory")
+    if (type(tick) is not int or tick < current["tick"] or type(unit) is not int or unit <= 0
+            or not isinstance(inventory, Mapping)):
+        return {}
+    arrivals = {}
+    for pack in SCIENCE_PACKS:
+        if (pack not in seen and pack in current["packs"] and pack in owned.get("packs", ())
+                and pack in transport.get("arrived_at_frontier", ()) and not initial["lab_inventory"].get(pack)
+                and current["produced"][pack] > initial["produced"][pack]
+                and type(inventory.get(pack)) is int and inventory[pack] > 0):
+            arrivals[pack] = {"tick": tick, "unit": unit}
+    seen.update(arrivals)
+    return arrivals
+
+
 def dedicated_pack_commissioned(result, earlier):
     """A newly built pack row opens its first usable outlet once per episode."""
     item = (result.get("params") or {}).get("item")

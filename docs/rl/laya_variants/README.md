@@ -470,6 +470,11 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   build progress, changed or unknown budget, or after 7,200 ticks. No slots are freed,
   no menu entries removed, and material reservations do not establish admission.
   Check actual refusals, productive alternatives and lab deliveries, not just weights.
+- `ops-first-lab-arrival`: credit the first observed supply of each required pack to
+  an owned, powered lab frontier once per episode, including verified installed lanes
+  while other lanes are missing. Require new production and no initial lab stock of
+  that pack. Persist receipts across resumes. This changes stall timing alone, not
+  research acceptance, and never credits continuing output or rebuilding the lane.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

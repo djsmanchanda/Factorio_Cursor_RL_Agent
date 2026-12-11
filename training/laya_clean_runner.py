@@ -149,6 +149,7 @@ class Settings:
     ops_mall_capacity_retry: bool = False
     ops_early_input_capacity: bool = False
     ops_incremental_lab_feeds: bool = False
+    ops_first_lab_arrival: bool = False
     # Open dedicated pack chains strictly in red, green, blue, purple order.
     ops_dedicated_science_sequential_packs: bool = False
     # Solid science feedstocks may tap an owned source instead of building a duplicate chain.
