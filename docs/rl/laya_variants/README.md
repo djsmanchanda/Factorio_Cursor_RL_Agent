@@ -470,6 +470,10 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   build progress, changed or unknown budget, or after 7,200 ticks. No slots are freed,
   no menu entries removed, and material reservations do not establish admission.
   Check actual refusals, productive alternatives and lab deliveries, not just weights.
+- `ops-science-belt-budget`: for a new science row or lab feed short of underground
+  belts, compare one surface-favoring route on the same survey. Require fewer pairs and
+  enough owner-available surface belts after obligations and earlier work. No edits
+  to installed feeds; dispatch still verifies the full bill and route legality.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

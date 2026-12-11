@@ -341,6 +341,7 @@ class DeterministicSession:
     power_shortfall_unlocks_power_district_enabled = False
     batch_intermediate_demand_enabled = False
     chemical_source_power_enabled = False
+    science_belt_budget_enabled = False
     steel_demand_unlocks_promotion_enabled = False
     expandable_mall_grid_enabled = False
     release_placed_mall_bill_enabled = False
@@ -702,6 +703,9 @@ class DeterministicSession:
         def append_route_fact(fact):
             # A refused search needs no additional journal write before the next attempt.
             record.setdefault("facts", []).append(fact)
+        def science_belt_budget_fact(fact):
+            if fact["kind"] == "science_belt_budget":
+                append_route_fact(fact)  # science_belt_budget: save with the invocation outcome
         route_evidence = (
             operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)
             if operation == "research_labs" else nullcontext()
@@ -711,7 +715,9 @@ class DeterministicSession:
                 with (ab.recording_substituted_operations() as substitutions,
                       ab.selecting_steel_site(params.get("steel_site")),
                       route_evidence,
-                      operation_facts.capture(retain_fact) if capture_facts else nullcontext()):
+                      operation_facts.capture(retain_fact) if capture_facts else
+                      operation_facts.capture(science_belt_budget_fact) if self.science_belt_budget_enabled else
+                      nullcontext()):
                     result = self._operations()[operation](
                         **{key: value for key, value in params.items() if key != "steel_site"},
                     )
