@@ -2519,8 +2519,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     elif configured_speed is not None and hasattr(getattr(session, "bridge", None), "set_game_speed"):
         session.bridge.set_game_speed(resolved_speed)
     query_operations = getattr(adapter, "query_operations", None)
-    if settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
-        adapter.observe_ingredient_shortages = settings.ops_shared_intermediate_lines
+    track_feed = settings.ops_dedicated_science_lines and settings.ops_science_feed_capacity
+    if track_feed or settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
+        adapter.observe_ingredient_shortages = track_feed or settings.ops_shared_intermediate_lines
 
     def query():
         return query_operations() if query_operations is not None else adapter.query()
@@ -2554,6 +2555,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.chemical_source_power_enabled = settings.ops_chemical_source_power
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
+    session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.provider_cap_before_power_enabled = settings.ops_provider_cap_before_power
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
@@ -2610,6 +2612,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_chemical_source_power", settings.ops_chemical_source_power),
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
+            ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
@@ -2976,7 +2979,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 if "owned_labs" in research:
                     # Collect the extra native inventory facts on the next observation.
                     adapter.observe_ingredient_shortages = (
-                        settings.ops_shared_intermediate_lines or settings.ops_early_input_capacity
+                        track_feed or settings.ops_shared_intermediate_lines or settings.ops_early_input_capacity
                         or research["owned_labs"]["state"] == "ready"
                     )
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
@@ -3030,6 +3033,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              incremental_lab_feeds=settings.ops_incremental_lab_feeds,
                                              sequential_packs=settings.ops_dedicated_science_sequential_packs,
                                              workfront=settings.ops_science_workfront)
+            if (settings.ops_science_feed_capacity and objective and not measurement_only
+                    and research.get("available") and not research["technology"]["target_completed"]):
+                from training.laya_research import add_feed_supplements
+                add_feed_supplements(menu, session, facts, prior_facts, results)
             if science_capacity_ready:
                 add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science,
                                              require_working=research.get("owned_labs", {}).get("state") != "ready")
