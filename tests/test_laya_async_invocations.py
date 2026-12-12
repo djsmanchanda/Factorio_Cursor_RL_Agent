@@ -109,6 +109,10 @@ def test_selected_record_excludes_maintenance_and_unrelated_submissions(tmp_path
 
 
 def test_lab_route_search_limit_reopens_exact_first_search(tmp_path, monkeypatch):
+    check_route_capture(tmp_path, monkeypatch, "research_labs")
+
+
+def check_route_capture(tmp_path, monkeypatch, operation):
     from orchestrator import belt_route_evidence, live_base, operation_facts, stage_transport
     from planners import belt_bridge
     from planners.transport_occupancy import Occupant, OccupantIdentity, RouteOccupancy
@@ -132,7 +136,7 @@ def test_lab_route_search_limit_reopens_exact_first_search(tmp_path, monkeypatch
         return actual_search(source, destination, occupancy=occupancy, **parameters)
 
     monkeypatch.setattr(belt_bridge, "plan_belt_route", observe_search)
-    s._operations = lambda: {"research_labs": lambda: stage_transport.plan_new_belt_link(
+    s._operations = lambda: {operation: lambda: stage_transport.plan_new_belt_link(
         s.client, "nauvis", source=(0.5, 0.5), source_heading="east", destination=(8.5, 4.5), heading="south",
         owner="lab-feed", reserved_plan={"phases": [{"actions": [
             {"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
@@ -141,7 +145,7 @@ def test_lab_route_search_limit_reopens_exact_first_search(tmp_path, monkeypatch
         allow_source_turn=True, allow_destination_turn=True,
     )}
 
-    result = s.run("research_labs")
+    result = s.run(operation)
     assert result["code"] == "dedicated_belt_route_wait"
     assert result["details"] == {"source": [0.5, 0.5], "destination": [8.5, 4.5]}
     assert [params["allow_source_turn"] for _, _, _, params in searches] == [False, True]
@@ -160,7 +164,7 @@ def test_lab_route_search_limit_reopens_exact_first_search(tmp_path, monkeypatch
     assert failure.detail == fact["detail"]
 
     monkeypatch.setattr(belt_route_evidence, "_MAX_COMPRESSED_BYTES", 16)
-    retry = s.run("research_labs")
+    retry = s.run(operation)
     assert retry["code"] == result["code"] and len(searches) == 4 and submissions == []
     retry_record = json.loads((s.invocations.directory / (retry["operation_id"] + ".json")).read_text())
     limited, = retry_record["facts"]

@@ -174,6 +174,9 @@ class Settings:
     ops_power_shortfall_unlocks_power_district: bool = False
     ops_batch_intermediate_demand: bool = False
     ops_chemical_source_power: bool = False
+    ops_science_route_focus: bool = False
+    ops_science_repair_budget: bool = False
+    ops_science_rate_frontier: bool = False
     ops_science_belt_budget: bool = False
     ops_mall_outlet_clearance: bool = False
     ops_mall_donor_gate: bool = False

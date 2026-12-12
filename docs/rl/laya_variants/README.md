@@ -11,6 +11,33 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Science throughput candidates (2026-12-12)
+
+Each candidate adds one setting to
+[`ops-dedicated-science-seq-shared-no-scoped-loan-recovery`](ops-dedicated-science-seq-shared-no-scoped-loan-recovery.json).
+All are off by default. SPS observation and the first bounded search failure
+capture on `scale_production` are common instrumentation.
+
+- [Rate frontier](ops-science-rate-frontier.json) exposes direct assembler
+  inputs of unfinished packs. Expansion requires a recent production deficit,
+  nominal capacity below both demand and the output lane limit, and advancing
+  craft counters on the same working units across two surveys of the entire
+  acknowledged row. A draft can be reconciled and cannot authorize growth.
+- [Route focus](ops-science-route-focus.json) switches science row and lab
+  belt searches to weighted A* (1.5) after half the expansion budget. It can
+  change route cost. Check both the bill and funded dispatch. The label cap,
+  live reach, pairing, footprint and construction checks still apply.
+- [Repair budget](ops-science-repair-budget.json) checks fresh replacement
+  drills when tunnel ends are short. It considers up to six surveyed centers
+  at the same inlet with at most 2,000 expansions each. It charges the new
+  cell, surface link and turn, rechecks the proposed owner's full bill and
+  retains the original proposal if no funded alternative passes. Existing
+  pinned plans and final submission guards remain authoritative.
+
+Use a new frozen disposable cohort for each contrast. Measure offers, picks,
+funded packets, commissioning, rate by pack, complete sets/s and useful
+research over the common paired interval. See the [SPS contract](../Laya_Clean_Runner.md).
+
 Format and fields: `training/laya_variants.py`. Runner: `tools/laya_experiment.py`.
 Adopted, null and superseded variants live in [`archive/`](archive/README.md) with their verdicts.
 

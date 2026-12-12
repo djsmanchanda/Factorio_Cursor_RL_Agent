@@ -1232,9 +1232,111 @@ def _surviving_ore_power_anchor(client, centre, anchors, route_tiles, reserved):
     return None
 
 
-def _choose_ore_replacement(client, item, m, reserved):
+def _ore_replacement_plan(client, item, site, entry, reserved, *, surface_budget=None):
     from orchestrator.stage_transport import plan_new_belt_link
 
+    centre, heading, anchors = site
+    turn_pos, to_endpoint, arrival, ingress_pos = entry
+    cell, output, _ = _cell(item, centre, heading)
+    source_pos = _shift(output[:2], heading, 1)
+    turn = _ghost('transport-belt', turn_pos, direction=to_endpoint)
+    route = []
+    if output[:2] == ingress_pos:
+        if heading != arrival:
+            return None, None
+    else:
+        if source_pos == turn_pos:
+            return None, None
+        if surface_budget is not None:
+            distance = sum(abs(a - b) for a, b in zip(source_pos, ingress_pos))
+            if distance + 1 > surface_budget:
+                return None, 'surface route exceeds available belts'
+        min_x = min(source_pos[0], ingress_pos[0]) - 22
+        max_x = max(source_pos[0], ingress_pos[0]) + 22
+        min_y = min(source_pos[1], ingress_pos[1]) - 22
+        max_y = max(source_pos[1], ingress_pos[1]) + 22
+        nearby_reserved = [
+            _ghost('stone-wall', _centre(tile))
+            for tile in reserved
+            if min_x <= tile[0] <= max_x and min_y <= tile[1] <= max_y
+        ]
+        try:
+            route = plan_new_belt_link(
+                client, 'nauvis', source=source_pos, source_heading=heading,
+                destination=ingress_pos, heading=arrival, owner=f'science_source_{item}_repair',
+                reserved_plan=_plan([*cell, turn, *nearby_reserved]),
+                # Six optional sites share at most one normal search worth of expansions.
+                max_search_nodes=12000 if surface_budget is None else 2000,
+                **({'surface_budget': surface_budget} if surface_budget is not None else {}),
+            )
+        except StuckError as error:
+            return None, str(error)
+    actions = [*cell, *route, turn]
+    plan = _plan(actions)
+    try:
+        validate_build_plan(plan)
+    except ValueError as error:
+        return None, str(error)
+    tiles = {tile for action in actions for tile in entity_footprint_tiles(action)}
+    if tiles & reserved.keys():
+        return None, 'intersects owned feedstock reserve'
+    if not _surviving_ore_power_anchor(client, centre, anchors, tiles, reserved):
+        return None, 'route obstructs all ore-safe power terminals'
+    return {
+        'centre': list(centre), 'direction': heading, 'turn': list(turn_pos), 'arrival': arrival,
+        'plan': plan, 'sha256': plan_sha256(plan), 'dispatch_started': False,
+    }, None
+
+
+def _funded_ore_replacement(client, item, preferred, site, entry, candidates, reserved):
+    """Compare fresh alternatives only. The chosen hash stays fixed through dispatch and retry."""
+    from orchestrator import operation_facts
+    from orchestrator.construction_coverage import _owner_construction_stock
+    from orchestrator.material_reservations import plan_material_bill
+
+    def available(rep):
+        owner = f'science_source_{item}_{rep["sha256"][:12]}'
+        return _owner_construction_stock(client, 'nauvis', 'player', (), owner)
+
+    bill = plan_material_bill(preferred['plan'])
+    if not bill.get('underground-belt'):
+        return preferred
+    stock = available(preferred)
+    if not stock or stock.get('underground-belt', 0) >= bill['underground-belt']:
+        return preferred
+    # Only the new drill, its output and the final turn are fixed purchases.
+    # Never charge the standing outlet or the synthetic walls in reserved_plan.
+    actions = preferred['plan']['phases'][0]['actions']
+    fixed = plan_material_bill(_plan([*actions[:2], actions[-1]]))
+    if any(stock.get(k, 0) < count for k, count in fixed.items()):
+        return preferred
+    budget = stock.get('transport-belt', 0) - fixed['transport-belt']
+    # A closed corridor can isolate the whole patch. Try the original drill,
+    # then at most five other surveyed centres, one orientation per centre.
+    sites = {site[0]: site}
+    for candidate in candidates:
+        sites.setdefault(candidate[0], candidate)
+        if len(sites) == 6:
+            break
+    choice = preferred
+    for attempts, other in enumerate(sites.values(), 1):
+        alt, _ = _ore_replacement_plan(client, item, other, entry, reserved, surface_budget=budget)
+        if not alt:
+            continue
+        # An alternative hash has a different claimant. Recheck every item
+        # against ghosts and other owners; normal funded submission is final.
+        required = plan_material_bill(alt['plan'])
+        free = available(alt)
+        if not required.get('underground-belt') and free and all(free.get(k, 0) >= n for k, n in required.items()):
+            choice = alt
+            break
+    operation_facts.record('science_repair_budget', item=item, preferred=bill, attempts=attempts,
+                           selected=choice is not preferred, chosen=plan_material_bill(choice['plan']),
+                           original_sha256=preferred['sha256'], chosen_sha256=choice['sha256'])
+    return choice
+
+
+def _choose_ore_replacement(client, item, m, reserved):
     entries = _clear_ore_entry_sides(client, m['endpoint'], reserved)
     if not entries:
         return None, 'no clear entry side at existing ore outlet'
@@ -1244,61 +1346,16 @@ def _choose_ore_replacement(client, item, m, reserved):
     if not candidates:
         return None, 'no legal pure ore replacement site with ore-safe power'
     reason = 'no unobstructed route to existing ore outlet'
-    for centre, heading, anchors in candidates:
-        cell, output, _ = _cell(item, centre, heading)
-        source_pos = _shift(output[:2], heading, 1)
-        for turn_pos, to_endpoint, arrival, ingress_pos in entries:
-            turn_ghost = _ghost('transport-belt', turn_pos, direction=to_endpoint)
-            if output[:2] == ingress_pos:
-                if heading != arrival:
-                    continue
-                actions = [*cell, turn_ghost]
-            else:
-                if source_pos == turn_pos:
-                    continue
-                min_x = min(source_pos[0], ingress_pos[0]) - 22
-                max_x = max(source_pos[0], ingress_pos[0]) + 22
-                min_y = min(source_pos[1], ingress_pos[1]) - 22
-                max_y = max(source_pos[1], ingress_pos[1]) + 22
-                nearby_reserved = [
-                    _ghost('stone-wall', _centre(tile))
-                    for tile in reserved
-                    if min_x <= tile[0] <= max_x and min_y <= tile[1] <= max_y
-                ]
-                try:
-                    route = plan_new_belt_link(
-                        client, 'nauvis', source=source_pos, source_heading=heading,
-                        destination=ingress_pos, heading=arrival,
-                        owner=f'science_source_{item}_repair',
-                        reserved_plan=_plan([*cell, turn_ghost, *nearby_reserved]),
-                        max_search_nodes=12000,
-                    )
-                except StuckError as error:
-                    reason = str(error)
-                    continue
-                actions = [*cell, *route, turn_ghost]
-            plan = _plan(actions)
-            try:
-                validate_build_plan(plan)
-            except ValueError as error:
-                reason = str(error)
-                continue
-            route_tiles = {tile for a in actions for tile in entity_footprint_tiles(a)}
-            if route_tiles & reserved.keys():
-                reason = 'intersects owned feedstock reserve'
-                continue
-            if not _surviving_ore_power_anchor(client, centre, anchors, route_tiles, reserved):
-                reason = 'route obstructs all ore-safe power terminals'
-                continue
-            return {
-                'centre': list(centre),
-                'direction': heading,
-                'turn': list(turn_pos),
-                'arrival': arrival,
-                'plan': plan,
-                'sha256': plan_sha256(plan),
-                'dispatch_started': False,
-            }, None
+    for site in candidates:
+        for entry in entries:
+            rep, error = _ore_replacement_plan(client, item, site, entry, reserved)
+            if error:
+                reason = error
+            if rep:
+                config = active_session_config()
+                if config and config.science_repair_budget:
+                    rep = _funded_ore_replacement(client, item, rep, site, entry, candidates, reserved)
+                return rep, None
     return None, reason
 
 

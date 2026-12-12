@@ -431,6 +431,8 @@ def plan_belt_route(
     allow_destination_turn: bool = False,
     fresh_route_bounds: tuple[int, int, int, int] | None = None,
     prefer_surface: bool = False,
+    focus_after_half: bool = False,
+    surface_only: bool = False,
 ) -> RoutePlan | RouteFailure:
     """Plan one legal belt route with surface and underground graph edges.
 
@@ -439,6 +441,8 @@ def plan_belt_route(
     entering the queue. A second occupancy snapshot can invalidate the entire
     result before any action is returned to the caller. ``prefer_surface``
     reprices only newly constructed pairs, never existing owned tunnels.
+    Surface-only searches forbid traversal of tunnels. Focusing trades
+    optimality for progress after half of the expansion budget.
     """
     if belt_type not in UNDERGROUND_REACH:
         return RouteFailure(
@@ -578,6 +582,7 @@ def plan_belt_route(
         (float(direct_tiles - 1), 0.0, 0),
     ]
     next_id = 1
+    weight = 1.0
     expanded = 0
     route_pruned = False
     action_pruned = False
@@ -646,12 +651,19 @@ def plan_belt_route(
                 + (arrival != destination_heading) for arrival in destination_arrivals
             )
         heuristic = distance + turns * _TYPED_ROUTE_TURN_COST
-        # Explore the more advanced label first among equal lower bounds.
-        heapq.heappush(queue, (candidate.cost + heuristic, -candidate.cost, next_id))
+        # Prefer the more advanced label for an equal priority.
+        heapq.heappush(queue, (candidate.cost + weight * heuristic, -candidate.cost, next_id))
         next_id += 1
         return True
 
     while queue:
+        if focus_after_half and weight == 1.0 and expanded >= max_search_nodes // 2:
+            # Switch the existing frontier to weighted A*: spend no extra labels,
+            # retain real costs, limits, ancestry, pairing and final validation.
+            weight = 1.5
+            queue = [(weight * (priority + neg_cost) - neg_cost, neg_cost, key)
+                     for priority, neg_cost, key in queue]
+            heapq.heapify(queue)
         _priority, _cost_tie, label_id = heapq.heappop(queue)
         label = labels[label_id]
         if label not in frontier.get((label.tile, label.incoming), ()):
@@ -729,6 +741,8 @@ def plan_belt_route(
 
         # Exact owned underground pairs are graph edges too. Reuse requires
         # both endpoint identities, directions, endpoint types, and live reach.
+        if surface_only:
+            continue
         tunnel_direction = source_heading if label.incoming is None else label.incoming
         label_interface = "source" if label.tile == source_tile else None
         label_disposition = occupancy.surface_disposition(

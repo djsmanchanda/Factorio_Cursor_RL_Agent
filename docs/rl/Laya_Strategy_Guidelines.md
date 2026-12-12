@@ -194,6 +194,16 @@ required feeds are verified. The native readback reports lane contents and
 research activity at the furthest installed lab. Force-scoped production and
 consumption deltas still determine the research milestones.
 
+The optional [rate frontier](laya_variants/ops-science-rate-frontier.json)
+keeps sequential pack commissioning and makes individual inputs of later
+packs selectable once an owned pack row has crafted. For example, a rail
+row can compete with work on blue science. The demand board expands the
+current packs/s goal through the observed recipes, including shared inputs
+and multi-item yields. The menu distinguishes new work, reconciliation and
+one-machine growth. Nominal capacity describes the observed tier at full
+speed. Verify production and lab consumption in SPS before attributing a
+gain to any build.
+
 Select the [dedicated science variant](laya_variants/ops-dedicated-science-lines.json)
 in a fresh disposable runner.
 

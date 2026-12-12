@@ -2504,6 +2504,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     stall = {"since": 0, "best_gap": math.inf, "tick": None, "machines": 0, "missing": math.inf, "made": {},
              "batches": {}, "installed": {}, "network": None, "rungs": None, "mark": None, "mark_tick": None}
     c6 = LayaC6Acceptance(run_id)
+    from training.laya_science_rates import format_sps
     from training.laya_research import (ResearchObjective, SUPPORT, add_research_options,
                                         decision_research_sample, dedicated_pack_commissioned, first_lab_arrivals)
     from training.laya_mission import research_phase
@@ -2616,6 +2617,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.power_bridge_finish_enabled = settings.ops_power_bridge_finish and session.power_bridge_projection_enabled
     session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
     session.chemical_source_power_enabled = settings.ops_chemical_source_power
+    session.science_route_focus_enabled = settings.ops_science_route_focus
+    session.science_repair_budget_enabled = settings.ops_science_repair_budget
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
     session.mall_outlet_clearance_enabled = settings.ops_mall_outlet_clearance
     session.mall_donor_gate_enabled = settings.ops_mall_donor_gate
@@ -2687,6 +2690,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
             ("ops_batch_intermediate_demand", settings.ops_batch_intermediate_demand),
             ("ops_chemical_source_power", settings.ops_chemical_source_power),
+            ("ops_science_route_focus", settings.ops_science_route_focus),
+            ("ops_science_repair_budget", settings.ops_science_repair_budget),
+            ("ops_science_rate_frontier", settings.ops_science_rate_frontier),
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
             ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
@@ -2904,6 +2910,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             clean=not results or results[-1].get("classification") not in {"bug", "safety"})
         summary["effective_mission"]["initial_eligibility"] = eligibility
         summary["research_acceptance"] = evidence
+        rates = evidence.get("science_sps") or {}
+        recent = rates.get("recent")
+        if recent and recent["end_tick"] - summary.get("last_sps_tick", -3600) >= 3600:
+            emit(f"  RECENT {format_sps(recent)}")
+            summary["last_sps_tick"] = recent["end_tick"]
         return research, support_board, first, eligibility, evidence
 
     def finish_research(tick, evidence):
@@ -3136,6 +3147,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             if science_capacity_ready:
                 add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science,
                                              require_working=research.get("owned_labs", {}).get("state") != "ready")
+            if (settings.ops_science_rate_frontier and objective and support_board and not measurement_only
+                    and objective.state.get("available") and research.get("available")
+                    and not research["technology"]["target_completed"]):
+                from training.laya_science_frontier import add_rate_frontier
+                add_rate_frontier(menu, support_board, facts, prior_facts, session.science_row_census(),
+                                  objective.state)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)
@@ -3582,6 +3599,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     summary["faults"] = operation_faults(results)
     summary.update(summarize_records(records))
     _append(journal, {"run_id": run_id, "event": "summary", **summary})
+    if objective:
+        rates = objective.state.get("science_sps") or {}
+        emit(f"RUN {format_sps(rates.get('run'))}")
+        if rates.get("long"):
+            emit(f"LONG {format_sps(rates['long'])}")
     emit(f"SUMMARY: stop={summary['stop']} decisions={summary['decisions']} failures={summary['failures']} "
          f"{milestone_report.text(summary.get('milestones'))} "
          f"proxy_phases={','.join(reached) or 'none'} latch_accepted={','.join(summary.get('accepted', [])) or 'none'} "

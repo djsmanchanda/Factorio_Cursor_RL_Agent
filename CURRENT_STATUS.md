@@ -1418,3 +1418,7 @@ only; this does not imply a source-specific gain. No restart required.
 ## 2026-12-12 09:28 IST — Miniship MP4 final readback
 
 76 headless C6 continuations plus one spectator run: all 77 retained completed level 3; none consumed packs or earned MP4. Only seed 205003 made blue (98), none made purple. All 14 scopes released. Validated `tracks/evidence-index/native-closeout-receipt.json` linked in the Laya current index. Documentation only; no runtime action or adoption.
+
+## 2026-12-12 13:38 IST — MP4 science throughput and purple inputs
+
+Science reporting now gives made/used packs per game second and limiting sets/s. FIRST 205003 averaged 0 purple SPS. W10 sequential 99605 averaged 0.00396 purple SPS made and used over its own window. Three isolated candidates expose early ingredient rows and measured growth, focus long belt searches, and quote surface ore repairs. Offline replay recovered 15/15 capped lab searches on 12 occupancy snapshots. The three-input rail replay uses partial terrain and a modeled site. No new earned MP4 evidence. Focused tests 314 passed, fast gate 899 passed and one skipped. Fresh frozen disposable runners required to test each candidate. No deployment or adoption.
