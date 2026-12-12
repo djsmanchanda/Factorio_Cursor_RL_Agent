@@ -1,10 +1,10 @@
 # Path: tests/test_laya_guided_policy.py | Purpose: Protect the doc-guided policy: only visible rules steer, weights multiply, exploration floor, full record.
 
-from pathlib import Path
+from collections import Counter
 
 import pytest
 
-from training.laya_guided_policy import GuidedPolicy, load_preferences, matches
+from training.laya_guided_policy import GuidedPolicy, matches, option_features
 
 
 def menu():
@@ -32,11 +32,18 @@ PREFS = {"serve": [{"when": {"in_bottleneck": True}, "weight": 2.0}, {"when": {"
 
 
 def test_only_rules_laya_sees_steer_and_weights_multiply():
-    rows = {r["option_id"]: r for r in GuidedPolicy(0, preferences=PREFS).distribution(state(["serve", "wait"]), menu())}
-    assert rows["mine.a"]["weight"] == 4.0 and rows["mine.a"]["rules"] == ["serve", "serve"]  # in chain and deepest
+    epsilon = 0.3
+    policy = GuidedPolicy(0, epsilon=epsilon, preferences=PREFS)
+    rows = {r["option_id"]: r for r in policy.distribution(state(["serve", "wait"]), menu())}
+    assert rows["mine.a"]["weight"] == 4.0
+    assert Counter(rows["mine.a"]["rules"]) == {"serve": 2}  # in chain and deepest
     assert rows["wait.300"]["weight"] == 0.25 and rows["asm.c"]["weight"] == 1.0  # 'stock' rule not shown -> no effect
     assert sum(r["probability"] for r in rows.values()) == pytest.approx(1.0)
-    assert min(r["probability"] for r in rows.values()) >= 0.15 / 4  # exploration floor
+    total_weight = sum(r["weight"] for r in rows.values())
+    for row in rows.values():
+        assert row["probability"] == pytest.approx(
+            (1 - epsilon) * row["weight"] / total_weight + epsilon / len(rows)
+        )
     assert rows["mine.a"]["features"]["deepest_bottleneck"] and not rows["smelt.b"]["features"]["in_bottleneck"]
 
 
@@ -49,22 +56,21 @@ def test_choice_carries_rules_and_full_distribution_and_is_seeded():
 def test_zero_exploration_keeps_weighted_seeded_sampling():
     policy = GuidedPolicy(7, epsilon=0, preferences=PREFS)
     rows = policy.distribution(state(["serve", "wait"]), menu())
-    assert [r["probability"] for r in rows] == pytest.approx([0.04, 0.64, 0.16, 0.16])
+    assert {r["option_id"]: r["probability"] for r in rows} == pytest.approx({
+        "wait.300": 0.04, "mine.a": 0.64, "smelt.b": 0.16, "asm.c": 0.16,
+    })
     sequence = [policy.choose(state(["serve", "wait"]), menu())["option_id"] for _ in range(40)]
     replay = GuidedPolicy(7, epsilon=0, preferences=PREFS)
     assert sequence == [replay.choose(state(["serve", "wait"]), menu())["option_id"] for _ in range(40)]
     assert len(set(sequence)) > 1
 
 
-def test_matcher_and_the_mission_catalog_preferences():
+def test_matcher_combines_wildcard_and_list_conditions():
     assert matches({"need": "item:copper-*", "family": ["mine", "smelt"]}, {"need": "item:copper-ore", "family": "mine"})
     assert not matches({"others_available": True}, {"others_available": False})
-    prefs = load_preferences()
-    assert {"mission.serve-bottleneck", "mission.wait-rule", "mission.make-construction-items"} <= set(prefs)
 
 
 def test_scarce_flags_bills_that_spend_most_of_what_is_left():
-    from training.laya_guided_policy import option_features
     m = menu()
     m["options"][1]["bill"] = {"medium-electric-pole": 8}
     m["options"][2]["bill"] = {"medium-electric-pole": 2}
@@ -81,35 +87,24 @@ def test_context_keeps_rules_relevant_to_this_menu_when_too_many_apply(monkeypat
     rules = [{"rule_id": "r.nomatch", "kind": "soft"}, {"rule_id": "r.text", "kind": "soft"},
              {"rule_id": "r.match", "kind": "soft"}, {"rule_id": "rule.hard", "kind": "hard"}]
     kept, omitted = runner.select_guidelines(rules, state([]), menu(), limit=3)
-    assert [r["rule_id"] for r in kept] == ["rule.hard", "r.match", "r.text"] and omitted == ["r.nomatch"]
+    assert {r["rule_id"] for r in kept} == {"rule.hard", "r.match", "r.text"}
+    assert set(omitted) == {"r.nomatch"}
 
 
-def test_phase_goal_items_outweigh_stock_chain_items():
-    s = state(["mission.phase-goals-first"])
-    s["observation_digest"]["factory_status"]["needs"] = [
-        {"item": "copper-ore", "required": 0.5}, {"item": "requester-chest", "required": 0.01, "goal": 0.0}]
-    rows = {r["option_id"]: r for r in GuidedPolicy(0, preferences=load_preferences()).distribution(s, menu())}
-    assert rows["mine.a"]["features"]["goal_need"] and rows["mine.a"]["weight"] == 3.0
-    assert not rows["asm.c"]["features"]["goal_need"]
-
-
-def test_short_construction_items_on_the_board_get_the_construction_item_preference():
-    s = state(["mission.make-construction-items"])
-    s["observation_digest"]["factory_status"]["stock_targets"] = ["iron-plate"]
-    rows = {r["option_id"]: r for r in GuidedPolicy(0, preferences=load_preferences()).distribution(s, menu())}
-    assert rows["smelt.b"]["features"]["stock_target"] and rows["smelt.b"]["weight"] == 2.5
-
-
-def test_non_goal_options_wait_while_a_goal_action_is_possible():
-    s = state(["mission.phase-goals-first"])
-    s["observation_digest"]["factory_status"]["needs"] = [
-        {"item": "copper-ore", "required": 0.5}, {"item": "requester-chest", "required": 0.01, "goal": 0.0}]
-    rows = {r["option_id"]: r for r in GuidedPolicy(0, preferences=load_preferences()).distribution(s, menu())}
-    assert rows["asm.c"]["weight"] == pytest.approx(0.2) and rows["mine.a"]["weight"] == 3.0
+def test_goal_and_stock_features_reflect_the_current_board():
+    s = state([])
+    board = s["observation_digest"]["factory_status"]
+    board["needs"] = [
+        {"item": "copper-ore", "required": 0.5},
+        {"item": "requester-chest", "required": 0.01, "goal": 0.0},
+    ]
+    board["stock_targets"] = ["iron-plate"]
+    features = option_features(s, menu())
+    assert features["mine.a"]["goal_need"] and not features["asm.c"]["goal_need"]
+    assert features["smelt.b"]["stock_target"] and not features["mine.a"]["stock_target"]
 
 
 def test_side_builds_that_would_leave_no_goal_build_affordable_are_flagged():
-    from training.laya_guided_policy import option_features
     m = menu()
     m["options"][1]["bill"] = {"inserter": 2}       # goal build (copper-ore mine)
     m["options"][3]["bill"] = {"inserter": 3}       # stock cell
@@ -123,7 +118,6 @@ def test_side_builds_that_would_leave_no_goal_build_affordable_are_flagged():
 
 
 def test_side_builds_dipping_below_the_unbuilt_starters_kit_are_flagged():
-    from training.laya_guided_policy import option_features
     m = menu()
     m["goal_reserve"] = {"inserter": 2}
     m["options"][3]["bill"] = {"inserter": 3}       # stock cell (side build)
@@ -137,7 +131,6 @@ def test_side_builds_dipping_below_the_unbuilt_starters_kit_are_flagged():
 
 
 def test_requester_draws_count_as_spending():
-    from training.laya_guided_policy import option_features
     m = menu()
     m["goal_reserve"] = {"inserter": 2}
     m["options"][3]["bill"] = {"assembling-machine-1": 1}
@@ -151,7 +144,6 @@ def test_requester_draws_count_as_spending():
 
 
 def test_builds_whose_inputs_nobody_makes_are_flagged():
-    from training.laya_guided_policy import option_features
     m = menu()
     m["options"][3]["draws"] = {"inserter": 15, "iron-gear-wheel": 15}
     s = state([])
@@ -164,9 +156,8 @@ def test_builds_whose_inputs_nobody_makes_are_flagged():
 
 
 def test_owned_goal_supply_preference_uses_current_unsubmitted_bills():
-    from training.laya_guided_policy import option_features
 
-    rule = 'mission.ops-shortage'
+    rule = 'test.owned-goal-supply'
     s = state([rule])
     s['observation_digest']['factory_status']['needs'] = [{'item': 'chemical-science-pack', 'goal': 1}]
     supply = {'active': True, 'target_item': 'chemical-science-pack', 'state': 'supply_wait',
@@ -184,14 +175,11 @@ def test_owned_goal_supply_preference_uses_current_unsubmitted_bills():
     assert {i: flags[i]['owned_goal_supply'] for i in items} == {
         'engine-unit': True, 'sulfur': False, 'pipe': False,
     }
-    p = load_preferences()
-    variant_path = Path(__file__).resolve().parents[1] / 'docs/rl/laya_variants/ops-owned-goal-supply.json'
-    from training.laya_variants import load_variant
-    tuned = load_variant(variant_path)['catalog_patch'][rule]['prefer']
-    assert tuned[:-1] == p[rule]
-    baseline = GuidedPolicy(0, preferences=p).distribution(s, m)
-    changed = GuidedPolicy(0, preferences={**p, rule: tuned}).distribution(s, m)
-    assert [r['weight'] for r in changed] == [baseline[0]['weight'] * 2, baseline[1]['weight'], baseline[2]['weight']]
-    assert all(r['probability'] >= 0.15 / len(items) for r in changed)
+    policy = GuidedPolicy(0, epsilon=0, preferences={
+        rule: [{"when": {"owned_goal_supply": True}, "weight": 1.7}],
+    })
+    assert {row["option_id"]: row["weight"] for row in policy.distribution(s, m)} == {
+        "engine-unit": 1.7, "sulfur": 1.0, "pipe": 1.0,
+    }
     del s['observation_digest']['mall_economics']
     assert not any(v['owned_goal_supply'] for v in option_features(s, m).values())

@@ -2,6 +2,7 @@
 """Resume selected construction, never infer ownership from an empty assembler."""
 from __future__ import annotations
 
+from collections import Counter
 import copy
 
 from orchestrator import live_base, mall_control
@@ -9,11 +10,11 @@ from orchestrator.configuration_preconditions import (
     mall_configuration_guard, supports_configuration_preconditions, supports_guarded_configuration,
     supports_unconfigured_recipe_preconditions,
 )
-from orchestrator.material_reservations import active_material_ledger
+from orchestrator.material_reservations import active_material_ledger, plan_material_bill
 from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
 from orchestrator.mall_builder import (
     cell_substation, compact_cell_machine_positions, compact_cell_reserved_tiles, locate_mall_cell,
-    mall_grid_reserved_tiles, _configure_built_mall_recipes,
+    mall_grid_reserved_tiles, _configure_built_mall_recipes, require_mall_gate_coverage,
 )
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
 from planners.mall_layout import recipe_group_name
@@ -117,6 +118,44 @@ def managed_paired_claim(client, bridge, surface, force, item, owner, allocation
     return {'owner': owner, 'sequence': project.sequence}
 
 
+def paid_hardware_plan(invocations, ledger, project, surface, force, catalog_plan):
+    """Use the actual lowered submission if the paired cell bought a different assembler tier."""
+    owner, claim = project.project_id, project.compact_cell
+    if (ledger.projects.get(owner) is not project or project.state != 'constructing'
+            or not project.hold_until_producing or not ledger.project_is_active(owner)
+            or not claim or not claim.dispatch_started or claim.quad or claim.packed_quad
+            or (ledger.surface, ledger.force) != (surface, force) or ledger.episode_id != invocations.episode_id
+            or ledger.path.parents[2] != invocations.directory.parents[1]):
+        return None
+    # An assembler can itself be a recipe ingredient. Only the hardware counts.
+    hardware = Counter(project.full_bill)
+    hardware.subtract(project.first_craft)
+    tiers = [name for name in live_base.ASSEMBLER_TIERS if hardware[name]]
+    if (any(n < 0 for n in hardware.values()) or len(tiers) != 1 or hardware[tiers[0]] != 1):
+        return None
+    tier, = tiers
+    if plan_material_bill(catalog_plan).get(tier) == 1:
+        return catalog_plan
+    # An owner name alone can be reused. Don't guess between submissions or
+    # credit a different side, an old bill, or a placement with no ACK.
+    if owner != 'paired_mall_' + project.target_item:
+        return None
+    matches = [e for e in invocations.returned_plans(phase_prefixes=(owner,))
+               if e.get('paired_mall', {}).get('owner') == owner
+               and e['paired_mall']['sequence'] == project.sequence]
+    if len(matches) != 1 or not acknowledged_layout(matches[0]['report']):
+        return None
+    plan = matches[0]['plan']
+    if ((plan['surface'], plan['force']) != (surface, force) or len(plan['phases']) != 1
+            or plan['phases'][0]['name'] != owner or plan_material_bill(plan) != dict(+hardware)):
+        return None
+    machines = [a for a in plan['phases'][0]['actions'] if a.get('entity') in live_base.ASSEMBLER_TIERS]
+    if (len(machines) != 1 or machines[0]['action_type'] != 'place_ghost' or machines[0]['entity'] != tier
+            or (_position(machines[0]),) != compact_cell_machine_positions(claim.allocation)):
+        return None
+    return plan
+
+
 def _paired_mall_wait(owner, reason):
     from orchestrator.construction_coverage import StuckError
 
@@ -139,6 +178,12 @@ def _commissioning_guard(client, surface, force, machine, requester, side, gate)
     return mall_configuration_guard(cell['unit_number'], cell['recipe'], cell.get('gate', False),
                                     cell['circuit_enabled'], chest['position'], chest['unit_number'],
                                     sorted(chest['groups']))
+
+
+def _commissioning_groups(groups, side):
+    """The opposite half can add or retire its standing section on the same chest."""
+    sibling = 'right' if side == 'left' else 'left'
+    return [group for group in groups if not (group.startswith('mall:') and group.endswith(':' + sibling))]
 
 
 def resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit):
@@ -214,10 +259,12 @@ def resume_managed_paired_mall(client, bridge, surface, force, item, reference_p
     if support_steps:
         support_entry = support_steps[0]
         configured = support_entry['plan']['phases'][0]['actions']
+        commissioning = support_entry.get('paired_mall_commissioning') or {}
         if ([a['configuration_preconditions']['unit_number'] for a in configured] != units or group not in groups
-                or support_entry.get('paired_mall_commissioning') != {
-                    'machine_unit': guard['unit_number'], 'groups': groups}):
+                or commissioning.get('machine_unit') != guard['unit_number']
+                or _commissioning_groups(commissioning['groups'], side) != _commissioning_groups(groups, side)):
             raise _paired_mall_wait(owner, 'configured_supports_changed')
+        # Use the full current group set for the native guard at recipe dispatch.
         expected_groups = groups
     else:
         if group in groups:
@@ -249,7 +296,8 @@ def resume_managed_paired_mall(client, bridge, surface, force, item, reference_p
     expected['provider'] = {'position': provider['position'], 'unit_number': provider_unit}
     report = _configure_built_mall_recipes(client, bridge, surface, force, item, machine['entity'], [position],
                                            gate['constant'] if gate else None, emit,
-                                           preconditions={position: expected}, phase_name=recipe_name)
+                                           preconditions={position: expected}, phase_name=recipe_name,
+                                           repair_reserved_tiles=reserved_tiles)
     if not acknowledged_layout(report):
         raise _paired_mall_wait(owner, 'recipe_configuration_unverified')
     return _position(provider)
@@ -461,6 +509,11 @@ def observe(client, invocations, reference_point, *, item=None):
                     )
                     fact.update(construction=survey, guard=guard)
                     fact['reason'] = ('support_missing' if missing else 'construction_pending' if pending else 'ready')
+                    if fact['reason'] == 'ready' and intent['gate']:
+                        networks = live_base.logistic_networks_covering(
+                            client, 'nauvis', 'player', [tuple(intent['position'])])
+                        if networks == (None,):
+                            fact['reason'] = 'gate_coverage_missing'
                 except Exception:
                     fact['reason'] = 'construction_unknown'
         facts.append(fact)
@@ -525,6 +578,9 @@ def resume_for_item(client, bridge, surface, force, item, reference_point, emit)
     if not facts:
         return
     fact = facts[0]
+    if fact['reason'] == 'gate_coverage_missing':
+        require_mall_gate_coverage(client, bridge, surface, force, item, [tuple(fact['position'])], emit,
+                                   repair_reserved_tiles=mall_grid_reserved_tiles(reference_point))
     if fact['reason'] != 'ready':
         raise ProductionPrerequisiteDeferred('owned mall construction requires reconciliation',
             code='owned_mall_resume_wait', state='constructing', details=fact)

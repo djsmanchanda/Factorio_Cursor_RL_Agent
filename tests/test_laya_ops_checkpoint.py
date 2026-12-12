@@ -186,13 +186,19 @@ def test_ops_generation_transfers_episode_retry_budget_as_durable_sidecar(tmp_pa
 @pytest.mark.integration
 def test_dedicated_science_context_survives_restore_and_rejects_foreign_episode(tmp_path, monkeypatch):
     from orchestrator.checkpoint_restart_state import sidecar_registry
+    from planners.research_labs import belt_lab_grid, grid_pack_entrances, lab_grid_site
 
     adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
+    grid = lab_grid_site((-12, 24))
+    pack = "automation-science-pack"
     records = {
         "dedicated_science": {"version": 2, "episode_id": "logical", "rows": {}},
         "science_feedstocks": {"version": 1, "episode_id": "logical", "surface": "nauvis",
                               "force": "player", "sources": {}},
-        "belt_research_labs": {"baseline_labs": 5, "packets": []},
+        "belt_research_labs": {"grid": grid, "baseline_labs": 5, "packets": [{
+            "id": "belt_research_labs_0", "count": 1,
+            "plan": belt_lab_grid(grid, 1, {pack}), "sources": {pack: grid_pack_entrances(grid)[pack]},
+        }]},
     }
     original = sidecar_registry(adapter.root / "server/script-output", session.episode_id)
     for role, record in records.items():
@@ -313,7 +319,7 @@ def test_ops_capture_restores_invocation_fence_to_real_constructor(tmp_path, mon
     from orchestrator.checkpoint_restart_state import sidecar_registry
     from orchestrator.operation_invocations import Invocations
     from orchestrator.operation_session import DeterministicSession
-    from tests.test_laya_async_invocations import PLAN
+    from tests.support.laya_workflow import PLAN
     adapter, session, state = _capture_fixture(tmp_path, monkeypatch)
     (adapter.root / 'server/logs/deterministic-material-reservations/logical.json').unlink()
     inv = Invocations(adapter.root / 'server/script-output', 'logical')

@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # reviews; a single read-only Muse writer produces the terminal report.
 LAYA_MODEL = "opencode-go/deepseek-v4.1-flash"
 LAYA_VARIANT = "high"
-LAYA_OBSERVER_MODEL = "opencode-go/muse-spark-1.3-contributor"
+LAYA_OBSERVER_MODEL = "opencode/muse-ember-1.1-free"
 LAYA_OBSERVER_VARIANT = "xhigh"
 
 # A natural Laya episode ends only on the verified research goal, a hard

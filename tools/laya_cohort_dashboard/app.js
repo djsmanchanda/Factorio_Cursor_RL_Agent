@@ -757,6 +757,30 @@ function trendKey(event) {
 
 // ---------------------------------------------------------------- run inspector
 const SERIES = [['Policy', 'policy_seconds', 'var(--c-p95)'], ['Executor', 'executor_seconds', 'var(--c-target)'], ['Model client', 'model_client_seconds', 'var(--c-total)'], ['Decision interval (includes waits)', 'decision_interval_seconds', 'var(--c-cap)']];
+function mallInputs(trace) {
+ if (!trace) return '';
+ if (!trace.available) return '<section><h3>Mall slots</h3><p class="muted">Input survey unavailable for this decision.</p></section>';
+ const issue = trace.first_issue;
+ const warning = issue ? ` · ${esc(trace.issue_count)} read error${trace.issue_count === 1 ? '' : 's'}, first at ${esc(issue.stage)}${issue.unit ? ' #' + esc(issue.unit) : ''}` : '';
+ const slots = [...trace.slots].sort((a, b) => Number(Boolean(b.paths.length)) - Number(Boolean(a.paths.length)));
+ if (!slots.length) return '';
+ const count = n => isNum(n) ? fmt(n, 0) : '—';
+ const rows = slots.map(slot => {
+  const machine = trace.machines?.[slot.unit];
+  const parts = Array.isArray(machine?.missing) ? machine.missing : [];
+  const where = Array.isArray(slot.position) ? slot.position.join(', ') : 'unknown';
+  const label = slot.order && slot.order !== slot.recipe ? `<br><small>Making ${esc(slot.recipe)}</small>` : '';
+  const status = chip(slot.status.replaceAll('_', ' '), slot.paths.length ? 'warn' : slot.status === 'working' ? 'ok' : 'muted');
+  const paths = slot.paths.map(path => `<div>${esc(path)}</div>`).join('') || esc(slot.control_note || '—');
+  const lines = parts.map(p => `<li><b>${esc(p.item)}</b> · ${esc(p.have)} of ${esc(p.required)} in machine${p.kind === 'item' ? ` · ${count(p.hand)} held · ${count(p.chest)} in requester · room for ${count(p.room)} · ${count(p.requested)} requested · ${count(p.incoming)} incoming · ${count(p.network_stock)} on network ${esc(p.network)}` : ''}</li>`).join('');
+  const details = lines ? `<details><summary>Input counts</summary><ul>${lines}</ul></details>` : '';
+  return `<tr><td><b>${esc(slot.order || slot.recipe)}</b>${label}<br><small>#${esc(slot.unit)} · ${esc(where)}</small></td><td>${status}</td><td>${paths}${details}</td></tr>`;
+ }).join('');
+ return `<section><h3>Mall slots · ${count(trace.starved)} waiting for inputs</h3>
+ <p class="hint">Tick ${esc(trace.tick)} · ${count(trace.unknown)} unverified${trace.limited ? ' · partial survey' : ''}${warning}. Counts show the next craft. Upstream machines are possible suppliers. A dash means no reading.</p>
+ <div class="scroll"><table><thead><tr><th>Order and slot</th><th>Machine</th><th>Missing inputs and upstream checks</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
 async function inspectRun(cohort, run) {
  const dialog = $('run-dialog'); $('run-title').textContent = `${cohort} / ${run}`; setHTML($('run-body'), '<div class="skeleton" style="height:200px"></div>');
  if (!dialog.open) dialog.showModal();
@@ -766,7 +790,7 @@ async function inspectRun(cohort, run) {
   const axis = yAxis(0, Math.max(1, ...values)), y = v => 12 + (H - 38) - (v - axis.lo) / (axis.hi - axis.lo) * (H - 38), x = i => left + i / Math.max(1, rows.length - 1) * pw;
   const chart = values.length ? `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Wall time per decision">${axis.ticks.map(v => `<line class="grid" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${esc(fmt(v, axis.digits))}s</text>`).join('')}${SERIES.map(([name, key, color]) => { let d = '', prev = false; const dots = rows.map((r, i) => { const v = r[key]; if (!isNum(v)) { prev = false; return ''; } d += `${prev ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`; prev = true; return `<circle cx="${x(i)}" cy="${y(v)}" r="2.6" fill="${color}"><title>Decision ${esc(r.index)} · tick ${esc(r.tick)} · ${esc(name)} ${esc(fmt(v, 3))}s</title></circle>`; }).join(''); return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.8"/>${dots}`; }).join('')}<text x="${left}" y="${H - 6}">decision 1</text><text x="${W - right}" y="${H - 6}" text-anchor="end">decision ${rows.length}</text></svg><div class="legend-key">${SERIES.map(([name, , color]) => `<span><i style="background:${color}"></i>${esc(name)}</span>`).join('')}</div>` : '<div class="empty"><strong>No wall-time measurements</strong>Older journals do not record policy or executor timings. Missing timing is unknown.</div>';
   const mods = data.mod_hashes && typeof data.mod_hashes === 'object' ? Object.entries(data.mod_hashes) : null;
-  setHTML($('run-body'), `<section><h3>Decision timing</h3>${chart}<p class="hint">Journal scope: ${esc(data.timing_scope)}. Decision intervals include observation, execution and waits; they do not measure inference latency.</p></section><section><h3>Frozen mod hashes</h3>${mods ? `<details><summary>${mods.length} mods (exact hashes for client parity)</summary><div class="scroll"><table><thead><tr><th>Mod</th><th>Hash</th></tr></thead><tbody>${mods.map(([name, hash]) => `<tr><td>${esc(name)}</td><td><code title="${esc(hash)}">${esc(String(hash).slice(0, 16))}…</code> <button type="button" class="copy secondary small" data-value="${esc(hash)}">Copy full</button></td></tr>`).join('')}</tbody></table></div></details>` : '<p class="muted">Frozen mod hashes are unknown for this run.</p>'}</section>`);
+  setHTML($('run-body'), `${mallInputs(data.latest?.mall_inputs)}<section><h3>Decision timing</h3>${chart}<p class="hint">Journal scope: ${esc(data.timing_scope)}. Decision intervals include observation, execution and waits; they do not measure inference latency.</p></section><section><h3>Frozen mod hashes</h3>${mods ? `<details><summary>${mods.length} mods (exact hashes for client parity)</summary><div class="scroll"><table><thead><tr><th>Mod</th><th>Hash</th></tr></thead><tbody>${mods.map(([name, hash]) => `<tr><td>${esc(name)}</td><td><code title="${esc(hash)}">${esc(String(hash).slice(0, 16))}…</code> <button type="button" class="copy secondary small" data-value="${esc(hash)}">Copy full</button></td></tr>`).join('')}</tbody></table></div></details>` : '<p class="muted">Frozen mod hashes are unknown for this run.</p>'}</section>`);
  } catch (error) { setHTML($('run-body'), `<div class="callout" data-tone="bad" role="alert"><strong>Could not load this run:</strong> ${esc(error.message)}</div>`); }
 }
 

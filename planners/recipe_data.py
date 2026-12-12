@@ -8,7 +8,7 @@ from typing import Dict, Mapping
 # The Factorio release these recipe constants must match: the deployed native
 # runtime recorded in docs/factorio_operations.md. A recipe catalog exported
 # from any other release is stale; tools/check_recipe_catalog_drift.py reports it.
-RUNTIME_GAME_VERSION = "2.1.25"
+RUNTIME_GAME_VERSION = "2.1.26"
 
 LINE_RECIPES: Dict[str, dict] = {
     "iron-gear-wheel": {

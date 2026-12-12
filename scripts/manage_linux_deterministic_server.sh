@@ -10,7 +10,7 @@ usage: manage_linux_deterministic_server.sh {bootstrap|deploy|deploy-if-required
 
 Options:
   --root PATH           Dedicated server state (default: ~/.local/share/factorio-rl/deterministic).
-  --runtime-root PATH   Private Factorio runtime (default: ~/.local/share/factorio-rl/runtime/factorio-2.1.25).
+  --runtime-root PATH   Private Factorio runtime (default: ~/.local/share/factorio-rl/runtime/factorio-2.1.26).
   --factorio-bin PATH   Factorio executable (defaults below --runtime-root).
   --read-data PATH      Factorio read-data directory (defaults below --runtime-root).
   --source-save PATH    Required for bootstrap; copied once into the dedicated root.
@@ -64,7 +64,7 @@ shift || true
 CANONICAL_STATE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/factorio-rl/deterministic"
 STATE_ROOT="$CANONICAL_STATE_ROOT"
 ROOT_EXPLICIT=0
-RUNTIME_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/factorio-rl/runtime/factorio-2.1.25"
+RUNTIME_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/factorio-rl/runtime/factorio-2.1.26"
 FACTORIO_BIN=""
 READ_DATA=""
 SOURCE_SAVE=""
@@ -222,7 +222,9 @@ write_server_files() {
   "game_password": "",
   "require_user_verification": false,
   "auto_pause": false,
-${autosave_line}  "auto_pause_when_players_connect": false
+${autosave_line}  "auto_pause_when_players_connect": false,
+  "minimum_segment_size": 32768,
+  "maximum_segment_size": 32768
 }
 EOF
   fi

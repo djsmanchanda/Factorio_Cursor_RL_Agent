@@ -139,7 +139,7 @@ class Config:
     world_root: Path | None = None
     code_root: Path | None = None
     mods_source: Path | None = None
-    run_speed: float = 2.0
+    run_speed: float = 6.0
     # A natural Laya goal run has no default proxy checkpoint, total game-tick cap or
     # wall cap (and no 6h episode assumption); an explicit experiment sets them.
     until_accepted: str | None = None
@@ -1299,7 +1299,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--world-root", type=Path, help="Laya episode root (default <state-root>/laya-world).")
     parser.add_argument("--code-root", type=Path, help="Immutable Laya code copy root (default: repository).")
     parser.add_argument("--mods-source", type=Path, help="Stamped mods copy to hash into freeze.json before prepare.")
-    parser.add_argument("--speed", type=float, default=2.0, help="Declared live game speed for a Laya episode.")
+    parser.add_argument("--speed", type=float, default=6.0, help="Declared live game speed for a Laya episode.")
     parser.add_argument("--until-accepted", default=None,
                         help="Explicit experiment: Laya checkpoint predicate that ends the run (default: none; a goal run ends on verified research).")
     parser.add_argument("--max-game-ticks", type=int, default=None,

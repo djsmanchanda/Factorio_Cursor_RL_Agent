@@ -1,6 +1,6 @@
 # Path: tests/test_recipe_return_balance.py | Purpose: Check the committed recipe-return helper preserves quantities across chest and spill paths; this is not live delivery evidence.
 from pathlib import Path
-from tests.test_laya_smelting_fixture import run_lua
+from tests.support.lua_runtime import run_lua
 
 
 def test_recipe_switch_return_balances_legacy_quality_records_and_full_chests():

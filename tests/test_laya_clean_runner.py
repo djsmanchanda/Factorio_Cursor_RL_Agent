@@ -3,6 +3,8 @@
 import copy
 import json
 
+import pytest
+
 from training.laya_clean_runner import ExplorationPolicy, build_state, compile_menu, need_of, run
 from training.laya_factory_status import compile_status
 from training.laya_mission import current_phase, phase, phase_reached
@@ -154,26 +156,28 @@ def test_already_built_options_are_pruned_and_blocked_needs_say_why():
     assert menu["blocked"]["item:stone-brick"] == {"no_candidate": 1}
 
 
-def test_live_world_waits_on_the_running_clock_without_pausing():
-    from training.laya_clean_runner import LiveWorld
+@pytest.mark.parametrize("speed", [4, 6, 8])
+def test_live_world_waits_on_the_running_clock_without_pausing(monkeypatch, speed):
+    from training import laya_clean_runner
+
+    sleeps = []
+    monkeypatch.setattr(laya_clean_runner.time, "sleep", sleeps.append)
 
     class Bridge:
         def __init__(self):
-            self.now, self.commands = 1000, []
+            self.commands = []
 
         def command(self, text):
             self.commands.append(text)
-            if "rcon.print(game.tick)" in text:
-                self.now += 120  # The server keeps running between polls.
-                return str(self.now)
-            return "live"
+            return str(1000 + round(sum(sleeps) * 60 * speed))
 
-    world = object.__new__(LiveWorld)
-    world.bridge, world.speed = Bridge(), 1.0
-    world.advance(300)
-    assert world.bridge.now >= 1300
+    world = object.__new__(laya_clean_runner.LiveWorld)
+    world.bridge, world.speed = Bridge(), float(speed)
+    world.advance(120)
+    assert sleeps == [120 / (60 * speed)]
+    assert len(world.bridge.commands) == 2
     assert not any("tick_paused=true" in c for c in world.bridge.commands)
-    assert any("tick_paused=false" in c and "game.speed=1.0" in c for c in world.bridge.commands)
+    assert f"game.speed={float(speed)}" in world.bridge.commands[0]
 
 
 def test_live_world_observes_with_the_shared_helper_minus_only_the_pause_assertion():

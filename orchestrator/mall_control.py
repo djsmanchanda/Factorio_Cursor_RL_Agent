@@ -12,11 +12,15 @@ from planners.stock_gating import gate_matches
 
 
 def observe_cells(client, script_output, surface, force, reference_point, anchors, *, intents=None):
-    """Require recorded placement ownership, declared topology and live requester tags.
+    """Require recorded placement ownership, declared topology and live requester tags."""
+    entries = placement_entries(script_output)
+    machines = live_base.mall_gate_survey(client, surface, force, **(
+        {"include_unconfigured": True} if intents else {}))
+    return identify_cells(machines, entries, force, reference_point, anchors, intents=intents)
 
-    Reservation parsing is deliberately strict: a damaged ownership record makes
-    this component unknown, rather than granting authority from geometry alone.
-    """
+
+def placement_entries(script_output):
+    """A damaged reservation record makes ownership unknown; do not fall back to geometry."""
     entries = []
     path = reservation_log_path(script_output)
     if path.exists():
@@ -24,9 +28,13 @@ def observe_cells(client, script_output, surface, force, reference_point, anchor
     path = reservations_path(script_output)
     if path.exists():
         entries.extend(json.loads(path.read_text()))
+    return entries
+
+
+def identify_cells(machines, entries, force, reference_point, anchors, *, intents=None):
+    """Bind the same survey used for supplier counts to its recorded mall ownership."""
     cells = []
-    for machine in live_base.mall_gate_survey(client, surface, force, **(
-            {"include_unconfigured": True} if intents else {})):
+    for machine in machines:
         item = machine['recipe'] or (intents or {}).get(tuple(machine['position']))
         if not item:
             continue

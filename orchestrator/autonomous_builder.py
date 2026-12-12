@@ -150,7 +150,7 @@ from orchestrator.refinery_state import (
     ManagedRefineryState, PolePreservingGrowth, _assert_live_actions, add_owned_power,
     assert_refinery_removals_owned,
     infer_refinery_state, live_refinery_placements,
-    missing_refinery_placements, owned_extra_poles, recover_managed_refinery,
+    missing_refinery_placements, owned_extra_poles, recover_managed_refinery, refinery_provider_link,
 )
 from orchestrator.stage_chemical import (
     ensure_battery_cell, ensure_coal_mine, ensure_oil_cell,
@@ -170,7 +170,7 @@ from planners.resource_layouts import mine_substation_positions
 from planners.assembler_tiers import (
     UPGRADE_RESERVE, BaseCapability, entity_upgrade_plan, mall_machine,
 )
-from orchestrator.stage_recovery import repair_existing_ingredient_transport
+from orchestrator.stage_recovery import owned_starved_stage_rows, repair_existing_ingredient_transport
 from orchestrator.stage_services import (
     StuckError,
     _BLOCKAGE_INTERVAL,
@@ -287,6 +287,10 @@ _FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
 _FAST_LOAN_POLL_ENABLED = False
 _QUAD_MALL_PACKING_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
+_MALL_OUTLET_CLEARANCE_ENABLED = False
+_MALL_DONOR_GATE_ENABLED = False
+_MALL_CAP_OWNERSHIP_ENABLED = False
+_MALL_DISPLACED_INPUT_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
 _EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
@@ -320,6 +324,10 @@ _SESSION_LEVER_GLOBALS = {
     "quad_mall_packing": "_QUAD_MALL_PACKING_ENABLED",
     "reconcile_superseded_pipe_claim": "_RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED",
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
+    "mall_outlet_clearance": "_MALL_OUTLET_CLEARANCE_ENABLED",
+    "mall_donor_gate": "_MALL_DONOR_GATE_ENABLED",
+    "mall_cap_ownership": "_MALL_CAP_OWNERSHIP_ENABLED",
+    "mall_displaced_input": "_MALL_DISPLACED_INPUT_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
     "power_shortfall_unlocks_power_district": "_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED",
@@ -1824,11 +1832,23 @@ def _planned_entity_positions(*plans: dict) -> set[tuple[str, float, float]]:
     }
 
 
-_BELT_TIER_UPGRADES = {
-    "transport-belt": "fast-transport-belt",
-    "underground-belt": "fast-underground-belt",
-    "splitter": "fast-splitter",
-}
+def _acknowledged_refinery_growth(bridge, surface, force, recipe, delta):
+    from orchestrator.operation_invocations import acknowledged_layout
+    from planners.plan_validation import actions
+
+    journal = getattr(bridge, "operation_invocations", None)
+    if journal is None:
+        return ()
+    phase_name = f"prepare_refinery_growth_{recipe}"
+    placements = [a for a in actions(delta) if a["action_type"] == "place_ghost"]
+    return sorted({
+        (a["entity"], a["position"]["x"], a["position"]["y"])
+        for entry in journal.returned_plans(phase_prefixes=(phase_name,))
+        if (entry["plan"].get("surface"), entry["plan"].get("force")) == (surface, force)
+        and acknowledged_layout(entry["report"])
+        for phase in entry["plan"]["phases"] if phase["name"] == phase_name
+        for a in phase["actions"] if a in placements
+    })
 
 
 def _plate_expansion_foundation(
@@ -1836,6 +1856,7 @@ def _plate_expansion_foundation(
     smelter_delta: dict,
     *, allowed_tiles: set[tuple[int, int]] | None = None,
     own_action_positions: set[tuple[str, float, float]] | None = None,
+    bridge: GameBridge | None = None,
     emit: Callable[[str], None] = lambda _message: None,
 ) -> dict | None:
     """Survey a refinery extension before mining and stage needed landfill."""
@@ -1845,7 +1866,11 @@ def _plate_expansion_foundation(
     if not footprint:
         return None
     minimum, maximum = _tile_bounds(footprint)
-    owners = live_base.occupied_tile_owner_records(client, surface, minimum, maximum)
+    ghosts = _acknowledged_refinery_growth(bridge, surface, force, recipe, smelter_delta)
+    owners = live_base.occupied_tile_owner_records(
+        client, surface, minimum, maximum,
+        **({"acknowledged_ghosts": ghosts, "ghost_force": force} if ghosts else {}),
+    )
     expected = set(own_action_positions or ())
     expected.update(
         (a["entity"], a["position"]["x"], a["position"]["y"])
@@ -2164,19 +2189,49 @@ def _committed_refinery_state(
     return replace(committed, owned_actions=lifecycle.replacement_actions)
 
 
-def _retained_iron_growth_poles(state: ManagedRefineryState) -> tuple[dict, ...]:
-    extras = owned_extra_poles(state)
-    if not extras:
-        return ()
-    district = _bootstrap_state(state.recipe)
-    carried = {
-        (name, *position)
-        for event in getattr(district, "history", ())
-        if event.get("event") == "pole_preserving_refinery_growth_bound"
-        for name, position, _unit in event["binding"]["retained_units"]
-    }
-    return tuple(action for action in extras
-                 if (action["entity"], action["position"]["x"], action["position"]["y"]) in carried)
+def _cutover_retaining_poles(cutover, retained):
+    return {**cutover, "phases": [
+        {**phase, "actions": [a for a in phase["actions"] if a not in retained]}
+        for phase in cutover["phases"]
+    ]}
+
+
+def _acknowledged_ordinary_cutover(bridge, cutover, recipe):
+    from orchestrator.operation_invocations import acknowledged_layout
+
+    journal = getattr(bridge, "operation_invocations", None)
+    if journal is None:
+        return None
+    poles = [a for phase in cutover["phases"] for a in phase["actions"]
+             if a["action_type"] == "remove_entity" and a["entity"] in POLE_SPECS]
+    for entry in journal.returned_plans(phase_prefixes=(f"retire_refinery_cutover_{recipe}",)):
+        if not acknowledged_layout(entry["report"]):
+            continue
+        submitted = entry["plan"]
+        submitted_actions = [a for phase in submitted["phases"] for a in phase["actions"]]
+        retained = [a for a in poles if a not in submitted_actions]
+        if submitted == _cutover_retaining_poles(cutover, retained):
+            return retained
+    return None
+
+
+def _carry_cutover_power(full, retained):
+    try:
+        return add_owned_power(full, [{**a, "action_type": "place_ghost"} for a in retained])
+    except ValueError as error:
+        raise StuckError("Refinery cutover needs replacement power before removing a service pole",
+                         code="refinery_retained_power_conflict", state="power_wait",
+                         details={"poles": [a["position"] for a in retained]}) from error
+
+
+def _refinery_cutover_installed(client, surface, force, cutover, recipe, provider):
+    additions = {"phases": [p for p in cutover["phases"] if p["name"] == f"finish_refinery_cutover_{recipe}"]}
+    if missing_refinery_placements(client, surface, force, additions):
+        return False
+    targets = [("passive-provider-chest", provider)]
+    targets.extend((name, (x, y)) for name, x, y in sorted(_planned_entity_positions(additions)))
+    states = live_base.construction_entity_states(client, surface, force, targets)
+    return all(states.get(target) == "installed" for target in targets)
 
 
 def _extend_plate_smelter(
@@ -2199,7 +2254,7 @@ def _extend_plate_smelter(
         recipe, target_machines, origin_x=origin[0], origin_y=origin[1],
         variant=target_variant, vertical_mirror=state.vertical_mirror,
     )
-    retained = _retained_iron_growth_poles(state)
+    retained = owned_extra_poles(state)
     if bound_growth is not None:
         full = bound_growth.full
     elif retained:
@@ -2225,6 +2280,16 @@ def _extend_plate_smelter(
         current_variant=state.variant, target_variant=target_variant,
         vertical_mirror=state.vertical_mirror,
     )
+    district = _bootstrap_state(recipe)
+    ordinary = getattr(district, "refinery_growth_target", None) == target_machines
+    if bound_growth is None:
+        from orchestrator.foundation_plate_trunks import amend_refinery_delta
+
+        state, delta = amend_refinery_delta(bridge, surface, force, state, target_machines, delta)
+        if ordinary:
+            from orchestrator.foundation_capacity import reconcile_upgraded_removals
+
+            state, delta = reconcile_upgraded_removals(client, surface, force, state, delta)
     delta["surface"], delta["force"] = surface, force
     emit(
         f"SMELTER COHESION: expanding {recipe} at {origin} from "
@@ -2234,10 +2299,43 @@ def _extend_plate_smelter(
         (bound_growth.growth, bound_growth.cutover) if bound_growth is not None
         else split_managed_refinery_extension_plan(delta, recipe)
     )
+
+    def require_provider_link():
+        # The growth packet installs the new provider before the old End is
+        # retired. A built chest can still be outside every logistic cell.
+        previous, replacement = state.interfaces.provider, interface.provider
+        details = {"recipe": recipe, "target_furnaces": target_machines,
+                   "previous_provider": list(previous), "provider": list(replacement)}
+        for attempt in range(2):
+            try:
+                reading = refinery_provider_link(client, surface, force, recipe, previous, replacement)
+            except live_base.TelemetryError as error:
+                raise ProductionPrerequisiteDeferred(
+                    str(error), code="refinery_provider_coverage_wait", state="coverage_wait", details=details,
+                ) from error
+            operation_facts.record("refinery_provider_link", **details, **reading)
+            if not reading["installed"]:
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} growth awaits the installed provider at {replacement}",
+                    code="refinery_growth_construction_wait", state="constructing", details=details,
+                )
+            network = reading.get("provider_network")
+            if network and network == reading.get("previous_network"):
+                return
+            if attempt or network:
+                break
+            ensure_logistic_coverage(
+                client, bridge, surface, force, [replacement], emit,
+                reserved_tiles=planned_footprint_tiles(full),
+            )
+        raise ProductionPrerequisiteDeferred(
+            f"{recipe} provider at {replacement} has not joined the previous outlet network",
+            code="refinery_provider_coverage_wait", state="coverage_wait", details={**details, **reading},
+        )
+
     protected_units = None
     if bound_growth is not None:
         protected_units = bound_growth.check_power(client, surface, force, built=False)
-        district = _bootstrap_state(recipe)
         if district is None or district.pending_refinery_growth != bound_growth.binding(state, protected_units):
             raise StuckError("Refinery growth differs from its committed packet or retained pole identity",
                              code="refinery_growth_binding_mismatch")
@@ -2262,12 +2360,38 @@ def _extend_plate_smelter(
             if bound_growth.check_power(client, surface, force, built=True) != protected_units:
                 raise StuckError("The retained End pole identity changed after cutover acknowledgement",
                                  code="refinery_retained_power_unverified")
+            require_provider_link()
             _record_bootstrap_replacement(recipe, full, interface.provider, target_machines)
             _bring_modular_refinery_up(
                 client, bridge, surface, force, recipe, full, target_machines, origin,
                 emit, variant=target_variant, vertical_mirror=state.vertical_mirror,
             )
             return interface.provider
+    if ordinary:
+        retained = _acknowledged_ordinary_cutover(bridge, cutover, recipe)
+        old_provider = ("passive-provider-chest", state.interfaces.provider)
+        removed = live_base.construction_entity_states(client, surface, force, (old_provider,))[old_provider] == "unplaced"
+        if retained is not None or removed:
+            if not removed or not _refinery_cutover_installed(client, surface, force, cutover, recipe, interface.provider):
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} refinery cutover awaits the installed output",
+                    code="refinery_growth_construction_wait", state="constructing",
+                    details={"recipe": recipe, "target_furnaces": target_machines},
+                )
+            full = _carry_cutover_power(full, retained or ())
+            require_provider_link()
+            _record_bootstrap_replacement(recipe, full, interface.provider, target_machines)
+            _bring_modular_refinery_up(client, bridge, surface, force, recipe, full, target_machines, origin,
+                                       emit, variant=target_variant, vertical_mirror=state.vertical_mirror)
+            return interface.provider
+        foundation = _plate_expansion_foundation(
+            client, surface, force, recipe, delta,
+            own_action_positions=_planned_entity_positions(delta) | live_refinery_placements(
+                client, surface, force, state),
+            bridge=bridge,
+        )
+        if foundation is not None:
+            _place_plate_expansion_foundation(client, bridge, surface, force, recipe, foundation, emit)
     try:
         assert_refinery_removals_owned(client, surface, force, state, delta)
     except ValueError as error:
@@ -2298,20 +2422,51 @@ def _extend_plate_smelter(
             client, surface, force, _plan_area(growth, padding=0.0),
         )
         if remaining:
+            missing_after = missing_refinery_placements(client, surface, force, growth)
+            ghost_bill = (
+                plan_material_bill({"phases": [{"name": "missing", "actions": missing_after}]})
+                if missing_after else {}
+            )
+            short_items: dict[str, int] = {}
+            available_items: dict[str, int] = {}
+            if ghost_bill and hasattr(client, "command"):
+                try:
+                    transferable = live_base.transferable_items(client, surface, force)
+                except Exception:
+                    transferable = {}
+                for item_name, need_count in ghost_bill.items():
+                    have_count = int(transferable.get(item_name, 0))
+                    available_items[item_name] = have_count
+                    if need_count > have_count:
+                        short_items[item_name] = need_count - have_count
+            short_note = (
+                " [short: " + ", ".join(f"{k}={v}" for k, v in sorted(short_items.items())) + "]"
+                if short_items else ""
+            )
             emit(
                 f"SMELTER CUTOVER WAIT: {recipe} has {remaining} growth "
-                f"ghost(s); keeping the {state.furnace_count}-furnace provider live"
+                f"ghost(s){short_note}; keeping the {state.furnace_count}-furnace provider live"
             )
+            details = {
+                "recipe": recipe,
+                "committed_furnaces": state.furnace_count,
+                "observed_furnaces": observed_furnaces,
+                "target_furnaces": target_machines,
+                "remaining_ghosts": remaining,
+            }
+            if short_items:
+                short_required = {k: ghost_bill[k] for k in short_items}
+                short_available = {k: available_items[k] for k in short_items}
+                details.update(
+                    missing_items=short_items,
+                    required=short_required,
+                    available=short_available,
+                    stock_at=short_available,
+                )
             raise ProductionPrerequisiteDeferred(
                 f"{recipe} refinery growth must finish before its provider moves",
                 code="refinery_growth_construction_wait", state="constructing",
-                details={
-                    "recipe": recipe,
-                    "committed_furnaces": state.furnace_count,
-                    "observed_furnaces": observed_furnaces,
-                    "target_furnaces": target_machines,
-                    "remaining_ghosts": remaining,
-                },
+                details=details,
             )
         absent = missing_refinery_placements(
             client, surface, force, growth,
@@ -2326,6 +2481,7 @@ def _extend_plate_smelter(
                 state="failed",
                 details={"recipe": recipe, "missing_placements": len(absent)},
             )
+    require_provider_link()
     # This check is deliberately repeated immediately before cutover: growth
     # may take minutes, and no old adapter may be removed if ownership drifted.
     try:
@@ -2349,6 +2505,17 @@ def _extend_plate_smelter(
             raise StuckError("The committed End pole was replaced while refinery growth built",
                              code="refinery_retained_power_unverified")
         bound_growth.check_site(client, surface, force, interface.provider)
+    elif hasattr(client, "command"):
+        removals = [a for phase in cutover["phases"] for a in phase["actions"]
+                    if a["action_type"] == "remove_entity"]
+        poles = [a for a in removals if a["entity"] in POLE_SPECS]
+        if poles:
+            required = live_base.cutover_service_poles(client, surface, force, removals)
+            retained = [a for a in poles if (a["position"]["x"], a["position"]["y"]) in required]
+            if retained:
+                full = _carry_cutover_power(full, retained)
+                cutover = _cutover_retaining_poles(cutover, retained)
+                emit(f"REFINERY CUTOVER: preserving {recipe} service power at {sorted(required)}")
     payment = {"after_removals": True} if bound_growth is not None else {}
     assert_affordable(
         client, surface, force, cutover, cutover_name, emit, True,
@@ -2356,12 +2523,19 @@ def _extend_plate_smelter(
     )
     _submit(client, bridge, surface, cutover, cutover_name, emit,
             **({**payment, "require_funded": True, "preserve_poles": True,
-                "max_retries": 0} if bound_growth is not None else {}))
+                "max_retries": 0} if bound_growth is not None or ordinary else {}))
     if bound_growth is not None:
         _, current_units = bound_growth.check_retained(client, surface, force)
         if current_units != protected_units:
             raise StuckError("The retained End pole identity changed across cutover",
                              code="refinery_retained_power_unverified")
+    if ordinary and not _refinery_cutover_installed(client, surface, force, cutover, recipe, interface.provider):
+        raise ProductionPrerequisiteDeferred(
+            f"{recipe} refinery cutover awaits the installed output",
+            code="refinery_growth_construction_wait", state="constructing",
+            details={"recipe": recipe, "target_furnaces": target_machines},
+        )
+    require_provider_link()
     # Keep the bound packet available for recovery until its acknowledgement
     # and retained power identity have both been verified.
     _record_bootstrap_replacement(
@@ -2382,12 +2556,12 @@ def _extend_plate_smelter(
 def _assert_atomic_plate_expansion_affordable(
     client: RconClient, surface: str, force: str, recipe: str, extraction,
     state: ManagedRefineryState, target_machines: int, emit: Callable[[str], None], *,
-    allow_unfunded_ghosts: bool = False,
+    allow_unfunded_ghosts: bool = False, bridge: GameBridge | None = None,
 ) -> dict | None:
     """Preflight the mine and exact modular refinery delta before either grows."""
     if target_machines <= state.furnace_count:
         return None
-    retained = _retained_iron_growth_poles(state)
+    retained = owned_extra_poles(state)
     if retained:
         full = generate_managed_refinery_plan(
             recipe, target_machines, origin_x=state.origin[0], origin_y=state.origin[1],
@@ -2410,6 +2584,12 @@ def _assert_atomic_plate_expansion_affordable(
         current_variant=state.variant, target_variant=target_variant,
         vertical_mirror=state.vertical_mirror,
     )
+    if bridge is not None:
+        from orchestrator.foundation_capacity import reconcile_upgraded_removals
+        from orchestrator.foundation_plate_trunks import amend_refinery_delta
+
+        state, smelter_delta = amend_refinery_delta(bridge, surface, force, state, target_machines, smelter_delta)
+        state, smelter_delta = reconcile_upgraded_removals(client, surface, force, state, smelter_delta)
     try:
         assert_refinery_removals_owned(
             client, surface, force, state, smelter_delta,
@@ -2431,6 +2611,7 @@ def _assert_atomic_plate_expansion_affordable(
                 smelter_delta,
                 *( [extraction.build_plan] if extraction.build_plan is not None else [] ),
             ) | live_refinery_placements(client, surface, force, state),
+            bridge=bridge,
         )
     except StuckError as error:
         if error.code == "managed_extension_infrastructure_conflict":
@@ -2541,6 +2722,7 @@ def _try_smaller_iron_refinery(
             client, surface, force, state.recipe, packet.delta,
             own_action_positions=_planned_entity_positions(packet.delta)
             | live_refinery_placements(client, surface, force, state),
+            bridge=bridge,
         )
         if foundation is not None:
             raise ValueError("The smaller refinery needs a separate landfill or relocation packet")
@@ -3574,10 +3756,6 @@ def build_mining_stage(
     try:
         post_plastic_growth = _post_plastic_extraction_growth(client, surface, force, recipe)
         post_plastic_iron = recipe == "iron-plate" and post_plastic_growth
-        if expand and post_plastic_iron:
-            _upgrade_owned_plate_transport(
-                client, bridge, surface, force, recipe, emit,
-            )
         belt_type = _essential_belt_type(client, surface, force)
         if (
             post_plastic_iron
@@ -3647,6 +3825,50 @@ def build_mining_stage(
             provider = _resume_bound_iron_refinery(client, bridge, surface, force, bootstrap, emit)
             UNBACKED_DRAWS.discard(recipe)
             return provider
+        if expand and isinstance(bootstrap, BootstrapDistrictState):
+            from orchestrator.foundation_capacity import capacity_observations, committed_refinery, foundation_installations
+
+            from orchestrator.operation_invocations import ReadbackRequired
+
+            if not bootstrap.replacement_submitted and bootstrap.lifecycle_state != "pioneer":
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} foundation has not been submitted", code="foundation_installation_wait",
+                    state="constructing", details={"recipe": recipe},
+                )
+            if bootstrap.replacement_submitted and not bootstrap.refinery_growth_target:
+                try:
+                    progress = foundation_installations(
+                        client, [bootstrap], getattr(bridge, "operation_invocations", None),
+                    )[recipe]
+                except (live_base.TelemetryError, RconError, ReadbackRequired) as error:
+                    raise ProductionPrerequisiteDeferred(
+                        f"{recipe} installation could not be verified", code="foundation_installation_wait",
+                        state="constructing", details={"recipe": recipe},
+                    ) from error
+                operation_facts.record("foundation_installation", recipe=recipe, **progress)
+                if not progress["complete"]:
+                    raise ProductionPrerequisiteDeferred(
+                        f"{recipe} still needs its existing mine, haul or smelter completed",
+                        code="foundation_installation_wait", state="constructing",
+                        details={"recipe": recipe, **progress},
+                    )
+            state = committed_refinery(bootstrap)
+            if state is not None:
+                target = bootstrap.refinery_growth_target
+                if target is None:
+                    fact = capacity_observations(client, surface, force, {recipe: state}).get(recipe, {})
+                    target = fact.get("smelter_only_target")
+                    if fact.get("ore_exceeds_smelting") and target is None:
+                        raise ProductionPrerequisiteDeferred(
+                            f"{recipe} has more connected ore than its refinery tier can process",
+                            code="refinery_capacity_limit", state="supply_wait", details=fact,
+                        )
+                if target is not None:
+                    return _advance_ordinary_refinery_growth(
+                        client, bridge, surface, force, state, target, emit, earmark_unfunded,
+                    )
+        if expand and post_plastic_iron:
+            _upgrade_owned_plate_transport(client, bridge, surface, force, recipe, emit)
         owned_smelter_origin = (
             bootstrap.replacement_origin
             if bootstrap is not None
@@ -3886,12 +4108,15 @@ def build_mining_stage(
                 },
             )
     foundation = None
+    managed_growth = (cohesive_target is not None and isinstance(bootstrap, BootstrapDistrictState)
+                      and bootstrap.replacement_submitted and cohesive_target > bootstrap.replacement_furnaces)
     if cohesive_target is not None:
         try:
             foundation = _assert_atomic_plate_expansion_affordable(
                 client, surface, force, recipe, extraction, existing_smelter,
                 cohesive_target, emit,
                 allow_unfunded_ghosts=earmark_unfunded,
+                **({"bridge": bridge} if managed_growth else {}),
             )
         except StuckError as error:
             if (error.code != "managed_extension_infrastructure_conflict"
@@ -3904,9 +4129,16 @@ def build_mining_stage(
             if smaller_provider is not None:
                 UNBACKED_DRAWS.discard(recipe)
                 return smaller_provider
+            if managed_growth:
+                _BOOTSTRAP_DISTRICT_LEDGER.bind_ordinary_refinery_growth(recipe, cohesive_target)
             raise ProductionPrerequisiteDeferred(
                 str(error), details={**error.details, "refusal_code": error.code},
             ) from error
+    if managed_growth:
+        # The mine is reconsidered against installed capacity after cutover.
+        return _advance_ordinary_refinery_growth(
+            client, bridge, surface, force, existing_smelter, cohesive_target, emit, earmark_unfunded,
+        )
     if expand:
         _log_mining_expansion(extraction, emit)
     emit(
@@ -4003,6 +4235,17 @@ def build_mining_stage(
     # it. A stale entry would keep telling every later stall report that
     # nothing makes it -- observed live on a saturated copper provider.
     UNBACKED_DRAWS.discard(recipe)
+    return provider
+
+
+def _advance_ordinary_refinery_growth(client, bridge, surface, force, state, target, emit, earmark):
+    """Bind the ordinary target before funding or construction can yield."""
+    _BOOTSTRAP_DISTRICT_LEDGER.bind_ordinary_refinery_growth(state.recipe, target)
+    provider = _extend_plate_smelter(
+        client, bridge, surface, force, state.recipe, state, target, state.interfaces.ore_inputs[0], emit,
+        allow_unfunded_ghosts=earmark,
+    )
+    UNBACKED_DRAWS.discard(state.recipe)
     return provider
 
 
@@ -4263,13 +4506,15 @@ def _upgrade_owned_plate_transport(
     The operation is opportunistic and may upgrade a subset while production
     replenishes the fast-tier construction reserve.
     """
+    from orchestrator.foundation_capacity import REFINERY_BELT_UPGRADES
+
     state = _bootstrap_state(recipe)
     if state is None or not hasattr(client, "command"):
         return 0
     owned = (*state.transport_actions, *state.replacement_actions)
     stock = live_base.available_items(client, surface, force)
     upgraded = 0
-    for source, target in _BELT_TIER_UPGRADES.items():
+    for source, target in REFINERY_BELT_UPGRADES.items():
         if not _production_started(client, surface, force, target):
             continue
         positions = []
@@ -4614,6 +4859,7 @@ def _quad_bootstrap_mall_enabled(
 def _funded_packed_quad_allocation(
     client: RconClient, surface: str, force: str, item: str, reference_point: Point,
     machine: str | None, target: int, *, required_allocation: tuple[Point, str] | None = None,
+    claims: tuple = (), rejections: list[dict] | None = None,
 ) -> tuple[Point, str] | None:
     """Offer a packed slot only when its incremental hardware can already be funded."""
     if (not _session_lever("quad_mall_packing") or machine not in live_base.ASSEMBLER_TIERS
@@ -4630,7 +4876,7 @@ def _funded_packed_quad_allocation(
         return None
     return preview_packed_quad_allocation(
         client, surface, force, item, reference_point, machine,
-        required_allocation=required_allocation,
+        required_allocation=required_allocation, claims=claims, rejections=rejections,
     )
 
 
@@ -4778,8 +5024,9 @@ def _top_up_solar_generation(
 def _conversion_origin(
     client: RconClient, surface: str, force: str, recipe: str,
     planner: LocalLayoutPlanner, machine_count: int, reference_point: Point,
-    placement_origin: Point | None, width: int, belt_type: str,
+    placement_origin: Point | None, belt_type: str,
     inserter_type: str, flow_direction: str, emit: Callable[[str], None],
+    *, layout_options: dict,
 ) -> tuple[float, float]:
     """Find clear ground for this line, or take the origin the caller fixed."""
     if placement_origin is None:
@@ -4793,7 +5040,7 @@ def _conversion_origin(
         probe = planner.generate_line_layout(
             recipe, machine_count, 0, 0,
             belt_type=belt_type, inserter_type=inserter_type,
-            feed_style="chest", terminal_collector=True,
+            **layout_options,
             flow_direction=flow_direction,
         )
         spots = [
@@ -4825,6 +5072,7 @@ def _conversion_feed_plan(
     allow_logistic_inputs: bool, max_belt_route_tiles: int | None,
     direct_sideload_feeds: Mapping[str, tuple[Point, str]] | None = None,
     force_belt_inputs: bool = False,
+    allow_chest_source_to_belt: bool = False,
     required_route_belt_type: str | None = None,
 ) -> tuple[dict, dict, dict, bool]:
     """Decide how each ingredient reaches this line, and preflight the routes.
@@ -4854,12 +5102,11 @@ def _conversion_feed_plan(
     for ingredient in direct_sideload_feeds:
         modes[ingredient] = "belt"
     direct_belt_input = (
-        recipe in {"iron-plate", "copper-plate", "steel-plate"}
+        not direct_sideload_feeds
+        and recipe in {"iron-plate", "copper-plate", "steel-plate"}
         and len(modes) == 1
         and next(iter(modes.values())) == "belt"
     )
-    if direct_belt_input:
-        modes[next(iter(modes))] = "belt"
     if direct_belt_input:
         ingredient = next(iter(modes))
         feed_positions = {
@@ -4892,7 +5139,7 @@ def _conversion_feed_plan(
                 destination_belt_direction=direct_sideload_feeds.get(
                     ingredient, (None, flow_direction),
                 )[1],
-                allow_chest_source_to_belt=(recipe == "steel-plate"),
+                allow_chest_source_to_belt=allow_chest_source_to_belt or recipe == "steel-plate",
                 required_belt_type=required_route_belt_type,
                 defer_required_tier_affordability=required_route_belt_type is not None,
             )
@@ -4909,6 +5156,7 @@ def _direct_sideload_feeds(
     plan: dict, recipe: str, machine_count: int, ox: float, oy: float,
     inserter_type: str, ingredients: frozenset[str],
     full_bus_ingredients: frozenset[str] = frozenset(),
+    flow_direction: str = "east",
 ) -> dict[str, tuple[Point, str]]:
     """Expose selected sideload feeder ends as continuous belt inputs.
 
@@ -4941,7 +5189,10 @@ def _direct_sideload_feeds(
             belt_west = layout_planner._belt_west(
                 recipe, machine_count, "sideload", inserter_type, False,
             )
-            endpoints[ingredient] = ((ox + belt_west + 0.5, oy + 0.5), "east")
+            inlet_x = belt_west + 0.5
+            if flow_direction == "west":
+                inlet_x = machine_count * 3 - inlet_x
+            endpoints[ingredient] = ((ox + inlet_x, oy + 0.5), flow_direction)
         elif index == 0:
             # The north feeder flows south; enter at its northern tail.
             endpoints[ingredient] = (
@@ -5151,6 +5402,7 @@ def _connect_stage_feeds(
     max_belt_route_tiles: int | None, direct_belt_input: bool,
     destination_belt_direction: str,
     direct_sideload_feeds: Mapping[str, tuple[Point, str]] | None = None,
+    allow_chest_source_to_belt: bool = False,
 ) -> None:
     """Run each ingredient in, then confirm the machines are actually fed."""
     feed_delay = 0.0
@@ -5183,7 +5435,7 @@ def _connect_stage_feeds(
                 destination_belt_direction=direct_sideload_feeds.get(
                     ingredient, (None, destination_belt_direction),
                 )[1],
-                allow_chest_source_to_belt=(recipe == "steel-plate"),
+                allow_chest_source_to_belt=allow_chest_source_to_belt or recipe == "steel-plate",
             ),
         )
     # A stage cannot possibly run before its first ingredient physically
@@ -5361,6 +5613,7 @@ def _recover_steel_seed_source(client, bridge, surface, force, path, plan, provi
 
 def _mined_steel_seed_candidate(
     client, surface: str, force: str, reference_point: Point, *, fallback: dict | None = None,
+    reserved_tiles: frozenset[tuple[int, int]] | set[tuple[int, int]] = frozenset(),
 ) -> dict | None:
     """The nearest direct-starter site whose mined steel seed actually fits.
 
@@ -5379,7 +5632,7 @@ def _mined_steel_seed_candidate(
         candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
         area = _plan_area(candidate, padding=1)
         occupied = live_base.occupied_tiles(client, surface, *area)
-        overlap = planned_footprint_tiles(candidate) & occupied
+        overlap = planned_footprint_tiles(candidate) & (occupied | reserved_tiles)
         if not overlap:
             return candidate
         if fallback is not None and fallback["status"] == "no_plate_starter_site":
@@ -5392,6 +5645,7 @@ def _mined_steel_seed_candidate(
 
 def _build_compact_steel_seed(client, bridge, surface, force, provider, reference_point, emit):
     """Fund and remember a belt-side seed, falling back to direct mining."""
+    from orchestrator.science_feedstocks import owned_outlet_apron_tiles
     from planners.steel_bootstrap import steel_seed, VECTORS
     state = _bootstrap_state("iron-plate")
     if state is None or state.lifecycle_state != "released":
@@ -5435,6 +5689,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         ledger, _transferable_or_available_stock(client, surface, force), emit,
     )
     path = ledger.path.with_suffix(".steel-seed.json")
+    science_aprons = owned_outlet_apron_tiles(bridge, surface, force)
     reused = path.exists()
     if reused:
         plan = json.loads(path.read_text())
@@ -5454,7 +5709,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         sources.sort(key=lambda p: math.dist(p, reference_point))
         occupied = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
         # Reserve the complete future refinery, not only today's live bodies.
-        reserved = set().union(*state.reservations.values())
+        reserved = set().union(science_aprons, *state.reservations.values())
         blocked = occupied | reserved
         checked = occupied_count = reserved_count = 0
         rejections = []
@@ -5484,7 +5739,9 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
                 break
         if plan is None:
             fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
-            plan = _mined_steel_seed_candidate(client, surface, force, reference_point, fallback=fallback)
+            plan = _mined_steel_seed_candidate(
+                client, surface, force, reference_point, fallback=fallback, reserved_tiles=science_aprons,
+            )
             if plan is None:
                 raise ProductionPrerequisiteDeferred(
                     "no collision-free compact steel seed fits beside iron or on a free patch",
@@ -5512,7 +5769,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     _submit(client, bridge, surface, plan, steel_project, emit,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,
-                reserved_tiles=planned_footprint_tiles(plan)),
+                reserved_tiles=planned_footprint_tiles(plan) | science_aprons),
             reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
     actions = plan["phases"][0]["actions"]
     positions = lambda name: [(a["position"]["x"], a["position"]["y"]) for a in actions if a["entity"] == name]
@@ -5539,32 +5796,91 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     return output
 
 
-def _promote_compact_steel(client, bridge, surface, force, reference_point, emit):
-    """Build a complete splitter-fed replacement before recovering its seed."""
-    from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
-    from planners.belt_bridge import DIRECTION_VECTORS
-    from orchestrator.stage_transport import _plan_belt_transport, _through_belt_source
-    ledger = _MATERIAL_RESERVATION_LEDGER
-    if ledger is None:
+def _steel_district_collision(client, surface, force, plan, reserved, *, resume=False):
+    """Reject live or reserved overlaps before spending a steel district bill."""
+    from orchestrator.construction_coverage import infrastructure_collision_details
+    from planners.plan_validation import entity_footprint_tiles
+
+    placements = [(phase["name"], action) for phase in plan["phases"] for action in phase["actions"]
+                  if action.get("action_type") in {"place_ghost", "place_entity"}]
+    exact = {
+        (a["entity"], native_construction_position(a["entity"], a["position"]["x"], a["position"]["y"])): force
+        for _, a in placements
+    } if resume else None
+    # Only a resumed district has own placements to ignore; keep the default call shape otherwise.
+    ignore = {"ignore_exact": exact} if exact else {}
+    occupied = live_base.occupied_tiles(client, surface, *_plan_area(plan, padding=3), **ignore) | reserved
+    blockers = []
+    for phase, action in placements:
+        overlap = sorted(entity_footprint_tiles(action) & occupied)
+        if overlap:
+            blockers.append({
+                "phase": phase, "action_type": action["action_type"], "entity": action["entity"],
+                "position": action["position"], "collision_tiles": [list(tile) for tile in overlap],
+                "reason": "footprint_occupied_or_reserved",
+            })
+    if not blockers:
         return None
-    seed_path = ledger.path.with_suffix(".steel-seed.json")
-    if not seed_path.exists():
-        return None
-    path = ledger.path.with_suffix(".steel-district.json")
-    if path.exists():
-        record = json.loads(path.read_text())
-        if record.get("complete"):
-            return tuple(record["provider"])
+    details = infrastructure_collision_details("steel_district", surface, force, blockers)
+    details["blocked_tiles"] = [tile for b in details["blockers"] for tile in b["collision_tiles"]]
+    return StuckError("steel_district: footprint blocked before material reservation",
+                      code="infrastructure_collision", details=details)
+
+
+# A producer can reach steel promotion recursively through the chemical ladder.
+_STEEL_SITE_SELECTION: ContextVar[dict | None] = ContextVar("steel_site_selection", default=None)
+
+
+@contextmanager
+def selecting_steel_site(steel_site: Mapping | None) -> Iterator[None]:
+    token = _STEEL_SITE_SELECTION.set({"steel_site": steel_site})
+    try:
+        yield
+    finally:
+        _STEEL_SITE_SELECTION.reset(token)
+
+
+def _steel_site_search_summary(search):
+    radii = ", ".join(f"{anchor} {sorted(values)}" for anchor, values in search["radii"].items())
+    rejected = ", ".join(f"{reason}={count}" for reason, count in sorted(search["rejected"].items()))
+    return f"searched {search['candidate_count']} candidates (radii: {radii or 'none'}; rejected: {rejected or 'none'})"
+
+
+def _steel_site_refusal(collision, alternate=None, *, search=None):
+    if alternate is None:
+        collision.details["cause"] = "no_alternate_site"
+        message = f"{collision}. No alternate steel district site is available"
+        if search is not None:
+            collision.details["site_search"] = search
+            message += f"; {_steel_site_search_summary(search)}"
     else:
-        iron = _bootstrap_state("iron-plate")
-        if iron is None or iron.replacement_provider is None:
-            raise ProductionPrerequisiteDeferred("steel district waits for its iron source")
-        source = _through_belt_source(client, surface, "iron-plate", iron.replacement_provider)
-        if source is None:
-            raise ProductionPrerequisiteDeferred("steel district has no observed iron output belt")
-        # Follow the existing output to an unused terminal. Branch beyond it,
-        # never replace/reverse a live belt or interrupt the provider side tap.
-        terminal = None
+        collision.details["alternate_steel_site"] = alternate["site"]
+        message = f"{collision}. An alternate steel district site is available"
+    return StuckError(message, code=collision.code, details=collision.details)
+
+
+_STEEL_NEAR_RADII = (16, 32, 48)
+_STEEL_OUTER_RADII = (64, 80, 96)
+_STEEL_SOURCE_RADII = (16, 32, 48)
+_STEEL_AXES = ((1, 0), (-1, 0), (0, 1), (0, -1))
+_STEEL_RING = (*_STEEL_AXES, (1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+def _steel_district_ring(label, anchor, radius, directions):
+    return [(label, radius, (round(anchor[0] + dx * radius), round(anchor[1] + dy * radius)))
+            for dx, dy in directions]
+
+
+def _steel_district_feeds(client, surface, force, provider):
+    from planners.belt_bridge import DIRECTION_VECTORS
+    from orchestrator.stage_transport import _through_belt_source
+
+    source = _through_belt_source(client, surface, "iron-plate", provider)
+    split_feeds, other_feeds = [], []
+    anchor = provider
+    if source is not None:
+        # Follow the existing output to its unused terminal. Keep the provider tap
+        # and all live belts in place, whichever continuation fits.
         for _ in range(64):
             heading = live_base.transport_belt_direction_at(client, surface, source)
             if heading not in DIRECTION_VECTORS:
@@ -5573,52 +5889,228 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
             nxt = (source[0] + dx, source[1] + dy)
             entity = live_base.entity_at(client, surface, nxt)
             if entity is None:
-                terminal = (source, heading)
+                anchor = source
+                for side in (-1, 1):
+                    px, py = -dy * side, dx * side
+                    split = {"name": "steel_iron_split", "actions": [{
+                        "action_type": "place_ghost", "entity": "splitter", "direction": heading,
+                        "position": {"x": nxt[0] + px / 2, "y": nxt[1] + py / 2},
+                    }]}
+                    branch = (nxt[0] + dx + px, nxt[1] + dy + py)
+                    split_feeds.append(({"split_side": side}, [split], branch, {
+                        "planned_belt_source": branch, "through_flow_direction": heading,
+                    }))
+                terminal = live_base.entity_at(client, surface, source) or {}
+                if terminal.get("type") == "transport-belt" and terminal.get("force") == force:
+                    other_feeds.append(({"feed": "terminal"}, [], nxt, {
+                        "planned_belt_source": nxt, "through_flow_direction": heading,
+                    }))
                 break
             if entity.get("type") != "transport-belt":
                 break
             source = nxt
-        if terminal is None:
-            raise ProductionPrerequisiteDeferred("steel district needs an unused iron-output terminal")
-        source, heading = terminal
-        dx, dy = DIRECTION_VECTORS[heading]
+    chest = live_base.entity_at(client, surface, provider) or {}
+    if chest.get("type") in {"container", "logistic-container"} and chest.get("force") == force:
+        other_feeds.append(({"feed": "provider"}, [], provider, {
+            "allow_chest_source_to_belt": True, "use_chest_source": True,
+        }))
+    return anchor, split_feeds, other_feeds
+
+
+def _plan_steel_district(client, surface, force, reference_point, reserved, steel_site, *,
+                         exclude_site=None, search=None):
+    """Find a complete clear district plan without reserving or building it."""
+    from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
+    from planners.plan_validation import occupied_tile_indices, validate_no_collisions
+    from orchestrator.stage_transport import _plan_belt_transport
+
+    if search is None:
+        search = {}
+    search.update(candidate_count=0, radii={}, feeds=[], rejected={})
+
+    def reject(reason):
+        search["rejected"][reason] = search["rejected"].get(reason, 0) + 1
+
+    iron = _bootstrap_state("iron-plate")
+    if iron is None or iron.replacement_provider is None:
+        reject("no_iron_source")
+        raise ProductionPrerequisiteDeferred("steel district waits for its iron source")
+    anchor, split_feeds, other_feeds = _steel_district_feeds(client, surface, force, iron.replacement_provider)
+    if not split_feeds and not other_feeds:
+        reject("no_available_iron_feed")
+
+    near = [site for radius in _STEEL_NEAR_RADII
+            for site in _steel_district_ring("mall", reference_point, radius, _STEEL_AXES)]
+    wider = [_steel_district_ring(label, centre, radius, _STEEL_RING)
+             for label, centre, radii in (("iron_output", anchor, _STEEL_SOURCE_RADII),
+                                           ("mall", reference_point, _STEEL_OUTER_RADII))
+             for radius in radii]
+    # Exhaust the old splitter shortlist first. Then try one ring at a time
+    # to avoid surveying distant routes when a closer site already works.
+    groups = ((split_feeds, near), *((split_feeds, ring) for ring in wider),
+              *(([feed], ring) for feed in other_feeds for ring in (*wider, near)))
+    first_collision = None
+    initial_collision = None
+    tried = set()
+    feed_collisions = {}
+    for feeds, origins in groups:
         plans = []
-        for side in (-1, 1):
-            px, py = -dy * side, dx * side
-            split = (source[0]+dx+px/2, source[1]+dy+py/2)
-            branch = (source[0]+2*dx+px, source[1]+2*dy+py)
-            split_plan = {"phases": [{"name": "steel_iron_split", "actions": [{
-                "action_type": "place_ghost", "entity": "splitter", "direction": heading,
-                "position": {"x": split[0], "y": split[1]},
-            }]}]}
-            for radius in (16, 32, 48):
-                for sx, sy in ((1,0),(-1,0),(0,1),(0,-1)):
-                    ox, oy = round(reference_point[0]+sx*radius), round(reference_point[1]+sy*radius)
+        for feed, phases, source, route_kwargs in feeds:
+            feed_name = feed.get("feed", "splitter")
+            feed_key = tuple(feed.items())
+            for label, radius, (ox, oy) in origins:
+                site = {**feed, "origin": [ox, oy]}
+                key = (feed_key, ox, oy)
+                if key in tried or site == exclude_site or (steel_site is not None and site != steel_site):
+                    continue
+                tried.add(key)
+                search["candidate_count"] += 1
+                radii = search["radii"].setdefault(label, [])
+                if radius not in radii:
+                    radii.append(radius)
+                if feed_name not in search["feeds"]:
+                    search["feeds"].append(feed_name)
+                if feed_key not in feed_collisions:
+                    fixed = phases
+                    if feed_name == "terminal":
+                        # The router treats its starting tile as owned. Check this
+                        # proposed handoff against real footprints and reservations first.
+                        fixed = [{"name": "steel_iron_feed", "actions": [{
+                            "action_type": "place_ghost", "entity": "transport-belt",
+                            "position": {"x": source[0], "y": source[1]},
+                        }]}]
+                    feed_collisions[feed_key] = (
+                        _steel_district_collision(client, surface, force, {"phases": fixed}, reserved) if fixed else None
+                    )
+                collision = feed_collisions[feed_key]
+                if not collision:
                     plan = generate_managed_refinery_plan(
                         "steel-plate", _STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
-                    footprint = planned_footprint_tiles(plan) | planned_footprint_tiles(split_plan)
-                    area = _plan_area({"phases": plan["phases"]+split_plan["phases"]}, padding=2)
-                    if footprint & live_base.occupied_tiles(client, surface, *area):
-                        continue
-                    interface = refinery_interfaces(_STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
-                    try:
-                        route, _, _ = _plan_belt_transport(
-                            client, surface, force, "iron-plate", branch, interface.ore_inputs[0],
-                            reuse_existing=False, additional_blocked=footprint,
-                            max_belt_route_tiles=256, destination_is_belt=True,
-                            planned_belt_source=branch, through_flow_direction=heading,
-                            required_belt_type="transport-belt", defer_required_tier_affordability=True,
-                        )
-                    except (StuckError, ValueError):
-                        continue
-                    plan["phases"] = split_plan["phases"] + plan["phases"] + [{"name":"steel_iron_feed", "actions":route}]
-                    plan.update(surface=surface, force=force)
-                    plans.append((len(route), plan, interface))
-        if not plans:
-            raise ProductionPrerequisiteDeferred("no clear splitter-fed steel district fits near the mall")
-        _, plan, interface = min(plans, key=lambda p: p[0])
-        record = {"plan": plan, "provider": interface.provider, "power": interface.power_anchor}
-        assert_affordable(client, surface, force, plan, "steel_district", emit, reserve_project=True)
+                    collision = _steel_district_collision(client, surface, force, plan, reserved)
+                if search["candidate_count"] == 1:
+                    # A later hypothetical footprint can overlap even when the first site works.
+                    initial_collision = collision
+                if collision:
+                    collision.details.setdefault("steel_site", site)
+                    first_collision = first_collision or collision
+                    reject("footprint_occupied_or_reserved")
+                    continue
+                interface = refinery_interfaces(_STEEL_DISTRICT_FURNACES, origin_x=ox, origin_y=oy, variant="basic")
+                plan["phases"] = phases + plan["phases"]
+                footprint = occupied_tile_indices([("steel_district", plan)])
+                try:
+                    route, _, _ = _plan_belt_transport(
+                        client, surface, force, "iron-plate", source, interface.ore_inputs[0],
+                        reuse_existing=False, additional_blocked=footprint | reserved,
+                        max_belt_route_tiles=256, destination_is_belt=True,
+                        required_belt_type="transport-belt", defer_required_tier_affordability=True,
+                        **route_kwargs,
+                    )
+                except (StuckError, ProductionPrerequisiteDeferred, ValueError) as error:
+                    code = getattr(error, "code", "belt_route_invalid")
+                    reject("belt_route_unroutable" if code == "untyped_stuck" else code)
+                    continue
+                if feed_name == "terminal" and (
+                    not route or tuple(route[0]["position"][axis] for axis in ("x", "y")) != source
+                    or (route[0].get("underground_type") == "input"
+                        and route[0].get("direction") != route_kwargs["through_flow_direction"])
+                ):
+                    reject("terminal_handoff_unroutable")
+                    continue
+                plan["phases"].append({"name": "steel_iron_feed", "actions": route})
+                plan.update(surface=surface, force=force)
+                try:
+                    validate_no_collisions([("steel_district", plan)])
+                except ValueError:
+                    reject("plan_collision")
+                    continue
+                plans.append((len(route), plan, interface, site))
+        # Keep the existing shortlist and shortest-route choice where it works.
+        for _, plan, interface, site in sorted(plans, key=lambda p: p[0]):
+            collision = _steel_district_collision(client, surface, force, plan, reserved)
+            if collision:
+                collision.details["steel_site"] = site
+                first_collision = first_collision or collision
+                initial_collision = initial_collision or collision
+                reject("footprint_occupied_or_reserved")
+                continue
+            return ({"plan": plan, "provider": interface.provider, "power": interface.power_anchor, "site": site},
+                    initial_collision)
+    return None, first_collision
+
+
+def _promote_compact_steel(client, bridge, surface, force, reference_point, emit, *, steel_site=None):
+    """Build a complete replacement and observe delivery before recovering its seed."""
+    from orchestrator.science_feedstocks import _district_reserved_tiles
+    selection = _STEEL_SITE_SELECTION.get()
+    if selection is not None and steel_site is None:
+        steel_site = selection.get("steel_site")
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return None
+    seed_path = ledger.path.with_suffix(".steel-seed.json")
+    if not seed_path.exists():
+        return None
+    path = ledger.path.with_suffix(".steel-district.json")
+    record = json.loads(path.read_text()) if path.exists() else None
+    if record and record.get("complete"):
+        return tuple(record["provider"])
+    native = hasattr(client, "command")
+    reserved = _district_reserved_tiles(bridge) if native and (surface, force) == ("nauvis", "player") else set()
+    first_collision = None
+    if record and native:
+        first_collision = _steel_district_collision(client, surface, force, record["plan"], reserved, resume=True)
+        different_site = steel_site is not None and record.get("site") != steel_site
+        if first_collision or different_site:
+            installed = live_base.plan_construction_status(client, surface, force, record["plan"])
+            if first_collision:
+                first_collision.details["steel_site"] = record.get("site")
+            if installed["installed"] or installed["pending"]:
+                # A replacement with native construction evidence keeps its exact paid footprint.
+                if first_collision:
+                    raise _steel_site_refusal(first_collision, search={
+                        "candidate_count": 0, "radii": {}, "feeds": [], "rejected": {"committed_site": 1},
+                    })
+                raise ProductionPrerequisiteDeferred(
+                    "steel district has a committed site", code="steel_district_site_committed",
+                    details={"steel_site": record.get("site")},
+                )
+            record = None
+    if record is None:
+        search = {}
+        try:
+            record, collision = _plan_steel_district(
+                client, surface, force, reference_point, reserved, steel_site, search=search,
+                exclude_site=(first_collision.details.get("steel_site")
+                              if selection is not None and first_collision and steel_site is None else None),
+            )
+        except ProductionPrerequisiteDeferred:
+            if first_collision:
+                raise _steel_site_refusal(first_collision, search=search) from None
+            raise
+        first_collision = first_collision or collision
+        if selection is not None and first_collision and steel_site is not None and record is None:
+            try:
+                alternate, _ = _plan_steel_district(
+                    client, surface, force, reference_point, reserved, None, exclude_site=steel_site, search=search,
+                )
+            except ProductionPrerequisiteDeferred:
+                raise _steel_site_refusal(first_collision, search=search) from None
+            raise _steel_site_refusal(first_collision, alternate, search=search)
+        if first_collision and (record is None or (selection is not None and steel_site is None)):
+            raise _steel_site_refusal(first_collision, record, search=search)
+        if record is None:
+            raise ProductionPrerequisiteDeferred(
+                f"no clear steel district site; {_steel_site_search_summary(search)}",
+                code=("steel_district_site_unavailable" if steel_site is not None
+                      else "production_prerequisite_deferred"),
+                details={"cause": "no_alternate_site" if steel_site is None else "selected_site_unavailable",
+                         "steel_site": steel_site, "site_search": search,
+                         "item": "steel-plate", "prerequisite": "iron-plate"},
+            )
+        if first_collision or steel_site is not None:
+            emit(f"STEEL DISTRICT ALTERNATE SITE: {record['site']}")
+        assert_affordable(client, surface, force, record["plan"], "steel_district", emit, reserve_project=True)
         path.write_text(json.dumps(record, sort_keys=True))
     plan = record["plan"]
     _submit(client, bridge, surface, plan, "steel_district", emit,
@@ -5811,7 +6303,7 @@ def _steel_demand_unlocks_promotion(
     return True
 
 
-def _prep_steel_district(client, bridge, surface, force, reference_point, mall_targets, emit):
+def _prep_steel_district(client, bridge, surface, force, reference_point, mall_targets, emit, *, steel_site=None):
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None or not ledger.path.with_suffix(".steel-seed.json").exists():
         return False
@@ -5829,7 +6321,10 @@ def _prep_steel_district(client, bridge, surface, force, reference_point, mall_t
         ):
             return False
     try:
-        output = _promote_compact_steel(client, bridge, surface, force, reference_point, emit)
+        output = _promote_compact_steel(
+            client, bridge, surface, force, reference_point, emit,
+            **({"steel_site": steel_site} if steel_site is not None else {}),
+        )
     except MaterialShortage as shortage:
         add_demands(mall_targets, shortage)
         _mark_binding_demands(shortage)
@@ -5919,6 +6414,7 @@ def build_conversion_stage(
     inserter_type: str | None = None,
     allow_logistic_inputs: bool = False,
     terminal_provider_only: bool = False,
+    provider_stock_target: int | None = None,
     force_belt_inputs: bool = False,
     flow_direction: str = "east",
     side_tap_output: bool = False,
@@ -5926,30 +6422,26 @@ def build_conversion_stage(
     full_bus_ingredients: frozenset[str] = frozenset(),
     required_route_belt_type: str | None = None,
 ) -> Point:
-    """Assemble `recipe` from its (already-producing) ingredients. Bridges each
-    ingredient's real upstream output chest to this stage's real feed chest
-    with a belt+inserter pair, using whichever side faces the source."""
-    width = machine_count * 3
+    """Build a conversion row and connect its declared upstream sources."""
     if inserter_type is None:
         inserter_type = _stage_inserter_type(
             client, surface, force, recipe, machine_count, belt_type,
             flow_direction, emit,
         )
-    planner = LocalLayoutPlanner()
-    ox, oy = _conversion_origin(
-        client, surface, force, recipe, planner, machine_count,
-        reference_point, placement_origin, width, belt_type, inserter_type,
-        flow_direction, emit,
+    ingredients = frozenset(LINE_RECIPES[recipe]["ingredients"])
+    # Plate conversions already own a direct inlet and their starter power geometry.
+    allow_chest_export = (
+        terminal_provider_only and len(ingredients) == 1
+        and recipe not in {"iron-plate", "copper-plate", "steel-plate"}
     )
-    emit(f"conversion stage for {recipe}: building at ({ox},{oy})")
-    if direct_sideload_ingredients and flow_direction != "east":
+    if allow_chest_export:
+        direct_sideload_ingredients = full_bus_ingredients = ingredients
+    if direct_sideload_ingredients - full_bus_ingredients and flow_direction != "east":
         raise ValueError("direct sideload conversion stages currently require east flow")
     if not direct_sideload_ingredients:
         feed_style = "chest"
     else:
-        unknown = direct_sideload_ingredients.difference(
-            LINE_RECIPES[recipe]["ingredients"],
-        )
+        unknown = direct_sideload_ingredients - ingredients
         if unknown:
             raise ValueError(f"{recipe} has no direct sideload ingredient(s): {sorted(unknown)}")
         feed_style = "sideload"
@@ -5959,16 +6451,28 @@ def build_conversion_stage(
         recipe == "steel-plate"
         and machine_count == STEEL_BASELINE_FURNACES
     )
+    layout_options = {
+        "feed_style": feed_style,
+        "direct_bus_ingredients": full_bus_ingredients,
+        "terminal_collector": True,
+        "terminal_collector_only": terminal_provider_only,
+    }
+    planner = LocalLayoutPlanner()
+    ox, oy = _conversion_origin(
+        client, surface, force, recipe, planner, machine_count,
+        reference_point, placement_origin, belt_type, inserter_type,
+        flow_direction, emit, layout_options=layout_options,
+    )
+    emit(f"conversion stage for {recipe}: building at ({ox},{oy})")
     plan = planner.generate_line_layout(
         recipe, machine_count, ox, oy,
         belt_type=belt_type, inserter_type=inserter_type,
-        feed_style=feed_style, terminal_collector=True,
-        direct_bus_ingredients=full_bus_ingredients,
         flow_direction=flow_direction,
+        **layout_options,
     )
     direct_sideload_feeds = _direct_sideload_feeds(
         plan, recipe, machine_count, ox, oy, inserter_type,
-        direct_sideload_ingredients, full_bus_ingredients,
+        direct_sideload_ingredients, full_bus_ingredients, flow_direction,
     )
     plan = strip_local_power(plan, remove_substations=False)
     output_position = (
@@ -5996,9 +6500,18 @@ def build_conversion_stage(
             )
         elif power_anchor == "substation":
             emit("  STEEL STARTER POWER: using the stocked substation; no new pole recipe required")
+    provider_limit = None
+    if terminal_provider_only and not zero_provider:
+        from orchestrator.stage_transport import terminal_provider_limit
+
+        provider_limit = terminal_provider_limit(
+            recipe, provider_stock_target if provider_stock_target is not None
+            else math.ceil(60 * output_per_machine(recipe) * machine_count),
+        )
     _publish_output_chest(
         plan,
         limit=0 if zero_provider else (1 if terminal_provider_only else None),
+        inventory_limit=provider_limit,
     )
     modes, feed_positions, preflighted, direct_belt_input = _conversion_feed_plan(
         client, bridge, surface, force, recipe, plan, ingredient_sources,
@@ -6006,6 +6519,7 @@ def build_conversion_stage(
         allow_logistic_inputs=allow_logistic_inputs,
         max_belt_route_tiles=max_belt_route_tiles,
         force_belt_inputs=force_belt_inputs,
+        allow_chest_source_to_belt=allow_chest_export,
         direct_sideload_feeds=direct_sideload_feeds,
         required_route_belt_type=required_route_belt_type,
     )
@@ -6051,6 +6565,7 @@ def build_conversion_stage(
         direct_belt_input=direct_belt_input,
         destination_belt_direction=flow_direction,
         direct_sideload_feeds=direct_sideload_feeds,
+        allow_chest_source_to_belt=allow_chest_export,
     )
     return output_position
 
@@ -6530,6 +7045,34 @@ def _refresh_mall_cell(
     return mall_provider
 
 
+def _existing_line_provider(
+    client: RconClient, surface: str, force: str, item: str,
+    existing: live_base.LineState, mall_provider: Point | None,
+) -> Point | None:
+    """Resolve known output interfaces before guessing by machine proximity."""
+    if mall_provider is not None:
+        return mall_provider
+    if item in PLATE_FOUNDATION_BUILD_ORDER:
+        district = _bootstrap_state(item)
+        if (
+            district is not None and (district.surface, district.force) == (surface, force)
+            and district.lifecycle_state in {"retiring", "released"}
+        ):
+            provider = district.replacement_provider
+            entity = live_base.entity_at(client, surface, provider) if provider is not None else None
+            if entity and entity.get("force") == force and entity.get("type") in {
+                "container", "logistic-container",
+            }:
+                return provider
+            raise _bootstrap_lifecycle_stuck(
+                item, BootstrapLifecycleError(f"owned replacement provider missing at {provider}"),
+            )
+    return live_base.nearest_container(
+        client, surface, force, existing.machine_positions[-1],
+        names=("passive-provider-chest",),
+    )
+
+
 def _serve_healthy_line(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan,
@@ -6555,12 +7098,7 @@ def _serve_healthy_line(
             require_direct=True,
         )
         return None
-    chest = live_base.nearest_container(
-        client, surface, force, existing.machine_positions[-1],
-        names=("passive-provider-chest",),
-    )
-    if mall_provider is not None:
-        chest = mall_provider
+    chest = _existing_line_provider(client, surface, force, item, existing, mall_provider)
     if chest is not None:
         output_area = ((chest[0] - 3, chest[1] - 3), (chest[0] + 3, chest[1] + 3))
         for position in live_base.unpowered_entities(client, surface, output_area):
@@ -6577,7 +7115,7 @@ def _repair_stalled_line(
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan, *,
     mall_provider: Point | None, upgrade_bootstrap: bool,
 ) -> Point | None:
-    """Bring an existing but idle line back up rather than building a second one."""
+    """Bring an idle line back up and report any remaining wait."""
     existing = plan.existing
     # A stage that exists but is not running is a REPAIR job, not a reason
     # to build a second one. Duplicating instead of repairing is what left
@@ -6590,7 +7128,7 @@ def _repair_stalled_line(
     pre_statuses = live_base.entity_statuses(
         client, surface, existing.machine_positions,
     )
-    if pre_statuses and all(
+    if len(pre_statuses) == len(existing.machine_positions) and all(
         status in {"working", "full_output", "disabled_by_control_behavior"}
         for status in pre_statuses.values()
     ):
@@ -6600,11 +7138,7 @@ def _repair_stalled_line(
             f"({', '.join(kinds)}); waiting for supply/output demand"
         )
         return (
-            mall_provider
-            or live_base.nearest_container(
-                client, surface, force, existing.machine_positions[-1],
-                names=("passive-provider-chest",),
-            )
+            _existing_line_provider(client, surface, force, item, existing, mall_provider)
             or existing.output_position
         )
     substation = live_base.nearest_pole_on_other_network(
@@ -6620,65 +7154,56 @@ def _repair_stalled_line(
         ),
     )
     statuses = live_base.entity_statuses(client, surface, existing.machine_positions)
-    if statuses and all(
-        status == "item_ingredient_shortage" for status in statuses.values()
-    ) and not _mineable(item):
-        # A declared feed chest that is missing or has lost its request group
-        # can never recover by waiting: regenerate the cell's own plan first.
-        if mall_cell_needs_rebuild(
-            client, surface, item,
-            existing.machine_positions[0], reference_point,
+    starved = {"item_ingredient_shortage", "no_ingredients"}
+    def report_rebuild():
+        raise ProductionPrerequisiteDeferred(
+            f"submitted a rebuild of the existing {item} mall cell",
+            code="existing_line_rebuild_wait", state="constructing",
+            details={"item": item, "position": existing.machine_positions[0]},
+        )
+
+    if not _mineable(item):
+        all_starved = bool(statuses) and all(status in starved for status in statuses.values())
+        rows = owned_starved_stage_rows(bridge, item, statuses or {}) if any(
+            status in starved for status in (statuses or {}).values()
+        ) else []
+        if all_starved and not rows and mall_cell_needs_rebuild(
+            client, surface, item, existing.machine_positions[0], reference_point,
         ) and rebuild_incomplete_mall_cell(
             client, bridge, surface, force, item,
             existing.machine_positions[0], reference_point, emit,
         ):
-            return None
-        # Paired mall cells intentionally use a six-tile machine spacing and
-        # requester/provider side-taps. They are valid compact topology, not
-        # the three-tile deterministic belt line reconstructed by
-        # ``repair_existing_ingredient_transport``. Treat the cell as a
-        # supply wait here; attempting line repair is what turned a healthy
-        # mall cell into a terminal geometry error in live runs.
-        if mall_provider is not None:
-            emit(
-                f"  MALL WAIT: existing {item} paired cell is supply-starved; "
-                "keeping its compact requester transport while inputs recover"
-            )
-            return mall_provider
-        if not upgrade_bootstrap:
-            chest = mall_provider or live_base.nearest_container(
-                client, surface, force, existing.machine_positions[-1],
-                names=("passive-provider-chest",),
-            )
-            emit(
-                f"  MALL WAIT: existing {item} cell is supply-starved; "
-                "keeping its current transport while bootstrap production catches up"
-            )
-            return chest or existing.output_position
-        try:
-            repaired = repair_existing_ingredient_transport(
-                client, bridge, surface, force, item, existing.machine_positions,
-                lambda ingredient: ensure_produced(
-                    client, bridge, surface, force, ingredient, reference_point, emit,
-                    upgrade_bootstrap=upgrade_bootstrap,
-                ),
-                emit,
-            )
-        except StuckError as error:
-            # A paired mall cell whose feed infrastructure was never built is
-            # incomplete CONSTRUCTION, not unrepairable geometry: live run 32
-            # died because its advanced-circuit assembler had no requester
-            # chest at all. Regenerate that cell's own declared plan in place
-            # (idempotent) and let the next pass re-survey; anything outside a
-            # declared cell half still fails exactly as before.
-            if rebuild_incomplete_mall_cell(
-                client, bridge, surface, force, item,
-                existing.machine_positions[0], reference_point, emit,
-            ):
-                return None
-            raise
-        if repaired:
-            return None
+            report_rebuild()
+        # Compact requester cells do not have the belt geometry owned by the
+        # transport repair. Keep their transport and report the supply block.
+        legacy_repair = not rows and all_starved and mall_provider is None and upgrade_bootstrap
+        if legacy_repair:
+            rows = [existing.machine_positions]
+        for row in rows:
+            try:
+                repair_existing_ingredient_transport(
+                    client, bridge, surface, force, item, row,
+                    lambda ingredient: ensure_produced(
+                        client, bridge, surface, force, ingredient, reference_point, emit,
+                        upgrade_bootstrap=upgrade_bootstrap,
+                    ),
+                    emit,
+                )
+            except StuckError:
+                if legacy_repair and rebuild_incomplete_mall_cell(
+                    client, bridge, surface, force, item,
+                    existing.machine_positions[0], reference_point, emit,
+                ):
+                    report_rebuild()
+                raise
+        if rows:
+            statuses = live_base.entity_statuses(client, surface, existing.machine_positions)
+    if any(status == "working" for status in statuses.values()) or (
+        len(statuses) == len(existing.machine_positions)
+        and all(status in {"full_output", "disabled_by_control_behavior"} for status in statuses.values())
+    ):
+        return _serve_healthy_line(client, bridge, surface, force, item, reference_point,
+                                   emit, plan, mall_provider, upgrade_bootstrap=upgrade_bootstrap)
     idle = {
         position: status
         for position, status in (statuses or {}).items()
@@ -6696,9 +7221,34 @@ def _repair_stalled_line(
             f"  REPAIR DIAGNOSIS: {item} still has {len(idle)} non-working "
             f"machine(s) after remediation: {sample}"
         )
-        consume_wait(f"{item}#repair_settle")
-        _sleep_wait(5.0)
-    return None
+    try:
+        missing = live_base.machine_input_shortages(
+            client, surface, force, item, [p for p, status in idle.items() if status in starved],
+        )
+    except (OSError, RuntimeError, ValueError):
+        missing = {}
+    if missing and mall_provider is not None and hasattr(client, "command") and len(idle) == 1:
+        position, = idle
+        delivered = _deliver_standing_mall_input(client, surface, force, item, position, mall_provider, missing, emit)
+        if delivered:
+            raise ProductionPrerequisiteDeferred(
+                f"restocked the {item} requester; waiting for the assembler to consume the delivery",
+                code="existing_line_input_delivery_wait", state="supply_wait",
+                details={"item": item, "position": position, "delivered_inputs": delivered},
+            )
+    powered = not any(status in {"no_power", "low_power", "not_connected_to_electric_network"}
+                      for status in idle.values())
+    raise ProductionPrerequisiteDeferred(
+        f"existing {item} line awaits {'supply or output demand' if powered else 'power'}"
+        + (f" (inputs: {', '.join(sorted(missing))})" if missing else ""),
+        code="existing_line_repair_wait",
+        state="supply_wait" if powered else "power_wait",
+        details={"item": item, "supplier": {"output": mall_provider or existing.output_position,
+                                          "surface": surface, "force": force},
+                 "machines": [{"position": p, "status": statuses.get(p, "unknown")}
+                              for p in existing.machine_positions],
+                 "blocked_inputs": missing},
+    )
 
 
 # Ingredients a mall cell drew from stock while NOTHING was producing them.
@@ -7074,13 +7624,14 @@ _RATIONED_MALL_EXTRA_SPARES = 2
 #: needed, rounded up, so a few belts spent on splitters never stall the
 #: blueprint they were made for.
 _RATIONED_MALL_SPARE_FRACTION = 0.20
-#: The two permanent mall anchors: one gear and one cable assembler that no
-#: recipe loan may borrow or reconfigure. Second gear/cable cells, circuits,
-#: and belts are rotational -- covered by the same guard as duplicates, never
-#: as last producers.
+#: The three permanent mall anchors: one gear, one cable, and one electronic-circuit
+#: assembler that no recipe loan may borrow or reconfigure. Second cells and
+#: construction parts remain rotational -- covered by the same guard as duplicates,
+#: never as last producers.
 _MALL_RECIPE_ANCHORS = {
     "iron-gear-wheel": 1,
     "copper-cable": 1,
+    "electronic-circuit": 1,
 }
 #: Gear and cable cells stop at 10 stacks and at most 1k items in their OWN
 #: provider, read over a green wire (user 2026-10-15: "it shouldn't stock more
@@ -7109,17 +7660,34 @@ def refresh_feedstock_chest_caps(
     """
     if not hasattr(client, "command"):
         return
+    lines = live_base.find_assembler_lines(client, surface, force)
+    protected = {}
+    if _session_lever("mall_cap_ownership") and any(lines.get(item) for item in items):
+        from orchestrator.mall_donor_gate import guarded_borrowers
+
+        try:
+            tick, protected = guarded_borrowers(client, surface, force)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
+            raise ProductionPrerequisiteDeferred(
+                "Chest caps deferred: guarded borrower survey unavailable",
+                code="mall_cap_ownership_unknown", state="planned",
+            ) from error
     for item in items:
         cap = _feedstock_chest_cap(item)
-        line = live_base.find_line(
-            client, surface, force, item, str(LINE_RECIPES[item]["machine"]), include_ghosts=False,
-        )
-        if cap is None or line is None:
+        positions = lines.get(item)
+        if protected and positions:
+            # Ownership is per assembler, never per recipe or paired requester.
+            for position in positions:
+                if loan := protected.get(position):
+                    emit(f"  MALL CAP HELD: tick={tick} recipe={item} unit={loan.machine_unit} "
+                         f"requester={loan.requester_unit} releasing={loan.releasing} receipt={loan.donor_receipt}")
+            positions = tuple(p for p in positions if p not in protected)
+        if cap is None or not positions:
             continue
-        names = live_base.entity_names_at(client, surface, line.machine_positions)
+        names = live_base.entity_names_at(client, surface, positions)
         machines = tuple(
             (str(names[position]), position, chest)
-            for position in line.machine_positions
+            for position in positions
             if names.get(position) in live_base.ASSEMBLER_TIERS
             and (chest := _paired_mall_provider(client, surface, [position])) is not None
         )
@@ -7155,6 +7723,7 @@ def produce_to_demand(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], *, stock_target: int, finite: bool = True,
     dedicated_positions: frozenset[Point] = frozenset(),
+    reuse_standing: bool = False,
 ) -> Point | None:
     """Make ``item`` up to an absolute network level and cap its cell there.
 
@@ -7174,6 +7743,7 @@ def produce_to_demand(
         stock_gate_target=None if item in _MALL_RECIPE_ANCHORS else target,
         **({"own_loan_only": True} if finite else {}),
         **({"dedicated_positions": dedicated_positions, "allow_promotion": False} if dedicated_positions else {}),
+        **({"reuse_standing": True} if reuse_standing else {}),
     )
     if output is not None and finite and item not in _NON_VACATABLE_STANDING_CELLS and hasattr(client, "command"):
         _tag_finite_mall_cells(client, bridge, surface, force, item, target, reference_point, emit)
@@ -7193,6 +7763,8 @@ def _tag_finite_mall_cells(client, bridge, surface, force, item, target, referen
     active = {loan.machine_position: loan for loan in active_bootstrap_loans(client, surface, force)}
     stock = live_base.transferable_items(client, surface, force)
     crafts = max(1, math.ceil(max(0, target - stock.get(item, 0)) / spec.get("product_amount", 1)))
+    refused = None
+    tagged = False
     for position in line.machine_positions:
         previous = active.get(tuple(position))
         if previous and (previous.original_recipe != item or previous.target_item != item
@@ -7212,11 +7784,19 @@ def _tag_finite_mall_cells(client, bridge, surface, force, item, target, referen
         finished = _bootstrap_loan_products_finished(client, surface, loan)
         if finished is None:
             continue
+        try:
+            _require_loan_outlet(client, surface, force, previous or loan, item, "finite_tag")
+        except ProductionPrerequisiteDeferred as blocked:
+            refused = blocked
+            continue
         plan = bootstrap_loan_plan(loan, MallBootstrapStep(item, target, crafts), baseline_finished=finished,
                                    previous_group=previous.group if previous else None)
         plan["surface"], plan["force"] = surface, force
         _submit(client, bridge, surface, plan, f"finite_mall_cell_{item}", emit)
         _MALL_REFRESH_SIGNATURES.clear()
+        tagged = True
+    if refused and not tagged:
+        raise refused
 
 
 #: Feedstock every other mall cell draws on; a second cell keeps the own-chest
@@ -7959,6 +8539,16 @@ def _bootstrap_loan_persisted_step(
     )
 
 
+def _captured_donor_gate(bridge, surface, force, loan):
+    from orchestrator.mall_donor_gate import original_limit
+
+    captured = original_limit(bridge, surface, force, loan)
+    if captured is None:
+        raise _loan_stock_blocker(loan, surface, force, "mall_donor_gate_unverified",
+                                  "no acknowledged donor condition matches this loan")
+    return captured
+
+
 def _restore_bootstrap_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     loan: MallBootstrapLoan, emit: Callable[[str], None], *, reason: str,
@@ -7971,7 +8561,15 @@ def _restore_bootstrap_loan(
         emit(f"  MALL BOOTSTRAP LOAN NOT STARTED: {loan.target_item} on {loan.original_recipe} at "
              f"{loan.machine_position} -- {reason}; the donor cell is unchanged")
         return
-    guard_identity = _session_lever("loan_input_recovery") and hasattr(client, "command")
+    key = (surface, force, loan.original_recipe)
+    restore_gate = _MALL_STOCK_GATE_FLOORS.get(key)
+    if loan.donor_receipt:
+        captured = _captured_donor_gate(bridge, surface, force, loan)
+        restore_gate = max(restore_gate if restore_gate is not None else captured,
+                           _RAISED_STOCK_GATE_FLOORS.get(key, 0))
+        emit(f"  MALL DONOR GATE: {loan.original_recipe} unit {loan.machine_unit} "
+             f"original <{captured}, restoring <{restore_gate} from {loan.donor_receipt}")
+    guard_identity = bool(loan.donor_receipt) or (_session_lever("loan_input_recovery") and hasattr(client, "command"))
     if guard_identity:
         _require_loan_executor(client, surface, force, loan)
         if not loan.machine_unit or not loan.requester_unit:
@@ -8018,9 +8616,7 @@ def _restore_bootstrap_loan(
             (surface, force, loan.original_recipe),
         ),
         provider_fill_chest=shared_provider,
-        stock_gate_target=_MALL_STOCK_GATE_FLOORS.get(
-            (surface, force, loan.original_recipe),
-        ),
+        stock_gate_target=restore_gate,
         chest_gate_target=(packed_quad_chest_cap(loan.original_recipe) if packed
                            else _feedstock_chest_cap(loan.original_recipe)),
         retain_loan_tag=hasattr(client, "command"),
@@ -8052,6 +8648,13 @@ def _restore_bootstrap_loan(
         client, bridge, surface, plan,
         f"restore_bootstrap_loan_{loan.target_item}", emit,
     )
+    if loan.donor_receipt:
+        from orchestrator.mall_donor_gate import restored
+
+        if not restored(client, surface, force, loan, machine, restore_gate):
+            raise _loan_stock_blocker(loan, surface, force, "mall_donor_gate_unverified",
+                                      "restored donor condition not confirmed; retaining loan marker")
+        emit(f"  MALL DONOR GATE VERIFIED: {loan.original_recipe} unit {loan.machine_unit} <{restore_gate}")
     if hasattr(client, "command"):
         acknowledgement = release_bootstrap_loan_plan(
             loan, acknowledge=True, restore_recipe=loan.original_recipe, guard_identity=guard_identity,
@@ -8169,9 +8772,21 @@ def _emit_loan_cell_telemetry(
         requester = ",".join(
             f"{item}={contents.get(item, 0)}" for item, _ in ingredients
         ) or "-"
+        net_stock = actual
+        transferable = {}
+        if hasattr(client, "command"):
+            net_stock = live_base.available_items(client, surface, force)
+            transferable = live_base.transferable_items(client, surface, force)
         net = ",".join(
-            f"{item}={int(actual.get(item, 0))}" for item, _ in ingredients
+            f"{item}={int(net_stock.get(item, 0))}" for item, _ in ingredients
         ) or "-"
+        sources = ",".join(
+            f"{item}={int(transferable.get(item, 0))}" for item, _ in ingredients
+        ) if hasattr(client, "command") else "?"
+        locked = ",".join(
+            f"{item}={max(0, net_stock.get(item, 0) - transferable.get(item, 0))}"
+            for item, _ in ingredients
+        ) if hasattr(client, "command") else "?"
         slot_limit = _bootstrap_mall_slot_limit(client, surface, force)
         pool = _mall_pool_text(committed, slot_limit)
         table = ",".join(
@@ -8206,6 +8821,7 @@ def _emit_loan_cell_telemetry(
             f"/{need if need is not None else '?'} "
             f"| requester {requester} net {net} missing {missing} "
             f"| pool {pool} free | loans {table}"
+            f" | transferable {sources} | locked {locked}"
             + (f" | starved {starved}" if missing == "-" and starved != "-" else "")
             + (f" | reachable {far}" if far != "?" else "")
             + (f" | electrical_network {near_network}" if near_network != "?" else "")
@@ -8285,21 +8901,84 @@ def _require_loan_executor(client, surface, force, loan):
 
 def _loan_stock_scopes(client, surface, force, loan, stock):
     try:
-        pending = live_base.pending_construction_items(client, surface, force)
+        return _cell_stock_scopes(client, surface, force, loan.target_item, stock)
     except (RuntimeError, OSError, ValueError) as error:
         raise _loan_stock_blocker(
-            loan, surface, force, "mall_loan_scope_unverified", "outstanding construction could not be verified",
+            loan, surface, force, "mall_loan_scope_unverified", "outstanding stock obligations could not be verified",
         ) from error
+
+
+def _cell_stock_scopes(client, surface, force, target, stock):
+    pending = live_base.pending_construction_items(client, surface, force)
     remaining = {item: max(0, count - pending.get(item, 0)) for item, count in stock.items()}
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         return remaining, {}
     if (ledger.surface, ledger.force) != (surface, force):
-        raise _loan_stock_blocker(
-            loan, surface, force, "mall_loan_scope_unverified", "material ledger belongs to another surface or force",
-        )
+        raise ValueError("material ledger belongs to another surface or force")
     # The transfer separately rechecks pending ghosts in its execution tick.
-    return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(loan.target_item))
+    return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(target))
+
+
+def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, missing, emit, *, fill_request=False):
+    """Move transferable stock into the verified requester for blocked ingredients."""
+    delivered = {}
+    try:
+        stock = live_base.transferable_items(client, surface, force)
+        usable, protected = _cell_stock_scopes(client, surface, force, target, stock)
+        amounts = dict(zip(LINE_RECIPES[cell.recipe]["ingredients"],
+                           LINE_RECIPES[cell.recipe]["amounts"], strict=True))
+        for ingredient, amount in amounts.items():
+            if ingredient not in missing:
+                continue
+            available, floor = usable.get(ingredient, 0), protected.get(ingredient, 0)
+            row = missing[ingredient]
+            if isinstance(row, dict):
+                row.setdefault("transferable", stock.get(ingredient, 0))
+                row["protected"] = floor
+                if "source_free" in row:
+                    pending = stock.get(ingredient, 0) - available - floor
+                    available = max(0, min(available, row["source_free"] - floor - pending))
+                    if not row["exclusive_request"] or row.get("incoming") is None:
+                        available = 0
+                row["sourceable"] = available
+            if available <= 0:
+                continue
+            moved = live_base.deliver_loan_input(
+                client, surface, force, cell, counter, ingredient, math.ceil(amount),
+                available, floor, across_networks=True,
+                **({"fill_request": True} if fill_request else {}),
+            )
+            if moved:
+                delivered[ingredient] = moved
+                emit(f"  CELL INPUT DELIVERED: {moved} {ingredient} to {target} requester at {cell.requester}")
+            elif isinstance(row, dict):
+                row["reason"] = "transfer_receipt_unverified" if moved is None else "transfer_unfulfilled"
+    except (OSError, RuntimeError, ValueError) as error:
+        emit(f"  CELL INPUT DELIVERY WAIT: {error}")
+    return delivered
+
+
+def _deliver_standing_mall_input(client, surface, force, item, position, provider, missing, emit):
+    try:
+        rows = live_base.mall_gate_survey(client, surface, force, position=position)
+    except (OSError, RuntimeError, ValueError):
+        return
+    groups = {recipe_group_name(item, side) for side in (None, "left", "right")}
+    for row in rows:
+        if row["recipe"] != item:
+            continue
+        for requester in row["requesters"]:
+            for group in sorted(groups.intersection(requester["groups"])):
+                cell = live_base.LoanCellIdentity(
+                    position, tuple(requester["position"]), provider, row["entity"], item,
+                    group, row["unit_number"], requester["unit_number"],
+                )
+                delivered = _deliver_blocked_mall_input(
+                    client, surface, force, cell, None, item, missing, emit, fill_request=True,
+                )
+                if delivered:
+                    return delivered
 
 
 def _loan_cell_identity(loan):
@@ -8338,6 +9017,192 @@ def _scoped_loan_inventory(client, surface, force, loan, counter, items):
     return snapshot
 
 
+def _starved_loan_inputs(client, surface, force, loan, recipe, counter):
+    if counter is None or not hasattr(client, "command"):
+        return {}
+    if _loan_machine_status(client, surface, loan.machine_position) != "item_ingredient_shortage":
+        return {}
+    spec = LINE_RECIPES.get(recipe)
+    if spec is None:
+        return {}
+    inputs = {}
+    for item, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
+        try:
+            supply = live_base.loan_cell_input_supply(
+                client, surface, force, loan.requester_position, loan.machine_position,
+                recipe, item, counter,
+            )
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if supply is None:
+            continue
+        local, reachable, incoming = supply
+        per_craft = math.ceil(amount)
+        deficit = per_craft - local - incoming
+        if deficit > 0:
+            inputs[item] = {"local": local, "reachable": reachable, "incoming": incoming,
+                            "next_craft_quantity": per_craft, "missing_next_craft": deficit}
+    return inputs
+
+
+def _loan_input_wait_text(item, row):
+    text = f"{item}: {row.get('reason') or 'source_unverified'} (needs {row['missing_next_craft']} more"
+    ownership = row.get("request_ownership")
+    if ownership and not row["exclusive_request"]:
+        owned = ownership["owned_section"]
+        others = ", ".join(f"#{section['index']} {section['group']!r}"
+                           for section in ownership["other_sections"]) or "none"
+        text += (f" of {row['next_craft_quantity']} per craft, {ownership['case']}, "
+                 f"owned section #{owned['index']} {owned['group']!r}, other active sections {others}")
+    return text + ")"
+
+
+def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=None):
+    """Recover a legacy loan's next craft or report its observed deficit."""
+    inputs = _starved_loan_inputs(client, surface, force, loan, step.recipe, counter)
+    if inputs:
+        cell = _loan_cell_identity(loan)
+        try:
+            snapshot = live_base.observe_loan_cell(client, surface, force, cell, counter, list(inputs),
+                                                   across_networks=True)
+        except (OSError, RuntimeError, ValueError, TypeError):
+            snapshot = None
+        if snapshot is not None:
+            if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
+                return
+            cell = replace(cell, machine_unit=snapshot["machine_unit"], requester_unit=snapshot["requester_unit"])
+            for item, row in inputs.items():
+                observed = snapshot["items"][item]
+                local = observed["requester"] + observed["assembler_input"] + observed["feeding"]
+                remaining = row["next_craft_quantity"] - local
+                incoming = observed.get("incoming")
+                row.update(observed, local=local, incoming=incoming, net=observed["aggregate"],
+                           locked=observed["aggregate"] - observed["transferable"],
+                           missing_next_craft=remaining - (incoming or 0))
+            inputs = {item: row for item, row in inputs.items() if row["missing_next_craft"] > 0}
+            if not inputs:
+                return
+        if emit is not None and _deliver_blocked_mall_input(
+            client, surface, force, cell, counter, loan.target_item, inputs, emit,
+        ):
+            return
+        for item, row in inputs.items():
+            if emit is not None and snapshot is not None and _reclaim_blocked_loan_input(
+                client, surface, force, cell, counter, loan.target_item, item, row, emit,
+            ):
+                return
+            row.setdefault("reason", (
+                "request_ownership_unverified" if snapshot is not None and not row["exclusive_request"]
+                else "incoming_unknown" if row.get("incoming") is None
+                else "source_unreachable_committed_or_unknown" if row.get("transferable") or row.get("reachable")
+                else "stock_outside_owner_scope" if row.get("locked", 0) > 0
+                else "verified_exhaustion" if snapshot is not None else None
+            ))
+        baseline = loan.step_baseline_finished
+        status = ", ".join(_loan_input_wait_text(item, row) for item, row in sorted(inputs.items()))
+        raise _loan_stock_blocker(
+            loan, surface, force, "mall_loan_input_unavailable",
+            f"requester cannot satisfy the next craft ({status})", inputs=inputs, counter=counter,
+            crafts_done=None if baseline is None else counter - baseline,
+            blocked_inputs={item: row["missing_next_craft"] for item, row in inputs.items()},
+            **({"tick": snapshot["tick"], "machine_unit": cell.machine_unit, "requester_unit": cell.requester_unit}
+               if snapshot is not None else {}),
+        )
+
+
+def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, item, row, emit):
+    """Feed the next craft from another demonstrably starved loan's surplus WIP."""
+    if not row.get("exclusive_request") or row.get("incoming") is None:
+        return False
+    row["reclaimable"] = 0
+    row["general_sourceable"] = row.get("sourceable", 0)
+    row["donor_sourceable"] = 0
+    spec = LINE_RECIPES[cell.recipe]
+    per_craft = math.ceil(spec["amounts"][spec["ingredients"].index(item)])
+    try:
+        for loan in active_bootstrap_loans(client, surface, force):
+            recipe = loan.current_recipe
+            spec = LINE_RECIPES.get(recipe)
+            if (loan.proposed or loan.releasing or not loan.machine_unit or not loan.requester_unit
+                    or loan.machine_position == cell.machine or loan.requester_position == cell.requester
+                    or (loan.step_recipe and loan.step_recipe != recipe) or spec is None
+                    or item not in spec["ingredients"]):
+                continue
+            amounts = dict(zip(spec["ingredients"], spec["amounts"], strict=True))
+            donor_counter = _bootstrap_loan_products_finished(client, surface, loan)
+            inputs = _starved_loan_inputs(client, surface, force, loan, recipe, donor_counter)
+            blocked = next((name for name, supply in inputs.items()
+                            if name != item and supply["reachable"] == supply["incoming"] == 0), None)
+            if blocked is None:
+                row.setdefault("donor_screening", []).append({
+                    "target": loan.target_item, "machine_unit": loan.machine_unit,
+                    "requester_unit": loan.requester_unit, "group": loan.live_group, "counter": donor_counter,
+                    "reason": "no_distinct_unsupplied_blocked_ingredient", "blocked_inputs": inputs,
+                })
+                continue
+            donor = live_base.LoanInputDonor(_loan_cell_identity(loan), donor_counter, blocked,
+                                            math.ceil(amounts[blocked]), math.ceil(amounts[item]))
+            probe = live_base.loan_donor_input_count(client, surface, force, donor, item)
+            probe["donor_target"] = loan.target_item
+            row.setdefault("donor_probes", []).append(probe)
+            emit(f"  LOAN DONOR PROBE for {target} requester at {cell.requester}: {json.dumps(probe, sort_keys=True)}")
+            count = probe["donor_stock"]
+            if not count:
+                continue
+            row["reclaimable"] += count
+            stock = live_base.transferable_items(client, surface, force)
+            stock[item] = row["transferable"] + count
+            usable, protected = _cell_stock_scopes(client, surface, force, target, stock)
+            available, floor = usable.get(item, 0), protected.get(item, 0)
+            pending = stock[item] - available - floor
+            floor = max(floor, row.get("protected", 0))
+            sourceable = max(0, min(count, available, row["source_free"] + count - floor - pending))
+            row["donor_sourceable"] = max(row["donor_sourceable"], sourceable)
+            row["sourceable"] = max(row.get("sourceable", 0), sourceable)
+            if sourceable <= 0:
+                continue
+            moved = live_base.deliver_loan_input(
+                client, surface, force, cell, counter, item, per_craft, sourceable, floor,
+                across_networks=True, donor=donor,
+            )
+            if moved:
+                emit(f"  LOAN INPUT RECLAIMED: {moved} {item} for {target} from {loan.target_item} "
+                     f"at {loan.requester_position} (blocked on {blocked}; {sourceable} sourceable)")
+                return True
+            row["reason"] = "transfer_receipt_unverified" if moved is None else "transfer_unfulfilled"
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        emit(f"  CELL INPUT RECLAIM WAIT: {error}")
+    return False
+
+
+def _reclaim_starved_standing_cell(client, bridge, surface, force, item, target, reference_point, emit,
+                                  dedicated_positions):
+    """Recover a loaned native producer when the bounded fallback needs its stock."""
+    if (not hasattr(client, "command")
+            or _transferable_or_available_stock(client, surface, force).get(item, 0) >= target):
+        return
+    for loan in active_bootstrap_loans(client, surface, force):
+        if (loan.original_recipe != item or loan.target_item == item or loan.proposed
+                or loan.machine_position in dedicated_positions):
+            continue
+        if not loan.releasing:
+            if not loan.step_recipe or loan.current_recipe in {item, ""} or loan.step_recipe != loan.current_recipe:
+                continue
+            counter = _bootstrap_loan_products_finished(client, surface, loan)
+            inputs = _starved_loan_inputs(client, surface, force, loan, loan.current_recipe, counter)
+            if not any(row["reachable"] == row["incoming"] == 0 for row in inputs.values()):
+                continue
+        _restore_bootstrap_loan(
+            client, bridge, surface, force, loan, emit, reference_point=reference_point,
+            reason=f"standing stock request for {item} needs its loaned cell",
+        )
+        raise ProductionPrerequisiteDeferred(
+            f"restored standing {item} from a starved {loan.target_item} loan",
+            code="prerequisite_advanced", state="supply_wait",
+            details={"item": item, "target": target, "loan_target": loan.target_item},
+        )
+
+
 def _reconcile_starved_loan(
     client, surface, force, loan, step, counter, transferable, emit,
 ) -> tuple[MallBootstrapLoan, MallBootstrapStep, dict] | None:
@@ -8369,16 +9234,18 @@ def _reconcile_starved_loan(
         incoming, reachable = row.get("incoming"), row.get("reachable")
         owned = allocatable.get(item, 0)
         floor = protected.get(item, 0)
+        pending = stock[item] - owned - floor
+        sourceable = max(0, min(owned, row["source_free"] - floor - pending))
         if not row.get("exclusive_request"):
             reason = "request_ownership_unverified"
         elif incoming is None:
             reason = "incoming_unknown"
         elif local + incoming >= per_craft:
             continue  # Allow an assigned delivery to reach the same recipe.
-        elif owned > 0 and row["source_free"] > floor:
+        elif sourceable > 0:
             try:
                 moved = live_base.deliver_loan_input(
-                    client, surface, force, cell, counter, item, per_craft, owned, floor,
+                    client, surface, force, cell, counter, item, per_craft, sourceable, floor,
                 )
             except (OSError, RuntimeError, ValueError):
                 moved = None
@@ -8401,7 +9268,15 @@ def _reconcile_starved_loan(
         else:
             reason = "reachability_unknown"
         short[item] = {**row, "local": local, "allocatable": owned, "protected": protected.get(item, 0),
+                       "net": row["aggregate"], "locked": row["aggregate"] - row["transferable"],
+                       "sourceable": sourceable if row.get("exclusive_request") and incoming is not None else 0,
+                       "next_craft_quantity": per_craft,
                        "missing_next_craft": per_craft - local - (incoming or 0), "reason": reason}
+        if _reclaim_blocked_loan_input(
+            client, surface, force, cell, counter, loan.target_item, item, short[item], emit,
+        ):
+            moved_total += 1
+            del short[item]
 
     if moved_total or not short:
         return None
@@ -8444,6 +9319,7 @@ def _reconcile_starved_loan(
         "tick": snapshot["tick"], "machine_unit": cell.machine_unit, "requester_unit": cell.requester_unit,
         "network_id": snapshot.get("network_id"), "crafts_done": crafts_done, "remaining_crafts": remaining,
         "inputs": short,
+        "blocked_inputs": {item: row["missing_next_craft"] for item, row in short.items()},
     }
     if exhausted:
         item = exhausted[0]
@@ -8455,7 +9331,7 @@ def _reconcile_starved_loan(
     raise _loan_stock_blocker(
         loan, surface, force, "mall_loan_input_unavailable",
         "requester cannot satisfy the next craft (" +
-        ", ".join(f"{item}: {row['reason']}" for item, row in short.items()) + ")", **facts,
+        ", ".join(_loan_input_wait_text(item, row) for item, row in short.items()) + ")", **facts,
     )
 
 
@@ -8551,6 +9427,34 @@ def _submit_bootstrap_loan(
     preempt_for: str | None = None, reference_point: Point | None = None,
     release_when_met: bool = False,
 ) -> str:
+    try:
+        return _advance_bootstrap_loan(
+            client, bridge, surface, force, loan, emit, preempt_for=preempt_for,
+            reference_point=reference_point, release_when_met=release_when_met,
+        )
+    except ProductionPrerequisiteDeferred as error:
+        native = (error.details.get("inputs") or {}).get(loan.original_recipe, {})
+        legacy_locked = (not _session_lever("loan_input_recovery") and native.get("sourceable") == 0
+                         and native.get("reason") == "stock_outside_owner_scope")
+        if (error.code not in {"mall_loan_input_unavailable", "rotating_mall_prerequisite_wait"}
+                or loan.proposed or loan.current_recipe in {"", loan.original_recipe}
+                or error.details.get("group") != loan.live_group
+                or not native or native.get("reachable") != 0 or native.get("incoming") != 0
+                or (not legacy_locked and native.get("reason") not in {None, "verified_exhaustion"})):
+            raise
+        _restore_bootstrap_loan(
+            client, bridge, surface, force, loan, emit, reference_point=reference_point,
+            reason=f"{loan.target_item} is blocked on its donor's {loan.original_recipe}",
+        )
+        error.details["donor_restored"] = True
+        raise
+
+
+def _advance_bootstrap_loan(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    loan: MallBootstrapLoan, emit: Callable[[str], None], *,
+    preempt_for: str | None, reference_point: Point | None, release_when_met: bool,
+) -> str:
     """Advance, finish, promote or restore one loan.
 
     ``release_when_met`` hands the cell back as soon as the loan's required
@@ -8562,6 +9466,9 @@ def _submit_bootstrap_loan(
         _restore_bootstrap_loan(client, bridge, surface, force, loan, emit,
                                 reason="finish pending WIP recovery", reference_point=reference_point)
         return f"released {loan.target_item} cell after WIP recovery"
+    if loan.donor_receipt:
+        # A tag alone cannot carry the borrowed machine's condition onto a replacement.
+        _captured_donor_gate(bridge, surface, force, loan)
     # A managed persistent source points at a provider chest, not at an
     # immutable machine. Once that cell is borrowed for another recipe the
     # pointer is stale; leaving it cached makes later pole/assembler loans
@@ -8847,6 +9754,7 @@ def _submit_bootstrap_loan(
                     loan.production_target,
                     int(actual.get(loan.target_item, 0)) + 1,
                 )
+                _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
                 plan = promote_bootstrap_loan_plan(
                     loan,
                     stock_target=_canonical_mall_provider_limit(
@@ -8919,6 +9827,7 @@ def _submit_bootstrap_loan(
                     f"restored borrowed {loan.original_recipe} producer to protect "
                     "its standing quota"
                 )
+            _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
             plan = promote_bootstrap_loan_plan(
                 loan,
                 stock_target=_canonical_mall_provider_limit(
@@ -8993,6 +9902,7 @@ def _submit_bootstrap_loan(
                     loan.production_target,
                     int(actual.get(loan.target_item, 0)) + 1,
                 )
+                _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
                 plan = promote_bootstrap_loan_plan(
                     loan,
                     stock_target=_canonical_mall_provider_limit(
@@ -9041,6 +9951,15 @@ def _submit_bootstrap_loan(
             + ("spare production was preempted" if preempted else "seed completion")
         )
 
+    if (loan.proposed and _session_lever("mall_displaced_input")
+            and _session_lever("mall_outlet_clearance") and not _chemical_ladder_predecessors(loan.original_recipe)):
+        from orchestrator.mall_displaced_input import first_step
+
+        step = first_step(client, bridge, surface, force, loan, step, counter=products_finished,
+                          reference=reference_point, usable=usable, transferable=spendable,
+                          ledger=_MATERIAL_RESERVATION_LEDGER, stock_scopes=_cell_stock_scopes)
+    # A prerequisite may produce a different item from the eventual borrowed batch.
+    _require_loan_outlet(client, surface, force, loan, step.recipe, "step")
     # The machine gate freezes at whatever step target was live at configure
     # time, while the loan's ambition advances to the spare ceiling without
     # reconfiguring (2026-09-03 drill stall: gate stayed at the bill of 6
@@ -9066,6 +9985,17 @@ def _submit_bootstrap_loan(
                     "machine_position": list(loan.machine_position),
                 },
             )
+        donor_guard = None
+        if (loan.proposed and _session_lever("mall_donor_gate") and loan.original_recipe != loan.target_item
+                and loan.original_recipe not in _MALL_RECIPE_ANCHORS
+                and (surface, force, loan.original_recipe) not in _MALL_STOCK_GATE_FLOORS):
+            from orchestrator.mall_donor_gate import bind_donor
+
+            try:
+                loan, donor_guard = bind_donor(client, bridge, surface, force, loan, reference_point,
+                                               _MALL_RECIPE_ANCHORS)
+            except (OSError, ValueError, RuntimeError) as error:
+                raise _loan_stock_blocker(loan, surface, force, "mall_donor_gate_unverified", str(error)) from error
         plan = bootstrap_loan_plan(
             loan, step, baseline_finished=products_finished,
             minimum_crafts=(
@@ -9077,6 +10007,12 @@ def _submit_bootstrap_loan(
             ),
         )
         plan["surface"], plan["force"] = surface, force
+        if donor_guard is not None:
+            _require_loan_executor(client, surface, force, loan)
+            actions = plan["phases"][0]["actions"]
+            if actions[0]["entity"] == "requester-chest":
+                actions[0], actions[1] = actions[1], actions[0]
+            actions[0]["configuration_preconditions"] = donor_guard
         if retarget_guard is not None:
             _require_loan_executor(client, surface, force, loan)
             machine = plan["phases"][0]["actions"][0]
@@ -9086,7 +10022,7 @@ def _submit_bootstrap_loan(
         try:
             _submit(client, bridge, surface, plan, f"bootstrap_loan_{loan.target_item}", emit)
         except StuckError as error:
-            if retarget_guard is None or "configuration_precondition_failed" not in str(error):
+            if (retarget_guard is None and donor_guard is None) or "configuration_precondition_failed" not in str(error):
                 raise
             raise _loan_stock_blocker(
                 loan, surface, force, "mall_loan_scope_unverified", "recipe or requester changed before feeder dispatch",
@@ -9114,7 +10050,12 @@ def _submit_bootstrap_loan(
             client, surface, force, loan, step, actual, products_finished,
             emit, reference_point=reference_point,
         )
-        if not scoped_step:
+        # Verified starvation uses the bounded requester transfer after the poll.
+        # Provider staging cannot recover cargo owned by a different requester.
+        if not scoped_step and not (
+            products_finished is not None and hasattr(client, "command")
+            and _loan_machine_status(client, surface, loan.machine_position) == "item_ingredient_shortage"
+        ):
             _deliver_cell_ingredients(
                 client, bridge, surface, force, step.recipe,
                 loan.machine_position, emit,
@@ -9133,6 +10074,8 @@ def _submit_bootstrap_loan(
             after_tick = live_base.game_tick(client)
         except Exception:
             after_tick = None
+        if not scoped_step and after == products_finished:
+            _report_starved_loan(client, surface, force, loan, step, after, emit=emit)
         if poll_seconds <= 0.0 and is_fast_execution():
             if after is not None and products_finished is not None and after > products_finished:
                 _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1
@@ -9348,7 +10291,7 @@ def _service_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
             )
-    if own_only or _session_lever("loan_input_recovery"):
+    if own_only or session_semantics.in_operation_session() or _session_lever("loan_input_recovery"):
         # Unrelated standing work can use its own project. Operations that
         # actually need a borrowed slot still go through the loan allocator.
         return None
@@ -9369,6 +10312,74 @@ def _loan_cell_origin(loan: MallBootstrapLoan) -> tuple[float, float]:
     )
 
 
+_OUTLET_UNITS = ("machine_unit", "requester_unit", "provider_unit", "arm_unit")
+
+
+def _mall_outlet_request(loan, product):
+    # A released half has no recipe yet, even though its synthetic lender is the target.
+    vacant = loan.proposed and loan.original_recipe == loan.target_item
+    units = dict(zip(_OUTLET_UNITS, loan.proposed_outlet or ()))
+    if loan.machine_unit is not None:
+        units["machine_unit"] = loan.machine_unit
+    if loan.requester_unit is not None:
+        units["requester_unit"] = loan.requester_unit
+    amount = LINE_RECIPES.get(product, {}).get("product_amount", 1)
+    if type(amount) is float and amount.is_integer():
+        amount = int(amount)
+    return dict(machine=list(loan.machine_position), requester=list(loan.requester_position),
+                provider=list(loan.provider_position), recipe="-" if vacant else loan.current_recipe,
+                product=product, amount=amount, **units)
+
+
+def _outlet_deferral(product, phase, readings):
+    verified = all(r["state"] == "blocked" for r in readings)
+    return ProductionPrerequisiteDeferred(
+        f"{product}: no verified clear mall outlet during {phase}", state="supply_wait",
+        code="mall_outlet_blocked" if verified else "mall_outlet_unverified",
+        details={"product": product, "phase": phase, "checked": len(readings), "outlets": readings[:4]},
+    )
+
+
+def _require_loan_outlet(client, surface, force, loan, product, phase):
+    """Do not retask a blocked cell or abandon its WIP to make the wait disappear."""
+    if not _session_lever("mall_outlet_clearance"):
+        return
+    from orchestrator.mall_outlet import observe_outlets
+
+    request = _mall_outlet_request(loan, product)
+    reading, = observe_outlets(client, surface, force, [request])
+    operation_facts.record("mall_outlet_clearance", phase=phase, request=request, reading=reading)
+    if reading["state"] != "open":
+        raise _outlet_deferral(product, phase, [reading])
+
+
+def _clear_mall_lender(client, surface, force, target, candidates, selected_outlet, note):
+    """Apply the existing rank order to individually usable halves, not whole origins."""
+    from orchestrator.mall_outlet import observe_outlets
+
+    ranked = sorted(candidates)
+    refused = []
+    for i in range(0, len(ranked), 4):
+        batch = ranked[i:i + 4]
+        requests = []
+        for _, _, _, recipe, _, (x, y), side in batch:
+            loan = MallBootstrapLoan(recipe, target, 1, side, (x + 4.5, y + 1.5), recipe, proposed=True)
+            requests.append(_mall_outlet_request(loan, target))
+        readings = observe_outlets(client, surface, force, requests)
+        for candidate, request, reading in zip(batch, requests, readings, strict=True):
+            operation_facts.record("mall_outlet_clearance", phase="selection", request=request, reading=reading)
+            if reading["state"] == "open":
+                if selected_outlet is not None:
+                    selected_outlet.update({k: reading[k] for k in _OUTLET_UNITS})
+                return candidate
+            note(candidate[3], reading["reason"], candidate[4])
+            refused.append(reading)
+    # A real loan start must not confuse saturation with an empty pool and preempt an owner.
+    if selected_outlet is not None:
+        raise _outlet_deferral(target, "selection", refused)
+    return None
+
+
 def _borrow_free_mall_cell(
     client: RconClient, surface: str, force: str, target_item: str,
     reference_point: Point, *, allowed_original_recipes: frozenset[str] | None,
@@ -9376,6 +10387,7 @@ def _borrow_free_mall_cell(
     excluded_origins: set[tuple[float, float]],
     observations: list[dict] | None = None,
     protected_lender_stock: int | None = None,
+    selected_outlet: dict | None = None,
 ) -> tuple[str, Point, tuple[int, int], str, str] | None:
     """Find one borrowable cell outside every active loan's own cell.
 
@@ -9384,9 +10396,8 @@ def _borrow_free_mall_cell(
     level: its stock, not its machine, carries the batch (see the seed gate in
     ``_reserve_compact_mall_project``).
 
-    Each planner-owned cell hosts at most one loan: paired halves share one
-    passive provider, so a second loan on the same origin would mix another
-    product into that chest and make safe restoration ambiguous.
+    Keep one loan per origin: paired halves share a requester, and some
+    layouts also share a provider. Check each half's actual output separately.
     """
     stock = live_base.available_items(client, surface, force)
     active_loan_positions: set[tuple[float, float]] = set()
@@ -9562,8 +10573,12 @@ def _borrow_free_mall_cell(
         # Shared-provider halves stay eligible, as they do for configured lenders (ranked, not excluded).
         return _vacant_mall_half(client, surface, force, target_item, reference_point,
                                  excluded_origins=excluded_origins, observations=observations)
-    (_shared, _spare, _stocked, original_recipe, machine_position, origin,
-     side) = min(candidates)
+    chosen = min(candidates)
+    if _session_lever("mall_outlet_clearance"):
+        chosen = _clear_mall_lender(client, surface, force, target_item, candidates, selected_outlet, note)
+        if chosen is None:
+            return None
+    _shared, _spare, _stocked, original_recipe, machine_position, origin, side = chosen
     machine_entity = live_base.entity_at(client, surface, machine_position)
     machine_name = (
         str(machine_entity["name"])
@@ -9939,6 +10954,8 @@ def _start_bootstrap_loan(
     allow_shared_provider: bool = False,
     require_stocked_original: bool = False,
     protected_lender_stock: int | None = None,
+    excluded_origins: frozenset[Point] = frozenset(),
+    seed_only: bool = False,
 ) -> str | None:
     existing = active_bootstrap_loans(client, surface, force)
     for loan in existing:
@@ -9949,16 +10966,18 @@ def _start_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
             )
+    selected_outlet = {}
     borrowed = _borrow_free_mall_cell(
         client, surface, force, target_item, reference_point,
         allowed_original_recipes=allowed_original_recipes,
         allow_shared_provider=allow_shared_provider,
         require_stocked_original=require_stocked_original,
         protected_lender_stock=protected_lender_stock,
-        excluded_origins={_loan_cell_origin(loan) for loan in existing},
+        excluded_origins=excluded_origins | {_loan_cell_origin(loan) for loan in existing},
+        selected_outlet=selected_outlet,
     )
     if borrowed is None:
-        if not existing:
+        if not existing or seed_only:
             return None
         try:
             stalled = _blocked_loan_to_yield(
@@ -10057,6 +11076,7 @@ def _start_bootstrap_loan(
         current_recipe=original_recipe,
         machine_name=machine_name,
         proposed=True,
+        proposed_outlet=tuple(selected_outlet[k] for k in _OUTLET_UNITS) if selected_outlet else None,
     )
     return _submit_bootstrap_loan(
         client, bridge, surface, force, loan, emit,
@@ -10219,7 +11239,7 @@ def _ghost_owed_shortage_targets(
 def _compact_dispatch_readback(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, stock_gate_target: int | None,
-    claim, emit: Callable[[str], None],
+    claim, emit: Callable[[str], None], reference_point: Point,
 ) -> dict:
     """Verify a pending compact-mall dispatch against its own hardware.
 
@@ -10259,7 +11279,7 @@ def _compact_dispatch_readback(
     for installed_name, machine_positions in targets.items():
         _configure_built_mall_recipes(
             client, bridge, surface, force, item, installed_name, machine_positions,
-            stock_gate_target, emit,
+            stock_gate_target, emit, repair_reserved_tiles=mall_grid_reserved_tiles(reference_point),
         )
         emit(
             f"  COMPACT DISPATCH RESUME: {item} cell {claim.allocation} was "
@@ -10275,11 +11295,120 @@ def _compact_dispatch_readback(
     return {"readback": states, "next_action": "wait_for_readback"}
 
 
+def _active_compact_claims(ledger):
+    return [(project.compact_cell, project.project_id, project.target_item)
+            for project in ledger.projects.values()
+            if project.compact_cell is not None and ledger.project_is_active(project.project_id)]
+
+
+def _fresh_compact_allocation(client, surface, force, item, reference_point, machine, storage_limit,
+                              demand_slot, quad_mall, options, *, claims, rejections=None):
+    allocation = None
+    if not quad_mall and not demand_slot:
+        allocation = _funded_packed_quad_allocation(
+            client, surface, force, item, reference_point, machine, storage_limit,
+            claims=claims, rejections=rejections,
+        )
+        if allocation is not None:
+            return allocation, True
+    preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
+    return preview(client, surface, item, reference_point, force=force, machine_name=machine,
+                   claims=claims, rejections=rejections, **options), False
+
+
+def _compact_allocation_options(client, surface, force, demand_slot, quad_mall):
+    if quad_mall:
+        return {"include_unconfigured": True}
+    return {**({"demand_slot": True} if demand_slot else {}),
+            **({"allow_bank_fallback": True} if _independent_mall_ready(client, surface, force) else {})}
+
+
+def _compact_seed_loan(client, bridge, surface, force, item, target, reference_point, emit,
+                       *, stock=None, observe=False):
+    """Seed a finite bill with spendable inputs and a complete existing half."""
+    spec = LINE_RECIPES[item]
+    if (spec["machine"] not in live_base.ASSEMBLER_TIERS or spec.get("fluid_ingredients")
+            or not spec.get("set_recipe", True)):
+        return None
+    try:
+        if stock is None:
+            stock = live_base.transferable_items(client, surface, force)
+        remaining = target - stock.get(item, 0)
+        if remaining <= 0:
+            return None
+        pending = live_base.pending_construction_items(client, surface, force)
+    except (OSError, RuntimeError, ValueError):
+        return None  # An unreadable bill cannot fund a fallback loan.
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    spendable = ledger.preview_allocatable_stock(
+        {name: max(0, count - pending.get(name, 0)) for name, count in stock.items()},
+        claimant=_material_project_id(item),
+    )
+    crafts = math.ceil(remaining / spec.get("product_amount", 1))
+    if any(spendable.get(name, 0) < math.ceil(amount * crafts)
+           for name, amount in zip(spec["ingredients"], spec["amounts"], strict=True)):
+        return None
+
+    # A half shares its requester and sometimes its provider. Fence the
+    # entire requester of each outstanding project, including packed hosts.
+    excluded = frozenset(
+        (claim.allocation[0][0] - 4.5, claim.allocation[0][1] - 1.5)
+        if claim.quad or claim.packed_quad else claim.allocation[0]
+        for claim, _, _ in _active_compact_claims(ledger)
+    )
+    lender_stock = _SEED_LENDER_STOCK_MULTIPLE * target
+    if observe:
+        loans = active_bootstrap_loans(client, surface, force)
+        return any(loan.target_item == item for loan in loans) or _borrow_free_mall_cell(
+            client, surface, force, item, reference_point, allowed_original_recipes=None,
+            allow_shared_provider=False, require_stocked_original=False,
+            excluded_origins=excluded | {_loan_cell_origin(loan) for loan in loans},
+            protected_lender_stock=lender_stock,
+        )
+    return _start_bootstrap_loan(
+        client, bridge, surface, force, item, target, reference_point, emit,
+        excluded_origins=excluded, seed_only=True, protected_lender_stock=lender_stock,
+    )
+
+
+def compact_mall_retry_available(client, surface, force, reference_point, facts) -> bool:
+    """Re-survey a recorded no-site search without declaring a bill or a loan."""
+    item, demand_slot = facts["item"], facts["demand_slot"]
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return False
+    active = _active_compact_claims(ledger)
+    if any(owner_item == item and claim.dispatch_started for claim, _, owner_item in active):
+        return True  # The operation now has an owned dispatch to reconcile.
+    capability = BaseCapability(
+        produces_tier2=_production_started(client, surface, force, "assembling-machine-2"),
+        produces_tier3=_production_started(client, surface, force, "assembling-machine-3"),
+        stock=live_base.available_items(client, surface, force),
+    )
+    machine = mall_machine(item, capability)
+    quad = _quad_bootstrap_mall_enabled(client, surface, force, reference_point, item)
+    allocation, _ = _fresh_compact_allocation(
+        client, surface, force, item, reference_point, machine, facts["storage_limit"],
+        demand_slot, quad, _compact_allocation_options(client, surface, force, demand_slot, quad),
+        claims=tuple((claim.allocation, owner) for claim, owner, owner_item in active if owner_item != item or claim.demand_slot != demand_slot),
+    )
+    if allocation is not None:
+        return True
+    line = live_base.find_line(client, surface, force, item, machine)
+    previous_positions = {tuple(position) for position in facts["existing_positions"]}
+    if line is not None and set(line.machine_positions) - previous_positions:
+        return True
+    target = facts.get("finite_stock_target")
+    return bool(target and _compact_seed_loan(
+        client, None, surface, force, item, target, reference_point, None, observe=True,
+    ))
+
+
 def _reserve_compact_mall_project(
     client: RconClient, surface: str, force: str, item: str,
     plan: _LinePlan, stock_gate_target: int | None,
     emit: Callable[[str], None], *, bridge: GameBridge | None = None,
-    reference_point: Point | None = None,
+    reference_point: Point | None = None, finite_stock_target: int | None = None,
 ) -> MaterialProject | None:
     """Protect the complete cell and its first craft before recursion starts."""
     ledger = _MATERIAL_RESERVATION_LEDGER
@@ -10296,6 +11425,7 @@ def _reserve_compact_mall_project(
     )
     allocation = None
     packed = False
+    pending_dispatch = None
     if reference_point is not None:
         active_projects = [
             project for project in ledger.projects.values()
@@ -10304,14 +11434,9 @@ def _reserve_compact_mall_project(
         ]
         existing_positions = set(getattr(getattr(plan, "existing", None), "machine_positions", ()))
         preview = preview_quad_mall_allocation if quad_mall else preview_mall_allocation
-        allow_fallback = not quad_mall and _independent_mall_ready(client, surface, force)
-        options = (
-            {"include_unconfigured": True}
-            if quad_mall else {
-                **({"demand_slot": True} if demand_slot else {}),
-                **({"allow_bank_fallback": True} if allow_fallback else {}),
-            }
-        )
+        options = _compact_allocation_options(client, surface, force, demand_slot, quad_mall)
+        claims = tuple((claim.allocation, owner) for claim, owner, owner_item in _active_compact_claims(ledger)
+                       if owner_item != item or claim.demand_slot != demand_slot)
         while True:
             pending = next((
                 project for project in active_projects if project.compact_cell.dispatch_started
@@ -10342,13 +11467,13 @@ def _reserve_compact_mall_project(
             if previous is not None and previous.packed_quad:
                 allocation = _funded_packed_quad_allocation(
                     client, surface, force, item, reference_point, project_spec.get("machine"),
-                    plan.mall_storage_limit, required_allocation=previous.allocation,
+                    plan.mall_storage_limit, required_allocation=previous.allocation, claims=claims,
                 )
                 packed = allocation is not None
             elif previous is not None and previous.quad == quad_mall:
                 retry_options = {} if quad_mall and pending_dispatch is not None else options
                 allocation = preview(client, surface, item, reference_point,
-                                     required_allocation=previous.allocation, **placement, **retry_options)
+                                     required_allocation=previous.allocation, claims=claims, **placement, **retry_options)
             if allocation is not None or pending is None:
                 break
             if _session_lever("reconcile_superseded_pipe_claim") and item in _PIPE_PERMANENT_DONORS:
@@ -10364,25 +11489,38 @@ def _reserve_compact_mall_project(
                     continue
             resume = _compact_dispatch_readback(
                 client, bridge, surface, force, item, stock_gate_target,
-                pending_dispatch, emit,
+                pending_dispatch, emit, reference_point,
             )
             raise ProductionPrerequisiteDeferred(
                 f"{item} compact mall has an outstanding dispatch requiring readback",
                 code="compact_mall_dispatch_wait", state="constructing",
                 details={"item": item, "allocation": pending_dispatch.allocation, **resume},
             )
-        if allocation is None and not quad_mall and not demand_slot:
-            allocation = _funded_packed_quad_allocation(
-                client, surface, force, item, reference_point, project_spec.get("machine"),
-                plan.mall_storage_limit,
-            )
-            packed = allocation is not None
         if allocation is None:
-            allocation = preview(client, surface, item, reference_point, **placement, **options)
+            rejections = []
+            storage_limit = getattr(plan, "mall_storage_limit", 1)
+            allocation, packed = _fresh_compact_allocation(
+                client, surface, force, item, reference_point, project_spec.get("machine"), storage_limit,
+                demand_slot, quad_mall, options, claims=claims, rejections=rejections,
+            )
         if allocation is None and hasattr(client, "command"):
+            facts = {"item": item, "demand_slot": demand_slot, "quad": quad_mall,
+                     "bank_fallback": options.get("allow_bank_fallback", False),
+                     "machine": project_spec.get("machine"), "storage_limit": storage_limit,
+                     "existing_positions": sorted(existing_positions), "rejections": rejections}
+            if finite_stock_target is not None and bridge is not None:
+                facts["finite_stock_target"] = finite_stock_target
+                remedy = _compact_seed_loan(
+                    client, bridge, surface, force, item, finite_stock_target, reference_point, emit,
+                )
+                if remedy is not None:
+                    raise ProductionPrerequisiteDeferred(
+                        remedy, code="temporary_mall_batch", state="supply_wait",
+                        details={"item": item, "target": finite_stock_target, "allocator": facts},
+                    )
             raise ProductionPrerequisiteDeferred(
                 f"No compact mall allocation is available for {item}",
-                code="compact_mall_allocation_changed", state="planned", details={"item": item},
+                code="compact_mall_no_site", state="planned", details={"item": item, "allocator": facts},
             )
     claim = CompactCellClaim(allocation, demand_slot) if allocation is not None else None
     if packed:
@@ -10437,6 +11575,24 @@ def _reserve_compact_mall_project(
                 (x, y), group = claim.allocation
                 project_id = f"{project_id}:{x:g},{y:g}:{group}"
     stock = live_base.transferable_items(client, surface, force)
+    if (finite_stock_target is not None and bridge is not None and reference_point is not None
+            and pending_dispatch is None):
+        allocatable = ledger.preview_allocatable_stock(stock, claimant=project_id)
+        blocking_loans = [
+            loan for loan in active_bootstrap_loans(client, surface, force)
+            if not loan.releasing and bill.get(loan.target_item, 0) > allocatable.get(loan.target_item, 0)
+            and item in _loan_blocked_inputs(client, surface, force, loan)
+        ]
+        if blocking_loans:
+            remedy = _compact_seed_loan(
+                client, bridge, surface, force, item, finite_stock_target, reference_point, emit, stock=stock,
+            )
+            if remedy is not None:
+                raise ProductionPrerequisiteDeferred(
+                    remedy, code="temporary_mall_batch", state="supply_wait",
+                    details={"item": item, "target": finite_stock_target,
+                             "bootstrap_cycle": sorted({loan.target_item for loan in blocking_loans})},
+                )
     sources, rates = _material_sources_and_rates(
         client, surface, force, bill, stock,
     )
@@ -10564,7 +11720,7 @@ def _complete_material_producer(item: str, *, client=None, surface=None, line=No
 
 def _release_placed_mall_hardware(
     client: RconClient, surface: str, force: str, ledger: MaterialReservationLedger,
-    project: MaterialProject, reference_point: Point | None, emit: Callable[[str], None],
+    project: MaterialProject, reference_point: Point | None, emit: Callable[[str], None], *, invocations=None,
 ) -> None:
     """release_placed_mall_bill: hand a placed paired half's installed hardware back to the pool.
 
@@ -10579,16 +11735,21 @@ def _release_placed_mall_hardware(
             # Already trimmed to the first-craft reserve: nothing left to read back.
             or all(count <= project.first_craft.get(name, 0) for name, count in project.required.items())):
         return
+    plan = paired_mall_cell_plan(item, reference_point, claim.allocation)
+    if invocations is not None:
+        from orchestrator.mall_construction import paid_hardware_plan
+
+        plan = paid_hardware_plan(invocations, ledger, project, surface, force, plan)
+        if plan is None:
+            return
     try:
-        status = live_base.plan_construction_status(
-            client, surface, force, paired_mall_cell_plan(item, reference_point, claim.allocation),
-        )
+        status = live_base.plan_construction_status(client, surface, force, plan)
     except live_base.TelemetryError:
         return
-    released = ledger.release_placed_hardware(
-        project.project_id, status["installed"], status["remaining"],
-        live_base.transferable_items(client, surface, force),
-    )
+    stock = live_base.transferable_items(client, surface, force)
+    if invocations is not None and ledger.projects.get(project.project_id) is not project:
+        return  # Never apply a readback to a newer allocation or a revised bill.
+    released = ledger.release_placed_hardware(project.project_id, status["installed"], status["remaining"], stock)
     if released:
         emit(
             f"  MATERIAL PROJECT HARDWARE RELEASED: {project.project_id} placed "
@@ -10600,7 +11761,7 @@ def _release_placed_mall_hardware(
 
 def complete_producing_material_projects(
     client: RconClient, surface: str, force: str, emit: Callable[[str], None],
-    *, reference_point: Point | None = None,
+    *, reference_point: Point | None = None, invocations=None,
 ) -> None:
     """Close submitted mall-cell projects whose producer has since run.
 
@@ -10635,13 +11796,14 @@ def complete_producing_material_projects(
             ledger.complete(project.project_id)
             emit(f"  MATERIAL PROJECT CLOSED: {project.project_id} producer has run")
         elif _session_lever("release_placed_mall_bill"):
-            _release_placed_mall_hardware(client, surface, force, ledger, project, reference_point, emit)
+            _release_placed_mall_hardware(client, surface, force, ledger, project, reference_point, emit,
+                                         invocations=invocations)
 
 
 def _ingredient_sources(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan, *,
-    upgrade_bootstrap: bool,
+    upgrade_bootstrap: bool, funded_seed: dict | None = None,
 ) -> dict[str, Point] | None:
     """Find a real source for every input this stage needs.
 
@@ -10719,6 +11881,12 @@ def _ingredient_sources(
                     )
                 )
             ):
+                if funded_seed is not None and ingredient in funded_seed["bill"]["required"]:
+                    # Stock can pay this transaction only. Never register a producer or
+                    # hide the separate need to replenish this ingredient.
+                    funded_seed["unbacked"].append(ingredient)
+                    UNBACKED_DRAWS.add(ingredient)
+                    continue
                 emit(
                     f"  MALL BOOTSTRAP: scheduling a persistent {ingredient} "
                     "producer before consuming the reserve"
@@ -10819,6 +11987,7 @@ def _build_assembled_stage(
     zero_provider: bool = False,
     compact_project: MaterialProject | None = None,
     require_shared_line: bool = False,
+    finite_target: int | None = None,
 ) -> None:
     """Build one stage for an assembled item, once its inputs have sources."""
     # The pre-advanced-circuit budget is global. Previously only optional demand cells
@@ -10870,12 +12039,26 @@ def _build_assembled_stage(
                     "slot_cap": slot_limit,
                 },
             )
+    seed = None
+    if (finite_target is not None and stock_gate_target == finite_target and compact_project is not None
+            and not upgrade_bootstrap and not require_shared_line and not plan.promote_to_line
+            and plan.existing is None and not plan.shared_provider and not plan.demand_slot):
+        from orchestrator import mall_seed
+        terms = (client, bridge, surface, force, item, compact_project, finite_target,
+                 plan.spec, plan.mall_request_multiplier, _RATIONED_MALL_SPARE_FRACTION)
+        if bill := mall_seed.preview(*terms):
+            seed = {"bill": bill, "unbacked": []}
     sources = _ingredient_sources(
         client, bridge, surface, force, item, reference_point, emit, plan,
-        upgrade_bootstrap=upgrade_bootstrap,
+        upgrade_bootstrap=upgrade_bootstrap, **({"funded_seed": seed} if seed else {}),
     )
     if sources is None:
         return
+    seed_guard = None
+    if seed and seed["unbacked"]:
+        operation_facts.record("funded_compact_seed", phase="planning", unbacked=seed["unbacked"], **bill)
+        plan = replace(plan, mall_request_multiplier=bill["multiplier"])
+        seed_guard = mall_seed.dispatch_check(terms, bill, seed["unbacked"])
     existing, spec = plan.existing, plan.spec
     promote_to_line, promoted_count = plan.promote_to_line, plan.promoted_count
     mall_storage_limit = plan.mall_storage_limit
@@ -11122,6 +12305,7 @@ def _build_assembled_stage(
             machine_name=spec["machine"],
             demand_slot=getattr(plan, "demand_slot", False),
             quad_mall=compact_claim.quad if compact_claim is not None else quad_enabled,
+            **({"seed_guard": seed_guard} if seed_guard else {}),
             **({"allow_bank_fallback": True}
                if not (compact_claim.quad if compact_claim is not None else quad_enabled)
                and _independent_mall_ready(client, surface, force)
@@ -11139,6 +12323,7 @@ def _build_assembled_stage(
             client, bridge, surface, force, item, sources, reference_point, emit,
             allow_logistic_inputs=not upgrade_bootstrap,
             terminal_provider_only=upgrade_bootstrap,
+            provider_stock_target=stock_gate_target,
             force_belt_inputs=upgrade_bootstrap,
             # The service sized this cell (minimum_machines); the conversion
             # default of 2 silently doubled it. C86c's PM consumer billed 4
@@ -11249,6 +12434,25 @@ def _chemical_capability_started(
             return result
     with operation_facts.collect("production_capability") as capability:
         result = _production_started(client, surface, force, item)
+    if (
+        not result
+        and item == "steel-plate"
+        and hasattr(client, "command")
+        and _MATERIAL_RESERVATION_LEDGER is not None
+        and (
+            _MATERIAL_RESERVATION_LEDGER.path.with_suffix(".steel-seed.json").exists()
+            or _MATERIAL_RESERVATION_LEDGER.path.with_suffix(".steel-district.json").exists()
+        )
+    ):
+        try:
+            steel_stock = int(live_base.transferable_items(client, surface, force).get("steel-plate", 0))
+        except Exception:
+            steel_stock = 0
+        if steel_stock >= 5:
+            operation_facts.record("chemical_capability", item=item, result=True,
+                                   basis="steel_seed_stocked", stock=steel_stock,
+                                   surface=surface, force=force)
+            return True
     operation_facts.record("chemical_capability", item=item, result=result,
                            basis="production_started", surface=surface, force=force,
                            query_evidence=capability[0]["query_evidence"] if len(capability) == 1 else {
@@ -11838,6 +13042,7 @@ def ensure_produced(
     machine_cap: int | None = None, promote_steel: bool = False,
     shared_line: bool = False, dedicated_positions: frozenset[Point] = frozenset(),
     own_loan_only: bool = False,
+    reuse_standing: bool = False,
 ) -> Point | None:
     """Returns the item's real output chest position if it's already producing;
     otherwise builds exactly ONE missing stage (the deepest unmet ingredient
@@ -11851,7 +13056,7 @@ def ensure_produced(
     resume_for_item(client, bridge, surface, force, item, reference_point, emit)
     # Laya's explicit promotion request (steel_demand_unlocks_promotion only) never falls back silently.
     promote_typed = promote_steel and item == "steel-plate" and _session_lever("steel_demand_unlocks_promotion")
-    if item == "steel-plate" and hasattr(client, "command") and (
+    if item == "steel-plate" and (allow_promotion or promote_steel) and hasattr(client, "command") and (
         _power_generation_capability_started(client, surface, force)
         or _steel_demand_unlocks_promotion(client, surface, force, stock_target, emit, refuse_typed=promote_typed)
     ):
@@ -11881,7 +13086,7 @@ def ensure_produced(
         )
     if item == "steel-plate":
         minimum_machines = max(minimum_machines, STEEL_BASELINE_FURNACES)
-    if item == "copper-cable":
+    if item == "copper-cable" and not reuse_standing:
         if _copper_cable_consumers_active(client, surface, force):
             minimum_machines = max(minimum_machines, 2)
     if item == "fast-transport-belt":
@@ -11963,7 +13168,7 @@ def ensure_produced(
     temporary_precore = False
     # An acknowledged dedicated row serves a belt consumer. The explicit mall
     # stock request can build its own compact cell without servicing that consumer's loan.
-    if not upgrade_bootstrap and not dedicated_positions:
+    if not upgrade_bootstrap and not dedicated_positions and not reuse_standing:
         temporary_precore = _is_pre_core_temporary_mall_item(
             client, surface, force, item,
         )
@@ -12072,11 +13277,42 @@ def ensure_produced(
     plan = _plan_line(
         client, surface, force, item, emit,
         upgrade_bootstrap=upgrade_bootstrap, stock_target=stock_target,
-        minimum_machines=minimum_machines, allow_promotion=allow_promotion,
+        minimum_machines=minimum_machines, allow_promotion=allow_promotion and not reuse_standing,
         storage_limit=storage_limit, fill_provider=fill_provider,
         shared_provider=False,
         **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
     )
+    # A named stock request can recover its old producer before opening a new cell.
+    if (reuse_standing or own_loan_only) and plan.existing is None:
+        _reclaim_starved_standing_cell(client, bridge, surface, force, item, stock_target, reference_point, emit,
+                                       dedicated_positions)
+    if reuse_standing and plan.existing is None:
+        if _rationed_mall_batch(
+            client, bridge, surface, force, item, stock_target, reference_point, emit, reuse_only=True,
+        ):
+            raise ProductionPrerequisiteDeferred(
+                f"{item} is replenishing from a finite mall loan",
+                code="temporary_mall_batch", state="supply_wait",
+            )
+        raise ProductionPrerequisiteDeferred(
+            f"{item} has no standing mall provider or eligible loan",
+            code="standing_mall_provider_unavailable", state="supply_wait",
+        )
+    if (not upgrade_bootstrap and hasattr(client, "command") and not _mineable(item)
+            and (existing := plan.existing) and len(existing.machine_positions) == 1):
+        for loan in active_bootstrap_loans(client, surface, force):
+            if (loan.machine_position == existing.machine_positions[0]
+                    and loan.original_recipe == loan.current_recipe == item
+                    and loan.target_item != item):
+                # A loan can run its donor's recipe as a prerequisite. It still
+                # owns the requester and craft gate until the loan releases it.
+                remedy = _submit_bootstrap_loan(
+                    client, bridge, surface, force, loan, emit, reference_point=reference_point,
+                )
+                raise ProductionPrerequisiteDeferred(
+                    remedy, code="temporary_mall_batch", state="supply_wait",
+                    details={"item": item, "target": stock_target, "loan_target": loan.target_item},
+                )
     mall_provider = _refresh_mall_cell(
         client, bridge, surface, force, item, plan, emit,
         upgrade_bootstrap=upgrade_bootstrap,
@@ -12124,6 +13360,8 @@ def ensure_produced(
             compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
+                **({"finite_stock_target": stock_target}
+                   if own_loan_only and not dedicated_positions and existing is None else {}),
             )
         if machine_cap is not None:
             # A consumer service names its own size. A reserve target elsewhere
@@ -12137,6 +13375,9 @@ def ensure_produced(
             machine_count=max(1, int(minimum_machines)),
             zero_provider=zero_provider,
             **({"compact_project": compact_project} if compact_project is not None else {}),
+            **({"finite_target": stock_target} if own_loan_only and not dedicated_positions
+               and compact_project is not None and (config := active_session_config())
+               and config.funded_compact_seed else {}),
         )
         return None
     build_mining_stage(client, bridge, surface, force, item, reference_point, emit)
@@ -12277,13 +13518,20 @@ def _rationed_mall_spare_target(
     """Bound optional rotating-slot output without delaying its current bill."""
     reserve = mall_reserve_for(client, surface, force, item, required)
     if _metal_starter_transition_complete(client, surface, force):
-        # Once starter metal is gone, cheap high-volume construction stock is
-        # cheaper to carry than to recipe-switch repeatedly. Expensive
-        # production machines retain their exact deployment bill: a stack of
-        # 50 AM2s consumed minutes and starved useful expansion in the 15:59
-        # run without any downstream need for those machines.
-        if item in _POST_STARTER_FULL_STACK_BATCH_ITEMS:
-            return max(required, reserve.storage_count)
+        # Once starter metal is gone, size rotating construction batches to the
+        # active demand plus bounded 20% headroom instead of rounding small bills
+        # up to a full stack (50 splitters for a need of 3). Expensive machines
+        # keep their exact deployment bill.
+        if item in BULK_CONSTRUCTION_ITEMS:
+            extra = 10 if item == "transport-belt" else _RATIONED_MALL_EXTRA_SPARES
+            spare = max(
+                extra,
+                math.ceil(required * _RATIONED_MALL_SPARE_FRACTION),
+                _rationed_mall_wip_gap(client, surface, force, item),
+            )
+            stack_size = ITEM_STACK_SIZES.get(item, FALLBACK_STACK_SIZE)
+            ceiling = max(required, reserve.storage_count, stack_size)
+            return min(ceiling, required + spare)
         return required
     if item == "splitter":
         iron_available = (
@@ -13025,21 +14273,6 @@ def _ensure_mall_item(
                 "rung": "steel-plate",
             },
         )
-    if (
-        item in _POST_STARTER_FULL_STACK_BATCH_ITEMS
-        and LINE_RECIPES[item].get("machine") in live_base.ASSEMBLER_TIERS
-        and _metal_starter_transition_complete(client, surface, force)
-    ):
-        stack_target = mall_reserve_for(
-            client, surface, force, item, target,
-        ).storage_count
-        if stack_target > target:
-            emit(
-                f"  POST-STARTER STACK BATCH: {item} demand {target} rounds "
-                f"to {stack_target}; finish the complete stack before "
-                "switching recipes"
-            )
-            target = stack_target
     mode = "background reserve" if background else "stock target"
     if item == "steel-plate":
         emit(
@@ -13162,11 +14395,9 @@ def _ensure_mall_item(
         return True, None
     try:
         reserve = mall_reserve_for(client, surface, force, item, target)
-        if temporary_precore and _scarce_metal_startup(client, surface, force):
-            # Scarce opening only: a pre-advanced-circuit construction item is a demand
-            # batch, not a one-stack standing reserve. Keep the current bill
-            # plus at least a 20% spare margin (rounded up); advanced circuits
-            # release permanent per-item slots.
+        if temporary_precore:
+            # A pre-advanced-circuit rotating batch is demand-sized (bill plus
+            # bounded headroom), never inflated to a whole standing stack.
             temporary_target = _rationed_mall_spare_target(
                 client, surface, force, item, target,
             )
@@ -13181,13 +14412,6 @@ def _ensure_mall_item(
                 f"  MALL TEMPORARY RESERVE: {item} is limited to "
                 f"need {target} + margin {temporary_target - target} "
                 "until advanced circuits release the independent mall"
-            )
-        elif temporary_precore:
-            emit(
-                f"  MALL STANDING RESERVE: {item} keeps its grown reserve "
-                f"{reserve.storage_count} past the {target} bill now that "
-                "metal flows; production stays ahead instead of stopping "
-                "at need-plus-margin"
             )
         production_target = (
             reserve.storage_count
@@ -13475,7 +14699,7 @@ def _emit_cell_delivery_stock(
     A bare `moved 0` cannot distinguish a routing stall (stock exists but
     never lands beside the requester) from consumed stock (nothing exists
     anywhere at delivery time). This names the delivery-time requester,
-    local-network, and force-wide triple from explicit live facts, so the
+    local-network, and force-wide stock scopes from explicit live facts, so the
     next identical verdict needs no cross-pass pairing.
     """
     try:
@@ -13487,11 +14711,15 @@ def _emit_cell_delivery_stock(
     except Exception:
         stock = {}
     try:
+        transferable = live_base.transferable_items(client, surface, force).get(ingredient, 0)
+    except Exception:
+        transferable = "?"
+    try:
         emit(
             f"  CELL DELIVERY STOCK: {ingredient} for the {item} cell "
             f"at {chest} requester={int(contents.get(ingredient, 0))} "
             f"local={int(local) if local is not None else '?'} "
-            f"net={int(stock.get(ingredient, 0))}"
+            f"net={int(stock.get(ingredient, 0))} transferable={transferable}"
         )
     except Exception as error:
         emit(f"  CELL DELIVERY STOCK skipped: {error}")
@@ -16211,20 +17439,38 @@ def mall_reserve_for(
     startup_cap = _startup_mall_item_cap(client, surface, force, item)
     if startup_cap is not None:
         return MallReserve(startup_cap, startup_cap, None)
+    mature = _has_producer(
+        client, surface, force, "assembling-machine-3",
+    )
     if transitioned:
+        if mature:
+            return MallReserve(None, max(1, target), None, fill_chest=True)
         stack_size = ITEM_STACK_SIZES.get(item, FALLBACK_STACK_SIZE)
-        stack_count = max(1, math.ceil(max(1, target) / stack_size))
-        stack_target = stack_count * stack_size
+        bounded_target = max(1, target)
+        stack_count = max(1, math.ceil(bounded_target / stack_size))
+        stack_ceiling = stack_count * stack_size
+        if item in _MALL_RECIPE_ANCHORS:
+            return MallReserve(stack_ceiling, stack_ceiling, stack_count, fill_chest=True)
+        if item in BULK_CONSTRUCTION_ITEMS:
+            floor = min(stack_size, 100 if item == "transport-belt" else 25)
+            extra = 10 if item == "transport-belt" else _RATIONED_MALL_EXTRA_SPARES
+            reserve_count = min(
+                stack_ceiling,
+                max(bounded_target + max(extra, math.ceil(bounded_target * _RATIONED_MALL_SPARE_FRACTION)), floor),
+            )
+        else:
+            reserve_count = min(
+                stack_ceiling,
+                bounded_target + max(1, math.ceil(bounded_target * _RATIONED_MALL_SPARE_FRACTION)),
+            )
         return MallReserve(
-            stack_target, stack_target, stack_count,
+            reserve_count, reserve_count, max(1, math.ceil(reserve_count / stack_size)),
         )
     return mall_reserve(
         item,
         target,
         stack_sizes=ITEM_STACK_SIZES,
-        mature=_has_producer(
-            client, surface, force, "assembling-machine-3",
-        ),
+        mature=mature,
     )
 
 

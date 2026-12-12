@@ -31,8 +31,10 @@ selected transaction → reconcile measured outcome**. Current wrapper choices
 are migration debt, catalogued in [decision authority](laya_decision_authority_inventory.md).
 They are not proof that policy authority has already moved to Laya.
 
-Both paths currently use `GuidedPolicy`: shown rule preferences multiply and a
-15% uniform exploration floor preserves legal alternatives. `--policy exploration`
+Both paths currently use `GuidedPolicy`. Shown rule preferences multiply.
+A rule with `priority_over` also sets a minimum weight relative to the
+strongest matching ordinary option. A 15% uniform exploration floor
+preserves legal alternatives. `--policy exploration`
 is the uniform comparator. The guided sampler does not read prose. No learned
 checkpoint is fitted to ops `decision-states.jsonl` by the current campaign;
 L1–L3 lab models and supplied-input mall learning are separate runtimes/profiles.
@@ -136,6 +138,29 @@ complete fulfillment or finite-cell release contract. See the
 
 ## Decision facts and rules
 
+During foundation construction the ops runner exposes missing parts from
+the current network ghost bill, even after the originating operation stops
+reporting a shortage. A per-product installation survey separates pending
+ghosts from absent entities. A finished survey can stop polling until the
+next mining action or district revision. Expansion always checks again.
+
+The optional `ops_construction_queue` setting gives missing construction
+parts and their inputs highest mall priority. Recompute the remaining bill
+after every observation, including partial installation. Use the maximum
+per item across overlapping network and selected transaction targets.
+Reserve direct orders first, share ingredients across parents, subtract
+stock once per item and round by recipe yield. A larger background restock
+target does not inherit construction priority after the build is covered.
+
+The guided rule sets a minimum weight of four times the highest ordinary
+mall weight after all other preferences. An offered prerequisite inherits
+this priority while its blocked parent waits. A previous production receipt
+alone cannot clear outstanding demand. Lower duplicate priority for a
+matching working mall unit whose stock gate covers the order, or for a
+working loan covering it. When craft counters are known, compare remaining
+crafts times yield to the current shortfall. Recheck on the next observation.
+These preferences confer no funding, delivery or production credit.
+
 Ops observes interrupted paired-mall construction separately from recipe-bearing
 producers. A returned selected plan, persisted executor acknowledgement, placement
 ownership, current requester tags, complete hardware and absence of a shared-cell
@@ -232,8 +257,17 @@ An `extend` option carries `refinery_output` when the native machine survey
 matches the exact furnace sites of the episode's submitted replacement. It
 records the district, provider position, sample tick, sample age and furnace
 status counts. `refinery_full_output_furnaces` is null if the same-tick
-census is incomplete. This fact describes furnace status at the sample tick.
-Eligibility and scoring still use the existing decision rules.
+census is incomplete. When native connectivity is available, `capacity`
+compares the connected drill ore rate with installed smelting throughput.
+Excess ore or a saved refinery target keeps `extend` available after the plate
+and ore leave the board. Its `smelter_only` and `refinery_growth_target` facts
+describe the same work that the selected operation will revalidate.
+
+An unchanged `no_second_site` refusal holds the mine extension until a site
+or funding change is observed or its bounded retry interval expires. Repeated
+unchanged surveys widen that interval. A smelter-only option can still proceed.
+A bound refinery target that conflicts with its allocated plate trunk waits
+for a different target or an explicit forced retry.
 
 Unknown evidence stays unknown. Ops carries reported shortage bills and, on the
 reset branch, the selected opening-oil manifest's remaining bill, exact installation
@@ -400,6 +434,57 @@ operation ID, follow its invocation record to the submitted plan, executor
 receipt, and native readback. The Python trace covers the runner thread. Lua
 execution evidence comes from the mod reports and observed world state.
 
+### Offline supply report
+
+`python -m tools.laya_feed_report WORLD` reads a completed disposable
+ops world with a reload receipt, terminal prefix and dedicated science
+sidecars. It prints JSON, never contacts Factorio and does not validate a
+restart. Use the saved world directory, not the campaign or the ZIP.
+
+- `terminal_single_furnace_deficits` shows acknowledged shared science rows
+  whose committed science draw exceeds the design ceiling of their own
+  smelter. Other plate rows are **not** certified adequate. Stock goals are
+  counts, not rates. `allocation_gap_per_s` compares the reachable supplement
+  with the reservation on *that consumer's* outlet. `design_gap_per_s`
+  includes upstream machines the join might not reach. Null means the
+  reservation cannot be bound, not that the line is fully supplied.
+- The terminal machine census checks exact placements and recipes. A drill
+  without a unit ID is a position sighting. Counter changes require the same
+  unit and recipe at both endpoints. Recipe-wide `recipe_status_sightings`
+  count observations with each status, may overlap and can include the mall.
+- `verifications` retain the earlier decision and demand, not the later
+  design. `readbacks` use their own native ticks. Windows compare complete,
+  unchanged downstream units after verification. `window.machines` gives each
+  assembler and inlet-arm ID, position, endpoint statuses and inventories,
+  completed crafts and crafts per game second. Zero is a measured delta;
+  an incomparable window is null. Only machines downstream of the join
+  participate. A full output at both endpoints can hide intervening work.
+- Crafts do not identify which branch supplied an item. An acknowledged
+  route is not installation, and a reservation does not throttle the belt.
+  This terminal diagnostic is **not** a matched-window comparison. For a
+  separate paired analysis, use only windows whose ending native `tick`
+  falls at or before the earlier research endpoint. Do not extrapolate.
+
+### Offline power report
+
+Run `python -m tools.laya_power_report WORLD/evidence/decision-states.jsonl`
+from the project root. Use `--through-tick N` with the earlier native endpoint
+of a matched pair. This reads one ops journal and prints JSON to stdout. It
+requires no game connection and makes no menu or policy changes.
+
+- `grids` separates positive-demand networks with zero generation capacity and
+  delivery from generating grids below 95% satisfaction. `sustained` uses the
+  runner's four distinct samples over at least 3,600 ticks, breaking on missing
+  or healthy samples, a clock reversal or gaps over 1,800 ticks. Minimum share
+  includes the buildup. A short streak does not identify a charging roboport.
+- `linked_drills` names surveyed ore outlets by belt unit and location and
+  counts the drills reporting no power or unplugged there. `labs` counts the
+  same statuses in the science report, not missing science or low power. The
+  grid, ore, and lab surveys have separate native clocks; the cutoff applies
+  to each. First/last sightings are not a continuous outage or an electrical
+  join. A grid ID is not a pole ID. Absent or incomplete readings cannot prove
+  supply or recovery. Use the latest sample tick and the coverage counts.
+
 ### Helper evidence packet
 
 `tools/laya_helper_agent.py` builds one bounded packet per run with exact
@@ -561,15 +646,34 @@ current demand, windows and prior rungs are separate persisted facts.
 Lab capacity uses live research energy, normal lab speed and force speed bonus;
 measured consumption, rather than theoretical capacity, controls advancement.
 
-Report science at factory scale (2026-12-02). In cohort summaries and handoffs,
-use sustained research units per game minute, the highest sustain rung held,
-working lab utilization when observed, and completed research levels. Include
-the matched tick window and how many seeds sustained the rate. Name the
-limiting input, delivery route or lab constraint where native evidence supports
-it. Raw pack counters are evidence for rates and strict predicates.
-The checkpoint regression report groups jobs by highest verified research rate
-per game minute. A rung contributes only when its recorded measurement starts
-within that job's segment and spans the required sustain window.
+**Report science in packs per game second (SPS), effective 2026-12-12.**
+Show each required color as produced / lab-consumed SPS. Divide the delta
+of each native force counter by elapsed ticks / 60. Runner speed and wall time
+do not enter the calculation. Complete sets/s is the minimum of each color's
+SPS divided by its live research coefficient, separately for production and
+consumption. Report the limiting colors, interval and lab utilization when
+known. Output, inventory at the lab, consumption and useful research are
+different measurements. Raw counters remain supporting evidence.
+
+Research observations expose `science_sps.run`, `recent` and `long` in the
+objective brief and the job summary. The latter two use at least 60 game
+seconds and the configured sustain duration (normally 300 game seconds),
+respectively. Each uses the last retained observation at or before the
+boundary and reports the actual start, end and duration. These windows can
+begin before labs exist. Missing telemetry interrupts rolling windows.
+Unobserved rates remain unknown. Only the existing stricter service window
+can advance a rung. Report useful research units per game minute, the highest
+verified rung and completed levels separately.
+
+For an existing regression including legacy jobs, run
+`python -m tools.laya_checkpoint_regression sps --registry REGISTRY --root CAMPAIGN`
+with the repository environment. Add `--json` for per-job rates, limits,
+ticks and generation. The same data appears under `science_sps` in `report`.
+Each job uses its own initial and last comparable native research observations,
+including stalls and timeouts. Unknown jobs remain in the denominator. For
+treatment comparisons, align the paired observation windows first and report
+how many seeds sustained the rate. A longer job average cannot substitute for
+a paired result or a strict checkpoint.
 
 The dedicated belt-fed mode observes episode-owned lab packets independently of
 the surface lab census. Readback verifies route geometry and powered equipment.
@@ -631,6 +735,38 @@ queue rescheduling. All planned jobs, cuts, attempts and unknown outcomes stay
 in the denominator; conditional continuations and fresh starts are reported
 separately. No repository change mutates active frozen campaigns or grants
 real-base authority.
+
+## Tracing a mall slot waiting for inputs
+
+In the cohort dashboard, open a run and expand **Input counts** under **Mall
+slots**. Waiting slots appear first. A borrowed machine shows the final order
+and the recipe it is currently making. Each path starts with a missing input
+and the amount in the machine relative to one craft. The trace checks the
+requester connection, inserter, chest contents and room, active request,
+incoming deliveries and network stock. When supply remains short it follows
+possible producers and checks their missing ingredients in turn. A small
+request can still deliver in several trips.
+
+The disposable ops runner reads these facts in its existing production survey
+on Nauvis for the player force. Use the trace tick, which can differ from the
+decision tick. The runner prints one path for up to three waiting machines on
+the `MALL INPUTS` line. The latest survey is in `latest-status.json` under
+`mall_inputs`. Each decision keeps the same structure at
+`state.observation_digest.mall_economics.slots.input_trace`. Look up a unit
+in `machines` for individual ingredient counts, supplier IDs and output arms.
+Disabled assemblers report simple logistic conditions, whether each condition
+is met and the stock on the machine's network when available. The provider
+can be covered while the machine itself is outside logistic range. Read errors
+mark a partial survey and record `issue_count` and `first_issue` with the
+affected stage and unit when known. Older freezes can omit these fields or
+the entire trace.
+
+A snapshot identifies candidate sources. An observed drill, a previous furnace
+recipe or a working assembler alone cannot prove delivery. Missing readings
+remain unknown. The survey covers up to 64 slots, 96 machines including those
+slots, and 128 drills when needed. It stops a path at a cycle or ten machines,
+shows up to eight paths per slot and flags truncation. The trace is diagnostic
+only and changes no reservations, production credit or selection weights.
 
 ## Optional mall reconciliation and wait pacing
 

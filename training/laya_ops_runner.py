@@ -20,9 +20,10 @@ logs, ledger and helper are shared.  Sequencing lives in the docs, not here.
 
 from __future__ import annotations
 
-from training.laya_operation_outcome import normalize, summarize_records
+from training.laya_operation_outcome import deterministic_deferral_cause, normalize, summarize_records
 from training import laya_milestone_report as milestone_report
 
+from orchestrator import mall_inputs
 from orchestrator.build_decisions import supports_production_target
 from orchestrator.operation_observation import economics_observation, item_service_observation
 from orchestrator.session_config import clamp_game_speed
@@ -44,7 +45,9 @@ if TYPE_CHECKING:
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
-from training.laya_factory_status import STATUS_BUCKETS, compact_status, compile_status
+from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, apply_measured_delivery,
+                                          compact_status, compile_status, grid_pressure, local_production, physical_supply)
+from training.laya_bridge_continuation import bridge_arm_targets, bridge_waits, stranded_bridges
 from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
@@ -87,6 +90,7 @@ PREREQUISITE_HANDOFF_CODES = {"chemical_capability_handoff", "rotating_mall_prer
 # A plate's next lifecycle step by its stage: the remedy a typed needs_extend can actually be served by.
 NEXT_PLATE_STEP = {"none": "starter", "starter": "foundation", "foundation": "extend"}
 WAIT_EXPIRY = 1800  # ticks after which a "waiting" operation is worth retrying  # the tooling is already making it: wait, and count it as progress
+SITE_RECHECK_TICKS = 4 * WAIT_EXPIRY
 
 
 # Receipt facts about the operation boundary: a hidden extraction build, a blocking ladder rung, a named operation.
@@ -103,6 +107,7 @@ WAIT_TICKS = (300, 1800)
 # (the full catalog's geometry rules -- power variants, line sites, quad slots -- do not apply here).
 OPS_CATALOG = "docs/rl/laya_ops_guidelines.json"
 SATURATED_STOCK = 10  # a flat-out producer with fewer than this in the network is the limit, not a full mall
+POWER_OPERATIONS = frozenset({"power_bridge", "bootstrap_steam"})
 
 
 def plate_stages(results: list[dict]) -> dict[str, str]:
@@ -165,12 +170,258 @@ def unbuildable_cause(results: list[dict], operation: str, plate: str) -> str | 
     return (last.get("details") or {}).get("cause") or "untyped"
 
 
+def site_refusal(result):
+    if result.get("ok"):
+        return None
+    details = result.get("details") or {}
+    if result.get("code") == "infrastructure_collision":
+        return result["code"]
+    if result.get("code") == "district_expansion_unbuildable" and details.get("cause") == "no_second_site":
+        return "no_second_site"
+    if result.get("code") == "dedicated_science_site_wait":
+        return "corridor_occupied" if details.get("reason") == "Owned expansion corridor is occupied" else "site_wait"
+    return None
+
+
+def typed_fault(result):
+    return bool(not result.get("ok") and result.get("code") and (
+        result.get("state") == "failed" or normalize(result)["state"] == "fault"
+        or result["code"] == "infrastructure_collision"
+    ))
+
+
+def network_stock(facts):
+    stock = Counter()
+    for network in (facts.get("networks") or {}).values():
+        stock.update({item: int(count) for item, count in (network.get("items") or {}).items()})
+    return stock
+
+
+def site_retry_observation(result, stock, projects, observe_site):
+    """Record the topology and material inputs a failed operation could observe."""
+    details = result.get("details") or {}
+    owner = details.get("reservation_owner") or details.get("owner") or details.get("plan")
+    project = projects.get(owner) or {}
+    bill = details.get("required") or project.get("required") or {}
+    bill = bill if isinstance(bill, Mapping) else {}
+    return {
+        "topology": observe_site(details["site_bounds"]) if observe_site and details.get("site_bounds") else None,
+        "allocation": project.get("state"),
+        "funding": {item: min(stock.get(item, 0), amount) for item, amount in bill.items()},
+        **({"reserved": dict(project.get("reserved") or {}),
+            "stock": {item: stock.get(item, 0) for item in fault_stock_items(result)}}
+           if typed_fault(result) or deterministic_deferral_cause(result) is not None else {}),
+    }
+
+
+def fault_stock_items(result):
+    params = result.get("params") or {}
+    items = set(blocker_items(result))
+    if item := params.get("recipe") or params.get("item") or result.get("product"):
+        items.add(item)
+    return sorted(items)
+
+
+def _apply_steel_site_retry(option, previous, observe_site):
+    """Carry the selected site through waits and withhold a known blocked footprint."""
+    if previous is None or previous.get("ok"):
+        return False
+    attempt = previous.get("params") or {}
+    details = previous.get("details") or {}
+    site = attempt.get("steel_site")
+    code = previous.get("code")
+    if code == "steel_district_site_committed":
+        site = details.get("steel_site")
+    elif code == "infrastructure_collision" and details.get("plan") == "steel_district":
+        if alternate := details.get("alternate_steel_site"):
+            site = alternate
+            option["features"].pop("funded_ready", None)
+        elif details.get("cause") == "no_alternate_site":
+            before = (previous.get("site_retry_observation") or {}).get("topology")
+            bounds = details.get("site_bounds")
+            now = observe_site(bounds) if before is not None and bounds and observe_site else None
+            if now is None or now == before:
+                return True
+    if site is not None:
+        option["params"] = {**option["params"], "steel_site": site}
+    return False
+
+
+def _unchanged_deterministic_deferral(attempts, option_id, latest, cause, last_progress, stock, projects, observe_site):
+    matching = (pair for pair in reversed(attempts)
+                if pair[1].get("option_id", option_id) == option_id)
+    _, current = next(matching)
+    prior_index, prior = next(matching, (-1, {}))
+    before = latest.get("site_retry_observation")
+    if (latest is not current or prior.get("params") != latest.get("params")
+            or deterministic_deferral_cause(prior) != cause or before is None
+            or before != prior.get("site_retry_observation")
+            or (before.get("topology") is None and last_progress > prior_index)
+            or any((attempt.get("product_delta") or 0) > 0 for attempt in (prior, latest))):
+        return False
+    return before == site_retry_observation(latest, stock, projects, observe_site)
+
+
+def _same_mall_cap(receipt, slots, tick):
+    """Material readiness does not establish that the rejected slot is now available."""
+    details = receipt.get("details") or {}
+    cap, occupied = slots.get("capacity"), slots.get("occupied")
+    item = (receipt.get("params") or {}).get("item")
+    return (
+        receipt.get("code") == "bootstrap_mall_slot_cap" and not receipt.get("ok")
+        and receipt.get("operation") in ("produce", "mall_slot") and item and details.get("item") == item
+        and type(receipt.get("tick")) is int and 0 <= tick - receipt["tick"] < SITE_RECHECK_TICKS
+        and receipt.get("product_delta") == 0
+        and slots.get("scope") == "bootstrap" and slots.get("unlimited") is False
+        and type(cap) is int and type(occupied) is int and occupied >= cap > 0
+        and slots.get("free") == 0 and (cap, occupied) == (details.get("slot_cap"), details.get("committed_slots"))
+    )
+
+
+def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None, *, mall_slots=None):
+    latest, exact, district_streaks, by_option = {}, {}, {}, {}
+    last_progress = -1
+    for index, result in enumerate(results):
+        key = _key(result)
+        previous = latest.get(key, {})
+        latest[key] = result
+        if result["operation"] != "wait":
+            exact.setdefault(key, []).append((index, result))
+            if option_id := result.get("option_id"):
+                by_option[(key, option_id)] = result
+            if result.get("ok") or result.get("code") in BUILT:
+                last_progress = index
+        if key[0] == "extend" and site_refusal(result) == "no_second_site":
+            current = result.get("site_retry_observation") or {}
+            prior = previous.get("site_retry_observation") or {}
+            district_streaks[key] = 1 + (
+                district_streaks.get(key, 0)
+                if result.get("params") == previous.get("params") and current == prior else 0
+            )
+        else:
+            district_streaks.pop(key, None)
+    blocked = set()
+    for option in menu["options"]:
+        key = _operation_key(option["family"], option.get("params") or {})
+        if _apply_steel_site_retry(option, by_option.get((key, option["option_id"])), observe_site):
+            blocked.add(option["option_id"])
+            continue
+        attempts = exact.get(key, ())
+        attempt = next(((i, r) for i, r in reversed(attempts)
+                        if r.get("params") == option.get("params")
+                        and r.get("option_id", option["option_id"]) == option["option_id"]), None)
+        if attempt is None:
+            continue
+        index, previous = attempt
+        features = option["features"]
+        if previous.get("product_delta") is not None:
+            features["repeat_without_output"] = previous["product_delta"] <= 0
+        if (mall_slots and latest[key] is previous and last_progress <= index
+                and _same_mall_cap(previous, mall_slots, tick)):
+            # Keep loans, other targets and the original option available to exploration.
+            features.update(mall_cap_unchanged=True, unchanged_failure=True)
+        if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_trunk_cutover_unroutable":
+            target = (previous.get("details") or {}).get("target_furnaces")
+            if target is not None and target == features.get("refinery_growth_target"):
+                # Ordinary growth binds this tier. Reissuing the delta cannot move the owned trunk.
+                features.update(extension_retry_wait=True, unchanged_failure=True)
+            continue
+        if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_growth_construction_wait":
+            prev_details = previous.get("details") or {}
+            prev_ghosts = prev_details.get("remaining_ghosts")
+            prev_target = prev_details.get("target_furnaces")
+            age = tick - previous.get("tick", tick)
+            short_unchanged = bool(prev_details.get("missing_items") and unchanged_failures([previous], stock))
+            prior_same = any(
+                i < index
+                and r.get("params") == previous.get("params")
+                and r.get("option_id", option["option_id"]) == option["option_id"]
+                and not r.get("ok")
+                and r.get("code") == "refinery_growth_construction_wait"
+                and (r.get("details") or {}).get("remaining_ghosts") == prev_ghosts
+                and (r.get("details") or {}).get("target_furnaces") == prev_target
+                for i, r in attempts[-3:-1]
+            )
+            if short_unchanged or (prev_ghosts and prior_same and age < WAIT_EXPIRY):
+                features.update(extension_retry_wait=True, unchanged_failure=True)
+            continue
+        if (
+            not previous.get("ok")
+            and previous.get("code") == "material_shortage"
+            and not features.get("unchanged_failure")
+            and unchanged_failures([previous], stock)
+        ):
+            features["unchanged_failure"] = True
+        cause = site_refusal(previous)
+        details = previous.get("details") or {}
+        if cause == "infrastructure_collision" or (typed_fault(previous) and details.get("site_bounds")):
+            features["site_blocker_details"] = {k: details[k] for k in (
+                "plan", "phase", "blocker_positions", "site_bounds", "blocked_tiles", "steel_site",
+            ) if k in details}
+        if typed_fault(previous) and "site_retry_observation" in previous and cause != "no_second_site":
+            before = previous["site_retry_observation"]
+            now = site_retry_observation(previous, stock, projects, observe_site)
+            same_site = (before["topology"] == now["topology"]
+                         and (now["topology"] is not None or last_progress <= index))
+            unchanged = before == now and same_site
+            features.update(last_code=previous["code"], unchanged_failure=unchanged)
+            if cause is not None or details.get("site_bounds"):
+                features.update(site_blocker=cause or previous["code"], site_blocker_unchanged=same_site)
+                if same_site and cause == "infrastructure_collision":
+                    features.pop("funded_ready", None)
+            continue
+        if cause is None:
+            deferral = deterministic_deferral_cause(previous)
+            if deferral is not None and _unchanged_deterministic_deferral(
+                    attempts, option["option_id"], previous, deferral, last_progress, stock, projects, observe_site):
+                features.update(last_code=previous["code"], unchanged_failure=True, repeat_without_output=True)
+            continue
+        if cause == "no_second_site" and features.get("smelter_only"):
+            features.pop("unbuildable_cause", None)
+            features.pop("terminal_extension_block", None)
+            continue
+        before = previous.get("site_retry_observation") or {}
+        now = site_retry_observation(previous, stock, projects, observe_site)
+        unchanged = now == before if before else now["topology"] is None
+        age = tick - previous.get("tick", tick)
+        retry_ticks = SITE_RECHECK_TICKS
+        if cause == "no_second_site":
+            # Lost or newly readable samples are not evidence that the site opened.
+            unchanged = all(
+                before.get(field, now[field]) == now[field] for field in ("allocation", "funding")
+            ) and (None in (before.get("topology"), now["topology"]) or before["topology"] == now["topology"])
+            retry_ticks *= 2 ** min(4, district_streaks.get(key, 1) - 1)
+        # A bounded site sample can miss changes elsewhere in the search.
+        # Reopen the ordinary rank periodically as well as on observed change.
+        if age >= retry_ticks:
+            unchanged = False
+        features.update(site_blocker=cause, site_blocker_unchanged=unchanged)
+        if unchanged:
+            features["unchanged_failure"] = True
+            if cause == "no_second_site":
+                features["extension_retry_wait"] = True
+        elif cause == "no_second_site":
+            features.pop("unbuildable_cause", None)
+            features.pop("terminal_extension_block", None)
+    if blocked:
+        menu["options"] = [option for option in menu["options"] if option["option_id"] not in blocked]
+        for need in menu.get("needs", ()):
+            need["options"] = [option_id for option_id in need["options"] if option_id not in blocked]
+
+
 def _demand_bills(result: Mapping):
     """Material bills reported by a failed operation, including a rejected mall claim."""
     if result.get("ok"):
         return
     details = result.get("details") or {}
     if result.get("code") == "material_shortage":
+        yield details
+    elif (
+        result.get("code") == "refinery_growth_construction_wait"
+        and isinstance(details.get("required"), Mapping)
+        and isinstance(details.get("missing_items"), Mapping)
+        and details.get("missing_items")
+    ):
         yield details
     claim = details.get("slot_claim")
     if isinstance(claim, Mapping) and isinstance(claim.get("required"), Mapping):
@@ -207,8 +458,185 @@ def shortages(results: list[dict], sources: dict | None = None) -> dict[str, int
                     short[item] = max(short[item], missing)
                     if sources is not None:
                         params = r.get("params") or {}
-                        sources.setdefault(item, set()).add(params.get("recipe") or params.get("item"))
+                        product = params.get("recipe") or params.get("item")
+                        if r["operation"] == "steel":
+                            product = "steel-plate"
+                        sources.setdefault(item, set()).add(product)
     return dict(short)
+
+
+def _science_project_items(option: Mapping, demand: Mapping, owner: str, project: Mapping) -> set[str]:
+    """Link a goal packet's refusal to its still-unfunded items, not to a stock estimate."""
+    features = option["features"]
+    science_line = option["family"] == "scale_production" and features.get("dedicated_science_line") is True
+    if (features.get("goal_need") is not True or not (option["family"] == "research_labs" or science_line)
+            or not isinstance(owner, str) or not owner or demand.get("stage") != owner
+            or project.get("active") is not True or project.get("state") != "supply_wait"):
+        return set()
+    required, reserved, missing = (project.get(k) for k in ("required", "reserved", "missing"))
+    refused, available = demand.get("required"), demand.get("available")
+    if not all(isinstance(m, Mapping) for m in (required, reserved, missing, refused, available)):
+        return set()
+    # The refusal names network targets (possibly including foreign commitments).
+    # Only the project's own ledger counts must balance.
+    items = set()
+    for item in refused.keys() & missing.keys():
+        bill, held, gap = required.get(item), reserved.get(item, 0), missing[item]
+        target, prior = refused[item], available.get(item, 0)
+        if (all(type(n) is int for n in (bill, held, gap, target, prior)) and target > prior >= 0
+                and held >= 0 and gap > 0 and held + gap == bill):
+            items.add(item)
+    return items
+
+
+def construction_packets(menu: Mapping, results: list[dict], economics: Mapping, *,
+                         science_project_demand: bool = False) -> dict:
+    """Bind evidence to the exact resumable request and optionally pass its goal to existing supply."""
+    transactions = economics.get("transactions") or {}
+    projects = economics.get("projects") or {}
+    goal_items = set()
+    # Do not promote older attempts when a newer receipt supersedes their material bill.
+    latest = {(_key(r), r.get("need_id")): r for r in results}
+    active_receipts = {id(r) for r in material_results(list(latest.values()), transactions)}
+    packets = {}
+    for option in menu["options"]:
+        if (params := option.get("params")) is None:
+            continue
+        key = _operation_key(option["family"], params)
+        result = latest.get((key, option["need_id"])) or latest.get((key, None)) or {}
+        if result.get("params") != params:
+            result = {}
+        details = result.get("details") or {}
+        demands = list(_demand_bills(result)) if id(result) in active_receipts else []
+        demand = demands[-1] if demands else {}
+        placement = site_refusal(result)
+        if result.get("code") == "refinery_trunk_cutover_unroutable":
+            placement = result["code"]
+        ghosts = {
+            (ghost["entity"], tuple(ghost["position"])): ghost
+            for group in (details.get("entities"), details.get("diagnostics"))
+            for ghost in (group or ()) if ghost.get("entity") and ghost.get("position")
+        }
+        owner = (option.get("bill_owner") or demand.get("reservation_owner") or demand.get("owner")
+                 or demand.get("stage") or details.get("reservation_owner") or details.get("owner"))
+        tx, project = transactions.get(owner) or {}, projects.get(owner) or {}
+        bill = None
+        tick = None
+        basis = None
+        if not tx.get("error") and isinstance(tx.get("missing"), Mapping):
+            bill, basis = tx["missing"], "transaction"
+        elif project.get("active") and isinstance(project.get("missing"), Mapping):
+            bill, basis = project["missing"], "reservation"
+            if (science_project_demand and result.get("code") == "material_shortage"
+                    and result.get("need_id") == option["need_id"] and demand is details):
+                goal_items.update(_science_project_items(option, demand, owner, project))
+        elif demand.get("required"):
+            available = demand.get("available") or {}
+            allocation = demand.get("material_allocation") or {}
+            bill = {
+                item: (allocation[item]["plan_required"] - allocation[item]["allocatable"]
+                       if item in allocation else amount - available.get(item, 0))
+                for item, amount in demand["required"].items()
+            }
+            basis, tick = "last_attempt", result.get("tick")
+        planned_bill = option.get("row_bill")
+        if not (owner or placement or ghosts or bill is not None or planned_bill is not None
+                or (option.get("features") or {}).get("dedicated_science_line")):
+            continue
+        packets[option["option_id"]] = {
+            "name": demand.get("stage") or details.get("stage") or owner or option["option_id"],
+            "owner": owner, "unreserved_bill": None if bill is None else {i: n for i, n in bill.items() if n > 0},
+            "bill_basis": basis, "bill_tick": tick, "planned_bill": planned_bill,
+            "placement": placement, "placement_tick": result.get("tick") if placement else None,
+            "funding_can_resolve_placement": (False if placement in {
+                "no_second_site", "corridor_occupied", "refinery_trunk_cutover_unroutable",
+                "infrastructure_collision"} else None),
+            "ghosts": ghosts,
+        }
+    if goal_items:
+        for option in menu["options"]:
+            if option["family"] == "produce" and option["product"] in goal_items:
+                option["features"]["goal_need"] = True
+    return packets
+
+
+def packet_supply_items(packet: Mapping) -> set[str]:
+    return ((packet["unreserved_bill"] or {}).keys() | (packet["planned_bill"] or {}).keys()
+            | {ghost["item"] for ghost in packet["ghosts"].values() if ghost.get("item")})
+
+
+def add_construction_packet_facts(menu: dict, packets: Mapping, local: Mapping, facts: Mapping, observe_ghosts=None):
+    """Describe reachable supply and cargo only against identified packet destinations."""
+    for option in menu["options"]:
+        packet = packets.get(option["option_id"])
+        if packet is None:
+            continue
+        row = {key: value for key, value in packet.items() if key != "ghosts"}
+        known_ghosts = packet["ghosts"]
+        targets = set(known_ghosts)
+        survey = observe_ghosts(targets) if targets and observe_ghosts is not None else None
+        ghosts = {} if survey is None else {
+            (ghost["entity"], tuple(ghost["position"])): ghost for ghost in survey["ghosts"]
+            if (ghost["entity"], tuple(ghost["position"])) in targets
+        }
+        if survey is not None:
+            row["ghost_sample"] = survey["window"]
+        supply_items = packet_supply_items(packet) | {ghost["item"] for ghost in ghosts.values() if ghost.get("item")}
+        for item in sorted(supply_items):
+            current = [ghost for ghost in ghosts.values() if ghost.get("item") == item]
+            missing_targets = any(ghost.get("item") in (None, item) and key not in ghosts
+                                  for key, ghost in known_ghosts.items())
+            destinations = {str(ghost["network_id"]) for ghost in current if "network_id" in ghost}
+            coverage_known = (bool(current) and not missing_targets
+                              and all("network_id" in ghost or ghost.get("construction_covered") is False
+                                      for ghost in current))
+            transit = (sum(ghost["items_in_transit"] for ghost in current)
+                       if current and not missing_targets
+                       and all("items_in_transit" in ghost for ghost in current) else None)
+            suppliers = []
+            for machine in (local.get("machines") or {}).get(item, ()):
+                outputs = [arm.get("outlet") or {} for arm in (machine.get("inserters") or {}).values()
+                           if arm["role"] == "output"]
+                networks = {outlet["provider_network"] for outlet in outputs if "provider_network" in outlet}
+                reaches = True if networks & destinations else False if networks and coverage_known else None
+                suppliers.append({
+                    "unit": machine["unit"], "position": machine["position"], "status": machine.get("status"),
+                    "grid": machine.get("grid"),
+                    "provider_networks": sorted(networks), "reaches_packet": reaches,
+                    "craft_delta": machine.get("craft_delta"), "delivery_delta": machine.get("delivery_delta"),
+                    "delivery_basis": machine.get("delivery_basis"),
+                })
+            stock_sources = {}
+            for network in sorted(destinations):
+                if network in (facts.get("networks") or {}):
+                    observed = facts["networks"][network]
+                    stock_sources[network] = {"stock": (observed.get("items") or {}).get(item, 0),
+                                              "ghost_reserved": (observed.get("reserved") or {}).get(item, 0)}
+            row.setdefault("supply", {})[item] = {
+                "destination_networks": sorted(destinations) if coverage_known else None,
+                "observed_stock": stock_sources, "in_transit": transit, "suppliers": suppliers if local else None,
+                "supplier_tick": local.get("tick"), "supplier_window_ticks": local.get("window_ticks"),
+            }
+        if any(ghost.get("can_revive") is False for ghost in ghosts.values()):
+            row.update(placement="native_ghost_collision", placement_tick=survey["window"]["end_tick"],
+                       funding_can_resolve_placement=False)
+        option["construction_packet"] = row
+
+
+def observe_packet_ghosts(client, surface: str, force: str, targets: set[tuple]) -> dict | None:
+    """Reuse the native assignment and collision probe for the recorded packet's bounds."""
+    from orchestrator import live_base
+
+    xs, ys = zip(*(position for _, position in targets), strict=True)
+    bounds = ((min(xs) - 1, min(ys) - 1), (max(xs) + 1, max(ys) + 1))
+    try:
+        before = live_base.game_tick(client)
+        ghosts = live_base.ghost_blockages(client, surface, force, bounds, include_assignments=True)
+        after = live_base.game_tick(client)
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError):
+        return None
+    return {"window": {"start_tick": before, "end_tick": after},
+            "ghosts": [ghost for ghost in ghosts if (ghost["entity"], tuple(ghost["position"])) in targets]}
 
 
 def shortage_levels(results: list[dict]) -> dict[str, int]:
@@ -234,6 +662,24 @@ def shortage_levels(results: list[dict]) -> dict[str, int]:
     return levels
 
 
+def preflight_restock_targets(result: Mapping, projects: Mapping | None) -> dict[str, int]:
+    """The minimum transferable stock implied by a claimant's last failed preflight."""
+    if result.get("code") != "material_shortage":
+        return {}
+    details = result.get("details") or {}
+    targets = {}
+    for item, bill in (details.get("material_allocation") or {}).items():
+        # Use the actual preflight survey. Pre-operation stock can differ after
+        # other work in the same dispatch has consumed or released materials.
+        target = details["required"][item]
+        if projects is not None:
+            for owner, held in bill["foreign_reservations"].items():
+                current = (projects.get(owner, {}).get("reserved") or {}).get(item, 0)
+                target += current - held
+        targets[item] = max(bill["plan_required"], target)
+    return targets
+
+
 def named_prerequisites(results: list[dict]) -> dict[str, dict]:
     """Outstanding typed handoffs, retired by the parent's next outcome or a later producing receipt, independent of proxy phase.
 
@@ -244,47 +690,63 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
     producing_events: dict[str, list[tuple[int, int | None]]] = {}
     for idx, r in enumerate(results):
         latest[_key(r)] = (idx, r)
-        if r.get("ok") is True and r.get("code") == "producing":
-            op = r.get("operation")
-            params = r.get("params") or {}
+        if r.get("ok") is not True:
+            continue
+        op = r.get("operation")
+        params = r.get("params") or {}
+        if r.get("code") == "producing" and op in ("produce", "production_service", "mall_slot", "steel"):
             prod_item = "steel-plate" if op == "steel" else params.get("item")
-            if op in ("produce", "production_service", "mall_slot", "steel") and isinstance(prod_item, str) and prod_item:
-                target_val = params.get("stock_target")
-                producing_events.setdefault(prod_item, []).append(
-                    (idx, int(target_val) if isinstance(target_val, (int, float)) else None),
-                )
+        elif op in ("extend", "foundation", "starter") and r.get("code") == "submitted":
+            prod_item = params.get("recipe")
+        else:
+            continue
+        if isinstance(prod_item, str) and prod_item:
+            target_val = params.get("stock_target")
+            producing_events.setdefault(prod_item, []).append(
+                (idx, int(target_val) if isinstance(target_val, (int, float)) else None),
+            )
     demands: dict[str, dict] = {}
     for key, (idx, r) in latest.items():
-        if r.get("ok") or r.get("code") not in PREREQUISITE_HANDOFF_CODES:
+        if r.get("ok"):
             continue
         details = r.get("details") or {}
-        item = details.get("rung") or details.get("prerequisite")
-        if not isinstance(item, str) or not item or item == key[1]:
-            continue
-        quantity = details.get("required")
-        target = int(quantity) if isinstance(quantity, (int, float)) and quantity > 0 else None
-        capability = target is None or details.get("completion") == "capability"
-        satisfied = any(
-            p_idx > idx and (capability or target is None or p_target is None or p_target >= target)
-            for p_idx, p_target in producing_events.get(item, ())
-        )
-        if satisfied:
-            continue
-        demand = demands.setdefault(item, {"target": 1, "capability": False, "parents": []})
-        demand["target"] = max(demand["target"], target or 1)
-        # A capability rung (a producer must have run) is not closed by stock at its batch target.
-        demand["capability"] |= capability
-        demand["parents"].append(f"{key[0]}:{key[1]}")
-        if r.get("code") == "chemical_rung_required" and isinstance(details.get("ladder_index"), int):
-            demand["ladder_index"] = details["ladder_index"]
+        inputs = details.get("blocked_inputs") or {}
+        requests = dict(inputs) if isinstance(inputs, Mapping) else {}
+        if r.get("code") in PREREQUISITE_HANDOFF_CODES:
+            item = details.get("rung") or details.get("prerequisite")
+            if isinstance(item, str) and item:
+                requests[item] = details.get("required")
+        parent = details.get("target") if isinstance(details.get("target"), str) else None
+        parent = parent or details.get("item") or key[1]
+        for item, quantity in requests.items():
+            if not item or item in {parent, key[1]}:
+                continue
+            target = int(quantity) if isinstance(quantity, (int, float)) and quantity > 0 else None
+            missing = inputs.get(item)
+            supplier_input = type(missing) is int and missing > 0
+            observed_stock = (r.get("blocker_stock") or {}).get(item)
+            if supplier_input and observed_stock is not None:
+                target = max(target or 0, int(observed_stock) + missing)
+            capability = target is None or details.get("completion") == "capability"
+            if any(p_idx > idx and (capability or p_target is None or p_target >= target)
+                   for p_idx, p_target in producing_events.get(item, ())):
+                continue
+            demand = demands.setdefault(item, {"target": 1, "capability": False, "parents": []})
+            demand["target"] = max(demand["target"], target or 1)
+            demand["capability"] |= capability
+            demand["parents"].append(f"{key[0]}:{parent}")
+            if supplier_input:
+                demand["supplier_input"] = True
+                demand["missing"] = max(demand.get("missing", 0), missing)
+            if r.get("code") == "chemical_rung_required" and isinstance(details.get("ladder_index"), int):
+                demand["ladder_index"] = details["ladder_index"]
     return demands
 
 
 def extend_requests(results: list[dict]) -> dict[str, list[str]]:
     """Plate -> items whose latest outcome was a typed needs_extend naming that plate's extraction.
 
-    Only ops_no_hidden_extend_substitution produces the code: the gate refused instead of building the
-    extraction stage, so the plate's own lifecycle is what unblocks those items. A request retires
+    Production gates and dedicated feedstock reservations name the plate lifecycle that unblocks them. A request retires
     once its named remedy succeeds so the consumer can retry (and re-issue needs_extend if still short),
     while staying active through any prerequisite starter or foundation steps needed to reach it.
     """
@@ -385,7 +847,23 @@ def _key(r: Mapping) -> tuple:
 def _operation_key(operation: str, params: Mapping) -> tuple:
     if operation == "production_service" and params.get("shared_line") is True:
         operation = "production_service.shared"
+    if operation in POWER_OPERATIONS:
+        return operation, (params.get("x"), params.get("y"))
     return operation, params.get("recipe") or params.get("item")
+
+
+def add_producing_retry_facts(menu: dict, results: list[dict], tick: int) -> None:
+    """A recent producer receipt covers the same request for one retry window."""
+    latest = {_key(result): result for result in results}
+    for option in menu["options"]:
+        if option["family"] not in {"produce", "produce_finite", "production_service", "scale_production", "mall_slot"}:
+            continue
+        params = option["params"]
+        receipt = latest.get(_operation_key(option["family"], params))
+        if (receipt and receipt.get("ok") and receipt.get("code") == "producing"
+                and receipt.get("params") == params and type(receipt.get("tick")) is int
+                and 0 <= tick - receipt["tick"] < WAIT_EXPIRY):
+            option.setdefault("features", {})["recent_producing"] = True
 
 
 MAJOR = {"starter", "foundation", "extend", "steel", "retire_starter"}  # operations that change the factory's shape
@@ -434,6 +912,8 @@ def _outcome(r: Mapping, *, explain: bool = False) -> str:
         summary.append(details["waiting_for"])
     if explain and r.get("blocking_rung"):
         summary.append(f"waits for {r['blocking_rung']}")
+    if explain and details.get("site_search") and r.get("message"):
+        summary.append(r["message"])
     return (r.get("code") or "error") + (f" ({', '.join(summary)})" if summary else "")
 
 
@@ -499,11 +979,12 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
             f"{item} {(needs.get(item) or {}).get('measured_per_s') or 0:.2f}/{rate}/s"
             + ("" if (needs.get(item) or {}).get("condition") == "satisfied" else " short")
             for item, rate in phase["targets"].items())]
-        later = ids.index(phase["phase_id"]) + 1
-        if later < len(PHASES):
-            step = PHASES[later]
-            sections["NEXT"] = [f"{step['phase_id']} {step['name']}: "
-                                + ", ".join(f"{i} {r}/s" for i, r in step["targets"].items())]
+        if phase["phase_id"] in ids:
+            later = ids.index(phase["phase_id"]) + 1
+            if later < len(PHASES):
+                step = PHASES[later]
+                sections["NEXT"] = [f"{step['phase_id']} {step['name']}: "
+                                    + ", ".join(f"{i} {r}/s" for i, r in step["targets"].items())]
     minutes = lambda tick: f"+{(tick - start_tick) / 3600:.1f}min"
     last_by_key = {_key(r): r for r in results}
     major = [(start_tick + t, f"{pid} reached") for pid, t in phase_ticks.items()]
@@ -522,13 +1003,15 @@ def brief(results: list[dict], board: Mapping | None, phase: Mapping | None, pha
         else:
             recent.append([text, 1])
     sections["RECENT"] = [t + (f" x{n}" if n > 1 else "") for t, n in recent][-RECENT:]
-    tried: dict[str, list] = {}  # operation -> [attempts, last code], in order of last attempt
+    tried = {}  # Option -> (attempts, last code, streak), in order of last attempt.
     for r in results:
         if r["operation"] != "wait":
-            name = " ".join(str(k) for k in _key(r) if k)
-            attempts = tried.pop(name, [0])[0] + 1
-            tried[name] = [attempts, r.get("code") or ("ok" if r.get("ok") else "error")]
-    sections["TRIED"] = [f"{name} {n}x last {code}" for name, (n, code) in tried.items()]
+            name = r.get("option_id") or " ".join(str(k) for k in _key(r) if k)
+            attempts, previous, streak = tried.pop(name, (0, None, 0))
+            code = r.get("code") or ("ok" if r.get("ok") else "error")
+            tried[name] = (attempts + 1, code, streak + 1 if code == previous else 1)
+    sections["TRIED"] = [f"{name} {n}x last {code} (streak {streak})"
+                         for name, (n, code, streak) in list(tried.items())[-20:]]
     if economics is not None:
         value = lambda n: "?" if n is None else str(n)
         loans = economics.get("loans")
@@ -664,6 +1147,8 @@ def with_economics(menu: dict, results: list[dict], economics: Mapping | None, *
         if option["family"] == "reconcile_mall_loan":
             option["features"]["bill_known"] = True  # Existing-cell transaction, not a construction bill.
             continue
+        if option["family"] in POWER_OPERATIONS:
+            continue  # Power bills are bound to the observed consumer by add_power_options.
         params = option["params"]
         bill = bills.get((option["family"], params.get("recipe") or params.get("item")))
         for tid, transaction in ((economics or {}).get("transactions") or {}).items():
@@ -889,7 +1374,7 @@ def blocker_items(result: Mapping) -> list[str]:
     """Items a refused or deferred outcome names in its own details (what it lacks or waits on)."""
     details = result.get("details") or {}
     items = {details[f] for f in BLOCKER_ITEM_FIELDS if isinstance(details.get(f), str)}
-    for bill in [details.get(f) for f in BLOCKER_BILL_FIELDS] + [(details.get("slot_claim") or {}).get("required")]:
+    for bill in [details.get(f) for f in (*BLOCKER_BILL_FIELDS, "blocked_inputs")] + [(details.get("slot_claim") or {}).get("required")]:
         if isinstance(bill, Mapping):
             items.update(bill)
     return sorted(items)
@@ -968,20 +1453,27 @@ def without_families(menu: dict, families) -> dict:
 def apply_terminal_extension_filter(menu: dict, *, enabled: bool = False,
                                     emit: Callable[[str], None] = lambda _line: None) -> dict:
     """Withhold terminally refused extensions until the blocker changes."""
-    if not enabled:
-        return menu
-    dropped = {
+    held = {
         option["option_id"] for option in menu["options"]
         if option["family"] == "extend"
+        and (option.get("params") or {}).get("force_extend") is not True
+        and option["features"].get("extension_retry_wait")
+    }
+    dropped = held | {
+        option["option_id"] for option in menu["options"]
+        if enabled and option["family"] == "extend"
+        and (option.get("params") or {}).get("force_extend") is not True
         and option["features"].get("terminal_extension_block")
         and option["features"].get("blocker_unchanged")
-        and (option.get("params") or {}).get("force_extend") is not True
     }
     if not dropped:
         return menu
     kept = [option for option in menu["options"] if option["option_id"] not in dropped]
     if all(option["family"] == "wait" for option in kept):
-        return menu
+        if not held:
+            return menu
+        dropped = held
+        kept = [option for option in menu["options"] if option["option_id"] not in dropped]
     needs = []
     for need in menu["needs"]:
         remaining = [option_id for option_id in need["options"] if option_id not in dropped]
@@ -1174,16 +1666,20 @@ def add_conversion_input_options(menu: dict, rows: list[dict]) -> None:
 
 
 def add_service_kit_facts(menu: dict, results: list[dict], stock: Mapping[str, int]) -> None:
-    """Expose the last matching construction refusal and whether its short items' network counts changed."""
+    """Expose the last matching service refusal and whether the named inputs have changed."""
     latest = {_key(result): result for result in results if result["operation"] == "production_service"}
     for option in menu["options"]:
         if option["family"] != "production_service":
             continue
-        result = latest.get(_operation_key("production_service", option["params"]))
-        if (not result or result.get("ok") or result.get("params") != option["params"]
-                or result.get("code") != "material_shortage"):
+        key = _operation_key("production_service", option["params"])
+        result = latest.get(key)
+        if not result or result.get("ok") or result.get("params") != option["params"]:
             continue
         details = result.get("details") or {}
+        if blocked := details.get("blocked_inputs"):
+            option["features"].update(blocked_inputs=blocked, waiting=blocker_unchanged(results, key, stock))
+        if result.get("code") != "material_shortage":
+            continue
         available = details.get("available") or {}
         shortfall = {item: int(count) - int(available.get(item, 0))
                      for item, count in (details.get("required") or {}).items()
@@ -1314,6 +1810,226 @@ def observed_imported_mall(manifest: Mapping, facts: Mapping, economics: Mapping
                     for cell in economics.get("cells") or ()))
 
 
+def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[dict],
+                      stock: Mapping, tick: int | None) -> None:
+    """Expose existing power operations from the native consumer and grid sample."""
+    grids = local.get("grids") or {}
+    candidates = {}
+    by_item = {item: list(rows) for item, rows in (local.get("machines") or {}).items()}
+    # A drill is a power consumer, not another assembler for the delivery census.
+    for consumer in local.get("remote_consumers") or ():
+        item = consumer["item"]
+        by_item.setdefault(item, []).append(consumer)
+    for item, machines in sorted(by_item.items()):
+        consumers = [consumer for machine in machines
+                     for consumer in (machine, *(machine.get("inserters") or {}).values())]
+        for consumer in sorted(consumers, key=lambda row: (row["position"]["x"], row["position"]["y"])):
+            grid_id = consumer.get("grid")
+            grid = grids.get(grid_id, {})
+            satisfaction = grid.get("satisfaction")
+            status = consumer.get("status")
+            position = consumer["position"]
+            point = (position["x"], position["y"])
+            if grid_id is None and status in {"no_power", "not_plugged_in_electric_network"}:
+                operation = "power_bridge"
+            elif grid.get("has_generation") is False and satisfaction != 1:
+                operation = "power_bridge"
+            elif (grid.get("has_generation") is True
+                  and (grid.get("requested_load_w") or 0) > 0
+                  and satisfaction is not None and 0 <= satisfaction < 1):
+                if "brownout" in grid and not grid["brownout"].get("sustained"):
+                    continue
+                operation = "bootstrap_steam"
+            else:
+                continue
+            # One operation can repair the same grid for every consumer on it.
+            candidates.setdefault((operation, grid_id if grid_id is not None else point),
+                                  (item, point, status, grid_id, grid))
+    bridges = local.get("stranded_bridges") or {}
+    for grid_id, bridge in bridges.items():
+        # Re-enter the exact owned pole, not a nearby machine or a fresh mine.
+        candidates["power_bridge", grid_id] = (bridge["item"], bridge["point"], "no_power", grid_id, grids[grid_id])
+    if not candidates:
+        return
+
+    goal = {need["item"] for need in board["needs"] if (need.get("goal_required_per_s") or 0) > 0}
+    last_attempts = {}
+    for result in results:
+        details = result.get("details") or {}
+        if result["operation"] in POWER_OPERATIONS:
+            last_attempts[_key(result)] = result
+        elif details.get("stage") == "power_bridge" and details.get("consumer_position"):
+            last_attempts[("power_bridge", tuple(details["consumer_position"]))] = result
+
+    needs = {need["need_id"]: need for need in menu["needs"]}
+    for (operation, _), (item, (x, y), status, grid_id, grid) in candidates.items():
+        key = (operation, (x, y))
+        previous = last_attempts.get(key, {})
+        continuation = bridges.get(grid_id) if operation == "power_bridge" else None
+        if continuation and (not previous or previous.get("tick", -1) < continuation["receipt"]["tick"]):
+            previous = continuation["receipt"]
+        details = previous.get("details") or {}
+        demand = next(_demand_bills(previous), {})
+        required = demand.get("required")
+        available = demand.get("available") or {}
+        code = last_codes([previous], tick)[_key(previous)] if previous else "new"
+        features = {
+            **history_features(results, key, operation),
+            **grid,
+            "machine_grid": grid_id, "consumer_status": status, "power_sample_tick": local.get("tick"),
+            "goal_need": item in goal, "last_code": code, "waiting": in_progress(code),
+            "unchanged_failure": bool(previous and unchanged_failures([previous], stock)),
+            "blocker_unchanged": blocker_unchanged(results, key, stock),
+            "bill_known": bool(required),
+        }
+        if continuation:
+            receipt = continuation["receipt"]
+            prefix = receipt["details"]
+            features.update(tried=True, bridge_prefix=prefix["submitted_plan_sha256"],
+                            bridge_prefix_tick=receipt["tick"], bridge_pole=continuation["pole"],
+                            disconnected_units=sorted(continuation["units"]),
+                            remaining_bridge_bill=prefix["remaining_bridge_bill"])
+            if "machine_pair" in continuation:
+                features["bridge_machine_pair"] = continuation["machine_pair"]
+        if previous and not previous.get("ok"):
+            features["last_attempt_tick"] = previous.get("tick")
+            features.update({name: details[name] for name in (
+                "prerequisite", "coal_source", "water_source", "coal_destination", "remaining_bridge_bill",
+            ) if name in details})
+        if required:
+            features.update(
+                last_construction_stage=demand.get("stage"),
+                last_construction_shortfall={item: count - available.get(item, 0)
+                                             for item, count in required.items() if count > available.get(item, 0)},
+            )
+        option_id = f"op.{operation}.{x},{y}"
+        need_id = f"item:{item}"
+        option = {
+            "option_id": option_id, "family": operation, "need_id": need_id, "product": item,
+            "summary": f"{operation} for {item} at ({x}, {y})", "params": {"x": x, "y": y},
+            "features": features,
+        }
+        if required:
+            option["bill"] = required
+        if need_id not in needs:
+            needs[need_id] = {"need_id": need_id, "condition": "available", "options": []}
+            menu["needs"].append(needs[need_id])
+        needs[need_id]["options"].append(option_id)
+        menu["options"].append(option)
+
+
+def construction_inputs(targets, recipes, stock, eligible):
+    """Price one outstanding network bill through the solid mall recipes.
+
+    Different ghosts can need the same input. Reserve direct demand first,
+    share stock across parents and round up once per product, including belts.
+    """
+    levels = Counter(targets)
+    parents = {}
+    # Visit parents before inputs so shared dependencies see their full bill.
+    order, visited = [], set()
+
+    def visit(item, path):
+        if item in path:
+            return False
+        if item in visited:
+            return True
+        for part in recipes[item].get("ingredients", ()):
+            child = part["name"]
+            if eligible(child) and not visit(child, path | {item}):
+                return False
+        order.append(item)
+        visited.add(item)
+        return True
+
+    if not all(visit(item, set()) for item in sorted(targets)):
+        return {}, {}
+    for item in reversed(order):
+        missing = levels[item] - stock.get(item, 0)
+        if missing <= 0:
+            continue
+        recipe = recipes[item]
+        crafts = math.ceil(missing / recipe["product_amount"])
+        for part in recipe.get("ingredients", ()):
+            child = part["name"]
+            if child not in visited:
+                continue
+            count = math.ceil(crafts * part["amount"])
+            levels[child] += count
+            parents.setdefault(child, set()).add(item)
+    return {item: levels[item] for item in parents if levels[item] > stock.get(item, 0)}, parents
+
+
+def prioritize_orders(menu, economics, recipes=None, machines=()):
+    """Distinguish unfinished construction from an already covered production request."""
+    choices = {o["product"]: o for o in menu["options"] if o["family"] == "produce"}
+    construction = set()
+    handoffs = {}
+    for item, option in choices.items():
+        f = option["features"]
+        f.pop("queue_priority", None)
+        if f.get("construction_shortfall") or f.get("construction_ghost_target") or f.get("construction_input_for"):
+            construction.add(item)
+        for parent in f.get("prerequisite_for", ()):
+            family, _, product = parent.partition(":")
+            if family == "produce" and product in choices and product != item:
+                handoffs.setdefault(product, set()).add(item)
+
+    # A typed handoff can reach beyond the solid recipe graph.
+    pending = list(construction)
+    while pending:
+        for child in handoffs.get(pending.pop(), ()):
+            if child not in construction:
+                construction.add(child)
+                pending.append(child)
+
+    def target_for(item):
+        option = choices[item]
+        return option["features"].get("construction_target", option["params"]["stock_target"])
+
+    covered = set()
+    # A working belt-fed science machine cannot fill a mall order. Only
+    # credit a matching standing mall unit with enough gate headroom.
+    working = {m["unit_number"]: m.get("recipe") for m in machines or ()
+               if m.get("unit_number") and m.get("status") == "working"}
+    for cell in economics.get("cells") or ():
+        item, gate = cell.get("recipe"), cell.get("gate")
+        if (item in construction and cell.get("standing") and not cell.get("loaned")
+                and working.get(cell.get("unit_number")) == item and isinstance(gate, Mapping)
+                and gate.get("signal") == item and gate.get("comparator") == "<"
+                and type(gate.get("constant")) is int
+                and gate["constant"] >= target_for(item)):
+            covered.add(item)
+    for loan in economics.get("loans") or ():
+        step = loan.get("step_recipe")
+        if (not step or loan.get("current_recipe") != step or loan.get("machine_status") != "working"
+                or loan.get("releasing") or loan.get("ready_reason")):
+            continue
+        required, done = loan.get("step_required_crafts"), loan.get("step_completed_crafts")
+        for item, target in ((loan.get("making"), loan.get("production_target")), (step, loan.get("step_target"))):
+            if item not in choices or type(target) is not int or target < target_for(item):
+                continue
+            f = choices[item]["features"]
+            # A batch's original target can outlive the items already consumed
+            # elsewhere. Credit only the crafts it still has left to run.
+            if item == step and type(required) is int and type(done) is int:
+                amount = (recipes or {}).get(item, {}).get("product_amount") or 1
+                if max(0, required - done) * amount < f.get("construction_shortfall", 1):
+                    continue
+            covered.add(item)
+
+    for item, option in choices.items():
+        f = option["features"]
+        if item in handoffs:
+            f["queue_priority"] = "awaiting_input"
+        elif item in covered or (f.get("recent_producing") and item not in construction):
+            f["queue_priority"] = "in_progress"
+        elif item in construction:
+            f["queue_priority"] = "construction"
+        elif f.get("prerequisite_for"):
+            f["queue_priority"] = "needed"
+
+
 def compile_options(board: Mapping, results: list[dict], tick: int | None = None, recipes: Mapping | None = None,
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
@@ -1324,8 +2040,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     refinery_outputs: Mapping | None = None,
                     starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
-                    construction_networks: Mapping | None = None,
-                    imported_mall_observed: bool = False) -> dict:
+                    construction_networks: Mapping | None = None, construction_queue: bool = False,
+                    imported_mall_observed: bool = False,
+                    compact_mall_retry_available: Callable[[Mapping], bool] | None = None,
+                    local: Mapping | None = None) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -1341,10 +2059,22 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     for plate, ready in (foundations or {}).items():
         if ready is True and stages.get(plate) == "starter":
             stages[plate] = "foundation"
+    unfinished = {item for item, row in (refinery_outputs or {}).items()
+                  if row.get("source_tick") == tick and not row.get("refinery_growth_target")
+                  and row.get("installation", {}).get("complete") is False}
+    for plate, observation in (refinery_outputs or {}).items():
+        if (observation.get("source_tick") == tick and plate not in unfinished and
+                (observation.get("refinery_growth_target") or observation.get("capacity", {}).get("smelter_only_target"))):
+            stages[plate] = "foundation"
     prerequisites = named_prerequisites(results)
     for item, demand in prerequisites.items():
         sources.setdefault(item, set()).update(parent.split(":", 1)[1] for parent in demand["parents"])
     extend_needs = extend_requests(results)
+    for plate in PLATES.keys() & prerequisites.keys():
+        demand = prerequisites[plate]
+        if demand.get("supplier_input"):
+            consumers = [parent.split(":", 1)[1] for parent in demand["parents"]]
+            extend_needs[plate] = sorted(set(extend_needs.get(plate, ())) | set(consumers))
     for tx in (transactions or {}).values():
         if not tx.get("error") and tx.get("target_item"):
             for item in tx.get("missing", {}):
@@ -1403,6 +2133,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     remedies = extend_remedies(extend_needs, stages, starters_done)
     projects = construction_projects or {}
     for plate, ore in PLATES.items():
+        output = (refinery_outputs or {}).get(plate)
+        growth_target = None
+        if output and output.get("source_tick") == tick:
+            growth_target = output.get("refinery_growth_target") or output.get("capacity", {}).get("smelter_only_target")
         # Hard lifecycle order of the tooling (its ledgers break otherwise): starter -> foundation -> extend,
         # and retiring the starter once the foundation stands.
         legal = {"none": ("starter",), "starter": ("foundation",) if starters_done else (),
@@ -1410,6 +2144,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         if plate in (starter_retirements or {}) and "retire_starter" not in legal:
             # A selected teardown can survive a runner that lost its earlier foundation receipts.
             legal = tuple(operation for operation in legal if operation == "extend") + ("retire_starter",)
+        # A working drill count or furnace census cannot prove that the
+        # submitted line has all its splitters, arms and transport in place.
+        if plate in unfinished:
+            legal = tuple(operation for operation in legal if operation not in {"starter", "extend"})
         growth_owners = [f"prepare_{plate}_refinery_growth"]
         mine_owner = f"mining_{ore}"
         last_extend = last_all_by_key.get(("extend", plate), {})
@@ -1425,10 +2163,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             # typed needs_extend names stays too: its consumer's demand is not on the board.
             legal = tuple(operation for operation in legal
                           if operation == "retire_starter" or (operation, plate) in remedies
-                          or (operation == "extend" and reserved_growth_ready))
+                          or (operation == "extend" and (reserved_growth_ready or growth_target)))
         for operation in legal:
             features = {"plate_stage": stages.get(plate, "none"), "last_code": codes.get((operation, plate), "new"),
-                        "goal_need": plate in goal,
+                        "goal_need": plate in goal or bool(sources.get(plate, set()) & goal),
                         # The tooling said it waits on bots or coverage: retry after a wait, not at once.
                         "waiting": in_progress(codes.get((operation, plate))),
                         "unchanged_failure": (operation, plate) in stuck}
@@ -1436,6 +2174,9 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                 features["plate_condition"] = conditions[plate]
             if operation == "extend" and reserved_growth_ready:
                 features["reserved_growth_ready"] = True
+            if operation == "extend" and growth_target is not None:
+                features["smelter_only"] = True
+                features["refinery_growth_target"] = growth_target
             if (operation, plate) in remedies:
                 features["needs_extend_for"] = remedies[(operation, plate)]
             last_op = last_all_by_key.get((operation, plate))
@@ -1450,7 +2191,6 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                 "need_id": f"item:{plate}", "summary": f"{operation} {plate}", "params": params,
                 "features": features}
             if operation == "extend":
-                output = (refinery_outputs or {}).get(plate)
                 source_tick = output.get("source_tick") if output else None
                 age = tick - source_tick if tick is not None and source_tick is not None else None
                 option["refinery_output"] = None if output is None else {**output, "source_age_ticks": age}
@@ -1462,7 +2202,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         options.append({"option_id": "op.reserve_steel_seed", "family": "reserve_steel_seed", "product": "steel-plate",
                         "need_id": "stock:steel-plate", "summary": "fence the steel starter's poles",
                         "params": {}, "features": {"goal_need": True}})
-    if not steel_made and stages.get("iron-plate") == "foundation":
+    steel_preflight = preflight_restock_targets(last_all_by_key.get(("steel", None), {}), construction_projects)
+    steel_missing = {item: target - (stock or {}).get(item, 0) for item, target in steel_preflight.items()
+                     if target > (stock or {}).get(item, 0)}
+    if not steel_made and stages.get("iron-plate") == "foundation" and not steel_missing:
         options.append({"option_id": "op.steel", "family": "steel", "product": "steel-plate",
                         "need_id": "stock:steel-plate", "summary": "build the compact steel seed", "params": {},
                         "features": {"goal_need": True, "last_code": codes.get(("steel", None), "new"),
@@ -1522,16 +2265,22 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         bill_shortages = {item: missing for item, missing in bill_shortages.items()
                           if item not in FLUIDS and (recipes or {}).get(item, {}).get("product_type") != "fluid"}
     levels = shortage_levels(current_materials)
+    if steel_preflight:
+        other_levels = shortage_levels([r for r in current_materials if _key(r) != ("steel", None)])
+        for item in steel_preflight.keys() & bill_shortages.keys():
+            levels[item] = max(steel_preflight[item], other_levels.get(item, 0))
     # The same ghost can appear in several roboports' networks. A single network's
     # gross bill is a lower bound on distinct ghosts; summing the bills can overbuy.
     # Compare that fixed level with global provider stock, the mall operation's scope.
-    ghost_targets = {}
+    reserved = Counter()
     for network in (construction_networks or {}).values():
         for item, required in (network.get("reserved") or {}).items():
-            if (type(required) is int and required > (stock or {}).get(item, 0)
-                    and item in (recipes or {}) and (enabled_recipes is None or enabled_recipes.get(item))
-                    and item not in PLATES and (from_started_plates(item) or imported_craft(item))):
-                ghost_targets[item] = max(required, ghost_targets.get(item, 0))
+            if type(required) is int and required > 0:
+                reserved[item] = max(required, reserved[item])
+    ghost_targets = {item: count for item, count in reserved.items()
+                     if count > provider_stock.get(item, 0) and item in (recipes or {})
+                     and (enabled_recipes is None or enabled_recipes.get(item))
+                     and item not in PLATES and (from_started_plates(item) or imported_craft(item))}
     for item, target in ghost_targets.items():
         # Historical bills without a stock snapshot still keep their own implied level.
         have = int((stock or {}).get(item, 0))
@@ -1549,11 +2298,15 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             continue
         if enabled_recipes is not None and not enabled_recipes.get(item):
             continue
-        existing = demands.setdefault(item, {**demand, "missing": 0})
-        existing.update(target=max(existing["target"], demand["target"]),
+        missing = demand.get("missing", 0)
+        existing = demands.setdefault(item, {**demand, "missing": missing})
+        existing.update(target=max(existing["target"], demand["target"]), missing=max(existing["missing"], missing),
                         capability=demand["capability"], parents=demand["parents"])
         if "ladder_index" in demand:
             existing["ladder_index"] = demand["ladder_index"]
+    # Rebuild the outstanding bill every decision. Partial installation
+    # shrinks it, while an earlier successful craft cannot erase it.
+    construction_levels = reserved.copy() if construction_queue else Counter()
     # A persisted selected bill supplies current demand before another operation has to fail.
     # Every missing bill item is a choice; neither proxy phase nor larger unrelated shortages hide it.
     for tid, transaction in (transactions or {}).items():
@@ -1569,6 +2322,25 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             demand["target"] = max(demand["target"], target)
             demand["missing"] = max(demand["missing"], missing)
             demand.setdefault("transactions", []).append(tid)
+            if construction_queue and missing > 0:
+                # The transaction can include the same ghosts as the network.
+                construction_levels[item] = max(construction_levels[item], target)
+    if construction_levels:
+        def eligible(item):
+            return (item not in PLATES and item not in RAW and craftable(recipes or {}, item)
+                    and (recipes[item].get("product_amount") or 0) > 0
+                    and (enabled_recipes is None or enabled_recipes.get(item)) and billed_craft(item))
+
+        inputs, parents = construction_inputs(
+            {item: count for item, count in construction_levels.items() if eligible(item)},
+            recipes, provider_stock, eligible,
+        )
+        for item, target in inputs.items():
+            construction_levels[item] = target
+            demand = demands.setdefault(item, {"target": 0, "missing": 0, "parents": [], "capability": False})
+            demand.update(target=max(target, demand["target"]),
+                          missing=max(target - provider_stock.get(item, 0), demand["missing"]),
+                          construction_input_for=sorted(parents[item]))
     # Unreleased packets of each selected chemical transaction, by its output item (None: survey unreadable).
     packets_pending = {tx["target_item"]: None if tx["packets_pending"] is None else len(tx["packets_pending"])
                        for tx in (transactions or {}).values()
@@ -1626,6 +2398,11 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "goal_need": item in goal or bool(sources.get(item, set()) & goal),
                          **({"chemical_ladder_index": demand["ladder_index"]} if "ladder_index" in demand else {}),
                          **({"packets_pending": packets_pending[item]} if item in packets_pending else {}),
+                         **({"construction_target": construction_levels[item],
+                             "construction_shortfall": construction_levels[item] - have}
+                            if construction_levels.get(item, 0) > have else {}),
+                         **({"construction_input_for": demand["construction_input_for"]}
+                            if "construction_input_for" in demand else {}),
                          **({"construction_ghost_target": ghost_targets[item]} if item in ghost_targets else {})}})
     # A feedstock producer at its limit (live 2026-10-15: one gear AM1 behind every belt, inserter and drill).
     for item, fact in saturated_feedstock(machines or [], recipes or {}, stock or {}, growable).items():
@@ -1639,10 +2416,24 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "starved_consumers": fact["starved_consumers"], "batch_active": batch_active,
                          "goal_need": bool(sources.get(item, set()) & goal)}})
     stock_map = stock or {}
+    available_options = []
     for option in options:  # Laya's own recent decisions, per option and per need
         params = option["params"]
         key = (option["family"], params.get("recipe") or params.get("item"))
         mine = by_key.get(key) or ()
+        if mine and mine[-1].get("code") == "compact_mall_no_site":
+            allocator = (mine[-1].get("details") or {}).get("allocator")
+            if isinstance(allocator, Mapping):
+                retry_facts = dict(allocator)
+                if "finite_stock_target" in retry_facts:
+                    if params.get("finite", True):
+                        retry_facts["finite_stock_target"] = params.get("stock_target", allocator["finite_stock_target"])
+                    else:
+                        del retry_facts["finite_stock_target"]
+                if compact_mall_retry_available is None or not compact_mall_retry_available(retry_facts):
+                    continue
+                option["features"]["compact_mall_retry_available"] = True
+        available_options.append(option)
         # Equivalent to repeat_fails(results, key) in O(|mine|) instead of O(N).
         rep_count = 0
         if mine:
@@ -1668,6 +2459,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             stuck=stuck_now,
             blocker_unchanged=unchanged_blocker,
         )
+        if mine and (blocked := (mine[-1].get("details") or {}).get("blocked_inputs")):
+            option["features"].update(blocked_inputs=blocked, waiting=unchanged_blocker)
         if option["family"] == "extend" and mine:
             latest = mine[-1]
             details = latest.get("details") or {}
@@ -1703,14 +2496,18 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         option["features"].update(no_progress=min(streak, NO_PROGRESS_CAP),
                                   no_progress_band=no_progress_band(streak),
                                   need_no_progress=min(no_progress(served), NO_PROGRESS_CAP) if served else 0)
+    options = available_options
     for ticks in WAIT_TICKS:
         options.append({"option_id": f"wait.{ticks}", "family": "wait", "need_id": "wait", "wait_ticks": ticks,
                         "summary": f"Wait {ticks / 60:g} game seconds", "features": {"constructing": waiting, "stuck": stuck_now}})
     needs = sorted({o["need_id"] for o in options})
-    return {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
-                                                                          if o["need_id"] == n]} for n in needs],
+    menu = {"needs": [{"need_id": n, "condition": "available", "options": [o["option_id"] for o in options
+                                                                         if o["need_id"] == n]} for n in needs],
             "options": options, "shortfalls": short,
             **({"research_supply_refusals": research_refusals} if research_refusals else {})}
+    if local:
+        add_power_options(menu, board, local, results, stock or {}, tick)
+    return menu
 
 
 # What a restarted controller must know about the world it inherits: which plates have starters, foundations or
@@ -1856,10 +2653,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     stall = {"since": 0, "best_gap": math.inf, "tick": None, "machines": 0, "missing": math.inf, "made": {},
              "batches": {}, "installed": {}, "network": None, "rungs": None, "mark": None, "mark_tick": None}
     c6 = LayaC6Acceptance(run_id)
+    from training.laya_science_rates import format_sps
     from training.laya_research import (ResearchObjective, SUPPORT, add_research_options,
-                                        decision_research_sample, dedicated_pack_commissioned)
+                                        decision_research_sample, dedicated_pack_commissioned, first_lab_arrivals)
     from training.laya_mission import research_phase
     from orchestrator.research_operations import collect_research_reports, research_observation
+    from orchestrator.work_state import WorkStateSignal
     objective = (ResearchObjective(settings.research_target, progressive=settings.research_progressive,
                                   sustain_ticks=settings.research_sustain_ticks,
                                   state=recovery.get("research") if recovery else None) if settings.research_target else None)
@@ -1920,8 +2719,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     elif configured_speed is not None and hasattr(getattr(session, "bridge", None), "set_game_speed"):
         session.bridge.set_game_speed(resolved_speed)
     query_operations = getattr(adapter, "query_operations", None)
-    if settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
-        adapter.observe_ingredient_shortages = settings.ops_shared_intermediate_lines
+    track_feed = settings.ops_dedicated_science_lines and settings.ops_science_feed_capacity
+    steel_monitor = None
+    if (settings.ops_steel_seed_readback and objective and not measurement_only
+            and getattr(adapter, "runtime", None) == "disposable_saved_world"):
+        from orchestrator.steel_seed_readback import SteelSeedMonitor
+        steel_monitor = SteelSeedMonitor()
+    feed_monitor = None
+    if (track_feed and settings.ops_science_feed_readback and objective and not measurement_only
+            and getattr(adapter, "runtime", None) == "disposable_saved_world"):
+        from orchestrator.science_feed_readback import FeedMonitor
+        feed_monitor = FeedMonitor(run_id)
+    if track_feed or settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
+        adapter.observe_ingredient_shortages = track_feed or settings.ops_shared_intermediate_lines
 
     def query():
         return query_operations() if query_operations is not None else adapter.query()
@@ -1945,14 +2755,34 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.district_clearance_enabled = settings.ops_district_clearance
     session.loan_input_recovery_enabled = settings.ops_loan_input_recovery
     session.ops_dedicated_science_lines = settings.ops_dedicated_science_lines
+    session.shared_science_feedstocks_enabled = settings.ops_shared_science_feedstocks
     session.conversion_input_resume_enabled = settings.ops_conversion_input_resume
     session.stage_delivery_yield_enabled = settings.ops_stage_delivery_yield
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
+    session.power_bridge_receipts_enabled = settings.ops_power_bridge_receipts and settings.ops_power_bridge_continuation
+    session.power_bridge_projection_enabled = settings.ops_power_bridge_projection and session.power_bridge_receipts_enabled
+    session.power_bridge_finish_enabled = settings.ops_power_bridge_finish and session.power_bridge_projection_enabled
+    session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
+    session.chemical_source_power_enabled = settings.ops_chemical_source_power
+    session.science_route_focus_enabled = settings.ops_science_route_focus
+    session.science_repair_budget_enabled = settings.ops_science_repair_budget
+    session.science_belt_budget_enabled = settings.ops_science_belt_budget
+    session.mall_outlet_clearance_enabled = settings.ops_mall_outlet_clearance
+    session.mall_donor_gate_enabled = settings.ops_mall_donor_gate
+    session.mall_cap_ownership_enabled = settings.ops_mall_cap_ownership
+    session.mall_displaced_input_enabled = settings.ops_mall_displaced_input
+    session.funded_compact_seed_enabled = settings.ops_funded_compact_seed
+    session.science_flow_trace_enabled = settings.ops_science_flow_trace
+    session.ops_science_feed_capacity = settings.ops_science_feed_capacity
+    session.ops_science_feed_reprice = settings.ops_science_feed_reprice
+    session.ops_finish_science_provider = settings.ops_finish_science_provider
+    session.provider_cap_before_power_enabled = settings.ops_provider_cap_before_power
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
     session.release_placed_mall_bill_enabled = settings.ops_release_placed_mall_bill
+    session.paid_mall_hardware_enabled = settings.ops_paid_mall_hardware and settings.ops_release_placed_mall_bill
     session.dependency_depth_reservations_enabled = settings.ops_dependency_depth_reservations
     session.per_packet_oil_precheck_enabled = settings.ops_per_packet_oil_precheck
     session.unbounded_post_plastic_extraction_enabled = settings.ops_unbounded_post_plastic_extraction
@@ -1987,15 +2817,50 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
             ("ops_stage_delivery_yield", settings.ops_stage_delivery_yield),
             ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
+            ("ops_sustained_grid_deficit", settings.ops_sustained_grid_deficit),
+            ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
+            ("ops_power_bridge_continuation", settings.ops_power_bridge_continuation),
+            ("ops_power_bridge_receipts", settings.ops_power_bridge_receipts),
+            ("ops_power_bridge_projection", settings.ops_power_bridge_projection),
+            ("ops_power_bridge_pairs", settings.ops_power_bridge_pairs),
+            ("ops_power_bridge_finish", settings.ops_power_bridge_finish),
+            ("ops_science_workfront", settings.ops_science_workfront),
+            ("ops_science_project_demand", settings.ops_science_project_demand),
+            ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
+            ("ops_early_input_capacity", settings.ops_early_input_capacity),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
+            ("ops_first_lab_arrival", settings.ops_first_lab_arrival),
+            ("ops_dedicated_science_sequential_packs", settings.ops_dedicated_science_sequential_packs),
+            ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
+            ("ops_construction_queue", settings.ops_construction_queue),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
+            ("ops_batch_intermediate_demand", settings.ops_batch_intermediate_demand),
+            ("ops_chemical_source_power", settings.ops_chemical_source_power),
+            ("ops_science_route_focus", settings.ops_science_route_focus),
+            ("ops_science_repair_budget", settings.ops_science_repair_budget),
+            ("ops_science_rate_frontier", settings.ops_science_rate_frontier),
+            ("ops_science_belt_budget", settings.ops_science_belt_budget),
+            ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
+            ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
+            ("ops_mall_cap_ownership", settings.ops_mall_cap_ownership),
+            ("ops_mall_displaced_input", settings.ops_mall_displaced_input),
+            ("ops_funded_compact_seed", settings.ops_funded_compact_seed),
+            ("ops_science_flow_trace", settings.ops_science_flow_trace),
+            ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
+            ("ops_science_feed_reprice", settings.ops_science_feed_reprice),
+            ("ops_district_relief", settings.ops_district_relief),
+            ("ops_science_feed_readback", settings.ops_science_feed_readback),
+            ("ops_steel_seed_readback", settings.ops_steel_seed_readback),
+            ("ops_finish_science_provider", settings.ops_finish_science_provider),
+            ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
             ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),
+            ("ops_paid_mall_hardware", settings.ops_paid_mall_hardware),
             ("ops_dependency_depth_reservations", settings.ops_dependency_depth_reservations),
             ("ops_per_packet_oil_precheck", settings.ops_per_packet_oil_precheck),
             ("ops_unbounded_post_plastic_extraction", settings.ops_unbounded_post_plastic_extraction),
@@ -2085,6 +2950,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         check_acceptance("start")
         _append(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **c6.snapshot()})
     previous_service_facts = None
+    previous_local_production = None
+    previous_districts = {}
+    pressure = recovery.get("grid_pressure", {}) if recovery else {}
     shared_demand_samples = []
     index = -1
     elapsed_before = recovery_wall_seconds
@@ -2139,6 +3007,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                       "research": objective.snapshot() if objective else None,
                       "elapsed_wall": elapsed_before + time.monotonic() - active_started,
                       "checkpoint_tick": tick, "extra_recipes": tuple(adapter.extra_recipes)}
+        if settings.ops_sustained_grid_deficit:
+            controller["grid_pressure"] = pressure
         if force_extend is True:
             controller["force_extend"] = True
         if settings.ops_shared_intermediate_lines:
@@ -2156,10 +3026,31 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     cached_after_extra: set[str] = set()
     cached_after_shortages: bool = False
     cached_economics: dict | None = None
+    lab_site_checked = False
 
     def observe_research(reports, facts):
+        nonlocal lab_site_checked
         research = research_observation(reports, tick=facts["tick"], surface="nauvis", force="player",
                                         requested=settings.research_target)
+        if (settings.ops_dedicated_science_lines and not measurement_only and research.get("available")
+                and not research["technology"]["target_completed"] and not lab_site_checked):
+            lab_site_checked = True
+            if hasattr(session, "reserve_belt_lab_grid"):
+                try:
+                    session.reserve_belt_lab_grid()
+                except WorkStateSignal as error:
+                    emit(f"  LAB SITE: {error}")
+        if (settings.ops_dedicated_science_lines and not measurement_only and research.get("available")
+                and hasattr(session, "owned_lab_observation")):
+            owned_labs = research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
+            if "grid" in owned_labs:
+                previous_labs = summary.get("owned_lab_grid") or {}
+                if any(previous_labs.get(key) != owned_labs.get(key) for key in ("committed", "packs")):
+                    summary.pop("lab_grid_working_sample", None)
+                summary["owned_lab_grid"] = owned_labs
+                transport = owned_labs.get("transport") or {}
+                if transport.get("researching_at_frontier") and owned_labs.get("working"):
+                    summary["lab_grid_working_sample"] = transport
         targets = objective.targets(research)
         support_board = compile_status(facts, targets, measurement) if targets else None
         service_ok = bool(support_board and all(n["condition"] == "satisfied" for n in support_board["needs"]
@@ -2169,6 +3060,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             clean=not results or results[-1].get("classification") not in {"bug", "safety"})
         summary["effective_mission"]["initial_eligibility"] = eligibility
         summary["research_acceptance"] = evidence
+        rates = evidence.get("science_sps") or {}
+        recent = rates.get("recent")
+        if recent and recent["end_tick"] - summary.get("last_sps_tick", -3600) >= 3600:
+            emit(f"  RECENT {format_sps(recent)}")
+            summary["last_sps_tick"] = recent["end_tick"]
         return research, support_board, first, eligibility, evidence
 
     def finish_research(tick, evidence):
@@ -2222,6 +3118,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             for operation_id, observation in session.observe_invocations():
                 append_journal(journal.parent / "clean-decisions.jsonl", {"event": "operation_observation", "run_id": run_id,
                         "operation_id": operation_id, "tick": facts["tick"], "outcome": observation})
+        support_board = None
         if objective:
             research, support_board, first, eligibility, evidence = observe_research(reports, facts)
             if first:
@@ -2286,10 +3183,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             break
         declare_plastic_target(session, board, declared_plastic)
         menu_started = time.monotonic()
-        stock: dict[str, int] = {}
-        for network in (facts.get("networks") or {}).values():
-            for name, count in (network.get("items") or {}).items():
-                stock[name] = stock.get(name, 0) + int(count)
+        stock = network_stock(facts)
         economics = economics_observation(economics, facts.get("networks"))
         economics["capacity"] = mall_capacity(economics, results)
         from orchestrator.operation_observation import assembler_utilization
@@ -2305,6 +3199,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             append_journal(journal, {"event": "refinery_cutover_production", "run_id": run_id, **cutover_sample})
         retirements = (session.starter_retirement_observations(facts)
                        if hasattr(session, "starter_retirement_observations") else {})
+        # A paid plan can disappear from the last failure while its ghosts still
+        # need hardware. Keep that supply path open throughout commissioning.
+        pending_foundation = any(row.get("installation", {}).get("pending")
+                                 for row in (refinery_outputs or {}).values())
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -2319,7 +3217,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               starter_retirements=retirements,
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
-                                                  if settings.ops_supply_construction_ghosts else None),
+                                                  if settings.ops_supply_construction_ghosts or pending_foundation
+                                                  or settings.ops_construction_queue else None),
+                                              construction_queue=settings.ops_construction_queue,
+                                              compact_mall_retry_available=getattr(
+                                                  session, "compact_mall_retry_available", None),
                                               imported_mall_observed=observed_imported_mall(
                                                   getattr(adapter, "manifest", None) or {}, facts, economics)),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
@@ -2330,15 +3232,17 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if objective:
             if settings.ops_dedicated_science_lines:
                 lab_receipt = next((r for r in reversed(results) if r["operation"] == "research_labs"), None)
-                if research.get("available") and not measurement_only and hasattr(session, "owned_lab_observation"):
-                    research["owned_labs"] = session.owned_lab_observation(research["technology"]["science_packs"])
+                if "owned_labs" in research:
                     # Collect the extra native inventory facts on the next observation.
                     adapter.observe_ingredient_shortages = (
-                        settings.ops_shared_intermediate_lines or research["owned_labs"]["state"] == "ready"
+                        track_feed or settings.ops_shared_intermediate_lines or settings.ops_early_input_capacity
+                        or research["owned_labs"]["state"] == "ready"
                     )
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
                                             lab_receipt=lab_receipt, research_board=support_board,
-                                            incremental_lab_history=results if settings.ops_incremental_lab_feeds else None)
+                                            incremental_lab_history=results if settings.ops_incremental_lab_feeds else None,
+                                            funded_lab_packet=getattr(session, "funded_lab_packet", None),
+                                            construction_projects=economics.get("projects"))
             else:
                 menu = add_research_options(menu, board, research, facts, objective)
         if hasattr(session, "preview_options"):
@@ -2358,7 +3262,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             if shared_inputs:
                 add_production_service_options(menu, board, facts, shared_inputs=shared_inputs)
         science_capacity_ready = (settings.ops_dedicated_science_lines and objective and support_board
-                                  and research.get("owned_labs", {}).get("state") == "ready")
+                                  and not measurement_only and (settings.ops_early_input_capacity
+                                      or research.get("owned_labs", {}).get("state") == "ready"))
         owned_science = frozenset()
         if (settings.ops_dedicated_science_lines and (settings.ops_shared_intermediate_lines or science_capacity_ready)
                 and hasattr(session, "acknowledged_science_machines")):
@@ -2381,17 +3286,113 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             from training.laya_research import add_dedicated_input_capacity, dedicated_science_options
             menu = dedicated_science_options(menu, board, facts, results, research if objective else None,
                                              measurement_only=measurement_only,
-                                             incremental_lab_feeds=settings.ops_incremental_lab_feeds)
+                                             incremental_lab_feeds=settings.ops_incremental_lab_feeds,
+                                             sequential_packs=settings.ops_dedicated_science_sequential_packs,
+                                             workfront=settings.ops_science_workfront)
+            if (settings.ops_finish_science_provider and objective and not measurement_only
+                    and research.get("available") and not research["technology"]["target_completed"]):
+                from orchestrator.science_provider_finish import options as provider_options
+                for option in provider_options(session):
+                    menu["options"].append(option)
+                    menu["needs"].append({"need_id": option["need_id"], "condition": "available",
+                                          "options": [option["option_id"]]})
+            if (settings.ops_science_feed_capacity and objective and not measurement_only
+                    and research.get("available") and not research["technology"]["target_completed"]):
+                from training.laya_research import add_feed_supplements
+                add_feed_supplements(menu, session, facts, prior_facts, results)
             if science_capacity_ready:
-                add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science)
+                add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science,
+                                             require_working=research.get("owned_labs", {}).get("state") != "ready")
+            if (settings.ops_science_rate_frontier and objective and support_board and not measurement_only
+                    and objective.state.get("available") and research.get("available")
+                    and not research["technology"]["target_completed"]):
+                from training.laya_science_frontier import add_rate_frontier
+                add_rate_frontier(menu, support_board, facts, prior_facts, session.science_row_census(),
+                                  objective.state)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
-        if settings.ops_hard_filter_terminal_extension_block:
-            menu = apply_terminal_extension_filter(menu, enabled=True, emit=emit)
+        observe_site = getattr(session, "blocked_site_revision", None)
+        projects = economics.get("projects") or {}
+        apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site,
+                               mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None)
+        add_producing_retry_facts(menu, results, facts["tick"])
+        if settings.ops_construction_queue:
+            prioritize_orders(menu, economics, facts.get("recipes"), facts.get("machines"))
+        menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
-        compact = compact_status(board)
+        packets = construction_packets(menu, results, economics, science_project_demand=(
+            settings.ops_science_project_demand and objective is not None and not measurement_only
+            and research.get("available") is True and research["technology"]["target_completed"] is False))
+        local = {}
+        bridge_survey = None
+        mall_trace = None
+        observe_ghosts = None
+        read_observation = getattr(adapter, "_read_observation", None)
+        if (getattr(adapter, "runtime", None) == "disposable_saved_world" and callable(read_observation)
+                and (facts.get("surface"), facts.get("force")) == ("nauvis", "player")):
+            from orchestrator.foundation_capacity import production_survey
+
+            surface, force = facts["surface"], facts["force"]
+            native_items = LOCAL_SUPPLY_ITEMS.union(*(packet_supply_items(packet) for packet in packets.values()))
+            native_items |= {machine["recipe"] for machine in facts.get("machines") or ()
+                             if machine.get("recipe") and machine.get("status") in STATUS_BUCKETS["power"]}
+            pending_power = (bridge_waits(results, surface, force) if settings.ops_power_bridge_continuation else {})
+            arm_targets = bridge_arm_targets(pending_power) if settings.ops_power_bridge_pairs else {}
+            sample = production_survey(read_observation, surface, force, native_items,
+                                       remote_power=settings.ops_remote_power_consumers,
+                                       bridge_targets=tuple(pending_power), mall_cells=economics.get("cells"),
+                                       **({"bridge_arms": tuple(arm_targets.values())} if arm_targets else {}))
+            mall_trace = mall_inputs.diagnose(sample, economics.get("cells"), economics.get("loans"))
+            if economics.get("slots") is not None:
+                economics["slots"] = {**economics["slots"], "input_trace": mall_trace}
+            local = local_production(sample, previous_local_production)
+            if pending_power and sample:
+                local["stranded_bridges"] = stranded_bridges(sample, pending_power, arm_targets=arm_targets)
+            if pending_power:
+                # Journal the native joins even when no option qualified. Network IDs for
+                # matching poles and loads need not equal the flow grid key in the board.
+                bridge_survey = {
+                    "targets": [{"anchor": list(point), "prefix": r["details"]["submitted_plan_sha256"],
+                                 "ack_tick": r["details"].get("bridge_ack_tick")} for point, r in pending_power.items()],
+                    "tick": (sample or {}).get("tick"),
+                    "anchors": (sample.get("bridge_anchors") or []) if sample else None,
+                    "loads": (sample.get("bridge_loads") or []) if sample else None,
+                    "eligible_grids": sorted(local.get("stranded_bridges", {})) if sample else None,
+                }
+                if arm_targets:
+                    bridge_survey["arm_targets"] = [{"anchor": list(k), "arm": list(v)} for k, v in arm_targets.items()]
+                    bridge_survey["machine_pairs"] = (sample.get("bridge_pairs") or []) if sample else None
+            if settings.ops_remote_power_consumers and sample:
+                local["remote_consumers"] = sample.get("remote_consumers") or []
+            if sample and (not previous_local_production or sample["tick"] != previous_local_production["tick"]):
+                previous_local_production = sample
+            if hasattr(session, "client"):
+                observe_ghosts = lambda targets: observe_packet_ghosts(session.client, surface, force, targets)
+        if settings.ops_sustained_grid_deficit:
+            pressure = grid_pressure(local, pressure)
+            local["grids"] = {key: {**grid, "brownout": pressure.get(key, {"sustained": False})}
+                              for key, grid in (local.get("grids") or {}).items()}
+        add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
+        # The survey's recipe scope includes suppliers named by the completed menu.
+        add_power_options(menu, board, local, results, stock, facts["tick"])
+        if local:
+            apply_measured_delivery(board, local)
+            if support_board:
+                apply_measured_delivery(support_board, local)
+        compact = compact_status(board, physical=physical_supply(
+            (support_board or board) if objective else board, local, refinery_outputs, include_machines=False,
+        ))
+        if settings.ops_district_relief and objective and not measurement_only:
+            from training.laya_expansion_relief import add_expansion_relief
+            previous_districts = add_expansion_relief(
+                menu, compact, previous_districts, episode_id=getattr(session, "episode_id", None),
+                tick=facts["tick"], projects=projects,
+            )
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
-        guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
+        scopes = list(phase["scopes"])
+        if settings.ops_construction_queue:
+            scopes.append("mission.construction_queue")
+        guidance = load_guideline_context(ROOT, scopes, catalog=catalog, max_rules=32)
         # The brief comes first and has its room reserved; the doc rules fill what is left.
         shown = {g["rule_id"] for g in guidance["guidelines"]}
         told = brief(results, board, phase, summary.get("phase_ticks", {}), samples[0][0], shown,
@@ -2447,6 +3448,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             collector = session.platform_collector_observation()
             add_platform_collector_options(menu, collector, results)
             state["observation_digest"]["platform_collector"] = summary["platform_collector"] = collector
+        # Later builders add options that were absent from packet and extension assembly.
+        # Apply the same retry facts to those families without re-surveying earlier options.
+        apply_site_retry_facts({"options": [o for o in menu["options"] if o["family"] in {
+            *POWER_OPERATIONS, "rocket_feed", "platform_starter_launch", "platform_collector",
+        }]}, results, facts["tick"], stock, projects, observe_site)
         loop_timing.record("menu", menu_started)
         if process_trace is None:
             choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)
@@ -2459,12 +3465,20 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
              f"p={choice['probability']:.3f} rules={','.join(sorted(set(choice['rules'])))}: {chosen['summary']}")
         status = _status_line(compact)
         emit(f"  STATUS: {status}")
+        if mall_trace and (line := mall_inputs.summary(mall_trace)):
+            emit(f"  {line}")
         record = {"run_id": run_id, "event": "decision", "index": index, "tick": facts["tick"],
                   "phase": phase["phase_id"], "choice": {k: choice[k] for k in ("option_id", "need_id", "probability")},
                   "summary": chosen["summary"], "operation_preview": chosen.get("operation_preview"),
                   "extension_search": chosen.get("extension_search"),
-                  "refinery_output": chosen.get("refinery_output")}
+                  "refinery_output": chosen.get("refinery_output"),
+                  **({"params": chosen["params"]} if "steel_site" in (chosen.get("params") or {}) else {})}
         append_journal(journal, record)
+        # Observe the owned seed at the chosen operation, outside scoring and the C6 measurement window.
+        steel_sample = None
+        if steel_monitor is not None and (facts.get("surface"), facts.get("force")) == ("nauvis", "player"):
+            steel_sample, elapsed = loop_timing.measure("observation", steel_monitor.sample, session, facts["tick"])
+            observation_seconds += elapsed
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
             if c6.explicit_choice(chosen):
@@ -2505,6 +3519,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 summary["failures"] += 1
         operation_seconds = loop_timing.record(operation_span, operation_started)
         result["tick"] = facts["tick"]
+        result["option_id"] = chosen["option_id"]
+        result["product"] = chosen.get("product")
         result["need_id"] = chosen["need_id"]  # per-need no-progress facts
         if result.get("code") == "material_shortage":  # What was in stock when it failed, to see change later.
             result["stock_at"] = {item: stock.get(item, 0) for item in ((result.get("details") or {}).get("required") or {})}
@@ -2539,11 +3555,30 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             post_batches = None
             post_network = None
             cached_economics = None
+        if (result["product"] is not None and isinstance(facts.get("production"), Mapping)
+                and isinstance(after.get("production"), Mapping)):
+            product = result["product"]
+            delta = int(after["production"].get(product, 0)) - int(facts["production"].get(product, 0))
+            if delta >= 0:
+                result["product_delta"] = delta
+        if site_refusal(result) or typed_fault(result) or deterministic_deferral_cause(result) is not None:
+            after_projects = (cached_economics or {}).get("projects")
+            result["site_retry_observation"] = site_retry_observation(
+                result, network_stock(after), projects if after_projects is None else after_projects, observe_site,
+            )
         substituted = result.get("substituted_operation") or {}
         emit(f"  OUTCOME: {'ok' if result.get('ok') else result.get('code')}"
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else "")
              + (f" [hidden {substituted.get('family')} {substituted.get('target')} via {substituted.get('gate')}]"
                 if substituted else ""))
+        # Keep post-selection diagnostics out of policy inputs, progress counters and checkpoint state.
+        feed_sample = None
+        if feed_monitor is not None:
+            try:
+                feed_sample, elapsed = loop_timing.measure("observation", feed_monitor.sample, session, result, after["tick"])
+                observation_seconds += elapsed
+            except Exception as error:  # A diagnostic must never abort a completed operation or prompt a retry.
+                feed_sample = {"state": "unknown", "reason": type(error).__name__, "delivery": "unknown"}
         # Keep the scorer's menu inputs with its distribution for offline replay.
         choice_distribution = choice.get("distribution")
         choice_record = {k: v for k, v in choice.items() if k != "distribution"}
@@ -2552,15 +3587,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                          run_id=run_id, index=index, tick=facts["tick"], phase=phase["phase_id"],
                          state=state, needs=menu.get("needs"), goal_reserve=menu.get("goal_reserve"),
                          options=[{k: o.get(k) for k in ("option_id", "family", "need_id", "product",
-                                                                      "params", "features", "bill", "bill_owner", "operation_preview", "extension_search",
+                                                                      "params", "features", "bill", "bill_owner", "construction_packet",
+                                                                      "operation_preview", "extension_search",
                                                                       "refinery_output",
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill",
                                                                       "draws", "power", "slot", "next_slot")} for o in menu["options"]],
                          distribution=choice_distribution, choice=choice_record,
+                         **({"steel_seed_readback": steel_sample} if steel_sample is not None else {}),
+                         **({"bridge_survey": bridge_survey} if bridge_survey is not None else {}),
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
                                   # Boundary facts (orchestrator.operation_session.boundary_facts) only when present.
                                   **{k: result[k] for k in BOUNDARY_FACT_FIELDS if k in result},
+                                  **{k: result[k] for k in ("site_retry_observation", "product_delta") if k in result},
                                   **({'configuration_receipt': {
                                       k: result[k] for k in ('submitted', 'submission_attempted', 'verified',
                                                             'observed', 'error') if k in result}}
@@ -2568,6 +3607,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   **({'reconciliation_receipt': {
                                       k: result[k] for k in ('attempted', 'configuration_changed', 'observed', 'error')
                                       if k in result}} if chosen['family'] == 'reconcile_mall_loan' else {}),
+                                  **({"feed_readback": feed_sample} if feed_sample is not None else {}),
                                   "ticks": after["tick"] - facts["tick"], "material_transactions": after_transactions,
                                   "typed_outcome": normalize(result, chosen["family"]),
                                   "timing": {"policy_wall_seconds": policy_seconds,
@@ -2591,6 +3631,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                     "production_service": summary.get("production_service"), "board": compact, "brief": state["brief"], "choice": {**choice_record, "summary": chosen["summary"]},
                                     "menu": {o["option_id"]: o["summary"] for o in menu["options"]},
                                     "mall_utilization": summary["mall_utilization"],
+                                    "mall_inputs": mall_trace,
                                     "decision_timing": summary["decision_timing"],
                                     "decisions": index + 1, "failures": summary["failures"],
                                     "authority": policy.authority})
@@ -2654,6 +3695,15 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                             "owned_batch": advancing, "installed": delivered, "network": extended, "ladder": climbed}
         if settings.ops_dedicated_science_lines:
             progress_signals["pack_commissioned"] = dedicated_pack_commissioned(result, results[:-1])
+        track_arrivals = objective and settings.ops_dedicated_science_lines and settings.ops_first_lab_arrival
+        if track_arrivals:
+            seen = stall.setdefault("lab_arrivals", {})
+            arrivals = first_lab_arrivals(research, objective, seen)
+            if arrivals:
+                # Do not credit time spent in a long operation after this survey.
+                stall["tick"] = research["owned_labs"]["transport"]["frontier"]["tick"]
+                stall["last_reset"] = {"tick": stall["tick"], "reasons": ["first_lab_arrival"],
+                                       "material_obligations": []}
         research_completed = None
         if (objective and stall["tick"] is not None and after["tick"] - stall["tick"] >= STALL_TICKS
                 and not any(progress_signals.values())):
@@ -2662,7 +3712,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             reports = collect_research_reports(session.bridge, surface="nauvis", force="player",
                                                requested=settings.research_target)
             after = cached_after_facts = query()
-            _, _, _, _, evidence = observe_research(reports, after)
+            fresh, _, _, _, evidence = observe_research(reports, after)
+            if track_arrivals:
+                progress_signals["first_lab_arrival"] = bool(first_lab_arrivals(fresh, objective, seen))
             progress_signals["research_units"] = evidence["progressed"]
             if evidence["earned"]:
                 research_completed = evidence
@@ -2675,6 +3727,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   "material_obligations": finite_credits}
         summary["progress_guard"] = {"last_reset": stall.get("last_reset"), "observed_tick": after["tick"],
                                      "stall_after_ticks": STALL_TICKS, "remaining_shortages": short}
+        if track_arrivals:
+            summary["progress_guard"]["lab_arrivals"] = dict(seen)
         if research_completed is not None:
             finish_research(after["tick"], research_completed)
             break
@@ -2713,6 +3767,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     summary["faults"] = operation_faults(results)
     summary.update(summarize_records(records))
     _append(journal, {"run_id": run_id, "event": "summary", **summary})
+    if objective:
+        rates = objective.state.get("science_sps") or {}
+        emit(f"RUN {format_sps(rates.get('run'))}")
+        if rates.get("long"):
+            emit(f"LONG {format_sps(rates['long'])}")
     emit(f"SUMMARY: stop={summary['stop']} decisions={summary['decisions']} failures={summary['failures']} "
          f"{milestone_report.text(summary.get('milestones'))} "
          f"proxy_phases={','.join(reached) or 'none'} latch_accepted={','.join(summary.get('accepted', [])) or 'none'} "

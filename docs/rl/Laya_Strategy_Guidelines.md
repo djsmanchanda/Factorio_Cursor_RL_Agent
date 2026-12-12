@@ -35,6 +35,18 @@ Apply these to the current objective, measured bottleneck, accessible stock,
 outstanding bills and relevant work already advancing. Missing facts stay
 unknown; a rule's presence does not prove the runner can observe its inputs.
 
+An iron or copper `extend` can remain available after the plate and ore goals
+are satisfied. Its `smelter_only` and `refinery_growth_target` facts mean the
+connected drill rate exceeds the installed furnace tier or the district has an
+unfinished refinery packet. A dedicated feedstock can also name the foundation
+extension it needs when the trunk lacks capacity for its reservation.
+
+For the optional district-relief experiment, distinguish a low aggregate outlet
+rate from pressure on a specific furnace bank. Repeated full outputs in that
+bank while its production need is met are not evidence that adding furnaces
+will resolve the delivery shortfall. Nominal smelting gain on current ore and
+actual delivery to a particular consumer are separate facts.
+
 | Rule | Preference |
 | --- | --- |
 | `mission.phase-goals-first` | Prefer actions that close current goal gaps or unblock them; preserve useful parallel progress. |
@@ -105,6 +117,7 @@ identifies inherited decisions and missing observations.
 | `mission.ops-starter` | In the current ops adapter, establish a plate's direct starter before its foundation. |
 | `mission.ops-starters-before-foundations` | Prefer finishing iron, copper and stone starters before foundations consume their reserved drills. |
 | `mission.ops-foundation` | Prefer a mine and six-furnace foundation after its plate starter produces; reconcile the same transaction on retries. |
+| `mission.ops-construction-queue` | Give missing construction parts and their precursors highest mall priority until the entire remaining bill is covered. Lower the priority of duplicate orders already being filled and requests waiting on an offered prerequisite. |
 | `mission.ops-extend` | Extend an open refinery in place by one six-furnace module, with its mine, while its plate is still short. |
 | `mission.ops-retire-starter` | Retire a starter only after its replacement delivers plates; recover entities and contents with bots. |
 | `mission.ops-mall-slots` | Prefer gear, cable and circuit producers, then belt capacity, before foundations; preserve their construction budget. |
@@ -114,7 +127,7 @@ identifies inherited decisions and missing observations.
 | `mission.ops-shortage` | Reconcile current material shortfalls and produce missing items before retrying the blocked transaction. |
 | `mission.ops-grow-feedstock` | Add a gear or cable producer when every existing one runs flat out while other mall cells starve for its output. |
 | `mission.ops-one-batch` | Let a feasible mall batch finish; interrupt when its inputs cannot arrive or its lender blocks a more urgent dependency. |
-| `mission.ops-no-blind-retry` | Retry a material-blocked transaction after its required stock or allocation changes; reuse its existing plan. |
+| `mission.ops-no-blind-retry` | Prefer a funded packet with verified inputs. Reuse its existing plan, and defer unchanged material or site failures until their funding or layout changes. Give a recently confirmed producer time to deliver before retrying the same request. |
 | `mission.ops-wait` | While relevant bots or coverage are advancing, wait or serve independent work. |
 | `mission.ops-retry-after-wait` | Retry a construction or coverage wait after observation shows progress or its retry horizon expires. |
 
@@ -172,14 +185,42 @@ If the ore survey leaves no medium-pole anchor for a mine-side smelter, one
 funded perimeter substation may cover the furnace and both inserters from
 ore-clear ground. Use ordinary relay poles to reach that terminal when needed.
 
-Dedicated lab construction starts once all required pack outlets have been
-verified. When labs are idle, inspect their feeds. Add capacity when all labs
-are working and measured demand calls for more. With inherited labs and no
-owned belt-fed row, the first owned lab establishes the new feed. Pack crafts,
-pack consumption and completed research remain separate observations.
+Dedicated research reserves a central 3 × 3 lab grid and six two-lane
+approaches at the opening observation. The first funded bill can build just
+the intake lab and the active feeds. Opposing feeders put red and purple on
+the first belt and green and blue on the second. The unbuilt feeders and
+lab positions stay available as the factory grows. Funded `research_labs`
+choices can extend the intact grid toward its reserved capacity once the
+required feeds are verified. The native readback reports lane contents and
+research activity at the furthest installed lab. Force-scoped production and
+consumption deltas still determine the research milestones.
+
+The optional [rate frontier](laya_variants/ops-science-rate-frontier.json)
+keeps sequential pack commissioning and makes individual inputs of later
+packs selectable once an owned pack row has crafted. For example, a rail
+row can compete with work on blue science. The demand board expands the
+current packs/s goal through the observed recipes, including shared inputs
+and multi-item yields. The menu distinguishes new work, reconciliation and
+one-machine growth. Nominal capacity describes the observed tier at full
+speed. Verify production and lab consumption in SPS before attributing a
+gain to any build.
 
 Select the [dedicated science variant](laya_variants/ops-dedicated-science-lines.json)
 in a fresh disposable runner.
+
+Two default-off candidates each change one factor of the
+[incremental lab feed variant](laya_variants/ops-dedicated-science-incremental-lab-feeds.json).
+[Sequential packs](laya_variants/ops-dedicated-science-sequential-packs.json)
+opens only the first unfinished pack chain in red, green, blue, purple order.
+The incremental-feed variants expose each verified outlet as soon as it is
+available. Blue fills green's reserved second lane and purple fills red's.
+The default dedicated arm offers its first bill once every required outlet
+is available. Checkpoint continuation retains the existing site and routes.
+[Shared feedstocks](laya_variants/ops-shared-science-feedstocks.json) lets a new
+solid feedstock consumer tap an owned, verified source of the same item. An
+inserter beside the source outlet lifts onto the consumer's own belt, leaving
+the parent's straight outlet to its first consumer. An ore drill keeps one free
+side for depletion repair. With no legal tap, a fresh source is sited as before.
 
 ## Mall utilization experiments
 
@@ -191,3 +232,16 @@ goal completion when assessing them; a stocked producer being gated off is
 not itself a reason to manufacture more. Status samples describe observed
 idleness, not measured working-time utilization. Broader lender eligibility
 and parallel cell-kit planning remain separate work.
+
+### MP4 expansion experiments (default off)
+
+Distinguish a local missing connection from insufficient generation. Ignore short
+roboport startup bursts when budgeting generation: require repeated, time-spanning
+shortfall on the affected network. A full output with a dry downstream consumer is
+first a delivery problem. Check local hookups for the whole chemical cell, including
+its output inserter, before committing the routed footprint. Funding a mall cell
+is not permission to install it: prefer other work while the same request is
+blocked by an unchanged full bank. In the bounded parallel experiment, one installed or
+constructing final row can await its first craft while another pack starts; neither
+becomes a lab source until physically verified. See the isolated settings and
+acceptance checks in [the variants index](laya_variants/README.md#mp4-planner-diagnostics--2026-12-12-not-adopted).

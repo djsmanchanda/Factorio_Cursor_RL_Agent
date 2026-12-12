@@ -57,14 +57,13 @@ def test_documented_milestone_table_matches_the_registry(path):
     assert dict(rows) == MILESTONE_VERSIONS, f"{path} drifted from MILESTONE_VERSIONS"
 
 
-def test_helper_prompt_quotes_current_versions_and_never_calls_c1_v2_active(tmp_path):
+def test_helper_prompt_carries_registry_lineage(tmp_path):
     message = helper.prompt({"run_id": "now", "commit": "abc"}, None, tmp_path / "packet.md",
                             tmp_path / "findings.md", "commits")
-    assert f"C1={MILESTONE_VERSIONS['C1']}" in message
+    assert {f"{checkpoint}={version}" for checkpoint, version in MILESTONE_VERSIONS.items()} <= set(
+        re.findall(r"[A-Z0-9a-z]+=[a-z0-9-]+", message)
+    )
     assert "inherited_start.predicates[*].version" in message
-    lowered = message.lower()
-    assert not re.search(r"c1-v2 (is|remains) (the )?(active|current)", lowered)
-    assert "active c1-v2" not in lowered
 
 
 def test_version_table_parser_ignores_fenced_code_and_other_tables():

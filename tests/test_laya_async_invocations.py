@@ -1,12 +1,13 @@
 # Path: tests/test_laya_async_invocations.py | Purpose: Exercise selected-operation evidence across decisions and reopening.
-import json
 import copy
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from orchestrator.operation_invocations import Invocations
 from orchestrator.operation_session import DeterministicSession, receipt
+from tests.support.laya_workflow import PLAN
 from training.laya_guided_policy import GuidedPolicy
 from training.laya_ops_runner import run
 from training.laya_operation_outcome import summarize_records
@@ -22,10 +23,6 @@ class FakeWorld:
                 "ports": [], "resources": [], "recipes": {}}
     def advance(self, ticks):
         self.tick += ticks
-
-PLAN = {'surface': 'nauvis', 'force': 'player', 'atomic': True, 'phases': [{'name': 'p', 'actions': [
-    {'action_type': 'place_ghost', 'entity': 'transport-belt', 'position': {'x': 10, 'y': 10}}]}]}
-
 
 def session(tmp_path, plan=PLAN):
     s = DeterministicSession.__new__(DeterministicSession)
@@ -109,6 +106,71 @@ def test_selected_record_excludes_maintenance_and_unrelated_submissions(tmp_path
     record = json.loads((s.invocations.directory / (result['operation_id'] + '.json')).read_text())
     assert len(calls) == 3
     assert [entry['plan'] for entry in record['submissions']] == [PLAN]
+
+
+def test_lab_route_search_limit_reopens_exact_first_search(tmp_path, monkeypatch):
+    check_route_capture(tmp_path, monkeypatch, "research_labs")
+
+
+def check_route_capture(tmp_path, monkeypatch, operation):
+    from orchestrator import belt_route_evidence, live_base, operation_facts, stage_transport
+    from planners import belt_bridge
+    from planners.transport_occupancy import Occupant, OccupantIdentity, RouteOccupancy
+
+    s, submissions = session(tmp_path)
+    surveyed = (
+        Occupant("entity_ghost", frozenset({(2, 5)}), "underground-belt", "east", "output"),
+        Occupant("terrain", frozenset({(3, 5), (5, 6)}), name="water"),
+        Occupant("district_reservation", frozenset({(5, 6)}),
+                 identity=OccupantIdentity("another-row", "outlet"), allowed_entities=frozenset({"transport-belt"})),
+    )
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
+                        lambda *_: SimpleNamespace(occupancy=RouteOccupancy(surveyed)))
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda *_: 5)
+    actual_search = belt_bridge.plan_belt_route
+    searches = []
+
+    def observe_search(source, destination, *, occupancy, **parameters):
+        assert not operation_facts.enabled()
+        searches.append((source, destination, occupancy, parameters))
+        return actual_search(source, destination, occupancy=occupancy, **parameters)
+
+    monkeypatch.setattr(belt_bridge, "plan_belt_route", observe_search)
+    s._operations = lambda: {operation: lambda: stage_transport.plan_new_belt_link(
+        s.client, "nauvis", source=(0.5, 0.5), source_heading="east", destination=(8.5, 4.5), heading="south",
+        owner="lab-feed", reserved_plan={"phases": [{"actions": [
+            {"action_type": "place_ghost", "entity": "transport-belt", "direction": "east",
+             "position": {"x": 4.5, "y": 6.5}},
+        ]}]}, reserved_tiles={(5, 6), (6, 6)}, max_search_nodes=1,
+        allow_source_turn=True, allow_destination_turn=True,
+    )}
+
+    result = s.run(operation)
+    assert result["code"] == "dedicated_belt_route_wait"
+    assert result["details"] == {"source": [0.5, 0.5], "destination": [8.5, 4.5]}
+    assert [params["allow_source_turn"] for _, _, _, params in searches] == [False, True]
+    assert submissions == []
+    record = json.loads((s.invocations.directory / (result["operation_id"] + ".json")).read_text())
+    assert record["finished"] and record["submissions"] == []
+    fact, = record["facts"]
+    source, destination, occupancy, parameters = searches[0]
+    assert fact["kind"] == belt_route_evidence.SEARCH_LIMIT_FACT
+    assert (fact["surface"], fact["attempt"], fact["source"], fact["destination"]) == (
+        "nauvis", 1, list(source), list(destination),
+    )
+    assert fact["parameters"] == {**parameters, "fresh_route_bounds": list(parameters["fresh_route_bounds"])}
+    assert belt_route_evidence.decode_occupancy(fact) == occupancy
+    assert (failure := belt_route_evidence.replay_search_limit(fact)).reason == "search_limit"
+    assert failure.detail == fact["detail"]
+
+    monkeypatch.setattr(belt_route_evidence, "_MAX_COMPRESSED_BYTES", 16)
+    retry = s.run(operation)
+    assert retry["code"] == result["code"] and len(searches) == 4 and submissions == []
+    retry_record = json.loads((s.invocations.directory / (retry["operation_id"] + ".json")).read_text())
+    limited, = retry_record["facts"]
+    assert limited["capture"] == "over_limit" and "occupancy_zlib_base64" not in limited
+    with pytest.raises(ValueError, match="Exact belt route evidence is unavailable"):
+        belt_route_evidence.replay_search_limit(limited)
 
 
 @pytest.mark.parametrize('mixed', [False, True])

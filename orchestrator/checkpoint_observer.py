@@ -382,6 +382,19 @@ class LiveCheckpointObservationAdapter:
         for evidence in result.values():
             if evidence["output_count"] is not None and evidence["output_count"] > 0:
                 evidence["producing"] = True
+        from orchestrator.foundation_capacity import capacity_observations, committed_refinery
+
+        states = {recipe: state for name, recipe, _ in self._STARTERS
+                  if (district := (districts or {}).get(recipe)) is not None
+                  and result[name]["machine_count"] == district.replacement_furnaces
+                  and (state := committed_refinery(district)) is not None}
+        capacity = capacity_observations(client, self.surface, self.force, states)
+        for name, recipe, _ in self._STARTERS:
+            district = (districts or {}).get(recipe)
+            target = (district.refinery_growth_target if district else None) or capacity.get(recipe, {}).get(
+                "smelter_only_target")
+            if target:
+                result[name]["smelter_growth_target"] = target
         return result
 
     def observe(

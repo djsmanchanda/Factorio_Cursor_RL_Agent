@@ -1,8 +1,9 @@
-# Path: tests/test_reservation_stock_smoke.py | Purpose: Keep the highest-value material-reservation and stock-gate invariants in the per-change fast gate while their full policy breadth runs as `deterministic_policy`.
+# Path: tests/test_reservation_stock_smoke.py | Purpose: Verify reservation liveness and real-stock funding at the construction boundary.
 
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -289,3 +290,26 @@ def test_live_reserve_lifts_its_stock_gate_after_an_assembler_three_producer(
 
     assert gated.gate_target is not None and not gated.fill_chest
     assert lifted.gate_target is None and lifted.fill_chest
+
+
+def test_additive_ghosts_cannot_bypass_another_projects_reserve(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    ledger = _ledger(tmp_path)
+    stock = {"medium-electric-pole": 2}
+    ledger.declare("steel-seed", stock, stock, priority=100)
+    monkeypatch.setattr(construction_coverage, "active_material_ledger", lambda: ledger)
+    monkeypatch.setattr(construction_coverage.live_base, "transferable_items", lambda *_a: stock)
+    monkeypatch.setattr(construction_coverage, "_reservation_supply_estimates", lambda *_a: ({}, {}))
+    monkeypatch.setattr(construction_coverage, "clear_plan_clutter", lambda *_a: None)
+    bridge = SimpleNamespace(build_layout=lambda *_a: pytest.fail("reserved poles were exposed to bots"))
+    plan = {"phases": [{"actions": [{
+        "action_type": "place_ghost", "entity": "medium-electric-pole",
+        "position": {"x": 10.5, "y": 0.5},
+    }]}]}
+
+    with pytest.raises(MaterialShortage):
+        construction_coverage._submit(
+            object(), bridge, "nauvis", plan, "foundation", lambda _m: None,
+            allow_unfunded_ghosts=True,
+        )

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field, replace
 from typing import Mapping
 
@@ -61,6 +62,10 @@ class MallBootstrapLoan:
     proposed: bool = field(default=False, compare=False)
     machine_unit: int | None = field(default=None, compare=False)
     requester_unit: int | None = field(default=None, compare=False)
+    # Only for the interval from donor selection to the first configuration, never a durable tag.
+    proposed_outlet: tuple[int, ...] | None = field(default=None, compare=False)
+    # A reference to a guarded submission, never a stock target or a prerequisite credit.
+    donor_receipt: str | None = None
 
     @property
     def live_group(self) -> str:
@@ -98,6 +103,7 @@ class MallBootstrapLoan:
             f"{self.step_recipe}:{self.step_target_count}:"
             f"{self.step_baseline_finished}:{self.step_required_crafts}:"
             f"{self.step_minimum_crafts}:{completed}"
+            + (f"~g{self.donor_receipt}" if self.donor_receipt else "")
         )
 
     def starting_step(
@@ -199,6 +205,11 @@ def parse_bootstrap_loan_group(
             raw_step_target, raw_baseline, raw_required, raw_minimum,
             raw_completed,
         ) = fields
+        # Keep the executor's exact v4 colon fields: it stamps the craft baseline
+        # atomically. A receipt suffix belongs to the loan, not its changing step.
+        raw_completed, sep, receipt = raw_completed.partition("~g")
+        if "~g" in ":".join(fields[:-1]) or (sep and not re.fullmatch(r"[0-9a-f]{32}\.(?:0|[1-9][0-9]{0,7})", receipt)):
+            return None
     else:
         return None
     try:
@@ -353,7 +364,7 @@ def bootstrap_external_shortages(
     )
 
 
-def bootstrap_loan_rows_lua(*, include_health: bool = False) -> str:
+def bootstrap_loan_rows_lua(*, include_health: bool = False, require_sections: bool = False) -> str:
     """Survey requester loan records into ``loans`` in the Lua scope ``s,f``."""
     status_names = ""
     health = ""
@@ -382,7 +393,8 @@ def bootstrap_loan_rows_lua(*, include_health: bool = False) -> str:
         "local loans={};local prefix='" + _LOAN_PREFIX + "';"
         "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
         "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
-        "if ok and sections then for _,section in pairs(sections.sections) do "
+        + ("if not ok or not sections then return rcon.print('{}') end;" if require_sections else "")
+        + "if ok and sections then for _,section in pairs(sections.sections) do "
         "local g=section.group or '';if string.sub(g,1,#prefix)==prefix then "
         "local slot=section.get_slot(1);"
         "local ls" + (",lst,lp" if include_health else "") + "=machine_at(c.position.x-3,c.position.y);"
@@ -415,6 +427,9 @@ def parse_bootstrap_loan_record(record: str) -> MallBootstrapLoan | None:
     right = _parse_loan_side(right_state)
     parsed = parse_bootstrap_loan_group(group)
     if parsed is None:
+        if group.startswith(_LOAN_V4_PREFIX) and "~g" in group:
+            # An unreadable durable marker cannot make its cell available to a new loan.
+            raise ValueError("Malformed mall donor receipt")
         return None
     (
         original, target, count, spare, side, step, step_target, baseline,
@@ -440,6 +455,7 @@ def parse_bootstrap_loan_record(record: str) -> MallBootstrapLoan | None:
         machine_name=machine,
         releasing=releasing,
         observed_group=group,
+        donor_receipt=(group.partition("~g")[2] or None) if group.startswith(_LOAN_V4_PREFIX) else None,
         machine_unit=unit,
         requester_unit=int(parts[6]) if len(parts) > 6 and parts[6].isdigit() else None,
     )

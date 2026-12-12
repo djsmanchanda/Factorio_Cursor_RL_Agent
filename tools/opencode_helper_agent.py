@@ -18,7 +18,7 @@ from tools.run_log_format import is_run_end_line
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA_ROOT = Path.home() / ".local/share/factorio-rl/opencode_helper"
 DEFAULT_REPORT_ROOT = REPO_ROOT / "docs/deterministic/opencode_helper_runs"
-DEFAULT_MODEL = "opencode-go/muse-spark-1.3-contributor"
+DEFAULT_MODEL = "opencode/muse-ember-1.1-free"
 
 
 @dataclass(frozen=True)

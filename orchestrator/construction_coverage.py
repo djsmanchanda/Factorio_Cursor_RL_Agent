@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import heapq
+import json
 import math
 import time
 from collections import Counter
@@ -88,6 +89,7 @@ _ROBOPORT_SERVICE_AREAS = {
     "logistic": (_ROBOPORT_LOGISTIC_RADIUS, True),
 }
 _POWER_BRIDGE_SETTLE_SECONDS = 3.0
+_POWER_BRIDGE_PREFIX_PHASE = "power_bridge_prefix"
 _PENDING_POWER_BRIDGES: dict[tuple[str, str], float] = {}
 # Run-scoped evidence that a bot-built coverage chain moved toward its target.
 # Counting only the total ghost count misses this: one completed roboport is
@@ -174,6 +176,22 @@ class StuckError(WorkStateSignal):
             message, code=code, classification=classification,
             state=state, details=details,
         )
+
+
+def infrastructure_collision_details(plan, surface, force, blockers):
+    """Keep the failed placement and any separately observed obstruction distinct."""
+    positions = [b.get("blocker_position") or b.get("position") for b in blockers[:3]]
+    positions = [p for p in positions if p and "x" in p and "y" in p]
+    return {
+        "plan": plan, "surface": surface, "force": force,
+        "phase": blockers[0].get("phase"),
+        "blocking_count": len(blockers), "blockers": blockers[:3],
+        "blocker_positions": positions,
+        **({"site_bounds": [
+            [math.floor(min(p[axis] for p in positions)) - 1 for axis in ("x", "y")],
+            [math.ceil(max(p[axis] for p in positions)) + 2 for axis in ("x", "y")],
+        ]} if positions else {}),
+    }
 
 
 def _ghost_materials(plan: dict) -> dict[str, int]:
@@ -514,7 +532,8 @@ def assert_affordable(
     emit: Callable[[str], None], reserve_project: bool = False,
     reservation_claimants: Sequence[str] = (),
     reservation_priority: int = 50,
-    *, after_removals: bool = False,
+    *, after_removals: bool = False, preview_submission: bool = False,
+    guarded_episode: str | None = None,
 ) -> None:
     """Refuse to place ghosts the base cannot pay for.
 
@@ -525,16 +544,36 @@ def assert_affordable(
     a decision about what to make next.
 
     ``reservation_priority`` lets an upstream construction capability retain
-    finite stock ahead of downstream or concurrent projects.
+    finite stock ahead of downstream or concurrent projects. ``preview_submission``
+    tests the same declaration on a private ledger, including the installed case.
+    ``guarded_episode`` admits a new, exact bill only if normal allocation
+    would preserve other active owners' holds on the items being spent.
+    Repeat the guard on actual submission: stock can change since preview.
     """
+    if guarded_episode is not None and not (preview_submission or reserve_project):
+        raise ValueError("hold protection requires an exact project declaration")
+    if preview_submission and reserve_project:
+        raise ValueError("a projected submission cannot acquire a reservation")
+    ledger = active_material_ledger()
     # Replaying an owned plan owes only placements that do not yet exist. Charging its original
     # full bill again after bots consumed it can manufacture a second copy of every installed part.
     required = (live_base.plan_construction_status(
         client, surface, force, plan, **({"after_removals": True} if after_removals else {}),
     )["remaining"]
                 if hasattr(client, "command") else _ghost_materials(plan))
+    if guarded_episode is not None and (
+        not guarded_episode or ledger is None or ledger.project_is_active(name)
+        or (ledger.episode_id, ledger.surface, ledger.force) != (guarded_episode, surface, force)
+        or not required or required != _ghost_materials(plan)
+    ):
+        raise WorkStateSignal(
+            f"{name}: projected bill or owner changed", code="material_projection_changed",
+            classification="intended_difficulty", state="supply_wait", details={"owner": name},
+        )
+    original = ledger
+    if ledger is not None and (preview_submission or guarded_episode is not None):
+        ledger = ledger.projection()
     if not required:
-        ledger = active_material_ledger()
         if ledger is not None:
             project = ledger.projects.get(name)
             if project is None or project.compact_cell is None:
@@ -562,9 +601,8 @@ def assert_affordable(
         item: max(0, count - pending.get(item, 0))
         for item, count in stock.items()
     }
-    ledger = active_material_ledger()
     if ledger is not None:
-        if reservation_claimants and not reserve_project:
+        if reservation_claimants and not reserve_project and not preview_submission:
             # A combined preview can exclude several packets' exact ghosts.
             # Keep its temporary view of their commitments out of the ledger.
             ledger = ledger.projection()
@@ -575,17 +613,15 @@ def assert_affordable(
         # hardware plus that reserve. The reserve stays held but never gates placing hardware.
         craft = dict(project.first_craft) if project is not None else {}
         held = dict(sorted((Counter(required) + Counter(craft)).items())) if craft else required
-        if reserve_project and (
-            project is None or dict(project.required) != held
+        if (reserve_project or preview_submission) and (
+            guarded_episode is not None or project is None or dict(project.required) != held
         ):
             sources, rates = _reservation_supply_estimates(
                 client, surface, force, required, stock,
             )
-            project = ledger.declare(
-                name, required, uncommitted, source_producers=sources,
-                expected_rates=rates, priority=reservation_priority,
-                **reservation_metadata(plan), **({"owed_hardware": True} if craft else {}),
-            )
+            declaration = dict(source_producers=sources, expected_rates=rates, priority=reservation_priority,
+                               **reservation_metadata(plan), **({"owed_hardware": True} if craft else {}))
+            project = ledger.declare(name, required, uncommitted, **declaration)
         claimant_names = set(reservation_claimants)
         if project is not None:
             claimant_names.add(name)
@@ -628,10 +664,28 @@ def assert_affordable(
                 }
                 shortage.details["reservation_claimants"] = sorted(claimant_names)
             raise shortage
-        emit(
-            f"  {name}: material reservation ok "
-            f"({sum(required.values())} ghost items allocated)"
-        )
+        if guarded_episode is not None:
+            # Ignore changes in unrelated inventory: those holds can shrink
+            # on any declaration even when this project spends none of it.
+            for key, other in original.projects.items():
+                if original.project_is_active(key) and any(
+                    ledger.projects[key].reserved.get(item, 0) < other.reserved.get(item, 0) for item in required
+                ):
+                    raise WorkStateSignal(
+                        f"{name}: projected bill would reduce {key} material holds",
+                        code="material_projection_changed", classification="intended_difficulty",
+                        state="supply_wait", details={"owner": name, "protected_owner": key},
+                    )
+            if reserve_project:
+                # Same declaration, same stock snapshot; no failed probe writes a reservation.
+                original.declare(name, required, uncommitted, **declaration)
+        if preview_submission:
+            emit(f"  {name}: projected submission affordable ({sum(required.values())} items, no hold)")
+        else:
+            emit(
+                f"  {name}: material reservation ok "
+                f"({sum(required.values())} ghost items allocated)"
+            )
         return
     short = {
         item: count - uncommitted.get(item, 0)
@@ -720,6 +774,7 @@ def _submit(
     client: RconClient, bridge: GameBridge, surface: str, plan: dict, name: str,
     emit: Callable[[str], None], *, max_retries: int = 2,
     stage_coverage: Callable[[], None] | None = None,
+    pre_dispatch: Callable[[], None] | None = None,
     allow_unfunded_ghosts: bool = False,
     reservation_priority: int = 50,
     require_funded: bool = False,
@@ -729,6 +784,7 @@ def _submit(
     paired_mall: dict | None = None,
     after_removals: bool = False,
     preserve_poles: bool = False,
+    guarded_episode: str | None = None,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -745,6 +801,8 @@ def _submit(
     Synchronous service infrastructure and destructive cutovers retain their
     funded boundaries. ``reservation_priority`` is forwarded to that persisted
     bill.
+    ``guarded_episode`` is for extending a partial build: preserve every
+    existing pole and recheck held materials before reserving more.
     ``require_funded`` is for infrastructure that the caller must observe
     synchronously: waiting inside that call would otherwise prevent the outer
     controller from producing a known shortage.
@@ -832,7 +890,7 @@ def _submit(
     try:
         relocate_obstructing_poles(
             client, bridge, surface, plan.get("force", "player"), plan, name, emit, _submit,
-            **({"preserve": True} if preserve_poles else {}),
+            **({"preserve": True} if preserve_poles or guarded_episode is not None else {}),
         )
     except PoleObstruction as obstruction:
         raise StuckError(
@@ -843,12 +901,13 @@ def _submit(
             client, surface, plan.get("force", "player"), plan, material_owner, emit,
             True, (), reservation_priority,
             **({"after_removals": True} if after_removals else {}),
+            **({"guarded_episode": guarded_episode} if guarded_episode is not None else {}),
         )
     except MaterialShortage as shortage:
         converted_items = {
             entity for entity, _position in converted_infrastructure
         }
-        if require_funded or (
+        if require_funded or guarded_episode is not None or (
             converted_infrastructure
             and (
                 not allow_unfunded_ghosts
@@ -906,6 +965,8 @@ def _submit(
     )
     for attempt in range(max_retries + 1):
         consume_plan_submission(f"{name}#retry{attempt}")
+        if pre_dispatch is not None:
+            pre_dispatch()  # Recheck the selected transaction after staging, before fencing its owner.
         ledger = active_material_ledger()
         if ledger is not None and reservation_owner is not None and expected_placements:
             ledger.begin_compact_dispatch(material_owner)
@@ -1012,9 +1073,7 @@ def _submit(
                 f"{name}: blocked by real infrastructure, not map clutter -- needs a "
                 f"different placement (go around, not through): {blocking[:3]}",
                 code="infrastructure_collision",
-                details={"plan": name, "surface": surface,
-                         "force": plan.get("force", "player"),
-                         "blocking_count": len(blocking), "blockers": blocking[:3]},
+                details=infrastructure_collision_details(name, surface, plan.get("force", "player"), blocking),
             )
         if not cleared_any:
             raise StuckError(f"{name}: {report['failed_placements']} placement(s) failed: "
@@ -1363,6 +1422,7 @@ def _defer_power_hookup(
         "pole_name": pole_name,
         "geometric_candidates": geometric_candidates,
         "blocked_candidates": blocked_candidates,
+        "prerequisite": "a free power hookup site",
     }
     if owners:
         details["occupying_entities"] = list(owners)
@@ -1388,7 +1448,7 @@ def _resume_power_bridge(client, invocations, surface, force, target, emit):
     """Read the previous bridge before its own ghosts can affect a new route."""
     plan = invocations.acknowledged_power_bridge_wait(surface, force, target)
     if plan is None:
-        return False
+        return False, None
     from orchestrator.operation_invocations import plan_sha256
 
     placements = tuple(
@@ -1403,11 +1463,124 @@ def _resume_power_bridge(client, invocations, surface, force, target, emit):
             submitted_hash=plan_sha256(plan), yield_while_pending=True,
         )
     if 'unplaced' in states.values():
-        return False  # The remaining footprint needs a fresh route.
+        return False, None  # The remaining footprint needs a fresh route.
+    if plan["phases"][0]["name"] == _POWER_BRIDGE_PREFIX_PHASE:
+        # The last installed hop can now anchor a new route. Its generation
+        # alone cannot certify that the original consumer is powered.
+        name, frontier = placements[-1]
+        if (live_base.network_generation_kw(client, surface, force, frontier) or 0) > 0:
+            return False, (frontier, name)
+        return False, None
     # A nearer pole can report generation even while the bridge is disconnected.
     exact_pole = target if live_base.pole_network_id(client, surface, target) is not None else placements[-1][1]
     generation = live_base.network_generation_kw(client, surface, force, exact_pole)
-    return generation is not None and generation > 0
+    return generation is not None and generation > 0, None
+
+
+def _funded_bridge_prefix(placements, stock):
+    remaining = dict(stock)
+    for index, (name, _position) in enumerate(placements):
+        if remaining.get(name, 0) <= 0:
+            return index
+        remaining[name] -= 1
+    return len(placements)
+
+
+def _power_bridge_plan(surface, force, placements, *, prefix=False):
+    phase = _POWER_BRIDGE_PREFIX_PHASE if prefix else "power_bridge"
+    actions = [
+        {"action_type": "place_ghost", "entity": entity, "position": {"x": x, "y": y}}
+        for entity, (x, y) in placements
+    ]
+    return {"phases": [{"name": phase, "actions": actions}], "surface": surface, "force": force}
+
+
+def _can_finish_bridge(client, bridge, surface, force, placements, emit):
+    """Quote the complete route without acquiring a hold or shrinking other pole holds."""
+    episode = getattr(bridge, "episode_id", None)
+    if not episode:
+        return False
+    plan = _power_bridge_plan(surface, force, placements)
+    try:
+        assert_affordable(client, surface, force, plan, "power_bridge", emit,
+                          preview_submission=True, guarded_episode=episode)
+    except (MaterialShortage, live_base.TelemetryError):
+        return False
+    except WorkStateSignal as wait:
+        if wait.code != "material_projection_changed":
+            raise
+        emit(f"  POWER BRIDGE: keeping prefix; {wait}")
+        return False
+    return True
+
+
+def power_grid_anchor(
+    client: RconClient, surface: str, force: str, position: Point,
+) -> tuple[Point, str] | None:
+    """Find a pole on the exact consumer's electric network."""
+    x, y = position
+    if not all(math.isfinite(value) for value in (x, y)):
+        raise ValueError("power operation needs a finite position")
+    query = (
+        f"local s=game.surfaces[{json.dumps(surface)}];"
+        f"local f=game.forces[{json.dumps(force)}];local x,y={x},{y};"
+        "local grid=nil;"
+        "for _,e in pairs(s.find_entities_filtered{force=f,position={x,y},radius=0.01}) do "
+        "local ok,id=pcall(function() return e.electric_network_id end);"
+        "if ok and id then grid=id;break end end;"
+        "if not grid then rcon.print('NONE');return end;"
+        "local best,bd=nil,math.huge;"
+        "for _,p in pairs(s.find_entities_filtered{force=f,type='electric-pole'}) do "
+        "if p.electric_network_id==grid then "
+        "local d=(p.position.x-x)^2+(p.position.y-y)^2;"
+        "if d<bd then best,bd=p,d end end end;"
+        "rcon.print(best and (best.position.x..' '..best.position.y..' '..best.name) or 'NONE')"
+    )
+    raw = live_base.run_silent_command(client, query).strip()
+    if raw == "NONE":
+        return None
+    try:
+        x, y, name = raw.split()
+        anchor = (float(x), float(y))
+        if not all(math.isfinite(value) for value in anchor):
+            raise ValueError("invalid electric pole")
+        return anchor, name
+    except ValueError as error:
+        raise live_base.TelemetryError(f"malformed power anchor survey: {raw!r}") from error
+
+
+def advance_power_bridge(client, bridge, surface, force, position, emit) -> dict:
+    """Recover an unwired consumer or bridge its existing dead network."""
+    endpoint = position
+    try:
+        anchor = power_grid_anchor(client, surface, force, position)
+        if anchor is not None:
+            endpoint = anchor[0]
+        generation = live_base.network_generation_kw(client, surface, force, endpoint) if anchor else None
+        if generation is None or generation <= 0:
+            extend_power(client, bridge, surface, force, endpoint, emit, top_up_generation=False)
+            anchor = power_grid_anchor(client, surface, force, position)
+            generation = live_base.network_generation_kw(client, surface, force, anchor[0]) if anchor else None
+    except WorkStateSignal as error:
+        error.details.update(consumer_position=list(position), bridge_endpoint=list(endpoint))
+        raise
+    except live_base.TelemetryError as error:
+        raise WorkStateSignal(
+            f"Power bridge at {position} awaits valid grid telemetry",
+            code="power_bridge_anchor_wait", classification="intended_difficulty", state="power_wait",
+            details={"consumer_position": list(position), "bridge_endpoint": list(endpoint),
+                     "prerequisite": "verified grid generation", "telemetry_error": str(error)},
+        ) from error
+    if anchor is not None and generation is not None and generation > 0:
+        return {"ok": True, "code": "done", "details": {
+            "consumer_position": list(position), "powered_pole": list(anchor[0]),
+        }}
+    raise WorkStateSignal(
+        f"Power bridge at {position} awaits a generating anchor and a wired consumer",
+        code="power_bridge_anchor_wait", classification="intended_difficulty", state="power_wait",
+        details={"consumer_position": list(position), "bridge_endpoint": list(endpoint),
+                 "prerequisite": "generating_connection"},
+    )
 
 
 def extend_power(
@@ -1417,6 +1590,8 @@ def extend_power(
     detailed: bool = False,
     avoid_resources: bool = True,
     substation_loads: Sequence[tuple[Point, int]] = (),
+    powered_anchor: tuple[Point, str] | None = None,
+    top_up_generation: bool = True,
     _retried: bool = False,
     _powered_anchor: tuple[Point, str] | None = None,
 ) -> bool | PowerExtensionResult:
@@ -1442,16 +1617,30 @@ def extend_power(
     patch and are leaf-pruned when the starter retires. Persistent power
     corridors continue to preserve mineable resource tiles.
 
-    Mine-side smelting may supply its full cell from one perimeter substation
+    A caller supplying cell loads may use one perimeter substation
     when no ore-safe medium-pole hookup exists. Relays keep their usual tier.
+
+    Steam commissioning can pin the generating grid to its measured anchor.
     """
+    from orchestrator.research_operations import owned_lab_reservation_tiles
+
     invocations = getattr(bridge, "operation_invocations", None)
     resumable = getattr(invocations, "capturing_submissions", False)
-    if resumable and _powered_anchor is None and not _retried and _resume_power_bridge(
-        client, invocations, surface, force, near_position, emit,
-    ):
-        emit(f"  POWER BRIDGE VERIFIED: the acknowledged route now powers {near_position}")
-        return _power_extension_result(True, False, detailed=detailed)
+    frontier = None
+    selected_network = (
+        live_base.pole_network_id(client, surface, powered_anchor[0]) if powered_anchor else None
+    )
+    if powered_anchor is not None and selected_network is None:
+        return _power_extension_result(False, False, detailed=detailed)
+    if resumable and _powered_anchor is None and not _retried:
+        ready, frontier = _resume_power_bridge(client, invocations, surface, force, near_position, emit)
+        if selected_network is not None:
+            ready = ready and live_base.pole_network_id(client, surface, near_position) == selected_network
+            if frontier is not None and live_base.pole_network_id(client, surface, frontier[0]) != selected_network:
+                frontier = None
+        if ready:
+            emit(f"  POWER BRIDGE VERIFIED: the acknowledged route now powers {near_position}")
+            return _power_extension_result(True, False, detailed=detailed)
     bridge_key = (surface, force)
     pending_since = _PENDING_POWER_BRIDGES.pop(bridge_key, None)
     waited_for_pending = pending_since is not None
@@ -1462,7 +1651,12 @@ def extend_power(
             consume_wait(f"power_bridge_settle@{near_position}")
             time.sleep(remaining)
     own_network = live_base.pole_network_id(client, surface, near_position)
-    target = _powered_anchor or live_base.nearest_powered_pole(
+    if selected_network is not None and own_network == selected_network:
+        return _power_extension_result(True, False, detailed=detailed)
+    if (frontier is not None and own_network is not None
+            and own_network == live_base.pole_network_id(client, surface, frontier[0])):
+        return _power_extension_result(True, False, detailed=detailed)
+    target = _powered_anchor or frontier or powered_anchor or live_base.nearest_powered_pole(
         client, surface, force, near_position, exclude_network_id=own_network,
         avoid_resources=avoid_resources,
     )
@@ -1560,7 +1754,7 @@ def extend_power(
             blocked -= resource_patches.resource_tiles(
                 client, surface, corridor_min, corridor_max,
             )
-    blocked |= reserved_tiles or set()
+    blocked |= (reserved_tiles or set()) | owned_lab_reservation_tiles(surface, force)
     district_claims = {}
     districts = getattr(bridge, "bootstrap_districts", None)
     if isinstance(districts, BootstrapDistrictLedger) and (
@@ -1596,7 +1790,7 @@ def extend_power(
                 endpoint = min(sites, key=lambda point: distance(point, target_position))
                 endpoint_pole = name
                 blocked.update(footprint_tile_indices(endpoint, int(POLE_SPECS[name]["size"])))
-                emit(f"  POWER HOOKUP: perimeter substation at {endpoint} covers the mine-side smelter")
+                emit(f"  POWER HOOKUP: perimeter substation at {endpoint} covers the requested loads")
         if endpoint is None:
             blocked_candidates = len(geometric_candidates)
             owner_sample: list[dict[str, object]] = []
@@ -1657,7 +1851,7 @@ def extend_power(
             )
     except ValueError as error:
         source_tile = tuple(map(math.floor, target_position))
-        if _powered_anchor is None and source_tile in district_tiles:
+        if powered_anchor is None and _powered_anchor is None and (source_tile in district_tiles or frontier is not None):
             alternate = live_base.nearest_powered_pole(
                 client, surface, force, near_position, exclude_network_id=own_network,
                 avoid_resources=avoid_resources, exclude_tiles=district_tiles,
@@ -1667,7 +1861,8 @@ def extend_power(
                 return extend_power(
                     client, bridge, surface, force, near_position, emit,
                     reserved_tiles=reserved_tiles, detailed=detailed, avoid_resources=avoid_resources,
-                    substation_loads=substation_loads, _retried=_retried, _powered_anchor=alternate,
+                    substation_loads=substation_loads, top_up_generation=top_up_generation,
+                    _retried=_retried, _powered_anchor=alternate,
                 )
         district_details = {"district_reserved_tiles": {
             recipe: len(tiles) for recipe, tiles in district_claims.items()
@@ -1732,7 +1927,11 @@ def extend_power(
                 emit(f"  POWER ROUTE: stocked corridor ({bill_text}) instead of a medium-pole chain")
     if not hops:
         raise StuckError(f"power gap between {near_position} and {target_position} but no room "
-                          "for a bridging pole -- they may already be in reach; investigate directly")
+                         "for a bridging pole -- they may already be in reach; investigate directly",
+                         code="power_route_unavailable",
+                         details={"consumer_position": list(near_position), "source_position": list(target_position),
+                                  "endpoint": list(endpoint), "bridge_pole": bridge_pole,
+                                  "blocked_tiles": len(blocked)})
     chain_positions = [target_position, *hops]
     chain_names = [target_name, *action_names]
     if own_network is not None:
@@ -1753,11 +1952,32 @@ def extend_power(
                 f"{distance(left, right):.2f} tiles, beyond {wire_reach:.2f} "
                 "tile wire reach"
             )
-    actions = [
-        {"action_type": "place_ghost", "entity": entity, "position": {"x": x, "y": y}}
-        for entity, (x, y) in zip(action_names, hops)
-    ]
-    plan = {"phases": [{"name": "power_bridge", "actions": actions}], "surface": surface, "force": force}
+    placements = list(zip(action_names, hops, strict=True))
+    tail = []
+    remaining_bill = {}
+    guarded_episode = None
+    if resumable and hasattr(client, "command"):
+        stock = _owner_construction_stock(client, surface, force, placements, "power_bridge")
+        if stock is not None:
+            # Every selected hop remains connected to the powered end. The
+            # normal submission gate rechecks its exact bill before dispatch.
+            funded = _funded_bridge_prefix(placements, stock)
+            config = active_session_config()
+            if (frontier is not None and config and config.power_bridge_finish
+                    and max(1, funded) < len(placements)
+                    and _can_finish_bridge(client, bridge, surface, force, placements, emit)):
+                emit(f"  POWER BRIDGE: full tail projected from {frontier[0]}; "
+                     f"{max(1, funded)} -> {len(placements)} hops, no hold")
+                funded = len(placements)
+                guarded_episode = bridge.episode_id
+            if funded < len(placements):
+                # With no usable stock, submit the first hop to the ordinary
+                # funding gate so the next request can unblock just that hop.
+                placements, tail = placements[:max(1, funded)], placements[max(1, funded):]
+                remaining_bill = dict(Counter(name for name, _ in tail))
+                if funded:
+                    emit(f"  POWER BRIDGE: funding {funded} connected hops; remaining bill {remaining_bill}")
+    plan = _power_bridge_plan(surface, force, placements, prefix=bool(tail))
     from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
 
     submitted_hash = None
@@ -1765,19 +1985,28 @@ def extend_power(
         report = _submit(
             client, bridge, surface, plan, "power_bridge", emit,
             require_funded=True,
+            **({"guarded_episode": guarded_episode} if guarded_episode is not None else {}),
         )
         if resumable and acknowledged_layout(report):
             submitted_hash = plan_sha256(plan)
+            if remaining_bill:
+                invocations.record_power_bridge_wait(near_position, submitted_hash)
         _await_bot_built_infrastructure(
-            client, surface, force, tuple(zip(action_names, hops)), emit,
+            client, surface, force, placements, emit,
             owner="power_bridge", submitted_hash=submitted_hash,
             yield_while_pending=submitted_hash is not None,
         )
     except (StuckError, MaterialShortage) as error:
+        if remaining_bill:
+            error.details["remaining_bridge_bill"] = (
+                dict(Counter(name for name, _ in [*placements, *tail]))
+                if submitted_hash is None else remaining_bill
+            )
         if submitted_hash is not None and error.code in {
             "infrastructure_construction_wait", "construction_coverage_required", "material_shortage",
         }:
-            invocations.record_power_bridge_wait(near_position, submitted_hash)
+            if not remaining_bill:
+                invocations.record_power_bridge_wait(near_position, submitted_hash)
             error.details["consumer_position"] = list(near_position)
         if (
             _retried
@@ -1794,12 +2023,54 @@ def extend_power(
             detailed=detailed,
             avoid_resources=avoid_resources,
             substation_loads=substation_loads,
+            powered_anchor=powered_anchor,
+            top_up_generation=top_up_generation,
             _retried=True,
+        )
+    if remaining_bill:
+        frontier = placements[-1][1]
+        details = {"consumer_position": list(near_position), "remaining_bridge_bill": remaining_bill}
+        config = active_session_config()
+        if submitted_hash and config and config.power_bridge_receipts:
+            # The next-hop refusal is not a refusal of the prefix we already paid for.
+            # Preserve its identity without changing the next hop's stock requirement.
+            details.update(owner="power_bridge", surface=surface, force=force,
+                           submitted_plan_sha256=submitted_hash, bridge_ack_tick=report["tick"])
+        if (live_base.network_generation_kw(client, surface, force, frontier) or 0) <= 0:
+            raise StuckError(
+                f"Power bridge prefix at {frontier} awaits connection to its generating anchor",
+                code="power_bridge_anchor_wait", classification="intended_difficulty", state="power_wait",
+                details=details,
+            )
+        details["powered_frontier"] = list(frontier)
+        next_hop = _power_bridge_plan(surface, force, tail[:1])
+        # The transient owner stopped holding stock when the prefix was submitted.
+        # Test only the next real bill, not the full route or the unclaimed pool.
+        project_next = bool(submitted_hash and config and config.power_bridge_projection)
+        if project_next:
+            details["next_hop_preview"] = {"entity": tail[0][0], "position": list(tail[0][1]),
+                                           "affordable": False, "reservation_acquired": False}
+        try:
+            assert_affordable(client, surface, force, next_hop, "power_bridge", emit,
+                              **({"preview_submission": True} if project_next else {}))
+        except MaterialShortage as shortage:
+            shortage.details.update(details, stock_at=shortage.available)
+            raise
+        if project_next:
+            details["next_hop_preview"]["affordable"] = True
+        raise WorkStateSignal(
+            (f"Power bridge advanced to {frontier}; next hop projects as affordable, no hold" if project_next
+             else f"Power bridge advanced to {frontier}; the next hop is funded"),
+            code="power_bridge_prefix_wait", classification="intended_difficulty",
+            state="constructing", details=details,
         )
     generation = live_base.network_generation_kw(
         client, surface, force, near_position,
     )
-    if generation is None or generation <= 0:
+    if (generation is None or generation <= 0 or
+            (selected_network is not None
+             and live_base.pole_network_id(client, surface, near_position)
+             != live_base.pole_network_id(client, surface, powered_anchor[0]))):
         if not _retried:
             emit(
                 "  power bridge placement remained electrically disconnected "
@@ -1811,13 +2082,20 @@ def extend_power(
                 detailed=detailed,
                 avoid_resources=avoid_resources,
                 substation_loads=substation_loads,
+                powered_anchor=powered_anchor,
+                top_up_generation=top_up_generation,
                 _retried=True,
             )
         raise StuckError(
             f"power bridge at {near_position} remained disconnected after "
-            "placement and one fresh retry"
+            "placement and one fresh retry",
+            code="power_route_unavailable",
+            details={"consumer_position": list(near_position), "source_position": list(target_position),
+                     "prerequisite": "a copper-wire connection to the generating grid"},
         )
     _PENDING_POWER_BRIDGES[bridge_key] = time.monotonic()
+    if not top_up_generation:
+        return _power_extension_result(True, True, detailed=detailed)
     # Connectivity is not capacity: every run has browned out as stages
     # stacked onto the starter array. Top the network's generation up from
     # stocked solar while we are already holding its powered anchor.
@@ -1969,7 +2247,7 @@ def _repair_existing_roboport_power(
 
 def _defer_roboport_coverage_wave(
     target_position: Point, purpose: str, wave: Sequence[Point], *,
-    state: str,
+    state: str, remaining: int = 0,
 ) -> None:
     """Yield until the current bot-built coverage wave can be re-observed.
 
@@ -1989,6 +2267,7 @@ def _defer_roboport_coverage_wave(
             "purpose": purpose,
             "target": [target_position[0], target_position[1]],
             "wave": [[position[0], position[1]] for position in wave],
+            **({"remaining_bridge_bill": {"roboport": remaining}} if remaining else {}),
         },
     )
 
@@ -2032,6 +2311,8 @@ def extend_roboport_coverage(
     roboports out to it (each within link distance of the previous one). Returns
     True if roboports were added (caller should re-check ghost completion),
     False if coverage was already fine."""
+    from orchestrator.research_operations import owned_lab_reservation_tiles
+
     if client is not None:
         repaired = _repair_existing_roboport_power(
             client, bridge, surface, force, emit
@@ -2086,6 +2367,9 @@ def extend_roboport_coverage(
          f"{gap:.0f} tiles from {target_position} "
          f"({purpose} radius is {radius:.0f}) -- chaining roboports out")
     ideals = roboport_chain(nearest, target_position, radius)
+    lab_reservation = owned_lab_reservation_tiles(surface, force)
+    if lab_reservation:
+        reserved_tiles = (reserved_tiles or set()) | lab_reservation
     try:
         placed = clear_chain_positions(
             client, surface, nearest, target_position, ideals,
@@ -2108,6 +2392,20 @@ def extend_roboport_coverage(
     )
     for wave_start in wave_starts:
         wave = placed[wave_start:wave_start + _ROBOPORT_WAVE]
+        remaining = len(placed) - wave_start - len(wave)
+        actions = [
+            {"action_type": "place_ghost", "entity": "roboport", "position": {"x": x, "y": y}}
+            for x, y in wave
+        ]
+        plan = {"phases": [{"name": "roboport_bridge", "actions": actions}], "surface": surface, "force": force}
+        invocations = getattr(bridge, "operation_invocations", None)
+        funded_wave = getattr(invocations, "capturing_submissions", False)
+        if funded_wave:
+            try:
+                assert_affordable(client, surface, force, plan, "roboport_bridge", emit)
+            except MaterialShortage as error:
+                error.details["remaining_bridge_bill"] = {"roboport": remaining + len(wave)}
+                raise
         if client is not None and hasattr(client, "command"):
             # Stage the electrical branch while the future port is still
             # inside the current port's construction reach. The port then
@@ -2125,12 +2423,8 @@ def extend_roboport_coverage(
                         f"roboport at {position} cannot be connected to generated "
                         "power before its coverage ghost is submitted"
                     )
-        actions = [
-            {"action_type": "place_ghost", "entity": "roboport", "position": {"x": x, "y": y}}
-            for x, y in wave
-        ]
-        plan = {"phases": [{"name": "roboport_bridge", "actions": actions}], "surface": surface, "force": force}
-        _submit(client, bridge, surface, plan, "roboport_bridge", emit)
+        _submit(client, bridge, surface, plan, "roboport_bridge", emit,
+                **({"require_funded": True} if funded_wave else {}))
         if client is None:
             # Offline geometry callers have no live entity state to reobserve.
             # They retain the complete deterministic chain calculation while
@@ -2151,7 +2445,7 @@ def extend_roboport_coverage(
             )
             if status is None:
                 _defer_roboport_coverage_wave(
-                    target_position, purpose, wave, state="constructing",
+                    target_position, purpose, wave, state="constructing", remaining=remaining,
                 )
             generation = (
                 live_base.network_generation_kw(
@@ -2177,7 +2471,7 @@ def extend_roboport_coverage(
                         f"{purpose} coverage"
                     )
                 _defer_roboport_coverage_wave(
-                    target_position, purpose, wave, state="power_wait",
+                    target_position, purpose, wave, state="power_wait", remaining=remaining,
                 )
         if client is not None or wave_start + _ROBOPORT_WAVE < len(placed):
             _await_roboport_charge(client, surface, force, nearest, wave, emit)
@@ -2190,7 +2484,7 @@ def extend_roboport_coverage(
             ) <= radius:
                 return True
             _defer_roboport_coverage_wave(
-                target_position, purpose, wave, state="constructing",
+                target_position, purpose, wave, state="constructing", remaining=remaining,
             )
     # Verify the target actually entered coverage instead of assuming the
     # chain did: dropped final hops (blocked tiles) used to return success

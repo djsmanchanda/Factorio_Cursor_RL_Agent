@@ -68,6 +68,21 @@ class OperationSessionConfig:
     # AC-phase gate levers: each keys one gate that waits for advanced-circuit production to a
     # measured fact.  A measured generation shortfall admits power construction before AC.
     power_shortfall_unlocks_power_district: bool = False
+    power_bridge_receipts: bool = False
+    power_bridge_projection: bool = False
+    power_bridge_finish: bool = False
+    batch_intermediate_demand: bool = False
+    chemical_source_power: bool = False
+    science_route_focus: bool = False
+    science_repair_budget: bool = False
+    science_belt_budget: bool = False
+    mall_outlet_clearance: bool = False
+    mall_donor_gate: bool = False
+    mall_cap_ownership: bool = False
+    mall_displaced_input: bool = False
+    funded_compact_seed: bool = False
+    science_flow_trace: bool = False
+    provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The
     # iron line must still have capacity for the district's draw.
     steel_demand_unlocks_promotion: bool = False
@@ -76,6 +91,7 @@ class OperationSessionConfig:
     # Reservation lifecycle levers.  A placed paired-mall half releases its verified-installed
     # hardware and holds only its first-craft ingredient reserve until its producer runs.
     release_placed_mall_bill: bool = False
+    paid_mall_hardware: bool = False
     # Waiting reservations fund upstream producers before projects consuming their output (recipe
     # closure plus explicit produces/depends_on); any cycle keeps the scalar priority order.
     dependency_depth_reservations: bool = False

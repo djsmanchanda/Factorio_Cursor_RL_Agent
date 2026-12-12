@@ -1,7 +1,6 @@
 # Path: tests/test_laya_cohort_closeout.py | Purpose: Protect the controller wake and evidence receipt boundaries.
 import json
 import subprocess
-import time
 
 import pytest
 
@@ -71,7 +70,7 @@ def test_wait_for_cleanup_then_send_once(cohort, transport):
 
 def test_arm_cutoff_legacy_ledger_and_uncertain_delivery(cohort, transport, monkeypatch):
     state, legacy = cohort.parent / "state.json", cohort.parent / "legacy.json"
-    write(state, {"armed_at_ns": time.time_ns(), "events": {}})
+    write(state, {"armed_at_ns": (cohort / "job-status.json").stat().st_mtime_ns + 1, "events": {}})
     write(legacy, {"notified": [cohort.name]})
     assert hook.scan(cohort.parent, state, legacy, "test-t3", "owner")["ready"] == []
     write(legacy, {"notified": []})

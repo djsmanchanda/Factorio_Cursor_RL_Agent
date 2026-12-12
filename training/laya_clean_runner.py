@@ -143,8 +143,25 @@ class Settings:
     ops_stage_delivery_yield: bool = False
     ops_research_supply_deficit: bool = False
     ops_dedicated_science_lines: bool = False
+    ops_sustained_grid_deficit: bool = False
+    ops_remote_power_consumers: bool = False
+    ops_power_bridge_continuation: bool = False
+    ops_power_bridge_receipts: bool = False
+    ops_power_bridge_projection: bool = False
+    ops_power_bridge_pairs: bool = False
+    ops_power_bridge_finish: bool = False
+    ops_science_workfront: bool = False
+    ops_science_project_demand: bool = False
+    ops_mall_capacity_retry: bool = False
+    ops_early_input_capacity: bool = False
     ops_incremental_lab_feeds: bool = False
+    ops_first_lab_arrival: bool = False
+    # Open dedicated pack chains strictly in red, green, blue, purple order.
+    ops_dedicated_science_sequential_packs: bool = False
+    # Solid science feedstocks may tap an owned source instead of building a duplicate chain.
+    ops_shared_science_feedstocks: bool = False
     ops_supply_construction_ghosts: bool = False
+    ops_construction_queue: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
     # building the extraction stage in place of the chosen operation.
     ops_no_hidden_extend_substitution: bool = False
@@ -156,6 +173,25 @@ class Settings:
     # ops-steel-demand-promotion promotes the steel district when requested steel exceeds the seed
     # and iron covers the district; ops-expandable-mall-grid adds bounded overflow mall rows post-AC.
     ops_power_shortfall_unlocks_power_district: bool = False
+    ops_batch_intermediate_demand: bool = False
+    ops_chemical_source_power: bool = False
+    ops_science_route_focus: bool = False
+    ops_science_repair_budget: bool = False
+    ops_science_rate_frontier: bool = False
+    ops_science_belt_budget: bool = False
+    ops_mall_outlet_clearance: bool = False
+    ops_mall_donor_gate: bool = False
+    ops_mall_cap_ownership: bool = False
+    ops_mall_displaced_input: bool = False
+    ops_steel_seed_readback: bool = False
+    ops_funded_compact_seed: bool = False
+    ops_science_flow_trace: bool = False
+    ops_science_feed_capacity: bool = False
+    ops_science_feed_reprice: bool = False
+    ops_district_relief: bool = False
+    ops_science_feed_readback: bool = False
+    ops_finish_science_provider: bool = False
+    ops_provider_cap_before_power: bool = False
     ops_steel_demand_unlocks_promotion: bool = False
     ops_expandable_mall_grid: bool = False
     # Reservation lifecycle levers (docs/rl/laya_variants/README.md), each one factor:
@@ -164,6 +200,7 @@ class Settings:
     # producers before their consumers; ops-per-packet-oil-precheck admits ready oil packets
     # behind the opening spine and reports a short one as packet_blocked.
     ops_release_placed_mall_bill: bool = False
+    ops_paid_mall_hardware: bool = False
     ops_dependency_depth_reservations: bool = False
     ops_per_packet_oil_precheck: bool = False
     # C7-C9 scaling levers (docs/rl/laya_variants/README.md), each one factor:
@@ -287,23 +324,27 @@ class LiveWorld(SavedWorldAdapter):
         from training.laya_land_grid import survey
         return survey(self.bridge.command, origin, radius)
 
-    def go_live(self) -> None:
-        live_base.run_silent_command(self.bridge, f'game.tick_paused=false; game.ticks_to_run=0; game.speed={self.speed}; rcon.print("live")')
+    def go_live(self) -> int:
+        reply = live_base.run_silent_command(
+            self.bridge, f"game.tick_paused=false; game.ticks_to_run=0; game.speed={self.speed}; rcon.print(game.tick)",
+        )
+        return int(reply)
 
     def advance(self, ticks: int) -> None:
         if not isinstance(ticks, int) or not 1 <= ticks <= 18000:
             raise SavedWorldError("step must be 1..18000 ticks")
-        start = self.tick()
-        self.go_live()  # Idempotent; restores the clock if anything paused it.
-        target = start + ticks
-        deadline = time.monotonic() + ticks / 60 / self.speed + 60
-        poll_cap = min(0.05, max(0.01, 0.5 / self.speed))
+        current = self.go_live()  # Idempotent; restores the clock if anything paused it.
+        target = current + ticks
+        ticks_per_second = 60.0 * self.speed
+        deadline = time.monotonic() + ticks / ticks_per_second + 60
         while time.monotonic() < deadline:
+            # Check moderately long waits in bounded chunks, with a short
+            # final poll. The native tick remains the completion criterion.
+            remaining_wall = (target - current) / ticks_per_second
+            time.sleep(min(0.5, max(0.01, remaining_wall)))
             current = self.tick()
             if current >= target:
                 return
-            remaining_wall = (target - current) / (60.0 * self.speed)
-            time.sleep(min(poll_cap, max(0.01, remaining_wall)))
         raise SavedWorldError("live game clock did not advance")
 
 

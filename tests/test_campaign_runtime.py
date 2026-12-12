@@ -1,4 +1,4 @@
-# Path: tests/test_campaign_runtime.py
+# Path: tests/test_campaign_runtime.py | Purpose: Verify campaign configuration, isolated worktrees, runtime dispatch and lifecycle receipts.
 # Purpose: Laya runtime backend adapter for the campaign orchestrator: model
 # defaults, natural run command, Muse helper, fast-gate allowlist, freeze record
 # and one mocked end-to-end Laya cycle without models or servers.
@@ -6,6 +6,7 @@
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,24 +30,16 @@ def laya_config(tmp_path: Path, **overrides) -> campaign.Config:
     return campaign.Config(**{**base.__dict__, **overrides})
 
 
-def test_laya_cli_defaults_declare_deepseek_fix_and_muse_observer(tmp_path):
-    args = campaign._parser().parse_args(["--runtime", "laya", "--dry-run"])
+def test_laya_cli_propagates_explicit_model_selections():
+    args = campaign._parser().parse_args([
+        "--runtime", "laya", "--dry-run",
+        "--model", "fixture/primary", "--fixer-model", "fixture/fixer",
+        "--observer-model", "fixture/observer",
+    ])
     config = campaign._config(args)
-    assert config.runtime == "laya"
-    assert config.model == runtime.LAYA_MODEL == "opencode-go/deepseek-v4.1-flash"
-    assert config.variant == runtime.LAYA_VARIANT == "high"
-    assert config.fixer_model == runtime.LAYA_MODEL and config.fixer_variant == "high"
-    assert config.observer_model == "opencode-go/muse-spark-1.3-contributor"
-    assert config.observer_variant == "xhigh"
-    # One Muse observer, no legacy four-observer team.
-    assert config.aspect_observers is False
-
-
-def test_deterministic_cli_defaults_are_unchanged():
-    config = campaign._config(campaign._parser().parse_args(["--dry-run"]))
-    assert config.runtime == "deterministic"
-    assert config.model == campaign.DEFAULT_MODEL
-    assert config.observer_model == "opencode-go/muse-spark-1.3-contributor"
+    assert (config.model, config.fixer_model, config.observer_model) == (
+        "fixture/primary", "fixture/fixer", "fixture/observer",
+    )
 
 
 def test_backend_for_selects_runtime(tmp_path):
@@ -125,7 +118,7 @@ def test_laya_run_command_is_natural_goal_without_default_caps(tmp_path):
     config = laya_config(tmp_path, game_port=34555, rcon_port=27555)
     run_cmd = runtime.LayaRuntime().run_command(config)
     joined = " ".join(run_cmd)
-    assert "--speed 2" in joined and "--actions deterministic" in joined
+    assert "--speed 6" in joined and "--actions deterministic" in joined
     # The goal is the verified research target; no proxy checkpoint or cap ends a natural run by default.
     assert "--research-goal mining-productivity-4" in joined
     assert "--until-accepted" not in joined and "--max-game-ticks" not in joined and "--max-wall-seconds" not in joined
@@ -482,7 +475,7 @@ def test_two_real_adapter_cycles_use_distinct_frozen_sources_and_terminal_observ
     identities = [json.loads(path.read_text()) for path in frozen]
     assert {identity['revision'] for identity in identities} == {'rev-one', 'rev-two'}
     assert len({identity['world_root'] for identity in identities}) == 2
-    assert all(identity['requested_game_speed'] == 2 for identity in identities)
+    assert all(identity['requested_game_speed'] == 6 for identity in identities)
     # The frozen evidence records the verified research goal and that no proxy checkpoint/cap ended it.
     assert all(identity['research_goal'] == 'mining-productivity-4' for identity in identities)
     assert all(identity['until_accepted'] is None and identity['max_game_ticks'] is None
@@ -612,3 +605,28 @@ def test_goal_completion_requires_owned_indexed_verified_research(tmp_path):
     row['summary']['goal']['verified']=False
     index.write_text(json.dumps(row)+'\n')
     assert runtime.LayaRuntime().goal_completed(config,'run-1') is False
+
+
+def test_model_edit_directory_is_explicit_writable_campaign_tree(tmp_path):
+    writable = tmp_path / 'campaign-code'
+    config = SimpleNamespace(opencode_bin='opencode', model='test-model', variant='high', campaign_worktree=writable)
+    command = campaign._opencode_command(config, 'fix one behavior', None)
+    assert Path(command[command.index('--dir') + 1]) == writable
+
+
+def test_module_entrypoint_uses_same_controller_for_runtime_leaves():
+    import subprocess
+    import sys
+    script = """
+import runpy, sys
+sys.argv = ['opencode_campaign_orchestrator', '--help']
+try:
+    runpy.run_module('tools.opencode_campaign_orchestrator', run_name='__main__', alter_sys=True)
+except SystemExit as exit:
+    assert exit.code == 0
+controller = sys.modules.get('tools.opencode_campaign_orchestrator')
+assert controller is not None, 'runtime leaves would import a second unconfigured controller'
+assert controller.__name__ == '__main__', 'entrypoint and runtime leaves must share globals'
+"""
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

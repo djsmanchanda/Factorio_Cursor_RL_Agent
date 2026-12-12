@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-early-input-capacity",
+  "description": "Expose owned, repeatedly short-fed science input expansion before lab readiness.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "settings": {
+    "ops_ac_loan_unlocks_slots": true,
+    "ops_ac_consumer_batch": true,
+    "ops_ladder_placed_rungs": true,
+    "ops_fast_loan_poll": true,
+    "ops_post_ac_finite_batch": true,
+    "ops_loan_input_recovery": false,
+    "ops_power_shortfall_unlocks_power_district": true,
+    "ops_steel_demand_unlocks_promotion": true,
+    "ops_expandable_mall_grid": true,
+    "ops_release_placed_mall_bill": true,
+    "ops_dependency_depth_reservations": true,
+    "ops_per_packet_oil_precheck": true,
+    "ops_unbounded_post_plastic_extraction": true,
+    "ops_pole_preserving_iron_growth": true,
+    "ops_measured_belt_furnace_gates": true,
+    "ops_hard_filter_terminal_extension_block": true,
+    "ops_dedicated_science_lines": true,
+    "ops_incremental_lab_feeds": true,
+    "ops_dedicated_science_sequential_packs": true,
+    "ops_shared_science_feedstocks": true,
+    "ops_early_input_capacity": true
+  }
+}

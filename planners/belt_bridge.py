@@ -370,6 +370,49 @@ def _tunnel_changes_pairing(
     ))
 
 
+def _fresh_route_distances(occupancy, source, destination, bounds, reach, route_limit, effort):
+    """Reverse distances in a relaxed graph of new surface belts and tunnels.
+
+    Ignore headings and pairing here. The forward search still checks both.
+    A tunnel crosses occupied tiles but needs room for both endpoints and
+    advances onto a surface belt immediately after its exit.
+    """
+    west, north, east, south = bounds
+
+    @lru_cache(maxsize=None)
+    def clear(tile):
+        x, y = tile
+        return west < x < east and north < y < south and not occupancy.at(tile)
+
+    distances = {destination: 0}
+    queue = [(0, destination)]
+    steps = (1, *range(3, reach + 2))
+    while queue:
+        distance, tile = heapq.heappop(queue)
+        if distance != distances[tile]:
+            continue
+        if len(distances) > effort:
+            return None
+        for heading in _FACING_TO_VECTOR:
+            previous = _advance(tile, heading)
+            if not clear(previous):
+                continue
+            # Reverse a surface step or a tunnel whose exit is at previous.
+            for step in steps:
+                start = _advance(tile, heading, step)
+                if not clear(start):
+                    continue
+                if step > 1 and clear(_advance(start, _OPPOSITE[heading])):
+                    continue
+                length = distance + step
+                if length + sum(abs(a - b) for a, b in zip(start, source)) >= route_limit:
+                    continue
+                if length < distances.get(start, math.inf):
+                    distances[start] = length
+                    heapq.heappush(queue, (length, start))
+    return distances
+
+
 def plan_belt_route(
     source: Point,
     destination: Point,
@@ -384,14 +427,22 @@ def plan_belt_route(
     max_search_nodes: int = _ROUTE_SEARCH_LIMIT,
     underground_reach: int | float | None = None,
     fresh_occupancy: RouteOccupancy | None = None,
+    allow_source_turn: bool = False,
     allow_destination_turn: bool = False,
+    fresh_route_bounds: tuple[int, int, int, int] | None = None,
+    prefer_surface: bool = False,
+    focus_after_half: bool = False,
+    surface_only: bool = False,
 ) -> RoutePlan | RouteFailure:
     """Plan one legal belt route with surface and underground graph edges.
 
     The search never overlays tunnels onto a chosen route. Underground pairs
     are bounded, straight crossover edges whose endpoints are checked before
     entering the queue. A second occupancy snapshot can invalidate the entire
-    result before any action is returned to the caller.
+    result before any action is returned to the caller. ``prefer_surface``
+    reprices only newly constructed pairs, never existing owned tunnels.
+    Surface-only searches forbid traversal of tunnels. Focusing trades
+    optimality for progress after half of the expansion budget.
     """
     if belt_type not in UNDERGROUND_REACH:
         return RouteFailure(
@@ -411,6 +462,10 @@ def plan_belt_route(
             f"underground reach must be a finite positive integer, got {underground_reach!r}",
         )
     live_reach = int(underground_reach)
+    tunnel_cost = _TYPED_UNDERGROUND_COST
+    if prefer_surface:
+        # Allow a four-corner detour around a crossing, out and back by one reach.
+        tunnel_cost += 4 * _TYPED_ROUTE_TURN_COST + 2 * live_reach
     if source_heading not in _FACING_TO_VECTOR or destination_heading not in _FACING_TO_VECTOR:
         return RouteFailure(
             "invalid_heading",
@@ -447,6 +502,12 @@ def plan_belt_route(
         return RouteFailure(
             "blocked_source", f"source tile {source_tile} is not a legal district interface",
         )
+    # A new surface belt can curve immediately after the standing producer.
+    # An existing source and a new underground entrance still face straight.
+    source_directions = (
+        _typed_direction_order(source_heading)
+        if allow_source_turn and source_disposition == "place" else (source_heading,)
+    )
     destination_disposition = occupancy.surface_disposition(
         destination_tile,
         district_id=district_id,
@@ -466,11 +527,12 @@ def plan_belt_route(
         )
 
     destination_arrivals = (destination_heading,)
-    if allow_destination_turn and destination_disposition == "place" and source_tile != destination_tile:
+    if source_tile != destination_tile:
         # A fresh surface belt can curve into its fixed outlet heading. Check
         # the last tile of each possible approach before exploring that route.
         arrivals = []
-        for heading in _FACING_TO_VECTOR:
+        turn_allowed = allow_destination_turn and destination_disposition == "place"
+        for heading in _FACING_TO_VECTOR if turn_allowed else destination_arrivals:
             if heading == _OPPOSITE[destination_heading]:
                 continue
             previous = _advance(destination_tile, _OPPOSITE[heading])
@@ -488,6 +550,16 @@ def plan_belt_route(
             return RouteFailure("blocked_destination_approach", f"no legal approach to {destination_tile}")
         if destination_heading not in arrivals:
             destination_arrivals = tuple(arrivals)
+
+    distances = None
+    if (fresh_route_bounds is not None
+            and all(o.identity is None for o in occupancy.occupants)):
+        distances = _fresh_route_distances(
+            occupancy, source_tile, destination_tile, fresh_route_bounds,
+            live_reach, max_route_tiles, max_search_nodes,
+        )
+        if distances is not None and source_tile not in distances:
+            return RouteFailure("no_legal_route", "no surface or underground corridor in the surveyed area")
 
     labels: dict[int, _TypedRouteLabel] = {
         0: _TypedRouteLabel(
@@ -510,6 +582,7 @@ def plan_belt_route(
         (float(direct_tiles - 1), 0.0, 0),
     ]
     next_id = 1
+    weight = 1.0
     expanded = 0
     route_pruned = False
     action_pruned = False
@@ -528,8 +601,16 @@ def plan_belt_route(
         )
 
     def queue_candidate(candidate: _TypedRouteLabel) -> bool:
-        nonlocal next_id
+        nonlocal next_id, route_pruned
         assert candidate.incoming is not None
+        dx = destination_tile[0] - candidate.tile[0]
+        dy = destination_tile[1] - candidate.tile[1]
+        distance = abs(dx) + abs(dy)
+        if distances is not None:
+            distance = distances.get(candidate.tile, math.inf)
+        if candidate.route_count + distance > max_route_tiles:
+            route_pruned = True
+            return False
         final_turn = candidate.tile == destination_tile and candidate.incoming != destination_heading
         if final_turn:
             candidate = replace(candidate, turns=candidate.turns + 1,
@@ -538,6 +619,15 @@ def plan_belt_route(
         state_labels = frontier.setdefault(state, [])
         if _label_is_dominated(state_labels, candidate):
             return False
+        # A change of heading can make a later label revisit a tile. Surface
+        # belts and tunnel mouths need distinct tiles, while buried spans can cross.
+        new_tiles = {candidate.tile, *(candidate.underground_span or ())}
+        ancestor = labels[candidate.parent_id]
+        while ancestor.segment_tiles:
+            if (ancestor.segment_tiles[0] in new_tiles
+                    or new_tiles.intersection(ancestor.underground_span or ())):
+                return False
+            ancestor = labels[ancestor.parent_id]
         frontier[state] = [
             existing for existing in state_labels
             if not (
@@ -548,8 +638,6 @@ def plan_belt_route(
         ]
         frontier[state].append(candidate)
         labels[next_id] = candidate
-        dx = destination_tile[0] - candidate.tile[0]
-        dy = destination_tile[1] - candidate.tile[1]
         x_heading = "east" if dx > 0 else "west" if dx < 0 else None
         y_heading = "south" if dy > 0 else "north" if dy < 0 else None
         if len(destination_arrivals) == 1:
@@ -562,13 +650,20 @@ def plan_belt_route(
                 _minimum_route_turns(candidate.incoming, arrival, x_heading, y_heading)
                 + (arrival != destination_heading) for arrival in destination_arrivals
             )
-        heuristic = abs(dx) + abs(dy) + turns * _TYPED_ROUTE_TURN_COST
-        # Explore the more advanced label first among equal lower bounds.
-        heapq.heappush(queue, (candidate.cost + heuristic, -candidate.cost, next_id))
+        heuristic = distance + turns * _TYPED_ROUTE_TURN_COST
+        # Prefer the more advanced label for an equal priority.
+        heapq.heappush(queue, (candidate.cost + weight * heuristic, -candidate.cost, next_id))
         next_id += 1
         return True
 
     while queue:
+        if focus_after_half and weight == 1.0 and expanded >= max_search_nodes // 2:
+            # Switch the existing frontier to weighted A*: spend no extra labels,
+            # retain real costs, limits, ancestry, pairing and final validation.
+            weight = 1.5
+            queue = [(weight * (priority + neg_cost) - neg_cost, neg_cost, key)
+                     for priority, neg_cost, key in queue]
+            heapq.heapify(queue)
         _priority, _cost_tie, label_id = heapq.heappop(queue)
         label = labels[label_id]
         if label not in frontier.get((label.tile, label.incoming), ()):
@@ -595,7 +690,7 @@ def plan_belt_route(
             continue
 
         directions = (
-            (source_heading,) if label.incoming is None
+            source_directions if label.incoming is None
             else _typed_direction_order(label.incoming)
         )
         for direction in directions:
@@ -622,7 +717,7 @@ def plan_belt_route(
             if max_actions is not None and action_count > max_actions:
                 action_pruned = True
                 continue
-            turned = label.incoming is not None and direction != label.incoming
+            turned = direction != (label.incoming or source_heading)
             cost = label.cost + 1.0 + (_TYPED_ROUTE_TURN_COST if turned else 0.0)
             action = () if disposition == "reuse" else (
                 _surface_action(label.tile, belt_type, direction),
@@ -646,6 +741,8 @@ def plan_belt_route(
 
         # Exact owned underground pairs are graph edges too. Reuse requires
         # both endpoint identities, directions, endpoint types, and live reach.
+        if surface_only:
+            continue
         tunnel_direction = source_heading if label.incoming is None else label.incoming
         label_interface = "source" if label.tile == source_tile else None
         label_disposition = occupancy.surface_disposition(
@@ -750,7 +847,7 @@ def plan_belt_route(
             if max_actions is not None and action_count > max_actions:
                 action_pruned = True
                 continue
-            cost = label.cost + span + 1 + _TYPED_UNDERGROUND_COST
+            cost = label.cost + span + 1 + tunnel_cost
             segment_tiles = tuple(
                 _advance(label.tile, tunnel_direction, distance)
                 for distance in range(span + 1)

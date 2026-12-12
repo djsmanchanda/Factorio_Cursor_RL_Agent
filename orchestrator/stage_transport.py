@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable
 
-from orchestrator import live_base
+from orchestrator import belt_route_evidence, live_base, operation_facts, session_config
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import plan_material_bill
 from orchestrator.parts_mall import MaterialShortage
@@ -86,6 +86,7 @@ def _direct_belt_approach_tiles(
 def _defer_direct_belt_approach(
     client: RconClient, surface: str, feed_position: Point,
     blocked: set[tuple[int, int]], belt_direction: str,
+    reserved: set[tuple[int, int]] | None = None,
 ) -> None:
     """Yield a packed bus head for a later route/siting retry."""
     # Import lazily: this module is imported by autonomous_builder, while the
@@ -124,6 +125,12 @@ def _defer_direct_belt_approach(
     }
     if owner_sample:
         details["occupying_entities"] = owner_sample
+    # Planned (not yet placed) reservations have no live owner to sample;
+    # name them so a self-reserved approach is distinguishable from foreign
+    # infrastructure.
+    reserved_approach = sorted(approach_tiles & (reserved or set()))
+    if reserved_approach:
+        details["reserved_approach_tiles"] = [[x, y] for x, y in reserved_approach]
     raise ProductionPrerequisiteDeferred(
         f"direct belt approach to {feed_position} is occupied; waiting for "
         "a retryable tap placement opportunity",
@@ -269,6 +276,14 @@ def _through_belt_source(
         and _entity_or_ghost_is(entities[1], "transport-belt")
     ):
         return None
+    # A bridge exporting from a chest also has an inserter and belt to its
+    # north. Only an inserter picking up to the north can sample that belt.
+    if direct_belt and direct_belt.get("force") and hasattr(client, "command"):
+        signature = live_base.entity_signatures_at(
+            client, surface, direct_belt["force"], (sample_tile,),
+        ).get(sample_tile, {})
+        if signature.get("direction") != 0:
+            return None
     # A priority tap publishes the south branch to logistics. Its continuation
     # exits from the north branch and must have the declared splitter setting.
     is_provider_chest = bool(
@@ -621,9 +636,10 @@ def _survey_belt_route(
     allow_chest_source_to_belt: bool = False,
     through_flow_direction: str | None = None,
     owned_transport_tiles: set[tuple[int, int]] | None = None,
+    use_chest_source: bool = False,
 ) -> tuple[Point | None, Point, set[tuple[int, int]], str, str]:
     """Survey the exact source/endpoint geometry before pricing belt tiers."""
-    belt_source = _through_belt_source(
+    belt_source = None if use_chest_source else _through_belt_source(
         client, surface, ingredient, source_position,
         upstream_shift=upstream_shift,
     ) or planned_belt_source
@@ -722,7 +738,7 @@ def _survey_belt_route(
         except StuckError:
             _defer_direct_belt_approach(
                 client, surface, feed_position, blocked,
-                destination_belt_direction,
+                destination_belt_direction, reserved=additional_blocked,
             )
     if entry_direction is None:
         raise StuckError(
@@ -784,6 +800,35 @@ def _route_belt_actions(
     )
 
 
+def _shorter_collector_turn(actions, head, handoff, feed, blocked, flow, entry, destination, tier, limit):
+    """Compare perpendicular turns on the first empty tile after a new collector."""
+    dx, dy = DIRECTION_VECTORS[flow]
+    if (handoff != (head[0] + dx, head[1] + dy)
+            or (feed[0] - handoff[0]) * dx + (feed[1] - handoff[1]) * dy >= 0
+            or any(a["entity"] != tier for a in actions)):
+        return actions
+    def bends(route):
+        directions = [flow, *(a["direction"] for a in route)]
+        return sum(a != b for a, b in zip(directions, directions[1:]))
+
+    obstacles = blocked | {(math.floor(head[0]), math.floor(head[1]))}
+    for turn, (tx, ty) in DIRECTION_VECTORS.items():
+        if tx * dx + ty * dy:
+            continue
+        try:
+            candidate = bridge_belt_to_belt(
+                handoff, feed, entry_direction=entry, exit_direction=turn,
+                source_feed_direction=flow, destination_direction=destination,
+                belt_type=tier, blocked_tiles=obstacles, max_route_tiles=limit,
+            )
+        except ValueError:
+            continue
+        if (len(candidate) < len(actions) and all(a["entity"] == tier for a in candidate)
+                and bends(candidate) <= bends(actions)):
+            actions = candidate
+    return actions
+
+
 def _plan_belt_transport(
     client: RconClient, surface: str, force: str, ingredient: str, source_position: Point,
     feed_position: Point, *, reuse_existing: bool, max_belt_route_tiles: int | None,
@@ -797,6 +842,7 @@ def _plan_belt_transport(
     required_belt_type: str | None = None,
     defer_required_tier_affordability: bool = False,
     owned_transport_tiles: set[tuple[int, int]] | None = None,
+    use_chest_source: bool = False,
 ) -> tuple[list[dict], str, bool]:
     """Choose the first affordable legal tier after one shared geometry survey."""
     belt_source, route_source, blocked, entry_direction, exit_direction = (
@@ -809,6 +855,7 @@ def _plan_belt_transport(
             allow_chest_source_to_belt=allow_chest_source_to_belt,
             through_flow_direction=through_flow_direction,
             owned_transport_tiles=owned_transport_tiles,
+            use_chest_source=use_chest_source,
         )
     )
     span = int(abs(route_source[0] - feed_position[0])
@@ -845,6 +892,13 @@ def _plan_belt_transport(
         except ValueError as error:
             route_error = error
             continue
+        if (destination_is_belt and belt_source is not None and belt_source == planned_belt_source
+                and through_flow_direction == exit_direction and exit_direction is not None
+                and live_base.entity_at(client, surface, belt_source) is None):
+            actions = _shorter_collector_turn(
+                actions, source_position, belt_source, feed_position, blocked, exit_direction,
+                entry_direction, destination_belt_direction, tier, max_belt_route_tiles,
+            )
         if required_belt_type is None and tier == "transport-belt":
             actions = _mixed_belt_actions(actions, stock)
         if belt_source is not None and len(actions) > 1:
@@ -877,6 +931,32 @@ def _plan_belt_transport(
             )
         )
     if not shortfalls and route_error is not None:
+        # An occupied continuation does not invalidate the provider itself.
+        # Try exporting on a free side, leaving the live tap and belt intact.
+        if (
+            not use_chest_source and belt_source is not None
+            and (not destination_is_belt or allow_chest_source_to_belt)
+            and planned_belt_source is None
+        ):
+            provider = live_base.entity_at(client, surface, source_position)
+            if provider and provider.get("force") == force and provider.get("type") in {
+                "container", "logistic-container",
+            }:
+                try:
+                    return _plan_belt_transport(
+                        client, surface, force, ingredient, source_position, feed_position,
+                        reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
+                        additional_blocked=additional_blocked,
+                        destination_is_belt=destination_is_belt,
+                        destination_belt_direction=destination_belt_direction,
+                        allow_chest_source_to_belt=allow_chest_source_to_belt,
+                        reserved_transport_belts=reserved_transport_belts,
+                        required_belt_type=required_belt_type,
+                        defer_required_tier_affordability=defer_required_tier_affordability,
+                        use_chest_source=True,
+                    )
+                except StuckError:
+                    pass  # Keep the original continuation's diagnostic.
         raise StuckError(
             f"no belt route is available for this bridge: {route_error}",
             code="belt_bridge_unroutable",
@@ -1019,12 +1099,6 @@ def ensure_ingredient_transport(
                                "logistic bots", emit)
         return grace
 
-    if _through_belt_source(
-        client, surface, ingredient, source_position,
-        upstream_shift=upstream_shift,
-    ) is not None:
-        emit(f"  {recipe}: {ingredient} continues from its production belt; "
-             "the belt continues directly without a side-loading inserter")
     # State the ACTUAL reason. This used to assert the demand exceeded the bot
     # limit on every belt route, including ones a caller forced -- so the log
     # read "0.30/s exceeds the 3.0/s bot limit", which is plainly false and hid
@@ -1037,7 +1111,7 @@ def ensure_ingredient_transport(
     )
     emit(f"  {recipe}: {ingredient} needs a belt ({reason})")
     try:
-        actions, belt_type, _ = _plan_belt_transport(
+        actions, belt_type, uses_belt_source = _plan_belt_transport(
             client, surface, force, ingredient, source_position, feed_position,
             reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
             upstream_shift=upstream_shift, destination_is_belt=destination_is_belt,
@@ -1051,13 +1125,15 @@ def ensure_ingredient_transport(
             client, bridge, surface, force, source_position, feed_position, emit,
         ):
             raise
-        actions, belt_type, _ = _plan_belt_transport(
+        actions, belt_type, uses_belt_source = _plan_belt_transport(
             client, surface, force, ingredient, source_position, feed_position,
             reuse_existing=reuse_existing, max_belt_route_tiles=max_belt_route_tiles,
             upstream_shift=upstream_shift, destination_is_belt=destination_is_belt,
             destination_belt_direction=destination_belt_direction,
             allow_chest_source_to_belt=allow_chest_source_to_belt,
         )
+    if uses_belt_source:
+        emit(f"  {recipe}: {ingredient} continues from its production belt")
     plan = {
         "phases": [{"name": f"bridge_{ingredient}_to_{recipe}", "actions": actions}],
         "surface": surface, "force": force,
@@ -1122,9 +1198,8 @@ def _swap_infinity_chests(
             if action.get("entity") == "infinity-chest":
                 ingredient = action.pop("infinity_filter")
                 if modes.get(ingredient) == "belt":
-                    # Chest-free contract: a belt feed may only land in a plain
-                    # chest. Turning it into a requester reintroduces the
-                    # unproducible logistic bill the caller asked to avoid.
+                    # Chest-backed belt feeds use a plain chest to keep their
+                    # construction bill independent of requester technology.
                     action["entity"] = "steel-chest"
                 else:
                     action["entity"] = "requester-chest"
@@ -1176,16 +1251,22 @@ def _direct_single_belt_feed(
         key=lambda point: point[0] * vector[0] + point[1] * vector[1],
     )
 
-def _publish_output_chest(plan: dict, limit: int | None = None) -> None:
+def terminal_provider_limit(item: str, stock_target: int) -> dict:
+    """Size a passive provider's inventory bar for a requested item buffer."""
+    return {"name": item, "count": max(1, stock_target),
+            "minimum_stacks_by_group": dict.fromkeys(("production", "logistics", "intermediate-products"), 1)}
+
+
+def _publish_output_chest(
+    plan: dict, limit: int | None = None, *, inventory_limit: dict | None = None,
+) -> None:
     """Make a stage's collection chest a passive provider, so its product is
     visible to the logistic network and can be requested by downstream stages
     (and by construction bots for building material).
 
     ``limit`` publishes only the first N chests, which are the terminal
-    collectors in planner order. Throughput collectors beyond the terminal one
-    stay plain steel: they still buffer output, but they no longer add a
-    passive provider to the construction bill. A permanent cell that needs
-    5-12 free providers to exist is not buildable while the base owns 2-3.
+    collectors in planner order. The caller chooses which collectors exist
+    and can set a stock bar on the published provider.
     """
     published = 0
     for phase in plan["phases"]:
@@ -1195,6 +1276,11 @@ def _publish_output_chest(plan: dict, limit: int | None = None) -> None:
             if limit is not None and published >= limit:
                 continue
             action["entity"] = "passive-provider-chest"
+            if inventory_limit is not None:
+                # _submit places this as a ghost and configures the bar only
+                # after the matching live inventory has been constructed.
+                action["action_type"] = "place_entity"
+                action["inventory_limit"] = dict(inventory_limit)
             published += 1
 
 
@@ -1244,14 +1330,53 @@ def _underground_conflicts(spans, occupants, reach):
     return conflicts
 
 
+def _science_belt_alternative_limits(client, surface, owner, reserved_plan, route):
+    """Bill limits for one useful detour, or None to keep the preferred link."""
+    config = session_config.active_session_config()
+    if config is None or not config.science_belt_budget or not route.underground_spans:
+        return None
+
+    from orchestrator.construction_coverage import _owner_construction_stock
+    from planners.research_labs import LAB_GRID_PHASE
+
+    phases = reserved_plan.get("phases", ())
+    # Only these callers supply the actual packet. Other links may carry
+    # hypothetical future lanes or be revalidating a persisted, immutable feed.
+    if not phases or phases[0].get("name") not in {"row", LAB_GRID_PHASE}:
+        return None
+    underground = sum(a["entity"] == "underground-belt" for a in route.actions)
+    if not underground:
+        return None
+    force = reserved_plan.get("force", "player")
+    # Charge all pending ghosts once, then debit only unplaced work below.
+    stock = _owner_construction_stock(client, surface, force, (), owner)
+    if not stock or not stock.get("transport-belt"):
+        return None
+    if phases[0]["name"] == LAB_GRID_PHASE:
+        # Grid extensions carry installed feeders forward in their plan.
+        try:
+            bill = live_base.plan_construction_status(client, surface, force, reserved_plan)["unplaced"]
+        except (RuntimeError, OSError, ValueError):
+            return None
+    else:
+        # The new row and earlier feeds are purchases, not the spatial claims.
+        bill = plan_material_bill({"phases": [p for p in phases if p.get("name") != "other_claims"]})
+    surface_left = stock["transport-belt"] - bill.get("transport-belt", 0)
+    if surface_left <= 0 or underground + bill.get("underground-belt", 0) <= stock.get("underground-belt", 0):
+        return None
+    # Save at least one pair without creating a surface shortage. Unavoidable
+    # crossings can still require supply; the funded submission gate owns that wait.
+    return {"transport-belt": surface_left, "underground-belt": underground - 2}
+
+
 def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan,
-                       reserved_tiles=(), max_search_nodes=12000, allow_destination_turn=False):
-    """Continue an owned belt using only new tiles, with fixed headings at both ends."""
+                       reserved_tiles=(), max_search_nodes=12000, allow_source_turn=False,
+                       allow_destination_turn=False, surface_budget=None):
+    """Continue an owned belt using only new tiles and a fixed outlet heading."""
     from planners.belt_bridge import RouteFailure, plan_belt_route
     from planners.plan_validation import actions, entity_footprint_tiles
     from planners.transport_occupancy import Occupant, RouteOccupancy
 
-    belt = "transport-belt"
     # The planner may detour. Keep its whole search within surveyed terrain.
     margin = 18
     west = math.floor(min(source[0], destination[0])) - margin
@@ -1290,30 +1415,68 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     if discharge:
         occupants.append(Occupant("terrain", frozenset(discharge)))
     reach = live_base.belt_underground_reach(client, "underground-belt")
+
+    def search(occupancy, parameters, attempt):
+        route = plan_belt_route(source, destination, occupancy=occupancy, **parameters)
+        if isinstance(route, RouteFailure) and route.reason == "search_limit":
+            operation_facts.record_first(
+                belt_route_evidence.SEARCH_LIMIT_FACT,
+                lambda: belt_route_evidence.search_limit_fact(
+                    surface, source, destination, attempt, parameters, occupancy, route.detail),
+            )
+        return route
+
+    def in_survey(route):
+        return all(west < x < east and north < y < south for x, y in route.route_tiles)
+
+    search_options = {}
+    config = session_config.active_session_config()
+    if config and config.science_route_focus:
+        from planners.research_labs import BELT_LAB_PHASE, LAB_GRID_PHASE
+        phases = reserved_plan.get("phases")
+        if phases and phases[0].get("name") in {"row", BELT_LAB_PHASE, LAB_GRID_PHASE}:
+            search_options["focus_after_half"] = True
+    if surface_budget is not None:
+        search_options.update(surface_only=True, max_actions=surface_budget)
     failure = "no route preserves nearby underground pairs"
-    for _ in range(3):
-        route = plan_belt_route(
-            source,
-            destination,
-            belt_type=belt,
-            occupancy=RouteOccupancy(tuple(occupants)),
-            district_id=owner,
-            source_heading=source_heading,
-            destination_heading=heading,
-            underground_reach=reach,
-            max_search_nodes=max_search_nodes,
-            allow_destination_turn=allow_destination_turn,
-        )
+    turn_at_source = False
+    for attempt in range(1, 4 + int(allow_source_turn)):
+        occupancy = RouteOccupancy(tuple(occupants))
+        parameters = dict(belt_type="transport-belt", district_id=owner, source_heading=source_heading,
+                          destination_heading=heading, underground_reach=reach, max_search_nodes=max_search_nodes,
+                          allow_source_turn=turn_at_source, allow_destination_turn=allow_destination_turn,
+                          fresh_route_bounds=(west, north, east, south))
+        parameters.update(search_options)
+        route = search(occupancy, parameters, attempt)
         if isinstance(route, RouteFailure):
             failure = route.detail
+            if allow_source_turn and not turn_at_source:
+                turn_at_source = True
+                continue
             break
-        if any(not (west < x < east and north < y < south) for x, y in route.route_tiles):
+        if not in_survey(route):
             failure = "route leaves surveyed area"
             break
         conflicts = _underground_conflicts(route.underground_spans, occupants, reach)
-        if not conflicts:
-            return list(route.actions)
-        occupants.append(Occupant("terrain", frozenset(conflicts)))
+        if conflicts:
+            occupants.append(Occupant("terrain", frozenset(conflicts)))
+            continue
+        limits = _science_belt_alternative_limits(client, surface, owner, reserved_plan, route)
+        if limits is not None:
+            # One bounded alternative, retaining the validated route on any miss.
+            reranked = {**parameters, "prefer_surface": True, "max_actions": sum(limits.values())}
+            alternative = search(occupancy, reranked, attempt + 1)
+            bill = None
+            if (not isinstance(alternative, RouteFailure) and in_survey(alternative)
+                    and not _underground_conflicts(alternative.underground_spans, occupants, reach)):
+                bill = plan_material_bill({"phases": [{"actions": alternative.actions}]})
+            selected = bool(bill) and all(count <= limits.get(item, 0) for item, count in bill.items())
+            operation_facts.record("science_belt_budget", owner=owner, source=source, destination=destination,
+                                   preferred=plan_material_bill({"phases": [{"actions": route.actions}]}),
+                                   limits=limits, alternative=bill, selected=selected)
+            if selected:
+                return list(alternative.actions)
+        return list(route.actions)
     raise StuckError(
         f"{owner}: {failure}",
         code="dedicated_belt_route_wait",
@@ -1608,6 +1771,15 @@ def allocate_shared_consumer_port(
     if consumer_key in row["consumer_ports"]:
         return {"already_allocated": True, "actions": [], **row["consumer_ports"][consumer_key]}
 
+    entry = next_shared_consumer_port(row, destination)
+    row["consumer_ports"][consumer_key] = entry
+    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
+    return {"already_allocated": False, "actions": shared_consumer_placements(row, entry),
+            **saved["rows"][item]["consumer_ports"][consumer_key]}
+
+
+def next_shared_consumer_port(row: dict, destination: Point | None = None, *, trunk_gap: int = 0) -> dict:
+    """Allocate geometry beyond the existing trunk head without changing any consumer."""
     trunk_head = row["priority_trunk"]
     dx, dy = DIRECTION_VECTORS[trunk_head[2]]
     continuations = [p["trunk_continuation"] for p in row["consumer_ports"].values()
@@ -1615,6 +1787,7 @@ def allocate_shared_consumer_port(
     trunk_head = max([trunk_head, *continuations], key=lambda p: p[0] * dx + p[1] * dy)
     tx, ty, heading = float(trunk_head[0]), float(trunk_head[1]), str(trunk_head[2])
     dx, dy = DIRECTION_VECTORS[heading]
+    tx, ty = tx + trunk_gap * dx, ty + trunk_gap * dy
     if heading in {"east", "west"}:
         splitter_pos = [tx + dx, ty + 0.5]
         priority = "left" if heading == "east" else "right"
@@ -1626,17 +1799,14 @@ def allocate_shared_consumer_port(
         cont_2 = [tx, ty + 3 * dy, heading]
         port = [tx + 1, ty + 2 * dy, "east"]
 
-    entry = {
+    return {
         "port": port,
         "splitter_position": splitter_pos,
         "output_priority": priority,
         "trunk_continuation": cont_2,
         "destination": [float(destination[0]), float(destination[1])] if destination is not None else None,
+        **({"trunk_gap": trunk_gap} if trunk_gap else {}),
     }
-    row["consumer_ports"][consumer_key] = entry
-    saved = save_shared_intermediates_record(script_output, episode_id, record, surface=surface, force=force)
-    return {"already_allocated": False, "actions": shared_consumer_placements(row, entry),
-            **saved["rows"][item]["consumer_ports"][consumer_key]}
 
 
 def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
@@ -1646,7 +1816,7 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
     dx, dy = DIRECTION_VECTORS[heading]
     px, py, direction = entry["port"]
     sx, sy = entry["splitter_position"]
-    return [
+    placements = [
         {"action_type": "place_ghost", "entity": belt.replace("transport-belt", "splitter"),
          "position": {"x": sx, "y": sy}, "direction": heading, "output_priority": entry["output_priority"]},
         {"action_type": "place_ghost", "entity": belt,
@@ -1656,6 +1826,14 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
         {"action_type": "place_ghost", "entity": belt,
          "position": {"x": px, "y": py}, "direction": direction},
     ]
+    if gap := entry.get("trunk_gap"):
+        from planners.belt_bridge import _underground_action
+
+        # Bypass an obstruction between the old head and the relocated splitter.
+        for offset, role in ((gap + 2, "input"), (3, "output")):
+            tile = (math.floor(x - offset * dx), math.floor(y - offset * dy))
+            placements.append(_underground_action(tile, belt, heading, role))
+    return placements
 
 
 def _sidecar_scope_from_bridge(bridge: object | None) -> tuple[Path | None, str | None]:

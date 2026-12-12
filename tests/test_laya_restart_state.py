@@ -11,18 +11,12 @@ from orchestrator.checkpoint_milestones import CheckpointEvaluator, FactorySnaps
 from orchestrator.material_reservations import MaterialReservationLedger
 from orchestrator.operation_session import DeterministicSession
 from orchestrator.checkpoint_restart_state import RestartState, VERSION
+from tests.support.laya_workflow import snapshot
 from training.laya_restart_state import RestartState as TrainingRestartState
 from training import laya_ops
 from training.laya_restart_state import export_restart_state, import_restart_state, sidecar_registry
 
 pytestmark = pytest.mark.fast
-
-
-def snapshot(tick, count):
-    return FactorySnapshot.from_mapping({"tick": tick, "base_valid": True,
-        "production": {"plastic-bar": {"produced": count, "craft_count": count}},
-        "providers": {"plastic-bar": {"delivered": count}},
-        "plastic": {"produced": count, "declared_target": {"rate": 0.5, "tick": 0, "source": "test"}}})
 
 
 def make_bundle(tmp_path):

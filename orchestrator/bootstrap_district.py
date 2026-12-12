@@ -105,6 +105,7 @@ class BootstrapDistrictState:
     replacement_origin: Point | None = None
     replacement_provider: Point | None = None
     replacement_furnaces: int = 0
+    refinery_growth_target: int | None = None
     replacement_actions: tuple[dict, ...] = ()
     transport_source: Point | None = None
     transport_actions: tuple[dict, ...] = ()
@@ -140,6 +141,13 @@ class BootstrapDistrictState:
             raise BootstrapLifecycleError(f"Unknown bootstrap lifecycle state {self.lifecycle_state!r}")
         if self.revision < 1 or self.replacement_furnaces < 0 or self.measured_output_count < 0:
             raise BootstrapLifecycleError("Bootstrap counts and revision cannot be negative")
+        if self.refinery_growth_target is not None and (
+            type(self.refinery_growth_target) is not int
+            or self.refinery_growth_target <= self.replacement_furnaces
+            or self.refinery_growth_target % 6
+            or not self.replacement_submitted
+        ):
+            raise BootstrapLifecycleError("Invalid pending ordinary refinery tier")
         if not self.pioneer_actions:
             raise BootstrapLifecycleError("Bootstrap district requires owned pioneer actions")
         _canonical_actions(self.pioneer_actions)
@@ -203,6 +211,8 @@ class BootstrapDistrictState:
             "replacement_origin": list(self.replacement_origin) if self.replacement_origin else None,
             "replacement_provider": list(self.replacement_provider) if self.replacement_provider else None,
             "replacement_furnaces": self.replacement_furnaces,
+            **({"refinery_growth_target": self.refinery_growth_target}
+               if self.refinery_growth_target is not None else {}),
             "replacement_actions": list(self.replacement_actions),
             "transport_source": list(self.transport_source) if self.transport_source else None,
             "transport_actions": list(self.transport_actions),
@@ -247,6 +257,7 @@ class BootstrapDistrictState:
                     if payload.get("replacement_provider") is not None else None
                 ),
                 replacement_furnaces=int(payload["replacement_furnaces"]),
+                refinery_growth_target=payload.get("refinery_growth_target"),
                 replacement_actions=_canonical_actions(payload["replacement_actions"]),
                 transport_source=(
                     _point(payload["transport_source"])
@@ -624,6 +635,9 @@ class BootstrapDistrictLedger:
             return None
         if replacement_furnaces < state.replacement_furnaces:
             raise BootstrapLifecycleError("Replacement ownership cannot regress in capacity")
+        if (state.refinery_growth_target is not None
+                and replacement_furnaces not in {state.replacement_furnaces, state.refinery_growth_target}):
+            raise BootstrapLifecycleError("Replacement ownership differs from pending refinery tier")
         owned = _canonical_actions(replacement_actions)
         if (
             state.replacement_provider == replacement_provider
@@ -635,6 +649,8 @@ class BootstrapDistrictLedger:
             state,
             replacement_provider=replacement_provider,
             replacement_furnaces=replacement_furnaces,
+            refinery_growth_target=(state.refinery_growth_target
+                                    if replacement_furnaces == state.replacement_furnaces else None),
             replacement_actions=owned,
             revision=state.revision + 1,
             history=(*state.history, {
@@ -643,6 +659,21 @@ class BootstrapDistrictLedger:
                 "from": state.lifecycle_state,
                 "to": state.lifecycle_state,
             }),
+        ))
+
+    def bind_ordinary_refinery_growth(self, recipe: str, target: int) -> None:
+        state = self.load(recipe)
+        if state is None or state.pending_refinery_growth is not None:
+            raise BootstrapLifecycleError("Ordinary refinery growth requires an unbound district")
+        if state.refinery_growth_target == target:
+            return
+        if state.refinery_growth_target is not None:
+            raise BootstrapLifecycleError("Ordinary refinery growth already owns a different target")
+        revision = state.revision + 1
+        self._save(replace(
+            state, refinery_growth_target=target, revision=revision,
+            history=(*state.history, {"revision": revision, "event": "ordinary_refinery_growth_bound",
+                                      "from": state.lifecycle_state, "to": state.lifecycle_state}),
         ))
 
     def bind_refinery_growth(self, recipe: str, binding: dict) -> None:
