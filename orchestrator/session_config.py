@@ -73,6 +73,8 @@ class OperationSessionConfig:
     power_bridge_finish: bool = False
     batch_intermediate_demand: bool = False
     chemical_source_power: bool = False
+    science_route_focus: bool = False
+    science_repair_budget: bool = False
     science_belt_budget: bool = False
     mall_outlet_clearance: bool = False
     mall_donor_gate: bool = False

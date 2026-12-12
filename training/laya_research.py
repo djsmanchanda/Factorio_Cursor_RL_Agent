@@ -5,6 +5,8 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 
+from training.laya_science_rates import update_science_rates
+
 VERSION = "laya-research-consumption-v1"
 DECISION_SAMPLE_VERSION = "laya-research-decision-sample-v1"
 SCIENCE_PACKS = ("automation-science-pack", "logistic-science-pack",
@@ -118,7 +120,7 @@ class ResearchObjective:
         return copy.deepcopy(self.state)
 
     def brief(self):
-        return copy.deepcopy({k: v for k, v in self.state.items() if k not in {"window", "previous", "initial"}})
+        return copy.deepcopy({k: v for k, v in self.state.items() if k not in {"window", "previous", "initial", "sps_samples"}})
 
     def targets(self, observation):
         return {p: self.state["target"] * coefficient
@@ -160,6 +162,7 @@ class ResearchObjective:
             s["previous"] = sample
             s["available"] = True
             s["reason"] = "observing"
+            update_science_rates(s, sample)
             earned_supply = all(sample[part][p] > initial[part][p]
                                 for part in ("produced", "consumed") for p in sample["packs"])
             s["earned"] = bool(not s["ineligible_start"] and sample["completed"] and sample["labs"] > 0
@@ -202,7 +205,7 @@ class ResearchObjective:
                     window.clear()
             return self.snapshot()
         except (KeyError, TypeError, ValueError) as error:
-            s.update(available=False, earned=False, reason=str(error), window=[])
+            s.update(available=False, earned=False, reason=str(error), window=[], sps_samples=[], science_sps=None)
             return self.snapshot()
 
 

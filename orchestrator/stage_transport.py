@@ -1335,7 +1335,7 @@ def _science_belt_alternative_limits(client, surface, owner, reserved_plan, rout
 
 def plan_new_belt_link(client, surface, *, source, source_heading, destination, heading, owner, reserved_plan,
                        reserved_tiles=(), max_search_nodes=12000, allow_source_turn=False,
-                       allow_destination_turn=False):
+                       allow_destination_turn=False, surface_budget=None):
     """Continue an owned belt using only new tiles and a fixed outlet heading."""
     from planners.belt_bridge import RouteFailure, plan_belt_route
     from planners.plan_validation import actions, entity_footprint_tiles
@@ -1393,6 +1393,15 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     def in_survey(route):
         return all(west < x < east and north < y < south for x, y in route.route_tiles)
 
+    search_options = {}
+    config = session_config.active_session_config()
+    if config and config.science_route_focus:
+        from planners.research_labs import BELT_LAB_PHASE, LAB_GRID_PHASE
+        phases = reserved_plan.get("phases")
+        if phases and phases[0].get("name") in {"row", BELT_LAB_PHASE, LAB_GRID_PHASE}:
+            search_options["focus_after_half"] = True
+    if surface_budget is not None:
+        search_options.update(surface_only=True, max_actions=surface_budget)
     failure = "no route preserves nearby underground pairs"
     turn_at_source = False
     for attempt in range(1, 4 + int(allow_source_turn)):
@@ -1401,6 +1410,7 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
                           destination_heading=heading, underground_reach=reach, max_search_nodes=max_search_nodes,
                           allow_source_turn=turn_at_source, allow_destination_turn=allow_destination_turn,
                           fresh_route_bounds=(west, north, east, south))
+        parameters.update(search_options)
         route = search(occupancy, parameters, attempt)
         if isinstance(route, RouteFailure):
             failure = route.detail

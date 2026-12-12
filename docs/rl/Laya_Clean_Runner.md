@@ -621,15 +621,34 @@ current demand, windows and prior rungs are separate persisted facts.
 Lab capacity uses live research energy, normal lab speed and force speed bonus;
 measured consumption, rather than theoretical capacity, controls advancement.
 
-Report science at factory scale (2026-12-02). In cohort summaries and handoffs,
-use sustained research units per game minute, the highest sustain rung held,
-working lab utilization when observed, and completed research levels. Include
-the matched tick window and how many seeds sustained the rate. Name the
-limiting input, delivery route or lab constraint where native evidence supports
-it. Raw pack counters are evidence for rates and strict predicates.
-The checkpoint regression report groups jobs by highest verified research rate
-per game minute. A rung contributes only when its recorded measurement starts
-within that job's segment and spans the required sustain window.
+**Report science in packs per game second (SPS), effective 2026-12-12.**
+Show each required color as produced / lab-consumed SPS. Divide the delta
+of each native force counter by elapsed ticks / 60. Runner speed and wall time
+do not enter the calculation. Complete sets/s is the minimum of each color's
+SPS divided by its live research coefficient, separately for production and
+consumption. Report the limiting colors, interval and lab utilization when
+known. Output, inventory at the lab, consumption and useful research are
+different measurements. Raw counters remain supporting evidence.
+
+Research observations expose `science_sps.run`, `recent` and `long` in the
+objective brief and the job summary. The latter two use at least 60 game
+seconds and the configured sustain duration (normally 300 game seconds),
+respectively. Each uses the last retained observation at or before the
+boundary and reports the actual start, end and duration. These windows can
+begin before labs exist. Missing telemetry interrupts rolling windows.
+Unobserved rates remain unknown. Only the existing stricter service window
+can advance a rung. Report useful research units per game minute, the highest
+verified rung and completed levels separately.
+
+For an existing regression including legacy jobs, run
+`python -m tools.laya_checkpoint_regression sps --registry REGISTRY --root CAMPAIGN`
+with the repository environment. Add `--json` for per-job rates, limits,
+ticks and generation. The same data appears under `science_sps` in `report`.
+Each job uses its own initial and last comparable native research observations,
+including stalls and timeouts. Unknown jobs remain in the denominator. For
+treatment comparisons, align the paired observation windows first and report
+how many seeds sustained the rate. A longer job average cannot substitute for
+a paired result or a strict checkpoint.
 
 The dedicated belt-fed mode observes episode-owned lab packets independently of
 the surface lab census. Readback verifies route geometry and powered equipment.

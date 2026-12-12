@@ -126,15 +126,23 @@ def _load(session):
     return {"version": 2, "episode_id": session.episode_id, "rows": {}}
 
 
-def acknowledged_science_machines(session):
-    """Read exact assembler identities authorized by the episode's acknowledged packets."""
+def science_row_census(session):
+    """Include drafts so a missing ACK never looks like a free site for expansion."""
     try:
         rows = _load(session)["rows"]
     except (OSError, ValueError, KeyError, TypeError):
-        return frozenset()
-    return frozenset((item, a["entity"], _position(a)) for item, row in rows.items()
-                     for packet in row["packets"] if packet["ack"]
-                     for a in actions(packet["plan"]) if a.get("recipe") == item)
+        return None
+    return {item: {
+        "planned": sum(p["count"] for p in row["packets"]),
+        "acknowledged": tuple((a["entity"], _position(a)) for p in row["packets"] if p["ack"]
+                              for a in actions(p["plan"]) if a.get("recipe") == item),
+    } for item, row in rows.items()}
+
+
+def acknowledged_science_machines(session):
+    """Read exact assembler identities authorized by the episode's acknowledged packets."""
+    return frozenset((item, name, pos) for item, row in (science_row_census(session) or {}).items()
+                     for name, pos in row["acknowledged"])
 
 
 def _name(value):

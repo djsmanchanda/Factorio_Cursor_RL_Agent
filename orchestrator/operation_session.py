@@ -348,6 +348,8 @@ class DeterministicSession:
     power_bridge_finish_enabled = False
     batch_intermediate_demand_enabled = False
     chemical_source_power_enabled = False
+    science_route_focus_enabled = False
+    science_repair_budget_enabled = False
     science_belt_budget_enabled = False
     mall_outlet_clearance_enabled = False
     mall_donor_gate_enabled = False
@@ -727,12 +729,12 @@ class DeterministicSession:
             # A refused search needs no additional journal write before the next attempt.
             record.setdefault("facts", []).append(fact)
         def retain_mechanism_fact(fact):
-            if fact["kind"] in {"science_belt_budget", "mall_outlet_clearance", "mall_displaced_input",
+            if fact["kind"] in {"science_repair_budget", "science_belt_budget", "mall_outlet_clearance", "mall_displaced_input",
                                 "funded_compact_seed"}:
                 append_route_fact(fact)  # Save with the invocation outcome.
         route_evidence = (
             operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)
-            if operation == "research_labs" else nullcontext()
+            if operation in {"research_labs", "scale_production"} else nullcontext()
         )
         with layout_capture:
             try:
@@ -741,7 +743,8 @@ class DeterministicSession:
                       route_evidence,
                       operation_facts.capture(retain_fact) if capture_facts else
                       operation_facts.capture(retain_mechanism_fact)
-                      if self.science_belt_budget_enabled or self.mall_outlet_clearance_enabled
+                      if self.science_belt_budget_enabled or self.science_repair_budget_enabled
+                      or self.mall_outlet_clearance_enabled
                       or self.funded_compact_seed_enabled else
                       nullcontext()):
                     result = self._operations()[operation](
@@ -790,6 +793,11 @@ class DeterministicSession:
         from orchestrator.research_operations import observe_owned_belt_labs
 
         return observe_owned_belt_labs(self, packs)
+
+    def science_row_census(self):
+        from orchestrator.dedicated_science import science_row_census
+
+        return science_row_census(self)
 
     def acknowledged_science_machines(self):
         from orchestrator.dedicated_science import acknowledged_science_machines
