@@ -75,7 +75,8 @@ def _design(row, source, records, fact, ledger, start, end):
                                  if a['entity'].endswith('mining-drill')],
                 furnace=_machine(furnace, start, end, plate), consumers=consumers,
                 terminal_matched_statuses=Counter(m['status'] for m in consumers if m['state'] == 'matched'),
-                delivery='unknown', verifications=[], readbacks=[], recipe_surveys=0, recipe_status_sightings=Counter())
+                delivery='unknown', verifications=[], reviews=[], readbacks=[], recipe_surveys=0,
+                recipe_status_sightings=Counter())
 
 
 def _sample(sample, query, episode, run, last_tick, previous):
@@ -136,6 +137,14 @@ def _journal(stream, results, queries, episode, run, start, end):
                 result['verifications'].append(dict(index=row['index'], decision_tick=row['tick'],
                     operation_id=outcome['operation_id'], supplement_per_s=v['supplement_per_s'],
                     science_output_reserved_per_s=v['science_output_reserved_per_s']))
+            if row['choice']['option_id'] == f"op.reprice_science_feed.{item}.{result['design']['ingredient']}":
+                details = outcome.get('details') or {}
+                if outcome['ok'] and (outcome.get('code') != 'science_feed_repriced' or not v
+                        or v['source_id'] != result['design']['source_id']):
+                    raise ValueError('Unbound rate review')
+                result['reviews'].append(dict(index=row['index'], decision_tick=row['tick'],
+                    operation_id=outcome.get('operation_id'), code=outcome.get('code'),
+                    before_per_s=details.get('before_per_s'), after_per_s=details.get('after_per_s')))
             if sample and sample['item'] == item:
                 if sample['event'] == 'verified':
                     if not result['verifications'] or result['verifications'][-1]['operation_id'] != sample['operation_id']:

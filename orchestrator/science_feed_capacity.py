@@ -1,7 +1,10 @@
 # Path: orchestrator/science_feed_capacity.py | Purpose: Attribute a dedicated row's plate deficit to its own single-furnace feed.
 """A foundation elsewhere is neither connected capacity nor an excuse to replace an installed inlet."""
+import fcntl
+
 from orchestrator import dedicated_science as science, foundation_plate_trunks as trunks, science_feedstocks as sources
 from orchestrator.dedicated_science import FORCE, SURFACE
+from orchestrator.operation_invocations import plan_sha256
 from planners.plan_validation import actions
 from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
 
@@ -87,6 +90,13 @@ def _bindings(session):
             fact = _deficit(item, row, ingredient, records.get(sources._key(ingredient, item)))
             # Don't reserve a physical branch when every possible intake is a mixed lane.
             if fact and (fact['pending'] or next(_inlets(row, item, ingredient, science._hardware(row, item)), None)):
+                if fact['acknowledged'] and getattr(session, 'ops_science_feed_reprice', False):
+                    ledger = trunks._load(trunks._path(session.bridge, SURFACE, FORCE), episode)
+                    budget = supplement_budget(row, fact, ledger)
+                    if budget['state'] == 'acknowledged' and budget['allocation_gap_per_s'] > 1e-9:
+                        fact['review'] = {**budget, 'binding': plan_sha256({
+                            'episode': episode, 'source_id': fact['source_id'], 'row': row, 'budget': budget,
+                        })}
                 yield row, fact
 
 
@@ -113,4 +123,36 @@ def advance(session, *, item, ingredient, source_id):
             science._wait('science_feed_endpoint_wait', item, 'supply_wait', feed_capacity=fact, outlet=outlet)
         result = science.advance_science_input_feed(session, **params)
         return {**result, 'details': {**result['details'], 'feed_capacity': fact}}
+    science._wait('science_feed_binding_changed', item, 'planned', ingredient=ingredient)
+
+
+def reprice(session, *, item, ingredient, source_id, binding):
+    """Raise the booked draw on an installed route, not the production counter or the belt count."""
+    journal = session.bridge.operation_invocations
+    if (not getattr(session, 'ops_science_feed_reprice', False) or journal is not session.invocations
+            or not journal.capturing_submissions or session.bridge.script_output != session.script_output):
+        science._wait('science_feed_review_unverified', item, 'planned')
+    journal.require_clear()
+    # Same lock order as science construction: hold the demand while the
+    # trunk allocator rechecks its separate ledger and every upstream branch.
+    path = science._path(session)
+    if not path.exists():
+        science._wait('science_feed_binding_changed', item, 'planned')
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for row, fact in _bindings(session):
+            review = fact.get('review')
+            if not review or (fact['item'], fact['ingredient'], fact['source_id'], review['binding']) != (
+                    item, ingredient, source_id, binding):
+                continue
+            proof = science._observe(session, row, item)
+            if proof.get('reason') != 'verified':
+                science._wait('science_feed_review_unverified', item, 'planned', readback=proof)
+            outlet = trunks.increase_installed_rate(session.client, session.bridge, SURFACE, FORCE,
+                ingredient, item, port=review['port'], before=review['bound_per_s'], rate=fact['supplement_per_s'])
+            if not outlet:
+                science._wait('science_feed_trunk_unverified', item, 'planned', review=review)
+            return {'ok': True, 'code': 'science_feed_repriced', 'details': {
+                'feed_capacity': fact, 'port': list(outlet), 'before_per_s': review['bound_per_s'],
+                'after_per_s': fact['supplement_per_s'], 'delivery': 'unknown'}}
     science._wait('science_feed_binding_changed', item, 'planned', ingredient=ingredient)

@@ -2621,6 +2621,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.funded_compact_seed_enabled = settings.ops_funded_compact_seed
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
+    session.ops_science_feed_reprice = settings.ops_science_feed_reprice
     session.ops_finish_science_provider = settings.ops_finish_science_provider
     session.provider_cap_before_power_enabled = settings.ops_provider_cap_before_power
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
@@ -2688,6 +2689,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_funded_compact_seed", settings.ops_funded_compact_seed),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
+            ("ops_science_feed_reprice", settings.ops_science_feed_reprice),
             ("ops_district_relief", settings.ops_district_relief),
             ("ops_science_feed_readback", settings.ops_science_feed_readback),
             ("ops_steel_seed_readback", settings.ops_steel_seed_readback),

@@ -181,6 +181,7 @@ class Settings:
     ops_funded_compact_seed: bool = False
     ops_science_flow_trace: bool = False
     ops_science_feed_capacity: bool = False
+    ops_science_feed_reprice: bool = False
     ops_district_relief: bool = False
     ops_science_feed_readback: bool = False
     ops_finish_science_provider: bool = False

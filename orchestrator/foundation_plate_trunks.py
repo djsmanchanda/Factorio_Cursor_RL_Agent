@@ -346,7 +346,42 @@ def endpoint(client, bridge, surface, force, item, consumer, *, rate=None, emit=
     return _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit)
 
 
-def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
+def _require_capacity(client, surface, force, state, row, belt, item, consumer, rate):
+    facts = capacity_observations(client, surface, force, {item: state}).get(item)
+    if facts is None:
+        raise WorkStateSignal(f"{item} connected ore capacity is unverified", code="foundation_capacity_unknown",
+                              state="supply_wait", classification="intended_difficulty", details={"item": item})
+    # The existing provider remains an upstream customer with one fast inserter.
+    # Reserve its design draw only up to current logistic demand at the requester horizon.
+    requests = live_base.logistic_request_total(client, surface, force, item)
+    mall = min(feeder_rate("fast-inserter"), requests / 60)
+    reserved = sum(p["rate"] for k, p in row["consumer_ports"].items() if k != consumer)
+    standing = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
+    shortfall = reserved + mall + rate - standing
+    if shortfall > 1e-9:
+        _needs_extend(item, consumer, reason="foundation_plate_capacity",
+                      standing_rate=standing, reserved_rate=reserved, baseline_rate=mall,
+                      required_rate=rate, shortfall_rate=shortfall,
+                      required_per_second=rate, reserved_per_second=reserved, mall_per_second=mall,
+                      **facts)
+
+
+def increase_installed_rate(client, bridge, surface, force, item, consumer, *, port, before, rate):
+    """Compare-and-increase one allocation. Never build, relocate or release a branch."""
+    if (item not in PLATES or not isinstance(consumer, str) or not consumer
+            or any(type(r) not in (int, float) or not math.isfinite(r) for r in (before, rate))
+            or not 0 < before < rate):
+        raise ValueError("Expected a positive increase for a named plate consumer")
+    path = _path(bridge, surface, force)
+    if not path.exists():
+        return None
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _endpoint(client, bridge, surface, force, item, consumer, path, None, None,
+                         increase=(port, before, rate))
+
+
+def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, *, increase=None):
     build = rate is not None
     rows = _load(path, bridge.episode_id)
     row = rows.get(item)
@@ -375,23 +410,7 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
     ports = row["consumer_ports"]
     previous = ports.get(consumer)
     if build and (previous is None or rate > previous["rate"]):
-        facts = capacity_observations(client, surface, force, {item: state}).get(item)
-        if facts is None:
-            raise WorkStateSignal(f"{item} connected ore capacity is unverified", code="foundation_capacity_unknown",
-                                  state="supply_wait", classification="intended_difficulty", details={"item": item})
-        # The existing provider remains an upstream customer with one fast inserter.
-        # Reserve its design draw only up to current logistic demand at the requester horizon.
-        requests = live_base.logistic_request_total(client, surface, force, item)
-        mall = min(feeder_rate("fast-inserter"), requests / 60)
-        reserved = sum(p["rate"] for k, p in ports.items() if k != consumer)
-        standing = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
-        shortfall = reserved + mall + rate - standing
-        if shortfall > 1e-9:
-            _needs_extend(item, consumer, reason="foundation_plate_capacity",
-                          standing_rate=standing, reserved_rate=reserved, baseline_rate=mall,
-                          required_rate=rate, shortfall_rate=shortfall,
-                          required_per_second=rate, reserved_per_second=reserved, mall_per_second=mall,
-                          **facts)
+        _require_capacity(client, surface, force, state, row, belt, item, consumer, rate)
         if previous is not None or not ports:
             ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}
             rows[item] = row
@@ -436,6 +455,13 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit):
         trunk_head = next_head
         if key == consumer:
             if _verify_flow(client, surface, force, item, edges):
+                if increase is not None:
+                    expected, before, target = increase
+                    if port["port"] != expected or port["rate"] != before:
+                        return None
+                    _require_capacity(client, surface, force, state, row, belt, item, consumer, target)
+                    port["rate"] = target
+                    _save(path, bridge.episode_id, surface, force, rows)
                 return tuple(port["port"])
             if build:
                 raise WorkStateSignal(f"{item} plate trunk failed belt-flow readback",

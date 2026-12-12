@@ -2,6 +2,14 @@
 
 # Laya current evidence index
 
+## 2026-12-12 08:29 IST — reserve against the current science draw
+
+`ops-science-feed-reprice` is an opt-in comparison against the monitored
+feed. After a verified branch falls behind new science commitments, the
+planner can review its booked draw on that exact outlet. A valid increase
+changes a ledger rate, not hardware. Compare actual downstream receipt
+separately. No backfill or adoption; fresh disposable Python runner only.
+
 ## 2026-12-12 08:22 IST — keep temporary loans out of standing chest caps
 
 GATE 99605 (`a505d1c2`) donor 3486 changed to cable with circuit control
