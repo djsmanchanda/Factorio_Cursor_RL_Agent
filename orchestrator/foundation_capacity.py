@@ -343,9 +343,13 @@ def capacity_observations(client, surface, force, states, *, growth_targets=None
 
 
 def production_survey(read_observation, surface, force, items, *, remote_power=False, bridge_targets=(),
-                      bridge_arms=()):
+                      bridge_arms=(), mall_cells=()):
     """Read machines, their native inserter targets and network flows at one tick."""
+    from orchestrator import mall_inputs
+
+    slots = mall_inputs.slot_requests(mall_cells)
     payload = live_base.lua_string(json.dumps({"surface": surface, "force": force, "items": sorted(items),
+                                              "mall": slots,
                                               "remote_power": remote_power, "bridge_targets": list(bridge_targets),
                                               "bridge_arms": list(bridge_arms)}))
     lua = f"local request=helpers.json_to_table({payload});\n" + """
@@ -456,9 +460,13 @@ local function bridge_pair(e,i,row,feeds,drains)
   end
 end
 if next(request.bridge_arms) then result.bridge_pairs={} end
+local candidates=request.mall and next(request.mall) and {}
 for _,e in pairs(s.find_entities_filtered{type={'assembling-machine','furnace'},force=f}) do
   local current=e.get_recipe()
   local recipe=current or (e.type=='furnace' and e.previous_recipe)
+  if candidates and recipe and e.unit_number and not e.to_be_deconstructed() then
+    candidates[e.unit_number]={entity=e,recipe=recipe,current=current~=nil}
+  end
   if recipe and wanted[recipe.name] and not e.to_be_deconstructed() then
     local item=recipe.name
     local output=e.get_output_inventory()
@@ -491,8 +499,7 @@ for _,e in pairs(s.find_entities_filtered{type={'assembling-machine','furnace'},
     result.machines[tostring(e.unit_number)]=row
   end
 end
-return result
-"""
+""" + (mall_inputs.SURVEY if slots else "") + "\nreturn result"
     try:
         result = read_observation(lua)
         return result.get("value") if result.get("ok") else None

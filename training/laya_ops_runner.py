@@ -23,6 +23,7 @@ from __future__ import annotations
 from training.laya_operation_outcome import deterministic_deferral_cause, normalize, summarize_records
 from training import laya_milestone_report as milestone_report
 
+from orchestrator import mall_inputs
 from orchestrator.build_decisions import supports_production_target
 from orchestrator.operation_observation import economics_observation, item_service_observation
 from orchestrator.session_config import clamp_game_speed
@@ -3324,6 +3325,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             and research.get("available") is True and research["technology"]["target_completed"] is False))
         local = {}
         bridge_survey = None
+        mall_trace = None
         observe_ghosts = None
         read_observation = getattr(adapter, "_read_observation", None)
         if (getattr(adapter, "runtime", None) == "disposable_saved_world" and callable(read_observation)
@@ -3338,8 +3340,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             arm_targets = bridge_arm_targets(pending_power) if settings.ops_power_bridge_pairs else {}
             sample = production_survey(read_observation, surface, force, native_items,
                                        remote_power=settings.ops_remote_power_consumers,
-                                       bridge_targets=tuple(pending_power),
+                                       bridge_targets=tuple(pending_power), mall_cells=economics.get("cells"),
                                        **({"bridge_arms": tuple(arm_targets.values())} if arm_targets else {}))
+            mall_trace = mall_inputs.diagnose(sample, economics.get("cells"), economics.get("loans"))
+            if economics.get("slots") is not None:
+                economics["slots"] = {**economics["slots"], "input_trace": mall_trace}
             local = local_production(sample, previous_local_production)
             if pending_power and sample:
                 local["stranded_bridges"] = stranded_bridges(sample, pending_power, arm_targets=arm_targets)
@@ -3460,6 +3465,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
              f"p={choice['probability']:.3f} rules={','.join(sorted(set(choice['rules'])))}: {chosen['summary']}")
         status = _status_line(compact)
         emit(f"  STATUS: {status}")
+        if mall_trace and (line := mall_inputs.summary(mall_trace)):
+            emit(f"  {line}")
         record = {"run_id": run_id, "event": "decision", "index": index, "tick": facts["tick"],
                   "phase": phase["phase_id"], "choice": {k: choice[k] for k in ("option_id", "need_id", "probability")},
                   "summary": chosen["summary"], "operation_preview": chosen.get("operation_preview"),
@@ -3624,6 +3631,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                     "production_service": summary.get("production_service"), "board": compact, "brief": state["brief"], "choice": {**choice_record, "summary": chosen["summary"]},
                                     "menu": {o["option_id"]: o["summary"] for o in menu["options"]},
                                     "mall_utilization": summary["mall_utilization"],
+                                    "mall_inputs": mall_trace,
                                     "decision_timing": summary["decision_timing"],
                                     "decisions": index + 1, "failures": summary["failures"],
                                     "authority": policy.authority})
