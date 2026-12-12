@@ -222,7 +222,7 @@ def receipt(operation: str, params: dict, result: object) -> dict:
         return {"operation": operation, "params": params, **result}
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs",
                      "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil",
-                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed",
+                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed", "science_feed_capacity",
                      "power_bridge", "bootstrap_steam"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
@@ -308,6 +308,7 @@ class DeterministicSession:
     growable = ab.GROWABLE_PRODUCERS  # producers the "grow" operation may add a cell to
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
     ops_dedicated_science_lines = False
+    ops_science_feed_capacity = False
     foundation_plate_trunks_enabled = True
     shared_science_feedstocks_enabled = False
     rocket_feed_enabled = False
@@ -534,6 +535,9 @@ class DeterministicSession:
             from orchestrator.dedicated_science import advance_science_input_feed
             from orchestrator.dedicated_science import advance_science_line as scale_production
             dedicated = {"science_input_feed": lambda **params: advance_science_input_feed(self, **params)}
+            if self.ops_science_feed_capacity:
+                from orchestrator.science_feed_capacity import advance
+                dedicated["science_feed_capacity"] = lambda **params: advance(self, **params)
         else:
             dedicated = {}
         c, b, ref, emit = self.client, self.bridge, self.reference_point, self.emit
