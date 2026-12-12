@@ -358,6 +358,7 @@ class DeterministicSession:
     steel_demand_unlocks_promotion_enabled = False
     expandable_mall_grid_enabled = False
     release_placed_mall_bill_enabled = False
+    paid_mall_hardware_enabled = False
     dependency_depth_reservations_enabled = False
     per_packet_oil_precheck_enabled = False
     unbounded_post_plastic_extraction_enabled = False
@@ -841,7 +842,8 @@ class DeterministicSession:
         self.invocations.require_clear()
         upkeeps: list[tuple[str, Callable[[], None]]] = [
             ("MATERIAL PROJECT CLOSE", lambda: ab.complete_producing_material_projects(
-                self.client, SURFACE, FORCE, self.emit, reference_point=self.reference_point)),
+                self.client, SURFACE, FORCE, self.emit, reference_point=self.reference_point,
+                invocations=self.invocations if self.paid_mall_hardware_enabled else None)),
         ]
         if self._should_refresh_feedstock_caps(read_only=read_only):
             def _refresh_caps() -> None:

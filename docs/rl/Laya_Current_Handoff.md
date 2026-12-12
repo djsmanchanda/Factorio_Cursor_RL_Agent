@@ -2,6 +2,22 @@
 
 # Laya current evidence index
 
+## 2026-12-12 08:48 IST — disposable endpoints and paired-cell hardware
+
+December 12 Miniship headless runs: 76/76 accounted for at the 08:31 audit
+(75 stalls, one tick-window timeout). Strict final and proxy C6 76/76,
+no newly earned C6–9 or MP4, no science consumption. The separate sampled
+spectator run stalled; final capture timed out. All 77 paused prefixes
+passed hash and ZIP integrity checks; these are not restart tests.
+
+DISCHARGE (`0c90e1c0`) did not expose the treated chemical placement in
+either seed. Both paid for AM1 hardware while upkeep looked for AM2.
+`ops-paid-mall-hardware` checks the submitted tier on a held paired half.
+In 17 independent recorded gear-packet shortages, projecting the terminal
+AM1 as installed cleared the material check, but nine subsequent declarations
+reduced another owner's pole allocation. Installation at the decision tick
+is not established. No run, adoption or provider delivery is inferred.
+
 ## 2026-12-12 08:29 IST — reserve against the current science draw
 
 `ops-science-feed-reprice` is an opt-in comparison against the monitored

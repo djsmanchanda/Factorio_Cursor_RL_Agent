@@ -88,6 +88,7 @@ class OperationSessionConfig:
     # Reservation lifecycle levers.  A placed paired-mall half releases its verified-installed
     # hardware and holds only its first-craft ingredient reserve until its producer runs.
     release_placed_mall_bill: bool = False
+    paid_mall_hardware: bool = False
     # Waiting reservations fund upstream producers before projects consuming their output (recipe
     # closure plus explicit produces/depends_on); any cycle keeps the scalar priority order.
     dependency_depth_reservations: bool = False

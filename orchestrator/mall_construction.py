@@ -2,6 +2,7 @@
 """Resume selected construction, never infer ownership from an empty assembler."""
 from __future__ import annotations
 
+from collections import Counter
 import copy
 
 from orchestrator import live_base, mall_control
@@ -9,7 +10,7 @@ from orchestrator.configuration_preconditions import (
     mall_configuration_guard, supports_configuration_preconditions, supports_guarded_configuration,
     supports_unconfigured_recipe_preconditions,
 )
-from orchestrator.material_reservations import active_material_ledger
+from orchestrator.material_reservations import active_material_ledger, plan_material_bill
 from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
 from orchestrator.mall_builder import (
     cell_substation, compact_cell_machine_positions, compact_cell_reserved_tiles, locate_mall_cell,
@@ -115,6 +116,44 @@ def managed_paired_claim(client, bridge, surface, force, item, owner, allocation
             or not supports_guarded_configuration(client, 'container_configuration_preconditions')):
         return None
     return {'owner': owner, 'sequence': project.sequence}
+
+
+def paid_hardware_plan(invocations, ledger, project, surface, force, catalog_plan):
+    """Use the actual lowered submission if the paired cell bought a different assembler tier."""
+    owner, claim = project.project_id, project.compact_cell
+    if (ledger.projects.get(owner) is not project or project.state != 'constructing'
+            or not project.hold_until_producing or not ledger.project_is_active(owner)
+            or not claim or not claim.dispatch_started or claim.quad or claim.packed_quad
+            or (ledger.surface, ledger.force) != (surface, force) or ledger.episode_id != invocations.episode_id
+            or ledger.path.parents[2] != invocations.directory.parents[1]):
+        return None
+    # An assembler can itself be a recipe ingredient. Only the hardware counts.
+    hardware = Counter(project.full_bill)
+    hardware.subtract(project.first_craft)
+    tiers = [name for name in live_base.ASSEMBLER_TIERS if hardware[name]]
+    if (any(n < 0 for n in hardware.values()) or len(tiers) != 1 or hardware[tiers[0]] != 1):
+        return None
+    tier, = tiers
+    if plan_material_bill(catalog_plan).get(tier) == 1:
+        return catalog_plan
+    # An owner name alone can be reused. Don't guess between submissions or
+    # credit a different side, an old bill, or a placement with no ACK.
+    if owner != 'paired_mall_' + project.target_item:
+        return None
+    matches = [e for e in invocations.returned_plans(phase_prefixes=(owner,))
+               if e.get('paired_mall', {}).get('owner') == owner
+               and e['paired_mall']['sequence'] == project.sequence]
+    if len(matches) != 1 or not acknowledged_layout(matches[0]['report']):
+        return None
+    plan = matches[0]['plan']
+    if ((plan['surface'], plan['force']) != (surface, force) or len(plan['phases']) != 1
+            or plan['phases'][0]['name'] != owner or plan_material_bill(plan) != dict(+hardware)):
+        return None
+    machines = [a for a in plan['phases'][0]['actions'] if a.get('entity') in live_base.ASSEMBLER_TIERS]
+    if (len(machines) != 1 or machines[0]['action_type'] != 'place_ghost' or machines[0]['entity'] != tier
+            or (_position(machines[0]),) != compact_cell_machine_positions(claim.allocation)):
+        return None
+    return plan
 
 
 def _paired_mall_wait(owner, reason):
