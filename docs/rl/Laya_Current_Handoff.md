@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 17:46 IST — stock-controlled assembler coverage pilot
+
+The diagnostic cohort `laya-miniship-2126-mp4-mall-coverage-4-20261212`
+is queued behind the 20-job comparison. Both arms use the construction
+queue and corrected trace, paired C0 seeds 99605 and 99607 at 6×.
+Control `3c47b4ae` and treatment `282f93e3` differ in coverage handling
+for gated mall assemblers. Preserve all four outcomes. Measure coverage
+repair costs, renewed crafting and downstream delivery within matched
+windows, and report lab SPS, strict and proxy milestones separately.
+Cutoff 2026-12-13 09:00 IST. No treatment conclusion or adoption.
+
 ## 2026-12-12 17:37 IST — C0 mall pilot closed and trace loss reproduced
 
 All four pilot jobs on `e6166056` stalled, with cleanup recorded. Strict final
