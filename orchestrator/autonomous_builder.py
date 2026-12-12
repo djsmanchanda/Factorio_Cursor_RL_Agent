@@ -150,7 +150,7 @@ from orchestrator.refinery_state import (
     ManagedRefineryState, PolePreservingGrowth, _assert_live_actions, add_owned_power,
     assert_refinery_removals_owned,
     infer_refinery_state, live_refinery_placements,
-    missing_refinery_placements, owned_extra_poles, recover_managed_refinery,
+    missing_refinery_placements, owned_extra_poles, recover_managed_refinery, refinery_provider_link,
 )
 from orchestrator.stage_chemical import (
     ensure_battery_cell, ensure_coal_mine, ensure_oil_cell,
@@ -2299,6 +2299,40 @@ def _extend_plate_smelter(
         (bound_growth.growth, bound_growth.cutover) if bound_growth is not None
         else split_managed_refinery_extension_plan(delta, recipe)
     )
+
+    def require_provider_link():
+        # The growth packet installs the new provider before the old End is
+        # retired. A built chest can still be outside every logistic cell.
+        previous, replacement = state.interfaces.provider, interface.provider
+        details = {"recipe": recipe, "target_furnaces": target_machines,
+                   "previous_provider": list(previous), "provider": list(replacement)}
+        for attempt in range(2):
+            try:
+                reading = refinery_provider_link(client, surface, force, recipe, previous, replacement)
+            except live_base.TelemetryError as error:
+                raise ProductionPrerequisiteDeferred(
+                    str(error), code="refinery_provider_coverage_wait", state="coverage_wait", details=details,
+                ) from error
+            operation_facts.record("refinery_provider_link", **details, **reading)
+            if not reading["installed"]:
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} growth awaits the installed provider at {replacement}",
+                    code="refinery_growth_construction_wait", state="constructing", details=details,
+                )
+            network = reading.get("provider_network")
+            if network and network == reading.get("previous_network"):
+                return
+            if attempt or network:
+                break
+            ensure_logistic_coverage(
+                client, bridge, surface, force, [replacement], emit,
+                reserved_tiles=planned_footprint_tiles(full),
+            )
+        raise ProductionPrerequisiteDeferred(
+            f"{recipe} provider at {replacement} has not joined the previous outlet network",
+            code="refinery_provider_coverage_wait", state="coverage_wait", details={**details, **reading},
+        )
+
     protected_units = None
     if bound_growth is not None:
         protected_units = bound_growth.check_power(client, surface, force, built=False)
@@ -2326,6 +2360,7 @@ def _extend_plate_smelter(
             if bound_growth.check_power(client, surface, force, built=True) != protected_units:
                 raise StuckError("The retained End pole identity changed after cutover acknowledgement",
                                  code="refinery_retained_power_unverified")
+            require_provider_link()
             _record_bootstrap_replacement(recipe, full, interface.provider, target_machines)
             _bring_modular_refinery_up(
                 client, bridge, surface, force, recipe, full, target_machines, origin,
@@ -2344,6 +2379,7 @@ def _extend_plate_smelter(
                     details={"recipe": recipe, "target_furnaces": target_machines},
                 )
             full = _carry_cutover_power(full, retained or ())
+            require_provider_link()
             _record_bootstrap_replacement(recipe, full, interface.provider, target_machines)
             _bring_modular_refinery_up(client, bridge, surface, force, recipe, full, target_machines, origin,
                                        emit, variant=target_variant, vertical_mirror=state.vertical_mirror)
@@ -2445,6 +2481,7 @@ def _extend_plate_smelter(
                 state="failed",
                 details={"recipe": recipe, "missing_placements": len(absent)},
             )
+    require_provider_link()
     # This check is deliberately repeated immediately before cutover: growth
     # may take minutes, and no old adapter may be removed if ownership drifted.
     try:
@@ -2498,6 +2535,7 @@ def _extend_plate_smelter(
             code="refinery_growth_construction_wait", state="constructing",
             details={"recipe": recipe, "target_furnaces": target_machines},
         )
+    require_provider_link()
     # Keep the bound packet available for recovery until its acknowledgement
     # and retained power identity have both been verified.
     _record_bootstrap_replacement(

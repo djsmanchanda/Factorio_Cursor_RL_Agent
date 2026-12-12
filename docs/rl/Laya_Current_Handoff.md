@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 14:17 IST — fresh spectator and copper outlet replay
+
+The requested C6 viewer stop ended view2 after 52 decisions. Its terminal
+save held 618 copper plates in the new passive provider and zero on the
+network. See the [verified replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/provider/receipt.json).
+A separate fresh C0 viewer joined at zero decisions, seed 99605 at 3×,
+scheduler deadline 16:45 IST. Both that viewer and SPS-40 remain on
+`379e98d1`. The new pre-removal network check is offline only. A future
+disposable trial must check pickup and requester receipt separately from
+furnace discharge and compare lab-consumed science packs per game second.
+
 ## 2026-12-12 14:02 IST — science throughput comparison running
 
 Miniship `laya-miniship-2126-mp4-sps-40-20261212` compares ten paired seeds
