@@ -1339,3 +1339,12 @@ checks all remaining crafts plus a bounded requester refill, preserving hardware
 owned reservations, pending ghosts, the finite gate and separate replenishment
 need. The coverage and configuration paths are unchanged. Offline regression
 only. Fresh disposable runner required, no mod, live freeze or adoption change.
+
+## 2026-12-12 07:29 IST — direct steel supply separated from global iron
+
+Two retained C6 continuations ended with the same exhausted drill and a steel
+furnace holding four iron plates despite 4,800 plates elsewhere. Both recorded
+an earlier 240-site district refusal. `ops-steel-seed-readback` binds the
+actual seed units and ore census to a decision instead of inferring past
+availability from a later save. Offline tests only. Fresh disposable runner
+required; no production, adoption, installed mod or active freeze change.

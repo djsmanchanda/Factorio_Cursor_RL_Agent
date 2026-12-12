@@ -574,3 +574,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
 science and native MP4 completion under equal budgets, not the option count.
+- `ops-steel-seed-readback` against `ops-science-project-demand`: diagnostic
+  only. On a disposable research run, after the draw and before execution,
+  `steel_seed_readback` records one native survey of the eight units in the
+  acknowledged direct-mining seed. Its `tick` is not the decision tick. Empty
+  mining area, absent target **and** `no_minable_resources` identify depletion;
+  a low buffer, idle recipe or historical craft count cannot. Adjacent same-unit
+  counters and provider net change are separate from delivery and production
+  capacity. Missing observations break the interval. No site, funding, gate,
+  score, menu or milestone changes. Use identical instrumentation in both arms
+  of a subsequent repair test; additional read time is not a treatment gain.

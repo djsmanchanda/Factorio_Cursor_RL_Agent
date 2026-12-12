@@ -2568,6 +2568,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         session.bridge.set_game_speed(resolved_speed)
     query_operations = getattr(adapter, "query_operations", None)
     track_feed = settings.ops_dedicated_science_lines and settings.ops_science_feed_capacity
+    steel_monitor = None
+    if (settings.ops_steel_seed_readback and objective and not measurement_only
+            and getattr(adapter, "runtime", None) == "disposable_saved_world"):
+        from orchestrator.steel_seed_readback import SteelSeedMonitor
+        steel_monitor = SteelSeedMonitor()
     feed_monitor = None
     if (track_feed and settings.ops_science_feed_readback and objective and not measurement_only
             and getattr(adapter, "runtime", None) == "disposable_saved_world"):
@@ -2681,6 +2686,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
             ("ops_district_relief", settings.ops_district_relief),
             ("ops_science_feed_readback", settings.ops_science_feed_readback),
+            ("ops_steel_seed_readback", settings.ops_steel_seed_readback),
             ("ops_finish_science_provider", settings.ops_finish_science_provider),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
@@ -3266,6 +3272,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                   "refinery_output": chosen.get("refinery_output"),
                   **({"params": chosen["params"]} if "steel_site" in (chosen.get("params") or {}) else {})}
         append_journal(journal, record)
+        # Observe the owned seed at the chosen operation, outside scoring and the C6 measurement window.
+        steel_sample = None
+        if steel_monitor is not None and (facts.get("surface"), facts.get("force")) == ("nauvis", "player"):
+            steel_sample, elapsed = loop_timing.measure("observation", steel_monitor.sample, session, facts["tick"])
+            observation_seconds += elapsed
         # Fresh baseline after selection, immediately before execution; never reuse a rate-window baseline.
         try:
             if c6.explicit_choice(chosen):
@@ -3380,6 +3391,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill",
                                                                       "draws", "power", "slot", "next_slot")} for o in menu["options"]],
                          distribution=choice_distribution, choice=choice_record,
+                         **({"steel_seed_readback": steel_sample} if steel_sample is not None else {}),
                          **({"bridge_survey": bridge_survey} if bridge_survey is not None else {}),
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
