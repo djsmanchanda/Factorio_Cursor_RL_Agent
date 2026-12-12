@@ -523,6 +523,12 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   target takes precedence. Compare gate readbacks, idle overproduction and
   legitimate shortfalls, then plastic delivery, pack consumption and MP4.
   Legacy loans do not acquire a guessed condition.
+- `ops-finish-science-provider`: against `ops-provider-cap-before-power`,
+  expose the outstanding slot bar on an installed, fully open science tap
+  even when fallback to the mall has satisfied the stock request. Require
+  the acknowledged pair, the exact live belt, arm and provider units and
+  a native bar readback. Neither a slot limit nor mall stock proves that a
+  circuit reached the belt-fed consumer. Compare those separately.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
