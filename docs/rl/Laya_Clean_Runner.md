@@ -736,6 +736,33 @@ in the denominator; conditional continuations and fresh starts are reported
 separately. No repository change mutates active frozen campaigns or grants
 real-base authority.
 
+## Tracing a mall slot waiting for inputs
+
+In the cohort dashboard, open a run and expand **Input counts** under **Mall
+slots**. Waiting slots appear first. A borrowed machine shows the final order
+and the recipe it is currently making. Each path starts with a missing input
+and the amount in the machine relative to one craft. The trace checks the
+requester connection, inserter, chest contents and room, active request,
+incoming deliveries and network stock. When supply remains short it follows
+possible producers and checks their missing ingredients in turn. A small
+request can still deliver in several trips.
+
+The disposable ops runner reads these facts in its existing production survey
+on Nauvis for the player force. Use the trace tick, which can differ from the
+decision tick. The runner prints one path for up to three waiting machines on
+the `MALL INPUTS` line. The latest survey is in `latest-status.json` under
+`mall_inputs`. Each decision keeps the same structure at
+`state.observation_digest.mall_economics.slots.input_trace`. Look up a unit
+in `machines` for individual ingredient counts, supplier IDs and output arms.
+Older freezes have no trace.
+
+A snapshot identifies candidate sources. An observed drill, a previous furnace
+recipe or a working assembler alone cannot prove delivery. Missing readings
+remain unknown. The survey covers up to 64 slots, 96 machines including those
+slots, and 128 drills when needed. It stops a path at a cycle or ten machines,
+shows up to eight paths per slot and flags truncation. The trace is diagnostic
+only and changes no reservations, production credit or selection weights.
+
 ## Optional mall reconciliation and wait pacing
 
 The [October 23 candidate contract](Laya_Mall_Utilization_2026-10-23.md) adds

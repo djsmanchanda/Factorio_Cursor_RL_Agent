@@ -1438,3 +1438,7 @@ Fresh C0 seed 99605 stalled after 198 decisions. New expansion now checks owned 
 ## 2026-12-12 15:19 IST — keep partially filled construction orders first
 
 The construction queue candidate ranks outstanding parts and inputs above ordinary mall work, recalculating after each partial installation. A matching active supplier lowers duplicate priority only while it can cover the balance. Verified 258 focused tests and 899 fast tests with one skip. Offline only. A future disposable freeze with the candidate enabled is needed for live measurement.
+
+## 2026-12-12 15:32 IST — recursive mall input diagnostics
+
+The disposable ops run inspector and journals now trace missing ingredients through requester stock, bot deliveries and possible upstream machines. Mocked Lua traced a splitter through circuits and cable to a copper producer without power. Verified 237 focused tests, 899 fast tests with one skip and a dashboard rendering check. No policy changes or launches. New evidence needs a fresh runner freeze and the updated dashboard.
