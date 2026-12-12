@@ -1400,3 +1400,10 @@ A fresh authorized disposable Python runner is required to test it.
 one pole by native network and checks dead flow separately. Synthetic
 joins on 31 TAP menus, not installed power. Opt-in, no adoption or live
 change; a new disposable runner is required.
+
+## 2026-12-12 09:07 IST — power bridge continuation funding
+
+`ops-power-bridge-finish` checks the complete remaining route from a
+powered prefix without reducing others' pole holds. One of 31 modeled TAP
+continuations lengthened (one → three); none was selected in the run.
+Default off. New disposable runner only, not deployed or adopted.

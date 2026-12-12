@@ -70,6 +70,7 @@ class OperationSessionConfig:
     power_shortfall_unlocks_power_district: bool = False
     power_bridge_receipts: bool = False
     power_bridge_projection: bool = False
+    power_bridge_finish: bool = False
     batch_intermediate_demand: bool = False
     chemical_source_power: bool = False
     science_belt_budget: bool = False
