@@ -532,7 +532,7 @@ def assert_affordable(
     emit: Callable[[str], None], reserve_project: bool = False,
     reservation_claimants: Sequence[str] = (),
     reservation_priority: int = 50,
-    *, after_removals: bool = False,
+    *, after_removals: bool = False, preview_submission: bool = False,
 ) -> None:
     """Refuse to place ghosts the base cannot pay for.
 
@@ -543,8 +543,14 @@ def assert_affordable(
     a decision about what to make next.
 
     ``reservation_priority`` lets an upstream construction capability retain
-    finite stock ahead of downstream or concurrent projects.
+    finite stock ahead of downstream or concurrent projects. ``preview_submission``
+    tests the same declaration on a private ledger, including the installed case.
     """
+    if preview_submission and reserve_project:
+        raise ValueError("a projected submission cannot acquire a reservation")
+    ledger = active_material_ledger()
+    if preview_submission and ledger is not None:
+        ledger = ledger.projection()
     # Replaying an owned plan owes only placements that do not yet exist. Charging its original
     # full bill again after bots consumed it can manufacture a second copy of every installed part.
     required = (live_base.plan_construction_status(
@@ -552,7 +558,6 @@ def assert_affordable(
     )["remaining"]
                 if hasattr(client, "command") else _ghost_materials(plan))
     if not required:
-        ledger = active_material_ledger()
         if ledger is not None:
             project = ledger.projects.get(name)
             if project is None or project.compact_cell is None:
@@ -580,9 +585,8 @@ def assert_affordable(
         item: max(0, count - pending.get(item, 0))
         for item, count in stock.items()
     }
-    ledger = active_material_ledger()
     if ledger is not None:
-        if reservation_claimants and not reserve_project:
+        if reservation_claimants and not reserve_project and not preview_submission:
             # A combined preview can exclude several packets' exact ghosts.
             # Keep its temporary view of their commitments out of the ledger.
             ledger = ledger.projection()
@@ -593,7 +597,7 @@ def assert_affordable(
         # hardware plus that reserve. The reserve stays held but never gates placing hardware.
         craft = dict(project.first_craft) if project is not None else {}
         held = dict(sorted((Counter(required) + Counter(craft)).items())) if craft else required
-        if reserve_project and (
+        if (reserve_project or preview_submission) and (
             project is None or dict(project.required) != held
         ):
             sources, rates = _reservation_supply_estimates(
@@ -646,10 +650,13 @@ def assert_affordable(
                 }
                 shortage.details["reservation_claimants"] = sorted(claimant_names)
             raise shortage
-        emit(
-            f"  {name}: material reservation ok "
-            f"({sum(required.values())} ghost items allocated)"
-        )
+        if preview_submission:
+            emit(f"  {name}: projected submission affordable ({sum(required.values())} items, no hold)")
+        else:
+            emit(
+                f"  {name}: material reservation ok "
+                f"({sum(required.values())} ghost items allocated)"
+            )
         return
     short = {
         item: count - uncommitted.get(item, 0)
@@ -1972,13 +1979,23 @@ def extend_power(
             )
         details["powered_frontier"] = list(frontier)
         next_hop = _power_bridge_plan(surface, force, tail[:1])
+        # The transient owner stopped holding stock when the prefix was submitted.
+        # Test only the next real bill, not the full route or the unclaimed pool.
+        project_next = bool(submitted_hash and config and config.power_bridge_projection)
+        if project_next:
+            details["next_hop_preview"] = {"entity": tail[0][0], "position": list(tail[0][1]),
+                                           "affordable": False, "reservation_acquired": False}
         try:
-            assert_affordable(client, surface, force, next_hop, "power_bridge", emit)
+            assert_affordable(client, surface, force, next_hop, "power_bridge", emit,
+                              **({"preview_submission": True} if project_next else {}))
         except MaterialShortage as shortage:
             shortage.details.update(details, stock_at=shortage.available)
             raise
+        if project_next:
+            details["next_hop_preview"]["affordable"] = True
         raise WorkStateSignal(
-            f"Power bridge advanced to {frontier}; the next hop is funded",
+            (f"Power bridge advanced to {frontier}; next hop projects as affordable, no hold" if project_next
+             else f"Power bridge advanced to {frontier}; the next hop is funded"),
             code="power_bridge_prefix_wait", classification="intended_difficulty",
             state="constructing", details=details,
         )

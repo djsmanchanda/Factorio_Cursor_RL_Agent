@@ -117,7 +117,8 @@ def test_runner_dispatches_only_the_armed_anchored_repair(tmp_path):
             chosen = choices[0] if choices else next(o for o in menu['options'] if o['option_id'] == 'wait.300')
             return {'option_id': chosen['option_id'], 'need_id': chosen['need_id'], 'probability': 1, 'rules': []}
 
-    for name in ('ops-sustained-grid-deficit', 'ops-power-bridge-continuation', 'ops-power-bridge-receipts'):
+    for name in ('ops-sustained-grid-deficit', 'ops-power-bridge-continuation', 'ops-power-bridge-receipts',
+                 'ops-power-bridge-projection'):
         settings = apply(load_variant(Path('docs/rl/laya_variants')/(name+'.json')))[0]
         session, world = FakeSession(), World()
         world.calls, world.tick = 0, 736568
@@ -126,6 +127,7 @@ def test_runner_dispatches_only_the_armed_anchored_repair(tmp_path):
         assert world.calls == 1
         journal = json.loads((tmp_path / name / 'decision-states.jsonl').read_text())
         assert session.power_bridge_receipts_enabled == settings.ops_power_bridge_receipts
+        assert session.power_bridge_projection_enabled == settings.ops_power_bridge_projection
         if settings.ops_power_bridge_continuation:
             survey = journal['bridge_survey']
             assert survey['eligible_grids'] == ['26'] and survey['tick'] == 736568
@@ -136,7 +138,7 @@ def test_runner_dispatches_only_the_armed_anchored_repair(tmp_path):
         assert session.calls == ([('power_bridge', {'x': 114, 'y': -50})] if settings.ops_power_bridge_continuation else [])
 
 
-@pytest.mark.parametrize('outcome', ['short', 'funded', 'unpowered', 'rejected', 'control'])
+@pytest.mark.parametrize('outcome', ['short', 'funded', 'unpowered', 'rejected', 'control', 'projected', 'committed'])
 def test_deferred_next_hop_is_not_a_refusal_of_the_paid_lab_prefix(tmp_path, monkeypatch, outcome):
     # BRIDGE 99607 d224. Five funded ghosts, two remaining; 12 is a stock target, not a route cost.
     from types import SimpleNamespace
@@ -154,6 +156,7 @@ def test_deferred_next_hop_is_not_a_refusal_of_the_paid_lab_prefix(tmp_path, mon
     session.bridge = SimpleNamespace(operation_invocations=session.invocations, build_layout=lambda *_: report)
     session._maintain_mall = lambda: None
     session.power_bridge_receipts_enabled = outcome != 'control'
+    session.power_bridge_projection_enabled = outcome in {'projected', 'committed'}
     client = SimpleNamespace(command=None)
     monkeypatch.setattr(cc, '_PENDING_POWER_BRIDGES', {})
     monkeypatch.setattr(cc.live_base, 'pole_network_id', lambda *_: 27)
@@ -172,9 +175,10 @@ def test_deferred_next_hop_is_not_a_refusal_of_the_paid_lab_prefix(tmp_path, mon
         assert plan == cc._power_bridge_plan('nauvis', 'player', [(pole, p) for p in paid], prefix=True)
         return bridge.build_layout({}, plan)
 
-    def afford(_client, _surface, _force, plan, owner, _emit):
+    def afford(_client, _surface, _force, plan, owner, _emit, *, preview_submission=False):
+        assert preview_submission == session.power_bridge_projection_enabled
         assert owner == 'power_bridge' and plan == cc._power_bridge_plan('nauvis', 'player', [(pole, tail[0])])
-        if outcome != 'funded':
+        if outcome not in {'funded', 'projected'}:
             raise cc.MaterialShortage(owner, {pole: 12}, {pole: 11})
 
     monkeypatch.setattr(cc, '_submit', submit)
@@ -186,8 +190,14 @@ def test_deferred_next_hop_is_not_a_refusal_of_the_paid_lab_prefix(tmp_path, mon
     assert record['finished'] and len(record['submissions']) == 1 and not result['ok']
     assert record['outcome']['details'] == result['details']
     details = result['details']
-    assert result['code'] == {'funded': 'power_bridge_prefix_wait', 'unpowered': 'power_bridge_anchor_wait'}.get(
-        outcome, 'material_shortage')
+    expected = {'funded': 'power_bridge_prefix_wait', 'projected': 'power_bridge_prefix_wait',
+                'unpowered': 'power_bridge_anchor_wait'}
+    assert result['code'] == expected.get(outcome, 'material_shortage')
+    if session.power_bridge_projection_enabled:
+        assert details['next_hop_preview'] == {'position': list(tail[0]), 'entity': pole,
+                                               'affordable': outcome == 'projected', 'reservation_acquired': False}
+    else:
+        assert 'next_hop_preview' not in details
     if result['code'] == 'material_shortage':
         assert details['required'] == {pole: 12} and details['available'] == {pole: 11}
     assert details['remaining_bridge_bill'] == {pole: 2}
@@ -215,3 +225,62 @@ def test_bridge_receipt_variant_changes_one_factor():
     assert not control.ops_power_bridge_receipts
     assert apply(load_variant(variants / 'ops-power-bridge-receipts.json')) == (
         replace(control, ops_power_bridge_receipts=True), policy, runtime)
+
+
+def test_projection_variant_changes_only_the_next_hop_allocator():
+    from dataclasses import replace
+    variants = Path('docs/rl/laya_variants')
+    control, policy, runtime = apply(load_variant(variants / 'ops-power-bridge-receipts.json'))
+    assert not control.ops_power_bridge_projection
+    assert apply(load_variant(variants / 'ops-power-bridge-projection.json')) == (
+        replace(control, ops_power_bridge_projection=True), policy, runtime)
+
+
+@pytest.mark.parametrize('case', ['partial', 'pending', 'committed', 'empty', 'installed', 'budget'])
+def test_one_hop_projection_matches_dispatch_without_touching_live_claims(tmp_path, monkeypatch, case):
+    from types import SimpleNamespace
+    from orchestrator import construction_coverage as cc
+    from orchestrator.material_reservations import MaterialReservationLedger
+
+    pole, owner = 'medium-electric-pole', 'power_bridge'
+    network = {pole: 0 if case == 'empty' else 1}
+    client, scope = SimpleNamespace(command=None), ('nauvis', 'player')
+    ledger = MaterialReservationLedger(tmp_path / 'output', episode_id='hop', surface=scope[0], force=scope[1])
+    ledger.declare(owner, {pole: 1}, network)
+    ledger.mark_constructing(owner, network)  # previous paid hop, no longer holding
+    ledger.declare('conversion', {pole: 8, 'steel-chest': 8}, network, hold_until_producing=case == 'committed')
+    if case == 'committed':
+        ledger.mark_constructing('conversion', network)
+    if case == 'budget':
+        ledger.set_dependency_budget({pole: 1}, claimants=['upstream'])
+    before = (ledger.revision, dict(ledger.projects), ledger.path.read_bytes())
+    monkeypatch.setattr(cc, 'active_material_ledger', lambda: ledger)
+    monkeypatch.setattr(cc, '_reservation_supply_estimates', lambda *_: ({}, {}))
+    monkeypatch.setattr(cc.live_base, 'transferable_items', lambda *_: network)
+    monkeypatch.setattr(cc.live_base, 'plan_construction_status', lambda *_: {
+        'remaining': {} if case == 'installed' else {pole: 1}})
+    point = (41.5, 76.5)
+
+    def pending(*args, exclude):
+        assert exclude == ((pole, point),)
+        return {pole: 1} if case == 'pending' else {}
+
+    monkeypatch.setattr(cc.live_base, 'pending_construction_items', pending)
+    plan = cc._power_bridge_plan(*scope, [(pole, point)])
+
+    def predict(**kwargs):
+        try:
+            cc.assert_affordable(client, *scope, plan, owner, lambda _: None, **kwargs)
+        except cc.MaterialShortage as e:
+            return e.required[pole]
+        return None
+
+    projected = predict(preview_submission=True)
+    assert before == (ledger.revision, ledger.projects, ledger.path.read_bytes())
+    if case == 'partial':  # OWNER 99607: waiting conversion holds the last pole only until actual declaration
+        assert predict() == 2 and projected is None and ledger.projects['conversion'].reserved == {pole: 1}
+    if case in ('pending', 'empty'):
+        assert projected == (10 if case == 'pending' else 9)
+    if case in ('committed', 'budget'):
+        assert projected is not None
+    assert predict(reserve_project=True) == projected

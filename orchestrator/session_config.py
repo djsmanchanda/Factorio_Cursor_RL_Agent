@@ -69,6 +69,7 @@ class OperationSessionConfig:
     # measured fact.  A measured generation shortfall admits power construction before AC.
     power_shortfall_unlocks_power_district: bool = False
     power_bridge_receipts: bool = False
+    power_bridge_projection: bool = False
     batch_intermediate_demand: bool = False
     chemical_source_power: bool = False
     science_belt_budget: bool = False

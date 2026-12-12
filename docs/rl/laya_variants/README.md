@@ -554,6 +554,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   Check subsequent paid poles and actual consumer power and output separately.
   No new route, generation criterion, supply authority or progress credit.
 
+- `ops-power-bridge-projection` against `ops-power-bridge-receipts`: after a
+  powered, acknowledged prefix, check the **one next hop** as a fresh submission
+  on an isolated ledger. `next_hop_preview` is neither a reservation nor a
+  placement. Keep every physical commitment and rerun ordinary funding at
+  dispatch. Compare predicted shortages with actual paid hops, powered loads
+  and science, not with gross network inventory.
+
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
 science and native MP4 completion under equal budgets, not the option count.

@@ -1321,3 +1321,12 @@ Default-off ops-mall-capacity-retry supplies the existing soft retry preference 
 ### 2026-12-12 06:57 IST — scoped expansion credit and power line receipts
 
 - `6da04836`: exact baseline replay on 8,485 GUI, FEED and frontier decisions. 107 copper extension weights changed when the bank was backed up; 63 one-step draws changed, not alternate factory outcomes. Focus 171, fast 898 passed/two skipped. OUTLET released 4/4 at C6. BRIDGE exposed no continuation in 666 treatment decisions: 23 funded prefixes ended in new waits without their submission identity. A default-off correction retains the receipt but never certifies power or stock. Newly frozen disposable runners only; no change to live units, installed mod or adoption.
+
+## 2026-12-12 07:09 IST — project the next pole as a real submission
+
+OWNER 99607 d131 had one transferable pole. An incomplete conversion held it,
+but the normal allocator could fund a complete one-hop bridge. The opt-in
+`ops-power-bridge-projection` variant tests that declaration on a private ledger
+after a paid prefix. A pending foreign ghost still blocks the hop. No placement,
+new reservation or claim that the lab was powered. Use a fresh disposable Python
+runner only; no mod change, active freeze change, deployment or adoption.
