@@ -1959,31 +1959,74 @@ def construction_inputs(targets, recipes, stock, eligible):
     return {item: levels[item] for item in parents if levels[item] > stock.get(item, 0)}, parents
 
 
-def prioritize_orders(menu, economics):
-    """Mark live supply and handoffs only while the corresponding option exists."""
-    producing = {}
-    for loan in economics.get("loans") or ():
-        if (loan.get("machine_status") == "working" and loan.get("step_recipe") and not loan.get("releasing")
-                and not loan.get("ready_reason") and loan.get("current_recipe") == loan.get("step_recipe")):
-            for item, target in ((loan.get("making"), loan.get("production_target")),
-                                 (loan.get("step_recipe"), loan.get("step_target"))):
-                if item and type(target) is int:
-                    producing[item] = max(target, producing.get(item, 0))
+def prioritize_orders(menu, economics, recipes=None, machines=()):
+    """Distinguish unfinished construction from an already covered production request."""
     choices = {o["product"]: o for o in menu["options"] if o["family"] == "produce"}
-    delegated = set()
+    construction = set()
+    handoffs = {}
     for item, option in choices.items():
         f = option["features"]
         f.pop("queue_priority", None)
+        if f.get("construction_shortfall") or f.get("construction_ghost_target") or f.get("construction_input_for"):
+            construction.add(item)
         for parent in f.get("prerequisite_for", ()):
             family, _, product = parent.partition(":")
-            if family == "produce" and product in choices:
-                delegated.add(product)
-        if f.get("construction_ghost_target") or f.get("construction_input_for") or f.get("prerequisite_for"):
-            f["queue_priority"] = "needed"
-        if f.get("recent_producing") or producing.get(item, 0) >= option["params"]["stock_target"]:
+            if family == "produce" and product in choices and product != item:
+                handoffs.setdefault(product, set()).add(item)
+
+    # A typed handoff can reach beyond the solid recipe graph.
+    pending = list(construction)
+    while pending:
+        for child in handoffs.get(pending.pop(), ()):
+            if child not in construction:
+                construction.add(child)
+                pending.append(child)
+
+    def target_for(item):
+        option = choices[item]
+        return option["features"].get("construction_target", option["params"]["stock_target"])
+
+    covered = set()
+    # A working belt-fed science machine cannot fill a mall order. Only
+    # credit a matching standing mall unit with enough gate headroom.
+    working = {m["unit_number"]: m.get("recipe") for m in machines or ()
+               if m.get("unit_number") and m.get("status") == "working"}
+    for cell in economics.get("cells") or ():
+        item, gate = cell.get("recipe"), cell.get("gate")
+        if (item in construction and cell.get("standing") and not cell.get("loaned")
+                and working.get(cell.get("unit_number")) == item and isinstance(gate, Mapping)
+                and gate.get("signal") == item and gate.get("comparator") == "<"
+                and type(gate.get("constant")) is int
+                and gate["constant"] >= target_for(item)):
+            covered.add(item)
+    for loan in economics.get("loans") or ():
+        step = loan.get("step_recipe")
+        if (not step or loan.get("current_recipe") != step or loan.get("machine_status") != "working"
+                or loan.get("releasing") or loan.get("ready_reason")):
+            continue
+        required, done = loan.get("step_required_crafts"), loan.get("step_completed_crafts")
+        for item, target in ((loan.get("making"), loan.get("production_target")), (step, loan.get("step_target"))):
+            if item not in choices or type(target) is not int or target < target_for(item):
+                continue
+            f = choices[item]["features"]
+            # A batch's original target can outlive the items already consumed
+            # elsewhere. Credit only the crafts it still has left to run.
+            if item == step and type(required) is int and type(done) is int:
+                amount = (recipes or {}).get(item, {}).get("product_amount") or 1
+                if max(0, required - done) * amount < f.get("construction_shortfall", 1):
+                    continue
+            covered.add(item)
+
+    for item, option in choices.items():
+        f = option["features"]
+        if item in handoffs:
+            f["queue_priority"] = "awaiting_input"
+        elif item in covered or (f.get("recent_producing") and item not in construction):
             f["queue_priority"] = "in_progress"
-    for item in delegated:
-        choices[item]["features"]["queue_priority"] = "awaiting_input"
+        elif item in construction:
+            f["queue_priority"] = "construction"
+        elif f.get("prerequisite_for"):
+            f["queue_priority"] = "needed"
 
 
 def compile_options(board: Mapping, results: list[dict], tick: int | None = None, recipes: Mapping | None = None,
@@ -2247,21 +2290,6 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     demands = {item: {"target": levels.get(item, int((stock or {}).get(item, 0)) + missing),
                       "missing": missing, "capability": False, "parents": []}
                for item, missing in sorted(bill_shortages.items(), key=lambda kv: -kv[1])}
-    if construction_queue and ghost_targets:
-        def eligible(item):
-            return (item not in PLATES and item not in RAW and craftable(recipes, item)
-                    and (recipes[item].get("product_amount") or 0) > 0
-                    and (enabled_recipes is None or enabled_recipes.get(item)) and billed_craft(item))
-
-        inputs, parents = construction_inputs(
-            {item: count for item, count in reserved.items() if eligible(item)},
-            recipes, provider_stock, eligible,
-        )
-        for item, target in inputs.items():
-            demand = demands.setdefault(item, {"target": 0, "missing": 0, "parents": [], "capability": False})
-            demand.update(target=max(target, demand["target"]),
-                          missing=max(target - provider_stock.get(item, 0), demand["missing"]),
-                          construction_input_for=sorted(parents[item]))
     # Typed prerequisites remain selectable alongside construction shortages.
     # They can establish upstream capability that obtainable() cannot yet prove (e.g. plastic before oil).
     for item, demand in prerequisites.items():
@@ -2275,6 +2303,9 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         capability=demand["capability"], parents=demand["parents"])
         if "ladder_index" in demand:
             existing["ladder_index"] = demand["ladder_index"]
+    # Rebuild the outstanding bill every decision. Partial installation
+    # shrinks it, while an earlier successful craft cannot erase it.
+    construction_levels = reserved.copy() if construction_queue else Counter()
     # A persisted selected bill supplies current demand before another operation has to fail.
     # Every missing bill item is a choice; neither proxy phase nor larger unrelated shortages hide it.
     for tid, transaction in (transactions or {}).items():
@@ -2290,6 +2321,25 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             demand["target"] = max(demand["target"], target)
             demand["missing"] = max(demand["missing"], missing)
             demand.setdefault("transactions", []).append(tid)
+            if construction_queue and missing > 0:
+                # The transaction can include the same ghosts as the network.
+                construction_levels[item] = max(construction_levels[item], target)
+    if construction_levels:
+        def eligible(item):
+            return (item not in PLATES and item not in RAW and craftable(recipes or {}, item)
+                    and (recipes[item].get("product_amount") or 0) > 0
+                    and (enabled_recipes is None or enabled_recipes.get(item)) and billed_craft(item))
+
+        inputs, parents = construction_inputs(
+            {item: count for item, count in construction_levels.items() if eligible(item)},
+            recipes, provider_stock, eligible,
+        )
+        for item, target in inputs.items():
+            construction_levels[item] = target
+            demand = demands.setdefault(item, {"target": 0, "missing": 0, "parents": [], "capability": False})
+            demand.update(target=max(target, demand["target"]),
+                          missing=max(target - provider_stock.get(item, 0), demand["missing"]),
+                          construction_input_for=sorted(parents[item]))
     # Unreleased packets of each selected chemical transaction, by its output item (None: survey unreadable).
     packets_pending = {tx["target_item"]: None if tx["packets_pending"] is None else len(tx["packets_pending"])
                        for tx in (transactions or {}).values()
@@ -2347,6 +2397,9 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "goal_need": item in goal or bool(sources.get(item, set()) & goal),
                          **({"chemical_ladder_index": demand["ladder_index"]} if "ladder_index" in demand else {}),
                          **({"packets_pending": packets_pending[item]} if item in packets_pending else {}),
+                         **({"construction_target": construction_levels[item],
+                             "construction_shortfall": construction_levels[item] - have}
+                            if construction_levels.get(item, 0) > have else {}),
                          **({"construction_input_for": demand["construction_input_for"]}
                             if "construction_input_for" in demand else {}),
                          **({"construction_ghost_target": ghost_targets[item]} if item in ghost_targets else {})}})
@@ -3263,7 +3316,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None)
         add_producing_retry_facts(menu, results, facts["tick"])
         if settings.ops_construction_queue:
-            prioritize_orders(menu, economics)
+            prioritize_orders(menu, economics, facts.get("recipes"), facts.get("machines"))
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
         packets = construction_packets(menu, results, economics, science_project_demand=(

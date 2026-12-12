@@ -193,8 +193,11 @@
       "kind": "soft",
       "scopes": ["mission.construction_queue"],
       "source": "docs/rl/Laya_Strategy_Guidelines.md",
-      "quote": "Prioritize missing construction parts and their precursors. Lower the priority of orders already being filled and requests waiting on an offered prerequisite.",
+      "quote": "Give missing construction parts and their precursors highest mall priority until the entire remaining bill is covered. Lower the priority of duplicate orders already being filled and requests waiting on an offered prerequisite.",
       "prefer": [
+        {"when": {"queue_priority": "construction"}, "weight": 4.0,
+         "priority_over": {"family": ["produce", "produce_finite", "production_service", "mall_slot", "grow",
+                                       "raise_stock_gate", "resume_mall_cell", "reconcile_mall_loan"]}},
         {"when": {"queue_priority": "needed"}, "weight": 4.0},
         {"when": {"queue_priority": "in_progress"}, "weight": 0.15},
         {"when": {"queue_priority": "awaiting_input"}, "weight": 0.1}

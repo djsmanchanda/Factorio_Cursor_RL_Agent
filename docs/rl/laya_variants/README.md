@@ -16,8 +16,9 @@ helpers, cover the same selected seed in every variation and in control.
 [Construction queue](ops-construction-queue.json) adds only
 `ops_construction_queue` to [rate frontier](ops-science-rate-frontier.json).
 Compare on matched C0 starts. Measure time from missing part to installation,
-paid outstanding bills, actual prerequisite crafts, repeat selections while
-a matching order advances and lab consumption in packs per game second.
+time to finish the outstanding balance after partial installation, actual
+prerequisite crafts, repeat selections while a matching order advances
+and lab consumption in packs per game second.
 Both arms retain district completion checks and the same routing code.
 The candidate is off by default.
 

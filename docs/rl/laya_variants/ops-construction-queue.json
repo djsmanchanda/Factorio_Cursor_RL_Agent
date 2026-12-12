@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-construction-queue",
-  "description": "Prioritize missing construction hardware and its mall inputs while lowering duplicate and blocked orders.",
+  "description": "Keep remaining construction parts and inputs above routine mall orders until covered, including after partial installation.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,
