@@ -529,6 +529,14 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   the acknowledged pair, the exact live belt, arm and provider units and
   a native bar readback. Neither a slot limit nor mall stock proves that a
   circuit reached the belt-fed consumer. Compare those separately.
+- `ops-observe-science-feed`: common control for `ops-observe-feed-chemical-power`.
+  Both run `ops-science-feed-capacity` and record `outcome.feed_readback` at
+  acknowledged construction, verified installation and up to 12 later samples.
+  Native tick, belt lanes, participating units and craft deltas are diagnostic,
+  never progress credit. A merge does not establish which source supplied a
+  craft. Only `ops_chemical_source_power` differs. Check installed power at
+  the plastic discharge arm, delivered input, blue consumption and earned MP4;
+  an unexposed chemical treatment cannot test the physical hypothesis.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
