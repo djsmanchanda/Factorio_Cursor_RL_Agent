@@ -800,6 +800,35 @@ def _route_belt_actions(
     )
 
 
+def _shorter_collector_turn(actions, head, handoff, feed, blocked, flow, entry, destination, tier, limit):
+    """Compare perpendicular turns on the first empty tile after a new collector."""
+    dx, dy = DIRECTION_VECTORS[flow]
+    if (handoff != (head[0] + dx, head[1] + dy)
+            or (feed[0] - handoff[0]) * dx + (feed[1] - handoff[1]) * dy >= 0
+            or any(a["entity"] != tier for a in actions)):
+        return actions
+    def bends(route):
+        directions = [flow, *(a["direction"] for a in route)]
+        return sum(a != b for a, b in zip(directions, directions[1:]))
+
+    obstacles = blocked | {(math.floor(head[0]), math.floor(head[1]))}
+    for turn, (tx, ty) in DIRECTION_VECTORS.items():
+        if tx * dx + ty * dy:
+            continue
+        try:
+            candidate = bridge_belt_to_belt(
+                handoff, feed, entry_direction=entry, exit_direction=turn,
+                source_feed_direction=flow, destination_direction=destination,
+                belt_type=tier, blocked_tiles=obstacles, max_route_tiles=limit,
+            )
+        except ValueError:
+            continue
+        if (len(candidate) < len(actions) and all(a["entity"] == tier for a in candidate)
+                and bends(candidate) <= bends(actions)):
+            actions = candidate
+    return actions
+
+
 def _plan_belt_transport(
     client: RconClient, surface: str, force: str, ingredient: str, source_position: Point,
     feed_position: Point, *, reuse_existing: bool, max_belt_route_tiles: int | None,
@@ -863,6 +892,13 @@ def _plan_belt_transport(
         except ValueError as error:
             route_error = error
             continue
+        if (destination_is_belt and belt_source is not None and belt_source == planned_belt_source
+                and through_flow_direction == exit_direction and exit_direction is not None
+                and live_base.entity_at(client, surface, belt_source) is None):
+            actions = _shorter_collector_turn(
+                actions, source_position, belt_source, feed_position, blocked, exit_direction,
+                entry_direction, destination_belt_direction, tier, max_belt_route_tiles,
+            )
         if required_belt_type is None and tier == "transport-belt":
             actions = _mixed_belt_actions(actions, stock)
         if belt_source is not None and len(actions) > 1:

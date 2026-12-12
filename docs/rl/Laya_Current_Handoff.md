@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 14:42 IST — fresh C0 spectator closed
+
+Seed 99605 on `379e98d1` stalled after 198 decisions. Strict C1 was earned
+and lost, strict C0 held, proxy C2 reached. No lab or native MP4 progress,
+0 produced and consumed SPS. Cleanup and reservation release are recorded
+in the [fresh closeout](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/fresh/closeout/closeout.md).
+The late provider chest, plastic and steel dependency cycle is distinct
+from the earlier splitter delay. Offline changes check district completion,
+price ore routes and expose a construction queue candidate. The existing
+SPS cohort retains its own freeze. No viewer restart or adoption.
+
 ## 2026-12-12 14:17 IST — fresh spectator and copper outlet replay
 
 The requested C6 viewer stop ended view2 after 52 decisions. Its terminal

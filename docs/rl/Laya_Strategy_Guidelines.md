@@ -117,6 +117,7 @@ identifies inherited decisions and missing observations.
 | `mission.ops-starter` | In the current ops adapter, establish a plate's direct starter before its foundation. |
 | `mission.ops-starters-before-foundations` | Prefer finishing iron, copper and stone starters before foundations consume their reserved drills. |
 | `mission.ops-foundation` | Prefer a mine and six-furnace foundation after its plate starter produces; reconcile the same transaction on retries. |
+| `mission.ops-construction-queue` | Prioritize missing construction parts and their precursors. Lower the priority of orders already being filled and requests waiting on an offered prerequisite. |
 | `mission.ops-extend` | Extend an open refinery in place by one six-furnace module, with its mine, while its plate is still short. |
 | `mission.ops-retire-starter` | Retire a starter only after its replacement delivers plates; recover entities and contents with bots. |
 | `mission.ops-mall-slots` | Prefer gear, cable and circuit producers, then belt capacity, before foundations; preserve their construction budget. |

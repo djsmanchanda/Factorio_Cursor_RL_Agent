@@ -597,3 +597,101 @@ def test_existing_unserved_smelter_defers_without_duplicating_mining(monkeypatch
             object(), object(), SURFACE, FORCE, "iron-plate", (0.0, 0.0), lambda _: None,
         )
     assert deferred.value.state == "supply_wait"
+
+
+@pytest.mark.parametrize("item", ["iron-plate", "copper-plate"])
+def test_unfinished_foundation_blocks_a_new_tier_before_mine_or_smelter_dispatch(world, monkeypatch, item):
+    world.foundation(item, (0, 0), owned=True)
+    district = world.ledger.load(item)
+    splitter = next(pos for pos, a in world.placed.items() if a["entity"] == "splitter")
+    drill = {"entity": "electric-mining-drill", "position": {"x": 99.5, "y": 8.5}, "action_type": "place_ghost"}
+    mine = {"operation": "foundation", "params": {"recipe": item},
+            "report": {"ok": True, "failed_placements": 0, "recipe_failures": 0, "tick": 12},
+            "plan": {"surface": SURFACE, "force": FORCE, "phases": [
+                {"name": "direct_mine_expansion", "actions": [drill]}]}}
+    journal = SimpleNamespace(episode_id=EPISODE, returned_plans=lambda **_: [mine])
+    world.bridge.operation_invocations = journal
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_post_plastic_extraction_growth", lambda *_: False)
+    monkeypatch.setattr(builder, "_essential_belt_type", lambda *_: "transport-belt")
+    monkeypatch.setattr(live_base, "direct_plate_starter", lambda *_: None)
+    monkeypatch.setattr(builder, "plan_local_extraction", lambda *_a, **_k: pytest.fail("duplicate mining"))
+    native = live_base.construction_entity_states
+    ghosts = {("splitter", splitter)}
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda *args: {
+        key: "pending" if key in ghosts else state for key, state in native(*args).items()})
+
+    def growth():
+        with pytest.raises(WorkStateSignal) as blocked:
+            builder.build_mining_stage(world.client, world.bridge, SURFACE, FORCE, item, (0, 0),
+                                       lambda _: None, expand=True)
+        assert blocked.value.code == "foundation_installation_wait"
+        assert not world.sent and world.ledger.load(item).refinery_growth_target is None
+        return blocked.value.details
+
+    assert growth()["pending"] == {"splitter": 1}
+    ghosts.clear()
+    assert growth()["unplaced"] == {"electric-mining-drill": 1}
+    world.sync(mine["plan"])
+    assert capacity.foundation_installations(world.client, [district], journal)[item]["complete"]
+    # A different district's missing drill cannot veto this one.
+    mine["params"]["recipe"] = "stone-brick"
+    world.placed.pop(trunks._position(drill))
+    assert capacity.foundation_installations(world.client, [district], journal)[item]["complete"]
+
+
+def test_new_collector_can_turn_only_on_empty_handoff_and_keeps_inline_entry(monkeypatch):
+    from orchestrator import stage_transport as routes
+    head, start, feed = (60.5, -9.5), (61.5, -9.5), (-61.5, -11.5)
+    # Original drill pair bodies and the occupied refinery side of the input.
+    blocked = {(x, y) for x in range(51, 61) for y in range(-13, -6)}
+    blocked.update((x, y) for x in range(-61, -46) for y in range(-25, -10))
+    monkeypatch.setattr(live_base, "available_items", lambda *_: {"transport-belt": 500})
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set(blocked))
+
+    def route(handoff_entity):
+        monkeypatch.setattr(live_base, "entity_at", lambda _c, _s, point: handoff_entity if point == start else None)
+        return routes._plan_belt_transport(
+            None, SURFACE, FORCE, "iron-ore", head, feed, reuse_existing=False, max_belt_route_tiles=200,
+            planned_belt_source=start, through_flow_direction="east", destination_is_belt=True,
+            required_belt_type="transport-belt",
+        )[0]
+
+    standing = route({"type": "entity-ghost", "ghost_name": "transport-belt"})
+    turned = route(None)
+    assert standing[0]["direction"] == "east" and len(turned) < len(standing)
+    assert turned[0]["direction"] in {"north", "south"} and trunks._position(turned[0]) == start
+    assert turned[-1]["direction"] == "east"
+    assert all(a["entity"] == "transport-belt" and trunks._position(a) != head for a in turned)
+
+
+def test_siting_prices_preflight_before_orientation_and_observes_basic_ports():
+    from orchestrator.stage_extraction import _refinery_site_score, _smelter_layout_geometry
+    near = _refinery_site_score((0, 0), (20, 0), (-10, 0), (6, 0), route_tiles=18)
+    far = _refinery_site_score((0, 0), (20, 0), (2, 0), (18, 0), route_tiles=80)
+    assert near < far
+    for mirror in (False, True):
+        _, feed, provider = _smelter_layout_geometry("iron-plate", 6, "transport-belt", "inserter",
+                                                    vertical_mirror=mirror)
+        actual = refinery_interfaces(6, variant="basic", vertical_mirror=mirror)
+        assert (feed, provider) == (actual.ore_inputs[0], actual.provider)
+
+
+def test_mine_merge_ack_supersedes_exact_belt_but_not_unfinished_splitter(world):
+    item = "copper-plate"
+    world.foundation(item, (0, 0), owned=True)
+    district = world.ledger.load(item)
+    belt = {"action_type": "place_ghost", "entity": "transport-belt", "position": {"x": 99.5, "y": 7.5}}
+    splitter = {"action_type": "place_ghost", "entity": "splitter", "position": {"x": 99.5, "y": 8.0}}
+
+    def ack(tick, phase, rows):
+        return {"operation": "extend", "params": {"recipe": item},
+                "report": {"ok": True, "tick": tick, "failed_placements": 0, "recipe_failures": 0},
+                "plan": {"surface": SURFACE, "force": FORCE, "phases": [{"name": phase, "actions": rows}]}}
+
+    journal = SimpleNamespace(episode_id=EPISODE, returned_plans=lambda **_: [
+        ack(2, "parallel_mine_row", [{**belt, "action_type": "remove_entity"}, splitter]),
+        ack(1, "direct_mine_output", [belt])])
+    assert capacity.foundation_installations(world.client, [district], journal)[item]["unplaced"] == {"splitter": 1}
+    world.placed[trunks._position(splitter)] = splitter
+    assert capacity.foundation_installations(world.client, [district], journal)[item]["complete"]

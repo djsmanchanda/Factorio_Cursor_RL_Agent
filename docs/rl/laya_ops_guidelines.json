@@ -189,6 +189,18 @@
       ]
     },
     {
+      "rule_id": "mission.ops-construction-queue",
+      "kind": "soft",
+      "scopes": ["mission.construction_queue"],
+      "source": "docs/rl/Laya_Strategy_Guidelines.md",
+      "quote": "Prioritize missing construction parts and their precursors. Lower the priority of orders already being filled and requests waiting on an offered prerequisite.",
+      "prefer": [
+        {"when": {"queue_priority": "needed"}, "weight": 4.0},
+        {"when": {"queue_priority": "in_progress"}, "weight": 0.15},
+        {"when": {"queue_priority": "awaiting_input"}, "weight": 0.1}
+      ]
+    },
+    {
       "rule_id": "mission.steel-for-poles",
       "kind": "soft",
       "scopes": [

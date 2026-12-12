@@ -68,6 +68,77 @@ def committed_refinery(district):
     return None
 
 
+def foundation_installations(client, districts, journal=None):
+    """Check owned placement identities before opening a new capacity tier.
+
+    A bound tier must be able to finish its own cutover, which intentionally
+    removes some of the previous tier's placements. Never count a ghost as built.
+    """
+    from collections import Counter
+    from orchestrator.operation_invocations import acknowledged_layout
+
+    owners = {d.recipe: d for d in districts if d.replacement_submitted
+              and not d.refinery_growth_target and not d.pending_refinery_growth}
+    if not owners:
+        return {}
+    scope = {(d.surface, d.force, d.episode_id) for d in owners.values()}
+    if len(scope) != 1:
+        raise ValueError("mixed foundation scopes")
+    surface, force, episode = scope.pop()
+
+    def keys(rows):
+        return {(a["entity"], (a["position"]["x"], a["position"]["y"])) for a in rows
+                if a.get("action_type") in {"place_entity", "place_ghost"}}
+
+    sites = {item: keys((*d.replacement_actions, *d.transport_actions)) for item, d in owners.items()}
+    # The district owns the haul and smelter. The paired collector is recorded
+    # separately, so add only exact, acknowledged mine placements for this plate.
+    if journal is not None:
+        if journal.episode_id != episode:
+            raise live_base.TelemetryError("mismatched foundation journal")
+        mine_phases = ("direct_mine_", "shared_belt_batch", "shared_belt_column", "parallel_mine_", "second_collector_link")
+        # A later parallel row can replace a collector belt with a splitter.
+        # Invocation filenames are random, so reconcile by acknowledged tick.
+        entries = journal.returned_plans(include_operation=True, phase_prefixes=mine_phases)
+        for entry in sorted((e for e in entries if acknowledged_layout(e["report"])),
+                            key=lambda e: e["report"]["tick"]):
+            item = entry["params"].get("recipe")
+            if (item in sites and entry["operation"] in {"foundation", "extend"}
+                    and (entry["plan"]["surface"], entry["plan"]["force"]) == (surface, force)):
+                for phase in entry["plan"]["phases"]:
+                    if phase["name"].startswith(mine_phases):
+                        for a in phase["actions"]:
+                            if a.get("action_type") == "remove_entity":
+                                sites[item].discard((a["entity"], (a["position"]["x"], a["position"]["y"])))
+                        sites[item].update(keys(phase["actions"]))
+    expected = sorted(set().union(*sites.values()))
+
+    def survey(placements):
+        # Keep native requests and responses bounded even for long hauls.
+        states = {}
+        for start in range(0, len(placements), 128):
+            states.update(live_base.construction_entity_states(client, surface, force, placements[start:start + 128]))
+        return states
+
+    statuses = survey(expected)
+    upgrades = [(REFINERY_BELT_UPGRADES[name], pos) for name, pos in expected
+                if name in REFINERY_BELT_UPGRADES and statuses[name, pos] == "unplaced"]
+    if upgrades:
+        alternatives = survey(upgrades)
+        for name, pos in expected:
+            upgrade = REFINERY_BELT_UPGRADES.get(name)
+            if alternatives.get((upgrade, pos)) == "installed":
+                statuses[name, pos] = "installed"
+    result = {}
+    for item, targets in sites.items():
+        pending = Counter(name for name, pos in targets if statuses[name, pos] == "pending")
+        absent = Counter(name for name, pos in targets if statuses[name, pos] == "unplaced")
+        result[item] = {"complete": bool(targets) and not pending and not absent,
+                        "placements": len(targets), "pending": dict(sorted(pending.items())),
+                        "unplaced": dict(sorted(absent.items()))}
+    return result
+
+
 def output_belts(client, surface, force, state):
     """Read the real interfaces and their adapter; a ghost cannot publish a supply port."""
     points = state.interfaces.plate_outputs

@@ -1080,7 +1080,8 @@ def _refinery_site_score(
     demand_point: Point,
     feed: Point,
     output: Point,
-) -> tuple[bool, bool, float, float, float]:
+    route_tiles: int | None = None,
+) -> tuple[float, bool, bool, float, float]:
     """Rank legal refinery interfaces by total belt cost, then demand access.
 
     ``demand_point`` is where the item is consumed on the live base (see
@@ -1100,9 +1101,9 @@ def _refinery_site_score(
         + abs(feed[1] - demand_point[1])
     )
     return (
+        (route_tiles or input_tiles) + output_tiles,
         input_tiles > mine_to_output,
         output_tiles > target_to_feed,
-        input_tiles + output_tiles,
         output_tiles,
         input_tiles,
     )
@@ -1112,7 +1113,7 @@ def _smelter_layout_geometry(
     recipe: str, machine_count: int, belt_type: str, inserter_type: str,
     flow_direction: str = "east", vertical_mirror: bool = False,
 ) -> tuple[Rect, Point, Point]:
-    """Exact modular bounds plus direct ore-belt and provider interfaces."""
+    """Reserve the standard envelope, using the installed basic blueprint's ports."""
     del belt_type, inserter_type
     if flow_direction != "east":
         raise ValueError("The approved modular refinery blueprint is eastbound")
@@ -1126,7 +1127,7 @@ def _smelter_layout_geometry(
         x, y = action["position"]["x"], action["position"]["y"]
         extents.append((x - size / 2, y - size / 2, x + size / 2, y + size / 2))
     interface = refinery_interfaces(
-        machine_count, vertical_mirror=vertical_mirror,
+        machine_count, variant="basic", vertical_mirror=vertical_mirror,
     )
     return (
         Rect(
@@ -1218,17 +1219,17 @@ def plan_local_extraction(
 
     last_route_failure: str | None = None
 
-    def route_failure(source: Point, destination: Point) -> str | None:
+    def route_cost(source: Point, destination: Point) -> tuple[str | None, int | None]:
         nonlocal last_route_failure
         if route_preflight is None:
-            return None
+            return None, None
         assessment = route_preflight(source, destination, route_budget)
         if not isinstance(assessment, LocalExtractionRouteAssessment):
             raise TypeError(
                 "route_preflight must return a LocalExtractionRouteAssessment"
             )
         last_route_failure = route_budget_failure(assessment, route_budget)
-        return last_route_failure
+        return last_route_failure, assessment.route_tiles
 
     def surveyed(label: str, operation):
         started = time.monotonic()
@@ -1519,7 +1520,7 @@ def plan_local_extraction(
     smelter_flow_direction = "east"
     smelter_vertical_mirror = owned_smelter_vertical_mirror
     candidates: list[
-        tuple[bool, bool, float, float, float, str, bool, Point]
+        tuple[float, bool, bool, float, float, str, bool, Point]
     ] = []
     if smelter_origin is not None:
         owned_bounds, owned_feed_offset, _owned_output = geometries[
@@ -1544,7 +1545,7 @@ def plan_local_extraction(
             smelter_origin[0] + owned_feed_offset[0],
             smelter_origin[1] + owned_feed_offset[1],
         )
-        owned_route_failure = route_failure(ore_output, owned_feed)
+        owned_route_failure, _ = route_cost(ore_output, owned_feed)
         if owned_route_failure is not None:
             raise ValueError(
                 f"Owned {recipe} refinery at {smelter_origin} has no usable "
@@ -1597,10 +1598,7 @@ def plan_local_extraction(
                 candidate[0] + output_offset[0],
                 candidate[1] + output_offset[1],
             )
-            site_score = _refinery_site_score(
-                ore_output, demand, feed, output,
-            )
-            candidate_route_failure = route_failure(ore_output, feed)
+            candidate_route_failure, route_tiles = route_cost(ore_output, feed)
             if candidate_route_failure is not None:
                 if observe is not None:
                     observe(
@@ -1609,14 +1607,14 @@ def plan_local_extraction(
                     )
                 continue
             candidates.append((
-                *site_score,
+                *_refinery_site_score(ore_output, demand, feed, output, route_tiles),
                 "east",
                 vertical_mirror,
                 candidate,
             ))
     if candidates:
         (
-            _input_wrong_way, _output_wrong_way, _total, _output, _input,
+            _total, _input_wrong_way, _output_wrong_way, _output, _input,
             smelter_flow_direction, smelter_vertical_mirror, smelter_origin,
         ) = min(candidates)
     if smelter_origin is None:
