@@ -1458,3 +1458,7 @@ Four copied C0 terminal saves reproduced the idle furnace recipe lookup failure.
 ## 2026-12-12 17:45 IST — logistic coverage at gated mall machines
 
 Native replay found a disabled inserter assembler outside logistics with both chests on network 2. Commissioning now requests coverage for uncovered gated machines and rechecks before recipe configuration. Verified 377 focused and 899 fast tests with one skip, plus native position replay. Existing runs retain their freeze. A fresh disposable cohort is needed to measure recovery.
+
+## 2026-12-12 17:46 IST — coverage comparison queued
+
+Verified four matched jobs and an active coordinator behind the existing 20-job campaign. Both arms use the repaired survey and construction queue. No jobs admitted at opening and no changes to running services.
