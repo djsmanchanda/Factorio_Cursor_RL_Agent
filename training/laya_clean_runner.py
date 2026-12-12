@@ -171,6 +171,7 @@ class Settings:
     ops_batch_intermediate_demand: bool = False
     ops_chemical_source_power: bool = False
     ops_science_belt_budget: bool = False
+    ops_mall_outlet_clearance: bool = False
     ops_science_flow_trace: bool = False
     ops_science_feed_capacity: bool = False
     ops_provider_cap_before_power: bool = False

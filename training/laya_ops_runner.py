@@ -2602,6 +2602,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
     session.chemical_source_power_enabled = settings.ops_chemical_source_power
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
+    session.mall_outlet_clearance_enabled = settings.ops_mall_outlet_clearance
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.provider_cap_before_power_enabled = settings.ops_provider_cap_before_power
@@ -2661,6 +2662,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_batch_intermediate_demand", settings.ops_batch_intermediate_demand),
             ("ops_chemical_source_power", settings.ops_chemical_source_power),
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
+            ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),

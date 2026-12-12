@@ -61,6 +61,8 @@ class MallBootstrapLoan:
     proposed: bool = field(default=False, compare=False)
     machine_unit: int | None = field(default=None, compare=False)
     requester_unit: int | None = field(default=None, compare=False)
+    # Only for the interval from donor selection to the first configuration, never a durable tag.
+    proposed_outlet: tuple[int, ...] | None = field(default=None, compare=False)
 
     @property
     def live_group(self) -> str:

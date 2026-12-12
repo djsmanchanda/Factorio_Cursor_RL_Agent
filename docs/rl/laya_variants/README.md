@@ -509,6 +509,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   per grid; record the prefix, outstanding bill and consumer units. The bill
   does not grant stock. Check new pole installation, generation and consumer
   operation separately; ignore transient low satisfaction on generating grids.
+- `ops-mall-outlet-clearance`: against `ops-sustained-grid-deficit`, check
+  each configured lender's actual output arm and provider for room for its
+  held stack followed by one craft. Keep the existing order and protections;
+  recheck the selected outlet before configuring the next step or promoting
+  a loan. A blocked in-flight batch stays owned. Compare observed refusals,
+  use of alternate halves, first provider delivery and downstream progress,
+  not merely the count of completed crafts or total network stock.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
