@@ -533,6 +533,7 @@ def assert_affordable(
     reservation_claimants: Sequence[str] = (),
     reservation_priority: int = 50,
     *, after_removals: bool = False, preview_submission: bool = False,
+    guarded_episode: str | None = None,
 ) -> None:
     """Refuse to place ghosts the base cannot pay for.
 
@@ -545,18 +546,33 @@ def assert_affordable(
     ``reservation_priority`` lets an upstream construction capability retain
     finite stock ahead of downstream or concurrent projects. ``preview_submission``
     tests the same declaration on a private ledger, including the installed case.
+    ``guarded_episode`` admits a new, exact bill only if normal allocation
+    would preserve other active owners' holds on the items being spent.
+    Repeat the guard on actual submission: stock can change since preview.
     """
+    if guarded_episode is not None and not (preview_submission or reserve_project):
+        raise ValueError("hold protection requires an exact project declaration")
     if preview_submission and reserve_project:
         raise ValueError("a projected submission cannot acquire a reservation")
     ledger = active_material_ledger()
-    if preview_submission and ledger is not None:
-        ledger = ledger.projection()
     # Replaying an owned plan owes only placements that do not yet exist. Charging its original
     # full bill again after bots consumed it can manufacture a second copy of every installed part.
     required = (live_base.plan_construction_status(
         client, surface, force, plan, **({"after_removals": True} if after_removals else {}),
     )["remaining"]
                 if hasattr(client, "command") else _ghost_materials(plan))
+    if guarded_episode is not None and (
+        not guarded_episode or ledger is None or ledger.project_is_active(name)
+        or (ledger.episode_id, ledger.surface, ledger.force) != (guarded_episode, surface, force)
+        or not required or required != _ghost_materials(plan)
+    ):
+        raise WorkStateSignal(
+            f"{name}: projected bill or owner changed", code="material_projection_changed",
+            classification="intended_difficulty", state="supply_wait", details={"owner": name},
+        )
+    original = ledger
+    if ledger is not None and (preview_submission or guarded_episode is not None):
+        ledger = ledger.projection()
     if not required:
         if ledger is not None:
             project = ledger.projects.get(name)
@@ -598,16 +614,14 @@ def assert_affordable(
         craft = dict(project.first_craft) if project is not None else {}
         held = dict(sorted((Counter(required) + Counter(craft)).items())) if craft else required
         if (reserve_project or preview_submission) and (
-            project is None or dict(project.required) != held
+            guarded_episode is not None or project is None or dict(project.required) != held
         ):
             sources, rates = _reservation_supply_estimates(
                 client, surface, force, required, stock,
             )
-            project = ledger.declare(
-                name, required, uncommitted, source_producers=sources,
-                expected_rates=rates, priority=reservation_priority,
-                **reservation_metadata(plan), **({"owed_hardware": True} if craft else {}),
-            )
+            declaration = dict(source_producers=sources, expected_rates=rates, priority=reservation_priority,
+                               **reservation_metadata(plan), **({"owed_hardware": True} if craft else {}))
+            project = ledger.declare(name, required, uncommitted, **declaration)
         claimant_names = set(reservation_claimants)
         if project is not None:
             claimant_names.add(name)
@@ -650,6 +664,21 @@ def assert_affordable(
                 }
                 shortage.details["reservation_claimants"] = sorted(claimant_names)
             raise shortage
+        if guarded_episode is not None:
+            # Ignore changes in unrelated inventory: those holds can shrink
+            # on any declaration even when this project spends none of it.
+            for key, other in original.projects.items():
+                if original.project_is_active(key) and any(
+                    ledger.projects[key].reserved.get(item, 0) < other.reserved.get(item, 0) for item in required
+                ):
+                    raise WorkStateSignal(
+                        f"{name}: projected bill would reduce {key} material holds",
+                        code="material_projection_changed", classification="intended_difficulty",
+                        state="supply_wait", details={"owner": name, "protected_owner": key},
+                    )
+            if reserve_project:
+                # Same declaration, same stock snapshot; no failed probe writes a reservation.
+                original.declare(name, required, uncommitted, **declaration)
         if preview_submission:
             emit(f"  {name}: projected submission affordable ({sum(required.values())} items, no hold)")
         else:
@@ -755,6 +784,7 @@ def _submit(
     paired_mall: dict | None = None,
     after_removals: bool = False,
     preserve_poles: bool = False,
+    guarded_episode: str | None = None,
 ) -> dict:
     """Submit a plan; if a tile is blocked, clear it ONLY when it's obviously
     safe map clutter (a tree, a rock -- never anything a force built) and
@@ -771,6 +801,8 @@ def _submit(
     Synchronous service infrastructure and destructive cutovers retain their
     funded boundaries. ``reservation_priority`` is forwarded to that persisted
     bill.
+    ``guarded_episode`` is for extending a partial build: preserve every
+    existing pole and recheck held materials before reserving more.
     ``require_funded`` is for infrastructure that the caller must observe
     synchronously: waiting inside that call would otherwise prevent the outer
     controller from producing a known shortage.
@@ -858,7 +890,7 @@ def _submit(
     try:
         relocate_obstructing_poles(
             client, bridge, surface, plan.get("force", "player"), plan, name, emit, _submit,
-            **({"preserve": True} if preserve_poles else {}),
+            **({"preserve": True} if preserve_poles or guarded_episode is not None else {}),
         )
     except PoleObstruction as obstruction:
         raise StuckError(
@@ -869,12 +901,13 @@ def _submit(
             client, surface, plan.get("force", "player"), plan, material_owner, emit,
             True, (), reservation_priority,
             **({"after_removals": True} if after_removals else {}),
+            **({"guarded_episode": guarded_episode} if guarded_episode is not None else {}),
         )
     except MaterialShortage as shortage:
         converted_items = {
             entity for entity, _position in converted_infrastructure
         }
-        if require_funded or (
+        if require_funded or guarded_episode is not None or (
             converted_infrastructure
             and (
                 not allow_unfunded_ghosts
@@ -1462,6 +1495,25 @@ def _power_bridge_plan(surface, force, placements, *, prefix=False):
     return {"phases": [{"name": phase, "actions": actions}], "surface": surface, "force": force}
 
 
+def _can_finish_bridge(client, bridge, surface, force, placements, emit):
+    """Quote the complete route without acquiring a hold or shrinking other pole holds."""
+    episode = getattr(bridge, "episode_id", None)
+    if not episode:
+        return False
+    plan = _power_bridge_plan(surface, force, placements)
+    try:
+        assert_affordable(client, surface, force, plan, "power_bridge", emit,
+                          preview_submission=True, guarded_episode=episode)
+    except (MaterialShortage, live_base.TelemetryError):
+        return False
+    except WorkStateSignal as wait:
+        if wait.code != "material_projection_changed":
+            raise
+        emit(f"  POWER BRIDGE: keeping prefix; {wait}")
+        return False
+    return True
+
+
 def power_grid_anchor(
     client: RconClient, surface: str, force: str, position: Point,
 ) -> tuple[Point, str] | None:
@@ -1903,12 +1955,21 @@ def extend_power(
     placements = list(zip(action_names, hops, strict=True))
     tail = []
     remaining_bill = {}
+    guarded_episode = None
     if resumable and hasattr(client, "command"):
         stock = _owner_construction_stock(client, surface, force, placements, "power_bridge")
         if stock is not None:
             # Every selected hop remains connected to the powered end. The
             # normal submission gate rechecks its exact bill before dispatch.
             funded = _funded_bridge_prefix(placements, stock)
+            config = active_session_config()
+            if (frontier is not None and config and config.power_bridge_finish
+                    and max(1, funded) < len(placements)
+                    and _can_finish_bridge(client, bridge, surface, force, placements, emit)):
+                emit(f"  POWER BRIDGE: full tail projected from {frontier[0]}; "
+                     f"{max(1, funded)} -> {len(placements)} hops, no hold")
+                funded = len(placements)
+                guarded_episode = bridge.episode_id
             if funded < len(placements):
                 # With no usable stock, submit the first hop to the ordinary
                 # funding gate so the next request can unblock just that hop.
@@ -1924,6 +1985,7 @@ def extend_power(
         report = _submit(
             client, bridge, surface, plan, "power_bridge", emit,
             require_funded=True,
+            **({"guarded_episode": guarded_episode} if guarded_episode is not None else {}),
         )
         if resumable and acknowledged_layout(report):
             submitted_hash = plan_sha256(plan)

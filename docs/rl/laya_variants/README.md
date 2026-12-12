@@ -601,6 +601,14 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   Reuse the pole continuation, one option per grid, without changing power
   geometry or weights. Compare actual powered units, crafts and delivered
   science by the earlier native cutoff. A surveyed link is not a repair.
+- `ops-power-bridge-finish` against `ops-power-bridge-pairs`: once a prior
+  segment is verified installed and powered, try one projected declaration
+  for the whole remaining route before cutting it short. Keep the ordinary
+  prefix if a hold on a bridge material would shrink, the owner is busy,
+  or the full quote fails. Recheck at submission before acquiring a hold;
+  do not relocate an obstructing pole for a longer route. Normal geometry,
+  funding, ghost and installation checks still apply. Measure connected
+  loads and resumed work at matched ticks, not projected affordability.
 - `ops-funded-compact-seed` against `ops-science-project-demand`: let a
   new, fully reserved finite paired half use stocked inputs before establishing
   their permanent production. Price the hardware, every craft still owed and

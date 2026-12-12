@@ -2,6 +2,16 @@
 
 # Laya current evidence index
 
+## 2026-12-12 09:07 IST — size a connected power bridge against real claims
+
+`ops-power-bridge-finish` vs `ops-power-bridge-pairs` (default off) tests
+one complete remaining bill from an installed, generating prefix. Fresh
+submission rechecks other projects' holds on all proposed materials. Of
+31 independent TAP 99607 replays, only d254 grew from one to three poles;
+a foreign ghost prevented the increase. Stock transfer, terrain and power
+were modeled. No corresponding choice in the actual run. Fresh disposable
+Python runner required; no live change or adoption.
+
 ## 2026-12-12 08:56 IST — bind a paid bridge to the machine and its arm
 
 TAP 99607 (`801db407`) offered the red row's input arm 31 times after

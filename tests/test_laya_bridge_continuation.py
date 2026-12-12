@@ -118,7 +118,7 @@ def test_runner_dispatches_only_the_armed_anchored_repair(tmp_path):
             return {'option_id': chosen['option_id'], 'need_id': chosen['need_id'], 'probability': 1, 'rules': []}
 
     for name in ('ops-sustained-grid-deficit', 'ops-power-bridge-continuation', 'ops-power-bridge-receipts',
-                 'ops-power-bridge-projection'):
+                 'ops-power-bridge-projection', 'ops-power-bridge-pairs', 'ops-power-bridge-finish'):
         settings = apply(load_variant(Path('docs/rl/laya_variants')/(name+'.json')))[0]
         session, world = FakeSession(), World()
         world.calls, world.tick = 0, 736568
@@ -128,6 +128,7 @@ def test_runner_dispatches_only_the_armed_anchored_repair(tmp_path):
         journal = json.loads((tmp_path / name / 'decision-states.jsonl').read_text())
         assert session.power_bridge_receipts_enabled == settings.ops_power_bridge_receipts
         assert session.power_bridge_projection_enabled == settings.ops_power_bridge_projection
+        assert session.power_bridge_finish_enabled == settings.ops_power_bridge_finish
         if settings.ops_power_bridge_continuation:
             survey = journal['bridge_survey']
             assert survey['eligible_grids'] == ['26'] and survey['tick'] == 736568
