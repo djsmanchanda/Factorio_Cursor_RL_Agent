@@ -1330,3 +1330,12 @@ but the normal allocator could fund a complete one-hop bridge. The opt-in
 after a paid prefix. A pending foreign ghost still blocks the hop. No placement,
 new reservation or claim that the lab was powered. Use a fresh disposable Python
 runner only; no mod change, active freeze change, deployment or adoption.
+
+## 2026-12-12 07:19 IST — bounded compact seed before perpetual input expansion
+
+OWNER 99605 d287 had 340 steel against two in a new pole supplier's startup
+bill, but a blocked steel district prevented submission. `ops-funded-compact-seed`
+checks all remaining crafts plus a bounded requester refill, preserving hardware,
+owned reservations, pending ghosts, the finite gate and separate replenishment
+need. The coverage and configuration paths are unchanged. Offline regression
+only. Fresh disposable runner required, no mod, live freeze or adoption change.

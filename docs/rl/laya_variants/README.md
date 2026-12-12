@@ -560,6 +560,16 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   placement. Keep every physical commitment and rerun ordinary funding at
   dispatch. Compare predicted shortages with actual paid hops, powered loads
   and science, not with gross network inventory.
+- `ops-funded-compact-seed` against `ops-science-project-demand`: let a
+  new, fully reserved finite paired half use stocked inputs before establishing
+  their permanent production. Price the hardware, every craft still owed and
+  a bounded requester refill against the owner's actual spendable stock after
+  ghosts and other holds. Recheck before dispatch; the first craft is not
+  charged twice. Keep the output gate, normal placement checks and unbacked
+  input flag. Compare planned and verified `funded_compact_seed` facts in the
+  invocation journal with paid ghosts, commissioned recipes, transfer to the
+  consumer and eventual replenishment. No effect on a pending commissioning,
+  an existing or promoted line, or a standing production request.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
