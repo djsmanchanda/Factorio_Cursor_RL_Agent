@@ -2673,6 +2673,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
+            ("ops_district_relief", settings.ops_district_relief),
             ("ops_science_feed_readback", settings.ops_science_feed_readback),
             ("ops_finish_science_provider", settings.ops_finish_science_provider),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
@@ -2769,6 +2770,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         _append(journal, {"run_id": run_id, "event": "laya_acceptance", "phase": "C6", **c6.snapshot()})
     previous_service_facts = None
     previous_local_production = None
+    previous_districts = {}
     pressure = recovery.get("grid_pressure", {}) if recovery else {}
     shared_demand_samples = []
     index = -1
@@ -3159,6 +3161,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         compact = compact_status(board, physical=physical_supply(
             (support_board or board) if objective else board, local, refinery_outputs, include_machines=False,
         ))
+        if settings.ops_district_relief and objective and not measurement_only:
+            from training.laya_expansion_relief import add_expansion_relief
+            previous_districts = add_expansion_relief(
+                menu, compact, previous_districts, episode_id=getattr(session, "episode_id", None),
+                tick=facts["tick"], projects=projects,
+            )
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
         guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
         # The brief comes first and has its room reserved; the doc rules fill what is left.

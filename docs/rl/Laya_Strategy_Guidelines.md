@@ -41,6 +41,12 @@ connected drill rate exceeds the installed furnace tier or the district has an
 unfinished refinery packet. A dedicated feedstock can also name the foundation
 extension it needs when the trunk lacks capacity for its reservation.
 
+For the optional district-relief experiment, distinguish a low aggregate outlet
+rate from pressure on a specific furnace bank. Repeated full outputs in that
+bank while its production need is met are not evidence that adding furnaces
+will resolve the delivery shortfall. Nominal smelting gain on current ore and
+actual delivery to a particular consumer are separate facts.
+
 | Rule | Preference |
 | --- | --- |
 | `mission.phase-goals-first` | Prefer actions that close current goal gaps or unblock them; preserve useful parallel progress. |
