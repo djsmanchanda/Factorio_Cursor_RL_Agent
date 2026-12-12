@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 
 from orchestrator import live_base
-from orchestrator.refinery_state import _matches_signature, infer_refinery_state
+from orchestrator.refinery_state import REFINERY_PROVIDER_LUA, _matches_signature, infer_refinery_state
 from planners.plan_validation import actions
 from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
-from planners.smelter_block import REFINERY_CAPACITY_SCHEDULES, generate_managed_refinery_plan
+from planners.smelter_block import REFINERY_CAPACITY_SCHEDULES, generate_managed_refinery_plan, refinery_interfaces
 
 PLATES = frozenset({"iron-plate", "copper-plate"})
 BELT_RATES = {"transport-belt": 15, "fast-transport-belt": 30, "express-transport-belt": 45}
@@ -151,6 +151,7 @@ local f=game.forces[FORCE]
 local req=helpers.json_to_table(REQUESTS)
 local result={}
 BELT_OBSERVATION
+PROVIDER_OBSERVATION
 local drills=s.find_entities_filtered{type='mining-drill',force=f}
 local bonus=1+f.mining_drill_productivity_bonus
 for recipe,r in pairs(req) do
@@ -214,13 +215,19 @@ for recipe,r in pairs(req) do
         for id,n in pairs(row.drill_statuses) do statuses[names[id] or id]=n end
         row.drill_statuses=statuses
       end
-      result[recipe].telemetry={tick=game.tick,ore=r.ore,outlets=outlets}
+      local data={tick=game.tick,ore=r.ore,outlets=outlets}
+      if r.providers then
+        data.providers={}
+        for role,p in pairs(r.providers) do data.providers[role]=refinery_provider(p,recipe) end
+      end
+      result[recipe].telemetry=data
     end
   end
 end
 rcon.print(helpers.table_to_json(result))
 """
     lua = (lua.replace("BELT_OBSERVATION", _BELT_OBSERVATION)
+           .replace("PROVIDER_OBSERVATION", REFINERY_PROVIDER_LUA)
            .replace("SURFACE", json.dumps(surface)).replace("FORCE", json.dumps(force))
            .replace("REQUESTS", json.dumps(json.dumps(requests))))
     rows = json.loads(live_base.run_silent_command(client, lua)) or {}
@@ -229,13 +236,22 @@ rcon.print(helpers.table_to_json(result))
             for item, row in rows.items() if item in requests}
 
 
-def capacity_observations(client, surface, force, states):
+def capacity_observations(client, surface, force, states, *, growth_targets=None):
     if not states or not hasattr(client, "command"):
         return {}
     requests = {item: {"ore": LINE_RECIPES[item]["ingredients"][0], "inputs": state.interfaces.ore_inputs,
                        "machine": LINE_RECIPES[item]["machine"], "furnaces": state.machine_positions,
                        "observe_outlets": True}
                 for item, state in states.items()}
+    if growth_targets is not None:
+        for item, state in states.items():
+            providers = {"committed": state.interfaces.provider}
+            if target := growth_targets.get(item):
+                providers["pending"] = refinery_interfaces(
+                    target, origin_x=state.origin[0], origin_y=state.origin[1],
+                    variant=state.variant, vertical_mirror=state.vertical_mirror,
+                ).provider
+            requests[item]["providers"] = providers
     try:
         ore = connected_ore(client, surface, force, requests)
     except (RuntimeError, ValueError, TypeError, KeyError):
@@ -248,6 +264,8 @@ def capacity_observations(client, surface, force, states):
         fact = capacity_fact(item, drills, rate, state.furnace_count,
                              belt_rate=15 if state.variant == "basic" else 30)
         if telemetry:
+            if providers := telemetry[0].pop("providers", None):
+                fact["plate_providers"] = providers
             fact["ore_outlets"] = telemetry[0]
         observations[item] = fact
     return observations

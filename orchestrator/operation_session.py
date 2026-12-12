@@ -942,7 +942,8 @@ class DeterministicSession:
         states = {d.recipe: state for d in districts if d.recipe in outputs
                   and outputs[d.recipe]["known_statuses"] == d.replacement_furnaces
                   and (state := committed_refinery(d)) is not None}
-        for item, fact in capacity_observations(self.client, SURFACE, FORCE, states).items():
+        targets = {item: outputs[item].get("refinery_growth_target") for item in states}
+        for item, fact in capacity_observations(self.client, SURFACE, FORCE, states, growth_targets=targets).items():
             outputs[item]["capacity"] = fact
         return outputs
 

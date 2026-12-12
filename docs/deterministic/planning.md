@@ -302,6 +302,14 @@ gated separately and is not changed by the release.
   The provider is a construction-storage side tap, not the main output path.
   It retains a fast inserter as the refinery grows; sizing that tap for all
   furnace output must not force a bulk-inserter/advanced-circuit dependency.
+  Before removing the old outlet, verify the exact new passive provider is
+  installed and belongs to the logistic network covering the old position.
+  For an uncovered chest, stage a funded roboport extension with the smelter
+  footprint reserved and read the network again. Keep the old outlet through
+  construction, missing readback or a split network. Check service again
+  before committing the tier, including recovery after a cutover. The decision
+  survey records stock and network membership for the committed and pending
+  providers separately. Furnace discharge alone cannot prove bot pickup.
 - Steel normally begins after the opening iron district is verified and its
   pioneer retired. The existing cycle-break path also admits the fully funded
   seed before retirement when the exact replacement is marked submitted and

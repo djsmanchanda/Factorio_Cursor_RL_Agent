@@ -1426,3 +1426,7 @@ Science reporting now gives made/used packs per game second and limiting sets/s.
 ## 2026-12-12 14:02 IST — MP4 SPS cohort and spectator opened
 
 Miniship started the 40-job comparison on 379e98d1. All 12 admitted jobs verified strict C6 reload and advanced. Starship connected to the separate 3× rate variant after cleanup of one failed viewer setup. Opening receipt validated. Leave units running under their existing deadlines. No adoption or production change.
+
+## 2026-12-12 14:17 IST — protect logistic service during smelter growth
+
+SPS view2 stranded 618 copper plates outside logistic coverage. Managed smelter growth now requires the installed replacement provider on the old outlet network before removal and tier commit. Decision observations separate chest contents from network access. Offline save reconciliation and Lua regression passed, 102 focused tests passed, fast gate 899 passed and one skipped. The fresh C0 viewer and SPS-40 remain on their original freeze. A future disposable runner is needed to measure bot delivery.

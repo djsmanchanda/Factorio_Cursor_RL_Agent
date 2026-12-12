@@ -215,8 +215,15 @@ def test_c6_native_layout_adoption_reserves_named_ports_and_returns_typed_shorta
     assert _read_sidecars({"foundation_plate_trunks": files["foundation_plate_trunks"]}, EPISODE)["foundation_plate_trunks"]
 
 
+@pytest.fixture
+def connected_provider(monkeypatch):
+    monkeypatch.setattr(builder, "refinery_provider_link", lambda *_: {
+        "tick": 700000, "installed": True, "unit": 1234, "previous_network": "2", "provider_network": "2",
+    })
+
+
 @pytest.mark.parametrize("upgraded_outlet", [False, True])
-def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, monkeypatch, upgraded_outlet):
+def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, monkeypatch, upgraded_outlet, connected_provider):
     item = "iron-plate"
     _, initial_provider = world.foundation(item, (0, 0), owned=True)
     if upgraded_outlet:
@@ -304,7 +311,144 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
     assert all(a["entity"] != "electric-mining-drill" for _, plan in world.sent for a in actions(plan))
 
 
-def test_wave12_cutover_keeps_the_service_pole_after_retry(world, monkeypatch):
+def test_view2_copper_growth_requires_logistic_service_before_retiring_output(world, monkeypatch):
+    # SPS view2 d42/d45. Both sites have construction coverage from this
+    # powered port. Only the original is inside its 25-tile logistic square.
+    from orchestrator import operation_facts
+
+    item = "copper-plate"
+    _, old = world.foundation(item, (82., -79.), owned=True, mirror=True)
+    new = (109.5, -93.5)
+    assert old == (97.5, -93.5)
+    world.ledger.bind_ordinary_refinery_growth(item, 12)
+    state = capacity.committed_refinery(world.ledger.load(item))
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_plate_expansion_foundation", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_prepare_replacement_services", lambda *_: None)
+    monkeypatch.setattr(builder, "assert_affordable", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_bring_modular_refinery_up", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_wait_for_ghosts", lambda *_: 0)
+    monkeypatch.setattr(builder, "_submit", world.submit)
+    ports = {(80, -86): "2", (107, -58): "2"}
+
+    def network(point):
+        return next((net for (x, y), net in ports.items()
+                     if max(abs(x - point[0]), abs(y - point[1])) <= 25), None)
+
+    def survey(cmd):
+        assert "name='passive-provider-chest'" in cmd and "e.logistic_network" in cmd
+        assert "109.5,-93.5" in cmd and "97.5,-93.5" in cmd
+        row = {"tick": 695309, "previous_network": network(old), "installed": installed, "position": new}
+        if installed and world.placed.get(new, {}).get("entity") == "passive-provider-chest":
+            row.update(unit=11779, logistic_coverage=network(new) is not None)
+            if network(new):
+                row["provider_network"] = network(new)
+        return json.dumps(row)
+
+    requested = []
+
+    def cover(_client, _bridge, surface, force, targets, _emit, *, reserved_tiles):
+        assert (surface, force, targets) == (SURFACE, FORCE, [new])
+        assert (109, -94) in reserved_tiles
+        requested.append(new)
+        return True  # A submitted service wave alone cannot authorize removal.
+
+    monkeypatch.setattr(builder, "ensure_logistic_coverage", cover)
+    args = (world.client, world.bridge, SURFACE, FORCE, item, state, 12, state.interfaces.ore_inputs[0], lambda _: None)
+    installed = False
+    world.client.command = lambda _: "{}"
+    with pytest.raises(WorkStateSignal, match="unreadable refinery provider"):
+        builder._extend_plate_smelter(*args)
+    world.client.command = survey
+    with pytest.raises(WorkStateSignal, match="installed provider"):
+        builder._extend_plate_smelter(*args)
+    assert not requested
+    installed = True
+    facts = []
+    with operation_facts.capture(facts.append), pytest.raises(WorkStateSignal) as wait:
+        builder._extend_plate_smelter(*args)
+    assert wait.value.code == "refinery_provider_coverage_wait"
+    assert facts[-1]["unit"] == 11779 and "provider_network" not in facts[-1]
+    assert requested == [new]
+    ports[(120, -90)] = "7"
+    with pytest.raises(WorkStateSignal) as split:
+        builder._extend_plate_smelter(*args)
+    assert split.value.details["provider_network"] == "7"
+    assert world.ledger.load(item).replacement_provider == old
+    assert world.placed[old]["entity"] == "passive-provider-chest"
+    assert [name for name, _ in world.sent] == ["prepare_copper-plate_refinery_growth"]
+    ports[(120, -90)] = "2"
+    assert builder._extend_plate_smelter(*args) == new
+    assert world.ledger.load(item).replacement_provider == new
+    assert old not in world.placed
+    assert requested == [new]
+    assert [name for name, _ in world.sent].count("cutover_copper-plate_refinery_output") == 1
+
+
+@pytest.mark.lua
+def test_native_provider_survey_distinguishes_stock_from_logistic_service():
+    item = "copper-plate"
+    # Synthetic coexistence of the initial and terminal chests tests both roles.
+    plan = generate_managed_refinery_plan(item, 6, origin_x=82., origin_y=-79., variant="basic", vertical_mirror=True)
+    positions = tuple(trunks._position(a) for a in actions(plan) if a["entity"] == "electric-furnace")
+    state = builder.infer_refinery_state(item, positions, variant="basic", vertical_mirror=True)
+    old = state.interfaces.provider
+    lua = pytest.importorskip("lupa.lua52").LuaRuntime()
+    lua.execute("""
+        local f={mining_drill_productivity_bonus=0}
+        local net={network_id=2}
+        local function present() return false end
+        local function chest(unit,n,count)
+          return {unit_number=unit,logistic_network=n,to_be_deconstructed=present,
+            get_inventory=function() return {get_item_count=function(item)
+              assert(item=='copper-plate');return count end} end}
+        end
+        local belt={unit_number=4,valid=true,force=f,to_be_deconstructed=present,belt_neighbours={inputs={}}}
+        local s={find_logistic_network_by_position=function(p,force)
+          assert(p[1]==97.5 and p[2]==-93.5 and force==f);return net end}
+        s.find_entities_filtered=function(q)
+          assert(q.force==f)
+          if q.type=='mining-drill' then return {} end
+          if q.name=='electric-furnace' then return {{to_be_deconstructed=present}} end
+          if q.name=='passive-provider-chest' then
+            assert(q.position[2]==-93.5)
+            if q.position[1]==97.5 then return {chest(4525,net,4800)} end
+            assert(q.position[1]==109.5);return {chest(11779,nil,618)}
+          end
+          return {belt}
+        end
+        game={surfaces={nauvis=s},forces={player=f},tick=699919}
+        defines={inventory={chest=1},entity_status={}}
+        helpers={};rcon={}
+    """)
+
+    def unpack(value):
+        if not hasattr(value, "items"):
+            return value
+        if 1 in value:
+            return [unpack(element) for element in value.values()]
+        return {key: unpack(element) for key, element in value.items()}
+
+    lua.globals().helpers.json_to_table = lambda raw: lua.table_from(json.loads(raw), recursive=True)
+    lua.globals().helpers.table_to_json = lambda row: json.dumps(unpack(row))
+    replies = []
+    lua.globals().rcon.print = replies.append
+
+    def query(command):
+        lua.execute(command.removeprefix(live_base.SILENT_COMMAND_PREFIX))
+        return replies.pop()
+
+    client = SimpleNamespace(command=query)
+    facts = capacity.capacity_observations(client, SURFACE, FORCE, {item: state}, growth_targets={item: 12})
+    rows = facts[item]["plate_providers"]
+    assert rows["committed"]["provider_network"] == "2"
+    assert rows["pending"] == {"tick": 699919, "unit": 11779, "stock": 618, "installed": True,
+                              "position": [109.5, -93.5], "logistic_coverage": False}
+    link = builder.refinery_provider_link(client, SURFACE, FORCE, item, old, (109.5, -93.5))
+    assert link == {**rows["pending"], "previous_network": "2"}
+
+
+def test_wave12_cutover_keeps_the_service_pole_after_retry(world, monkeypatch, connected_provider):
     item = "iron-plate"
     old_pole = (107.5, 23.5)
     world.foundation(item, (95., 8.), owned=True)
@@ -338,6 +482,14 @@ def test_wave12_cutover_keeps_the_service_pole_after_retry(world, monkeypatch):
     assert world.placed[old_pole]["entity"] == "medium-electric-pole"
     assert world.ledger.load(item).replacement_furnaces == 6
     monkeypatch.setattr(builder, "_refinery_cutover_installed", installed)
+    with monkeypatch.context() as after:
+        after.setattr(builder, "refinery_provider_link", lambda *_: {
+            "tick": 748710, "installed": True, "unit": 1234, "previous_network": "2", "provider_network": "3",
+        })
+        with pytest.raises(WorkStateSignal, match="previous outlet network"):
+            builder._extend_plate_smelter(*args)
+        assert world.ledger.load(item).replacement_furnaces == 6
+        assert len(receipts) == 1
     assert builder._extend_plate_smelter(*args) == (122.5, 22.5)
     committed = capacity.committed_refinery(world.ledger.load(item))
     assert committed.furnace_count == 12
