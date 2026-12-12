@@ -1454,3 +1454,7 @@ The second disposable cohort is active with 20 queued at opening. Verified 24 di
 ## 2026-12-12 17:37 IST — restore missing mall input surveys
 
 Four copied C0 terminal saves reproduced the idle furnace recipe lookup failure. The corrected survey matched 42/42 machine and requester identities and exposed an uncovered inserter assembler. Verified 241 focused tests, 899 fast tests with one skip, dashboard rendering and replay receipt. No restart or adoption. Future runs need a new freeze.
+
+## 2026-12-12 17:45 IST — logistic coverage at gated mall machines
+
+Native replay found a disabled inserter assembler outside logistics with both chests on network 2. Commissioning now requests coverage for uncovered gated machines and rechecks before recipe configuration. Verified 377 focused and 899 fast tests with one skip, plus native position replay. Existing runs retain their freeze. A fresh disposable cohort is needed to measure recovery.

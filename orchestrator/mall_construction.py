@@ -14,7 +14,7 @@ from orchestrator.material_reservations import active_material_ledger, plan_mate
 from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
 from orchestrator.mall_builder import (
     cell_substation, compact_cell_machine_positions, compact_cell_reserved_tiles, locate_mall_cell,
-    mall_grid_reserved_tiles, _configure_built_mall_recipes,
+    mall_grid_reserved_tiles, _configure_built_mall_recipes, require_mall_gate_coverage,
 )
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
 from planners.mall_layout import recipe_group_name
@@ -296,7 +296,8 @@ def resume_managed_paired_mall(client, bridge, surface, force, item, reference_p
     expected['provider'] = {'position': provider['position'], 'unit_number': provider_unit}
     report = _configure_built_mall_recipes(client, bridge, surface, force, item, machine['entity'], [position],
                                            gate['constant'] if gate else None, emit,
-                                           preconditions={position: expected}, phase_name=recipe_name)
+                                           preconditions={position: expected}, phase_name=recipe_name,
+                                           repair_reserved_tiles=reserved_tiles)
     if not acknowledged_layout(report):
         raise _paired_mall_wait(owner, 'recipe_configuration_unverified')
     return _position(provider)
@@ -508,6 +509,11 @@ def observe(client, invocations, reference_point, *, item=None):
                     )
                     fact.update(construction=survey, guard=guard)
                     fact['reason'] = ('support_missing' if missing else 'construction_pending' if pending else 'ready')
+                    if fact['reason'] == 'ready' and intent['gate']:
+                        networks = live_base.logistic_networks_covering(
+                            client, 'nauvis', 'player', [tuple(intent['position'])])
+                        if networks == (None,):
+                            fact['reason'] = 'gate_coverage_missing'
                 except Exception:
                     fact['reason'] = 'construction_unknown'
         facts.append(fact)
@@ -572,6 +578,9 @@ def resume_for_item(client, bridge, surface, force, item, reference_point, emit)
     if not facts:
         return
     fact = facts[0]
+    if fact['reason'] == 'gate_coverage_missing':
+        require_mall_gate_coverage(client, bridge, surface, force, item, [tuple(fact['position'])], emit,
+                                   repair_reserved_tiles=mall_grid_reserved_tiles(reference_point))
     if fact['reason'] != 'ready':
         raise ProductionPrerequisiteDeferred('owned mall construction requires reconciliation',
             code='owned_mall_resume_wait', state='constructing', details=fact)

@@ -14,6 +14,12 @@ These names describe intended responsibilities, not permission to build speculat
 ## Planning principles
 
 - Plan machines, inputs, outputs, power, logistics, and expansion space together.
+- Before commissioning a stock-controlled mall recipe, check logistic coverage
+  at every gated assembler. Its provider and requester can both be in range
+  while the machine is outside. Construction may request coverage through
+  the normal reserved, funded path and must recheck before configuration.
+  Configuration-only retries cannot fund infrastructure. Ungated recipes
+  retain their existing chest checks.
 - Prefer a continuous direct belt over chest and inserter hops when both solve the same transport problem.
 - Bridges from existing output belts preserve their observed heading, including
   belt-to-chest conversion feeds. The first turn belongs on clear ground, not

@@ -11239,7 +11239,7 @@ def _ghost_owed_shortage_targets(
 def _compact_dispatch_readback(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, stock_gate_target: int | None,
-    claim, emit: Callable[[str], None],
+    claim, emit: Callable[[str], None], reference_point: Point,
 ) -> dict:
     """Verify a pending compact-mall dispatch against its own hardware.
 
@@ -11279,7 +11279,7 @@ def _compact_dispatch_readback(
     for installed_name, machine_positions in targets.items():
         _configure_built_mall_recipes(
             client, bridge, surface, force, item, installed_name, machine_positions,
-            stock_gate_target, emit,
+            stock_gate_target, emit, repair_reserved_tiles=mall_grid_reserved_tiles(reference_point),
         )
         emit(
             f"  COMPACT DISPATCH RESUME: {item} cell {claim.allocation} was "
@@ -11489,7 +11489,7 @@ def _reserve_compact_mall_project(
                     continue
             resume = _compact_dispatch_readback(
                 client, bridge, surface, force, item, stock_gate_target,
-                pending_dispatch, emit,
+                pending_dispatch, emit, reference_point,
             )
             raise ProductionPrerequisiteDeferred(
                 f"{item} compact mall has an outstanding dispatch requiring readback",
