@@ -2,6 +2,22 @@
 
 # Laya current evidence index
 
+## 2026-12-12 08:03 IST — Miniship pilot endpoints and supply continuity
+
+All eleven Miniship MP4 mini-cohorts (44 jobs, C6 reload at 672420, 6×,
+seeds 99605 and 99607) are released. `laya-miniship-2126-mp4-mini-tap-4-20261212`
+(`801db407`) had three stalls and one control window timeout; DISCHARGE
+(`0c90e1c0`) had four stalls. All 44 held strict final C6 and reached proxy
+C6. No strict C7–C9, blue/purple, consumption or MP4 RU. All physical saves
+verified; this is not controller restart validation. Keep prior freezes;
+no backfill, deployment, adoption or production action.
+
+GATE restored seven of eight tracked donors. One belt machine kept circuit
+control on and its release marker persisted. Do not disable verification.
+In OUTLET the inherited science cable assembler was not another mall outlet.
+Use `ops-mall-displaced-input` only as an offline-tested candidate against
+`ops-mall-outlet-clearance`, not as a fix proven on the four jobs.
+
 ## 2026-12-12 07:44 IST — power reporting and GATE release
 
 `python -m tools.laya_power_report WORLD/evidence/decision-states.jsonl`
