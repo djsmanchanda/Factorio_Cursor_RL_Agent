@@ -72,6 +72,7 @@ class OperationSessionConfig:
     chemical_source_power: bool = False
     science_belt_budget: bool = False
     mall_outlet_clearance: bool = False
+    mall_donor_gate: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

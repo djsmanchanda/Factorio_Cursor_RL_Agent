@@ -237,6 +237,30 @@ class Invocations:
     def capturing_submissions(self):
         return self._selected_record.get() is not None
 
+    def next_submission_ref(self):
+        """Correlate a native marker with this invocation, never with a previous loan on that cell."""
+        record = self._selected_record.get()
+        if record is not None:
+            return f"{record['operation_id']}.{len(record['submissions'])}"
+        return None
+
+    def acknowledged_submission(self, ref):
+        """Read a returned plan from this episode only, after the normal uncertainty fence."""
+        if not isinstance(ref, str) or not re.fullmatch(r'[0-9a-f]{32}\.(?:0|[1-9][0-9]{0,7})', ref):
+            return None
+        self.require_clear()
+        operation, index = ref.split('.')
+        cached = self._record_cache.get(operation + '.json')
+        if not cached or cached[1].get('episode_id') != self.episode_id:
+            return None
+        submissions = cached[1]['submissions']
+        if int(index) >= len(submissions):
+            return None
+        entry = submissions[int(index)]
+        if entry['dispatch'] != 'returned' or not acknowledged_layout(entry.get('report')):
+            return None
+        return copy.deepcopy(entry['plan'])
+
     @contextmanager
     def capture_paired_mall(self, plan, **evidence):
         """Bind continuation evidence to an exact native submission."""

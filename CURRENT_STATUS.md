@@ -1309,3 +1309,7 @@ Default-off ops-mall-capacity-retry supplies the existing soft retry preference 
 ### 2026-12-12 05:44 IST — MP4 observed supply path and goal funding
 
 - `3de182cd` links existing supply offers to outstanding science bills. `6bd07a77` offers a funded secondary foundation feed to starved, single-furnace science rows. In the 6× spectator trace, one 0.625 plate/s furnace fed four cable machines with 4/s input capacity. The modeled 108 surface + four underground route to the three added machines is a replay, not observed construction. Combined focus 157 passed; fast 880 passed/one skipped. Both switches default off. Isolated sibling pilots opened on their own revisions; no restart, deployment or adoption.
+
+### 2026-12-12 06:20 IST — MP4 feeder installation and loan checks
+
+- Feed treatment 99607 installed a paid 112-piece secondary route after the paired cutoff, not proof of throughput. Four pilots stalled 16/16, no MP4. Independent default-off bridge continuation and outlet preflight passed 94 and 142 focused tests respectively; fast 879 passed/two skipped each. The GUI half with a full provider also lost its previous stock cap. Test machine-specific restoration separately on fresh disposable runners only; no redeploy or adoption.
