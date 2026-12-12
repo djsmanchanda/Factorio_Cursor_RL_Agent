@@ -46,7 +46,7 @@ from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _sta
                                         _write_status, rolling_measurement)
 from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, apply_measured_delivery,
                                           compact_status, compile_status, grid_pressure, local_production, physical_supply)
-from training.laya_bridge_continuation import bridge_waits, stranded_bridges
+from training.laya_bridge_continuation import bridge_arm_targets, bridge_waits, stranded_bridges
 from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
 from training.laya_research import link_research_supply_options, research_supply_deficits
@@ -1888,6 +1888,8 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
                             bridge_prefix_tick=receipt["tick"], bridge_pole=continuation["pole"],
                             disconnected_units=sorted(continuation["units"]),
                             remaining_bridge_bill=prefix["remaining_bridge_bill"])
+            if "machine_pair" in continuation:
+                features["bridge_machine_pair"] = continuation["machine_pair"]
         if previous and not previous.get("ok"):
             features["last_attempt_tick"] = previous.get("tick")
             features.update({name: details[name] for name in (
@@ -2667,6 +2669,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_power_bridge_continuation", settings.ops_power_bridge_continuation),
             ("ops_power_bridge_receipts", settings.ops_power_bridge_receipts),
             ("ops_power_bridge_projection", settings.ops_power_bridge_projection),
+            ("ops_power_bridge_pairs", settings.ops_power_bridge_pairs),
             ("ops_science_workfront", settings.ops_science_workfront),
             ("ops_science_project_demand", settings.ops_science_project_demand),
             ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
@@ -3156,12 +3159,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             native_items |= {machine["recipe"] for machine in facts.get("machines") or ()
                              if machine.get("recipe") and machine.get("status") in STATUS_BUCKETS["power"]}
             pending_power = (bridge_waits(results, surface, force) if settings.ops_power_bridge_continuation else {})
+            arm_targets = bridge_arm_targets(pending_power) if settings.ops_power_bridge_pairs else {}
             sample = production_survey(read_observation, surface, force, native_items,
                                        remote_power=settings.ops_remote_power_consumers,
-                                       bridge_targets=tuple(pending_power))
+                                       bridge_targets=tuple(pending_power),
+                                       **({"bridge_arms": tuple(arm_targets.values())} if arm_targets else {}))
             local = local_production(sample, previous_local_production)
             if pending_power and sample:
-                local["stranded_bridges"] = stranded_bridges(sample, pending_power)
+                local["stranded_bridges"] = stranded_bridges(sample, pending_power, arm_targets=arm_targets)
             if pending_power:
                 # Journal the native joins even when no option qualified. Network IDs for
                 # matching poles and loads need not equal the flow grid key in the board.
@@ -3173,6 +3178,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                     "loads": (sample.get("bridge_loads") or []) if sample else None,
                     "eligible_grids": sorted(local.get("stranded_bridges", {})) if sample else None,
                 }
+                if arm_targets:
+                    bridge_survey["arm_targets"] = [{"anchor": list(k), "arm": list(v)} for k, v in arm_targets.items()]
+                    bridge_survey["machine_pairs"] = (sample.get("bridge_pairs") or []) if sample else None
             if settings.ops_remote_power_consumers and sample:
                 local["remote_consumers"] = sample.get("remote_consumers") or []
             if sample and (not previous_local_production or sample["tick"] != previous_local_production["tick"]):

@@ -594,6 +594,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   placement. Keep every physical commitment and rerun ordinary funding at
   dispatch. Compare predicted shortages with actual paid hops, powered loads
   and science, not with gross network inventory.
+- `ops-power-bridge-pairs` against `ops-power-bridge-projection`: record
+  `bridge_survey.machine_pairs` for the actual arm targeted by a paid bridge.
+  One surveyed assembler, its attached arm and the original pole must share
+  a native network; both loads must have no power on the same dead flow grid.
+  Reuse the pole continuation, one option per grid, without changing power
+  geometry or weights. Compare actual powered units, crafts and delivered
+  science by the earlier native cutoff. A surveyed link is not a repair.
 - `ops-funded-compact-seed` against `ops-science-project-demand`: let a
   new, fully reserved finite paired half use stocked inputs before establishing
   their permanent production. Price the hardware, every craft still owed and

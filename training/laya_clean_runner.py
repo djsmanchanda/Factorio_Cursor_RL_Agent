@@ -148,6 +148,7 @@ class Settings:
     ops_power_bridge_continuation: bool = False
     ops_power_bridge_receipts: bool = False
     ops_power_bridge_projection: bool = False
+    ops_power_bridge_pairs: bool = False
     ops_science_workfront: bool = False
     ops_science_project_demand: bool = False
     ops_mall_capacity_retry: bool = False

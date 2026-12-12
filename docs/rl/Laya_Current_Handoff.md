@@ -2,6 +2,15 @@
 
 # Laya current evidence index
 
+## 2026-12-12 08:56 IST — bind a paid bridge to the machine and its arm
+
+TAP 99607 (`801db407`) offered the red row's input arm 31 times after
+a partial bridge, zero selections. The decision tape did not join the
+assembler to the pole. `ops-power-bridge-pairs` (default off) records that
+join and reuses the verified pole on a dead network only. Synthetic
+same-network, split-network and retiring-arm replays discriminate the cases;
+none proves a historical hookup. Fresh disposable Python runner only.
+
 ## 2026-12-12 08:48 IST — disposable endpoints and paired-cell hardware
 
 December 12 Miniship headless runs: 76/76 accounted for at the 08:31 audit
