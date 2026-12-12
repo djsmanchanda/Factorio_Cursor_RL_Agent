@@ -175,6 +175,7 @@ class Settings:
     ops_mall_donor_gate: bool = False
     ops_science_flow_trace: bool = False
     ops_science_feed_capacity: bool = False
+    ops_science_feed_readback: bool = False
     ops_finish_science_provider: bool = False
     ops_provider_cap_before_power: bool = False
     ops_steel_demand_unlocks_promotion: bool = False

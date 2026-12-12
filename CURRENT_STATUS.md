@@ -1313,3 +1313,7 @@ Default-off ops-mall-capacity-retry supplies the existing soft retry preference 
 ### 2026-12-12 06:20 IST — MP4 feeder installation and loan checks
 
 - Feed treatment 99607 installed a paid 112-piece secondary route after the paired cutoff, not proof of throughput. Four pilots stalled 16/16, no MP4. Independent default-off bridge continuation and outlet preflight passed 94 and 142 focused tests respectively; fast 879 passed/two skipped each. The GUI half with a full provider also lost its previous stock cap. Test machine-specific restoration separately on fresh disposable runners only; no redeploy or adoption.
+
+### 2026-12-12 06:38 IST — paid feeds and unfinished provider configuration
+
+- FEED installed both supplemental routes; one was post-cutoff and neither earned MP4. Both later stalled at the plastic discharge. Bridge released 4/4 at C6. Guarded donor restoration `a505d1c2` and provider completion `801db407` passed 166/144 focused cases and 898 fast (two skips) each. Both are default-off in isolated disposable pilots. New feed readbacks separate installed hardware from later craft deltas; no branch attribution or acceptance credit. Fresh runners only, no adoption or redeployment.

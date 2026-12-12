@@ -2,6 +2,26 @@
 
 # Laya current evidence index
 
+## 2026-12-12 06:38 IST — physical copper feed, separate plastic discharge fault
+
+Both `6bd07a77` FEED treatments installed supplemental belts. The 99607
+selection at tick 902961 got its actual 112-ghost ACK at **903974**. All
+180 later decision samples showed no dry cable; 153 had all four outputs
+full. This was beyond the control endpoint. Both treatments later hit the
+same unpowered plastic output arm after eight crafts. No blue, purple,
+consumption or MP4. Next test holds the new feed and native readback common
+and varies whole-cell chemical power only. No attribution from a merged
+belt to an individual source or promotion from a two-seed pilot.
+
+`laya-miniship-2126-mp4-mini-bridge-4-20261212`: four stalls at C6, four
+physical prefixes, released (one legitimate later port re-lease). Outlet
+`b450231b` remains live. Gate `a505d1c2` opened 06:26 and tap `801db407`
+queued 06:37, independent 6× pairs 99605/99607. Tap targets the paid but
+unconfigured circuit chest concealed by a successful mall fallback (circuit
+99605, after matched cutoff). Inspect the native bar separately from receipt
+at the downstream inserter. Scheduler 08:15, systemd 08:20 + 25 s. Preserve
+all freezes and controllers. No adoption, grants or production action.
+
 ## 2026-12-12 06:20 IST — supplemental copper belt installed; two separate mall faults
 
 Belt, circuit, owner and feed pilots: 16/16 completed stalls, retained physical

@@ -2568,6 +2568,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         session.bridge.set_game_speed(resolved_speed)
     query_operations = getattr(adapter, "query_operations", None)
     track_feed = settings.ops_dedicated_science_lines and settings.ops_science_feed_capacity
+    feed_monitor = None
+    if (track_feed and settings.ops_science_feed_readback and objective and not measurement_only
+            and getattr(adapter, "runtime", None) == "disposable_saved_world"):
+        from orchestrator.science_feed_readback import FeedMonitor
+        feed_monitor = FeedMonitor(run_id)
     if track_feed or settings.ops_shared_intermediate_lines or getattr(adapter, "observe_ingredient_shortages", False):
         adapter.observe_ingredient_shortages = track_feed or settings.ops_shared_intermediate_lines
 
@@ -2668,6 +2673,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
+            ("ops_science_feed_readback", settings.ops_science_feed_readback),
             ("ops_finish_science_provider", settings.ops_finish_science_provider),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
@@ -3326,6 +3332,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
              + (f" -- {result.get('message', '')[:200]}" if not result.get("ok") else "")
              + (f" [hidden {substituted.get('family')} {substituted.get('target')} via {substituted.get('gate')}]"
                 if substituted else ""))
+        # Keep post-selection diagnostics out of policy inputs, progress counters and checkpoint state.
+        feed_sample = None
+        if feed_monitor is not None:
+            try:
+                feed_sample, elapsed = loop_timing.measure("observation", feed_monitor.sample, session, result, after["tick"])
+                observation_seconds += elapsed
+            except Exception as error:  # A diagnostic must never abort a completed operation or prompt a retry.
+                feed_sample = {"state": "unknown", "reason": type(error).__name__, "delivery": "unknown"}
         # Keep the scorer's menu inputs with its distribution for offline replay.
         choice_distribution = choice.get("distribution")
         choice_record = {k: v for k, v in choice.items() if k != "distribution"}
@@ -3352,6 +3366,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   **({'reconciliation_receipt': {
                                       k: result[k] for k in ('attempted', 'configuration_changed', 'observed', 'error')
                                       if k in result}} if chosen['family'] == 'reconcile_mall_loan' else {}),
+                                  **({"feed_readback": feed_sample} if feed_sample is not None else {}),
                                   "ticks": after["tick"] - facts["tick"], "material_transactions": after_transactions,
                                   "typed_outcome": normalize(result, chosen["family"]),
                                   "timing": {"policy_wall_seconds": policy_seconds,
