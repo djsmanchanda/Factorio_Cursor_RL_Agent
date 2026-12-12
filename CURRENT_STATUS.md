@@ -1422,3 +1422,7 @@ only; this does not imply a source-specific gain. No restart required.
 ## 2026-12-12 13:38 IST — MP4 science throughput and purple inputs
 
 Science reporting now gives made/used packs per game second and limiting sets/s. FIRST 205003 averaged 0 purple SPS. W10 sequential 99605 averaged 0.00396 purple SPS made and used over its own window. Three isolated candidates expose early ingredient rows and measured growth, focus long belt searches, and quote surface ore repairs. Offline replay recovered 15/15 capped lab searches on 12 occupancy snapshots. The three-input rail replay uses partial terrain and a modeled site. No new earned MP4 evidence. Focused tests 314 passed, fast gate 899 passed and one skipped. Fresh frozen disposable runners required to test each candidate. No deployment or adoption.
+
+## 2026-12-12 14:02 IST — MP4 SPS cohort and spectator opened
+
+Miniship started the 40-job comparison on 379e98d1. All 12 admitted jobs verified strict C6 reload and advanced. Starship connected to the separate 3× rate variant after cleanup of one failed viewer setup. Opening receipt validated. Leave units running under their existing deadlines. No adoption or production change.
