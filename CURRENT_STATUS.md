@@ -1378,3 +1378,10 @@ The GATE 99605 transfer exposed a competing chest-cap refresh during a
 loan. `ops-mall-cap-ownership` skips the marked side, keeps its peer and
 retains the existing return checks. Offline tests only. No mod change;
 requires a fresh disposable runner. No adoption.
+
+## 2026-12-12 08:29 IST — recheck a growing row's booked plate draw
+
+`ops-science-feed-reprice` separates reservation review from construction.
+Offline checks reject an altered intake, missing trunk, insufficient ore or
+occupied budget without moving the branch. No delivery credit or adoption;
+requires a fresh disposable Python runner.

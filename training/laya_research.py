@@ -831,6 +831,21 @@ def add_feed_supplements(menu, session, facts, previous, results):
         last = next((r for r in reversed(results) if r['operation'] == 'science_feed_capacity'
                      and r.get('params') == params), {})
         if fact['acknowledged'] and last.get('ok'):
+            # The original route has finished. Only a larger science commitment
+            # can open a separate allocation review; never resubmit its geometry.
+            old = (last.get('details') or {}).get('feed_capacity') or {}
+            review = fact.get('review')
+            if (review and last.get('code') == 'science_input_verified'
+                    and old.get('source_id') == fact['source_id']
+                    and type(old.get('science_output_reserved_per_s')) in (int, float)
+                    and fact['science_output_reserved_per_s'] > old['science_output_reserved_per_s'] + 1e-9):
+                family = 'reprice_science_feed'
+                option_id, need_id = f'op.{family}.{item}.{part}', f'science-reservation:{item}:{part}'
+                menu['options'].append({'option_id': option_id, 'family': family, 'product': item,
+                    'params': {**params, 'binding': review['binding']}, 'need_id': need_id, 'bill': {},
+                    'summary': f'check the larger {part} reservation for {item} on the existing branch',
+                    'features': {'goal_need': True, 'feed_capacity': fact}})
+                menu['needs'].append({'need_id': need_id, 'condition': 'available', 'options': [option_id]})
             continue
         dry = shortages.get(part, {}).get(item, 0)
         if not dry and not fact['pending']:

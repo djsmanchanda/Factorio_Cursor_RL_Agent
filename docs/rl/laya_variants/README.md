@@ -555,6 +555,15 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   craft. Only `ops_chemical_source_power` differs. Check installed power at
   the plastic discharge arm, delivered input, blue consumption and earned MP4;
   an unexposed chemical treatment cannot test the physical hypothesis.
+- `ops-science-feed-reprice` against `ops-observe-science-feed`: after a
+  verified supplement, a larger committed science draw can expose a separate
+  `reprice_science_feed` choice for the same consumer. Require the exact
+  acknowledged route, native row and belt checks, unchanged prior reservation,
+  connected ore and room after other branches and the mall. Increase only
+  that booked rate; never place a second route or debit construction stock.
+  Compare the review and its refusals (`tools.laya_feed_report`), subsequent
+  branch admissions and research end points. This is accounting, not belt
+  throttling, delivery, or production credit.
 - `ops-district-relief` against `ops-science-feed-capacity`: report a ceiling
   for the marginal gain of a furnace tier at the *current connected ore rate*.
   Two consecutive fresh surveys of the same district with majority full output
