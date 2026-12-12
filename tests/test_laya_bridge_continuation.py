@@ -92,6 +92,7 @@ def test_same_tick_lua_rejects_an_alien_drill_and_deconstructing_pole():
     assert sample.grids['26'].requested_load_w == 576000 and not sample.remote_consumers
     assert len(sample.bridge_loads) == 1 and sample.bridge_loads[1].unit == 13011
     assert sample.bridge_loads[1].pole == 13048 and sample.bridge_loads[1].grid == '26'
+    assert sample.bridge_anchors[1].network_id == sample.bridge_loads[1].network_id == 27
     lua.globals().retiring = True
     assert not observe().bridge_loads
 
@@ -116,11 +117,101 @@ def test_runner_dispatches_only_the_armed_anchored_repair(tmp_path):
             chosen = choices[0] if choices else next(o for o in menu['options'] if o['option_id'] == 'wait.300')
             return {'option_id': chosen['option_id'], 'need_id': chosen['need_id'], 'probability': 1, 'rules': []}
 
-    for name in ('ops-sustained-grid-deficit', 'ops-power-bridge-continuation'):
+    for name in ('ops-sustained-grid-deficit', 'ops-power-bridge-continuation', 'ops-power-bridge-receipts'):
         settings = apply(load_variant(Path('docs/rl/laya_variants')/(name+'.json')))[0]
         session, world = FakeSession(), World()
         world.calls, world.tick = 0, 736568
         run(world, Pick(1), journal=tmp_path/name/'record.jsonl', decisions=1, measure_ticks=300,
             seed=1, run_id='bridge', session=session, settings=settings, carried=[wait()])
         assert world.calls == 1
+        journal = json.loads((tmp_path / name / 'decision-states.jsonl').read_text())
+        assert session.power_bridge_receipts_enabled == settings.ops_power_bridge_receipts
+        if settings.ops_power_bridge_continuation:
+            survey = journal['bridge_survey']
+            assert survey['eligible_grids'] == ['26'] and survey['tick'] == 736568
+            assert survey['targets'] == [{'anchor': list(POLE), 'ack_tick': None, 'prefix': PREFIX}]
+            assert survey['loads'] == surveyed()['bridge_loads']
+        else:
+            assert 'bridge_survey' not in journal
         assert session.calls == ([('power_bridge', {'x': 114, 'y': -50})] if settings.ops_power_bridge_continuation else [])
+
+
+@pytest.mark.parametrize('outcome', ['short', 'funded', 'unpowered', 'rejected', 'control'])
+def test_deferred_next_hop_is_not_a_refusal_of_the_paid_lab_prefix(tmp_path, monkeypatch, outcome):
+    # BRIDGE 99607 d224. Five funded ghosts, two remaining; 12 is a stock target, not a route cost.
+    from types import SimpleNamespace
+    from orchestrator import construction_coverage as cc
+    from orchestrator.operation_invocations import Invocations
+    from orchestrator.operation_session import DeterministicSession
+
+    pole = 'medium-electric-pole'
+    lab = (-29.5, -29.5)
+    paid = [(-41.5, -7.5), (-49.5, -7.5), (-49.5, -14.5), (-49.5, -22.5), (-49.5, -29.5)]
+    tail = [(-41.5, -29.5), (-35.5, -29.5)]
+    report = dict(ok=True, failed_placements=int(outcome == 'rejected'), recipe_failures=0, tick=907971)
+    session = DeterministicSession.__new__(DeterministicSession)
+    session.invocations = Invocations(tmp_path, 'one')
+    session.bridge = SimpleNamespace(operation_invocations=session.invocations, build_layout=lambda *_: report)
+    session._maintain_mall = lambda: None
+    session.power_bridge_receipts_enabled = outcome != 'control'
+    client = SimpleNamespace(command=None)
+    monkeypatch.setattr(cc, '_PENDING_POWER_BRIDGES', {})
+    monkeypatch.setattr(cc.live_base, 'pole_network_id', lambda *_: 27)
+    monkeypatch.setattr(cc.live_base, 'nearest_powered_pole', lambda *_a, **_k: ((-33.5, -7.5), pole))
+    monkeypatch.setattr(cc.live_base, 'entity_at', lambda *_: {'name': pole})
+    monkeypatch.setattr(cc.live_base, 'occupied_tiles', lambda *_a, **_k: set())
+    monkeypatch.setattr(cc.resource_patches, 'box_has_reserved_patch', lambda *_a, **_k: True)
+    monkeypatch.setattr(cc.live_base, 'transferable_items', lambda *_: {})
+    monkeypatch.setattr(cc.live_base, 'network_generation_kw', lambda *_: 0 if outcome == 'unpowered' else 10000)
+    monkeypatch.setattr(cc, '_power_bridge_hops', lambda *_a, **_k: paid + tail)
+    monkeypatch.setattr(cc, '_owner_construction_stock', lambda *_: {pole: 5})
+    monkeypatch.setattr(cc, '_await_bot_built_infrastructure', lambda *_a, **_k: None)
+
+    def submit(_client, bridge, _surface, plan, owner, _emit, *, require_funded):
+        assert owner == 'power_bridge' and require_funded
+        assert plan == cc._power_bridge_plan('nauvis', 'player', [(pole, p) for p in paid], prefix=True)
+        return bridge.build_layout({}, plan)
+
+    def afford(_client, _surface, _force, plan, owner, _emit):
+        assert owner == 'power_bridge' and plan == cc._power_bridge_plan('nauvis', 'player', [(pole, tail[0])])
+        if outcome != 'funded':
+            raise cc.MaterialShortage(owner, {pole: 12}, {pole: 11})
+
+    monkeypatch.setattr(cc, '_submit', submit)
+    monkeypatch.setattr(cc, 'assert_affordable', afford)
+    session._operations = lambda: {'research_labs': lambda: cc.extend_power(
+        client, session.bridge, 'nauvis', 'player', lab, lambda _: None)}
+    result = session.run('research_labs')
+    record = json.loads(next(session.invocations.directory.glob('*.json')).read_text())
+    assert record['finished'] and len(record['submissions']) == 1 and not result['ok']
+    assert record['outcome']['details'] == result['details']
+    details = result['details']
+    assert result['code'] == {'funded': 'power_bridge_prefix_wait', 'unpowered': 'power_bridge_anchor_wait'}.get(
+        outcome, 'material_shortage')
+    if result['code'] == 'material_shortage':
+        assert details['required'] == {pole: 12} and details['available'] == {pole: 11}
+    assert details['remaining_bridge_bill'] == {pole: 2}
+    pending = waits(dict(result, tick=902075))
+    if outcome in ('rejected', 'control'):
+        assert not pending and 'bridge_ack_tick' not in details
+        return
+    assert list(pending) == [lab]
+    assert details['bridge_ack_tick'] == 907971
+    assert details['submitted_plan_sha256'] == 'dd3c931345ee38ff154c029d61a0bdae3904e1875c78ca087baf610c277cd502'
+    assert record['power_bridge_waits'] == [{'target': list(lab), 'plan_sha256': details['submitted_plan_sha256']}]
+    assert ('powered_frontier' in details) == (outcome != 'unpowered')
+    sample = surveyed()
+    assert not stranded_bridges(sample, pending)  # same dead grid reading but unrelated anchor
+    sample['bridge_loads'] = [dict(unit=14, grid='26', anchor=list(lab), pole=29, item='lab', status='no_power')]
+    assert stranded_bridges(sample, pending)['26']['units'] == {14}
+    sample['grids']['26']['delivered_load_w'] = 1
+    assert not stranded_bridges(sample, pending)
+
+
+def test_bridge_receipt_variant_changes_one_factor():
+    from dataclasses import replace
+    variants = Path('docs/rl/laya_variants')
+    control, policy, runtime = apply(load_variant(variants / 'ops-power-bridge-continuation.json'))
+    assert not control.ops_power_bridge_receipts
+    assert apply(load_variant(variants / 'ops-power-bridge-receipts.json')) == (
+        replace(control, ops_power_bridge_receipts=True), policy, runtime)

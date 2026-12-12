@@ -1957,14 +1957,20 @@ def extend_power(
         )
     if remaining_bill:
         frontier = placements[-1][1]
+        details = {"consumer_position": list(near_position), "remaining_bridge_bill": remaining_bill}
+        config = active_session_config()
+        if submitted_hash and config and config.power_bridge_receipts:
+            # The next-hop refusal is not a refusal of the prefix we already paid for.
+            # Preserve its identity without changing the next hop's stock requirement.
+            details.update(owner="power_bridge", surface=surface, force=force,
+                           submitted_plan_sha256=submitted_hash, bridge_ack_tick=report["tick"])
         if (live_base.network_generation_kw(client, surface, force, frontier) or 0) <= 0:
             raise StuckError(
                 f"Power bridge prefix at {frontier} awaits connection to its generating anchor",
                 code="power_bridge_anchor_wait", classification="intended_difficulty", state="power_wait",
-                details={"consumer_position": list(near_position), "remaining_bridge_bill": remaining_bill},
+                details=details,
             )
-        details = {"consumer_position": list(near_position), "powered_frontier": list(frontier),
-                   "remaining_bridge_bill": remaining_bill}
+        details["powered_frontier"] = list(frontier)
         next_hop = _power_bridge_plan(surface, force, tail[:1])
         try:
             assert_affordable(client, surface, force, next_hop, "power_bridge", emit)
