@@ -31,8 +31,10 @@ selected transaction → reconcile measured outcome**. Current wrapper choices
 are migration debt, catalogued in [decision authority](laya_decision_authority_inventory.md).
 They are not proof that policy authority has already moved to Laya.
 
-Both paths currently use `GuidedPolicy`: shown rule preferences multiply and a
-15% uniform exploration floor preserves legal alternatives. `--policy exploration`
+Both paths currently use `GuidedPolicy`. Shown rule preferences multiply.
+A rule with `priority_over` also sets a minimum weight relative to the
+strongest matching ordinary option. A 15% uniform exploration floor
+preserves legal alternatives. `--policy exploration`
 is the uniform comparator. The guided sampler does not read prose. No learned
 checkpoint is fitted to ops `decision-states.jsonl` by the current campaign;
 L1–L3 lab models and supplied-input mall learning are separate runtimes/profiles.
@@ -142,15 +144,22 @@ reporting a shortage. A per-product installation survey separates pending
 ghosts from absent entities. A finished survey can stop polling until the
 next mining action or district revision. Expansion always checks again.
 
-The optional `ops_construction_queue` setting extends that bill to all
-construction and its craftable solid inputs. Each network supplies a gross
-level. Take the maximum per item across overlapping networks, reserve direct
-orders first, share ingredients across parents and round by recipe yield.
-Compare with provider stock once per item. A named handoff can raise the
-priority of the offered prerequisite while lowering its parent. A working
-loan covering the target or a recent matching production receipt lowers
-repeat priority. These preferences preserve exploration. They confer no
-construction funding or production credit.
+The optional `ops_construction_queue` setting gives missing construction
+parts and their inputs highest mall priority. Recompute the remaining bill
+after every observation, including partial installation. Use the maximum
+per item across overlapping network and selected transaction targets.
+Reserve direct orders first, share ingredients across parents, subtract
+stock once per item and round by recipe yield. A larger background restock
+target does not inherit construction priority after the build is covered.
+
+The guided rule sets a minimum weight of four times the highest ordinary
+mall weight after all other preferences. An offered prerequisite inherits
+this priority while its blocked parent waits. A previous production receipt
+alone cannot clear outstanding demand. Lower duplicate priority for a
+matching working mall unit whose stock gate covers the order, or for a
+working loan covering it. When craft counters are known, compare remaining
+crafts times yield to the current shortfall. Recheck on the next observation.
+These preferences confer no funding, delivery or production credit.
 
 Ops observes interrupted paired-mall construction separately from recipe-bearing
 producers. A returned selected plan, persisted executor acknowledgement, placement

@@ -10,7 +10,9 @@ Behavior comes from the documents, not this code: each soft rule in
     {"when": {"need": "stock:*", "family": ["assemble"], "in_bottleneck": true}, "weight": 2.5}
 
 Only rules present in the decision state's ``guidelines`` apply, so the
-policy acts on exactly what Laya is shown.  Weights multiply; a uniform
+policy acts on exactly what Laya is shown. Weights multiply. An optional
+``priority_over`` condition sets a floor of the declared multiplier times
+the strongest matching ordinary option after all rules. A uniform
 exploration floor keeps every legal option possible.  The full distribution,
 matched rules and features of every option are returned for the journal and
 later fine-tuning.
@@ -394,6 +396,7 @@ class GuidedPolicy:
         active = {rule: prefs for rule, prefs in self.preferences.items() if rule in seen}
         features = option_features(state, menu, encoder_version=self.encoder_version)
         rows = []
+        priorities = {}
         for option in menu["options"]:
             f = features[option["option_id"]]
             weight, hits = 1.0, []
@@ -402,8 +405,19 @@ class GuidedPolicy:
                     if matches(pref["when"], f):
                         weight *= float(pref["weight"])
                         hits.append(rule)
+                        if "priority_over" in pref:
+                            priorities[option["option_id"]] = pref
             rows.append({"option_id": option["option_id"], "need_id": f["need"], "weight": weight,
                          "rules": hits, "features": f})
+        # Compare against ordinary options only, after all multiplicative
+        # rules. Equally urgent peers never ratchet up one another's scores.
+        if priorities:
+            ordinary = [row for row in rows if row["option_id"] not in priorities]
+            for row in rows:
+                if pref := priorities.get(row["option_id"]):
+                    best = max((peer["weight"] for peer in ordinary
+                                if matches(pref["priority_over"], peer["features"])), default=1.0)
+                    row["weight"] = max(row["weight"], best * float(pref["weight"]))
         scaled = [r["weight"] ** self.beta for r in rows] if self.beta != 1.0 else [r["weight"] for r in rows]
         total = sum(scaled)
         for row, eff in zip(rows, scaled):

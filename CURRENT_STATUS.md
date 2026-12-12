@@ -1434,3 +1434,7 @@ SPS view2 stranded 618 copper plates outside logistic coverage. Managed smelter 
 ## 2026-12-12 14:43 IST — complete the current district before expansion
 
 Fresh C0 seed 99605 stalled after 198 decisions. New expansion now checks owned mine, haul and smelter installation. Legal new refinery sites use surveyed link cost. The optional construction queue retained nine outstanding splitters and surfaced circuits in offline replay. The modeled iron route saved two belts. Focused tests passed 254/254, fast gate 899 passed and one skipped. No runtime changes. A new disposable freeze is required to measure delivery and SPS.
+
+## 2026-12-12 15:19 IST — keep partially filled construction orders first
+
+The construction queue candidate ranks outstanding parts and inputs above ordinary mall work, recalculating after each partial installation. A matching active supplier lowers duplicate priority only while it can cover the balance. Verified 258 focused tests and 899 fast tests with one skip. Offline only. A future disposable freeze with the candidate enabled is needed for live measurement.
