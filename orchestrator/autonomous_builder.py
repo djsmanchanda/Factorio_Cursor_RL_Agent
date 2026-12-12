@@ -287,6 +287,7 @@ _FAST_BOOTSTRAP_LOAN_POLL_SECONDS = 0.75
 _FAST_LOAN_POLL_ENABLED = False
 _QUAD_MALL_PACKING_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
+_MALL_OUTLET_CLEARANCE_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
 _EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
@@ -320,6 +321,7 @@ _SESSION_LEVER_GLOBALS = {
     "quad_mall_packing": "_QUAD_MALL_PACKING_ENABLED",
     "reconcile_superseded_pipe_claim": "_RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED",
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
+    "mall_outlet_clearance": "_MALL_OUTLET_CLEARANCE_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
     "power_shortfall_unlocks_power_district": "_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED",
@@ -7675,6 +7677,8 @@ def _tag_finite_mall_cells(client, bridge, surface, force, item, target, referen
     active = {loan.machine_position: loan for loan in active_bootstrap_loans(client, surface, force)}
     stock = live_base.transferable_items(client, surface, force)
     crafts = max(1, math.ceil(max(0, target - stock.get(item, 0)) / spec.get("product_amount", 1)))
+    refused = None
+    tagged = False
     for position in line.machine_positions:
         previous = active.get(tuple(position))
         if previous and (previous.original_recipe != item or previous.target_item != item
@@ -7694,11 +7698,19 @@ def _tag_finite_mall_cells(client, bridge, surface, force, item, target, referen
         finished = _bootstrap_loan_products_finished(client, surface, loan)
         if finished is None:
             continue
+        try:
+            _require_loan_outlet(client, surface, force, previous or loan, item, "finite_tag")
+        except ProductionPrerequisiteDeferred as blocked:
+            refused = blocked
+            continue
         plan = bootstrap_loan_plan(loan, MallBootstrapStep(item, target, crafts), baseline_finished=finished,
                                    previous_group=previous.group if previous else None)
         plan["surface"], plan["force"] = surface, force
         _submit(client, bridge, surface, plan, f"finite_mall_cell_{item}", emit)
         _MALL_REFRESH_SIGNATURES.clear()
+        tagged = True
+    if refused and not tagged:
+        raise refused
 
 
 #: Feedstock every other mall cell draws on; a second cell keeps the own-chest
@@ -9630,6 +9642,7 @@ def _advance_bootstrap_loan(
                     loan.production_target,
                     int(actual.get(loan.target_item, 0)) + 1,
                 )
+                _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
                 plan = promote_bootstrap_loan_plan(
                     loan,
                     stock_target=_canonical_mall_provider_limit(
@@ -9702,6 +9715,7 @@ def _advance_bootstrap_loan(
                     f"restored borrowed {loan.original_recipe} producer to protect "
                     "its standing quota"
                 )
+            _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
             plan = promote_bootstrap_loan_plan(
                 loan,
                 stock_target=_canonical_mall_provider_limit(
@@ -9776,6 +9790,7 @@ def _advance_bootstrap_loan(
                     loan.production_target,
                     int(actual.get(loan.target_item, 0)) + 1,
                 )
+                _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
                 plan = promote_bootstrap_loan_plan(
                     loan,
                     stock_target=_canonical_mall_provider_limit(
@@ -9824,6 +9839,8 @@ def _advance_bootstrap_loan(
             + ("spare production was preempted" if preempted else "seed completion")
         )
 
+    # A prerequisite may produce a different item from the eventual borrowed batch.
+    _require_loan_outlet(client, surface, force, loan, step.recipe, "step")
     # The machine gate freezes at whatever step target was live at configure
     # time, while the loan's ambition advances to the spare ceiling without
     # reconfiguring (2026-09-03 drill stall: gate stayed at the bill of 6
@@ -10159,6 +10176,74 @@ def _loan_cell_origin(loan: MallBootstrapLoan) -> tuple[float, float]:
     )
 
 
+_OUTLET_UNITS = ("machine_unit", "requester_unit", "provider_unit", "arm_unit")
+
+
+def _mall_outlet_request(loan, product):
+    # A released half has no recipe yet, even though its synthetic lender is the target.
+    vacant = loan.proposed and loan.original_recipe == loan.target_item
+    units = dict(zip(_OUTLET_UNITS, loan.proposed_outlet or ()))
+    if loan.machine_unit is not None:
+        units["machine_unit"] = loan.machine_unit
+    if loan.requester_unit is not None:
+        units["requester_unit"] = loan.requester_unit
+    amount = LINE_RECIPES.get(product, {}).get("product_amount", 1)
+    if type(amount) is float and amount.is_integer():
+        amount = int(amount)
+    return dict(machine=list(loan.machine_position), requester=list(loan.requester_position),
+                provider=list(loan.provider_position), recipe="-" if vacant else loan.current_recipe,
+                product=product, amount=amount, **units)
+
+
+def _outlet_deferral(product, phase, readings):
+    verified = all(r["state"] == "blocked" for r in readings)
+    return ProductionPrerequisiteDeferred(
+        f"{product}: no verified clear mall outlet during {phase}", state="supply_wait",
+        code="mall_outlet_blocked" if verified else "mall_outlet_unverified",
+        details={"product": product, "phase": phase, "checked": len(readings), "outlets": readings[:4]},
+    )
+
+
+def _require_loan_outlet(client, surface, force, loan, product, phase):
+    """Do not retask a blocked cell or abandon its WIP to make the wait disappear."""
+    if not _session_lever("mall_outlet_clearance"):
+        return
+    from orchestrator.mall_outlet import observe_outlets
+
+    request = _mall_outlet_request(loan, product)
+    reading, = observe_outlets(client, surface, force, [request])
+    operation_facts.record("mall_outlet_clearance", phase=phase, request=request, reading=reading)
+    if reading["state"] != "open":
+        raise _outlet_deferral(product, phase, [reading])
+
+
+def _clear_mall_lender(client, surface, force, target, candidates, selected_outlet, note):
+    """Apply the existing rank order to individually usable halves, not whole origins."""
+    from orchestrator.mall_outlet import observe_outlets
+
+    ranked = sorted(candidates)
+    refused = []
+    for i in range(0, len(ranked), 4):
+        batch = ranked[i:i + 4]
+        requests = []
+        for _, _, _, recipe, _, (x, y), side in batch:
+            loan = MallBootstrapLoan(recipe, target, 1, side, (x + 4.5, y + 1.5), recipe, proposed=True)
+            requests.append(_mall_outlet_request(loan, target))
+        readings = observe_outlets(client, surface, force, requests)
+        for candidate, request, reading in zip(batch, requests, readings, strict=True):
+            operation_facts.record("mall_outlet_clearance", phase="selection", request=request, reading=reading)
+            if reading["state"] == "open":
+                if selected_outlet is not None:
+                    selected_outlet.update({k: reading[k] for k in _OUTLET_UNITS})
+                return candidate
+            note(candidate[3], reading["reason"], candidate[4])
+            refused.append(reading)
+    # A real loan start must not confuse saturation with an empty pool and preempt an owner.
+    if selected_outlet is not None:
+        raise _outlet_deferral(target, "selection", refused)
+    return None
+
+
 def _borrow_free_mall_cell(
     client: RconClient, surface: str, force: str, target_item: str,
     reference_point: Point, *, allowed_original_recipes: frozenset[str] | None,
@@ -10166,6 +10251,7 @@ def _borrow_free_mall_cell(
     excluded_origins: set[tuple[float, float]],
     observations: list[dict] | None = None,
     protected_lender_stock: int | None = None,
+    selected_outlet: dict | None = None,
 ) -> tuple[str, Point, tuple[int, int], str, str] | None:
     """Find one borrowable cell outside every active loan's own cell.
 
@@ -10174,9 +10260,8 @@ def _borrow_free_mall_cell(
     level: its stock, not its machine, carries the batch (see the seed gate in
     ``_reserve_compact_mall_project``).
 
-    Each planner-owned cell hosts at most one loan: paired halves share one
-    passive provider, so a second loan on the same origin would mix another
-    product into that chest and make safe restoration ambiguous.
+    Keep one loan per origin: paired halves share a requester, and some
+    layouts also share a provider. Check each half's actual output separately.
     """
     stock = live_base.available_items(client, surface, force)
     active_loan_positions: set[tuple[float, float]] = set()
@@ -10352,8 +10437,12 @@ def _borrow_free_mall_cell(
         # Shared-provider halves stay eligible, as they do for configured lenders (ranked, not excluded).
         return _vacant_mall_half(client, surface, force, target_item, reference_point,
                                  excluded_origins=excluded_origins, observations=observations)
-    (_shared, _spare, _stocked, original_recipe, machine_position, origin,
-     side) = min(candidates)
+    chosen = min(candidates)
+    if _session_lever("mall_outlet_clearance"):
+        chosen = _clear_mall_lender(client, surface, force, target_item, candidates, selected_outlet, note)
+        if chosen is None:
+            return None
+    _shared, _spare, _stocked, original_recipe, machine_position, origin, side = chosen
     machine_entity = live_base.entity_at(client, surface, machine_position)
     machine_name = (
         str(machine_entity["name"])
@@ -10741,6 +10830,7 @@ def _start_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
             )
+    selected_outlet = {}
     borrowed = _borrow_free_mall_cell(
         client, surface, force, target_item, reference_point,
         allowed_original_recipes=allowed_original_recipes,
@@ -10748,6 +10838,7 @@ def _start_bootstrap_loan(
         require_stocked_original=require_stocked_original,
         protected_lender_stock=protected_lender_stock,
         excluded_origins=excluded_origins | {_loan_cell_origin(loan) for loan in existing},
+        selected_outlet=selected_outlet,
     )
     if borrowed is None:
         if not existing or seed_only:
@@ -10849,6 +10940,7 @@ def _start_bootstrap_loan(
         current_recipe=original_recipe,
         machine_name=machine_name,
         proposed=True,
+        proposed_outlet=tuple(selected_outlet[k] for k in _OUTLET_UNITS) if selected_outlet else None,
     )
     return _submit_bootstrap_loan(
         client, bridge, surface, force, loan, emit,
