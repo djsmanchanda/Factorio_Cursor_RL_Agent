@@ -1414,3 +1414,7 @@ Default off. New disposable runner only, not deployed or adopted.
 In three DISCHARGE worlds, 10/27 unit intervals with full output at both
 ends still advanced. All 75 deltas agree with native counters. Offline
 only; this does not imply a source-specific gain. No restart required.
+
+## 2026-12-12 09:28 IST — Miniship MP4 final readback
+
+76 headless C6 continuations plus one spectator run: all 77 retained completed level 3; none consumed packs or earned MP4. Only seed 205003 made blue (98), none made purple. All 14 scopes released. Validated `tracks/evidence-index/native-closeout-receipt.json` linked in the Laya current index. Documentation only; no runtime action or adoption.

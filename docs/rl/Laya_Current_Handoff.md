@@ -2,6 +2,24 @@
 
 # Laya current evidence index
 
+## 2026-12-12 09:28 IST — Miniship MP4 closed at completed level 3
+
+All 76 headless starts and the separate spectator run began and ended with
+**3 completed**; 4 was open, not earned. Native research and final strict
+C9 agree on zero consumption in every run. No purple packs, research units
+or MP4. The later strict poll saw additional production in 35 of 77 runs;
+keep its counters separate from the research endpoint and paused save.
+
+Only `C6-sequential_packs-s205003-s205003-1797023324` (`53cd9315`) made
+blue: 52 red, 184 green, 98 blue and no purple at tick 1375488. The lab
+held 4/4/4/0. Strict C9 at 1375509 confirmed the same production; the
+physical prefix was saved at 1376604. This is a single C6 continuation,
+not a treatment result. All 14 scopes inactive and released. No successor,
+restart, deployment or adoption. The OUTLET controller receipt remains
+absent; its independent matched evidence and cleanup are verified.
+
+[Native and strict readback](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout.json) · [Validated receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout-receipt.json) · [Physical audit](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/all.json)
+
 ## 2026-12-12 09:12 IST — distinguish idle pickups from work between full outputs
 
 `python -m tools.laya_feed_report WORLD` now breaks valid craft windows
