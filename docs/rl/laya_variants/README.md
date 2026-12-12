@@ -502,6 +502,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   lanes. A verified route is not proof of additional throughput. Compare physical
   branch activation, downstream crafts, deliveries and earned research against
   the same-build control, including costs to other foundation users.
+- `ops-power-bridge-continuation`: against `ops-sustained-grid-deficit`, carry
+  an acknowledged partial bridge across unrelated operations. Re-offer the
+  existing bridge action at its exact pole only when a current same-grid drill
+  or lab is unpowered with demand but no generation or delivery. Keep one offer
+  per grid; record the prefix, outstanding bill and consumer units. The bill
+  does not grant stock. Check new pole installation, generation and consumer
+  operation separately; ignore transient low satisfaction on generating grids.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

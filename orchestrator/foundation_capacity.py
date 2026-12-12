@@ -253,10 +253,10 @@ def capacity_observations(client, surface, force, states):
     return observations
 
 
-def production_survey(read_observation, surface, force, items, *, remote_power=False):
+def production_survey(read_observation, surface, force, items, *, remote_power=False, bridge_targets=()):
     """Read machines, their native inserter targets and network flows at one tick."""
     payload = live_base.lua_string(json.dumps({"surface": surface, "force": force, "items": sorted(items),
-                                              "remote_power": remote_power}))
+                                              "remote_power": remote_power, "bridge_targets": list(bridge_targets)}))
     lua = f"local request=helpers.json_to_table({payload});\n" + """
 local s=assert(game.surfaces[request.surface])
 local f=assert(game.forces[request.force])
@@ -291,15 +291,35 @@ local function grid_id(e)
   local known,fallback=pcall(function() return e.electric_network_id end)
   if known and fallback then return tostring(fallback) end
 end
-if request.remote_power then
-  result.remote_consumers={}
+-- Compare the pole and load using the same native network ID. The grid
+-- used by flow_last_tick is a different identity and is read on the load.
+local anchors={}
+for _,pos in ipairs(request.bridge_targets) do
+  local poles=s.find_entities_filtered{force=f,type='electric-pole',position=pos,radius=0.01}
+  local p=poles[1]
+  if #poles==1 and p.position.x==pos[1] and p.position.y==pos[2]
+     and not p.to_be_deconstructed() and p.electric_network_id then
+    anchors[p.electric_network_id]={position=pos,unit=p.unit_number}
+  end
+end
+if request.remote_power or next(anchors) then
+  if request.remote_power then result.remote_consumers={} end
+  if next(anchors) then result.bridge_loads={} end
   for _,e in pairs(s.find_entities_filtered{type={'mining-drill','lab'},force=f}) do
     local status=names[e.status]
     if (status=='no_power' or status=='not_plugged_in_electric_network' or status=='low_power')
        and not e.to_be_deconstructed() then
-      local resource=e.type=='mining-drill' and e.mining_target
-      table.insert(result.remote_consumers,{unit=e.unit_number,position=e.position,status=status,
-        grid=grid_id(e),item=resource and resource.name or e.name})
+      local anchor=next(anchors) and anchors[e.electric_network_id]
+      if request.remote_power or anchor then
+        local resource=e.type=='mining-drill' and e.mining_target
+        local row={unit=e.unit_number,position=e.position,status=status,
+          grid=grid_id(e),item=resource and resource.name or e.name}
+        if request.remote_power then table.insert(result.remote_consumers,row) end
+        if anchor then
+          table.insert(result.bridge_loads,{unit=row.unit,grid=row.grid,item=row.item,status=status,
+                                            anchor=anchor.position,pole=anchor.unit})
+        end
+      end
     end
   end
 end
