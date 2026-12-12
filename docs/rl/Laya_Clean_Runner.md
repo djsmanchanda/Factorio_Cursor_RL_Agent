@@ -409,6 +409,31 @@ operation ID, follow its invocation record to the submitted plan, executor
 receipt, and native readback. The Python trace covers the runner thread. Lua
 execution evidence comes from the mod reports and observed world state.
 
+### Offline supply report
+
+`python -m tools.laya_feed_report WORLD` reads a completed disposable
+ops world with a reload receipt, terminal prefix and dedicated science
+sidecars. It prints JSON, never contacts Factorio and does not validate a
+restart. Use the saved world directory, not the campaign or the ZIP.
+
+- `terminal_single_furnace_deficits` shows acknowledged shared science rows
+  whose committed science draw exceeds the design ceiling of their own
+  smelter. Other plate rows are **not** certified adequate. Stock goals are
+  counts, not rates. `allocation_gap_per_s` compares the reachable supplement
+  with the reservation on *that consumer's* outlet. `design_gap_per_s`
+  includes upstream machines the join might not reach. Null means the
+  reservation cannot be bound, not that the line is fully supplied.
+- The terminal machine census checks exact placements and recipes. A drill
+  without a unit ID is a position sighting. Counter changes require the same
+  unit and recipe at both endpoints. Recipe-wide `recipe_status_sightings`
+  count observations with each status, may overlap and can include the mall.
+- `verifications` retain the earlier decision and demand, not the later
+  design. `readbacks` use their own native ticks. Windows compare complete,
+  unchanged downstream units after verification; they measure crafts, not
+  which branch supplied an item. An acknowledged route is not installation,
+  and a reservation does not throttle the belt. This terminal diagnostic is
+  **not** a matched-window comparison or a claim of continuous starvation.
+
 ### Offline power report
 
 Run `python -m tools.laya_power_report WORLD/evidence/decision-states.jsonl`
