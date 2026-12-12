@@ -2616,6 +2616,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
     session.mall_outlet_clearance_enabled = settings.ops_mall_outlet_clearance
     session.mall_donor_gate_enabled = settings.ops_mall_donor_gate
+    session.mall_cap_ownership_enabled = settings.ops_mall_cap_ownership
     session.mall_displaced_input_enabled = settings.ops_mall_displaced_input
     session.funded_compact_seed_enabled = settings.ops_funded_compact_seed
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
@@ -2682,6 +2683,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
             ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
+            ("ops_mall_cap_ownership", settings.ops_mall_cap_ownership),
             ("ops_mall_displaced_input", settings.ops_mall_displaced_input),
             ("ops_funded_compact_seed", settings.ops_funded_compact_seed),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),

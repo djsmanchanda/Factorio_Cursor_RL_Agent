@@ -1371,3 +1371,10 @@ requires a fresh disposable Python runner. No adoption or mod change.
 reservation against earlier feed verifications. The GUI wire row ended
 output-full despite its undersized source. Two DISCHARGE jobs had a 1.5/s
 reservation gap, not measured missing delivery. Offline only; no restart.
+
+## 2026-12-12 08:22 IST — keep chest maintenance on standing cells
+
+The GATE 99605 transfer exposed a competing chest-cap refresh during a
+loan. `ops-mall-cap-ownership` skips the marked side, keeps its peer and
+retains the existing return checks. Offline tests only. No mod change;
+requires a fresh disposable runner. No adoption.

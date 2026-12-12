@@ -2,9 +2,11 @@
 """A loan tag locates a receipt. Only the guarded, acknowledged machine action proves the limit."""
 from dataclasses import replace
 
-from orchestrator import mall_control
+import math
+
+from orchestrator import live_base, mall_control
 from orchestrator.configuration_preconditions import mall_configuration_guard
-from orchestrator.mall_bootstrap import parse_bootstrap_loan_group
+from orchestrator.mall_bootstrap import bootstrap_loan_rows_lua, parse_bootstrap_loan_group, parse_bootstrap_loan_record
 from planners.mall_layout import recipe_group_name
 
 
@@ -64,6 +66,38 @@ def bind_donor(client, bridge, surface, force, loan, reference_point, anchors):
     guard = mall_configuration_guard(unit, loan.original_recipe, gate, False, loan.requester_position,
                                      requester, sorted(cell['groups']))
     return replace(loan, donor_receipt=ref), guard
+
+
+def guarded_borrowers(client, surface, force):
+    """Read both active and releasing sides. This only withholds writes; it cannot authorize one."""
+    if (surface, force) != ('nauvis', 'player'):
+        raise ValueError('Wrong mall scope')
+    # The ordinary loan reader accepts an empty response. For maintenance,
+    # lost replies and failed requester scans must not mean "no borrowers".
+    lua = (
+        "local s,f=game.surfaces.nauvis,game.forces.player;"
+        + bootstrap_loan_rows_lua(require_sections=True)
+        + "rcon.print(helpers.table_to_json{surface=s.name,surface_index=s.index,force=f.name,"
+          "force_index=f.index,tick=game.tick,count=#loans,rows=table.concat(loans,';')})"
+    )
+    data = live_base._diagnostic_json(live_base.run_silent_command(client, lua))
+    live_base._validate_query_scope(data, surface, force)
+    rows = data['rows'].split(';') if data['rows'] != '' else []
+    if type(data['count']) is not int or len(rows) != data['count']:
+        raise ValueError('Incomplete requester census')
+    guarded = {}
+    for row in rows:
+        if row.count('|') != 6 or not row.startswith('mall-bootstrap:'):
+            raise ValueError('Malformed requester row')
+        if '~g' not in row:
+            continue
+        loan = parse_bootstrap_loan_record(row)
+        if (loan is None or not loan.donor_receipt or loan.machine_position in guarded
+                or any(not math.isfinite(x) for x in loan.machine_position)
+                or not loan.machine_unit or not loan.requester_unit):
+            raise ValueError('Ambiguous guarded borrower')
+        guarded[loan.machine_position] = loan
+    return data['tick'], guarded
 
 
 def original_limit(bridge, surface, force, loan):

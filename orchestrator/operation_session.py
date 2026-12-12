@@ -349,6 +349,7 @@ class DeterministicSession:
     science_belt_budget_enabled = False
     mall_outlet_clearance_enabled = False
     mall_donor_gate_enabled = False
+    mall_cap_ownership_enabled = False
     mall_displaced_input_enabled = False
     funded_compact_seed_enabled = False
     science_flow_trace_enabled = False
