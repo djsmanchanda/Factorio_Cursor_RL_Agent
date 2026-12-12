@@ -109,7 +109,19 @@ def _sample(sample, query, episode, run, last_tick, previous):
     if event == 'acknowledged':
         return record, None
     if event == 'followup':
-        record['window'] = readback._craft_window(previous, sample)
+        window = record['window'] = readback._craft_window(previous, sample)
+        if window is not None:
+            # Only the complete, unchanged set passed the native identity and counter checks.
+            # Keep idle units: one busy pickup can hide starvation farther along the belt.
+            window['machines'] = []
+            for old, new in zip(previous['machines'], sample['machines'], strict=True):
+                crafts = new['crafts'] - old['crafts']
+                window['machines'].append(dict(
+                    unit=new['unit'], arm_unit=new['arm_unit'], position=new['position'],
+                    from_status=old['status'], status=new['status'],
+                    from_input=old['input'], input=new['input'],
+                    from_output=old['output'], output=new['output'],
+                    crafts=crafts, crafts_per_s=60 * crafts / window['ticks']))
     return record, sample
 
 

@@ -58,7 +58,7 @@ def test_native_windows_require_verified_baseline_and_bound_request(session):
     query = readback._request(science._load(session)['rows'][ITEM], ITEM)
     a = readback.observe_feed(session, ITEM, run_id='run')
     a.update(event='acknowledged', trigger_tick=999)
-    session.client.run('game.tick=1200; machines[1].products_finished=60')
+    session.client.run('game.tick=1200; machines[1].products_finished=53; machines[1].status=1; machines[1].input=4')
     b = readback.observe_feed(session, ITEM, run_id='run')
     b.update(event='followup', verified_trigger_tick=999, trigger_tick=1199)
 
@@ -69,13 +69,42 @@ def test_native_windows_require_verified_baseline_and_bound_request(session):
     assert sample(b)[0]['window'] is None
     a['event'] = 'verified'
     baseline = sample(a)[1]
-    assert sample(b, baseline)[0]['window']['crafts'] == 10
+    window = sample(b, baseline)[0]['window']
+    assert window['crafts'] == 3 and window['ticks'] == 200
+    first, full, dark = window['machines']
+    assert first == dict(unit=100, arm_unit=200, position=[14.5, 13.5],
+                         from_status='item_ingredient_shortage', status='working', crafts=3, crafts_per_s=.9,
+                         from_input=0, input=4, from_output=0, output=0)
+    assert (full['unit'], full['status'], full['crafts']) == (101, 'full_output', 0)
+    assert (dark['unit'], dark['status'], dark['crafts_per_s']) == (102, 'no_power', 0)
+    assert sum(m['crafts'] for m in window['machines']) == window['crafts']
+    # Never report a partial set of rates across an arm change or counter rollback.
+    for changed in (dict(arm_unit=909), dict(crafts=0)):
+        replacement = dict(b['machines'][-1], **changed)
+        assert sample(dict(b, machines=[*b['machines'][:-1], replacement]), baseline)[0]['window'] is None
     assert sample(dict(b, state='partial'), baseline)[1] is None
     for change in (dict(binding='elsewhere'), dict(run_id='sibling'), dict(tick=1201)):
         with pytest.raises(ValueError):
             sample(dict(b, **change), baseline)
     b['machines'][0]['unit'] = 999
     assert sample(b, baseline)[0]['window'] is None
+
+
+@pytest.mark.lua
+def test_full_endpoints_do_not_prove_continuous_backpressure(session):
+    query = readback._request(science._load(session)['rows'][ITEM], ITEM)
+
+    def read(event, prior=None):
+        sample = readback.observe_feed(session, ITEM, run_id='run')
+        sample.update(event=event, trigger_tick=sample['tick'])
+        return report._sample(sample, query, 'case', 'run', 1600, prior)
+
+    _, baseline = read('verified')
+    session.client.run('game.tick=1600; machines[2].products_finished=57; machines[2].output=12')
+    record, _ = read('followup', baseline)
+    m = record['window']['machines'][1]
+    assert m['status'] == m['from_status'] == 'full_output'
+    assert (m['from_output'], m['output'], m['crafts'], m['crafts_per_s']) == (16, 12, 6, .6)
 
 
 def test_reload_scope_is_bound_to_prefix_not_just_shared_episode(tmp_path):

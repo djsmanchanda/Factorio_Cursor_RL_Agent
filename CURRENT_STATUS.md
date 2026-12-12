@@ -1407,3 +1407,10 @@ change; a new disposable runner is required.
 powered prefix without reducing others' pole holds. One of 31 modeled TAP
 continuations lengthened (one → three); none was selected in the run.
 Default off. New disposable runner only, not deployed or adopted.
+
+## 2026-12-12 09:12 IST — per-machine supplemental feed report
+
+`tools.laya_feed_report` splits verified downstream windows by machine.
+In three DISCHARGE worlds, 10/27 unit intervals with full output at both
+ends still advanced. All 75 deltas agree with native counters. Offline
+only; this does not imply a source-specific gain. No restart required.

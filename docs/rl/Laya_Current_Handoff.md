@@ -2,6 +2,16 @@
 
 # Laya current evidence index
 
+## 2026-12-12 09:12 IST — distinguish idle pickups from work between full outputs
+
+`python -m tools.laya_feed_report WORLD` now breaks valid craft windows
+out by assembler and arm. DISCHARGE (`0c90e1c0`): three verified feeds,
+25 comparable intervals, 75 unit deltas. Of 27 unit intervals with full
+output at both ends, 10 still made cable. On 99607 the three downstream
+units made 208, 228 and 344 crafts between ticks 910126 and 946573 despite
+all six endpoint readings being full. No attribution at the merge. Offline
+only; no changes to a runner, saved world or campaign.
+
 ## 2026-12-12 09:07 IST — size a connected power bridge against real claims
 
 `ops-power-bridge-finish` vs `ops-power-bridge-pairs` (default off) tests

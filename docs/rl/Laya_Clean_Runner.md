@@ -429,10 +429,16 @@ restart. Use the saved world directory, not the campaign or the ZIP.
   count observations with each status, may overlap and can include the mall.
 - `verifications` retain the earlier decision and demand, not the later
   design. `readbacks` use their own native ticks. Windows compare complete,
-  unchanged downstream units after verification; they measure crafts, not
-  which branch supplied an item. An acknowledged route is not installation,
-  and a reservation does not throttle the belt. This terminal diagnostic is
-  **not** a matched-window comparison or a claim of continuous starvation.
+  unchanged downstream units after verification. `window.machines` gives each
+  assembler and inlet-arm ID, position, endpoint statuses and inventories,
+  completed crafts and crafts per game second. Zero is a measured delta;
+  an incomparable window is null. Only machines downstream of the join
+  participate. A full output at both endpoints can hide intervening work.
+- Crafts do not identify which branch supplied an item. An acknowledged
+  route is not installation, and a reservation does not throttle the belt.
+  This terminal diagnostic is **not** a matched-window comparison. For a
+  separate paired analysis, use only windows whose ending native `tick`
+  falls at or before the earlier research endpoint. Do not extrapolate.
 
 ### Offline power report
 
