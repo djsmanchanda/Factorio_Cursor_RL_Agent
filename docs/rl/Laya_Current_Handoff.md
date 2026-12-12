@@ -2,6 +2,20 @@
 
 # Laya current evidence index
 
+## 2026-12-12 14:02 IST — science throughput comparison running
+
+Miniship `laya-miniship-2126-mp4-sps-40-20261212` compares ten paired seeds
+on `379e98d1` at 6× from C6 with the pinned 2.1.26 runtime. Control, early
+precursor work, focused routing and ore repair each have ten jobs. Twelve
+jobs verified and advancing at opening, 28 queued. Scheduler cutoff 21:00 IST.
+Use produced and lab-consumed SPS on common native windows. No results yet.
+
+The separate Starship spectator uses the early precursor variant at 3× on
+seed 99605. First viewer failed before runner startup and released its lease.
+The replacement joined in spectator mode with a 16:30 IST scheduler deadline.
+Neither viewer belongs in the matched comparison. See the
+[opening receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/opening-receipt.json).
+
 ## 2026-12-12 09:28 IST — Miniship MP4 closed at completed level 3
 
 All 76 headless starts and the separate spectator run began and ended with
