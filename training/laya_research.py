@@ -805,3 +805,39 @@ def finite_material_progress(memory, results, transactions, production):
             previous["credited"] = credit
             advanced.append({"obligation": key, **previous})
     return advanced
+
+
+def add_feed_supplements(menu, session, facts, previous, results):
+    """Offer a new physical supply path, never infer one from aggregate stock."""
+    from orchestrator.science_feed_capacity import feed_deficits
+    from training.laya_chain_facts import _machine_identity_key, _repeated_shortages
+
+    if (facts.get('surface'), facts.get('force')) != ('nauvis', 'player') or type(facts.get('tick')) is not int:
+        return
+    deficits = feed_deficits(session)
+    if not deficits:
+        return
+    owned = session.acknowledged_science_machines()
+
+    def scoped(world):
+        return {**world, 'machines': [m for m in world.get('machines', ())
+                if _machine_identity_key(m) in owned
+                and m.get('status') in ('item_ingredient_shortage', 'no_ingredients')]}
+
+    shortages = _repeated_shortages(scoped(facts), scoped(previous or {}))
+    for fact in deficits:
+        item, part = fact['item'], fact['ingredient']
+        params = {key: fact[key] for key in ('item', 'ingredient', 'source_id')}
+        last = next((r for r in reversed(results) if r['operation'] == 'science_feed_capacity'
+                     and r.get('params') == params), {})
+        if fact['acknowledged'] and last.get('ok'):
+            continue
+        dry = shortages.get(part, {}).get(item, 0)
+        if not dry and not fact['pending']:
+            continue
+        option_id, need_id = f'op.science_feed_capacity.{item}.{part}', f'science-feed:{item}:{part}'
+        menu['options'].append({'option_id': option_id, 'family': 'science_feed_capacity', 'product': item,
+            'params': params, 'need_id': need_id, 'summary': f'supplement {part} feed to dedicated {item}',
+            'features': {'goal_need': True, 'in_bottleneck': bool(dry), 'starved_machines': dry,
+                         'feed_capacity': fact}})
+        menu['needs'].append({'need_id': need_id, 'condition': 'available', 'options': [option_id]})
