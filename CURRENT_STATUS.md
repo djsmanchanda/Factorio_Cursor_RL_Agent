@@ -1356,3 +1356,11 @@ loads, unpowered drills per ore outlet and lab status on their own clocks.
 The GUI journal recorded six unpowered copper drills in 325 observations
 although their grid was omitted. GATE ended 4/4 stalled, C6 only, zero RU,
 all physical prefixes and cleanup verified. Offline only, no restart or adoption.
+
+## 2026-12-12 08:03 IST — check the input lost to a mall loan
+
+The OUTLET 99607 lender switched to a circuit batch short four cable while
+the other cable machine served a belt. `ops-mall-displaced-input` can first
+make a verified shortfall on the same lender; requester WIP is not free
+stock. All 44 mini jobs released, zero MP4. Candidate tested offline only;
+requires a fresh disposable Python runner. No adoption or mod change.

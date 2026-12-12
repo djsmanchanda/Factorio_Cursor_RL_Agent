@@ -516,6 +516,16 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   a loan. A blocked in-flight batch stays owned. Compare observed refusals,
   use of alternate halves, first provider delivery and downstream progress,
   not merely the count of completed crafts or total network stock.
+- `ops-mall-displaced-input` against `ops-mall-outlet-clearance`: before a
+  new direct loan consumes the lender's product, separate live machines on
+  acknowledged belt-only science rows from potential logistic alternatives.
+  If the only other machine is the owned lender, price its gross input bill
+  against transferable stock after pending work and foreign reservations.
+  Only a verified shortfall can select a finite prerequisite on the same
+  machine. Require matching network counts and an open outlet for that step.
+  Keep existing loans, other inputs, credit, eligibility and release guards
+  unchanged. Compare `mall_displaced_input` facts, actual deliveries, displaced
+  work and native research at the earlier paired endpoint. No inventory move.
 - `ops-mall-donor-gate`: against `ops-sustained-grid-deficit`, retain the
   verified original stop condition of a standing, non-anchor machine across
   a temporary loan. The requester tag references the episode's acknowledged

@@ -289,6 +289,7 @@ _QUAD_MALL_PACKING_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
 _MALL_OUTLET_CLEARANCE_ENABLED = False
 _MALL_DONOR_GATE_ENABLED = False
+_MALL_DISPLACED_INPUT_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
 _EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
@@ -324,6 +325,7 @@ _SESSION_LEVER_GLOBALS = {
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
     "mall_outlet_clearance": "_MALL_OUTLET_CLEARANCE_ENABLED",
     "mall_donor_gate": "_MALL_DONOR_GATE_ENABLED",
+    "mall_displaced_input": "_MALL_DISPLACED_INPUT_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
     "power_shortfall_unlocks_power_district": "_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED",
@@ -9867,6 +9869,13 @@ def _advance_bootstrap_loan(
             + ("spare production was preempted" if preempted else "seed completion")
         )
 
+    if (loan.proposed and _session_lever("mall_displaced_input")
+            and _session_lever("mall_outlet_clearance") and not _chemical_ladder_predecessors(loan.original_recipe)):
+        from orchestrator.mall_displaced_input import first_step
+
+        step = first_step(client, bridge, surface, force, loan, step, counter=products_finished,
+                          reference=reference_point, usable=usable, transferable=spendable,
+                          ledger=_MATERIAL_RESERVATION_LEDGER, stock_scopes=_cell_stock_scopes)
     # A prerequisite may produce a different item from the eventual borrowed batch.
     _require_loan_outlet(client, surface, force, loan, step.recipe, "step")
     # The machine gate freezes at whatever step target was live at configure

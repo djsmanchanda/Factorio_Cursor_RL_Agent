@@ -1748,6 +1748,16 @@ def dedicated_machine_positions(session, item):
                      for action in actions(packet["plan"]) if action.get("recipe") == item)
 
 
+def belt_only_machines(session, item):
+    """Acknowledged row placements, excluding rows with even a pending provider outlet."""
+    row = _load(session)["rows"].get(item)
+    if (not row or any(key.startswith("logistic_") for key in row)
+            or LOGISTIC_CONSUMER in row["ports"] or LOGISTIC_CONSUMER in row.get("branches", {})):
+        return frozenset()
+    return frozenset((a["entity"], _position(a)) for p in row["packets"] if p["ack"]
+                     for a in actions(p["plan"]) if a.get("recipe") == item)
+
+
 def owns_shared_intermediate(session, item):
     return item in SHARED_INTERMEDIATES and item in _load(session)["rows"]
 

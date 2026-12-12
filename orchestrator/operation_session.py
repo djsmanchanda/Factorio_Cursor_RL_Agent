@@ -349,6 +349,7 @@ class DeterministicSession:
     science_belt_budget_enabled = False
     mall_outlet_clearance_enabled = False
     mall_donor_gate_enabled = False
+    mall_displaced_input_enabled = False
     funded_compact_seed_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
@@ -720,7 +721,8 @@ class DeterministicSession:
             # A refused search needs no additional journal write before the next attempt.
             record.setdefault("facts", []).append(fact)
         def retain_mechanism_fact(fact):
-            if fact["kind"] in {"science_belt_budget", "mall_outlet_clearance", "funded_compact_seed"}:
+            if fact["kind"] in {"science_belt_budget", "mall_outlet_clearance", "mall_displaced_input",
+                                "funded_compact_seed"}:
                 append_route_fact(fact)  # Save with the invocation outcome.
         route_evidence = (
             operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)
