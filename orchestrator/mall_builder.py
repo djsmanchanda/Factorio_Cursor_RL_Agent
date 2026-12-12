@@ -2050,6 +2050,7 @@ def build_compact_mall_stage(
     reservation_owner: str | None = None,
     resuming_dispatch: bool = False,
     allow_bank_fallback: bool = False,
+    seed_guard: Callable[[], None] | None = None,
 ) -> Point:
     """Fill one slot in the centralized dense mall, leaving its pair assignable."""
     if quad_mall:
@@ -2133,7 +2134,10 @@ def build_compact_mall_stage(
     from orchestrator.mall_construction import managed_paired_claim, resume_managed_paired_mall
 
     managed = managed_paired_claim(client, bridge, surface, force, recipe, reservation_owner, allocation)
+    if seed_guard is not None and managed is None:
+        _defer_compact_allocation(recipe, allocation)
     _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit,
+            **({"pre_dispatch": seed_guard} if seed_guard is not None else {}),
             **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}),
             **({"paired_mall": {**managed, "prerequisites": [list(p) for p in ingredient_sources.values()]},
                 "require_funded": True} if managed is not None else {}))

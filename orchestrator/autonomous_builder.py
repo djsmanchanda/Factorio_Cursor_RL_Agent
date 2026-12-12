@@ -11706,7 +11706,7 @@ def complete_producing_material_projects(
 def _ingredient_sources(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], plan: _LinePlan, *,
-    upgrade_bootstrap: bool,
+    upgrade_bootstrap: bool, funded_seed: dict | None = None,
 ) -> dict[str, Point] | None:
     """Find a real source for every input this stage needs.
 
@@ -11784,6 +11784,12 @@ def _ingredient_sources(
                     )
                 )
             ):
+                if funded_seed is not None and ingredient in funded_seed["bill"]["required"]:
+                    # Stock can pay this transaction only. Never register a producer or
+                    # hide the separate need to replenish this ingredient.
+                    funded_seed["unbacked"].append(ingredient)
+                    UNBACKED_DRAWS.add(ingredient)
+                    continue
                 emit(
                     f"  MALL BOOTSTRAP: scheduling a persistent {ingredient} "
                     "producer before consuming the reserve"
@@ -11884,6 +11890,7 @@ def _build_assembled_stage(
     zero_provider: bool = False,
     compact_project: MaterialProject | None = None,
     require_shared_line: bool = False,
+    finite_target: int | None = None,
 ) -> None:
     """Build one stage for an assembled item, once its inputs have sources."""
     # The pre-advanced-circuit budget is global. Previously only optional demand cells
@@ -11935,12 +11942,26 @@ def _build_assembled_stage(
                     "slot_cap": slot_limit,
                 },
             )
+    seed = None
+    if (finite_target is not None and stock_gate_target == finite_target and compact_project is not None
+            and not upgrade_bootstrap and not require_shared_line and not plan.promote_to_line
+            and plan.existing is None and not plan.shared_provider and not plan.demand_slot):
+        from orchestrator import mall_seed
+        terms = (client, bridge, surface, force, item, compact_project, finite_target,
+                 plan.spec, plan.mall_request_multiplier, _RATIONED_MALL_SPARE_FRACTION)
+        if bill := mall_seed.preview(*terms):
+            seed = {"bill": bill, "unbacked": []}
     sources = _ingredient_sources(
         client, bridge, surface, force, item, reference_point, emit, plan,
-        upgrade_bootstrap=upgrade_bootstrap,
+        upgrade_bootstrap=upgrade_bootstrap, **({"funded_seed": seed} if seed else {}),
     )
     if sources is None:
         return
+    seed_guard = None
+    if seed and seed["unbacked"]:
+        operation_facts.record("funded_compact_seed", phase="planning", unbacked=seed["unbacked"], **bill)
+        plan = replace(plan, mall_request_multiplier=bill["multiplier"])
+        seed_guard = mall_seed.dispatch_check(terms, bill, seed["unbacked"])
     existing, spec = plan.existing, plan.spec
     promote_to_line, promoted_count = plan.promote_to_line, plan.promoted_count
     mall_storage_limit = plan.mall_storage_limit
@@ -12187,6 +12208,7 @@ def _build_assembled_stage(
             machine_name=spec["machine"],
             demand_slot=getattr(plan, "demand_slot", False),
             quad_mall=compact_claim.quad if compact_claim is not None else quad_enabled,
+            **({"seed_guard": seed_guard} if seed_guard else {}),
             **({"allow_bank_fallback": True}
                if not (compact_claim.quad if compact_claim is not None else quad_enabled)
                and _independent_mall_ready(client, surface, force)
@@ -13256,6 +13278,9 @@ def ensure_produced(
             machine_count=max(1, int(minimum_machines)),
             zero_provider=zero_provider,
             **({"compact_project": compact_project} if compact_project is not None else {}),
+            **({"finite_target": stock_target} if own_loan_only and not dedicated_positions
+               and compact_project is not None and (config := active_session_config())
+               and config.funded_compact_seed else {}),
         )
         return None
     build_mining_stage(client, bridge, surface, force, item, reference_point, emit)

@@ -745,6 +745,7 @@ def _submit(
     client: RconClient, bridge: GameBridge, surface: str, plan: dict, name: str,
     emit: Callable[[str], None], *, max_retries: int = 2,
     stage_coverage: Callable[[], None] | None = None,
+    pre_dispatch: Callable[[], None] | None = None,
     allow_unfunded_ghosts: bool = False,
     reservation_priority: int = 50,
     require_funded: bool = False,
@@ -931,6 +932,8 @@ def _submit(
     )
     for attempt in range(max_retries + 1):
         consume_plan_submission(f"{name}#retry{attempt}")
+        if pre_dispatch is not None:
+            pre_dispatch()  # Recheck the selected transaction after staging, before fencing its owner.
         ledger = active_material_ledger()
         if ledger is not None and reservation_owner is not None and expected_placements:
             ledger.begin_compact_dispatch(material_owner)
