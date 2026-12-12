@@ -146,6 +146,7 @@ class Settings:
     ops_sustained_grid_deficit: bool = False
     ops_remote_power_consumers: bool = False
     ops_science_workfront: bool = False
+    ops_science_project_demand: bool = False
     ops_mall_capacity_retry: bool = False
     ops_early_input_capacity: bool = False
     ops_incremental_lab_feeds: bool = False
@@ -170,6 +171,7 @@ class Settings:
     ops_chemical_source_power: bool = False
     ops_science_belt_budget: bool = False
     ops_science_flow_trace: bool = False
+    ops_science_feed_capacity: bool = False
     ops_provider_cap_before_power: bool = False
     ops_steel_demand_unlocks_promotion: bool = False
     ops_expandable_mall_grid: bool = False

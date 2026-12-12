@@ -2,6 +2,28 @@
 
 # Laya current evidence index
 
+## 2026-12-12 05:41 IST — Miniship visual run closed; four fresh paired diagnostics
+
+The 6× GUI job on `604da225` (99607) stopped after 404 decisions. The final
+image timed out **after** the stall; count the registry timeout, not a completion.
+Last research observation at 1,084,826: 291 red and 92 green made, four of each
+in one lab, no blue, purple or consumption, zero MP4. The paused physical save
+at 1,090,131 is not controller recovery. Verified cleanup and 1280×720 restoration.
+The observed cable expansion shared one 0.625 plate/s furnace across four AM1s
+with a combined 4/s inlet. Six different copper drills had no power on grid 26.
+Later all four cable assemblers backed up; the last incomplete chemical build
+needed pipe while a borrowed cell was output blocked.
+
+The lab and power pilots stalled 8/8, fully cleaned with 8/8 terminal prefixes,
+strict and proxy C6, no new C7–9 or native RU. One verified arrival reset on
+lab 99605. Neither power treatment reached the tested chemical operation.
+`laya-miniship-2126-mp4-mini-{belt,circuit,owner,feed}-4-20261212` started
+05:34–41 on `a5755463`, `604da225`, `3de182cd`, `6bd07a77`, respectively.
+Each has two control/treatment pairs (99605, 99607), C6, 6×, 600k ticks or
+2,700 s. Check earlier matched native endpoints and mechanism exposure, not
+unmatched totals. Scheduler cutoff 07:55 IST, scoped systemd stops 08:00 plus
+25s. Separate frozen Python copies only. No default adoption or production change.
+
 ## 2026-12-12 05:13 IST — Miniship MP4 pilots, in progress
 
 `laya-miniship-2126-mp4-mini-{lab,power}-4-20261212` opened 04:53–55 IST

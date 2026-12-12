@@ -1305,3 +1305,7 @@ Default-off ops-mall-capacity-retry supplies the existing soft retry preference 
 ### 2026-12-12 05:13 IST — MP4 lab arrival, route funding and circuit commissioning diagnostics
 
 - Default-off sibling branches `88d37534`, `a5755463`, `604da225` integrated for further disposable work. Combined focused tests 158/158, fast 880 passed/1 skipped. No adoption, redeploy or production change. Compare only newly frozen arms; never restart a live cohort to pick these up.
+
+### 2026-12-12 05:44 IST — MP4 observed supply path and goal funding
+
+- `3de182cd` links existing supply offers to outstanding science bills. `6bd07a77` offers a funded secondary foundation feed to starved, single-furnace science rows. In the 6× spectator trace, one 0.625 plate/s furnace fed four cable machines with 4/s input capacity. The modeled 108 surface + four underground route to the three added machines is a replay, not observed construction. Combined focus 157 passed; fast 880 passed/one skipped. Both switches default off. Isolated sibling pilots opened on their own revisions; no restart, deployment or adoption.

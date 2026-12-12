@@ -1,0 +1,93 @@
+# Path: orchestrator/science_feed_capacity.py | Purpose: Attribute a dedicated row's plate deficit to its own single-furnace feed.
+"""A foundation elsewhere is neither connected capacity nor an excuse to replace an installed inlet."""
+from orchestrator import dedicated_science as science, foundation_plate_trunks as trunks, science_feedstocks as sources
+from orchestrator.dedicated_science import FORCE, SURFACE
+from planners.plan_validation import actions
+from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
+
+
+def _deficit(item, row, ingredient, source):
+    if not source or source.get('dispatch_started') is not True:
+        return None
+    manifest = source['manifest']
+    feed = row.get('supplemental_input')
+    if (manifest.get('foundation') or sources._is_branch(manifest)
+            or manifest['endpoint'] != row['sources'][ingredient]
+            or (feed and feed['ingredient'] != ingredient)
+            or not row['packets'] or not all(p['ack'] for p in row['packets'])):
+        return None
+    plate = LINE_RECIPES[ingredient]
+    furnaces = [a for a in actions(manifest['plan']) if a['entity'] == plate['machine']]
+    if len(furnaces) != 1:
+        return None
+    # Count this furnace ONCE across every packet. This ceiling does not assume
+    # continuous power, ore supply, or that an acknowledged ghost is installed.
+    ceiling = MACHINE_SPEEDS[plate['machine']] * plate.get('product_amount', 1) / plate['craft_time']
+    machines = sum(p['count'] for p in row['packets'])
+    recipe = LINE_RECIPES[item]
+    speeds = [sum(MACHINE_SPEEDS[a['entity']] for a in actions(packet['plan']) if a.get('recipe') == item)
+              for packet in row['packets']]
+    crafts = sum(speeds) / recipe['craft_time']
+    full = crafts * recipe['amounts'][recipe['ingredients'].index(ingredient)]
+    output = crafts * recipe.get('product_amount', 1)
+    reserved = sum(row.get('science_rates', {}).values())
+    # Stock targets are quantities, not per-second draws. Don't commit more
+    # trunk capacity than downstream science and the existing row can consume.
+    required = min(full, full * reserved / output)
+    if required <= ceiling + 1e-9:
+        return None
+    # The original packet may be upstream of the new join. Only promise a
+    # rate the common downstream machines can draw from this branch.
+    reachable = full * sum(speeds[1:] or speeds) / sum(speeds)
+    return dict(item=item, ingredient=ingredient, source_port=manifest['endpoint'], source_id=source['sha256'],
+                machines=machines, source_ceiling_per_s=ceiling, full_input_per_s=full,
+                science_output_reserved_per_s=reserved, required_input_per_s=required,
+                supplement_per_s=min(required - ceiling, reachable), provider_stock_target=row.get('logistic_target'),
+                pending=bool(feed), acknowledged=bool(feed and feed['ack']))
+
+
+def _bindings(session):
+    from orchestrator.science_feed_selection import _inlets
+
+    if not getattr(session, 'foundation_plate_trunks_enabled', False):
+        return
+    episode, path = sources._identity(session.bridge, SURFACE, FORCE)
+    if episode != session.episode_id:
+        raise ValueError('Science feed episode mismatch')
+    rows = science._load(session)['rows']
+    if not rows:
+        return
+    records = sources._load(path, episode)['sources']
+    for item in sorted(rows.keys() & science.SHARED_INTERMEDIATES):
+        row = rows[item]
+        for ingredient in sorted(row['sources'].keys() & sources.FOUNDATION_PLATES):
+            fact = _deficit(item, row, ingredient, records.get(sources._key(ingredient, item)))
+            # Don't reserve a physical branch when every possible intake is a mixed lane.
+            if fact and (fact['pending'] or next(_inlets(row, item, ingredient, science._hardware(row, item)), None)):
+                yield row, fact
+
+
+def feed_deficits(session):
+    """Read validated episode manifests, without probing or mutating the world."""
+    try:
+        return [fact for _, fact in _bindings(session)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def advance(session, *, item, ingredient, source_id):
+    """Rebind a selected deficit before reserving a new, independently funded branch."""
+    from orchestrator.science_feed_selection import select_feed
+
+    for row, fact in _bindings(session):
+        if (fact['item'], fact['ingredient'], fact['source_id']) != (item, ingredient, source_id):
+            continue
+        session.bridge.operation_invocations.require_clear()
+        outlet = trunks.endpoint(session.client, session.bridge, SURFACE, FORCE, ingredient, item,
+                                 rate=fact['supplement_per_s'], emit=session.emit)
+        params = select_feed(session, item, row, ingredient, outlet) if outlet else None
+        if not params:
+            science._wait('science_feed_endpoint_wait', item, 'supply_wait', feed_capacity=fact, outlet=outlet)
+        result = science.advance_science_input_feed(session, **params)
+        return {**result, 'details': {**result['details'], 'feed_capacity': fact}}
+    science._wait('science_feed_binding_changed', item, 'planned', ingredient=ingredient)
