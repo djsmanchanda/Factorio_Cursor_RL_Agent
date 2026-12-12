@@ -2,6 +2,25 @@
 
 # Laya current evidence index
 
+## 2026-12-12 06:57 IST — bridge accounting and discharge pilot
+
+`laya-miniship-2126-mp4-mini-outlet-4-20261212` closed: four stalls,
+strict C6 only, zero native RU, four verified saves and cleanup. TCP 32775
+was leased to GATE after release. BRIDGE `971379e6`: ten of 34 paid prefix
+ACKs survived as retry identities in the treatment; no exact continuation
+offers. One lab received five poles before a two-pole shortage in the same
+operation. Compare receipts, current stranded consumers, installation and
+actual power separately. A large restock target is not a route length.
+
+`laya-miniship-2126-mp4-mini-discharge-4-20261212` opened at 06:43:52 IST
+on `0c90e1c0` with common paid feed and readbacks; chemical power only in
+treatment. GATE and TAP are also active. At 06:56 IST across those three:
+one completion, four running and seven queued. GATE 99607 confirmed belt
+unit 3486 <206 and engine unit 10871 <1 after return, not evidence of saved
+inputs. Paired seeds 99605/99607, 6×, scheduler cutoff 08:15 and systemd
+08:20 plus 25 seconds. No further queue entries while backlogged. RELIEF
+`6da04836` is an offline attribution replay only. No adoption or deployment.
+
 ## 2026-12-12 06:38 IST — physical copper feed, separate plastic discharge fault
 
 Both `6bd07a77` FEED treatments installed supplemental belts. The 99607

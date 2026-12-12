@@ -2604,6 +2604,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.no_hidden_extend_substitution_enabled = settings.ops_no_hidden_extend_substitution
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
+    session.power_bridge_receipts_enabled = settings.ops_power_bridge_receipts and settings.ops_power_bridge_continuation
     session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
     session.chemical_source_power_enabled = settings.ops_chemical_source_power
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
@@ -2653,6 +2654,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_sustained_grid_deficit", settings.ops_sustained_grid_deficit),
             ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
             ("ops_power_bridge_continuation", settings.ops_power_bridge_continuation),
+            ("ops_power_bridge_receipts", settings.ops_power_bridge_receipts),
             ("ops_science_workfront", settings.ops_science_workfront),
             ("ops_science_project_demand", settings.ops_science_project_demand),
             ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
@@ -3124,6 +3126,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             settings.ops_science_project_demand and objective is not None and not measurement_only
             and research.get("available") is True and research["technology"]["target_completed"] is False))
         local = {}
+        bridge_survey = None
         observe_ghosts = None
         read_observation = getattr(adapter, "_read_observation", None)
         if (getattr(adapter, "runtime", None) == "disposable_saved_world" and callable(read_observation)
@@ -3141,6 +3144,17 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             local = local_production(sample, previous_local_production)
             if pending_power and sample:
                 local["stranded_bridges"] = stranded_bridges(sample, pending_power)
+            if pending_power:
+                # Journal the native joins even when no option qualified. Network IDs for
+                # matching poles and loads need not equal the flow grid key in the board.
+                bridge_survey = {
+                    "targets": [{"anchor": list(point), "prefix": r["details"]["submitted_plan_sha256"],
+                                 "ack_tick": r["details"].get("bridge_ack_tick")} for point, r in pending_power.items()],
+                    "tick": (sample or {}).get("tick"),
+                    "anchors": (sample.get("bridge_anchors") or []) if sample else None,
+                    "loads": (sample.get("bridge_loads") or []) if sample else None,
+                    "eligible_grids": sorted(local.get("stranded_bridges", {})) if sample else None,
+                }
             if settings.ops_remote_power_consumers and sample:
                 local["remote_consumers"] = sample.get("remote_consumers") or []
             if sample and (not previous_local_production or sample["tick"] != previous_local_production["tick"]):
@@ -3362,6 +3376,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                                       "wait_ticks", "base_wait_ticks", "consumer_input_bill",
                                                                       "draws", "power", "slot", "next_slot")} for o in menu["options"]],
                          distribution=choice_distribution, choice=choice_record,
+                         **({"bridge_survey": bridge_survey} if bridge_survey is not None else {}),
                          outcome={**{k: result.get(k) for k in ("ok", "code", "classification", "state", "details", "operation_id",
                                                                  "message", "result")},
                                   # Boundary facts (orchestrator.operation_session.boundary_facts) only when present.

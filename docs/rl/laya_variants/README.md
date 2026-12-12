@@ -545,6 +545,14 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   inherits the global delivery-short bonus in that case. Keep the expansion
   legal, preserve explicit and pending work, and restart the sample pair on
   resume. Compare material spend, actual connections and science delivery.
+- `ops-power-bridge-receipts` against `ops-power-bridge-continuation`:
+  retain the acknowledged prefix even if a powered frontier immediately
+  discovers a shortage for the next hop. The remaining route bill is not a
+  reservation or a network stock target. In both arms, `bridge_survey` in the decision
+  journal distinguishes requested anchors, actual pole units, matched
+  low-power loads and eligible flow grids, including null for a missing read.
+  Check subsequent paid poles and actual consumer power and output separately.
+  No new route, generation criterion, supply authority or progress credit.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

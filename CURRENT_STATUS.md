@@ -1317,3 +1317,7 @@ Default-off ops-mall-capacity-retry supplies the existing soft retry preference 
 ### 2026-12-12 06:38 IST — paid feeds and unfinished provider configuration
 
 - FEED installed both supplemental routes; one was post-cutoff and neither earned MP4. Both later stalled at the plastic discharge. Bridge released 4/4 at C6. Guarded donor restoration `a505d1c2` and provider completion `801db407` passed 166/144 focused cases and 898 fast (two skips) each. Both are default-off in isolated disposable pilots. New feed readbacks separate installed hardware from later craft deltas; no branch attribution or acceptance credit. Fresh runners only, no adoption or redeployment.
+
+### 2026-12-12 06:57 IST — scoped expansion credit and power line receipts
+
+- `6da04836`: exact baseline replay on 8,485 GUI, FEED and frontier decisions. 107 copper extension weights changed when the bank was backed up; 63 one-step draws changed, not alternate factory outcomes. Focus 171, fast 898 passed/two skipped. OUTLET released 4/4 at C6. BRIDGE exposed no continuation in 666 treatment decisions: 23 funded prefixes ended in new waits without their submission identity. A default-off correction retains the receipt but never certifies power or stock. Newly frozen disposable runners only; no change to live units, installed mod or adoption.

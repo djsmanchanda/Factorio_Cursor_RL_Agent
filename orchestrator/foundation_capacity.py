@@ -300,6 +300,8 @@ for _,pos in ipairs(request.bridge_targets) do
   if #poles==1 and p.position.x==pos[1] and p.position.y==pos[2]
      and not p.to_be_deconstructed() and p.electric_network_id then
     anchors[p.electric_network_id]={position=pos,unit=p.unit_number}
+    result.bridge_anchors=result.bridge_anchors or {}
+    table.insert(result.bridge_anchors,{position=pos,unit=p.unit_number,network_id=p.electric_network_id})
   end
 end
 if request.remote_power or next(anchors) then
@@ -317,7 +319,7 @@ if request.remote_power or next(anchors) then
         if request.remote_power then table.insert(result.remote_consumers,row) end
         if anchor then
           table.insert(result.bridge_loads,{unit=row.unit,grid=row.grid,item=row.item,status=status,
-                                            anchor=anchor.position,pole=anchor.unit})
+                                            anchor=anchor.position,pole=anchor.unit,network_id=e.electric_network_id})
         end
       end
     end
