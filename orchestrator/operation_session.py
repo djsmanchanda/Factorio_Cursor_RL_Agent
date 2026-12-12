@@ -343,6 +343,7 @@ class DeterministicSession:
     expose_chemical_ladder_rungs_enabled = False
     power_shortfall_unlocks_power_district_enabled = False
     power_bridge_receipts_enabled = False
+    power_bridge_projection_enabled = False
     batch_intermediate_demand_enabled = False
     chemical_source_power_enabled = False
     science_belt_budget_enabled = False

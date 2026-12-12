@@ -2605,6 +2605,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.expose_chemical_ladder_rungs_enabled = settings.ops_expose_chemical_ladder_rungs
     session.power_shortfall_unlocks_power_district_enabled = settings.ops_power_shortfall_unlocks_power_district
     session.power_bridge_receipts_enabled = settings.ops_power_bridge_receipts and settings.ops_power_bridge_continuation
+    session.power_bridge_projection_enabled = settings.ops_power_bridge_projection and session.power_bridge_receipts_enabled
     session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
     session.chemical_source_power_enabled = settings.ops_chemical_source_power
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
@@ -2655,6 +2656,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
             ("ops_power_bridge_continuation", settings.ops_power_bridge_continuation),
             ("ops_power_bridge_receipts", settings.ops_power_bridge_receipts),
+            ("ops_power_bridge_projection", settings.ops_power_bridge_projection),
             ("ops_science_workfront", settings.ops_science_workfront),
             ("ops_science_project_demand", settings.ops_science_project_demand),
             ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
