@@ -409,6 +409,26 @@ operation ID, follow its invocation record to the submitted plan, executor
 receipt, and native readback. The Python trace covers the runner thread. Lua
 execution evidence comes from the mod reports and observed world state.
 
+### Offline power report
+
+Run `python -m tools.laya_power_report WORLD/evidence/decision-states.jsonl`
+from the project root. Use `--through-tick N` with the earlier native endpoint
+of a matched pair. This reads one ops journal and prints JSON to stdout. It
+requires no game connection and makes no menu or policy changes.
+
+- `grids` separates positive-demand networks with zero generation capacity and
+  delivery from generating grids below 95% satisfaction. `sustained` uses the
+  runner's four distinct samples over at least 3,600 ticks, breaking on missing
+  or healthy samples, a clock reversal or gaps over 1,800 ticks. Minimum share
+  includes the buildup. A short streak does not identify a charging roboport.
+- `linked_drills` names surveyed ore outlets by belt unit and location and
+  counts the drills reporting no power or unplugged there. `labs` counts the
+  same statuses in the science report, not missing science or low power. The
+  grid, ore, and lab surveys have separate native clocks; the cutoff applies
+  to each. First/last sightings are not a continuous outage or an electrical
+  join. A grid ID is not a pole ID. Absent or incomplete readings cannot prove
+  supply or recovery. Use the latest sample tick and the coverage counts.
+
 ### Helper evidence packet
 
 `tools/laya_helper_agent.py` builds one bounded packet per run with exact

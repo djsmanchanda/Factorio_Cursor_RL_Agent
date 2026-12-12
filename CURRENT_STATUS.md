@@ -1348,3 +1348,11 @@ an earlier 240-site district refusal. `ops-steel-seed-readback` binds the
 actual seed units and ore census to a decision instead of inferring past
 availability from a later save. Offline tests only. Fresh disposable runner
 required; no production, adoption, installed mod or active freeze change.
+
+## 2026-12-12 07:44 IST — offline electrical fault report
+
+`tools.laya_power_report` separates sustained generating-grid deficits, dead
+loads, unpowered drills per ore outlet and lab status on their own clocks.
+The GUI journal recorded six unpowered copper drills in 325 observations
+although their grid was omitted. GATE ended 4/4 stalled, C6 only, zero RU,
+all physical prefixes and cleanup verified. Offline only, no restart or adoption.

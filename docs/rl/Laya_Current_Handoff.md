@@ -2,6 +2,23 @@
 
 # Laya current evidence index
 
+## 2026-12-12 07:44 IST — power reporting and GATE release
+
+`python -m tools.laya_power_report WORLD/evidence/decision-states.jsonl`
+separates sustained grid shortfalls from outages at observed drill outlets
+and labs. In the 404-decision spectator journal, the grid survey missed
+the remote copper network but three linked outlets each reported two
+unpowered drills on 325 observations. The lab's last status was missing
+science, not missing electricity. The separate spectator census confirmed
+the drill island; the decision journal alone cannot assign its grid ID.
+
+`laya-miniship-2126-mp4-mini-gate-4-20261212` at `a505d1c2` closed 4/4
+stalled with C6 retained, no C7–9 or MP4 RU, four verified terminal saves.
+TCP 32775 was released and leased to DISCHARGE about 987 seconds later.
+At 07:39 IST TAP and DISCHARGE each had three terminal runs and one
+active control, scheduler deadline 08:15 IST. Keep the TAP 99607 control's
+window timeout distinct from a stall. No adoption, new run or deployment.
+
 ## 2026-12-12 06:57 IST — bridge accounting and discharge pilot
 
 `laya-miniship-2126-mp4-mini-outlet-4-20261212` closed: four stalls,
