@@ -145,6 +145,7 @@ class Settings:
     ops_dedicated_science_lines: bool = False
     ops_sustained_grid_deficit: bool = False
     ops_remote_power_consumers: bool = False
+    ops_power_bridge_continuation: bool = False
     ops_science_workfront: bool = False
     ops_science_project_demand: bool = False
     ops_mall_capacity_retry: bool = False
