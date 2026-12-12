@@ -12,11 +12,13 @@ from pathlib import Path
 
 from orchestrator import chemical_survey, extraction_state, live_base, resource_patches
 from orchestrator import session_semantics
+from orchestrator.operation_invocations import acknowledged_layout
 from orchestrator.oil_transaction import OilTransactionStore
 from orchestrator.construction_coverage import reservation_metadata
 from orchestrator.game_bridge import GameBridge
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.parts_mall import MaterialShortage
+from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from orchestrator.extraction_transport import (
     planned_footprint_tiles, preflight_ingredient_transport,
@@ -28,7 +30,7 @@ from orchestrator.stage_extraction import (
 )
 from orchestrator.stage_services import (
     StuckError, _ROBOPORT_SERVICE_AREAS, _diagnose_machines,
-    _ghost_materials, _logistic_chest_positions, _submit,
+    _ghost_materials, _logistic_chest_positions, _submit, assert_affordable,
     _wait_for_ghosts, construction_supply_chain_is_scheduled,
     ensure_logistic_coverage, extend_power,
     extend_roboport_coverage, service_distance,
@@ -210,7 +212,7 @@ def _ensure_plan_construction_coverage(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     plan: dict, emit: Callable[[str], None], *,
     reserved_tiles: set[tuple[int, int]] | None = None,
-) -> None:
+) -> bool:
     """Cover every action position the chemical plan places.
 
     Positions are covered directly rather than through their bounding-box
@@ -218,14 +220,14 @@ def _ensure_plan_construction_coverage(
     corners routinely land on empty map with no action near them and chained a
     roboport chain out to nothing."""
     if not hasattr(client, "command"):
-        return
+        return False
     positions = sorted({
         (action["position"]["x"], action["position"]["y"])
         for phase in plan["phases"] for action in phase["actions"]
         if "position" in action
     })
     if not positions:
-        return
+        return False
     reserved = reserved_tiles or planned_footprint_tiles(plan)
     radius, square = _ROBOPORT_SERVICE_AREAS["construction"]
     ports = live_base.roboport_positions(client, surface, force)
@@ -240,14 +242,16 @@ def _ensure_plan_construction_coverage(
         ]
 
     pending = uncovered(positions)
+    added = False
     for _ in range(64):
         if not pending:
-            return
+            return added
         target = pending[0]
         acted = extend_roboport_coverage(
             client, bridge, surface, force, target, emit,
             reserved_tiles=reserved,
         )
+        added |= acted
         ports = live_base.roboport_positions(client, surface, force)
         pending = uncovered(pending)
         if pending and pending[0] == target and not acted:
@@ -440,7 +444,7 @@ def _precheck_oil_packets(
 
 def _submit_oil_packet(
     client: RconClient, bridge: GameBridge, surface: str, force: str, name: str, packet: dict,
-    emit: Callable[[str], None], reserved: set,
+    emit: Callable[[str], None], reserved: set, *, require_funded: bool = False,
 ) -> bool:
     """Submit one packet (landfill first); False when it has no construction to place."""
     if (name in {*_SULFUR_PACKETS[2:], "chemical_plastic_petroleum_pipeline"}
@@ -448,25 +452,38 @@ def _submit_oil_packet(
         fluid = "water" if name == _SULFUR_PACKETS[3] else "petroleum-gas"
         packet = _omit_installed_pipeline_pipes(client, surface, force, fluid, packet)
     landfill, construction = _separate_landfill_ghosts(packet)
+    funding = {"require_funded": True, "preserve_poles": True} if require_funded else {}
+
+    def cover(plan: dict, owner: str) -> None:
+        added = _ensure_plan_construction_coverage(client, bridge, surface, force, plan, emit, reserved_tiles=reserved)
+        if require_funded and added:
+            # A coverage extension can consume poles or other hardware from this packet's budget.
+            assert_affordable(client, surface, force, plan, owner, emit, reserve_project=True,
+                              reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY)
+
     if landfill is not None:
         landfill["surface"], landfill["force"] = surface, force
-        _submit(
-            client, bridge, surface, landfill, f"{name}_foundation", emit,
+        foundation = f"{name}_foundation"
+        report = _submit(
+            client, bridge, surface, landfill, foundation, emit,
             reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
-            stage_coverage=lambda plan=landfill: _ensure_plan_construction_coverage(
-                client, bridge, surface, force, plan, emit,
-                reserved_tiles=reserved,
-            ),
+            stage_coverage=lambda: cover(landfill, foundation),
+            **funding,
         )
-        remaining = _wait_for_ghosts(
-            client, surface, force, _area(landfill),
-            include_entity_ghosts=False,
-        )
+        if require_funded:
+            if not acknowledged_layout(report):
+                raise StuckError(f"{name}: landfill submission was not acknowledged")
+        remaining = _wait_for_ghosts(client, surface, force, _area(landfill), include_entity_ghosts=False)
         if remaining:
             raise StuckError(
                 f"{name} landfill foundation has {remaining} ghost(s) "
                 "remaining; refusing to place pipes on water"
             )
+        if require_funded:
+            status = live_base.plan_construction_status(client, surface, force, landfill)
+            if status["remaining"]:
+                raise StuckError(f"{name}: landfill installation is unverified", code="sulfur_landfill_unverified",
+                                 details={"packet": name, "construction": status})
     if not construction["phases"]:
         return False
     construction["surface"], construction["force"] = surface, force
@@ -476,14 +493,15 @@ def _submit_oil_packet(
         if action.get("action_type") == "place_ghost"
     )
     emit(f"  OIL PACKET: releasing {name} ({ghost_count} ghost(s))")
-    _submit(
+    report = _submit(
         client, bridge, surface, construction, name, emit,
         reservation_priority=CHEMICAL_PACKET_RESERVATION_PRIORITY,
-        stage_coverage=lambda plan=construction: _ensure_plan_construction_coverage(
-            client, bridge, surface, force, plan, emit,
-            reserved_tiles=reserved,
-        ),
+        stage_coverage=lambda: cover(construction, name),
+        **funding,
+        **({"defer_infrastructure_wait": True} if require_funded else {}),
     )
+    if require_funded and not acknowledged_layout(report):
+        raise StuckError(f"{name}: oil packet submission was not acknowledged")
     return True
 
 
@@ -502,17 +520,25 @@ def _omit_installed_pipeline_pipes(
     installed = [action for action in pipes if statuses.get(key(action)) == "installed"]
     if not installed:
         return packet
+    _verify_installed_pipeline_pipes(client, surface, force, fluid, installed)
+    credited = {id(action) for action in installed}
+    return {**packet, "phases": [
+        {**phase, "actions": [action for action in phase["actions"] if id(action) not in credited]}
+        for phase in packet["phases"]
+    ]}
+
+
+def _verify_installed_pipeline_pipes(
+    client: RconClient, surface: str, force: str, fluid: str, installed: list[dict],
+) -> None:
+    if not installed:
+        return
     conflict = chemical_survey.pipeline_pipe_conflict(client, surface, force, fluid, installed)
     if conflict is not None:
         raise StuckError(
             f"cannot credit an incompatible installed {fluid} pipeline pipe: {conflict}",
             code="installed_pipeline_pipe_conflict",
         )
-    credited = {id(action) for action in installed}
-    return {**packet, "phases": [
-        {**phase, "actions": [action for action in phase["actions"] if id(action) not in credited]}
-        for phase in packet["phases"]
-    ]}
 
 
 def _submit_oil_cell_packets(
@@ -1470,22 +1496,36 @@ def _extend_sulfur_stage(
     packets = branch["packets"]
     sulfur = _merge(packets[0][1], packets[1][1])
     links = packets[2:]
-    _submit_oil_cell_packets(
-        client, bridge, surface, force, packets, emit,
-        after_packet=lambda name: (
+    cooperative = path is not None and hasattr(client, "command") and active_session_config() is not None
+
+    def after_packet(name: str) -> None:
+        if name == _SULFUR_PACKETS[0]:
             _connect_oil_cell_power(
                 client, bridge, surface, force, [sulfur], emit,
                 reserved_tiles=_oil_cell_power_reserve_tiles([sulfur], links),
             )
-            if name == "chemical_sulfur_power" else None
-        ),
-    )
+
+    if cooperative:
+        _resume_funded_sulfur_packets(client, bridge, surface, force, packets, emit, after_packet)
+    else:
+        _submit_oil_cell_packets(client, bridge, surface, force, packets, emit, after_packet=after_packet)
     positions = _positions(sulfur, "chemical-plant")
+    chests = _logistic_chest_positions(sulfur)
     service_stage(
         client, bridge, surface, force, "sulfur stage", positions[0],
         _area(sulfur), _substation(sulfur), positions, emit,
-        logistic_chest_positions=_logistic_chest_positions(sulfur),
+        logistic_chest_positions=chests,
     )
+    if cooperative:
+        line = live_base.find_line(client, surface, force, "sulfur", "chemical-plant", include_ghosts=False)
+        if line is None or not set(positions).issubset(line.machine_positions):
+            raise StuckError("installed sulfur machines have unverified recipes", code="sulfur_recipe_unverified")
+        served = live_base.logistic_network_ids(client, surface, chests)
+        if any(served.get(chest) is None for chest in chests):
+            raise WorkStateSignal(
+                "installed sulfur chests need an active logistic network",
+                code="sulfur_provider_coverage_wait", classification="intended_difficulty", state="coverage_wait",
+            )
     stuck = _diagnose_machines(
         client, surface, positions, emit, grace_seconds=180.0,
         bridge=bridge, force=force,
@@ -1496,6 +1536,85 @@ def _extend_sulfur_stage(
         branch["complete"] = True
         _save_scale_oil_record(path, record)
     return {**existing, "sulfur": _provider(sulfur)}
+
+
+def _resume_funded_sulfur_packets(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    packets: list[tuple[str, dict]], emit: Callable[[str], None], after_packet: Callable[[str], None],
+) -> None:
+    """Release only absent placements on the persisted branch's exact footprint."""
+    invocations = getattr(bridge, "operation_invocations", None)
+    if invocations is not None:
+        invocations.require_clear()
+    selected = _merge(*(packet for _, packet in packets))
+    reserved = planned_footprint_tiles(selected) | {tuple(tile) for tile in selected.get("reserved_tiles", ())}
+
+    def construction_status() -> dict:
+        return live_base.plan_construction_status(client, surface, force, selected)
+
+    def wait(construction: dict, packet: str | None = None) -> WorkStateSignal:
+        return WorkStateSignal(
+            "owned sulfur placements are awaiting bot construction",
+            code="sulfur_construction_wait", classification="intended_difficulty", state="constructing",
+            details={"recipe": "sulfur", "construction": construction, "packet": packet},
+        )
+
+    pipeline_fluids = dict(zip(_SULFUR_PACKETS[2:], ("petroleum-gas", "water"), strict=True))
+    ledger = active_material_ledger()
+    for name, packet in packets:
+        placements = list(actions(packet))
+        keys = tuple(dict.fromkeys(map(_placement_key, placements)))
+        states = live_base.construction_placement_states(client, surface, force, keys)
+        if name in pipeline_fluids:
+            _verify_installed_pipeline_pipes(client, surface, force, pipeline_fluids[name], [
+                action for action in placements if action.get("entity") in {"pipe", "pipe-to-ground"}
+                and states[_placement_key(action)] == "installed"
+            ])
+        if any(key[0] and state == "pending" for key, state in states.items()):
+            raise wait(construction_status(), name)
+        phases = []
+        for phase in packet["phases"]:
+            missing = [action for action in phase["actions"] if states[_placement_key(action)] == "unplaced"]
+            if missing:
+                phases.append({**phase, "actions": missing})
+        if phases:
+            try:
+                _submit_oil_packet(client, bridge, surface, force, name, {**packet, "phases": phases}, emit,
+                                   reserved, require_funded=True)
+            except MaterialShortage as shortage:
+                shortage.details["packet"] = name
+                try:
+                    shortage.details["construction"] = construction_status()
+                except (RuntimeError, OSError, ValueError):
+                    shortage.details["construction"] = None
+                raise
+        elif ledger is not None and ledger.project_is_active(name):
+            # The native placement can survive an interruption before the transient hold was released.
+            if "pending" in states.values():
+                ledger.mark_constructing(name, live_base.available_items(client, surface, force))
+            else:
+                ledger.complete(name)
+        if name == _SULFUR_PACKETS[0]:
+            anchors = [("substation", pos) for pos in _positions(packet, "substation")]
+            anchor_states = live_base.construction_entity_states(client, surface, force, anchors)
+            if "unplaced" in anchor_states.values():
+                raise StuckError(f"{name}: substation was not placed", code="sulfur_construction_unplaced",
+                                 details={"packet": name, "construction": construction_status()})
+            if "pending" in anchor_states.values():
+                raise wait(construction_status(), name)
+        after_packet(name)
+
+    construction = construction_status()
+    if construction["unplaced"]:
+        raise StuckError(
+            "sulfur branch has missing exact placements after dispatch",
+            code="sulfur_construction_unplaced", details={"recipe": "sulfur", "construction": construction},
+        )
+    if construction["pending"]:
+        raise wait(construction)
+    # Pipes installed between the initial scan and final readback are checked here too.
+    for (_, packet), fluid in zip(packets[2:], ("petroleum-gas", "water"), strict=True):
+        _omit_installed_pipeline_pipes(client, surface, force, fluid, packet)
 
 
 def _verify_deferred_sulfur_feed(client: RconClient, surface: str, force: str, feed: dict) -> None:
@@ -2428,30 +2547,34 @@ def _execute_opening_oil_cell(
         output_plans["sulfur"] = sulfur
     outputs = {recipe: _provider(plan) for recipe, plan in output_plans.items()}
     ensure_logistic_coverage(client, bridge, surface, force, list(outputs.values()), emit)
+
+    def backed_up_delivery(recipe, provider, positions):
+        line = live_base.find_line(
+            client, surface, force, recipe, "chemical-plant", include_ghosts=False,
+        )
+        delivered = (
+            line is not None and all(position in line.machine_positions for position in positions)
+            and live_base.passive_provider_retirement_state(client, surface, force, provider) == "stocked"
+            and live_base.logistic_network_ids(client, surface, [provider]).get(provider) is not None
+            and live_base.chest_contents(client, surface, provider).get(recipe, 0) > 0
+        )
+        if delivered:
+            emit(f"  OIL DELIVERY: backed-up {recipe} has stock at its served provider {provider}")
+        return delivered
+
     for recipe, plan in output_plans.items():
         positions = _positions(plan, "chemical-plant")
+        provider = outputs[recipe]
         stuck = _diagnose_machines(
             client, surface, positions, emit,
             grace_seconds=coal_grace, bridge=bridge, force=force,
+            confirm_initial_full_output=lambda full: backed_up_delivery(recipe, provider, full),
         )
         if not stuck:
             continue
-        if any(status == "full_output" for _, status in stuck):
-            provider = outputs[recipe]
-            line = live_base.find_line(
-                client, surface, force, recipe, "chemical-plant", include_ghosts=False,
-            )
-            expected_recipe = line is not None and all(
-                position in line.machine_positions for position, status in stuck
-                if status == "full_output"
-            )
-            if (
-                expected_recipe
-                and live_base.passive_provider_retirement_state(client, surface, force, provider) == "stocked"
-                and live_base.logistic_network_ids(client, surface, [provider]).get(provider) is not None
-                and live_base.chest_contents(client, surface, provider).get(recipe, 0) > 0
-            ):
-                emit(f"  OIL DELIVERY: backed-up {recipe} has stock at its served provider {provider}")
+        full = [position for position, status in stuck if status == "full_output"]
+        if full:
+            if backed_up_delivery(recipe, provider, full):
                 continue
             raise WorkStateSignal(
                 f"Oil cell cannot verify delivery of backed-up {recipe} at {provider}",

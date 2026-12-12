@@ -382,3 +382,72 @@ def test_core_mall_non_coverage_wait_does_not_sleep(monkeypatch) -> None:
     assert result is False
     assert slept == []
     assert any("CORE MALL WAIT" in line for line in emitted)
+
+
+# W27 sulfur_resume s204110, decision 344 (tick 1036118): the plastic pipeline's
+# first uncovered tile, the built port it chains from, and the recorded hop.
+_W27_SOURCE, _W27_TARGET, _W27_HOP = (-296.0, -67.0), (-242.5, -51.5), (-256.0, -55.0)
+
+
+def _replay_w27_coverage_pass(monkeypatch, bridge_wait: dict) -> list[str]:
+    from orchestrator import construction_coverage as coverage, live_base, research_operations
+
+    submitted: list[str] = []
+
+    def bridge_yield(client, bridge, surface, force, position, emit, **kwargs):
+        submitted.append("power_bridge")
+        raise StuckError(
+            "acknowledged funded infrastructure is still pending; yielding to other work",
+            code="infrastructure_construction_wait", classification="intended_difficulty",
+            state="constructing",
+            details={"owner": "power_bridge", "submitted_plan_sha256": "a" * 64, **bridge_wait},
+        )
+
+    monkeypatch.setattr(coverage, "_repair_existing_roboport_power", lambda *a, **k: ())
+    monkeypatch.setattr(live_base, "nearest_roboport", lambda *a: _W27_SOURCE)
+    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *a: [])
+    monkeypatch.setattr(live_base, "entity_status_name", lambda *a: "working")
+    monkeypatch.setattr(research_operations, "owned_lab_reservation_tiles", lambda *a: set())
+    monkeypatch.setattr(coverage, "clear_chain_positions", lambda c, s, n, t, ideals, **k: ideals)
+    monkeypatch.setattr(coverage, "assert_affordable", lambda *a, **k: None)
+    monkeypatch.setattr(coverage, "extend_power", bridge_yield)
+    monkeypatch.setattr(
+        coverage, "_submit",
+        lambda client, bridge, surface, plan, name, emit, **k: submitted.append(
+            (name, plan["phases"][0]["actions"][0]["position"], k.get("require_funded"))
+        ),
+    )
+    bridge = SimpleNamespace(operation_invocations=SimpleNamespace(capturing_submissions=True))
+    with pytest.raises(StuckError) as raised:
+        coverage.extend_roboport_coverage(
+            SimpleNamespace(command=None), bridge, "nauvis", "player", _W27_TARGET,
+            lambda _message: None,
+        )
+    assert raised.value.code == "infrastructure_construction_wait"
+    return submitted
+
+
+@pytest.mark.live_regression
+def test_w27_funded_bridge_wait_dispatches_its_roboport_hop_in_the_same_pass(monkeypatch) -> None:
+    """The recorded hop paid its pole bridge, yielded, and needed a second pass for the port."""
+    submitted = _replay_w27_coverage_pass(
+        monkeypatch, {"background_construction": True, "consumer_position": list(_W27_HOP)},
+    )
+
+    assert submitted == [
+        "power_bridge", ("roboport_bridge", {"x": _W27_HOP[0], "y": _W27_HOP[1]}, True),
+    ]
+
+
+@pytest.mark.parametrize("bridge_wait", [
+    {"background_construction": True, "consumer_position": list(_W27_HOP),
+     "remaining_bridge_bill": {"medium-electric-pole": 4}},
+    {"background_construction": True},
+    {"consumer_position": list(_W27_HOP)},
+    {"background_construction": True, "consumer_position": list(_W27_HOP),
+     "submitted_plan_sha256": None},
+], ids=["funded_prefix", "resumed_wait", "construction_window", "unacknowledged"])
+def test_partial_or_unattributed_bridge_wait_keeps_the_port_behind_power(
+    monkeypatch, bridge_wait,
+) -> None:
+    assert _replay_w27_coverage_pass(monkeypatch, bridge_wait) == ["power_bridge"]

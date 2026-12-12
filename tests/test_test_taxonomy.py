@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed ceiling for the per-change gate. Raising it is a deliberate review
 # decision; new breadth belongs in `deterministic_policy`, `slow`, or the
 # complete suite instead of silently lengthening every change.
-FAST_GATE_TEST_BUDGET = 900
+# Dec 8–12 integration adds 16 steam, 8 cleanup, 10 mall, 5 coverage and 1 lab case.
+FAST_GATE_TEST_BUDGET = 940
 
 # Safety, isolation, contract, and smoke files the fast gate must never drop.
 _REQUIRED_FAST_FILES = {

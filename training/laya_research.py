@@ -735,6 +735,11 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         option = {"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
                         "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}}
+        if dedicated and lab_receipt and lab_receipt.get("params") == option["params"]:
+            remaining = (lab_receipt.get("details") or {}).get("remaining_bridge_bill")
+            attempt_tick = lab_receipt.get("tick")
+            if remaining and type(attempt_tick) is int:
+                option["features"].update(remaining_bridge_bill=remaining, last_attempt_tick=attempt_tick)
         if grid and owned_state == "repair" and lab_packs.keys() - set(owned["packs"]):
             installed = plan_material_bill(belt_lab_grid(grid, owned["committed"], owned["packs"]))
             proposed = plan_material_bill(

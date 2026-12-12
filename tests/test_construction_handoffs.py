@@ -344,3 +344,88 @@ def test_core_wait_after_real_loan_transition_requires_reobservation(monkeypatch
     ]
     assert builder._BOOTSTRAP_LOAN_CONFIGURATION_REVISION == 1
     assert builder._BOOTSTRAP_LOAN_PROGRESS_REVISION == 0
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("legal_site", [True, False])
+def test_post_ac_loan_reports_rejected_standing_cell_bill(monkeypatch, tmp_path, legal_site):
+    from orchestrator import mall_construction
+    from orchestrator.material_reservations import MaterialReservationLedger
+    from training.laya_ops_runner import blocker_items, construction_packets, shortage_levels, shortages, with_economics
+
+    item = "underground-belt"
+    assembler = "assembling-machine-1"
+    provider = "passive-provider-chest"
+    stock = {assembler: 1, provider: 1}
+    ledger = MaterialReservationLedger(tmp_path, episode_id="episode", surface="nauvis", force="player")
+    ledger.declare("conversion_copper-cable", {provider: 1}, stock)
+    ledger.declare("paired_mall_productivity-module", {assembler: 1}, stock)
+    before = ledger.path.read_bytes()
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    monkeypatch.setitem(builder.LINE_RECIPES, item, {
+        "machine": assembler, "ingredients": ["iron-plate", "transport-belt"],
+        "amounts": [10, 5], "product_amount": 2, "craft_time": 1,
+    })
+    monkeypatch.setattr(mall_construction, "resume_for_item", lambda *_: None)
+    monkeypatch.setattr(mall_construction, "resume_managed_paired_mall", lambda *_: None)
+    monkeypatch.setattr(builder, "_ensure_chemical_ladder_predecessor", lambda *_: None)
+    monkeypatch.setattr(builder, "_is_pre_core_temporary_mall_item", lambda *_: False)
+    monkeypatch.setattr(builder, "_POST_AC_FINITE_BATCH_ENABLED", True)
+    monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
+    monkeypatch.setattr(builder, "_transferable_or_available_stock", lambda *_: stock)
+    monkeypatch.setattr(builder, "_unfunded_ladder_ingredient", lambda *_: None)
+    monkeypatch.setattr(builder, "active_bootstrap_loans", lambda *_: [])
+    monkeypatch.setattr(builder, "_bootstrap_loan_stock", lambda *_: (stock, stock))
+    monkeypatch.setattr(builder, "bootstrap_external_shortages", lambda *_: ())
+    monkeypatch.setattr(builder, "_production_started", lambda *_: False)
+    monkeypatch.setattr(builder, "_bootstrap_mall_slot_limit", lambda *_: None)
+    monkeypatch.setattr(builder, "mall_demand_slot_count", lambda *_: 1)
+    monkeypatch.setattr(builder, "_quad_bootstrap_mall_enabled", lambda *_: False)
+    monkeypatch.setattr(builder, "_funded_packed_quad_allocation", lambda *_: None)
+    monkeypatch.setattr(builder, "preview_mall_allocation", lambda *_, **__: ((20, 20), "right") if legal_site else None)
+    monkeypatch.setattr(builder, "compact_mall_project_bill", lambda *_, **__: {assembler: 1, provider: 1})
+    monkeypatch.setattr(builder.live_base, "find_line", lambda *_, **__: None)
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *_: stock)
+    loans = []
+
+    def borrow(_client, _bridge, _surface, _force, product, count, *_args, **_kwargs):
+        loans.append((product, count))
+        return "started the temporary batch"
+
+    monkeypatch.setattr(builder, "_start_bootstrap_loan", borrow)
+    monkeypatch.setattr(builder, "_submit", lambda *_, **__: pytest.fail("placed a permanent cell"))
+    client = SimpleNamespace(command=lambda *_: pytest.fail("unmodeled game query"))
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as wait:
+        builder.ensure_produced(client, object(), "nauvis", "player", item, (0, 0), lambda _: None,
+                                upgrade_bootstrap=False, stock_target=2)
+
+    assert wait.value.code == "temporary_mall_batch"
+    assert loans == [(item, 2)]
+    assert ledger.path.read_bytes() == before
+    request = {"item": item, "stock_target": 2}
+    result = {"operation": "produce", "params": request, "ok": False,
+              "code": wait.value.code, "details": wait.value.details}
+    option = {"option_id": f"op.produce.{item}", "family": "produce", "product": item,
+              "need_id": f"stock:{item}", "params": request, "features": {}}
+    menu = {"options": [option], "needs": []}
+    with_economics(menu, [result], {})
+    assert not option["features"]["bill_known"]
+    assert construction_packets(menu, [result], {}) == {}
+    assert blocker_items(result) == [item]
+    if legal_site:
+        assert result["details"]["standing_slot_claim"] == {
+            "owner": "paired_mall_underground-belt",
+            "required": {assembler: 1, provider: 1},
+            "available": {assembler: 0, provider: 0},
+            "stock_at": {assembler: 1, provider: 1},
+            "reserved_by": {
+                "conversion_copper-cable": {provider: 1},
+                "paired_mall_productivity-module": {assembler: 1},
+            },
+        }
+        assert shortages([result]) == {assembler: 1, provider: 1}
+        assert shortage_levels([result]) == {assembler: 2, provider: 2}
+    else:
+        assert "standing_slot_claim" not in result["details"]
+        assert shortages([result]) == {}

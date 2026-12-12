@@ -481,6 +481,11 @@ gated separately and is not changed by the release.
   borrowed indefinitely. Completed spare ceilings also release without unrelated
   construction pressure; unfinished optional spares retain the existing handoff
   policy.
+  A completed bulk construction loan stopped by its stock gate can return its
+  donor when reachable, uncommitted stock covers the batch and every active
+  named obligation for the item. Existing reservations stay with their
+  projects. The handoff records the donor restoration and leaves delivery and
+  build funding to their respective operations.
   Chemical-ladder handoffs use the same boundary: restoring a downstream loan
   ends the current pass, and the predecessor loan begins only after the next
   live observation confirms that restoration.

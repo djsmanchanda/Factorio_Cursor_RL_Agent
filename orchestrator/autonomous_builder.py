@@ -151,6 +151,7 @@ from orchestrator.refinery_state import (
     assert_refinery_removals_owned,
     infer_refinery_state, live_refinery_placements,
     missing_refinery_placements, owned_extra_poles, recover_managed_refinery, refinery_provider_link,
+    unbuilt_refinery_placements,
 )
 from orchestrator.stage_chemical import (
     ensure_battery_cell, ensure_coal_mine, ensure_oil_cell,
@@ -2421,11 +2422,18 @@ def _extend_plate_smelter(
         remaining = _wait_for_ghosts(
             client, surface, force, _plan_area(growth, padding=0.0),
         )
-        if remaining:
-            missing_after = missing_refinery_placements(client, surface, force, growth)
-            ghost_bill = (
-                plan_material_bill({"phases": [{"name": "missing", "actions": missing_after}]})
-                if missing_after else {}
+        # The area count also sees sibling ghosts inside the growth bounds. Gate
+        # on the exact owned placements, and bill the owned ghosts too: they are
+        # the funded/unfunded work the wait actually depends on.
+        unbuilt = unbuilt_refinery_placements(client, surface, force, growth) if remaining else ()
+        if remaining and not unbuilt:
+            emit(
+                f"SMELTER CUTOVER: {recipe} growth is installed; {remaining} unrelated "
+                "ghost(s) in its area are left untouched"
+            )
+        if unbuilt:
+            ghost_bill = plan_material_bill(
+                {"phases": [{"name": "unbuilt", "actions": [action for action, _ in unbuilt]}]}
             )
             short_items: dict[str, int] = {}
             available_items: dict[str, int] = {}
@@ -2453,6 +2461,8 @@ def _extend_plate_smelter(
                 "observed_furnaces": observed_furnaces,
                 "target_furnaces": target_machines,
                 "remaining_ghosts": remaining,
+                "owned_pending_ghosts": sum(status == "pending" for _, status in unbuilt),
+                "owned_unplaced": sum(status == "unplaced" for _, status in unbuilt),
             }
             if short_items:
                 short_required = {k: ghost_bill[k] for k in short_items}
@@ -9001,20 +9011,59 @@ def _loan_stock_blocker(loan, surface, force, code, problem, **facts):
     )
 
 
-def _scoped_loan_inventory(client, surface, force, loan, counter, items):
-    try:
-        snapshot = live_base.observe_loan_cell(
-            client, surface, force, _loan_cell_identity(loan), counter, items,
-        )
-    except (OSError, RuntimeError, ValueError):
-        snapshot = None
-    if snapshot is None:
-        raise _loan_stock_blocker(
-            loan, surface, force, "mall_loan_scope_unverified",
-            "requester identity, recipe generation or current inventory could not be verified",
-            counter=counter, items=list(items),
-        )
-    return snapshot
+def _scoped_loan_inventory(client, surface, force, loan, counter, items, *, recheck_on_progress=None):
+    cell = _loan_cell_identity(loan)
+    expected_counter = counter
+    first_refusal = None
+    for attempt in range(2):
+        try:
+            snapshot = live_base.observe_loan_cell(client, surface, force, cell, expected_counter, items)
+        except live_base.LoanCellScopeRefused as error:
+            refusal = error.receipt
+            observed_counter = refusal.get("products_finished")
+            if (
+                recheck_on_progress is not None and attempt == 0
+                and refusal["reason"] == "craft_counter_changed"
+                and observed_counter is not None and observed_counter > counter
+                and cell.machine_unit is not None and cell.requester_unit is not None
+                and refusal.get("machine_unit") == cell.machine_unit
+                and refusal.get("requester_unit") == cell.requester_unit
+                and refusal.get("provider_unit") is not None
+                and refusal.get("recipe") == cell.recipe
+            ):
+                # Recheck every guard with the new counter, including the same provider.
+                first_refusal = refusal
+                expected_counter = observed_counter
+                cell = replace(cell, provider_unit=refusal["provider_unit"])
+                continue
+        except live_base.MalformedLoanCellReadback as error:
+            refusal = error.receipt
+        except (OSError, RuntimeError, ValueError) as error:
+            refusal = {
+                "reason": "invalid_readback" if isinstance(error, (live_base.TelemetryError, ValueError))
+                else "readback_unavailable",
+                "error_type": type(error).__name__,
+            }
+        else:
+            if first_refusal is None:
+                return snapshot
+            if snapshot["tick"] >= first_refusal["tick"]:
+                recheck_on_progress(
+                    f"  LOAN SCOPE RECHECK: {cell.recipe} at {cell.machine} "
+                    f"counter {counter} -> {expected_counter}, ticks {first_refusal['tick']} -> {snapshot['tick']}, "
+                    f"units {cell.machine_unit}/{cell.requester_unit}/{cell.provider_unit}, group {cell.group}"
+                )
+                return snapshot
+            refusal = {"reason": "scope_tick_regressed", "tick": snapshot["tick"]}
+        break
+    raise _loan_stock_blocker(
+        loan, surface, force, "mall_loan_scope_unverified",
+        f"scoped inventory could not be verified ({refusal['reason']})",
+        counter=counter, items=list(items), provider=list(cell.provider),
+        expected_machine_unit=cell.machine_unit, expected_requester_unit=cell.requester_unit,
+        scope_refusal=first_refusal or refusal,
+        **({"scope_recheck": refusal} if first_refusal is not None else {}),
+    )
 
 
 def _starved_loan_inputs(client, surface, force, loan, recipe, counter):
@@ -9210,10 +9259,11 @@ def _reconcile_starved_loan(
     spec = LINE_RECIPES[step.recipe]
     amounts = dict(zip(spec["ingredients"], spec["amounts"], strict=True))
     snapshot = _scoped_loan_inventory(
-        client, surface, force, loan, counter, [*amounts, loan.target_item],
+        client, surface, force, loan, counter, [*amounts, loan.target_item], recheck_on_progress=emit,
     )
     if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
         return None
+    counter = snapshot["products_finished"]
     crafts_done = counter - loan.step_baseline_finished
     remaining = loan.step_required_crafts - crafts_done
     if remaining <= 0:
@@ -9222,7 +9272,7 @@ def _reconcile_starved_loan(
     stock = {**transferable, **{item: row["transferable"] for item, row in items.items()}}
     allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
     cell = replace(_loan_cell_identity(loan), machine_unit=snapshot["machine_unit"],
-                   requester_unit=snapshot["requester_unit"])
+                   requester_unit=snapshot["requester_unit"], provider_unit=snapshot.get("provider_unit"))
     short = {}
     moved_total = 0
     for item, amount in amounts.items():
@@ -9335,24 +9385,61 @@ def _reconcile_starved_loan(
     )
 
 
-def _reconcile_finished_loan(client, surface, force, loan, counter, transferable):
-    """Protect the final generation until its output supports an owned handoff."""
-    snapshot = _scoped_loan_inventory(client, surface, force, loan, counter, [loan.target_item])
-    output = snapshot["items"][loan.target_item]
-    stock = {**transferable, loan.target_item: output["transferable"]}
+def _reconcile_finished_loan(client, surface, force, loan, counter, transferable, emit):
+    """Verify owned output or a release-only handoff for a shared construction batch."""
+    snapshot = _scoped_loan_inventory(
+        client, surface, force, loan, counter, [loan.target_item], recheck_on_progress=emit,
+    )
+    counter = snapshot["products_finished"]
+    item = loan.target_item
+    output = snapshot["items"][item]
+    stock = {**transferable, item: output["transferable"]}
     allocatable, protected = _loan_stock_scopes(client, surface, force, loan, stock)
-    entitled = allocatable.get(loan.target_item, 0)
+    entitled = allocatable.get(item, 0)
     if entitled >= loan.target_count:
-        return entitled
-    output = {**output, "allocatable": entitled, "protected": protected.get(loan.target_item, 0)}
+        return entitled, counter, None
+    floor = protected.get(item, 0)
+    output = {**output, "allocatable": entitled, "protected": floor}
+    facts = {
+        "tick": snapshot["tick"], "machine_unit": snapshot["machine_unit"],
+        "requester_unit": snapshot["requester_unit"], "crafts_done": counter - loan.step_baseline_finished,
+        "required": loan.target_count, "output": output,
+    }
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if (
+        ledger is not None and floor > 0 and item in BULK_CONSTRUCTION_ITEMS
+        and loan.original_recipe != item and not ledger.dependency_budget.get(item)
+        and snapshot["status"] == "disabled_by_control_behavior" and not snapshot["crafting"]
+        and output["assembler_output"] == output["output_hand"] == 0
+    ):
+        # The tag has no recipient IDs. Confirm the full named obligations for
+        # this item fit in physical stock before freeing its producer. The
+        # existing stock partition already took the ghost bill out once.
+        owner = _material_project_id(item)
+        obligations = {
+            project_id: project.required[item]
+            for project_id, project in ledger.projects.items()
+            if item in project.required and ledger.project_is_active(project_id)
+        }
+        ghost_commitment = output["transferable"] - entitled - floor
+        scoped_stock = max(0, min(output["transferable"], output["source_free"],
+                                  output.get("reachable", 0)) - ghost_commitment)
+        if (
+            floor == sum(count for project_id, count in obligations.items() if project_id != owner)
+            and scoped_stock >= max(loan.target_count, sum(obligations.values()))
+        ):
+            return entitled, counter, {
+                **facts,
+                "scoped_stock": scoped_stock,
+                "protected_projects": {key: count for key, count in obligations.items() if key != owner},
+            }
     pending = output["assembler_output"] + output["output_hand"] + output["provider"]
     raise _loan_stock_blocker(
         loan, surface, force,
         "mall_loan_output_wait" if pending else "mall_loan_output_unreconciled",
         "completed output is still in the cell or its provider" if pending else
         "completed output lacks an owned stock, transit, consumption or placement receipt",
-        tick=snapshot["tick"], machine_unit=snapshot["machine_unit"], requester_unit=snapshot["requester_unit"],
-        crafts_done=counter - loan.step_baseline_finished, required=loan.target_count, output=output,
+        **facts,
     )
 
 
@@ -9524,7 +9611,20 @@ def _advance_bootstrap_loan(
             loan.step_recipe == loan.target_item
             and products_finished - loan.step_baseline_finished >= loan.step_required_crafts
         ):
-            entitled = _reconcile_finished_loan(client, surface, force, loan, products_finished, spendable)
+            entitled, products_finished, handoff = _reconcile_finished_loan(
+                client, surface, force, loan, products_finished, spendable, emit,
+            )
+            if handoff is not None:
+                reason = "reachable stock covers the completed batch and its protected construction quantities"
+                _restore_bootstrap_loan(client, bridge, surface, force, loan, emit,
+                                        reason=reason, reference_point=reference_point)
+                if release_when_met:
+                    return f"released {loan.target_item} loan with stock held for construction"
+                raise _loan_stock_blocker(
+                    loan, surface, force, "mall_loan_yielded_to_reserved_stock",
+                    f"donor restored with {handoff['scoped_stock']} reachable items covering construction",
+                    donor_restored=True, **handoff,
+                )
             usable[loan.target_item] = entitled
     if spendable is not None:
         # A missing key means zero spendable units: transferable reports omit
@@ -13178,16 +13278,18 @@ def ensure_produced(
             and _is_post_ac_finite_batch_item(client, surface, force, item, census=census)
         )
         if temporary_mall or temporary_precore or post_ac_finite:
+            rejected_slot: dict[str, object] = {}
             if _rationed_mall_batch(
                 client, bridge, surface, force, item, max(1, stock_target),
-                reference_point, emit, force_temporary=temporary_mall,
+                reference_point, emit, force_temporary=temporary_mall, rejected_slot=rejected_slot,
                 **({"post_ac_fallback": True, "census": census} if post_ac_finite else {}),
             ):
                 raise ProductionPrerequisiteDeferred(
                     f"{item} is being made as a temporary bootstrap mall batch",
                     code="temporary_mall_batch",
                     state="supply_wait",
-                    details={"item": item, "target": max(1, stock_target)},
+                    details={"item": item, "target": max(1, stock_target),
+                             **({"standing_slot_claim": rejected_slot} if rejected_slot else {})},
                 )
         if temporary_precore:
             temporary_target = _rationed_mall_spare_target(
@@ -13610,7 +13712,7 @@ def _drain_aware_pop_due(
 
 def _bootstrap_demand_cell_affordable(
     client: RconClient, surface: str, force: str, item: str, target: int,
-    reference_point: Point, *, strict_unreserved: bool = False,
+    reference_point: Point, *, strict_unreserved: bool = False, rejected_slot: dict[str, object] | None = None,
 ) -> tuple[bool, dict[str, int]]:
     """Whether one more shared-output cell can be funded without stealing."""
     independent_mall = _independent_mall_ready(client, surface, force)
@@ -13682,15 +13784,13 @@ def _bootstrap_demand_cell_affordable(
             include_substation=True,
         )
     stock = _transferable_or_available_stock(client, surface, force)
-    if _MATERIAL_RESERVATION_LEDGER is not None:
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    owner = _material_project_id(item)
+    if ledger is not None:
         available = (
-            _MATERIAL_RESERVATION_LEDGER.preview_allocatable_stock(
-                stock, claimant=_material_project_id(item),
-            )
+            ledger.preview_allocatable_stock(stock, claimant=owner)
             if strict_unreserved else
-            _MATERIAL_RESERVATION_LEDGER.allocatable_stock(
-                stock, claimant=_material_project_id(item),
-            )
+            ledger.allocatable_stock(stock, claimant=owner)
         )
     else:
         available = stock
@@ -13718,6 +13818,20 @@ def _bootstrap_demand_cell_affordable(
                 flowed.add(ingredient)
         for ingredient in flowed:
             del shortage[ingredient]
+    if shortage and rejected_slot is not None:
+        rejected_slot.update(
+            owner=owner,
+            required=shortage,
+            available={name: int(available.get(name, 0)) for name in shortage},
+            stock_at={name: int(stock.get(name, 0)) for name in shortage},
+            reserved_by={
+                project.project_id: {name: project.reserved[name] for name in shortage
+                                     if project.reserved.get(name, 0) > 0}
+                for project in (ledger.projects.values() if ledger else ())
+                if ledger._active(project) and project.project_id != owner
+                and any(project.reserved.get(name, 0) > 0 for name in shortage)
+            },
+        )
     return not shortage, shortage
 
 
@@ -13865,6 +13979,7 @@ def _rationed_mall_batch(
     item: str, target: int, reference_point: Point,
     emit: Callable[[str], None], *, force_temporary: bool = False, reuse_only: bool = False,
     post_ac_fallback: bool = False, census: _StandingProducerCensus | None = None,
+    rejected_slot: dict[str, object] | None = None,
 ) -> bool:
     """Make a finite construction batch in a borrowed cell when necessary.
 
@@ -13875,6 +13990,8 @@ def _rationed_mall_batch(
     opening starter already has enough belts for its first craft.
     ``reuse_only`` exposes the same loan/vacancy machinery as an explicit
     finite operation; it never chooses new demand-owned cell admission.
+    ``rejected_slot`` retains the hardware bill when a funded loan can proceed
+    but a permanent cell cannot.
     """
     pipe_batch = item == "pipe" and _pipe_is_temporary_batch(
         client, surface, force,
@@ -14089,7 +14206,7 @@ def _rationed_mall_batch(
                     },
                 )
             return True
-    slot_claim = None
+    slot_claim = rejected_slot if rejected_slot is not None else {}
     own_loan = any(loan.target_item == item for loan in active)
     if post_ac_fallback and not own_loan:
         for tier in live_base.ASSEMBLER_TIERS:
@@ -14100,7 +14217,7 @@ def _rationed_mall_batch(
                 return False
         affordable, shortage = _bootstrap_demand_cell_affordable(
             client, surface, force, item, target, reference_point,
-            strict_unreserved=True,
+            strict_unreserved=True, rejected_slot=slot_claim,
         )
         if affordable:
             return False
@@ -14121,6 +14238,7 @@ def _rationed_mall_batch(
             return False
         affordable, shortage = _bootstrap_demand_cell_affordable(
             client, surface, force, item, target, reference_point,
+            rejected_slot=slot_claim,
         )
         if affordable:
             _BOOTSTRAP_SHARED_PROVIDER_ITEMS.add(item)
@@ -14132,26 +14250,6 @@ def _rationed_mall_batch(
             )
             return False
         if shortage:
-            # Preserve the rejected claim as a bill, even when borrowing also
-            # fails. Its allocatable stock can be zero while network stock is
-            # reserved for other projects; callers need both to request output.
-            claim_stock = _transferable_or_available_stock(client, surface, force)
-            owner = _material_project_id(item)
-            ledger = _MATERIAL_RESERVATION_LEDGER
-            available = ledger.allocatable_stock(claim_stock, claimant=owner) if ledger else claim_stock
-            slot_claim = {
-                "owner": owner,
-                "required": dict(shortage),
-                "available": {name: int(available.get(name, 0)) for name in shortage},
-                "stock_at": {name: int(claim_stock.get(name, 0)) for name in shortage},
-                "reserved_by": {
-                    project.project_id: {name: project.reserved[name] for name in shortage
-                                         if project.reserved.get(name, 0) > 0}
-                    for project in (ledger.projects.values() if ledger else ())
-                    if ledger._active(project) and project.project_id != owner
-                    and any(project.reserved.get(name, 0) > 0 for name in shortage)
-                },
-            }
             emit(
                 f"  BOOTSTRAP MALL CAPACITY WAIT: {item} cannot claim another "
                 "slot without consuming reserved "

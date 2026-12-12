@@ -363,6 +363,20 @@ def _never_started(job):
     )
 
 
+def _dynamic_job_ports(cohort, job):
+    if cohort.get('dynamic_ports') is True:
+        return job.get('game_port'), job.get('rcon_port')
+    return None
+
+
+def _verified_dynamic_ports(manifest, observed):
+    bound = manifest['game_port'], manifest['rcon_port']
+    requested = manifest.get('requested_game_port'), manifest.get('requested_rcon_port')
+    return (bound == observed
+            and all(type(port) is int and 1 <= port <= 65535 for port in (*bound, *observed))
+            and all(type(port) is int and port == 0 for port in requested))
+
+
 def predecessors_done(registry, names):
     for name in names:
         try:
@@ -391,10 +405,9 @@ def predecessors_done(registry, names):
                     manifest = read(world/'manifest.json')
                     ports = manifest['game_port'], manifest['rcon_port']
                     # Dynamic sockets can belong to another world after scoped cleanup.
-                    if freeze.get('dynamic_ports') is True and (job.get('game_port'), job.get('rcon_port')) != (0, 0):
-                        if (ports != (job.get('game_port'), job.get('rcon_port'))
-                                or any(type(port) is not int or not 1 <= port <= 65535 for port in ports)
-                                or (manifest.get('requested_game_port'), manifest.get('requested_rcon_port')) != (0, 0)):
+                    observed = _dynamic_job_ports(freeze, job)
+                    if observed not in (None, (0, 0)):
+                        if not _verified_dynamic_ports(manifest, observed):
                             return False
                     elif not ports_free(*ports):
                         return False
@@ -919,14 +932,16 @@ def verify_engine(world, checksum):
         raise ValueError('Prepared engine differs from frozen binary')
 
 
-def scoped_stop(code, world, python, runtime_root=None):
+def scoped_stop(code, world, python, runtime_root=None, dynamic_job_ports=None):
     from tools.runner_process import running_runner_pid
+    world_arg = str(world).encode()
+    config_arg = str(world/'server/config.ini').encode()
+    scripts = {str(code/'tools/run_laya_clean.py').encode(), str(code/'tools/run_laya_mixed.py').encode()}
     record = world/'laya-runner.pid.json'
     runner = running_runner_pid(record)
     if runner is not None:
         arguments = (Path('/proc')/str(runner)/'cmdline').read_bytes().split(b'\0')
-        scripts = [str(code/'tools/run_laya_clean.py').encode(), str(code/'tools/run_laya_mixed.py').encode()]
-        if str(world).encode() not in arguments or not any(script in arguments for script in scripts):
+        if world_arg not in arguments or not scripts.intersection(arguments):
             raise ValueError('Runner identity differs; reservation retained')
         descriptor = os.pidfd_open(runner)
         try:
@@ -939,13 +954,13 @@ def scoped_stop(code, world, python, runtime_root=None):
             time.sleep(.2)
         if running_runner_pid(record) is not None:
             raise ValueError('Runner still finishing an operation; reservation retained')
-    pidfile = world/'server/factorio.pid' 
+    pidfile = world/'server/factorio.pid'
     if pidfile.exists():
         pid = int(pidfile.read_text())
         proc = Path('/proc')/str(pid)
         if proc.exists():
             args = (proc/'cmdline').read_bytes().split(b'\0')
-            if str(world/'server/config.ini').encode() not in args or (proc/'exe').resolve().name != 'factorio':
+            if config_arg not in args or (proc/'exe').resolve().name != 'factorio':
                 raise ValueError('Server identity cannot be established; reservation retained')
             subprocess.run([python, str(code/'tools/run_laya_clean.py'), 'stop', '--root', str(world)],
                            cwd=code, check=True, capture_output=True, timeout=90,
@@ -956,22 +971,26 @@ def scoped_stop(code, world, python, runtime_root=None):
     manifest = world/'manifest.json'
     if manifest.exists():
         data = read(manifest)
-        free = False
-        for attempt in range(5):
-            if ports_free(data['game_port'], data['rcon_port']):
-                free = True
-                break
-            if attempt < 4:
-                time.sleep(0.25)
-        if not free:
-            raise ValueError('Owned ports remain occupied; reservation retained')
+        # A verified dynamic port can be reused by a different world or service.
+        if dynamic_job_ports is None or not _verified_dynamic_ports(data, dynamic_job_ports):
+            for attempt in range(5):
+                if ports_free(data['game_port'], data['rcon_port']):
+                    break
+                if attempt < 4:
+                    time.sleep(0.25)
+            else:
+                raise ValueError('Owned ports remain occupied; reservation retained')
+
     # A removed PID file must not turn a still-alive owned process into a free slot.
     for proc in Path('/proc').glob('[0-9]*'):
         try:
-            if (proc/'exe').resolve().name == 'factorio' and str(world/'server/config.ini').encode() in (proc/'cmdline').read_bytes().split(b'\0'):
-                raise ValueError('Owned Factorio remains alive; reservation retained')
-        except (OSError, RuntimeError):
+            arguments = (proc/'cmdline').read_bytes().split(b'\0')
+        except OSError:
             continue
+        if config_arg in arguments:
+            raise ValueError('Owned Factorio remains alive; reservation retained')
+        if world_arg in arguments and scripts.intersection(arguments):
+            raise ValueError('Owned runner remains alive; reservation retained')
 
 
 def _prune_terminal_world_scratch(world: Path) -> None:
@@ -1204,6 +1223,7 @@ def finalize_checks(root, spec):
 
 
 def recover(root):
+    """Recover interrupted attempts while the caller holds the coordinator lock."""
     spec = read(root/'regression.json')
     jobs = _publish(root, lambda status: copy.deepcopy(status['jobs']))
     for job in jobs:
@@ -1222,7 +1242,7 @@ def recover(root):
                             invocation['recovered_at'] = time.time()
             _publish(root, interrupted)
             scoped_stop(root/'arms'/job['arm']/'code', Path(job['world']), spec['python'],
-                        Path(spec['factorio_binary']).resolve().parents[2])
+                        Path(spec['factorio_binary']).resolve().parents[2], _dynamic_job_ports(spec, job))
             updates = {'admission_reserved':False, 'cleanup_completed':True,
                        'runner_exited':job.get('runner_exited') or time.time()}
             # A terminal result is published before cleanup; a coordinator
@@ -1464,6 +1484,7 @@ def _execute_job(root, executor, spec, freeze, job):
                 running_fields['game_port'] = manifest['game_port']
                 running_fields['rcon_port'] = manifest['rcon_port']
             _update_job(root, job['id'], running_fields)
+            job.update(running_fields)
             limits = (['--max-wall-seconds', str(budget['max_wall_seconds']), '--campaign-deadline', budget['campaign_deadline']]
                       if wall_only else ['--max-game-ticks', str(spec['max_game_ticks'])])
             helper_args = [] if helper_root is not None else ['--no-helper']
@@ -1530,7 +1551,8 @@ def _execute_job(root, executor, spec, freeze, job):
         pending = sys.exception()
         try:
             _publish(root, terminal)
-            scoped_stop(code, world, spec['python'], Path(spec['factorio_binary']).resolve().parents[2])
+            scoped_stop(code, world, spec['python'], Path(spec['factorio_binary']).resolve().parents[2],
+                        _dynamic_job_ports(spec, job))
             _prune_terminal_world_scratch(world)
             _update_job(root, job['id'], {'admission_reserved':False,'cleanup_completed':True,
                 'runner_exited':time.time(), 'server_seconds':time.time()-job['preparation_started']})

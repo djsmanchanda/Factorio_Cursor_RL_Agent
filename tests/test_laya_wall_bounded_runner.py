@@ -326,7 +326,8 @@ def test_wall_only_outer_timeout_records_failure_and_releases_after_cleanup(tmp_
         clock.sleep(kwargs['timeout'])
         raise subprocess.TimeoutExpired(command, kwargs['timeout'])
 
-    def stop(code, world, python, runtime_root):
+    def stop(code, world, python, runtime_root, dynamic_job_ports):
+        assert dynamic_job_ports == (12345, 12346)
         job = scheduler.read(root/'job-status.json')['jobs'][0]
         assert job['status'] == 'timeout'
         assert job['admission_reserved'] is True

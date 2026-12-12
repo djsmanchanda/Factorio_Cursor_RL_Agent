@@ -1,11 +1,13 @@
 # Path: tests/test_laya_loan_and_supply.py | Purpose: Verify donor input recovery and delivery-gated handoff.
 
+import hashlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from orchestrator import autonomous_builder as builder, dedicated_science as science
+from orchestrator import autonomous_builder as builder, dedicated_science as science, live_base
 from orchestrator.operation_session import DeterministicSession
 from orchestrator.work_state import WorkStateSignal
 
@@ -62,23 +64,24 @@ def cells(monkeypatch):
           fields.prototype={logistic_mode=mode};fields.get_inventory=function() return inv end
           return entity(x,y,name,'logistic-container',unit,fields)
         end
-        function cell(y,recipe,group,base,items)
+        function cell(y,recipe,group,base,items,x,side)
+          x=x or 36.5;side=side or -1
           local requested,output,input=inventory(),inventory(),inventory()
           local point={targeted_items_deliver={},targeted_items_pickup={},logistic_network={
             network_id=1,get_item_count=function() return 0 end}}
           local section={group=group,active=true,filters_count=#items,
                          get_slot=function(i) return {value={name=items[i]}} end}
-          local c=chest(36.5,y,'requester-chest','requester',base+1,{
+          local c=chest(x,y,'requester-chest','requester',base+1,{
             get_logistic_sections=function() return {sections={section}} end,
             get_logistic_point=function() return point end},requested)
-          local m=entity(33.5,y,'assembling-machine-1','assembling-machine',base,{
+          local m=entity(x+3*side,y,'assembling-machine-1','assembling-machine',base,{
             get_recipe=function() return {name=recipe} end, status=4, products_finished=40,
             crafting_progress=0,get_inventory=function() return input end,
             get_output_inventory=function() return output end,get_control_behavior=function() end})
-          chest(36.5,y-1,'passive-provider-chest','passive-provider',base+2,{
+          local p=chest(x,y+side,'passive-provider-chest','passive-provider',base+2,{
             get_logistic_point=function() return point end},output)
-          entity(34.5,y,'inserter','inserter',base+3,{pickup_target=c,drop_target=m})
-          return {chest=requested, machine=m, input=input, output=output, point=point}
+          entity(x+2*side,y,'inserter','inserter',base+3,{pickup_target=c,drop_target=m})
+          return {chest=requested,machine=m,input=input,output=output,point=point,provider=p,section=section}
         end
         local surface={find_entities_filtered=function(q)
           local found={}
@@ -116,6 +119,275 @@ def cells(monkeypatch):
 
     return SimpleNamespace(world=world, lua=lua, client=client, pole=pole, advanced=advanced,
                            service=service, moves=moves, messages=messages)
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize("available_in_provider", [False, True])
+def test_completed_loan_rechecks_progress_before_reconciling_output(cells, available_in_provider):
+    # Wave 23 seed 99602 decision 24 retains this loan tag, scope and expected
+    # counter. The later tick, units and advancing counter are replay inputs.
+    loan = builder.MallBootstrapLoan(
+        "iron-stick", "iron-stick", 1, "right", (42.5, 38.5), "iron-stick",
+        step_recipe="iron-stick", step_target_count=1, step_baseline_finished=183,
+        step_required_crafts=1, step_minimum_crafts=1, machine_unit=30, requester_unit=31,
+    )
+    cell = cells.world.cell(38.5, "iron-stick", loan.live_group, 30, cells.lua.table_from(["iron-plate"]), 42.5, 1)
+    assert loan.live_group == "mall-bootstrap:v4:iron-stick:iron-stick:1:1:right:iron-stick:1:183:1:1:-"
+    cell.machine.products_finished = 193
+    # Output in the assembler is genuine pending output, not transferable stock.
+    cell.machine.get_output_inventory = cells.lua.eval(
+        "function() local inv=inventory();inv.insert{name='iron-stick',count=2};return inv end"
+    )
+    if available_in_provider:
+        cell.output.insert(cells.lua.table_from({"name": "iron-stick", "count": 1}))
+    calls = 0
+
+    def command(payload):
+        nonlocal calls
+        if "local function observe(receipt)" in payload:
+            calls += 1
+            cells.world.game.tick = 691000 + calls
+        return cells.client.command(payload)
+
+    client = SimpleNamespace(command=command)
+    if available_in_provider:
+        assert builder._reconcile_finished_loan(
+            client, SURFACE, FORCE, loan, 192, {}, cells.messages.append,
+        ) == (1, 193, None)
+    else:
+        with pytest.raises(builder.ProductionPrerequisiteDeferred) as waiting:
+            builder._reconcile_finished_loan(
+                client, SURFACE, FORCE, loan, 192, {}, cells.messages.append,
+            )
+
+        assert waiting.value.code == "mall_loan_output_wait"
+        assert waiting.value.details["crafts_done"] == 10
+        assert waiting.value.details["tick"] == 691002
+        assert waiting.value.details["output"]["assembler_output"] == 2
+    assert calls == 2
+    assert "counter 192 -> 193, ticks 691001 -> 691002, units 30/31/32" in cells.messages[0]
+    assert not cells.moves
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize(("first_change", "second_change", "reason"), [
+    ("machine.unit_number=19;cell.machine.products_finished=41", "", "machine_identity_changed"),
+    ("machine.get_recipe=function() return {name='iron-stick'} end", "", "recipe_changed"),
+    ("machine.products_finished=39", "", "craft_counter_changed"),
+    ("machine.get_output_inventory=function() end", "", "cell_inventory_missing"),
+    ("machine.products_finished=41", "cell.section.active=false", "owned_request_section_changed"),
+    ("machine.products_finished=41", "cell.provider.unit_number=19", "provider_identity_changed"),
+    ("machine.products_finished=41", "machine.products_finished=42", "craft_counter_changed"),
+    ("machine.products_finished=41", "game.tick=game.tick-1", "scope_tick_regressed"),
+])
+def test_loan_scope_reports_first_refused_guard_and_bounds_recheck(cells, first_change, second_change, reason):
+    calls = 0
+
+    def command(payload):
+        nonlocal calls
+        calls += 1
+        change = (first_change, second_change)[calls - 1]
+        cells.lua.execute("local cell=pole;local machine=cell.machine;" + change)
+        return cells.client.command(payload)
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refused:
+        builder._scoped_loan_inventory(
+            SimpleNamespace(command=command), SURFACE, FORCE, cells.pole, 40, [CABLE],
+            recheck_on_progress=cells.messages.append,
+        )
+
+    assert refused.value.code == "mall_loan_scope_unverified"
+    details = refused.value.details
+    assert details["counter"] == 40
+    assert details["scope_refusal"]["tick"] == 605535
+    assert "readback" not in details["scope_refusal"]
+    if second_change:
+        assert calls == 2
+        assert details["scope_refusal"]["reason"] == "craft_counter_changed"
+        assert details["scope_refusal"]["products_finished"] == 41
+        assert details["scope_recheck"]["reason"] == reason
+    else:
+        assert calls == 1
+        assert details["scope_refusal"]["reason"] == reason
+        assert "scope_recheck" not in details
+    assert not cells.messages
+    assert not cells.moves
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize(("reply", "shape", "offset"), [
+    (" \r\n", "empty", 0),
+    ("  junk private-ö-response\n", "non_json", 0),
+    ('{"tick":605535,', "json_like", 15),
+    ("Cannot execute command. Error: private-response", "engine_error_like", 0),
+], ids=["empty", "junk", "partial", "engine_error"])
+@pytest.mark.parametrize("finished", [False, True], ids=["starved", "finished"])
+def test_malformed_loan_readback_captures_structure_without_move_or_release(
+    cells, monkeypatch, reply, shape, offset, finished,
+):
+    calls = []
+
+    def command(payload):
+        assert "local function observe(receipt)" in payload
+        calls.append(payload)
+        return reply
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("an unverified loan scope reached a mutation")
+
+    loan = replace(cells.pole, step_baseline_finished=36, step_required_crafts=8)
+    counter = 44 if finished else 40
+    monkeypatch.setattr(builder, "_loan_gate_retry_store", lambda *_: None)
+    monkeypatch.setattr(builder, "_session_lever", lambda key: key == "loan_input_recovery")
+    monkeypatch.setattr(builder, "_bootstrap_loan_products_finished", lambda *_: counter)
+    monkeypatch.setattr(builder, "_loan_machine_status", lambda *_: "item_ingredient_shortage")
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_: {loan.target_item: 20 if finished else 0})
+    monkeypatch.setattr(live_base, "pending_construction_items", lambda *_: {})
+    monkeypatch.setattr(live_base, "deliver_loan_input", unexpected)
+    monkeypatch.setattr(builder, "_restore_bootstrap_loan", unexpected)
+    monkeypatch.setattr(builder, "MANAGED_INTERMEDIATE_SOURCES", {})
+    monkeypatch.setattr(builder, "_BLOCKING_MALL_ITEMS", set())
+
+    client = SimpleNamespace(command=command)
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refused:
+        if finished:
+            builder._submit_bootstrap_loan(
+                client, None, SURFACE, FORCE, loan, cells.messages.append, release_when_met=True,
+            )
+        else:
+            builder._reconcile_starved_loan(
+                client, SURFACE, FORCE, loan, SimpleNamespace(recipe=POLE), counter, {}, cells.messages.append,
+            )
+
+    assert refused.value.code == "mall_loan_scope_unverified"
+    details = refused.value.details
+    assert details["counter"] == counter
+    assert details["group"] == loan.live_group
+    assert details["scope_refusal"] == {
+        "reason": "invalid_readback",
+        "error_type": "JSONDecodeError",
+        "readback": {
+            "across_networks": False,
+            "returned_chars": len(reply),
+            "stripped_chars": len(reply.strip()),
+            "shape": shape,
+            "parser_offset": offset,
+            "decoded_sha256": hashlib.sha256(reply.encode()).hexdigest(),
+        },
+    }
+    assert "private-" not in json.dumps(details)
+    assert "private-" not in str(refused.value)
+    assert "scope_recheck" not in details
+    assert len(calls) == 1
+    assert not cells.moves and not cells.messages
+
+
+@pytest.mark.lua
+def test_malformed_loan_readback_stops_an_existing_counter_recheck(cells):
+    calls = []
+    cells.world.pole.machine.products_finished = 41
+
+    def command(payload):
+        calls.append(payload)
+        return cells.client.command(payload) if len(calls) == 1 else '{"tick":'
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refused:
+        builder._scoped_loan_inventory(
+            SimpleNamespace(command=command), SURFACE, FORCE, cells.pole, 40, [CABLE],
+            recheck_on_progress=cells.messages.append,
+        )
+
+    details = refused.value.details
+    assert details["scope_refusal"]["reason"] == "craft_counter_changed"
+    assert details["scope_refusal"]["products_finished"] == 41
+    assert details["scope_recheck"]["reason"] == "invalid_readback"
+    assert details["scope_recheck"]["readback"]["shape"] == "json_like"
+    assert len(calls) == 2
+    assert "p.unit_number~=12" in calls[1]
+    assert not cells.moves and not cells.messages
+
+
+def test_scoped_readback_reports_probe_mode_for_strict_json_rejection():
+    cell = live_base.LoanCellIdentity((1, 2), (2, 2), (2, 3), "assembling-machine-1", POLE, "group", 10, 11)
+    client = SimpleNamespace(command=lambda _: '{"tick":1,"tick":2}')
+    with pytest.raises(live_base.MalformedLoanCellReadback) as refused:
+        live_base.observe_loan_cell(client, SURFACE, FORCE, cell, 40, [CABLE], across_networks=True)
+    assert refused.value.receipt["error_type"] == "ValueError"
+    assert refused.value.receipt["readback"]["parser_offset"] is None
+    assert refused.value.receipt["readback"]["across_networks"] is True
+
+
+def test_scoped_readback_retains_same_reply_size_for_partial_json(cells):
+    cells.world.game.tick = 605535
+    loan = cells.pole
+    counter = 40
+    sizes = {}
+
+    def command(payload):
+        native = cells.client.command(payload)
+        marker, size, body = native.split(":", 2)
+        assert marker == "loan-json"
+        assert int(size) == len(body.encode())
+        sizes.update(emitted=int(size), received=len(body[:-8].encode()))
+        return f"{marker}:{size}:{body[:-8]}\n"
+
+    with pytest.raises(builder.ProductionPrerequisiteDeferred) as refused:
+        builder._scoped_loan_inventory(
+            SimpleNamespace(command=command), SURFACE, FORCE, loan, counter, [CABLE],
+        )
+
+    readback = refused.value.details["scope_refusal"]["readback"]
+    assert readback["emitted_json_bytes"] == sizes["emitted"]
+    assert readback["received_json_bytes"] == sizes["received"]
+    assert readback["emitted_json_bytes"] > readback["received_json_bytes"]
+    assert "scope_recheck" not in refused.value.details
+
+
+@pytest.mark.lua
+def test_loan_yield_requires_the_original_unstarted_counter(cells, monkeypatch):
+    monkeypatch.setattr(builder, "_session_lever", lambda _: True)
+    loan = replace(cells.pole, step_baseline_finished=40)
+    cells.world.pole.machine.products_finished = 41
+    reads = []
+
+    def command(payload):
+        reads.append(payload)
+        return cells.client.command(payload)
+
+    assert not builder._loan_yield_verified(SimpleNamespace(command=command), SURFACE, FORCE, loan, CABLE)
+    assert len(reads) == 1
+    assert not cells.moves
+
+
+@pytest.mark.lua
+@pytest.mark.parametrize("counter_in_move", [41, 42])
+def test_starved_loan_moves_only_at_fresh_counter(cells, counter_in_move):
+    loan = replace(cells.pole, step_baseline_finished=36, step_required_crafts=8)
+    cells.world.pole.machine.products_finished = 41
+    cells.world.advanced.output.insert(cells.lua.table_from({"name": CABLE, "count": 7}))
+    calls = []
+
+    def command(payload):
+        if "loan input transfer rollback failed" in payload:
+            calls.append(payload)
+            cells.world.pole.machine.products_finished = counter_in_move
+        return cells.client.command(payload)
+
+    def reconcile():
+        return builder._reconcile_starved_loan(
+            SimpleNamespace(command=command), SURFACE, FORCE, loan, SimpleNamespace(recipe=POLE),
+            40, {}, cells.messages.append,
+        )
+
+    if counter_in_move == 42:
+        with pytest.raises(builder.ProductionPrerequisiteDeferred) as refused:
+            reconcile()
+        assert refused.value.details["inputs"][CABLE]["reason"] == "transfer_receipt_unverified"
+        assert cells.world.pole.chest.get_item_count(CABLE) == 0
+    else:
+        assert reconcile() is None
+        assert cells.world.pole.chest.get_item_count(CABLE) == 2
+    assert len(calls) == 1
 
 
 @pytest.mark.lua

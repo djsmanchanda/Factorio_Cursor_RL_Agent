@@ -14,6 +14,7 @@ from orchestrator.checkpoint_restart_state import (
     _validate_research_labs, export_restart_state, import_restart_state, sidecar_registry,
 )
 from orchestrator.material_reservations import MaterialReservationLedger, plan_material_bill
+from orchestrator.operation_invocations import plan_sha256
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import DIRECTION_VECTORS
@@ -314,6 +315,7 @@ def test_sequential_grid_commission_restart_and_incremental_funding(monkeypatch,
 
     monkeypatch.setattr(live_base, "find_clear_areas", find_sites)
     installed, pending, bills = {}, {}, []
+    submitted_hashes, waits = [], []
     power_failed = None
     funded = False
 
@@ -342,13 +344,15 @@ def test_sequential_grid_commission_restart_and_incremental_funding(monkeypatch,
         if not funded:
             raise MaterialShortage("grid", bill, {})
         bills.append(bill)
+        submitted_hashes.append(plan_sha256(plan))
         for a in actions(plan):
             key = a["entity"], point(a)
             assert key not in installed and key not in pending
             pending[key] = a
         return {"ok": True, "tick": 120, "failed_placements": 0, "recipe_failures": 0}
 
-    def await_placement(_c, _s, _f, placements, _emit, **_kwargs):
+    def await_placement(_c, _s, _f, placements, _emit, **scope):
+        waits.append(scope)
         if not set(placements) <= installed.keys():
             raise WorkStateSignal("building", code="construction_wait", state="constructing",
                                   classification="intended_difficulty")
@@ -417,6 +421,10 @@ def test_sequential_grid_commission_restart_and_incremental_funding(monkeypatch,
         with pytest.raises(WorkStateSignal, match="building"):
             ops.build_labs(session, **option["params"])
         proposed = json.loads(path.read_bytes())
+        assert waits[-1]["yield_while_pending"] is True
+        assert waits[-1]["submitted_hash"] == submitted_hashes[-1]
+        assert proposed["packets"][0]["construction_ack"] == plan_sha256(proposed["packets"][0]["plan"])
+        assert not proposed["packets"][0].get("complete")
         _validate_research_labs(path.read_bytes(), dedicated=True)
         proposal = list(actions(proposed["packets"][0]["plan"]))
         assert all(a in proposal for a in prior_plan)
@@ -424,6 +432,11 @@ def test_sequential_grid_commission_restart_and_incremental_funding(monkeypatch,
         assert bills[-1].get("fast-inserter", 0) == (1 if index < 2 else 0)
         assert bills[-1].get("lab", 0) == (1 if index == 0 else 0)
         if index == 1:
+            with pytest.raises(WorkStateSignal, match="building"):
+                ops.build_labs(session, **option["params"])
+            assert len(bills) == 2
+            assert waits[-1].get("submitted_hash") is None
+            assert not waits[-1].get("yield_while_pending")
             restored_output = tmp_path / "restored/script-output"
             src = sidecar_registry(root, episode)
             for role in ("material_reservations", "steel_seed", "steel_district", "bootstrap_work", "oil_transaction"):

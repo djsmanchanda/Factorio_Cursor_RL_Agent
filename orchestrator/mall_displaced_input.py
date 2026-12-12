@@ -74,7 +74,7 @@ def first_step(client, bridge, surface, force, loan, direct, *, counter, referen
         if not group:
             return result('owner_unverified')
         cell = live_base.LoanCellIdentity(loan.machine_position, loan.requester_position, loan.provider_position,
-                                          loan.machine_name, item, group, *loan.proposed_outlet[:2])
+                                          loan.machine_name, item, group, *loan.proposed_outlet[:3])
         reading = live_base.observe_loan_cell(client, surface, force, cell, counter, [item])
         if (not reading or (reading['machine_unit'], reading['requester_unit']) != loan.proposed_outlet[:2]
                 or any(g.startswith('mall-bootstrap:') for g in reading['groups'])):
