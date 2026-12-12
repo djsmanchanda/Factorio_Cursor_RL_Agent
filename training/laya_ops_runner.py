@@ -2606,6 +2606,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.mall_donor_gate_enabled = settings.ops_mall_donor_gate
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
+    session.ops_finish_science_provider = settings.ops_finish_science_provider
     session.provider_cap_before_power_enabled = settings.ops_provider_cap_before_power
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
@@ -2667,6 +2668,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
+            ("ops_finish_science_provider", settings.ops_finish_science_provider),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
@@ -3087,6 +3089,13 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              incremental_lab_feeds=settings.ops_incremental_lab_feeds,
                                              sequential_packs=settings.ops_dedicated_science_sequential_packs,
                                              workfront=settings.ops_science_workfront)
+            if (settings.ops_finish_science_provider and objective and not measurement_only
+                    and research.get("available") and not research["technology"]["target_completed"]):
+                from orchestrator.science_provider_finish import options as provider_options
+                for option in provider_options(session):
+                    menu["options"].append(option)
+                    menu["needs"].append({"need_id": option["need_id"], "condition": "available",
+                                          "options": [option["option_id"]]})
             if (settings.ops_science_feed_capacity and objective and not measurement_only
                     and research.get("available") and not research["technology"]["target_completed"]):
                 from training.laya_research import add_feed_supplements

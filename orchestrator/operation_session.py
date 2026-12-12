@@ -223,6 +223,7 @@ def receipt(operation: str, params: dict, result: object) -> dict:
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs",
                      "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil",
                      "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed", "science_feed_capacity",
+                     "finish_science_provider",
                      "power_bridge", "bootstrap_steam"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
@@ -309,6 +310,7 @@ class DeterministicSession:
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
     ops_dedicated_science_lines = False
     ops_science_feed_capacity = False
+    ops_finish_science_provider = False
     foundation_plate_trunks_enabled = True
     shared_science_feedstocks_enabled = False
     rocket_feed_enabled = False
@@ -537,6 +539,9 @@ class DeterministicSession:
             from orchestrator.dedicated_science import advance_science_input_feed
             from orchestrator.dedicated_science import advance_science_line as scale_production
             dedicated = {"science_input_feed": lambda **params: advance_science_input_feed(self, **params)}
+            if self.ops_finish_science_provider:
+                from orchestrator.science_provider_finish import finish
+                dedicated["finish_science_provider"] = lambda **params: finish(self, **params)
             if self.ops_science_feed_capacity:
                 from orchestrator.science_feed_capacity import advance
                 dedicated["science_feed_capacity"] = lambda **params: advance(self, **params)
@@ -742,7 +747,8 @@ class DeterministicSession:
             record["outcome"] = outcome
             self.invocations.save(record)
         outcome["operation_id"] = record["operation_id"]
-        if operation not in {"raise_stock_gate", "reconcile_mall_loan", "platform_starter_launch", "platform_collector"}:
+        if operation not in {"raise_stock_gate", "reconcile_mall_loan", "finish_science_provider",
+                             "platform_starter_launch", "platform_collector"}:
             self._last_run_read_only = not outcome.get("ok") and not record.get("submissions")
             try:
                 self._maintain_mall()
