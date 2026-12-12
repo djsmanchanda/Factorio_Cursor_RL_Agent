@@ -516,6 +516,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   a loan. A blocked in-flight batch stays owned. Compare observed refusals,
   use of alternate halves, first provider delivery and downstream progress,
   not merely the count of completed crafts or total network stock.
+- `ops-mall-donor-gate`: against `ops-sustained-grid-deficit`, retain the
+  verified original stop condition of a standing, non-anchor machine across
+  a temporary loan. The requester tag references the episode's acknowledged
+  guarded borrow, not a target inferred from a sibling. A current bill-backed
+  target takes precedence. Compare gate readbacks, idle overproduction and
+  legitimate shortfalls, then plastic delivery, pack consumption and MP4.
+  Legacy loans do not acquire a guessed condition.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed

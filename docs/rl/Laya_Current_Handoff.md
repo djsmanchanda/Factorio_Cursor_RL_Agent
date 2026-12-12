@@ -2,6 +2,32 @@
 
 # Laya current evidence index
 
+## 2026-12-12 06:20 IST — supplemental copper belt installed; two separate mall faults
+
+Belt, circuit, owner and feed pilots: 16/16 completed stalls, retained physical
+saves and released jobs. Strict final C6, no earned C7–C9 or MP4. A later
+bridge server legitimately reused one released belt port. Feed 99607 funded
+108 belts + four underground endpoints at tick 902961; installation verified
+932750, after the control endpoint 835032. Four cable machines had accumulated
+1,887 crafts but zero were working at that check. Do not equate installation
+with relief, or compare unpaired endpoints as a treatment win.
+
+The GUI terminal save showed the left belt provider was full (4,600 belts
+plus two other occupied slots), its output hand still holding an old belt.
+The other half had 48 free slots. In 32/33 earlier runs (frontier, lab,
+power, GUI), at least one of the belt and engine donors lost its logistic
+condition after lending. The engine donor and the two belt halves had distinct
+inherited limits; no item-wide cap reconstructs them. Test the verified
+per-loan fallback separately from the outlet preflight.
+
+`laya-miniship-2126-mp4-mini-{bridge,outlet}-4-20261212`: 99605/99607 paired
+6× C6, 600k/2700s, same sustained-deficit control. Bridge `971379e6` opened
+05:56 (07:55/08:00+25s); outlet `b450231b` opened 06:11 (08:15/08:20+25s).
+At 06:20, bridge two stalled/two running; outlet two running/two queued.
+Outlet 99607's first 39 retained reads reported room after the held stack,
+not 39 avoided failures. See the local MP4-first handoff for the pilots and
+deadlines. No changes to defaults, production, active freezes or controllers.
+
 ## 2026-12-12 05:41 IST — Miniship visual run closed; four fresh paired diagnostics
 
 The 6× GUI job on `604da225` (99607) stopped after 404 decisions. The final

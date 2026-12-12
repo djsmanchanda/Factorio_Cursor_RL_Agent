@@ -344,6 +344,7 @@ class DeterministicSession:
     chemical_source_power_enabled = False
     science_belt_budget_enabled = False
     mall_outlet_clearance_enabled = False
+    mall_donor_gate_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False

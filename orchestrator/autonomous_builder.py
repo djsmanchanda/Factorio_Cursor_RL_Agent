@@ -288,6 +288,7 @@ _FAST_LOAN_POLL_ENABLED = False
 _QUAD_MALL_PACKING_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
 _MALL_OUTLET_CLEARANCE_ENABLED = False
+_MALL_DONOR_GATE_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
 _EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED = False
@@ -322,6 +323,7 @@ _SESSION_LEVER_GLOBALS = {
     "reconcile_superseded_pipe_claim": "_RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED",
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
     "mall_outlet_clearance": "_MALL_OUTLET_CLEARANCE_ENABLED",
+    "mall_donor_gate": "_MALL_DONOR_GATE_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
     "power_shortfall_unlocks_power_district": "_POWER_SHORTFALL_UNLOCKS_POWER_DISTRICT_ENABLED",
@@ -8453,6 +8455,16 @@ def _bootstrap_loan_persisted_step(
     )
 
 
+def _captured_donor_gate(bridge, surface, force, loan):
+    from orchestrator.mall_donor_gate import original_limit
+
+    captured = original_limit(bridge, surface, force, loan)
+    if captured is None:
+        raise _loan_stock_blocker(loan, surface, force, "mall_donor_gate_unverified",
+                                  "no acknowledged donor condition matches this loan")
+    return captured
+
+
 def _restore_bootstrap_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     loan: MallBootstrapLoan, emit: Callable[[str], None], *, reason: str,
@@ -8465,7 +8477,15 @@ def _restore_bootstrap_loan(
         emit(f"  MALL BOOTSTRAP LOAN NOT STARTED: {loan.target_item} on {loan.original_recipe} at "
              f"{loan.machine_position} -- {reason}; the donor cell is unchanged")
         return
-    guard_identity = _session_lever("loan_input_recovery") and hasattr(client, "command")
+    key = (surface, force, loan.original_recipe)
+    restore_gate = _MALL_STOCK_GATE_FLOORS.get(key)
+    if loan.donor_receipt:
+        captured = _captured_donor_gate(bridge, surface, force, loan)
+        restore_gate = max(restore_gate if restore_gate is not None else captured,
+                           _RAISED_STOCK_GATE_FLOORS.get(key, 0))
+        emit(f"  MALL DONOR GATE: {loan.original_recipe} unit {loan.machine_unit} "
+             f"original <{captured}, restoring <{restore_gate} from {loan.donor_receipt}")
+    guard_identity = bool(loan.donor_receipt) or (_session_lever("loan_input_recovery") and hasattr(client, "command"))
     if guard_identity:
         _require_loan_executor(client, surface, force, loan)
         if not loan.machine_unit or not loan.requester_unit:
@@ -8512,9 +8532,7 @@ def _restore_bootstrap_loan(
             (surface, force, loan.original_recipe),
         ),
         provider_fill_chest=shared_provider,
-        stock_gate_target=_MALL_STOCK_GATE_FLOORS.get(
-            (surface, force, loan.original_recipe),
-        ),
+        stock_gate_target=restore_gate,
         chest_gate_target=(packed_quad_chest_cap(loan.original_recipe) if packed
                            else _feedstock_chest_cap(loan.original_recipe)),
         retain_loan_tag=hasattr(client, "command"),
@@ -8546,6 +8564,13 @@ def _restore_bootstrap_loan(
         client, bridge, surface, plan,
         f"restore_bootstrap_loan_{loan.target_item}", emit,
     )
+    if loan.donor_receipt:
+        from orchestrator.mall_donor_gate import restored
+
+        if not restored(client, surface, force, loan, machine, restore_gate):
+            raise _loan_stock_blocker(loan, surface, force, "mall_donor_gate_unverified",
+                                      "restored donor condition not confirmed; retaining loan marker")
+        emit(f"  MALL DONOR GATE VERIFIED: {loan.original_recipe} unit {loan.machine_unit} <{restore_gate}")
     if hasattr(client, "command"):
         acknowledgement = release_bootstrap_loan_plan(
             loan, acknowledge=True, restore_recipe=loan.original_recipe, guard_identity=guard_identity,
@@ -9357,6 +9382,9 @@ def _advance_bootstrap_loan(
         _restore_bootstrap_loan(client, bridge, surface, force, loan, emit,
                                 reason="finish pending WIP recovery", reference_point=reference_point)
         return f"released {loan.target_item} cell after WIP recovery"
+    if loan.donor_receipt:
+        # A tag alone cannot carry the borrowed machine's condition onto a replacement.
+        _captured_donor_gate(bridge, surface, force, loan)
     # A managed persistent source points at a provider chest, not at an
     # immutable machine. Once that cell is borrowed for another recipe the
     # pointer is stale; leaving it cached makes later pole/assembler loans
@@ -9866,6 +9894,17 @@ def _advance_bootstrap_loan(
                     "machine_position": list(loan.machine_position),
                 },
             )
+        donor_guard = None
+        if (loan.proposed and _session_lever("mall_donor_gate") and loan.original_recipe != loan.target_item
+                and loan.original_recipe not in _MALL_RECIPE_ANCHORS
+                and (surface, force, loan.original_recipe) not in _MALL_STOCK_GATE_FLOORS):
+            from orchestrator.mall_donor_gate import bind_donor
+
+            try:
+                loan, donor_guard = bind_donor(client, bridge, surface, force, loan, reference_point,
+                                               _MALL_RECIPE_ANCHORS)
+            except (OSError, ValueError, RuntimeError) as error:
+                raise _loan_stock_blocker(loan, surface, force, "mall_donor_gate_unverified", str(error)) from error
         plan = bootstrap_loan_plan(
             loan, step, baseline_finished=products_finished,
             minimum_crafts=(
@@ -9877,6 +9916,12 @@ def _advance_bootstrap_loan(
             ),
         )
         plan["surface"], plan["force"] = surface, force
+        if donor_guard is not None:
+            _require_loan_executor(client, surface, force, loan)
+            actions = plan["phases"][0]["actions"]
+            if actions[0]["entity"] == "requester-chest":
+                actions[0], actions[1] = actions[1], actions[0]
+            actions[0]["configuration_preconditions"] = donor_guard
         if retarget_guard is not None:
             _require_loan_executor(client, surface, force, loan)
             machine = plan["phases"][0]["actions"][0]
@@ -9886,7 +9931,7 @@ def _advance_bootstrap_loan(
         try:
             _submit(client, bridge, surface, plan, f"bootstrap_loan_{loan.target_item}", emit)
         except StuckError as error:
-            if retarget_guard is None or "configuration_precondition_failed" not in str(error):
+            if (retarget_guard is None and donor_guard is None) or "configuration_precondition_failed" not in str(error):
                 raise
             raise _loan_stock_blocker(
                 loan, surface, force, "mall_loan_scope_unverified", "recipe or requester changed before feeder dispatch",
