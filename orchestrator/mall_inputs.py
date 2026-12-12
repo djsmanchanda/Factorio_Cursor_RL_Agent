@@ -19,6 +19,11 @@ local function trace_slots()
   local rows,slots,queue,queued,products={},{},{},{},{}
   local out={machines=rows,limited=false}
   local raw={}
+  local function issue(stage,id)
+    out.limited=true
+    out.issue_count=(out.issue_count or 0)+1
+    out.first_issue=out.first_issue or {stage=stage,unit=id}
+  end
   local function enqueue(id)
     if not queued[id] then
       if #queue>=96 then out.limited=true; return end
@@ -26,11 +31,22 @@ local function trace_slots()
     end
   end
   for _,q in ipairs(request.mall) do slots[q.unit]=q; enqueue(q.unit) end
-  for id,v in pairs(candidates) do
-    for _,product in pairs(v.recipe.products) do
+  local function index_products(id,v)
+    -- Factorio 2.1 wraps the previous furnace recipe and quality together.
+    -- Its name field is the prototype. Keep this hint out of current production.
+    local recipe=v.recipe
+    if not v.current and type(recipe.name)~='string' then recipe=recipe.name end
+    if not recipe or not recipe.products then return false end
+    v.recipe=recipe
+    for _,product in pairs(recipe.products) do
       local list=products[product.name] or {}
       list[#list+1]=id; products[product.name]=list
     end
+    return true
+  end
+  for id,v in pairs(candidates) do
+    local ok,indexed=pcall(index_products,id,v)
+    if not ok or not indexed then issue('products',id) end
   end
   local function check_requester(c,part)
     local point=c.get_logistic_point(defines.logistic_member_index.logistic_container)
@@ -67,12 +83,39 @@ local function trace_slots()
       part.requested=requested
     end
   end
+  local function read_control(e)
+    local b=e.get_control_behavior()
+    if not b then return end
+    local gate={circuit=b.circuit_enable_disable}
+    if not b.connect_to_logistic_network then return gate end
+    local condition=b.logistic_condition
+    local c=condition and (condition.condition or condition)
+    local sig=c and c.first_signal
+    if not sig or not sig.name or (sig.type and sig.type~='item')
+        or (sig.quality and sig.quality~='normal') or c.second_signal
+        or not c.constant or not c.comparator then return gate end
+    gate.signal=sig.name
+    gate.comparator=c.comparator
+    gate.constant=c.constant
+    gate.fulfilled=condition.fulfilled
+    local net=s.find_logistic_network_by_position(e.position,f)
+    gate.covered=net~=nil
+    if net then
+      gate.network=tostring(net.network_id)
+      gate.stock=net.get_item_count(sig.name)
+    end
+    return gate
+  end
   local function inspect(id)
     local v,q=candidates[id],slots[id]
     if not v or (q and (not v.current or v.recipe.name~=q.recipe)) then return end
     local e,r=v.entity,v.recipe
     local row={unit=id,recipe=r.name,status=names[e.status],position=e.position,
                current=v.current,missing={},outputs={}}
+    if row.status=='disabled_by_control_behavior' and e.type=='assembling-machine' then
+      local ok,gate=pcall(read_control,e)
+      if ok then row.control=gate else issue('control',id) end
+    end
     local arm,chest
     for _,a in pairs(s.find_entities_filtered{position=e.position,radius=4,type='inserter',force=f}) do
       if not a.to_be_deconstructed() then
@@ -147,10 +190,11 @@ local function trace_slots()
   while index<=#queue do
     local id=queue[index]; index=index+1
     local ok,row=pcall(inspect,id)
-    if ok and row then rows[tostring(id)]=row end
+    if not ok then issue('machine',id)
+    elseif row then rows[tostring(id)]=row end
   end
   -- A drill target is evidence about extraction, not a proved belt link.
-  if next(raw) then
+  local function survey_drills()
     local drills=s.find_entities_filtered{type='mining-drill',force=f,limit=129}
     if #drills>128 then out.limited=true end
     out.extraction={}
@@ -165,10 +209,12 @@ local function trace_slots()
       end
     end
   end
+  if next(raw) and not pcall(survey_drills) then issue('extraction') end
   return out
 end
 local ok,trace=pcall(trace_slots)
-if ok then result.mall=trace end
+if ok then result.mall=trace
+else result.mall={unavailable=true,limited=true,issue_count=1,first_issue={stage='survey'}} end
 """
 
 _STARVED = {"item_ingredient_shortage", "no_ingredients", "fluid_ingredient_shortage", "no_input_fluid"}
@@ -204,6 +250,23 @@ def _delivery(row, part):
     return None
 
 
+def _control_note(row):
+    gate = row.get("control") or {}
+    notes = []
+    if gate.get("signal"):
+        condition = f"{gate['signal']} {gate['comparator']} {gate['constant']}"
+        if gate.get("covered") is False:
+            condition += ", machine outside logistics"
+        elif "stock" in gate:
+            condition += f", stock {gate['stock']} on network {gate['network']}"
+        if isinstance(gate.get("fulfilled"), bool):
+            condition += ", condition met" if gate["fulfilled"] else ", condition unmet"
+        notes.append(condition)
+    if gate.get("circuit"):
+        notes.append("circuit control enabled")
+    return ", ".join(notes)
+
+
 def _paths(rows, extraction, unit, trail=()):
     if unit in trail:
         yield f"cycle at #{unit}"
@@ -220,7 +283,8 @@ def _paths(rows, extraction, unit, trail=()):
         name += " (previous recipe)"
     status = row.get("status", "unknown")
     if status not in _STARVED:
-        yield f"{name} ({status.replace('_', ' ')})"
+        detail = ", ".join(filter(None, (status.replace("_", " "), _control_note(row))))
+        yield f"{name} ({detail})"
         return
     if not row.get("missing") or row.get("partial"):
         yield f"{name} (input unknown)"
@@ -303,17 +367,22 @@ def diagnose(sample, cells, loans):
             limited = True
             paths[8] = "additional paths omitted"
         slots.append({"unit": unit, "recipe": recipe, "order": order, "status": state,
-                      "position": cell.get("position"), "paths": paths})
+                      "position": cell.get("position"), "paths": paths, "control_note": _control_note(row)})
     unknown = sum(s["status"] == "unknown" for s in slots)
     return {"tick": (sample or {}).get("tick"), "slots": slots, "machines": rows,
             "limited": limited, "extraction": extraction, "unknown": unknown, "starved": sum(bool(s["paths"]) for s in slots),
-            "available": cells is not None and (not cells or bool(trace))}
+            "issue_count": trace.get("issue_count", 0), "first_issue": trace.get("first_issue"),
+            "available": cells is not None and (not cells or (bool(trace) and not trace.get("unavailable")))}
 
 
 def summary(trace):
     """Bound the runner log. Full per-slot branches remain in the decision record."""
     paths = [(f"{s['order']} via " if s["order"] and s["order"] != s["recipe"] else "") + s["paths"][0]
              for s in trace["slots"] if s["paths"]]
-    if paths:
-        return f"MALL INPUTS t{trace['tick']} ({len(paths)} waiting) " + " | ".join(paths[:3])
+    if paths or trace.get("first_issue"):
+        parts = paths[:3]
+        if issue := trace.get("first_issue"):
+            unit = f" #{issue['unit']}" if issue.get("unit") else ""
+            parts.append(f"{trace['issue_count']} read errors, first at {issue['stage']}{unit}")
+        return f"MALL INPUTS t{trace['tick']} ({len(paths)} known waits) " + " | ".join(parts)
     return None

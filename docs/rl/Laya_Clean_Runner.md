@@ -754,7 +754,12 @@ the `MALL INPUTS` line. The latest survey is in `latest-status.json` under
 `mall_inputs`. Each decision keeps the same structure at
 `state.observation_digest.mall_economics.slots.input_trace`. Look up a unit
 in `machines` for individual ingredient counts, supplier IDs and output arms.
-Older freezes have no trace.
+Disabled assemblers report simple logistic conditions, whether each condition
+is met and the stock on the machine's network when available. The provider
+can be covered while the machine itself is outside logistic range. Read errors
+mark a partial survey and record `issue_count` and `first_issue` with the
+affected stage and unit when known. Older freezes can omit these fields or
+the entire trace.
 
 A snapshot identifies candidate sources. An observed drill, a previous furnace
 recipe or a working assembler alone cannot prove delivery. Missing readings
