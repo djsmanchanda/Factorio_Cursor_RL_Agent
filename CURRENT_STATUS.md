@@ -1442,3 +1442,7 @@ The construction queue candidate ranks outstanding parts and inputs above ordina
 ## 2026-12-12 15:32 IST — recursive mall input diagnostics
 
 The disposable ops run inspector and journals now trace missing ingredients through requester stock, bot deliveries and possible upstream machines. Mocked Lua traced a splitter through circuits and cable to a copper producer without power. Verified 237 focused tests, 899 fast tests with one skip and a dashboard rendering check. No policy changes or launches. New evidence needs a fresh runner freeze and the updated dashboard.
+
+## 2026-12-12 15:40 IST — fresh C0 mall pilot
+
+Submitted four Miniship jobs at 6× on e6166056, changing only construction priority on two paired seeds. Coordinator and frozen job identities verified, 4/4 queued at opening. No change to existing cohorts, host limits or installed runtime.

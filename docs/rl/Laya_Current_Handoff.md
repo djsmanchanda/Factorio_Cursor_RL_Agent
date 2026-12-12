@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 15:40 IST — C0 mall priority pilot submitted
+
+Miniship launched `laya-miniship-2126-mp4-mall-4-20261212` at 15:39:42 IST.
+The [opening check](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/mall-pilot/opening-1797070223.json) verified the coordinator and all four queued jobs.
+Both arms pin `e6166056`, with mall input traces and expansion checks.
+Only `ops_construction_queue` differs from the rate frontier control.
+Fresh C0 seeds 99605 and 99607 use 6× with 1,200,000 ticks or 7,200 seconds
+per job, scheduler cutoff 20:15 IST. Compare completion of partially filled
+construction orders, precursor crafts and lab SPS within paired windows.
+No admission or native trace was observed at opening. No adoption.
+
 ## 2026-12-12 14:42 IST — fresh C0 spectator closed
 
 Seed 99605 on `379e98d1` stalled after 198 decisions. Strict C1 was earned
