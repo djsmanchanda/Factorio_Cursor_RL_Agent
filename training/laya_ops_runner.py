@@ -2627,6 +2627,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steel_demand_unlocks_promotion_enabled = settings.ops_steel_demand_unlocks_promotion
     session.expandable_mall_grid_enabled = settings.ops_expandable_mall_grid
     session.release_placed_mall_bill_enabled = settings.ops_release_placed_mall_bill
+    session.paid_mall_hardware_enabled = settings.ops_paid_mall_hardware and settings.ops_release_placed_mall_bill
     session.dependency_depth_reservations_enabled = settings.ops_dependency_depth_reservations
     session.per_packet_oil_precheck_enabled = settings.ops_per_packet_oil_precheck
     session.unbounded_post_plastic_extraction_enabled = settings.ops_unbounded_post_plastic_extraction
@@ -2698,6 +2699,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
             ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),
+            ("ops_paid_mall_hardware", settings.ops_paid_mall_hardware),
             ("ops_dependency_depth_reservations", settings.ops_dependency_depth_reservations),
             ("ops_per_packet_oil_precheck", settings.ops_per_packet_oil_precheck),
             ("ops_unbounded_post_plastic_extraction", settings.ops_unbounded_post_plastic_extraction),

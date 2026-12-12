@@ -1385,3 +1385,11 @@ requires a fresh disposable runner. No adoption.
 Offline checks reject an altered intake, missing trunk, insufficient ore or
 occupied budget without moving the branch. No delivery credit or adoption;
 requires a fresh disposable Python runner.
+
+## 2026-12-12 08:48 IST — read back the assembler paid for by a paired cell
+
+`ops-paid-mall-hardware` is off by default. DISCHARGE replay: 17/17
+reproduced gear refusals, eight projected passes without reducing another
+hold under assumed AM1 installation. Pending ghosts retain their bill;
+first-craft stock stays reserved. No new run, deployment or adoption.
+A fresh authorized disposable Python runner is required to test it.

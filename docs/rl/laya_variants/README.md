@@ -555,6 +555,13 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   craft. Only `ops_chemical_source_power` differs. Check installed power at
   the plastic discharge arm, delivered input, blue consumption and earned MP4;
   an unexposed chemical treatment cannot test the physical hypothesis.
+- `ops-paid-mall-hardware` against `ops-observe-feed-chemical-power`:
+  deterministic paired-cell upkeep. When the assembler tier differs from
+  today's catalog, match the unique paid submission to this episode, owner,
+  sequence, half and hardware bill. Only installed hardware can be released;
+  pending ghosts and the first-craft reserve stay held. Compare the next
+  funded packet and displaced holds, not just the released count. Require
+  actual provider stock and lab progress at equal native tick cutoffs.
 - `ops-science-feed-reprice` against `ops-observe-science-feed`: after a
   verified supplement, a larger committed science draw can expose a separate
   `reprice_science_feed` choice for the same consumer. Require the exact

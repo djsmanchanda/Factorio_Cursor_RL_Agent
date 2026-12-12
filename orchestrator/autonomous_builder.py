@@ -11658,7 +11658,7 @@ def _complete_material_producer(item: str, *, client=None, surface=None, line=No
 
 def _release_placed_mall_hardware(
     client: RconClient, surface: str, force: str, ledger: MaterialReservationLedger,
-    project: MaterialProject, reference_point: Point | None, emit: Callable[[str], None],
+    project: MaterialProject, reference_point: Point | None, emit: Callable[[str], None], *, invocations=None,
 ) -> None:
     """release_placed_mall_bill: hand a placed paired half's installed hardware back to the pool.
 
@@ -11673,16 +11673,21 @@ def _release_placed_mall_hardware(
             # Already trimmed to the first-craft reserve: nothing left to read back.
             or all(count <= project.first_craft.get(name, 0) for name, count in project.required.items())):
         return
+    plan = paired_mall_cell_plan(item, reference_point, claim.allocation)
+    if invocations is not None:
+        from orchestrator.mall_construction import paid_hardware_plan
+
+        plan = paid_hardware_plan(invocations, ledger, project, surface, force, plan)
+        if plan is None:
+            return
     try:
-        status = live_base.plan_construction_status(
-            client, surface, force, paired_mall_cell_plan(item, reference_point, claim.allocation),
-        )
+        status = live_base.plan_construction_status(client, surface, force, plan)
     except live_base.TelemetryError:
         return
-    released = ledger.release_placed_hardware(
-        project.project_id, status["installed"], status["remaining"],
-        live_base.transferable_items(client, surface, force),
-    )
+    stock = live_base.transferable_items(client, surface, force)
+    if invocations is not None and ledger.projects.get(project.project_id) is not project:
+        return  # Never apply a readback to a newer allocation or a revised bill.
+    released = ledger.release_placed_hardware(project.project_id, status["installed"], status["remaining"], stock)
     if released:
         emit(
             f"  MATERIAL PROJECT HARDWARE RELEASED: {project.project_id} placed "
@@ -11694,7 +11699,7 @@ def _release_placed_mall_hardware(
 
 def complete_producing_material_projects(
     client: RconClient, surface: str, force: str, emit: Callable[[str], None],
-    *, reference_point: Point | None = None,
+    *, reference_point: Point | None = None, invocations=None,
 ) -> None:
     """Close submitted mall-cell projects whose producer has since run.
 
@@ -11729,7 +11734,8 @@ def complete_producing_material_projects(
             ledger.complete(project.project_id)
             emit(f"  MATERIAL PROJECT CLOSED: {project.project_id} producer has run")
         elif _session_lever("release_placed_mall_bill"):
-            _release_placed_mall_hardware(client, surface, force, ledger, project, reference_point, emit)
+            _release_placed_mall_hardware(client, surface, force, ledger, project, reference_point, emit,
+                                         invocations=invocations)
 
 
 def _ingredient_sources(

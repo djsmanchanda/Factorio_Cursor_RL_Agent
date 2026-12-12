@@ -194,6 +194,7 @@ class Settings:
     # producers before their consumers; ops-per-packet-oil-precheck admits ready oil packets
     # behind the opening spine and reports a short one as packet_blocked.
     ops_release_placed_mall_bill: bool = False
+    ops_paid_mall_hardware: bool = False
     ops_dependency_depth_reservations: bool = False
     ops_per_packet_oil_precheck: bool = False
     # C7-C9 scaling levers (docs/rl/laya_variants/README.md), each one factor:
