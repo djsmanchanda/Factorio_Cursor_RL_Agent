@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 08:16 IST — inspect the wire supply by physical row
+
+`python -m tools.laya_feed_report WORLD` reads the completed disposable
+world without a runner. Spectator terminal t1090131: furnace 5673, four
+wire machines, 0.625 plate/s nominal vs 3.167/s committed and 4/s at full
+speed. All four were output-full at that instant, not input-starved.
+DISCHARGE (`0c90e1c0`) control 99605 and treatment 99607 verified an extra
+1.042/s reservation before the row required 2.542/s more than its original
+furnace. The 1.5/s ledger gap does not establish a belt-flow gap. Neither
+treatment reached chemical siting. No deployment, relaunch or adoption.
+
 ## 2026-12-12 08:03 IST — Miniship pilot endpoints and supply continuity
 
 All eleven Miniship MP4 mini-cohorts (44 jobs, C6 reload at 672420, 6×,

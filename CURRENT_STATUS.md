@@ -1364,3 +1364,10 @@ the other cable machine served a belt. `ops-mall-displaced-input` can first
 make a verified shortfall on the same lender; requester WIP is not free
 stock. All 44 mini jobs released, zero MP4. Candidate tested offline only;
 requires a fresh disposable Python runner. No adoption or mod change.
+
+## 2026-12-12 08:16 IST — distinguish a single smelter from a whole district
+
+`tools.laya_feed_report` traces the dedicated row and checks its terminal
+reservation against earlier feed verifications. The GUI wire row ended
+output-full despite its undersized source. Two DISCHARGE jobs had a 1.5/s
+reservation gap, not measured missing delivery. Offline only; no restart.

@@ -46,6 +46,29 @@ def _deficit(item, row, ingredient, source):
                 pending=bool(feed), acknowledged=bool(feed and feed['ack']))
 
 
+def supplement_budget(row, fact, trunk_rows):
+    """Compare design draws, not measured delivery. Never count another consumer's branch."""
+    plate, item = fact['ingredient'], fact['item']
+    port = trunk_rows.get(plate, {}).get('consumer_ports', {}).get(item)
+    feed = row.get('supplemental_input')
+    if not feed:
+        state = 'allocated_only' if port else 'absent'
+    elif not port or feed['ingredient'] != plate or feed['source'][:3] != port['port']:
+        state = 'unbound'
+    else:
+        state = 'acknowledged' if feed['ack'] else 'draft'
+    # The join may not reach every consumer. Keep the allocatable shortfall
+    # separate from any remainder no increase at this port could cover.
+    rate = port['rate'] if state == 'acknowledged' else (0.0 if state == 'absent' else None)
+
+    def gap(required):
+        return None if rate is None else max(0.0, required - rate)
+
+    return dict(state=state, port=port['port'] if port else None, bound_per_s=rate,
+                allocation_gap_per_s=gap(fact['supplement_per_s']),
+                design_gap_per_s=gap(fact['required_input_per_s'] - fact['source_ceiling_per_s']))
+
+
 def _bindings(session):
     from orchestrator.science_feed_selection import _inlets
 
