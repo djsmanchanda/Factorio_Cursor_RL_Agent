@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 15:47 IST — 20 additional C0 mall trials
+
+Miniship launched `laya-miniship-2126-mp4-mall-20-20261212` at 15:47:11 IST.
+The [opening check](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/mall-20/opening-1797070634.json) verified all 20 jobs
+queued under normal host admission. Seeds 99608–99617 each have a control and
+a construction queue arm. The cohorts share code, source, mods, settings
+and job budgets, with 12 distinct matched seeds overall. Keep all planned
+outcomes by cohort. The added cohort has a 2026-12-13 06:00 IST cutoff.
+Pilot control 99607 recorded six slots, four waiting and zero unknown at
+tick 291862. No treatment conclusion or adoption.
+
 ## 2026-12-12 15:40 IST — C0 mall priority pilot submitted
 
 Miniship launched `laya-miniship-2126-mp4-mall-4-20261212` at 15:39:42 IST.
