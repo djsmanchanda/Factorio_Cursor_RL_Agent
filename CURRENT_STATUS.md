@@ -1393,3 +1393,10 @@ reproduced gear refusals, eight projected passes without reducing another
 hold under assumed AM1 installation. Pending ghosts retain their bill;
 first-craft stock stays reserved. No new run, deployment or adoption.
 A fresh authorized disposable Python runner is required to test it.
+
+## 2026-12-12 08:56 IST — same-tick power bridge identity
+
+`ops-power-bridge-pairs` ties the targeted inserter and its assembler to
+one pole by native network and checks dead flow separately. Synthetic
+joins on 31 TAP menus, not installed power. Opt-in, no adoption or live
+change; a new disposable runner is required.

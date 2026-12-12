@@ -253,10 +253,12 @@ def capacity_observations(client, surface, force, states):
     return observations
 
 
-def production_survey(read_observation, surface, force, items, *, remote_power=False, bridge_targets=()):
+def production_survey(read_observation, surface, force, items, *, remote_power=False, bridge_targets=(),
+                      bridge_arms=()):
     """Read machines, their native inserter targets and network flows at one tick."""
     payload = live_base.lua_string(json.dumps({"surface": surface, "force": force, "items": sorted(items),
-                                              "remote_power": remote_power, "bridge_targets": list(bridge_targets)}))
+                                              "remote_power": remote_power, "bridge_targets": list(bridge_targets),
+                                              "bridge_arms": list(bridge_arms)}))
     lua = f"local request=helpers.json_to_table({payload});\n" + """
 local s=assert(game.surfaces[request.surface])
 local f=assert(game.forces[request.force])
@@ -348,6 +350,23 @@ local function linked_entity(e, item, belt_position)
   end
   return row
 end
+-- Only inspect the actual inserter targets of already surveyed machines.
+-- Never infer a shared connection from distance or a flow/network ID collision.
+local function bridge_pair(e,i,row,feeds,drains)
+  if not row.current_recipe or e.type~='assembling-machine' or feeds==drains then return end
+  for _,pos in ipairs(request.bridge_arms) do
+    if i.position.x==pos[1] and i.position.y==pos[2] and not i.to_be_deconstructed() then
+      local arm_ok,arm_grid=pcall(grid,i)
+      local machine_ok,machine_grid=pcall(grid,e)
+      table.insert(result.bridge_pairs,{arm=i.unit_number,arm_position=pos,arm_status=names[i.status],
+        arm_grid=arm_ok and arm_grid or nil,arm_network=i.electric_network_id,role=feeds and 'input' or 'output',
+        machine=e.unit_number,machine_position={e.position.x,e.position.y},item=row.item,status=row.status,
+        grid=machine_ok and machine_grid or nil,network_id=e.electric_network_id,crafts=row.crafts})
+      return
+    end
+  end
+end
+if next(request.bridge_arms) then result.bridge_pairs={} end
 for _,e in pairs(s.find_entities_filtered{type={'assembling-machine','furnace'},force=f}) do
   local current=e.get_recipe()
   local recipe=current or (e.type=='furnace' and e.previous_recipe)
@@ -371,6 +390,7 @@ for _,e in pairs(s.find_entities_filtered{type={'assembling-machine','furnace'},
     for _,i in pairs(s.find_entities_filtered{position=e.position,radius=4,type='inserter',force=f}) do
       local feeds,drains=i.drop_target==e,i.pickup_target==e
       if feeds or drains then
+        if result.bridge_pairs then bridge_pair(e,i,row,feeds,drains) end
         local h=i.held_stack
         row.inserters[tostring(i.unit_number)]={unit=i.unit_number,position=i.position,
           status=names[i.status],grid=grid_id(i),role=drains and 'output' or 'input',
