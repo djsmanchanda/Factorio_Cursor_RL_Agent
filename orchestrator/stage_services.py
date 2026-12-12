@@ -202,6 +202,7 @@ def _diagnose_machines(
     client: RconClient, surface: str, positions: list[Point], emit: Callable[[str], None],
     *, grace_seconds: float = _STUCK_GRACE_SECONDS, poll_seconds: float = 2.0,
     bridge: GameBridge | None = None, force: str = "player",
+    confirm_initial_full_output: Callable[[list[Point]], bool] | None = None,
 ) -> list[tuple[Point, str]]:
     """Poll each machine until every one is demonstrably alive or `grace_seconds`
     elapses. Returns the ones still stuck, each with its actual reason.
@@ -231,6 +232,9 @@ def _diagnose_machines(
     machine with no pole covering it gets a pole chain run out to it, which is
     the whole of that fault's fix. Repairing beats reporting because a defect
     left in place keeps costing throughput for the rest of the run.
+
+    A caller can accept a fully backed-up line on the initial sample when it
+    independently verifies the recipe and served stock at its planned outlet.
     """
     effective_grace = scaled_wait_seconds(
         grace_seconds, fast_seconds=min(grace_seconds, 0.25),
@@ -267,7 +271,14 @@ def _diagnose_machines(
             if statuses.get(tuple(position)) not in _HEALTHY_STATUSES
             and tuple(position) not in progressed
         ]
-        if producing or not stuck or time.monotonic() >= deadline:
+        if producing or not stuck:
+            break
+        if confirm_initial_full_output is not None:
+            if (all(status == "full_output" for _, status in stuck)
+                    and confirm_initial_full_output(positions)):
+                return []
+            confirm_initial_full_output = None
+        if time.monotonic() >= deadline:
             break
         time.sleep(effective_poll)
 

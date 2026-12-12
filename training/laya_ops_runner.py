@@ -409,7 +409,7 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
             need["options"] = [option_id for option_id in need["options"] if option_id not in blocked]
 
 
-def _demand_bills(result: Mapping):
+def _demand_bills(result: Mapping, *, include_standing: bool = False):
     """Material bills reported by a failed operation, including a rejected mall claim."""
     if result.get("ok"):
         return
@@ -426,6 +426,12 @@ def _demand_bills(result: Mapping):
     claim = details.get("slot_claim")
     if isinstance(claim, Mapping) and isinstance(claim.get("required"), Mapping):
         yield claim
+    if include_standing:
+        # A temporary loan may proceed while the permanent replacement needs
+        # hardware. Replenish that hardware without pricing it into the loan.
+        standing = details.get("standing_slot_claim")
+        if isinstance(standing, Mapping) and isinstance(standing.get("required"), Mapping):
+            yield standing
 
 
 def batch_advanced(previous: Mapping[tuple, int], current: Mapping[tuple, int]) -> bool:
@@ -450,7 +456,7 @@ def shortages(results: list[dict], sources: dict | None = None) -> dict[str, int
         latest[_key(r)] = r
     short: Counter = Counter()
     for r in latest.values():
-        for details in _demand_bills(r):
+        for details in _demand_bills(r, include_standing=True):
             available = details.get("available") or {}
             for item, count in (details.get("required") or {}).items():
                 missing = int(count) - int(available.get(item, 0))
@@ -650,7 +656,7 @@ def shortage_levels(results: list[dict]) -> dict[str, int]:
         latest[_key(r)] = r
     levels: dict[str, int] = {}
     for r in latest.values():
-        for details in _demand_bills(r):
+        for details in _demand_bills(r, include_standing=True):
             stock_at = details.get("stock_at", r.get("stock_at"))
             if stock_at is None:
                 continue

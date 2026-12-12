@@ -294,6 +294,30 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
     return None
 
 
+def _growth_on_spine(client, surface, force, district, state, spine):
+    """Return the pending tier and its entities already standing on tiles of an unshared spine placement.
+
+    amend_refinery_delta hands overlapping spine belts to the cutover only when
+    the trunk row exists at growth time. A row allocated later finds the growth
+    packet's own entities (e.g. its End splitter) on the standing-tier spine.
+    """
+    binding = district.pending_refinery_growth if district is not None else None
+    tier = binding["target_tier"] if binding else getattr(district, "refinery_growth_target", None)
+    if not tier:
+        return None, []
+    target = [a for a in actions(generate_managed_refinery_plan(
+        state.recipe, tier, origin_x=state.origin[0], origin_y=state.origin[1],
+        variant=state.variant, vertical_mirror=state.vertical_mirror,
+    )) if a["action_type"] == "place_ghost"]
+    tiles = set().union(*(entity_footprint_tiles(a) for a in spine if a not in target))
+    rivals = [a for a in target if entity_footprint_tiles(a) & tiles]
+    if not rivals:
+        return tier, []
+    keys = [(a["entity"], _position(a)) for a in rivals]
+    states = live_base.construction_entity_states(client, surface, force, keys)
+    return tier, [a for a, key in zip(rivals, keys, strict=True) if states.get(key, "unplaced") != "unplaced"]
+
+
 def _verify_flow(client, surface, force, item, edges):
     """Require the engine's installed neighbors and reject a foreign feed into the published spine."""
     lua = """
@@ -418,6 +442,13 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
     # One continuous spine. Recheck predecessor branches because each lies
     # on the transport path to later allocations.
     spine = _spine(state, row)
+    if build:
+        # The growth owns these tiles until its cutover; a belt ghost there is refused natively.
+        tier, occupied = _growth_on_spine(client, surface, force, district, state, spine)
+        if occupied:
+            _needs_extend(item, consumer, reason="refinery_growth_owns_spine", target_furnaces=tier,
+                          occupants=[{"entity": a["entity"], "position": list(_position(a)),
+                                      "planned_direction": a.get("direction")} for a in occupied])
     if not _install(client, bridge, surface, force, f"foundation_trunk_{item}", spine, emit, build=build):
         return None
     path_points = [tail, *map(_position, spine)]

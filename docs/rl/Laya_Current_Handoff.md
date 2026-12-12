@@ -27,7 +27,7 @@ its original code and interpreter. No adoption.
 ## 2026-12-12 15:47 IST — 20 additional C0 mall trials
 
 Miniship launched `laya-miniship-2126-mp4-mall-20-20261212` at 15:47:11 IST.
-The [opening check](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/mall-20/opening-1797070634.json) verified all 20 jobs
+The [opening check](../../data/laya-orchestration/mp4-sps-20261212/mall-20/opening-1797070634.json) verified all 20 jobs
 queued under normal host admission. Seeds 99608–99617 each have a control and
 a construction queue arm. The cohorts share code, source, mods, settings
 and job budgets, with 12 distinct matched seeds overall. Keep all planned
@@ -38,7 +38,7 @@ tick 291862. No treatment conclusion or adoption.
 ## 2026-12-12 15:40 IST — C0 mall priority pilot submitted
 
 Miniship launched `laya-miniship-2126-mp4-mall-4-20261212` at 15:39:42 IST.
-The [opening check](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/mall-pilot/opening-1797070223.json) verified the coordinator and all four queued jobs.
+The [opening check](../../data/laya-orchestration/mp4-sps-20261212/mall-pilot/opening-1797070223.json) verified the coordinator and all four queued jobs.
 Both arms pin `e6166056`, with mall input traces and expansion checks.
 Only `ops_construction_queue` differs from the rate frontier control.
 Fresh C0 seeds 99605 and 99607 use 6× with 1,200,000 ticks or 7,200 seconds
@@ -51,7 +51,7 @@ No admission or native trace was observed at opening. No adoption.
 Seed 99605 on `379e98d1` stalled after 198 decisions. Strict C1 was earned
 and lost, strict C0 held, proxy C2 reached. No lab or native MP4 progress,
 0 produced and consumed SPS. Cleanup and reservation release are recorded
-in the [fresh closeout](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/fresh/closeout/closeout.md).
+in the [fresh closeout](../../data/laya-orchestration/mp4-sps-20261212/fresh/closeout/closeout.md).
 The late provider chest, plastic and steel dependency cycle is distinct
 from the earlier splitter delay. Offline changes check district completion,
 price ore routes and expose a construction queue candidate. The existing
@@ -61,7 +61,7 @@ SPS cohort retains its own freeze. No viewer restart or adoption.
 
 The requested C6 viewer stop ended view2 after 52 decisions. Its terminal
 save held 618 copper plates in the new passive provider and zero on the
-network. See the [verified replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/provider/receipt.json).
+network. See the [verified replay](../../data/laya-orchestration/mp4-sps-20261212/provider/receipt.json).
 A separate fresh C0 viewer joined at zero decisions, seed 99605 at 3×,
 scheduler deadline 16:45 IST. Both that viewer and SPS-40 remain on
 `379e98d1`. The new pre-removal network check is offline only. A future
@@ -80,7 +80,7 @@ The separate Starship spectator uses the early precursor variant at 3× on
 seed 99605. First viewer failed before runner startup and released its lease.
 The replacement joined in spectator mode with a 16:30 IST scheduler deadline.
 Neither viewer belongs in the matched comparison. See the
-[opening receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/opening-receipt.json).
+[opening receipt](../../data/laya-orchestration/mp4-sps-20261212/opening-receipt.json).
 
 ## 2026-12-12 09:28 IST — Miniship MP4 closed at completed level 3
 
@@ -98,7 +98,7 @@ not a treatment result. All 14 scopes inactive and released. No successor,
 restart, deployment or adoption. The OUTLET controller receipt remains
 absent; its independent matched evidence and cleanup are verified.
 
-[Native and strict readback](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout.json) · [Validated receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout-receipt.json) · [Physical audit](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/all.json)
+[Native and strict readback](../../data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout.json) · [Validated receipt](../../data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout-receipt.json) · [Physical audit](../../data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/all.json)
 
 ## 2026-12-12 09:12 IST — distinguish idle pickups from work between full outputs
 

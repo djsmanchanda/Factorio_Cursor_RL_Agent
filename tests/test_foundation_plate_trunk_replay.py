@@ -11,6 +11,7 @@ from orchestrator import live_base, science_feedstocks
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, REQUIRED_RESERVATION_ROLES
 from orchestrator.checkpoint_milestones import FactorySnapshot, _foundation_ready
 from orchestrator.operation_session import boundary_facts
+from orchestrator.stage_transport import shared_consumer_placements
 from orchestrator.work_state import WorkStateSignal
 from planners.plan_validation import actions, validate_build_plan
 from planners.smelter_block import (
@@ -135,6 +136,38 @@ def test_wave12_gear_tap_uses_standing_capacity_with_bound_growth(world, standin
     assert details["shortfall_rate"] == 8 - standing * .625
 
 
+def test_wave21_trunk_allocated_after_growth_defers_to_its_end_splitter(world):
+    # C6-sequential_packs-s99607: growth placed before the iron row existed, so
+    # its End splitter (120.5, 20.0) stood on the tier-6 spine belt (120.5, 20.5).
+    item = "iron-plate"
+    geometry = {"origin_x": 95., "origin_y": 8., "variant": "basic"}
+    world.foundation(item, (95., 8.), owned=True)
+    state = capacity.committed_refinery(world.ledger.load(item))
+    delta = generate_managed_refinery_extension_plan(item, 6, 12, origin_x=95., origin_y=8., current_variant="basic")
+    _, delta = trunks.amend_refinery_delta(world.bridge, SURFACE, FORCE, state, 12, delta)
+    delta.update(surface=SURFACE, force=FORCE)
+    growth, cutover = split_managed_refinery_extension_plan(delta, item)
+    world.ledger.bind_ordinary_refinery_growth(item, 12)
+    world.sync(growth)
+    assert world.placed[(120.5, 20.)]["entity"] == "splitter"
+    before = len(world.sent)
+    with pytest.raises(WorkStateSignal) as refused:
+        _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    assert refused.value.code == "needs_extend"
+    assert refused.value.details["reason"] == "refinery_growth_owns_spine"
+    assert refused.value.details["target_furnaces"] == 12
+    assert refused.value.details["occupants"] == [
+        {"entity": "splitter", "position": [120.5, 20.], "planned_direction": "east"}]
+    assert len(world.sent) == before
+    world.sync(cutover)
+    plan = generate_managed_refinery_plan(item, 12, **geometry)
+    world.ledger.update_replacement(item, replacement_provider=refinery_interfaces(12, **geometry).provider,
+                                    replacement_furnaces=12, replacement_actions=tuple(actions(plan)))
+    assert _ensure(world, item, "iron-gear-wheel", 2, shared=False)
+    assert world.placed[(120.5, 20.)]["entity"] == "splitter"
+    assert all(trunks._position(a) != (120.5, 20.5) for _, sent in world.sent[before:] for a in actions(sent))
+
+
 def test_wave12_trunk_does_not_restore_belt_retired_by_acknowledged_cutover(world):
     item = "iron-plate"
     geometry = {"origin_x": 95., "origin_y": 8., "variant": "basic"}
@@ -249,12 +282,16 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
     wait_growth = True
     stages = []
     pending_cutover = set()
+    growth_chests = set()
     native_states = live_base.construction_entity_states
 
     def construction_states(*args):
-        return {key: "pending" if key in pending_cutover else value for key, value in native_states(*args).items()}
+        # While growth waits, its new provider is an owned ghost (as in the live wave).
+        pending = pending_cutover | (growth_chests if wait_growth else set())
+        return {key: "pending" if key in pending else value for key, value in native_states(*args).items()}
 
     monkeypatch.setattr(live_base, "construction_entity_states", construction_states)
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_: {})
 
     def submit(*args, **kwargs):
         owner = args[4]
@@ -262,6 +299,8 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
             district = world.ledger.load(item)
             stages.append("grow")
             assert world.placed[district.replacement_provider]["entity"] == "passive-provider-chest"
+            growth_chests.update((a["entity"], trunks._position(a)) for a in actions(args[3])
+                                 if a["entity"] == "passive-provider-chest")
         if owner.startswith("cutover_"):
             assert not wait_growth
             stages.append("cutover")
@@ -275,11 +314,13 @@ def test_smelter_only_reconciles_each_tier_and_never_dispatches_a_mine(world, mo
     monkeypatch.setattr(builder, "_wait_for_ghosts", lambda *_: 1 if wait_growth else 0)
     for previous, tier in ((6, 12), (12, 18), (18, 24)):
         wait_growth = True
+        growth_chests.clear()
         old = world.ledger.load(item)
         with pytest.raises(WorkStateSignal) as waiting:
             builder.build_mining_stage(world.client, world.bridge, SURFACE, FORCE, item, (0, 0),
                                        lambda _: None, expand=True)
         assert waiting.value.code == "refinery_growth_construction_wait"
+        assert waiting.value.details["missing_items"] == {"passive-provider-chest": 1}
         reloaded = world.ledger.load(item)
         assert reloaded.refinery_growth_target == tier
         assert reloaded.replacement_furnaces == previous and reloaded.replacement_provider == old.replacement_provider
@@ -497,6 +538,53 @@ def test_wave12_cutover_keeps_the_service_pole_after_retry(world, monkeypatch, c
     assert len(receipts) == 1
 
 
+@pytest.mark.parametrize("ghost", ["foreign", "owned_unfunded", "owned_funded"])
+def test_growth_wait_gates_on_owned_ghosts_not_sibling_area_ghosts(world, monkeypatch, ghost, connected_provider):
+    # Wave 21 s99607: one ghost stayed in each growth area while the owned list was empty.
+    item = "iron-plate"
+    world.foundation(item, (95., 8.), owned=True)
+    world.ledger.bind_ordinary_refinery_growth(item, 12)
+    old_state = capacity.committed_refinery(world.ledger.load(item))
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_plate_expansion_foundation", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_prepare_replacement_services", lambda *_: None)
+    monkeypatch.setattr(builder, "assert_affordable", lambda *a, **kw: None)
+    monkeypatch.setattr(builder, "_refinery_cutover_installed", lambda *_: False)
+    monkeypatch.setattr(builder, "_wait_for_ghosts", lambda *_: 1)  # one ghost inside the growth bounds
+    stock = {"passive-provider-chest": 5} if ghost == "owned_funded" else {}
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_: stock)
+    owned_ghosts, sent = set(), []
+    native_states = live_base.construction_entity_states
+    monkeypatch.setattr(live_base, "construction_entity_states", lambda *args: {
+        key: "pending" if key in owned_ghosts else value for key, value in native_states(*args).items()})
+
+    def submit(*args, **kwargs):
+        world.submit(*args, **kwargs)
+        sent.append(args[4])
+        if args[4].startswith("prepare_") and ghost != "foreign":
+            owned_ghosts.update((a["entity"], trunks._position(a)) for a in actions(args[3])
+                                if a["entity"] == "passive-provider-chest")
+
+    monkeypatch.setattr(builder, "_submit", submit)
+    with pytest.raises(WorkStateSignal) as waiting:
+        builder._extend_plate_smelter(world.client, world.bridge, SURFACE, FORCE, item, old_state, 12,
+                                      old_state.interfaces.ore_inputs[0], lambda _: None)
+    assert waiting.value.code == "refinery_growth_construction_wait"
+    cutover = "cutover_iron-plate_refinery_output"
+    if ghost == "foreign":
+        # The owned packet is installed; the sibling ghost neither blocks nor is touched.
+        assert "cutover awaits" in str(waiting.value) and cutover in sent
+        return
+    assert "growth must finish" in str(waiting.value) and cutover not in sent
+    details = waiting.value.details
+    assert details["owned_pending_ghosts"] == len(owned_ghosts) == 1 and details["owned_unplaced"] == 0
+    if ghost == "owned_unfunded":
+        assert details["missing_items"] == details["required"] == {"passive-provider-chest": 1}
+        assert details["available"] == {"passive-provider-chest": 0}
+    else:
+        assert "missing_items" not in details
+
+
 def test_capacity_stays_on_satisfied_laya_board_and_rejects_undersized_c2():
     fact = capacity.capacity_fact("iron-plate", 24, 12.0, 6)
     outputs = {"iron-plate": {"source_tick": 600, "full_output_furnaces": 0, "capacity": fact}}
@@ -695,3 +783,56 @@ def test_mine_merge_ack_supersedes_exact_belt_but_not_unfinished_splitter(world)
     assert capacity.foundation_installations(world.client, [district], journal)[item]["unplaced"] == {"splitter": 1}
     world.placed[trunks._position(splitter)] = splitter
     assert capacity.foundation_installations(world.client, [district], journal)[item]["complete"]
+
+
+def test_capacity_does_not_bind_a_tier_that_cannot_raise_belt_capped_output():
+    # Wave 27 decision 222: 24 drills feed 15.6 ore/s into 24 furnaces on one 15/s belt.
+    capped = capacity.capacity_fact("iron-plate", 24, 15.6, 24, belt_rate=15)
+    assert capped["ore_exceeds_smelting"] and capped["output_belt_saturated"]
+    assert capped["plate_per_second"] == 15 and capped["smelter_only_target"] is None
+    assert capacity.capacity_fact("iron-plate", 24, 15.6, 18, belt_rate=15)["smelter_only_target"] == 24
+    assert capacity.capacity_fact("iron-plate", 24, 20.0, 24, belt_rate=30)["smelter_only_target"] == 30
+
+
+def test_w27_belt_capped_iron_refinery_defers_instead_of_widening_through_paid_branch(world, monkeypatch):
+    item, origin = "iron-plate", (95., 8.)
+    geometry = {"origin_x": origin[0], "origin_y": origin[1], "variant": "basic"}
+    world.foundation(item, origin, owned=True)
+    for previous, tier in ((6, 12), (12, 18), (18, 24)):
+        world.sync(generate_managed_refinery_extension_plan(item, previous, tier, origin_x=origin[0],
+                                                            origin_y=origin[1], current_variant="basic"))
+    world.ledger.update_replacement(item, replacement_provider=refinery_interfaces(24, **geometry).provider,
+                                    replacement_furnaces=24,
+                                    replacement_actions=tuple(actions(generate_managed_refinery_plan(item, 24, **geometry))))
+    # The frozen row: opened at tier 6, its first paid branch feeds gears at splitter (149.5, 21.0).
+    row = {"origin": list(origin), "variant": "basic", "vertical_mirror": False, "source_tier": 6,
+           "belt_type": "transport-belt", "priority_trunk": [148.5, 20.5, "east"],
+           "consumer_ports": {"iron-gear-wheel": {
+               "destination": None, "output_priority": "left", "port": [150.5, 21.5, "south"], "rate": 6.0,
+               "splitter_position": [149.5, 21.0], "trunk_continuation": [151.5, 20.5, "east"]}}}
+    path = trunks._path(world.bridge, SURFACE, FORCE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    trunks._save(path, EPISODE, SURFACE, FORCE, {item: row})
+    world.sync({"phases": [{"name": "w27", "actions": shared_consumer_placements(row, row["consumer_ports"]["iron-gear-wheel"])}]})
+    monkeypatch.setattr(capacity, "connected_ore", lambda _c, _s, _f, req: {i: (24, 15.6) for i in req})
+    monkeypatch.setattr(builder, "_BOOTSTRAP_DISTRICT_LEDGER", world.ledger)
+    monkeypatch.setattr(builder, "_post_plastic_extraction_growth", lambda *_: False)
+    monkeypatch.setattr(builder, "_essential_belt_type", lambda *_: "transport-belt")
+    monkeypatch.setattr(live_base, "direct_plate_starter", lambda *_: None)
+    monkeypatch.setattr(builder, "plan_local_extraction", lambda *_a, **_k: pytest.fail("mine planning ran"))
+    before = len(world.sent)
+    with pytest.raises(WorkStateSignal) as deferred:
+        builder.build_mining_stage(world.client, world.bridge, SURFACE, FORCE, item, (0, 0),
+                                   lambda _: None, expand=True)
+    assert deferred.value.code == "refinery_capacity_limit"
+    assert deferred.value.details["output_belt_saturated"] is True
+    assert world.ledger.load(item).refinery_growth_target is None
+    assert len(world.sent) == before
+    assert world.placed[(149.5, 21.0)]["entity"] == "splitter"
+
+    state = capacity.committed_refinery(world.ledger.load(item))
+    outlet, _ = capacity.output_belts(world.client, SURFACE, FORCE, state)
+    world.placed[outlet] = {**world.placed[outlet], "entity": "fast-transport-belt"}
+    upgraded = capacity.capacity_observations(world.client, SURFACE, FORCE, {item: state})[item]
+    assert upgraded["output_belt_saturated"] is None
+    assert upgraded["smelter_only_target"] == 30

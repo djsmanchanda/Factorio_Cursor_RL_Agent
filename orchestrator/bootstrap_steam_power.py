@@ -523,6 +523,15 @@ def _advance_steam_unit(
     except WorkStateSignal as error:
         error.details.setdefault("prerequisite", "coal")
         raise
+    # Bringing the coal mine up can power its support entities, and that power
+    # bridge re-enters this function.  If the nested pass already prepared or
+    # submitted the unit, its persisted bill is the fact to advance; continuing
+    # here would hide its funding shortage or replan over its saved state.
+    if _load_state(
+        getattr(bridge, "script_output", Path("")), surface, force,
+        episode_id=getattr(bridge, "episode_id", None),
+    ) is not None:
+        return _advance_steam_unit(client, bridge, surface, force, reference_point, emit, anchor=anchor)
     if coal_source is None:
         emit("BOOTSTRAP STEAM deferred: coal mine construction is in flight")
         return _steam_wait("bootstrap_steam_coal_wait", "a serviced coal mine",

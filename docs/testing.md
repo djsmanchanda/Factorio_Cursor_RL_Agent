@@ -28,7 +28,7 @@ parse via `tests/support/source_ast.py`) and cover the runtime packages,
 `tools/`, and `helper_agent/`. Historical pre-purge breadth remains preserved in
 git history at commit `1ae5d696`.
 
-The per-change gate is capped at 900 cases in `tests/test_test_taxonomy.py`.
+The per-change gate is capped at 940 cases in `tests/test_test_taxonomy.py`.
 Its reservation and stock contract runs in `test_reservation_stock_smoke.py`.
 Scheduled and manual runs include the generated lifecycle checks in
 `test_property_material_ledger.py` and `test_property_campaign_accounting.py`.

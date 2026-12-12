@@ -57,7 +57,7 @@ def rig(tmp_path, monkeypatch):
                   request_ownership=dict(case='item_absent_from_owned_section', owned_section={'index': 1},
                                          other_sections=[{'index': 2, 'group': groups[1]}]))
     reading = dict(tick=702300, machine_unit=3181, requester_unit=3186, network_id=2, groups=groups, crafting=False,
-                   items={CABLE: counts}, status='working')
+                   items={CABLE: counts}, status='working', provider_unit=3184, products_finished=1883)
     state = NS(loan=loan, machines=[donor, belt], row=row, counts=counts, reading=reading, ledger=ledger,
                bridge=bridge, reservations=reservations, pending={}, transfer={AC: 11},
                broad={AC: 11, CABLE: 100, CIRCUIT: 40, 'plastic-bar': 50, 'copper-plate': 90},
@@ -77,11 +77,15 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(live_base, 'mall_gate_survey', lambda *_: state.machines)
     monkeypatch.setattr(dedicated_science, '_load', lambda _: {'rows': {CABLE: row}})
 
-    def sc(_, lua):
+    def command(lua):
         state.seen.append(lua)
-        assert 'm.unit_number~=3181' in lua and 'c.unit_number~=3186' in lua and 'm.products_finished~=1883' in lua
+        assert 'm.unit_number~=3181' in lua and 'c.unit_number~=3186' in lua
+        assert 'p.unit_number~=3184' in lua and 'products_finished~=1883' in lua
         assert 'mall:copper-cable:left' in lua
-        return json.dumps(state.reading) if state.reading else 'UNKNOWN'
+        if not state.reading:
+            return 'UNKNOWN'
+        body = json.dumps(state.reading)
+        return f'loan-json:{len(body.encode())}:{body}'
 
     def recheck(_client, _surface, _force, requests):
         request, = requests
@@ -89,12 +93,11 @@ def rig(tmp_path, monkeypatch):
         state.requests.append(request)
         return [dict(state='blocked' if state.blocked else 'open')]
 
-    monkeypatch.setattr(live_base, '_sc', sc)
     monkeypatch.setattr(mall_outlet, 'observe_outlets', recheck)
 
     def submit(config=ON):
         with use_session_config(config), operation_facts.capture(state.facts.append):
-            ab._submit_bootstrap_loan(NS(command=None), bridge, 'nauvis', 'player', state.loan,
+            ab._submit_bootstrap_loan(NS(command=command), bridge, 'nauvis', 'player', state.loan,
                                       lambda _: None, reference_point=(0, 0))
         plan = state.plans[-1]
         validate_build_plan(plan)
@@ -139,7 +142,7 @@ def test_projects_and_pending_are_charged_once_without_taking_a_hold(rig):
 
 
 @pytest.mark.parametrize('case', ['provider', 'draft', 'unacknowledged', 'alternative', 'foreign', 'no_owner',
-                                  'changed', 'unknown', 'inflight', 'other_network', 'pickup', 'lost_group'])
+                                  'changed', 'changed_provider', 'changed_counter', 'unknown', 'inflight', 'other_network', 'pickup', 'lost_group'])
 def test_inconclusive_or_competing_supply_never_invents_a_prerequisite(rig, case):
     if case == 'provider':
         rig.row['ports']['logistic-provider'] = [73.5, 32.5, 'west']
@@ -155,6 +158,10 @@ def test_inconclusive_or_competing_supply_never_invents_a_prerequisite(rig, case
         rig.reservations.write_text('[]')
     elif case == 'changed':
         rig.reading['machine_unit'] += 1
+    elif case == 'changed_provider':
+        rig.reading['provider_unit'] += 1
+    elif case == 'changed_counter':
+        rig.reading['products_finished'] += 1
     elif case == 'unknown':
         rig.reading = None
     elif case == 'inflight':
