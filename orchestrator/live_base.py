@@ -7,8 +7,8 @@ import json
 import logging
 import math
 import uuid
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from orchestrator import operation_facts, resource_patches
@@ -304,6 +304,43 @@ def find_line(
 _DEFAULT_FIND_LINE = find_line
 
 
+def working_recipe_speeds(client: RconClient, surface: str, force: str,
+                          requests: Mapping[str, str]) -> dict[str, float] | None:
+    """One native observation of effective crafting speed per requested recipe.
+
+    Match find_line's tier compatibility and working status, but do not enumerate
+    ghosts, read output inventories, or retain a cache across world mutations.
+    """
+    if not requests:
+        return {}
+    tiers = set(ASSEMBLER_TIERS)
+    names = sorted(set(requests.values()) | (tiers if tiers.intersection(requests.values()) else set()))
+    payload = json.dumps({"machines": names, "tiers": list(ASSEMBLER_TIERS),
+                          "recipes": list(requests.items())}, separators=(",", ":"))
+    lua = (
+        f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+        f"local req=helpers.json_to_table({lua_string(payload)});"
+        "local tier,idx,out={},{},{};for _,name in ipairs(req.tiers) do tier[name]=true end;"
+        "for i,pair in ipairs(req.recipes) do idx[pair[1]]=i;out[i]=0 end;"
+        "for _,e in pairs(s.find_entities_filtered{name=req.machines,force=f}) do "
+        "if e.status==defines.entity_status.working then "
+        "local ok,r=pcall(function() return e.get_recipe() end);local i=ok and r and idx[r.name];"
+        "if i then local want=req.recipes[i][2];if e.name==want or (tier[e.name] and tier[want]) then "
+        "local known,v=pcall(function() return e.crafting_speed end);"
+        "if not known or type(v)~='number' or not (v>=0 and v<math.huge) then rcon.print('?');return end;"
+        "out[i]=out[i]+v end end end end;rcon.print(table.concat(out,','))"
+    )
+    raw = _sc(client, lua)
+    operation_facts.record("working_recipe_speeds", query=lua, raw_reply=raw, request=dict(requests))
+    try:
+        values = [float(value) for value in raw.split(",")]
+    except ValueError:
+        return None
+    if len(values) != len(requests) or not all(math.isfinite(v) and v >= 0 for v in values):
+        return None
+    return dict(zip(requests, values))
+
+
 def find_assembler_lines(
     client: RconClient, surface: str, force: str,
 ) -> dict[str, tuple[Point, ...]]:
@@ -366,6 +403,7 @@ def plan_entity_health(client: RconClient, surface: str, force: str, plan: dict)
         "if ok and value~=nil then row[key]=value;row.reads[key]='value' "
         "elseif ok then row.reads[key]='absent' "
         "else row.reads[key]='error';row.errors[key]=tostring(value) end end;"
+        "read('deconstructing',function() return e.to_be_deconstructed() end);"
         "read('energy',function() return e.energy end);read('active',function() return e.active end);"
         "read('recipe',function() local r=e.get_recipe();return r and r.name end);"
         "read('lifetime_crafts',function() return e.products_finished end);"
@@ -377,7 +415,11 @@ def plan_entity_health(client: RconClient, surface: str, force: str, plan: dict)
         "return inv and inv.get_contents() end);end;"
         "if e.type=='container' or e.type=='logistic-container' then "
         "read('contents',function() local inv=e.get_inventory(defines.inventory.chest);"
-        "return inv and inv.get_contents() end);end;"
+        "return inv and inv.get_contents() end);"
+        "read('inventory_bar',function() local inv=e.get_inventory(defines.inventory.chest);"
+        "return inv and inv.supports_bar() and inv.get_bar() or nil end);"
+        "read('inventory_slots',function() local inv=e.get_inventory(defines.inventory.chest);"
+        "return inv and #inv end);end;"
         "if e.type=='inserter' then "
         "read('hand',function() local h=e.held_stack;"
         "return h.valid_for_read and {name=h.name,count=h.count} or {count=0} end);"
@@ -854,16 +896,22 @@ def mining_site_geometry(
         "local s=game.surfaces[" + lua_string(surface) + "];local out={};"
         f"local area={{{{{min_x},{min_y}}},{{{max_x},{max_y}}}}};"
         "for _,e in pairs(s.find_entities_filtered{area=area}) do "
+        "if e.type~='character' and e.type~='logistic-robot' and e.type~='construction-robot' "
+        "and e.type~='combat-robot' then "
         "local b=e.bounding_box;local kind=e.type=='resource' and e.name or '#';"
         "out[#out+1]=table.concat({kind,b.left_top.x,b.left_top.y,"
-        "b.right_bottom.x,b.right_bottom.y},',') end;"
+        "b.right_bottom.x,b.right_bottom.y},',') end end;"
         f"for x={min_x},{max_x} do for y={min_y},{max_y} do "
         "local t=s.get_tile(x,y);if not t.valid or t.name:find('water') then "
         "out[#out+1]=x..','..y end end end;"
-        # The RCON client reads one response packet. Compress the complete
-        # signature before sending it and decline caching if it still won't fit.
-        "table.sort(out);local key=helpers.encode_string(table.concat(out,';'));"
-        "if #key<=3900 then rcon.print('mine-site|'..key..'|end') end"
+        # Two rolling checksums preserve change detection for patches whose
+        # compressed survey would exceed the single RCON response packet.
+        "table.sort(out);local data=table.concat(out,';');local key=helpers.encode_string(data);"
+        "if #key>3900 then local a,b=0,0;"
+        "for i=1,#data do local c=string.byte(data,i);"
+        "a=(a*131+c)%2147483647;b=(b*257+c)%2147483629 end;"
+        "key=table.concat({'digest',#data,a,b},':') end;"
+        "rcon.print('mine-site|'..key..'|end')"
     )
     result = _sc(client, lua)
     if result.startswith("mine-site|") and result.endswith("|end"):
@@ -1030,13 +1078,16 @@ def find_clear_areas(
     width: float, height: float, *, max_radius: float = 200.0,
     step: float = 10.0, avoid_resources: bool = False,
     resource_clearance: float = 0.0,
+    reserved_tiles: Collection[tuple[int, int]] = (), avoid_all_resources: bool = False,
+    footprint: Collection[tuple[int, int]] = (),
 ) -> dict[Point, Point | None]:
     """Resolve several clear-area anchors from one terrain/resource survey.
 
     Refinery siting compares six anchors around one patch. Surveying the same
     broad land once per anchor made the first copper district spend minutes in
     read-only Lua. Candidate order and legality stay identical; only the shared
-    evidence collection is consolidated here.
+    evidence collection is consolidated here. An optional footprint describes
+    tile offsets from the candidate origin inside the surveyed width and height.
     """
     ordered_by_anchor = {
         near: _clear_area_candidates(
@@ -1060,7 +1111,7 @@ def find_clear_areas(
     )
     occupied = occupied_tiles(
         client, surface, region_min, region_max, include_clutter=True,
-    )
+    ) | set(reserved_tiles)
     # One tile wider than any apron a candidate can ask about, so the per-box
     # margin below can never look outside what this scan actually covered.
     reserved_region = (
@@ -1069,7 +1120,7 @@ def find_clear_areas(
             (region_min[0] - resource_clearance - 1, region_min[1] - resource_clearance - 1),
             (region_max[0] + resource_clearance + 1, region_max[1] + resource_clearance + 1),
         )
-        if avoid_resources else set()
+        if avoid_resources or avoid_all_resources else set()
     )
     resolved: dict[Point, Point | None] = {}
     reservation_cache: dict[tuple[Point, Point], bool] = {}
@@ -1077,8 +1128,9 @@ def find_clear_areas(
         resolved[near] = None
         for candidate in ordered:
             candidate_max = (candidate[0] + width, candidate[1] + height)
-            box = _box_tiles(candidate, candidate_max)
-            if box & occupied:
+            x, y = map(math.floor, candidate)
+            box = {(x + dx, y + dy) for dx, dy in footprint} if footprint else _box_tiles(candidate, candidate_max)
+            if box & occupied or (avoid_all_resources and box & reserved_region):
                 continue
             if avoid_resources:
                 reserved_box = (
@@ -2571,7 +2623,8 @@ def roboport_energy(
 
 def occupied_tile_owner_records(
     client: RconClient, surface: str, min_point: Point, max_point: Point,
-    *, include_resources: bool = False,
+    *, include_resources: bool = False, acknowledged_ghosts: Sequence[tuple[str, float, float]] = (),
+    ghost_force: str | None = None,
 ) -> list[tuple[tuple[int, int], tuple[str, float, float]]]:
     """Same survey as occupied_tiles (clutter/water excluded) but recording
     WHICH entity occupies each tile: name plus exact centre position.
@@ -2579,13 +2632,25 @@ def occupied_tile_owner_records(
     Tile arithmetic against declared footprint constants cannot classify a
     collision reliably -- a live bounding box can cover tiles the declared
     footprint never claims -- but an entity we PLANNED is identifiable by its
-    exact centre no matter how wide its box surveys as."""
+    exact centre no matter how wide its box surveys as. Omit only exact ghosts
+    vouched for by the caller's acknowledged submission in this force."""
+    exclude = ""
+    if acknowledged_ghosts and ghost_force is not None:
+        payload = [[name, *native_construction_position(name, x, y)] for name, x, y in acknowledged_ghosts]
+        exclude = (
+            "local function key(name,x,y) return string.format('%s|%.6f|%.6f',name,x,y) end;"
+            "local owned={};for _,g in ipairs(helpers.json_to_table(" + json.dumps(json.dumps(payload)) + ")) do "
+            "owned[key(g[1],g[2],g[3])]=true end;"
+        )
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};"
         "local area={{" + str(min_point[0]) + "," + str(min_point[1]) + "},"
         "{" + str(max_point[0]) + "," + str(max_point[1]) + "}};"
+        + exclude +
         "for _,e in pairs(s.find_entities_filtered{area=area}) do "
         "if " + ("" if include_resources else "e.type~='resource' and ")
+        + ("not (e.type=='entity-ghost' and e.force.name==" + json.dumps(ghost_force)
+           + " and owned[key(e.ghost_name,e.position.x,e.position.y)]) and " if exclude else "")
         + "e.type~='character' and "
         "e.type~='logistic-robot' and e.type~='construction-robot' and e.type~='combat-robot' and "
         "not (e.force and e.force.name=='neutral' and "
@@ -2822,6 +2887,41 @@ def entity_statuses(
         index, _, status = pair.partition("=")
         statuses[tuple(positions[int(index) - 1])] = status
     return statuses
+
+
+def machine_input_shortages(
+    client: RconClient, surface: str, force: str, recipe: str, positions: Sequence[Point],
+) -> dict[str, int]:
+    """Largest observed next-craft deficit per item across starved machines."""
+    if not positions:
+        return {}
+    lua = f"""local s=game.surfaces[{lua_string(surface)}];
+local f=game.forces[{lua_string(force)}];local expected={lua_string(recipe)};
+local positions=helpers.json_to_table({lua_string(json.dumps(positions))});""" + """
+local missing={}
+for _,p in ipairs(positions) do
+  for _,e in pairs(s.find_entities_filtered{position=p,radius=0.01,force=f,type={'assembling-machine','furnace'}}) do
+    local r=e.get_recipe()
+    local inv=e.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input)
+    if r and inv and r.name==expected and
+       (e.status==defines.entity_status.item_ingredient_shortage or e.status==defines.entity_status.no_ingredients) then
+      for _,part in pairs(r.ingredients) do
+        if part.type=='item' then
+          local deficit=part.amount-inv.get_item_count(part.name)
+          if deficit>0 then missing[part.name]=math.max(missing[part.name] or 0,deficit) end
+        end
+      end
+    end
+  end
+end
+rcon.print(helpers.table_to_json(missing))
+"""
+    missing = json.loads(_sc(client, lua))
+    if missing == []:
+        return {}
+    if not isinstance(missing, dict) or any(type(n) is not int or n <= 0 for n in missing.values()):
+        raise TelemetryError("Invalid machine input shortage readback")
+    return missing
 
 
 def progress_counters(
@@ -3179,10 +3279,12 @@ def loan_cell_input_supply(
         + " or m.products_finished~=" + str(products_finished)
         + " or m.status~=defines.entity_status.item_ingredient_shortage then rcon.print('UNKNOWN') return end;"
         "local p=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
-        "local net=p and p.logistic_network;if not net then rcon.print('UNKNOWN') return end;"
-        "local incoming=0;for _,delivery in pairs(p.targeted_items_deliver) do "
+        "local net=p and p.logistic_network;"
+        "local deliveries=p and p.targeted_items_deliver;"
+        "if net and not deliveries then rcon.print('UNKNOWN') return end;"
+        "local incoming=0;for _,delivery in pairs(deliveries or {}) do "
         "if delivery.name==item then incoming=incoming+delivery.count end end;"
-        "rcon.print(n..' '..net.get_item_count(item)..' '..incoming)"
+        "rcon.print(n..' '..(net and net.get_item_count(item) or 0)..' '..incoming)"
     )
     counts = _sc(client, lua).split()
     if len(counts) != 3 or not all(count.isdigit() for count in counts):
@@ -3203,7 +3305,18 @@ class LoanCellIdentity:
     requester_unit: int | None = None
 
 
-def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, counter: int) -> str:
+@dataclass(frozen=True)
+class LoanInputDonor:
+    cell: LoanCellIdentity
+    counter: int
+    blocked_item: str
+    blocked_amount: int
+    retained_amount: int
+
+
+def _loan_cell_scope_lua(
+    surface: str, force: str, cell: LoanCellIdentity, counter: int | None, *, donor_probe: bool = False,
+) -> str:
     """Bind every observation or move to the exact current recipe and requester tag."""
     def at(position: Point, name: str) -> str:
         return (f"s.find_entities_filtered{{position={{{position[0]},{position[1]}}},"
@@ -3213,39 +3326,48 @@ def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, count
         f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
         f"local m={at(cell.machine, cell.machine_name)};local c={at(cell.requester, 'requester-chest')};"
         f"local p={at(cell.provider, 'passive-provider-chest')};local group={lua_string(cell.group)};"
-        "local function unknown() rcon.print('UNKNOWN') end;"
-        "if not m or not c or not p or not m.unit_number or not c.unit_number then return unknown() end;"
-        + (f"if m.unit_number~={cell.machine_unit} then return unknown() end;" if cell.machine_unit else "")
-        + (f"if c.unit_number~={cell.requester_unit} then return unknown() end;" if cell.requester_unit else "")
+        + ("local function unknown(reason) if receipt then receipt.reason=reason end end;"
+           if donor_probe else "local function unknown() rcon.print('UNKNOWN') end;")
+        + "if not m or not c or not p or not m.unit_number or not c.unit_number "
+        "then return unknown('cell_identity_missing') end;"
+        + (f"if m.unit_number~={cell.machine_unit} then return unknown('machine_identity_changed') end;"
+           if cell.machine_unit else "")
+        + (f"if c.unit_number~={cell.requester_unit} then return unknown('requester_identity_changed') end;"
+           if cell.requester_unit else "")
         + f"local recipe=m.get_recipe();if not recipe or recipe.name~={lua_string(cell.recipe)} "
-        f"or m.products_finished~={counter} then return unknown() end;"
-        "local sections=c.get_logistic_sections();if not sections then return unknown() end;"
-        "local groups={};local owned=0;local own_items,other_items={},{};"
-        "for _,section in pairs(sections.sections) do "
+        "then return unknown('recipe_changed') end;"
+        + (f"if m.products_finished~={counter} then return unknown('craft_counter_changed') end;"
+           if counter is not None else "")
+        + "local sections=c.get_logistic_sections();if not sections then return unknown('request_sections_missing') end;"
+        "local groups={};local owned=0;local owned_section;local own_items,other_items,own_min={},{},{};"
+        "for index,section in pairs(sections.sections) do "
         "if section.group~='' then groups[#groups+1]=section.group end;"
-        "if section.group==group and section.active then owned=owned+1 end;"
+        "local own=section.group==group;local identity={index=index,group=section.group};"
+        "if own and section.active then owned=owned+1;owned_section=identity end;"
         "if section.active then for i=1,section.filters_count do "
         "local slot=section.get_slot(i);local value=slot and slot.value;"
-        "if value and value.name then "
-        "local items=section.group==group and own_items or other_items;items[value.name]=true end end end end;"
-        "if owned~=1 then return unknown() end;table.sort(groups);"
+        "if value and value.name then local name=value.name;"
+        "if own then own_items[name]=true;own_min[name]=(own_min[name] or 0)"
+        "+(slot.min or 0)*(section.multiplier or 1) "
+        "else local others=other_items[name] or {};others[index]=identity;other_items[name]=others end end end end end;"
+        "if owned~=1 then return unknown('owned_request_section_changed') end;table.sort(groups);"
         "local ci=c.get_inventory(defines.inventory.chest);"
         "local mi=m.get_inventory(defines.inventory.crafter_input or defines.inventory.assembling_machine_input);"
         "local mo=m.get_output_inventory();local pi=p.get_inventory(defines.inventory.chest);"
-        "if not ci or not mi or not mo or not pi then return unknown() end;"
+        "if not ci or not mi or not mo or not pi then return unknown('cell_inventory_missing') end;"
         "local point=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
         "local net=point and point.logistic_network;"
         "local deliveries=point and point.targeted_items_deliver;"
-        "local incoming,feeding,outgoing={},{},{};"
+        "local incoming,feeding,outgoing={},{},{};local linked=false;"
         "for _,d in pairs(deliveries or {}) do incoming[d.name]=(incoming[d.name] or 0)+d.count end;"
         "for _,i in pairs(s.find_entities_filtered{position=m.position,radius=4,type='inserter',force=f}) do "
+        "if i.pickup_target==c and i.drop_target==m then linked=true end;"
         "local h=i.held_stack;if h and h.valid_for_read then "
         "if i.drop_target==m then feeding[h.name]=(feeding[h.name] or 0)+h.count end;"
         "if i.pickup_target==m and i.drop_target==p then "
         "outgoing[h.name]=(outgoing[h.name] or 0)+h.count end end end;"
-        "local function movable(chest) if chest.type=='container' then return true end;"
-        "local mode=chest.prototype.logistic_mode;return mode=='passive-provider' or mode=='storage' end;"
-        "local function pickup(chest) "
+        + _LOAN_MOVABLE_LUA
+        + "local function pickup(chest) "
         "if not net then return nil end;"
         "if chest.type=='container' then "
         "local cover=s.find_logistic_network_by_position(chest.position,f);"
@@ -3256,14 +3378,104 @@ def _loan_cell_scope_lua(surface: str, force: str, cell: LoanCellIdentity, count
     )
 
 
+_LOAN_MOVABLE_LUA = (
+    "local function movable(chest) if chest.type=='container' then return true end;"
+    "local mode=chest.prototype.logistic_mode;return mode=='passive-provider' or mode=='storage' end;"
+)
+
+
+_LOAN_FORCE_PICKUPS_LUA = (
+    "pickup=function(chest) if chest.type=='container' then return {} end;"
+    "local lp=chest.get_logistic_point(defines.logistic_member_index.logistic_container);"
+    "if lp and lp.logistic_network then return lp.targeted_items_pickup end;"
+    "if lp then return {} end end;"
+)
+
+
+_LOAN_GENERAL_SOURCES_LUA = (
+    "local sources={};local total=0;"
+    "for _,chest in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
+    "if movable(chest) then local inv=chest.get_inventory(defines.inventory.chest);"
+    "local pickups=pickup(chest);if inv and pickups then local count=inv.get_item_count(item);"
+    "for _,d in pairs(pickups) do if d.name==item then count=count-d.count end end;if count>0 then "
+    "sources[#sources+1]={inv=inv,count=count};total=total+count end end end end;"
+)
+
+
+_LOAN_MACHINE_STATUS_LUA = (
+    "local status=nil;for k,v in pairs(defines.entity_status) do if v==m.status then status=k end end;"
+)
+
+
+def _loan_donor_source_lua(surface: str, force: str, donor: LoanInputDonor, item: str) -> str:
+    """Check that a donor still lacks another ingredient and can spare the requested input."""
+    return _loan_cell_scope_lua(surface, force, donor.cell, donor.counter, donor_probe=True) + (
+        f"local item,blocked={lua_string(item)},{lua_string(donor.blocked_item)};"
+        "local requester=ci.get_item_count(item);local input=mi.get_item_count(item);"
+        "local blocked_local=ci.get_item_count(blocked)+mi.get_item_count(blocked)+(feeding[blocked] or 0);"
+        "local blocked_reachable=net and net.get_item_count(blocked) or 0;local committed=0;"
+        "for _,d in pairs(point and point.targeted_items_pickup or {}) do "
+        "if d.name==item then committed=committed+d.count end end;"
+        "if receipt then "
+        + _LOAN_MACHINE_STATUS_LUA
+        + "receipt.status=status;receipt.crafting_progress=m.crafting_progress;receipt.inserter_linked=linked;"
+        "receipt.input_stock={requester=requester,assembler_input=input,feeding=feeding[item] or 0};"
+        "receipt.blocked_stock={local_stock=blocked_local,reachable=blocked_reachable,"
+        "incoming=(deliveries or not net) and (incoming[blocked] or 0) or nil};"
+        "receipt.committed_pickups=committed end;"
+        "if m.status~=defines.entity_status.item_ingredient_shortage then return unknown('machine_not_starved') end;"
+        "if m.crafting_progress~=0 then return unknown('craft_in_progress') end;"
+        "if not own_items[item] or other_items[item] then return unknown('reclaim_item_request_not_exclusive') end;"
+        "if not own_items[blocked] or other_items[blocked] then return unknown('blocked_item_request_not_exclusive') end;"
+        "if net and not deliveries then return unknown('blocked_incoming_unknown') end;"
+        "if blocked_reachable>0 then return unknown('blocked_item_reachable') end;"
+        "if (incoming[blocked] or 0)>0 then return unknown('blocked_item_incoming') end;"
+        f"if blocked_local>={donor.blocked_amount} then return unknown('blocked_input_sufficient') end;"
+        "if not linked then return unknown('requester_inserter_unlinked') end;"
+        # Keep a craft with the donor. Reclaim requester stock before touching its assembler input.
+        f"local keep=math.max(0,{donor.retained_amount}-(feeding[item] or 0));"
+        "local chest=math.max(0,requester-committed-math.max(0,keep-input));local wip=math.max(0,input-keep);"
+        "if chest+wip==0 then return unknown(requester+input<=keep and 'retained_craft' or 'committed_pickups') end;"
+        "return ci,chest,mi,wip;"
+    )
+
+
+def loan_donor_input_count(client: RconClient, surface: str, force: str, donor: LoanInputDonor, item: str) -> dict:
+    """Read general stock and the guarded donor count, with the first failed guard at the same tick."""
+    lua = (
+        f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+        f"local item={lua_string(item)};local pickup;"
+        + _LOAN_MOVABLE_LUA + _LOAN_FORCE_PICKUPS_LUA + _LOAN_GENERAL_SOURCES_LUA
+        + "local receipt={tick=game.tick,general_stock=total};local function source(receipt) "
+        + _loan_donor_source_lua(surface, force, donor, item)
+        + "end;local _,chest,_,input=source(receipt);receipt.donor_stock=(chest or 0)+(input or 0);"
+        "rcon.print(helpers.table_to_json(receipt))"
+    )
+    receipt = json.loads(_sc(client, lua))
+    if (
+        not isinstance(receipt, dict)
+        or any(type(receipt.get(key)) is not int or receipt[key] < 0
+               for key in ("tick", "general_stock", "donor_stock"))
+        or (receipt["donor_stock"] == 0 and not isinstance(receipt.get("reason"), str))
+        or (receipt["donor_stock"] > 0 and ("reason" in receipt or receipt.get("inserter_linked") is not True))
+    ):
+        raise TelemetryError("malformed loan donor probe")
+    return {
+        **receipt, "candidate": asdict(donor.cell), "counter": donor.counter, "item": item,
+        "blocked_item": donor.blocked_item, "blocked_amount": donor.blocked_amount,
+        "retained_amount": donor.retained_amount,
+    }
+
+
 def observe_loan_cell(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
-    counter: int, items: Sequence[str],
+    counter: int, items: Sequence[str], *, across_networks: bool = False,
 ) -> dict | None:
     """Read cell WIP and force-owned stock at one tick without counting requests as cargo."""
     literal = ",".join(lua_string(item) for item in dict.fromkeys(items))
     lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
-        "local status=nil;for k,v in pairs(defines.entity_status) do if v==m.status then status=k end end;"
+        (_LOAN_FORCE_PICKUPS_LUA if across_networks else "") +
+        _LOAN_MACHINE_STATUS_LUA +
         "local b=m.get_control_behavior();local gate=nil;"
         "if b and b.connect_to_logistic_network==false then gate=false end;"
         "if b and b.connect_to_logistic_network==true then local rule=b.logistic_condition;"
@@ -3275,10 +3487,16 @@ def observe_loan_cell(
         "crafting=(m.crafting_progress>0),items={}};"
         "if b then result.circuit_enabled=b.circuit_enable_disable end;"
         f"for _,item in ipairs({{{literal}}}) do "
+        "local others={};for _,section in pairs(other_items[item] or {}) do others[#others+1]=section end;"
+        "table.sort(others,function(a,b) return a.index<b.index end);"
+        "local ownership=not own_items[item] and 'item_absent_from_owned_section' "
+        "or other_items[item] and 'item_requested_by_other_active_section' or 'exclusive';"
         "result.items[item]={aggregate=0,transferable=0,source_free=0,requester=ci.get_item_count(item),"
         "assembler_input=mi.get_item_count(item),feeding=feeding[item] or 0,"
-        "incoming=deliveries and (incoming[item] or 0),reachable=net and net.get_item_count(item),"
+        "incoming=(deliveries or not net) and (incoming[item] or 0) or nil,"
+        "reachable=net and net.get_item_count(item) or 0,"
         "exclusive_request=own_items[item]==true and not other_items[item],"
+        "request_ownership={case=ownership,owned_section=owned_section,other_sections=#others>0 and others or nil},"
         "assembler_output=mo.get_item_count(item),output_hand=outgoing[item] or 0,provider=pi.get_item_count(item)} end;"
         "for _,chest in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
         "local inventory=chest.get_inventory(defines.inventory.chest);if inventory then "
@@ -3314,30 +3532,55 @@ def observe_loan_cell(
                    for field in ("reachable", "incoming"))
         ):
             raise TelemetryError("malformed scoped loan item counts")
+        ownership = row.get("request_ownership")
+        if (
+            not isinstance(ownership, dict) or not isinstance(ownership.get("case"), str)
+            or not isinstance(ownership.get("owned_section"), dict)
+            or not isinstance(ownership.setdefault("other_sections", []), list)
+        ):
+            raise TelemetryError("malformed scoped loan request ownership")
     return result
 
 
 def deliver_loan_input(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
-    counter: int, item: str, per_craft: int, limit: int, protected: int,
+    counter: int | None, item: str, per_craft: int, limit: int, protected: int,
+    *, across_networks: bool = False, fill_request: bool = False, donor: LoanInputDonor | None = None,
 ) -> int | None:
-    """Move only the still-needed units unreserved at execution into this tagged requester."""
+    """Refill a tagged requester up to one craft or its configured request."""
+    # A standing cell can consume a single craft before its next controller pass.
+    # Cap the refill at the live request and deduct stock already in the feed.
+    target = "math.ceil(own_min[item] or 0)" if fill_request else str(per_craft)
+    if donor is not None and (donor.cell.machine == cell.machine or donor.cell.requester == cell.requester):
+        return None
+    donor_source = ""
+    if donor is not None:
+        donor_source = (
+            # Ordinary providers still count toward obligations. Only the verified donor supplies this reclaim.
+            "sources={};local function donor_source(receipt) " + _loan_donor_source_lua(surface, force, donor, item)
+            + "end;local chest,count,input,wip=donor_source();"
+            "if chest and count>0 then sources[#sources+1]={inv=chest,count=count};total=total+count end;"
+            "if input and wip>0 then sources[#sources+1]={inv=input,count=wip};total=total+wip end;"
+        )
     lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
         f"local item={lua_string(item)};if not own_items[item] or other_items[item] "
-        "or not deliveries or m.status~=defines.entity_status.item_ingredient_shortage "
-        "then return unknown() end;"
-        f"local need=math.min({limit},{per_craft}-ci.get_item_count(item)-mi.get_item_count(item)"
+        + ("or (net and not deliveries) " if across_networks else "or not deliveries ")
+        + "or m.status~=defines.entity_status.item_ingredient_shortage "
+        + ("or m.crafting_progress~=0 " if donor is not None else "")
+        + "then return unknown() end;"
+        + (
+            "if not linked then return unknown() end;"
+            + _LOAN_FORCE_PICKUPS_LUA
+            if across_networks else ""
+        )
+        + f"local need=math.min({limit},{target}-ci.get_item_count(item)-mi.get_item_count(item)"
         "-(feeding[item] or 0)-(incoming[item] or 0));"
         "if need<=0 then rcon.print(0);return end;"
-        "local sources={};local total=0;"
-        "for _,chest in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
-        "if movable(chest) then local inv=chest.get_inventory(defines.inventory.chest);"
-        "local pickups=pickup(chest);if inv and pickups then local count=inv.get_item_count(item);"
-        "for _,d in pairs(pickups) do if d.name==item then count=count-d.count end end;if count>0 then "
-        "sources[#sources+1]={inv=inv,count=count};total=total+count end end end end;"
+        + _LOAN_GENERAL_SOURCES_LUA
+        + donor_source
         # Submitted construction can still owe material after its ledger hold
         # is released. Recheck ghosts alongside pickups in the transfer tick.
-        "local pending=0;for _,g in pairs(s.find_entities_filtered{type='entity-ghost',force=f}) do "
+        + "local pending=0;for _,g in pairs(s.find_entities_filtered{type='entity-ghost',force=f}) do "
         "local bill=g.ghost_prototype.items_to_place_this;local part=bill and bill[1];"
         "if part and part.name==item then pending=pending+(part.count or 1) end end;"
         f"local remaining=math.min(need,math.max(0,total-{protected}-pending));local planned=remaining;"
@@ -3432,6 +3675,109 @@ def pole_context(
         "supplied": _points(supplied_raw),
         "neighbours": _points(neighbours_raw),
     }
+
+
+def cutover_service_poles(client: RconClient, surface: str, force: str, removals: Sequence[dict]) -> set[Point]:
+    """Find retiring poles whose installed supply or copper links are still needed."""
+    targets = []
+    for action in removals:
+        name, pos = action["entity"], action["position"]
+        x, y = native_construction_position(name, pos["x"], pos["y"])
+        targets.append([name, x, y])
+    lua = f"""
+local s=game.surfaces[{json.dumps(surface)}]
+local f=game.forces[{json.dumps(force)}]
+local targets=helpers.json_to_table({json.dumps(json.dumps(targets))})
+""" + """
+local retiring={}
+local poles={}
+for _,target in ipairs(targets) do
+  local p={x=target[2],y=target[3]}
+  for _,e in pairs(s.find_entities_filtered{name=target[1],position=p,radius=0.01,force=f}) do
+    if e.position.x==p.x and e.position.y==p.y and e.unit_number then
+      retiring[e.unit_number]=true
+      if e.type=='electric-pole' then poles[#poles+1]=e end
+    end
+  end
+end
+local function area(p,r) return {{p.x-r,p.y-r},{p.x+r,p.y+r}} end
+local function survives(e) return not retiring[e.unit_number] and not e.to_be_deconstructed() end
+local function links(e)
+  local out={}
+  local wire=e.get_wire_connector(defines.wire_connector_id.pole_copper,false)
+  for _,connection in pairs(wire and wire.connections or {}) do
+    local pole=connection.target.owner
+    if pole.type=='electric-pole' then out[#out+1]=pole end
+  end
+  return out
+end
+local function keeps_grid(pole)
+  local neighbors=links(pole)
+  if #neighbors<2 then return true end
+  local todo={neighbors[1]}
+  local seen={}
+  local reached=0
+  while #todo>0 and reached<128 do
+    local e=table.remove(todo)
+    if survives(e) and not seen[e.unit_number] then
+      seen[e.unit_number]=true
+      reached=reached+1
+      local complete=true
+      for _,n in ipairs(neighbors) do if not seen[n.unit_number] then complete=false break end end
+      if complete then return true end
+      for _,n in ipairs(links(e)) do if not seen[n.unit_number] then todo[#todo+1]=n end end
+    end
+  end
+  return false
+end
+local function keeps_supply(pole)
+  local p=pole.position
+  local r=pole.prototype.get_supply_area_distance(pole.quality)
+  if r<=0 then return true end
+  local grid=pole.electric_network_id
+  for _,e in pairs(s.find_entities_filtered{area=area(p,r),force=f}) do
+    if e.type~='electric-pole' and e.type~='entity-ghost' and e.type~='tile-ghost'
+        and e.prototype.electric_energy_source_prototype and survives(e) then
+      local b=e.bounding_box
+      local nearby={{b.left_top.x-32,b.left_top.y-32},{b.right_bottom.x+32,b.right_bottom.y+32}}
+      local covered=false
+      for _,other in pairs(s.find_entities_filtered{area=nearby,type='electric-pole',force=f}) do
+        local q=other.position
+        local reach=other.prototype.get_supply_area_distance(other.quality)
+        if survives(other) and grid and other.electric_network_id==grid
+            and b.left_top.x<q.x+reach and b.right_bottom.x>q.x-reach
+            and b.left_top.y<q.y+reach and b.right_bottom.y>q.y-reach then
+          covered=true
+          break
+        end
+      end
+      if not covered then return false end
+    end
+  end
+  return true
+end
+local required={}
+for _,pole in ipairs(poles) do
+  if not keeps_supply(pole) or not keeps_grid(pole) then
+    required[#required+1]={pole.position.x,pole.position.y}
+  end
+end
+rcon.print(helpers.table_to_json(required))
+"""
+    try:
+        points = _diagnostic_json(_sc(client, lua))
+        # Factorio encodes an empty Lua table as an empty JSON object.
+        if points == {}:
+            return set()
+        if not isinstance(points, list) or any(
+            not isinstance(p, list) or len(p) != 2
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in p)
+            for p in points
+        ):
+            raise ValueError("missing cutover power positions")
+        return {(float(x), float(y)) for x, y in points}
+    except (OverflowError, TypeError, ValueError) as error:
+        raise TelemetryError("Incomplete refinery cutover power survey") from error
 
 
 def pole_has_alternate_wire_path(

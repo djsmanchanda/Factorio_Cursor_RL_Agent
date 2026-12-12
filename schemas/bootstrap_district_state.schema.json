@@ -55,6 +55,7 @@
     "replacement_origin": { "$ref": "#/definitions/nullablePoint" },
     "replacement_provider": { "$ref": "#/definitions/nullablePoint" },
     "replacement_furnaces": { "type": "integer", "minimum": 0 },
+    "refinery_growth_target": { "type": "integer", "minimum": 12, "multipleOf": 6 },
     "replacement_actions": { "type": "array", "items": { "$ref": "#/definitions/action" } },
     "transport_source": { "$ref": "#/definitions/nullablePoint" },
     "transport_actions": { "type": "array", "items": { "$ref": "#/definitions/action" } },

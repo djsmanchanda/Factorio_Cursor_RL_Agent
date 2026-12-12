@@ -43,8 +43,9 @@ from pathlib import Path
 from jsonschema import Draft7Validator, ValidationError
 
 from orchestrator import autonomous_builder as ab
-from orchestrator import construction_coverage, mall_control, operation_facts
+from orchestrator import belt_route_evidence, construction_coverage, mall_control, operation_facts
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapLifecycleError
+from orchestrator.bootstrap_steam_power import advance_bootstrap_steam_power
 from orchestrator.bootstrap_work import BootstrapWorkLedger
 from orchestrator.game_bridge import GameBridge, load_json
 from planners.sandbox_infrastructure import build_layout_authorization
@@ -60,7 +61,7 @@ from orchestrator.session_config import (
     scaled_wait_seconds,
     use_session_config,
 )
-from tools.rcon_client import RconClient
+from tools.rcon_client import RconClient, RconError
 
 SURFACE, FORCE = "nauvis", "player"
 PROFILE = "reduced-v1"  # no seed stock: every construction item is produced in the world
@@ -221,7 +222,9 @@ def receipt(operation: str, params: dict, result: object) -> dict:
         return {"operation": operation, "params": params, **result}
     if operation in {"raise_stock_gate", "reserve_steel_seed", "research_select", "research_labs",
                      "reconcile_mall_loan", "resume_mall_cell", "produce_finite", "scale_oil",
-                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed"}:
+                     "rocket_feed", "platform_starter_launch", "platform_collector", "science_input_feed", "science_feed_capacity",
+                     "finish_science_provider", "reprice_science_feed",
+                     "power_bridge", "bootstrap_steam"}:
         return {"operation": operation, "params": params, **result}
     if operation == "retire_starter":
         submitted = isinstance(result, dict) and result.get("submitted") is True
@@ -306,6 +309,11 @@ class DeterministicSession:
     growable = ab.GROWABLE_PRODUCERS  # producers the "grow" operation may add a cell to
     # Independent experiment factors (c10a75c3); the runner sets them from Settings.ops_*.
     ops_dedicated_science_lines = False
+    ops_science_feed_capacity = False
+    ops_science_feed_reprice = False
+    ops_finish_science_provider = False
+    foundation_plate_trunks_enabled = True
+    shared_science_feedstocks_enabled = False
     rocket_feed_enabled = False
     platform_starter_launch_enabled = False
     platform_collector_enabled = False
@@ -335,9 +343,25 @@ class DeterministicSession:
     no_hidden_extend_substitution_enabled = False
     expose_chemical_ladder_rungs_enabled = False
     power_shortfall_unlocks_power_district_enabled = False
+    power_bridge_receipts_enabled = False
+    power_bridge_projection_enabled = False
+    power_bridge_finish_enabled = False
+    batch_intermediate_demand_enabled = False
+    chemical_source_power_enabled = False
+    science_route_focus_enabled = False
+    science_repair_budget_enabled = False
+    science_belt_budget_enabled = False
+    mall_outlet_clearance_enabled = False
+    mall_donor_gate_enabled = False
+    mall_cap_ownership_enabled = False
+    mall_displaced_input_enabled = False
+    funded_compact_seed_enabled = False
+    science_flow_trace_enabled = False
+    provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False
     expandable_mall_grid_enabled = False
     release_placed_mall_bill_enabled = False
+    paid_mall_hardware_enabled = False
     dependency_depth_reservations_enabled = False
     per_packet_oil_precheck_enabled = False
     unbounded_post_plastic_extraction_enabled = False
@@ -379,6 +403,7 @@ class DeterministicSession:
         self.script_output = server / "script-output"
         self.episode_id = origin_episode_id or logical_episode_id or f"laya-{root.name}"
         self.invocations = Invocations(self.script_output, self.episode_id)
+        self._installed_districts = {}
         self.reference_point = reference_point
         self.emit = emit
         self.capture_capability_facts = capture_capability_facts
@@ -424,13 +449,82 @@ class DeterministicSession:
 
     def _produce(self, item, stock_target=1, finite=True):
         dedicated_positions = frozenset()
-        if self.ops_dedicated_science_lines and finite:
-            from orchestrator.dedicated_science import dedicated_machine_positions
-            dedicated_positions = dedicated_machine_positions(self, item)
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import dedicated_machine_positions, owns_shared_intermediate
+
+            if owns_shared_intermediate(self, item):
+                return self._shared_intermediate_stock(item, stock_target)["details"]["provider"]
+            if finite:
+                dedicated_positions = dedicated_machine_positions(self, item)
         return ab.produce_to_demand(
             self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
             stock_target=stock_target, finite=finite,
             **({"dedicated_positions": dedicated_positions} if dedicated_positions else {}),
+        )
+
+    def _shared_intermediate_stock(self, item, stock_target, machines=1):
+        from orchestrator.dedicated_science import advance_science_line, dedicated_machine_positions
+
+        try:
+            return advance_science_line(
+                self, item=item, machines=machines, stock_target=stock_target,
+                logistic_target=stock_target, shared_stock=True,
+            )
+        except WorkStateSignal as error:
+            if error.classification != "intended_difficulty" or error.state not in {
+                "planned", "constructing", "coverage_wait", "power_wait", "supply_wait",
+            }:
+                raise
+            # An uncertain submission still fences any further operation.
+            self.invocations.require_clear()
+            self.emit(f"  SHARED PROVIDER WAIT: {error.code}; servicing bounded mall stock for {item}")
+            try:
+                provider = ab.produce_to_demand(
+                    self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
+                    stock_target=stock_target, dedicated_positions=dedicated_machine_positions(self, item),
+                    reuse_standing=True,
+                )
+            except WorkStateSignal as mall_wait:
+                if mall_wait.code != "standing_mall_provider_unavailable":
+                    raise
+                raise error from mall_wait
+            if provider is None:
+                raise
+            return {"ok": True, "code": "producing", "details": {
+                "item": item, "provider": provider, "provider_source": "standing_mall",
+                "stock_target": stock_target, "dedicated_wait": error.code,
+            }}
+
+    def _grow(self, item, machines):
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_line, owns_shared_intermediate
+
+            if owns_shared_intermediate(self, item):
+                return advance_science_line(self, item=item, machines=machines + 1)
+        return ab.grow_producer(self.client, self.bridge, SURFACE, FORCE, item, self.reference_point,
+                                self.emit, machines=machines)
+
+    def _production_service(self, item, stock_target=10, minimum_machines=2,
+                            upgrade_bootstrap=True, allow_promotion=True, zero_provider=False,
+                            machine_cap=None, shared_line=False):
+        if self.ops_dedicated_science_lines:
+            from orchestrator.dedicated_science import advance_science_line, owns_shared_intermediate
+
+            if owns_shared_intermediate(self, item):
+                target = max(1, int(stock_target))
+                if not zero_provider:
+                    result = self._shared_intermediate_stock(item, target, max(1, int(minimum_machines)))
+                    return result["details"]["provider"]
+                result = advance_science_line(
+                    self, item=item, machines=max(1, int(minimum_machines)), stock_target=target,
+                )
+                return result["details"].get("provider") or next(iter(result["details"]["physical_outputs"].values()))
+        return ab.ensure_produced(
+            self.client, self.bridge, SURFACE, FORCE, item, self.reference_point, self.emit,
+            upgrade_bootstrap=bool(upgrade_bootstrap), stock_target=max(1, int(stock_target)),
+            minimum_machines=max(1, int(minimum_machines)), allow_promotion=bool(allow_promotion),
+            zero_provider=bool(zero_provider), machine_cap=None if machine_cap is None else max(1, int(machine_cap)),
+            **({"shared_line": True} if shared_line is True else {}),
         )
 
     def _mine(self, recipe, *, expand):
@@ -456,6 +550,14 @@ class DeterministicSession:
             from orchestrator.dedicated_science import advance_science_input_feed
             from orchestrator.dedicated_science import advance_science_line as scale_production
             dedicated = {"science_input_feed": lambda **params: advance_science_input_feed(self, **params)}
+            if self.ops_finish_science_provider:
+                from orchestrator.science_provider_finish import finish
+                dedicated["finish_science_provider"] = lambda **params: finish(self, **params)
+            if self.ops_science_feed_capacity:
+                from orchestrator.science_feed_capacity import advance, reprice
+                dedicated["science_feed_capacity"] = lambda **params: advance(self, **params)
+                if self.ops_science_feed_reprice:
+                    dedicated["reprice_science_feed"] = lambda **params: reprice(self, **params)
         else:
             dedicated = {}
         c, b, ref, emit = self.client, self.bridge, self.reference_point, self.emit
@@ -487,16 +589,9 @@ class DeterministicSession:
             # A permanent production service: the deterministic line builder, with the cell sized for a
             # real consumer line rather than a one-off batch. upgrade_bootstrap=True keeps it outside the
             # bootstrap mall cap.
-            "production_service": lambda item, stock_target=10, minimum_machines=2,
-                upgrade_bootstrap=True, allow_promotion=True, zero_provider=False,
-                machine_cap=None, shared_line=False: ab.ensure_produced(
-                c, b, SURFACE, FORCE, item, ref, emit, upgrade_bootstrap=bool(upgrade_bootstrap),
-                stock_target=max(1, int(stock_target)), minimum_machines=max(1, int(minimum_machines)),
-                allow_promotion=bool(allow_promotion), zero_provider=bool(zero_provider),
-                machine_cap=None if machine_cap is None else max(1, int(machine_cap)),
-                **({"shared_line": True} if shared_line is True else {})),
+            "production_service": self._production_service,
             # One more gear/cable cell when every existing one runs flat out and other cells starve for it.
-            "grow": lambda item, machines: ab.grow_producer(c, b, SURFACE, FORCE, item, ref, emit, machines=machines),
+            "grow": self._grow,
             # A standing slot in the bootstrap mall pool (the deterministic runner's "production prep").
             "mall_slot": lambda item: ab.ensure_produced(c, b, SURFACE, FORCE, item, ref, emit, upgrade_bootstrap=False,
                                                          stock_target=1, minimum_machines=1, allow_promotion=False),
@@ -517,6 +612,10 @@ class DeterministicSession:
             # Roboport chain toward a position (construction or logistic reach).
             "coverage": lambda x, y, purpose="construction": construction_coverage.extend_roboport_coverage(
                 c, b, SURFACE, FORCE, (x, y), emit, purpose=purpose),
+            "power_bridge": lambda x, y: construction_coverage.advance_power_bridge(
+                c, b, SURFACE, FORCE, (x, y), emit),
+            "bootstrap_steam": lambda x, y: advance_bootstrap_steam_power(
+                c, b, SURFACE, FORCE, (x, y), emit),
             # scale_oil lever: more basic refineries in the standing opening row's reserved growth
             # corridor, sized from petroleum demand, with crude to match (absent unless armed).
             **({"scale_oil": lambda required_petroleum_per_s, jack_radius=None: scale_oil(
@@ -616,6 +715,8 @@ class DeterministicSession:
         # service a different district, a mine or an unpowered roboport.
         self.bridge.bootstrap_districts = ab._BOOTSTRAP_DISTRICT_LEDGER
         record = self.invocations.begin(operation, params)
+        if operation in {"extend", "foundation"}:
+            getattr(self, "_installed_districts", {}).pop(params.get("recipe"), None)
         self.last_operation_id = record["operation_id"]
         def retain_fact(fact):
             record.setdefault("facts", []).append(copy.deepcopy(fact))
@@ -627,11 +728,31 @@ class DeterministicSession:
         capture_facts = self.capture_capability_facts or (
             self.pole_preserving_iron_growth_enabled and operation == "extend" and params.get("recipe") == "iron-plate"
         )
+        def append_route_fact(fact):
+            # A refused search needs no additional journal write before the next attempt.
+            record.setdefault("facts", []).append(fact)
+        def retain_mechanism_fact(fact):
+            if fact["kind"] in {"science_repair_budget", "science_belt_budget", "mall_outlet_clearance", "mall_displaced_input",
+                                "funded_compact_seed", "foundation_installation"}:
+                append_route_fact(fact)  # Save with the invocation outcome.
+        route_evidence = (
+            operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)
+            if operation in {"research_labs", "scale_production"} else nullcontext()
+        )
         with layout_capture:
             try:
                 with (ab.recording_substituted_operations() as substitutions,
-                      operation_facts.capture(retain_fact) if capture_facts else nullcontext()):
-                    result = self._operations()[operation](**params)
+                      ab.selecting_steel_site(params.get("steel_site")),
+                      route_evidence,
+                      operation_facts.capture(retain_fact) if capture_facts else
+                      operation_facts.capture(retain_mechanism_fact)
+                      if self.science_belt_budget_enabled or self.science_repair_budget_enabled
+                      or self.mall_outlet_clearance_enabled
+                      or self.funded_compact_seed_enabled or operation == "extend" else
+                      nullcontext()):
+                    result = self._operations()[operation](
+                        **{key: value for key, value in params.items() if key != "steel_site"},
+                    )
             except WorkStateSignal as signal:
                 outcome = {"ok": False, "operation": operation, "params": params, "code": getattr(signal, "code", None),
                            "classification": getattr(signal, "classification", None),
@@ -644,7 +765,8 @@ class DeterministicSession:
             record["outcome"] = outcome
             self.invocations.save(record)
         outcome["operation_id"] = record["operation_id"]
-        if operation not in {"raise_stock_gate", "reconcile_mall_loan", "platform_starter_launch", "platform_collector"}:
+        if operation not in {"raise_stock_gate", "reconcile_mall_loan", "finish_science_provider", "reprice_science_feed",
+                             "platform_starter_launch", "platform_collector"}:
             self._last_run_read_only = not outcome.get("ok") and not record.get("submissions")
             try:
                 self._maintain_mall()
@@ -663,10 +785,22 @@ class DeterministicSession:
         from orchestrator.stage_recovery import observe_conversion_inputs
         return observe_conversion_inputs(self.client, self.bridge, SURFACE, FORCE, machines)
 
+    @_scoped
+    def reserve_belt_lab_grid(self, *, dimensions=None):
+        from orchestrator.research_operations import reserve_belt_lab_grid
+
+        return reserve_belt_lab_grid(self, dimensions=dimensions)
+
+    @_scoped
     def owned_lab_observation(self, packs):
         from orchestrator.research_operations import observe_owned_belt_labs
 
         return observe_owned_belt_labs(self, packs)
+
+    def science_row_census(self):
+        from orchestrator.dedicated_science import science_row_census
+
+        return science_row_census(self)
 
     def acknowledged_science_machines(self):
         from orchestrator.dedicated_science import acknowledged_science_machines
@@ -686,6 +820,15 @@ class DeterministicSession:
     def chemical_ladder_preview(self, target_item: str) -> dict:
         """The next missing chemical-ladder rung before ``target_item``; reads only, never builds or loans."""
         return ab.preview_chemical_ladder_next(self.client, SURFACE, FORCE, target_item)
+
+    @_scoped
+    def compact_mall_retry_available(self, facts):
+        """Read the same allocator used by the operation, without reserving a site."""
+        try:
+            return ab.compact_mall_retry_available(self.client, SURFACE, FORCE, self.reference_point, facts)
+        except (OSError, RuntimeError, ValueError, WorkStateSignal) as error:
+            self.emit(f"  COMPACT MALL RETRY SURVEY: {error}")
+            return False
 
     @_scoped
     def finite_batch_facts(self, item, stock_target):
@@ -711,7 +854,8 @@ class DeterministicSession:
         self.invocations.require_clear()
         upkeeps: list[tuple[str, Callable[[], None]]] = [
             ("MATERIAL PROJECT CLOSE", lambda: ab.complete_producing_material_projects(
-                self.client, SURFACE, FORCE, self.emit, reference_point=self.reference_point)),
+                self.client, SURFACE, FORCE, self.emit, reference_point=self.reference_point,
+                invocations=self.invocations if self.paid_mall_hardware_enabled else None)),
         ]
         if self._should_refresh_feedstock_caps(read_only=read_only):
             def _refresh_caps() -> None:
@@ -754,8 +898,39 @@ class DeterministicSession:
                 option["operation_preview"] = preview
         return menu
 
+    def funded_lab_packet(self, **params) -> dict | None:
+        from orchestrator.research_operations import funded_belt_lab_packet
+
+        return funded_belt_lab_packet(self, **params)
+
+    def blocked_site_revision(self, bounds) -> str | None:
+        """Fingerprint a failed search's local occupancy and reserved footprints."""
+        from orchestrator import live_base
+        from orchestrator.science_feedstocks import _district_reserved_tiles, owned_feedstock_power_tiles
+        from tools.rcon_client import RconError
+
+        try:
+            low, high = (tuple(point) for point in bounds)
+            geometry = live_base.mining_site_geometry(self.client, SURFACE, low, high)
+            if geometry is None:
+                return None
+            claims = _district_reserved_tiles(self.bridge)
+            if self.ops_dedicated_science_lines:
+                from orchestrator.dedicated_science import _claimed_actions, _expansion_apron_actions, _load
+                from planners.plan_validation import entity_footprint_tiles
+
+                record = _load(self)
+                claims |= owned_feedstock_power_tiles(self.bridge, SURFACE, FORCE)
+                claims.update(tile for action in (*_claimed_actions(record), *_expansion_apron_actions(record))
+                              for tile in entity_footprint_tiles(action))
+            local_claims = sorted((x, y) for x, y in claims if low[0] <= x < high[0] and low[1] <= y < high[1])
+            return hashlib.sha256(json.dumps([geometry, local_claims]).encode()).hexdigest()
+        except (WorkStateSignal, OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
+            return None
+
     def refinery_output_observations(self, facts: Mapping) -> dict:
         """Use persisted ownership and the decision's existing native machine census."""
+        from orchestrator.foundation_capacity import capacity_observations, committed_refinery, foundation_installations
         from orchestrator.operation_observation import refinery_output_observations
 
         if (facts.get("surface"), facts.get("force")) != (SURFACE, FORCE):
@@ -766,7 +941,26 @@ class DeterministicSession:
             districts = ledger.states()
         except (OSError, BootstrapLifecycleError):
             return {}
-        return refinery_output_observations(facts, districts)
+        outputs = refinery_output_observations(facts, districts)
+        states = {d.recipe: state for d in districts if d.recipe in outputs
+                  and outputs[d.recipe]["known_statuses"] == d.replacement_furnaces
+                  and (state := committed_refinery(d)) is not None}
+        # Stop polling finished construction until the next district revision
+        # or mining operation. Dispatch always resamples before binding a tier.
+        pending = [d for d in districts if d.recipe in outputs
+                   and self._installed_districts.get(d.recipe) != d.revision]
+        try:
+            installation = foundation_installations(self.client, pending, self.invocations)
+        except (ab.live_base.TelemetryError, ReadbackRequired, RconError):
+            installation = {}
+        for item, progress in installation.items():
+            outputs[item]["installation"] = progress
+            if progress["complete"]:
+                self._installed_districts[item] = outputs[item]["scope"]["district_revision"]
+        targets = {item: outputs[item].get("refinery_growth_target") for item in states}
+        for item, fact in capacity_observations(self.client, SURFACE, FORCE, states, growth_targets=targets).items():
+            outputs[item]["capacity"] = fact
+        return outputs
 
     def registered_shared_inputs(self) -> frozenset[str]:
         """Expose episode-owned rows that previously passed first-craft readback."""

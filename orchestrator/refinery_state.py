@@ -162,6 +162,50 @@ def recover_managed_refinery(
     ))
 
 
+# A furnace's output belt can move plates while its passive outlet has no
+# logistic network. Use the same exact chest in decision and cutover reads.
+REFINERY_PROVIDER_LUA = """
+local function refinery_provider(p,item)
+  local row={tick=game.tick,position=p,installed=false}
+  local e=s.find_entities_filtered{position=p,radius=0.01,force=f,name='passive-provider-chest',limit=1}[1]
+  if e and not e.to_be_deconstructed() then
+    local n=e.logistic_network
+    row.installed=true
+    row.unit=e.unit_number
+    row.stock=e.get_inventory(defines.inventory.chest).get_item_count(item)
+    row.logistic_coverage=n~=nil
+    row.provider_network=n and tostring(n.network_id)
+  end
+  return row
+end
+"""
+
+
+def refinery_provider_link(client, surface, force, recipe, previous, replacement):
+    """Observe the new chest and the old service area together, even on cutover recovery."""
+    lua = (
+        f"local s=game.surfaces[{live_base.lua_string(surface)}];"
+        f"local f=game.forces[{live_base.lua_string(force)}];"
+        + REFINERY_PROVIDER_LUA
+        + f"local anchor=s.find_logistic_network_by_position({{{previous[0]},{previous[1]}}},f);"
+        f"local row=refinery_provider({{{replacement[0]},{replacement[1]}}},{live_base.lua_string(recipe)});"
+        "row.previous_network=anchor and tostring(anchor.network_id);"
+        "rcon.print(helpers.table_to_json(row))"
+    )
+    try:
+        row = live_base._diagnostic_json(live_base.run_silent_command(client, lua))
+        if (not isinstance(row, dict) or type(row.get("tick")) is not int or row["tick"] < 0
+                or row.get("position") != list(replacement) or type(row.get("installed")) is not bool
+                or (row["installed"] and (type(row.get("unit")) is not int or row["unit"] < 1
+                    or row.get("logistic_coverage") is not ("provider_network" in row)))
+                or any(key in row and (not isinstance(row[key], str) or not row[key])
+                       for key in ("previous_network", "provider_network"))):
+            raise ValueError("invalid provider observation")
+    except (ValueError, TypeError) as error:
+        raise live_base.TelemetryError("unreadable refinery provider networks") from error
+    return row
+
+
 def assert_refinery_removals_owned(
     client: RconClient, surface: str, force: str,
     state: ManagedRefineryState, delta: dict,
@@ -268,7 +312,7 @@ def _plan(rows, name):
 
 def owned_extra_poles(state):
     """Power service carried in the district ledger beyond its regular tier."""
-    if not state.owned_actions or state.recipe != "iron-plate":
+    if not state.owned_actions:
         return ()
     ordinary = generate_managed_refinery_plan(
         state.recipe, state.furnace_count, origin_x=state.origin[0], origin_y=state.origin[1],

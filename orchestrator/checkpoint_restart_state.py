@@ -16,7 +16,8 @@ import types
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from orchestrator.checkpoint_milestones import (
-    CheckpointEvaluator, CounterEvidence, FactorySnapshot, REEARNED_VERSIONS, PRODUCTION_PROVENANCE_FIELDS, validate_c5_ledger,
+    CheckpointEvaluator, CounterEvidence, FactorySnapshot, FoundationEvidence, REEARNED_VERSIONS,
+    PRODUCTION_PROVENANCE_FIELDS, validate_c5_ledger,
 )
 from orchestrator.oil_transaction import OilTransactionStore
 from orchestrator.operation_invocations import decode_record
@@ -39,6 +40,7 @@ _DIRECTORY_ROLES = {'bootstrap_district', 'operation_invocations'}
 _OPTIONAL_V5_ROLES = {
     "mall_overflow", "scale_oil", "dedicated_science",
     "science_feedstocks", "belt_research_labs", "shared_intermediates",
+    "foundation_plate_trunks",
 }
 #: Snapshot fields added after bundles were already captured: absent means "not observed" (None).
 #: Export omits them while None so a restored older bundle re-exports byte-identically.
@@ -84,6 +86,7 @@ def sidecar_registry(script_output: Path, episode_id: str) -> dict[str, Path]:
             "belt_research_labs": material.with_suffix(".belt-research-labs.json"),
             "dedicated_science": Path(script_output) / "dedicated-science" / episode_id / "nauvis-player.json",
             "science_feedstocks": Path(script_output) / "science-feedstocks" / episode_id / "nauvis-player.json",
+            "foundation_plate_trunks": Path(script_output) / "science-feedstocks" / episode_id / "foundation-plate-trunks.json",
             "shared_intermediates": Path(script_output) / "shared-intermediates" / episode_id / "nauvis-player.json",
             "bootstrap_work": logs / "deterministic-bootstrap-work" / f"{episode_id}.json",
             "bootstrap_district": logs / "deterministic-bootstrap-districts" / episode_id,
@@ -119,21 +122,31 @@ def _files(path: Path, role: str) -> list[Path]:
 def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
     from orchestrator.operation_invocations import plan_sha256
     from planners.plan_validation import validate_build_plan
-    from planners.research_labs import LAB_PACKET_MAX
+    from planners.research_labs import LAB_PACKET_MAX, grid_transport_targets, validate_lab_grid_site
 
     record = json.loads(data)
-    if not isinstance(record, dict) or set(record) != {"baseline_labs", "packets"}:
+    if not isinstance(record, dict):
         raise ValueError("Invalid owned research lab record")
+    versioned = dedicated and "grid" in record
+    if set(record) != ({"baseline_labs", "packets", "grid"} if versioned else {"baseline_labs", "packets"}):
+        raise ValueError("Invalid owned research lab record fields")
     baseline, packets = record["baseline_labs"], record["packets"]
     if type(baseline) is not int or baseline < 0 or not isinstance(packets, list):
         raise ValueError("Invalid owned research lab baseline or packets")
+    grid = record.get("grid")
+    limit = LAB_PACKET_MAX
+    if versioned:
+        validate_lab_grid_site(grid)
+        if len(packets) > 1:
+            raise ValueError("Expected one commissioning prefix for the owned lab grid")
+        limit = grid["rows"] * grid["columns"]
     prefix = "belt_research_labs" if dedicated else "research_labs"
     committed = 0
     for index, packet in enumerate(packets):
         if not isinstance(packet, dict):
             raise ValueError("Invalid owned research lab packet")
         count, plan = packet.get("count"), packet.get("plan")
-        if (type(count) is not int or not 1 <= count <= LAB_PACKET_MAX
+        if (type(count) is not int or not 1 <= count <= limit
                 or packet.get("id") != f"{prefix}_{committed}"
                 or type(packet.get("complete", False)) is not bool
                 or not isinstance(plan, dict)
@@ -143,8 +156,12 @@ def _validate_research_labs(data: bytes, *, dedicated=False) -> None:
         phases = plan["phases"]
         actions = [action for phase in phases for action in phase["actions"]]
         allowed_keys = {"id", "count", "plan", "complete", "construction_ack", "coverage_target"}
-        if dedicated:
-            if set(packet) - (allowed_keys | {"origin", "sources"}):
+        if versioned:
+            if set(packet) - (allowed_keys | {"sources"}):
+                raise ValueError("Invalid chained lab packet fields")
+            grid_transport_targets(packet, grid)
+        elif dedicated:
+            if set(packet) - (allowed_keys | {"origin", "sources", "side_feeds"}):
                 raise ValueError("Invalid belt-fed lab packet fields")
             from planners.research_labs import validate_belt_lab_packet
             validate_belt_lab_packet(packet, previous=packets[index - 1] if index else None)
@@ -198,6 +215,9 @@ def _validate_sidecar(role: str, data: bytes, name: str, episode_id: str) -> Non
     elif role == "science_feedstocks":
         from orchestrator.science_feedstocks import decode_feedstock_record
         decode_feedstock_record(data, episode_id)
+    elif role == "foundation_plate_trunks":
+        from orchestrator.foundation_plate_trunks import decode_trunk_record
+        decode_trunk_record(data, episode_id)
     elif role == "shared_intermediates":
         from orchestrator.stage_transport import decode_shared_intermediates_record
         decode_shared_intermediates_record(data, episode_id)
@@ -276,7 +296,8 @@ def _decode_typed(value, annotation):
         hints = get_type_hints(annotation)
         names = {item.name for item in fields(annotation)}
         optional = (_LATER_SNAPSHOT_FIELDS if annotation is FactorySnapshot else
-                    PRODUCTION_PROVENANCE_FIELDS if annotation is CounterEvidence else frozenset())
+                    PRODUCTION_PROVENANCE_FIELDS if annotation is CounterEvidence else
+                    {"smelter_growth_target"} if annotation is FoundationEvidence else frozenset())
         if isinstance(value, dict) and names - optional <= set(value) <= names:
             return annotation(**{name: _decode_typed(value.get(name), hints[name]) for name in names})
     raise ValueError("Invalid snapshot shape or field type")
@@ -292,6 +313,9 @@ def _snapshot_record(snapshot: FactorySnapshot) -> dict:
             for name in PRODUCTION_PROVENANCE_FIELDS:
                 if counter[name] is None:
                     counter.pop(name)
+    for foundation in record["foundations"].values():
+        if foundation["smelter_growth_target"] is None:
+            foundation.pop("smelter_growth_target")
     return record
 
 

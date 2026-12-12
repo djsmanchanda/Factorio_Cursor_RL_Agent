@@ -26,7 +26,7 @@ its separate writable campaign branch, which Git, model edits and tests use.
    Explicit experiment caps remain available when separately requested. Runner crashes also get indexed terminal evidence.
 4. During active play, checkpoints append bounded status/log snapshots. They do not call models.
    After the natural run ends, invoke exactly one terminal read-only Muse helper through
-   `laya_helper_agent.py`: `opencode-go/muse-spark-1.3-contributor`, variant `xhigh`.
+   `laya_helper_agent.py`: `opencode/muse-ember-1.1-free`, variant `xhigh`.
    The controller supplies an explicit config, report/transport directories and prior-run comparators.
    Root arguments are translated to one structured `comparators.json` file for the helper API.
    Reports and machine completion state live under `episodes/<id>/observer/`. Muse has reader-only
@@ -53,6 +53,21 @@ A failed observer receives one bounded re-collection of evidence for the same ep
 deliberate stop. Gameplay activity and completed observer/fixer/test/gate/commit stages are distinct;
 placeholders are never completed reports. An interrupted terminal invocation is preserved.
 An incomplete saved-world prepare is preserved for diagnosis; it is never automatically prepared twice.
+
+### Helper sampling for regression cohorts
+
+New freezes from `tools/laya_regression_scheduler.py` default to a cohort-wide
+`helper_sample_rate` of `0.20`. The scheduler ranks every planned job by the SHA-256
+digest of the UTF-8 cohort name, a NUL byte, and the job ID, breaking ties by job ID.
+It rounds the planned job count times the rate to the nearest integer, with halves
+rounded up, and records that many jobs from the start of the ranking in
+`freeze.json` as `helper_sampled_jobs`. The sample is independent of dispatch order,
+retries, and outcomes. Every job remains in the cohort accounting.
+
+Selected jobs use the frozen runner's helper, with reports, state, and transcripts
+under `laya_helper_runs/<job-id>/<attempt-id>/` in the cohort root. Cohorts frozen
+before sampling was introduced retain their original disabled setting. Arms that
+predate campaign-owned helper output can be frozen with `helper_sample_rate: 0`.
 
 ## Invocation
 

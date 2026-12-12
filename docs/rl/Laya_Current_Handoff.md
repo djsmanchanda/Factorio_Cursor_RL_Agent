@@ -2,6 +2,308 @@
 
 # Laya current evidence index
 
+## 2026-12-12 17:46 IST — stock-controlled assembler coverage pilot
+
+The diagnostic cohort `laya-miniship-2126-mp4-mall-coverage-4-20261212`
+is queued behind the 20-job comparison. Both arms use the construction
+queue and corrected trace, paired C0 seeds 99605 and 99607 at 6×.
+Control `3c47b4ae` and treatment `282f93e3` differ in coverage handling
+for gated mall assemblers. Preserve all four outcomes. Measure coverage
+repair costs, renewed crafting and downstream delivery within matched
+windows, and report lab SPS, strict and proxy milestones separately.
+Cutoff 2026-12-13 09:00 IST. No treatment conclusion or adoption.
+
+## 2026-12-12 17:37 IST — C0 mall pilot closed and trace loss reproduced
+
+All four pilot jobs on `e6166056` stalled, with cleanup recorded. Strict final
+C6 held in three. Final proxy phases were S1 in three and C4 in one. No lab
+consumption or earned MP4. Of 2,970 decisions with a trace tick and nonempty
+slot list, 1,664 lacked a usable trace. Factorio 2.1.26 replay on copied
+terminal saves reproduced the previous-recipe wrapper failure on all four.
+The corrected trace read 42/42 slot identities. This checks terminal snapshots,
+not the missing historical readings. The separate 20-job campaign retains
+its original code and interpreter. No adoption.
+
+## 2026-12-12 15:47 IST — 20 additional C0 mall trials
+
+Miniship launched `laya-miniship-2126-mp4-mall-20-20261212` at 15:47:11 IST.
+The [opening check](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/mall-20/opening-1797070634.json) verified all 20 jobs
+queued under normal host admission. Seeds 99608–99617 each have a control and
+a construction queue arm. The cohorts share code, source, mods, settings
+and job budgets, with 12 distinct matched seeds overall. Keep all planned
+outcomes by cohort. The added cohort has a 2026-12-13 06:00 IST cutoff.
+Pilot control 99607 recorded six slots, four waiting and zero unknown at
+tick 291862. No treatment conclusion or adoption.
+
+## 2026-12-12 15:40 IST — C0 mall priority pilot submitted
+
+Miniship launched `laya-miniship-2126-mp4-mall-4-20261212` at 15:39:42 IST.
+The [opening check](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/mall-pilot/opening-1797070223.json) verified the coordinator and all four queued jobs.
+Both arms pin `e6166056`, with mall input traces and expansion checks.
+Only `ops_construction_queue` differs from the rate frontier control.
+Fresh C0 seeds 99605 and 99607 use 6× with 1,200,000 ticks or 7,200 seconds
+per job, scheduler cutoff 20:15 IST. Compare completion of partially filled
+construction orders, precursor crafts and lab SPS within paired windows.
+No admission or native trace was observed at opening. No adoption.
+
+## 2026-12-12 14:42 IST — fresh C0 spectator closed
+
+Seed 99605 on `379e98d1` stalled after 198 decisions. Strict C1 was earned
+and lost, strict C0 held, proxy C2 reached. No lab or native MP4 progress,
+0 produced and consumed SPS. Cleanup and reservation release are recorded
+in the [fresh closeout](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/fresh/closeout/closeout.md).
+The late provider chest, plastic and steel dependency cycle is distinct
+from the earlier splitter delay. Offline changes check district completion,
+price ore routes and expose a construction queue candidate. The existing
+SPS cohort retains its own freeze. No viewer restart or adoption.
+
+## 2026-12-12 14:17 IST — fresh spectator and copper outlet replay
+
+The requested C6 viewer stop ended view2 after 52 decisions. Its terminal
+save held 618 copper plates in the new passive provider and zero on the
+network. See the [verified replay](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/provider/receipt.json).
+A separate fresh C0 viewer joined at zero decisions, seed 99605 at 3×,
+scheduler deadline 16:45 IST. Both that viewer and SPS-40 remain on
+`379e98d1`. The new pre-removal network check is offline only. A future
+disposable trial must check pickup and requester receipt separately from
+furnace discharge and compare lab-consumed science packs per game second.
+
+## 2026-12-12 14:02 IST — science throughput comparison running
+
+Miniship `laya-miniship-2126-mp4-sps-40-20261212` compares ten paired seeds
+on `379e98d1` at 6× from C6 with the pinned 2.1.26 runtime. Control, early
+precursor work, focused routing and ore repair each have ten jobs. Twelve
+jobs verified and advancing at opening, 28 queued. Scheduler cutoff 21:00 IST.
+Use produced and lab-consumed SPS on common native windows. No results yet.
+
+The separate Starship spectator uses the early precursor variant at 3× on
+seed 99605. First viewer failed before runner startup and released its lease.
+The replacement joined in spectator mode with a 16:30 IST scheduler deadline.
+Neither viewer belongs in the matched comparison. See the
+[opening receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-sps-20261212/opening-receipt.json).
+
+## 2026-12-12 09:28 IST — Miniship MP4 closed at completed level 3
+
+All 76 headless starts and the separate spectator run began and ended with
+**3 completed**; 4 was open, not earned. Native research and final strict
+C9 agree on zero consumption in every run. No purple packs, research units
+or MP4. The later strict poll saw additional production in 35 of 77 runs;
+keep its counters separate from the research endpoint and paused save.
+
+Only `C6-sequential_packs-s205003-s205003-1797023324` (`53cd9315`) made
+blue: 52 red, 184 green, 98 blue and no purple at tick 1375488. The lab
+held 4/4/4/0. Strict C9 at 1375509 confirmed the same production; the
+physical prefix was saved at 1376604. This is a single C6 continuation,
+not a treatment result. All 14 scopes inactive and released. No successor,
+restart, deployment or adoption. The OUTLET controller receipt remains
+absent; its independent matched evidence and cleanup are verified.
+
+[Native and strict readback](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout.json) · [Validated receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/native-closeout-receipt.json) · [Physical audit](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/mp4-first-20261212/tracks/evidence-index/all.json)
+
+## 2026-12-12 09:12 IST — distinguish idle pickups from work between full outputs
+
+`python -m tools.laya_feed_report WORLD` now breaks valid craft windows
+out by assembler and arm. DISCHARGE (`0c90e1c0`): three verified feeds,
+25 comparable intervals, 75 unit deltas. Of 27 unit intervals with full
+output at both ends, 10 still made cable. On 99607 the three downstream
+units made 208, 228 and 344 crafts between ticks 910126 and 946573 despite
+all six endpoint readings being full. No attribution at the merge. Offline
+only; no changes to a runner, saved world or campaign.
+
+## 2026-12-12 09:07 IST — size a connected power bridge against real claims
+
+`ops-power-bridge-finish` vs `ops-power-bridge-pairs` (default off) tests
+one complete remaining bill from an installed, generating prefix. Fresh
+submission rechecks other projects' holds on all proposed materials. Of
+31 independent TAP 99607 replays, only d254 grew from one to three poles;
+a foreign ghost prevented the increase. Stock transfer, terrain and power
+were modeled. No corresponding choice in the actual run. Fresh disposable
+Python runner required; no live change or adoption.
+
+## 2026-12-12 08:56 IST — bind a paid bridge to the machine and its arm
+
+TAP 99607 (`801db407`) offered the red row's input arm 31 times after
+a partial bridge, zero selections. The decision tape did not join the
+assembler to the pole. `ops-power-bridge-pairs` (default off) records that
+join and reuses the verified pole on a dead network only. Synthetic
+same-network, split-network and retiring-arm replays discriminate the cases;
+none proves a historical hookup. Fresh disposable Python runner only.
+
+## 2026-12-12 08:48 IST — disposable endpoints and paired-cell hardware
+
+December 12 Miniship headless runs: 76/76 accounted for at the 08:31 audit
+(75 stalls, one tick-window timeout). Strict final and proxy C6 76/76,
+no newly earned C6–9 or MP4, no science consumption. The separate sampled
+spectator run stalled; final capture timed out. All 77 paused prefixes
+passed hash and ZIP integrity checks; these are not restart tests.
+
+DISCHARGE (`0c90e1c0`) did not expose the treated chemical placement in
+either seed. Both paid for AM1 hardware while upkeep looked for AM2.
+`ops-paid-mall-hardware` checks the submitted tier on a held paired half.
+In 17 independent recorded gear-packet shortages, projecting the terminal
+AM1 as installed cleared the material check, but nine subsequent declarations
+reduced another owner's pole allocation. Installation at the decision tick
+is not established. No run, adoption or provider delivery is inferred.
+
+## 2026-12-12 08:29 IST — reserve against the current science draw
+
+`ops-science-feed-reprice` is an opt-in comparison against the monitored
+feed. After a verified branch falls behind new science commitments, the
+planner can review its booked draw on that exact outlet. A valid increase
+changes a ledger rate, not hardware. Compare actual downstream receipt
+separately. No backfill or adoption; fresh disposable Python runner only.
+
+## 2026-12-12 08:22 IST — keep temporary loans out of standing chest caps
+
+GATE 99605 (`a505d1c2`) donor 3486 changed to cable with circuit control
+off at d48; the maintenance reservation covered its footprint, and d49
+saw control on again. Its return failed verification 167 times. The upkeep
+payload was not retained. `ops-mall-cap-ownership` tests prevention, not
+clearing a possibly unrelated circuit on return. Fresh disposable Python
+runner only, no deployment or in-place repair.
+
+## 2026-12-12 08:16 IST — inspect the wire supply by physical row
+
+`python -m tools.laya_feed_report WORLD` reads the completed disposable
+world without a runner. Spectator terminal t1090131: furnace 5673, four
+wire machines, 0.625 plate/s nominal vs 3.167/s committed and 4/s at full
+speed. All four were output-full at that instant, not input-starved.
+DISCHARGE (`0c90e1c0`) control 99605 and treatment 99607 verified an extra
+1.042/s reservation before the row required 2.542/s more than its original
+furnace. The 1.5/s ledger gap does not establish a belt-flow gap. Neither
+treatment reached chemical siting. No deployment, relaunch or adoption.
+
+## 2026-12-12 08:03 IST — Miniship pilot endpoints and supply continuity
+
+All eleven Miniship MP4 mini-cohorts (44 jobs, C6 reload at 672420, 6×,
+seeds 99605 and 99607) are released. `laya-miniship-2126-mp4-mini-tap-4-20261212`
+(`801db407`) had three stalls and one control window timeout; DISCHARGE
+(`0c90e1c0`) had four stalls. All 44 held strict final C6 and reached proxy
+C6. No strict C7–C9, blue/purple, consumption or MP4 RU. All physical saves
+verified; this is not controller restart validation. Keep prior freezes;
+no backfill, deployment, adoption or production action.
+
+GATE restored seven of eight tracked donors. One belt machine kept circuit
+control on and its release marker persisted. Do not disable verification.
+In OUTLET the inherited science cable assembler was not another mall outlet.
+Use `ops-mall-displaced-input` only as an offline-tested candidate against
+`ops-mall-outlet-clearance`, not as a fix proven on the four jobs.
+
+## 2026-12-12 07:44 IST — power reporting and GATE release
+
+`python -m tools.laya_power_report WORLD/evidence/decision-states.jsonl`
+separates sustained grid shortfalls from outages at observed drill outlets
+and labs. In the 404-decision spectator journal, the grid survey missed
+the remote copper network but three linked outlets each reported two
+unpowered drills on 325 observations. The lab's last status was missing
+science, not missing electricity. The separate spectator census confirmed
+the drill island; the decision journal alone cannot assign its grid ID.
+
+`laya-miniship-2126-mp4-mini-gate-4-20261212` at `a505d1c2` closed 4/4
+stalled with C6 retained, no C7–9 or MP4 RU, four verified terminal saves.
+TCP 32775 was released and leased to DISCHARGE about 987 seconds later.
+At 07:39 IST TAP and DISCHARGE each had three terminal runs and one
+active control, scheduler deadline 08:15 IST. Keep the TAP 99607 control's
+window timeout distinct from a stall. No adoption, new run or deployment.
+
+## 2026-12-12 06:57 IST — bridge accounting and discharge pilot
+
+`laya-miniship-2126-mp4-mini-outlet-4-20261212` closed: four stalls,
+strict C6 only, zero native RU, four verified saves and cleanup. TCP 32775
+was leased to GATE after release. BRIDGE `971379e6`: ten of 34 paid prefix
+ACKs survived as retry identities in the treatment; no exact continuation
+offers. One lab received five poles before a two-pole shortage in the same
+operation. Compare receipts, current stranded consumers, installation and
+actual power separately. A large restock target is not a route length.
+
+`laya-miniship-2126-mp4-mini-discharge-4-20261212` opened at 06:43:52 IST
+on `0c90e1c0` with common paid feed and readbacks; chemical power only in
+treatment. GATE and TAP are also active. At 06:56 IST across those three:
+one completion, four running and seven queued. GATE 99607 confirmed belt
+unit 3486 <206 and engine unit 10871 <1 after return, not evidence of saved
+inputs. Paired seeds 99605/99607, 6×, scheduler cutoff 08:15 and systemd
+08:20 plus 25 seconds. No further queue entries while backlogged. RELIEF
+`6da04836` is an offline attribution replay only. No adoption or deployment.
+
+## 2026-12-12 06:38 IST — physical copper feed, separate plastic discharge fault
+
+Both `6bd07a77` FEED treatments installed supplemental belts. The 99607
+selection at tick 902961 got its actual 112-ghost ACK at **903974**. All
+180 later decision samples showed no dry cable; 153 had all four outputs
+full. This was beyond the control endpoint. Both treatments later hit the
+same unpowered plastic output arm after eight crafts. No blue, purple,
+consumption or MP4. Next test holds the new feed and native readback common
+and varies whole-cell chemical power only. No attribution from a merged
+belt to an individual source or promotion from a two-seed pilot.
+
+`laya-miniship-2126-mp4-mini-bridge-4-20261212`: four stalls at C6, four
+physical prefixes, released (one legitimate later port re-lease). Outlet
+`b450231b` remains live. Gate `a505d1c2` opened 06:26 and tap `801db407`
+queued 06:37, independent 6× pairs 99605/99607. Tap targets the paid but
+unconfigured circuit chest concealed by a successful mall fallback (circuit
+99605, after matched cutoff). Inspect the native bar separately from receipt
+at the downstream inserter. Scheduler 08:15, systemd 08:20 + 25 s. Preserve
+all freezes and controllers. No adoption, grants or production action.
+
+## 2026-12-12 06:20 IST — supplemental copper belt installed; two separate mall faults
+
+Belt, circuit, owner and feed pilots: 16/16 completed stalls, retained physical
+saves and released jobs. Strict final C6, no earned C7–C9 or MP4. A later
+bridge server legitimately reused one released belt port. Feed 99607 funded
+108 belts + four underground endpoints at tick 902961; installation verified
+932750, after the control endpoint 835032. Four cable machines had accumulated
+1,887 crafts but zero were working at that check. Do not equate installation
+with relief, or compare unpaired endpoints as a treatment win.
+
+The GUI terminal save showed the left belt provider was full (4,600 belts
+plus two other occupied slots), its output hand still holding an old belt.
+The other half had 48 free slots. In 32/33 earlier runs (frontier, lab,
+power, GUI), at least one of the belt and engine donors lost its logistic
+condition after lending. The engine donor and the two belt halves had distinct
+inherited limits; no item-wide cap reconstructs them. Test the verified
+per-loan fallback separately from the outlet preflight.
+
+`laya-miniship-2126-mp4-mini-{bridge,outlet}-4-20261212`: 99605/99607 paired
+6× C6, 600k/2700s, same sustained-deficit control. Bridge `971379e6` opened
+05:56 (07:55/08:00+25s); outlet `b450231b` opened 06:11 (08:15/08:20+25s).
+At 06:20, bridge two stalled/two running; outlet two running/two queued.
+Outlet 99607's first 39 retained reads reported room after the held stack,
+not 39 avoided failures. See the local MP4-first handoff for the pilots and
+deadlines. No changes to defaults, production, active freezes or controllers.
+
+## 2026-12-12 05:41 IST — Miniship visual run closed; four fresh paired diagnostics
+
+The 6× GUI job on `604da225` (99607) stopped after 404 decisions. The final
+image timed out **after** the stall; count the registry timeout, not a completion.
+Last research observation at 1,084,826: 291 red and 92 green made, four of each
+in one lab, no blue, purple or consumption, zero MP4. The paused physical save
+at 1,090,131 is not controller recovery. Verified cleanup and 1280×720 restoration.
+The observed cable expansion shared one 0.625 plate/s furnace across four AM1s
+with a combined 4/s inlet. Six different copper drills had no power on grid 26.
+Later all four cable assemblers backed up; the last incomplete chemical build
+needed pipe while a borrowed cell was output blocked.
+
+The lab and power pilots stalled 8/8, fully cleaned with 8/8 terminal prefixes,
+strict and proxy C6, no new C7–9 or native RU. One verified arrival reset on
+lab 99605. Neither power treatment reached the tested chemical operation.
+`laya-miniship-2126-mp4-mini-{belt,circuit,owner,feed}-4-20261212` started
+05:34–41 on `a5755463`, `604da225`, `3de182cd`, `6bd07a77`, respectively.
+Each has two control/treatment pairs (99605, 99607), C6, 6×, 600k ticks or
+2,700 s. Check earlier matched native endpoints and mechanism exposure, not
+unmatched totals. Scheduler cutoff 07:55 IST, scoped systemd stops 08:00 plus
+25s. Separate frozen Python copies only. No default adoption or production change.
+
+## 2026-12-12 05:13 IST — Miniship MP4 pilots, in progress
+
+`laya-miniship-2126-mp4-mini-{lab,power}-4-20261212` opened 04:53–55 IST
+on `88d37534` and `ddcd3242` respectively. Four planned each: C6, 99605 and
+99607, paired, 600k ticks/2700 s, 6×, strict C7–9 and native MP4. Belt
+`a5755463` and circuit `604da225` are separate diagnostics, not adopted.
+`laya-miniship-2126-mp4-gui-1-20261212` opened 05:07 IST, `604da225`, one
+C6 trace-only 99607 at 6×. An isolated spectator changes the run conditions;
+this is for visual diagnosis, not a matched control. Check the registry and
+closeout receipts before inferring any outcome. No production authority.
+
 ## 2026-12-07 03:15 IST — complete the midnight Miniship cutoff
 
 The recurring review is disabled and independent scheduler readback showed no next run. All five cohorts cleaned up. The 20 jobs ended with 19 completions and one wall timeout. The cutoff census verified zero scoped units, processes, cgroups, listeners, or reservations. The four trial commits have archive tags. All 16 matched pairs held strict C6 and C6a. Labs consumed zero packs and completed zero research levels. Default adoption remains on hold. [Final audit](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/final-audit.json) · [Matched seed results](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/matched-seed-results.md) · [Later observations](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/later-observations.md)
@@ -1348,3 +1650,98 @@ isolated paused preflight. Its actual lab bill requires red, green, blue and
 purple packs. The ensuing paired C0 smoke uses the same research mission in
 both arms and stops on strict C7 or its time budget. Its job plan lives in
 the local experiment registry under laya-c7-cell-reservations-smoke-20261122.
+
+### 2026-12-09 03:36 IST — Wave 18 started (C6 resume, 3 arms x 4 seeds, 6x)
+
+Cohort `laya-miniship-2126-c6-seq-shared-w18-12-20261209`, unit
+`laya-miniship-2126-c6-seq-shared-w18-12-20261209.service`, frozen `65c7ab19`,
+deadline 2026-12-09 09:00 IST, 1M ticks, `max_workers` 4, dynamic ports
+40000-46999, C6 checkpoint generation `laya-542ea1b0b8b4474681076e01757ae58a`.
+
+Wave 18 verifies three Wave 17 findings that are not yet live-confirmed: starved
+loan donors return their native feedstock cells, repeated `producing` pokes cool
+down for 1,800 ticks, and paired-mall resume tolerates a sibling chest section.
+It is also the first live exercise of the reproducible 20% helper sample:
+`freeze.json` records `helper_sampled_jobs` `C6-seq_shared-s99602` and
+`C6-control-s99602`, which run the post-run helper on `opencode/muse-ember-1.1-free`
+with reports, state and transcripts under the cohort's `laya_helper_runs/`.
+The other ten jobs keep `--no-helper`; all twelve stay in cohort accounting.
+
+Wave 17 (`3e35b540`) closed 12/12 without progressing past red science: every job
+still showed `copper-cable:output_blocked` with `copper-ore:short`,
+`copper-plate:under_capacity` or `power_limited` chains. A read-only forensic
+audit of that copper and power wall is running; its ranked fixes are queued
+behind this cohort.
+
+### 2026-12-09 04:06 IST — Wave 19 queued behind Wave 18 (59286b7f)
+
+Cohort `laya-miniship-2126-c6-seq-shared-w19-12-20261209`, unit
+`laya-miniship-2126-c6-seq-shared-w19-12-20261209.service`, frozen `59286b7f`,
+`after: laya-miniship-2126-c6-seq-shared-w18-12-20261209`, deadline
+2026-12-09 10:30 IST, same C6 checkpoint, seeds, 6x speed and 1M ticks.
+Helper sample (`helper_sample_rate` 0.20): `C6-seq_shared-s99607` and
+`C6-seq_shared-s99602`.
+
+Wave 19 verifies five fixes, each with a falsifiable live signal:
+1. Dedicated science reserves the next owned trunk branch footprint, and a
+   blocked unsubmitted branch recovers through a funded underground bypass.
+   Signal: `foundation_trunk_site_wait` must not reappear on the two Wave 17
+   collision jobs, and green science must commission.
+2. Packet rows expose the unreserved bill, supplier reachability, cargo, craft
+   and delivery deltas; the board exposes per-outlet occupancy and per-grid
+   generation, load and satisfaction. Signal: the menu must distinguish a
+   filling bill from a starved supplier and an unresolvable placement.
+3. Loan telemetry separates net, transferable, locked and sourceable stock, and
+   the bounded transfer reclaims one craft's worth from a stalled sibling loan.
+   Signal on seed 99602: a positive reclaim receipt and advancing pole and
+   advanced-circuit craft counters. Network `reachable` may stay zero while a
+   direct reclaim delivers; repeated `moved 0` with positive `sourceable` stock
+   and flat craft counters would confirm a delivery defect.
+4. `power_bridge` and `bootstrap_steam` are selectable operations offered from a
+   dead local grid or a measured joined-network deficit. Signal: after a
+   dead-grid observation, usable pole stock must rise or a bridge must power
+   the affected grid before the next science-line attempt.
+5. No option IDs, weights or selection rules were added; the healthy-world menu
+   is unchanged.
+
+Wave 18 (`65c7ab19`) remains the live cohort: `owned_mall_resume_wait` fell
+27 -> 0, `producing` 167 -> 87, `mall_loan_input_unavailable` 72 -> 42, and both
+sampled jobs produced Muse Ember helper findings under the cohort's own
+`laya_helper_runs/`. No job progressed past red science.
+
+### 2026-12-09 06:40 IST — Wave 20 queued behind Wave 19 (6f07dc61)
+
+Cohort `laya-miniship-2126-c6-seq-shared-w20-12-20261209`, unit
+`laya-miniship-2126-c6-seq-shared-w20-12-20261209.service`, frozen `6f07dc61`,
+`after: laya-miniship-2126-c6-seq-shared-w19-12-20261209`, deadline
+2026-12-09 12:00 IST, same C6 checkpoint, seeds, 6x speed and 1M ticks.
+Helper sample: `C6-seq_shared-s99605` and `C6-seq_shared-s99607`.
+
+Wave 20 verifies six changes, each with a falsifiable live signal:
+1. Typed faults attach to the attempted option, so a repeated
+   `infrastructure_collision` with unchanged stock, allocation and site sets the
+   unchanged-failure fact and the existing `mission.ops-no-blind-retry` rule
+   fires. Signal: identical collisions before an alternate or wait fall from
+   19 to <= 3.
+2. Steel checks its full footprint against live occupancy and reservations
+   before funding, and a blocked site with no legal alternate returns
+   `details.cause = "no_alternate_site"`.
+3. The board reports outlet delivery separately from installed capacity.
+   Signal: copper plate reports a delivery shortfall whenever measured delivery
+   is below 10% of demand.
+4. The lab grid reserves each of its twelve lane entrances and the upstream
+   tile. Signal: a validated green route, green and red in the same lab, and
+   continued red delivery. An already-installed belt on a lane predecessor
+   still blocks that lane, so this cannot rescue an existing world.
+5. Loan refusals name the ownership case, and donor probes report the candidate
+   and first rejected guard. Signal: a named ownership refusal followed by a
+   donor check once exclusive; a positive donor count followed by a reclaim
+   receipt and an advancing receiver craft.
+6. A blocked steel site offers an alternate `steel_site` parameter.
+   Signal: an attempt with a different `steel_site`, then steel past 5/10 rungs
+   or pumpjack stock 1.
+
+Wave 19 (`59286b7f`) remains the live cohort. Its audit corrected an earlier
+misread: the first lab IS built in every started job (eight in Wave 18, six in
+Wave 19) and red reaches it; "0 entities" was only the placement
+acknowledgement. The green route was the real gap.

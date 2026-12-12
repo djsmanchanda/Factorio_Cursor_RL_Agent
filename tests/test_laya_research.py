@@ -386,13 +386,55 @@ def test_background_production_cannot_repeatedly_credit_one_finite_obligation():
     assert finite_material_progress(memory,[],{}, {'inserter':30000})==[]
 
 
-def test_research_option_facts_follow_current_goal_and_unknown_capacity():
+def test_research_option_facts_follow_current_goal_and_unknown_capacity(monkeypatch):
     from training.laya_research import add_research_options
     observed,facts=pair(100)
     menu=add_research_options({'options':[]},{'targets':{'iron-plate':.5},'needs':[]},observed,facts,ResearchObjective())
     assert all(not o['features']['goal_need'] for o in menu['options'])
     # Existing working labs with unknown capacity cannot justify unlimited growth.
     assert not any(o['family']=='research_labs' and o['option_id']!='op.research_labs.reconcile' for o in menu['options'])
+    _check_wave4a_blue_lab_repair(monkeypatch)
+
+
+def _check_wave4a_blue_lab_repair(monkeypatch):
+    from orchestrator import dedicated_science, research_operations, science_feedstocks
+    from training.laya_research import SCIENCE_PACKS, dedicated_science_options
+
+    red, green, blue, purple = SCIENCE_PACKS
+    outlet = [-58.5, -23.5, "west"]
+    upstream = [-50.5, -20.5, "east"]
+    producer = "advanced-circuit"
+    rows = {
+        blue: {"sources": {producer: upstream}, "ports": {blue: outlet}, "packets": [{"ack": "blue"}]},
+        producer: {"sources": {"plastic-bar": upstream}, "ports": {blue: upstream},
+                   "packets": [{"ack": "circuit"}]},
+    }
+    monkeypatch.setattr(dedicated_science, "_load", lambda _: {"rows": rows})
+    monkeypatch.setattr(dedicated_science, "_observe", lambda *_: {"reason": "verified", "crafts": 24})
+    plastic = science_feedstocks._key("plastic-bar", producer)
+    monkeypatch.setattr(science_feedstocks, "_load", lambda *_: {"sources": {plastic: {
+        "manifest": {"item": "plastic-bar", "consumer": producer, "endpoint": upstream},
+    }}})
+    # An unavailable precursor makes the entire acknowledged outlet unusable.
+    session = SimpleNamespace(client=None, bridge=SimpleNamespace(episode_id="wave4a", script_output=Path(".")))
+    with pytest.raises(WorkStateSignal) as caught:
+        research_operations._physical_pack_sources(session, {blue}, {})
+    receipt = caught.value
+    assert receipt.code == "research_lab_source_wait"
+    assert receipt.details == {"item": blue, "expected_source": outlet, "source_failure": {
+        "product": "coal", "consumer": "advanced-circuit/plastic-bar", "reason": "missing_source", "recorded_outlet": outlet,
+    }}
+    history = [{"operation": "scale_production", "params": {"item": pack}, "need_id": f"science-line:{pack}",
+                "ok": True, "code": "producing", "details": {"machines": 1, "crafts": 24}}
+               for pack in (red, green, blue)]
+    history.append({"operation": "research_labs", "code": receipt.code, "details": receipt.details})
+    history.append({"operation": "scale_production", "params": {"item": purple},
+                    "need_id": f"science-line:{purple}", "ok": False, "code": "constructing"})
+    result = dedicated_science_options({"options": [], "needs": []},
+                                       {"targets": dict.fromkeys(SCIENCE_PACKS, 1)},
+                                       {"enabled_recipes": dict.fromkeys(SCIENCE_PACKS, True)}, history, None,
+                                       measurement_only=False, incremental_lab_feeds=True, sequential_packs=True)
+    assert {o["product"] for o in result["options"]} == {blue, purple}
 
 
 # --- C96d: research observation must stay fresh when the science report does not change ---
@@ -491,3 +533,121 @@ def test_valid_unresearched_target_with_labs_offers_select_and_labs(tmp_path, mo
     assert "op.research_select.night-vision-equipment" in ids
     assert any(i.startswith("op.research_labs.") and i != "op.research_labs.reconcile" for i in ids)
     assert {o["family"] for o in menu["options"]} >= {"research_select", "research_labs"}
+
+
+def test_two_pack_frontier_overlaps_only_verified_final_row_waits():
+    from training.laya_research import SCIENCE_PACKS, dedicated_science_options
+    red, green, blue, purple = SCIENCE_PACKS
+
+    def event(item, code, blocked=None):
+        return {'operation': 'scale_production', 'need_id': f'science-line:{item}', 'params': {'item': item},
+                'code': code, 'ok': code == 'producing', 'details': {'item': blocked or item}}
+
+    def products(history, enabled=True, measure=False):
+        menu = dedicated_science_options({'options': [], 'needs': []}, {'targets': dict.fromkeys(SCIENCE_PACKS, 1)},
+                                         {'enabled_recipes': dict.fromkeys(SCIENCE_PACKS, True)}, history, None,
+                                         measurement_only=measure, incremental_lab_feeds=True,
+                                         sequential_packs=True, workfront=enabled)
+        assert {o['option_id'] for o in menu['options']} == {i for n in menu['needs'] for i in n['options']}
+        return [o['product'] for o in menu['options']]
+
+    done = event(red, 'producing')
+    waiting = event(green, 'dedicated_science_first_craft')
+    building = event(blue, 'dedicated_science_construction')
+    assert products([done, waiting], enabled=False) == [green]
+    assert products([done, waiting]) == [green, blue]
+    assert products([done, waiting, building]) == [green, blue]
+    assert products([done, waiting, building, event(green, 'producing')]) == [blue, purple]
+    assert products([done, event(green, 'dedicated_science_first_craft', 'inserter')]) == [green]
+    assert products([done, event(green, 'material_shortage')]) == [green]
+    assert not products([done, waiting], measure=True)
+
+
+def test_only_new_supply_to_an_owned_verified_frontier_credits_stall_once():
+    from training.laya_research import first_lab_arrivals
+
+    objective = ResearchObjective()
+    objective.observe(*pair(100, made=3, inventory=0))
+    seen = {}
+    observation, facts = pair(200, made=4, inventory=1)
+    frontier = {'tick': 205, 'unit': 17679, 'inventory': {PACK: 1}}
+    owned = {'grid': {'columns': 5}, 'state': 'repair', 'reason': 'missing_lane', 'packs': [PACK],
+             'transport': {'arrived_at_frontier': [PACK], 'frontier': frontier}}
+    observation['owned_labs'] = owned
+    assert not first_lab_arrivals(observation, objective, seen)  # wrong objective sample
+    objective.observe(observation, facts)
+    for change in ({'state': 'pending'}, {'reason': 'equipment_or_power'}, {'packs': []}, {'grid': None},
+                   {'transport': {'frontier': frontier}}, {'transport': {**owned['transport'], 'frontier': {
+                       **frontier, 'tick': 199}}}):
+        assert not first_lab_arrivals({**observation, 'owned_labs': {**owned, **change}}, objective, seen)
+    for invalid in ({'unit': 0}, {'unit': True}, {'inventory': [PACK]}):
+        transport = {**owned['transport'], 'frontier': {**frontier, **invalid}}
+        assert not first_lab_arrivals({**observation, 'owned_labs': {**owned, 'transport': transport}}, objective, seen)
+    for invalid in (0, -1, True, None):
+        frontier['inventory'][PACK] = invalid
+        assert not first_lab_arrivals(observation, objective, seen)
+    frontier['inventory'][PACK] = 1
+    for initial in (pair(100, made=4, inventory=0), pair(100, made=3, inventory=1)):
+        inherited = ResearchObjective()
+        inherited.observe(*initial)
+        inherited.observe(observation, facts)
+        assert not first_lab_arrivals(observation, inherited, seen)
+    assert not seen
+    assert first_lab_arrivals(observation, objective, seen) == {PACK: {'tick': 205, 'unit': 17679}}
+    restored = ResearchObjective(state=objective.snapshot())
+    observation, facts = pair(300, made=10, inventory=4)
+    frontier.update(tick=305, unit=17680)
+    observation['owned_labs'] = {**owned, 'state': 'ready'}
+    restored.observe(observation, facts)
+    assert not first_lab_arrivals(observation, restored, json.loads(json.dumps(seen)))
+    assert not restored.state['earned'] and restored.state['research_units'] == 0
+
+
+@pytest.mark.integration
+def test_stall_recheck_counts_first_owned_delivery_but_not_ongoing_output(tmp_path, monkeypatch):
+    from training.laya_clean_runner import Settings
+    from training.laya_guided_policy import GuidedPolicy
+    from training.laya_ops_runner import run
+
+    class WaitPolicy(GuidedPolicy):
+        def choose(self, state, menu):
+            waits = [option for option in menu['options'] if option['option_id'] == 'wait.300']
+            return super().choose(state, {**menu, 'options': waits})
+
+    for enabled, arrival, stop in ((False, 2, 2), (True, 2, 3), (True, 1, 2)):
+        run_id = f"{enabled}-{arrival}"
+        world = SimpleNamespace(root=None, tick=100, advances=0)
+
+        def advance(_ticks):
+            world.advances += 1
+            world.tick += 24000
+
+        def query():
+            _, facts = pair(world.tick, made=world.advances)
+            return {**facts, 'machines': [], 'ports': [], 'resources': [], 'recipes': {}}
+
+        def read_reports(*args, **kwargs):
+            raw = reports(world.tick)
+            raw['science']['labs']['input_inventory'][PACK] = max(0, world.advances - arrival + 1)
+            return raw
+
+        def owned(_packs):
+            if world.advances < arrival:
+                return {'state': 'unowned'}
+            return {'state': 'repair', 'reason': 'missing_lane', 'grid': {'columns': 5}, 'packs': [PACK],
+                    'committed': 1, 'target_count': 1, 'transport': {'arrived_at_frontier': [PACK],
+                    'frontier': {'tick': world.tick, 'unit': 100, 'inventory': {PACK: world.advances - arrival + 1}}}}
+
+        monkeypatch.setattr('orchestrator.research_operations.collect_research_reports', read_reports)
+        world.query, world.advance = query, advance
+        session = SimpleNamespace(bridge=object(), close=lambda: None, owned_lab_observation=owned)
+        summary = run(world, WaitPolicy(7), journal=tmp_path / run_id / 'clean-decisions.jsonl',
+                      decisions=4, measure_ticks=600, seed=7, run_id=run_id, session=session,
+                      settings=Settings(research_target='mining-productivity-4', ops_dedicated_science_lines=True,
+                                        ops_incremental_lab_feeds=True, ops_first_lab_arrival=enabled),
+                      objective_mode='research_completion')
+        assert summary['stop'] == 'stalled' and world.advances == stop
+        assert summary['research_acceptance']['research_units'] == 0 and not summary['research_acceptance']['earned']
+        if enabled:
+            assert summary['progress_guard']['lab_arrivals'] == {PACK: {'tick': 100 + 24000 * arrival, 'unit': 100}}
+            assert summary['progress_guard']['last_reset']['reasons'] == ['first_lab_arrival']

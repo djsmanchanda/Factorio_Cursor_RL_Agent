@@ -500,9 +500,15 @@ def split_managed_refinery_extension_plan(
         action for phase in phases for action in phase.get("actions", [])
         if action.get("action_type") == "remove_entity"
     ]
+    from planners.plan_validation import entity_footprint_tiles
+
     removal_positions = {
         (action["position"]["x"], action["position"]["y"])
         for action in removals
+    }
+    spine_removals = {
+        tile for phase in phases if phase["name"] == "retire_plate_spine_overlap"
+        for action in phase["actions"] for tile in entity_footprint_tiles(action)
     }
     growth_actions: list[dict] = []
     cutover_additions: list[dict] = []
@@ -512,7 +518,7 @@ def split_managed_refinery_extension_plan(
                 continue
             position = action.get("position", {})
             key = (position.get("x"), position.get("y"))
-            if key in removal_positions:
+            if key in removal_positions or (spine_removals and entity_footprint_tiles(action) & spine_removals):
                 cutover_additions.append(action)
             else:
                 growth_actions.append(action)

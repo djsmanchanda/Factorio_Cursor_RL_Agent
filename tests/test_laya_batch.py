@@ -4,10 +4,13 @@ import json
 import datetime as dt
 
 import pytest
-import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from types import SimpleNamespace
 
+from tests.support.clock import EPOCH, ManualClock
+from tests.support.laya_campaign import InlineExecutor
+from tools import run_laya_batch as batch_runner
 from tools.run_laya_batch import Batch, summarize
 
 LOG = """RUN START: ts=x
@@ -34,16 +37,26 @@ def test_jobs_are_seed_major_so_a_deadline_cut_keeps_arms_matched(tmp_path):
     assert [j["id"] for j in _batch(tmp_path).jobs] == ["control-s1", "fix-s1", "fix-s2", "control-s2"]
 
 
-def test_default_allowance_prevents_admission_without_a_full_7200_seconds(tmp_path, monkeypatch):
+@pytest.fixture
+def batch_clock(monkeypatch):
+    clock = ManualClock()
+    monkeypatch.setattr(batch_runner, "time", clock)
+    monkeypatch.setattr(batch_runner, "ThreadPoolExecutor", InlineExecutor)
+    monkeypatch.setattr(batch_runner, "signal", SimpleNamespace(SIGTERM=15, signal=lambda *_: None))
+    return clock
+
+
+def test_default_allowance_prevents_admission_when_its_full_window_does_not_fit(tmp_path, monkeypatch, batch_clock):
     batch = _batch(tmp_path, seeds=(1,))
     cfg = dict(batch.cfg)
     cfg.pop("trial_wall_seconds")
-    cfg["until"] = dt.datetime.fromtimestamp(time.time() + 7100, dt.timezone.utc).isoformat()
+    cfg["until"] = dt.datetime.fromtimestamp(
+        batch_clock.time() + batch_runner.DEFAULT_TRIAL_WALL_SECONDS - 1, dt.timezone.utc,
+    ).isoformat()
     batch.path.write_text(json.dumps(cfg))
     batch = Batch(batch.path)
     monkeypatch.setattr(batch, "submit", lambda *a: pytest.fail("less than a full allowance remains"))
     batch.run()
-    assert batch.cfg["trial_wall_seconds"] == 7200
     assert all(job["status"] == "not_started_deadline" for job in batch.jobs)
 
 
@@ -110,7 +123,7 @@ class _PendingPool:
         return object()
 
 
-def test_host_gate_pauses_and_resumes_real_batch_admission(tmp_path, monkeypatch):
+def test_host_gate_pauses_and_resumes_real_batch_admission(tmp_path, monkeypatch, batch_clock):
     from tools.laya_host_scheduler import DEFAULTS, cycle
 
     registry = tmp_path / "experiments"
@@ -122,13 +135,13 @@ def test_host_gate_pauses_and_resumes_real_batch_admission(tmp_path, monkeypatch
                "ups_p98": None, "total_ups": None, "unstable": [],
                "temp_c": 70, "available_gb": 20, "power_profile": "performance"}
     monkeypatch.setattr("tools.laya_host_scheduler.measure", lambda *a, **kw: metrics)
-    monkeypatch.setattr("tools.run_laya_batch.time.time", lambda: 1000)
+    batch_clock.epoch = 1000 - batch_clock.now
     cycle(config, {"target": 24}, registry=registry, root=host, now=1000)
     job = batch.jobs[0]
     assert batch.submit(_PendingPool(), job, 0) is None
     assert job["status"] == "queued"
 
-    monkeypatch.setattr("tools.run_laya_batch.time.time", lambda: 1002)
+    batch_clock.sleep(2)
     report = cycle(config, {"target": 0}, registry=registry, root=host, now=1002)
     # Merge note (O1): the harness scheduler (4818e4a7) lifts an expired zero ceiling without forcing
     # the old target back; unmeasured recovery bootstraps one safe slot and climbs from there
@@ -152,11 +165,11 @@ def test_missing_stale_and_malformed_gates_never_admit(tmp_path):
         assert batch.jobs[0]["status"] == "queued"
 
 
-def test_cohorts_reserve_the_last_slot_atomically(tmp_path):
+def test_cohorts_reserve_the_last_slot_atomically(tmp_path, batch_clock):
     from tools.laya_host_scheduler import write_gate
 
     first, second = (_host_batch(tmp_path, name) for name in ("first", "second"))
-    write_gate(tmp_path, 1, time.time())
+    write_gate(tmp_path, 1, EPOCH)
     barrier = Barrier(2)
 
     def admit(batch):
@@ -168,7 +181,7 @@ def test_cohorts_reserve_the_last_slot_atomically(tmp_path):
     assert sorted(results) == [False, True]
 
 
-def test_legacy_occupancy_counts_even_when_status_is_stale(tmp_path):
+def test_legacy_occupancy_counts_even_when_status_is_stale(tmp_path, batch_clock):
     from tools.laya_host_scheduler import write_gate
 
     legacy = tmp_path / "legacy"
@@ -178,13 +191,13 @@ def test_legacy_occupancy_counts_even_when_status_is_stale(tmp_path):
         "jobs": [{"status": "running", "host_occupied_at_start": 0}],
     }))
     batch = _host_batch(tmp_path, "new")
-    write_gate(tmp_path, 1, time.time())
+    write_gate(tmp_path, 1, EPOCH)
     assert batch.submit(_PendingPool(), batch.jobs[0], 0) is None
-    write_gate(tmp_path, 2, time.time())
+    write_gate(tmp_path, 2, EPOCH)
     assert batch.submit(_PendingPool(), batch.jobs[0], 0) is not None
 
 
-def test_failed_submission_releases_its_reservation(tmp_path):
+def test_failed_submission_releases_its_reservation(tmp_path, batch_clock):
     import pytest
     from tools.laya_host_scheduler import write_gate
 
@@ -193,7 +206,7 @@ def test_failed_submission_releases_its_reservation(tmp_path):
             raise RuntimeError("pool stopped")
 
     batch = _host_batch(tmp_path, "cohort")
-    write_gate(tmp_path, 1, time.time())
+    write_gate(tmp_path, 1, EPOCH)
     with pytest.raises(RuntimeError, match="pool stopped"):
         batch.submit(BrokenPool(), batch.jobs[0], 0)
     saved = json.loads((batch.root / "job-status.json").read_text())
@@ -201,13 +214,13 @@ def test_failed_submission_releases_its_reservation(tmp_path):
     assert saved["jobs"][0]["admission_reserved"] is False
 
 
-def test_batch_loop_waits_for_the_gate_before_starting_jobs(tmp_path, monkeypatch):
+def test_batch_loop_waits_for_the_gate_before_starting_jobs(tmp_path, monkeypatch, batch_clock):
     from tools.laya_host_scheduler import write_gate
 
     batch = _host_batch(tmp_path, "cohort")
-    write_gate(tmp_path, 0, time.time())
+    write_gate(tmp_path, 0, EPOCH)
     started = []
-    real_sleep = time.sleep
+    advance = batch_clock.sleep
 
     def fake_job(job, slot):
         saved = json.loads((batch.root / "job-status.json").read_text())
@@ -222,13 +235,12 @@ def test_batch_loop_waits_for_the_gate_before_starting_jobs(tmp_path, monkeypatc
         polls += 1
         if polls == 1:
             assert started == []
-            write_gate(tmp_path, 2, time.time())
-        assert polls < 100
-        real_sleep(0.005)
+            write_gate(tmp_path, 2, batch_clock.time())
+        assert polls <= 3
+        advance(seconds)
 
     monkeypatch.setattr(batch, "run_job", fake_job)
-    monkeypatch.setattr("tools.run_laya_batch.time.sleep", poll)
-    monkeypatch.setattr("tools.run_laya_batch.signal.signal", lambda *a: None)
+    monkeypatch.setattr(batch_clock, "sleep", poll)
     batch.run()
     assert sorted(started) == ["control-s1", "fix-s1"]
     assert all(job["status"] == "completed" for job in batch.jobs)
@@ -247,7 +259,7 @@ def test_batch_refuses_to_overwrite_existing_cohort_accounting(tmp_path, monkeyp
     assert status.read_bytes() == before
 
 
-def test_pre_registry_status_shapes_do_not_block_admission(tmp_path):
+def test_pre_registry_status_shapes_do_not_block_admission(tmp_path, batch_clock):
     # Live Miniship 2026-10-21: data/laya-experiments/ten-hour-20261015/job-status.json is a bare list; reading it
     # as {"jobs": ...} made every host-budget admission "unavailable_host_budget".
     from tools.laya_host_scheduler import write_gate
@@ -256,7 +268,7 @@ def test_pre_registry_status_shapes_do_not_block_admission(tmp_path):
         (tmp_path / name).mkdir()
         (tmp_path / name / "job-status.json").write_text(content)
     batch = _host_batch(tmp_path, "new")
-    write_gate(tmp_path, 1, time.time())
+    write_gate(tmp_path, 1, EPOCH)
     assert batch.submit(_PendingPool(), batch.jobs[0], 0) is not None
 
 
@@ -271,7 +283,7 @@ def test_summary_keeps_final_acceptance_separate_from_the_latch(tmp_path):
     assert summarize(tmp_path)["accepted_final"] is None
 
 
-def test_resume_after_a_host_crash_keeps_finished_jobs_and_reruns_the_dead_ones(tmp_path, monkeypatch):
+def test_resume_after_a_host_crash_keeps_finished_jobs_and_reruns_the_dead_ones(tmp_path, monkeypatch, batch_clock):
     # Live Miniship 2026-10-22 02:39: a hard stop left C14c/C15d jobs "running" with dead worlds and stale
     # reservations that the host budget kept counting.
     batch = _batch(tmp_path, seeds=(1, 2))
@@ -374,8 +386,17 @@ def test_failed_cleanup_keeps_reservation_and_terminal_attempt(tmp_path, monkeyp
     assert batch.ledger.events[-1]["job"]["cleanup_started"] > 0
 
 
-def test_worker_process_boundary_records_exit_and_releases_only_after_cleanup(tmp_path, monkeypatch):
+def test_worker_process_boundary_records_exit_and_releases_only_after_cleanup(tmp_path, monkeypatch, batch_clock):
+    import subprocess
     import sys
+
+    class CooperativeProcess(subprocess.Popen):
+        def poll(self):
+            return self.wait(timeout=5)
+
+    monkeypatch.setattr(batch_runner, "subprocess", SimpleNamespace(
+        run=subprocess.run, Popen=CooperativeProcess, STDOUT=subprocess.STDOUT, DEVNULL=subprocess.DEVNULL,
+    ))
     batch = _batch(tmp_path, seeds=(1,))
     (tmp_path / "logs").mkdir()
     batch.arms["control"].update(code=str(tmp_path), mods="m")

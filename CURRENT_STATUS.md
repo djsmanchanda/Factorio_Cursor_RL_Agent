@@ -4,8 +4,7 @@
 # CURRENT_STATUS
 
 Append-only. Newest entries at the bottom. Entries older than about two weeks
-move to `docs/archive/status/<YYYY-MM>.md`; `tests/test_status_freshness.py`
-checks this file against the declared cut-off.
+move to `docs/archive/status/<YYYY-MM>.md`.
 
 Archive cut-off: 2026-11-13 (every entry dated before it is in the archive).
 
@@ -1144,3 +1143,322 @@ Both Wave 2 cohorts cleaned up, and the treatment receipt pins the fresh 4,200-s
 ## 2026-12-07 03:15 IST — complete the midnight Miniship cutoff
 
 The recurring review is disabled and independent scheduler readback showed no next run. All five cohorts cleaned up. The 20 jobs ended with 19 completions and one wall timeout. The cutoff census verified zero scoped units, processes, cgroups, listeners, or reservations. The four trial commits have archive tags. All 16 matched pairs held strict C6 and C6a. Labs consumed zero packs and completed zero research levels. Default adoption remains on hold. [Final audit](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/final-audit.json) · [Matched seed results](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/matched-seed-results.md) · [Later observations](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/laya-orchestration/miniship-major-upgrades-3h-20261207-0015/later-observations.md)
+
+## 2026-12-07 17:08 IST — upgrade Miniship runtime, defaults, and recipe catalog to Factorio 2.1.26
+
+Staged private Factorio **2.1.26 (build 88119)** runtime and GUI selector from `factorio-space-age-experimental 2.1.26-1` (SHA256 `a4553093...`, preserving `factorio-2.1.25` for rollback) and synchronized the idle deterministic server and GUI mods. Live copied-save validation on `saves/mod_playground.zip` loaded all eight mods cleanly, verified dynamic port binding, and exported 652 player-force recipes with zero recipe, resource, machine, or stack-size drift vs 2.1.25. All 86 focused and live native 2.1.26 engine tests (one known fluid-blocked skip) and the 2,218-pass fast gate (two skips) passed. Changelog review found no new headless Linux RL performance levers beyond the stuck-unit-group pathfinding fix (136867) and zoomed-out GUI decorative FPS fix (137010). Lifecycle: no active Factorio servers or campaign runners required restarts; future cohorts frozen from this branch run on 2.1.26 and must not be pooled with 2.1.25 runs. [Runtime receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/factorio-upgrades/2.1.26/miniship-cohort-runtime.json) · [GUI receipt](/home/miniship/Github_Desktop/Factorio_Cursor_RL_Agent/data/factorio-upgrades/2.1.26/miniship-gui.json)
+
+## 2026-12-08 04:46 IST — protect dedicated science outlets and screen smelter taps
+
+Compact steel seed siting now honors saved science feedstock aprons, and dedicated rows try narrower surveys when wider sites fail validation. Shared taps check downstream smelter placement and power before dispatch. Offline replay reproduced the blocked outlet at (28, 4) and verified the corrected route. Focused tests passed 218 of 218, the fast gate passed 2,218 with two skips, and Lua syntax passed. Lifecycle requires a fresh disposable run for native validation.
+
+## 2026-12-08 06:25 IST — reduce Laya RCON latency and gate compact-steel retries
+
+The 6× C0 traces put 3.32–3.75 seconds per decision in socket reads. The Python client now sends the command and response barrier together and requests quick ACKs on Linux. Live waits use native ticks with fewer reads, and feedstock upkeep surveys both anchors together. The 8× preflight replays withhold the compact-steel operation while its reported drill or inserter bill is short. The 92 focused checks passed. Lifecycle requires a new frozen Python runner for the next disposable comparison.
+
+## 2026-12-08 06:48 IST — recover Wave 3 post-C6 oil and science work
+
+Opening oil now checks each output independently and accepts backed-up plastic when the expected recipe, force-owned provider, logistic coverage and stock are verified. An occupied dedicated-science draft releases its site and material reservation when the journal proves zero submissions. Offline replays of the reported 99602 and 99607 states passed. Focused tests passed 117 of 117 and the fast gate passed 2,218 with two skips. Both exited 0. Use a new frozen Python runner for native verification.
+
+## 2026-12-08 07:20 IST — expose Wave 4 supplier and first-craft waits
+
+Existing-line repair and stalled mall loans now report missing inputs in typed waits that Laya can use to offer upstream work. Dedicated science commissioning records machine, inlet and output readback when its first craft is pending. Wave 3 replay identified copper cable missing from both sampled pole loans. The acknowledged inserter row had nine first-craft waits without native inlet telemetry at those ticks. Focused tests passed 218 of 218. The fast gate passed 2,218 with two skips. Both exited 0. Use a fresh disposable Python runner for native validation.
+
+## 2026-12-08 07:51 IST — recover Wave 4A cable feed transport
+
+Wave 4A replay resolved all 69 cable waits across seven jobs to acknowledged six-machine belt-fed rows. Repair now selects the owned row from the recipe-wide survey and resumes its recorded ingredient transport. First-craft telemetry now reports both ingredients when they share an inlet arm. Focused tests passed 69 of 69. The fast gate passed 2,218 with two skips. Both exited 0. Use a fresh disposable Python runner to verify copper delivery and cable crafts in Wave 5.
+
+## 2026-12-08 07:58 IST — route Wave 4A science into the owned lab
+
+In seed 99602, the green line's inserter-input belt occupied the south loader and pole row of the existing red-fed lab. New lanes can use the free ends of an owned single lab while preserving its installed geometry. Offline replay used the recorded green crossing and green and blue outlets. Focused tests passed 52 of 52 and the fast gate passed 2,218 with two skips. Both exited 0. Native delivery requires a fresh disposable Python runner.
+
+
+## 2026-12-08 14:56 IST — set default Laya cohort speed to 6x
+
+Raised `DEFAULT_GAME_SPEED` in `tools/laya_regression_scheduler.py` and the Laya episode default `--speed` in `tools/opencode_campaign_orchestrator.py` from `2.0` to `6.0` (360 UPS) per owner directive following live post-RCON (`fe7fd335`) validation (`653/494` ticks/decision at `6x`, `0.458` dec/s, `~300–339` UPS) and Wave 5 (`c7177970`) live red+green multi-pack lab delivery (`automation-science-pack: 4`, `logistic-science-pack: 4`, `0` lab collision waits). Legacy roots without `game_speed` continue to keep `1.0`. Lifecycle requires no restart of running units; new freezes default to `6.0`.
+
+## 2026-12-08 15:08 IST — Wave 5 copper feed recovery
+
+Cable repair now resolves the released refinery's recorded provider. The belt survey recognizes a side tap by pickup direction and can use a clear chest export when a real continuation is blocked. Offline verification passed 77 focused checks and 2,218 fast checks with two skips. Both commands exited 0. Verify native copper delivery and cable output in a future disposable Python freeze. Wave 6 continues on its current freeze.
+
+## 2026-12-08 15:21 IST — C7–C9 four-pack lab readiness
+
+Lab receipts identify the first failed producer or feedstock and expose pack repair during sequential commissioning. New mine-side smelters reserve a buildable power corridor for both cells, and early single-lab belts preserve approaches for later packs. Offline verification passed 105 focused checks and 2,218 fast checks with two skips. Both exited 0. Verify pack delivery and native research consumption in a fresh disposable Python freeze.
+
+## 2026-12-08 — Wave 6 compact-mall recovery
+
+Compact-mall no-site receipts describe occupied, claimed and geometrically blocked candidates. Laya rechecks allocator availability before offering a parked option. Finite requests can reuse a funded existing half when no site is available or a blocked loan would have to supply the new cell's hardware. Evidence is offline replay of the splitter and provider-chest failures. Lifecycle for adoption is a new runner freeze after the queued campaigns.
+
+## 2026-12-08 16:36 IST — Wave 7 science source funding replay
+
+Wave 7 sequential seed 204110 repeatedly blocked the green iron mine before dispatch because its new power preflight coupled the drill to four corridor poles. The recorded restock target was 20 medium poles with two transferable. The source can now install the funded drill and resume its reserved pole route in funded steps, with installed poles counted as progress. The frozen replay failed with the recorded shortage and passed with the fix. Focused tests passed 223/223 and the fast gate passed 2,218 with two skips, exit 0. Lifecycle requires a new disposable runner freeze to measure green delivery.
+
+## 2026-12-08 16:47 IST — Wave 7 borrowed circuit-cell recovery
+
+Circuit stock requests now advance the lab loan that still owns the sole mall circuit cell, preserving its requester and craft gate. Wave 7 shared green commissioning stopped at the transport-belt prerequisite with gears present and a dry iron-plate inlet. The replay found no verified topology fault. Offline checks passed 175 focused tests and 2,218 fast tests with two skips, all exit 0. Native verification requires a fresh disposable runner freeze.
+
+## 2026-12-08 17:13 IST — Wave 8 mall requester recovery
+
+Wave 8 replay found zero reachable cable at the pole requester with 16,033 reported in force stock, a standing circuit repair that never serviced its dry requester, and a single foreign pole loan intercepting supplier and unrelated production. Loan and standing recovery now use a bounded transfer into the verified requester, and explicit production services only its own loan. Focused checks passed 144/144 and the fast gate passed 2,218 with two skips. Both exited 0. Native delivery and craft verification require a fresh disposable Python runner freeze after Wave 8.
+
+## 2026-12-08 17:49 IST — Wave 8 rail steel outlet replay
+
+Seed 204110 delivered four each of red, green and blue. Rail steel stalled when the south furnace's second exit tile hit the red-science belt and both side footprints hit existing feeds or reserved power. Processed-plate smelters can now try a perpendicular output belt and retain two clear exit tiles. The frozen geometry replay passed. Focused tests passed 76 of 76 and the fast gate passed 2,218 with two skips, both exit 0. Purple delivery and research consumption require native verification on a fresh disposable Python freeze.
+
+## 2026-12-08 18:14 IST — Wave 9 science routes and standing circuit supply
+
+Blue and purple row links now use bounded corridor reachability and can turn into a clear inlet. Wave 9 retained the search-limit outcomes, while the offline fixtures reproduce the cap on both sealed and routable geometry. Circuit repair had delivered just three cable per pass and then reported its earlier shortage. It now fills against the live requester window and reports delivery pending consumption. Focused tests passed 154 of 154 and the fast gate passed 2,218 with two skips, both exit 0. Native route placement and sustained crafting require a later disposable Python freeze.
+
+## 2026-12-08 21:53 IST — Phase B conversion and science belts
+
+Permanent single-input conversion rows use a direct belt inlet and, when requested, one capped terminal provider. Fresh dedicated science rows reserve taps on a straight trunk and install a splitter when an additional consumer connects. Offline replays verify the six-machine cable path and preserve science outlets through branch construction, restart and growth. Native delivery requires a future disposable Python freeze.
+
+## 2026-12-08 22:28 IST — Phase C foundation and intermediate supply
+
+Owned districts retain smelter-only growth targets and finish each cutover before dispatching more drills. Dedicated science reserves stable splitter branches on the iron and copper foundation trunks. Circuits, gears and cable can grow their dedicated rows for science and supply one capped mall provider. Offline verification passed 399 focused cases and the 2,220-case fast gate with 2,218 passes and two skips. Both exited 0. Native delivery and cutover verification require a fresh disposable Python runner freeze.
+
+## 2026-12-08 22:50 IST — Phase D dual-lane science and chained labs
+
+Fresh dedicated-science runs reserve a 3 × 3 lab grid and six two-lane approaches. Red and purple share the first belt, and green and blue share the second. Funded prefixes retain their feeders and construction state across restart. Native readback replay verifies lane purity, merge parents, lab chaining, power and frontier research activity. The focused suite passed 949 cases and the 2,220-case fast gate recorded 2,218 passes and two skips. Phase E requires a fresh disposable Factorio 2.1.26 Python freeze and live delivery verification.
+
+## 2026-12-08 23:26 IST — Wave 12 refinery and shared science fixes
+
+Standing plate capacity now admits funded taps during refinery growth. Cutovers preserve necessary power service and fence stale spines, and acknowledged growth ghosts reconcile by exact identity. Circuit packets fit the existing cable lane, and detached cable rows verify their power connection before commissioning. Offline replay passed 103 focused checks. The fast gate passed 2,218 cases with two skips. Both exited 0. Native verification requires a fresh disposable Python runner freeze after Wave 12.
+
+## 2026-12-08 23:52 IST — Wave 13 cutovers, provider bars and cable capacity
+
+Refinery cutovers use the Factorio 2.1.26 pole supply API. Dedicated and permanent providers receive inventory bars after bot construction. Circuit stock requests reserve 6.333 cable/s for science or 7.383 cable/s with the copper-cable provider active. All 49 focused checks passed, and the 2,220-case fast gate recorded 2,218 passes and two skips. Both exited 0. Native verification requires a fresh disposable Python runner freeze.
+
+## 2026-12-09 00:21 IST — Wave 14 shared provider repairs
+
+Dedicated providers now accept native off-center inserter drops within the owned chest tile. Legacy rows can bind a clear adjacent tap at another owned outlet and retain it on retry. The Wave 14 replay also located the red-science waits in upstream construction and power funding, before lab packets were submitted. All 77 focused offline checks passed. The fast gate passed 2,218 cases with two skips, for 2,220 selected cases. Both exited 0. Native delivery and lab commissioning require a fresh disposable Python runner freeze after Wave 14.
+
+## 2026-12-09 01:33 IST — Wave 16 supply and lab recovery
+
+Standing mall supply remains available until the dedicated tap verifies power, endpoints, its inventory bar and first delivery. Coverage bridges advance in funded prefixes, unchanged site refusals rank lower, and the first lab packet gains a readiness signal when its bill and science outlet verify. Offline checks passed 221 cases. The fast gate passed 2,218 cases with two skips, at the 2,220-case limit. Native four-pack lab consumption and strict C7+C8 require a fresh disposable Wave 16 Python freeze.
+
+## 2026-12-09 02:18 IST — Wave 17 post-red replay
+
+Wave 16 verified one powered lab with four red packs in each of four jobs. Green's iron feed can now turn around the crossing gear belt and roboport. The 24-furnace refinery retains its owned branches, and the refused 30-furnace cutover and unchanged mine searches stand down. The funded lab menu now grows from one to three to nine after all feeds verify. All 113 focused checks and the 2,220-case fast gate passed, with two fast skips. Native green delivery, lab expansion and strict C7+C8 require a fresh disposable Python freeze after Wave 16.
+
+## 2026-12-09 02:51 IST — Wave 17 loan and commissioning recovery
+
+Starved loans return their native feedstock cells, and an unfunded dedicated tap can reclaim its standing supplier. A recent `producing` receipt lowers the priority of the same request for 1,800 game ticks. Paired-mall commissioning tolerates a sibling standing request added to the shared chest while fencing exact live entity identities and sections. Offline checks passed 35 cases, and the fast gate passed 2,218 with two skips. Both exited 0. Live verification requires a fresh disposable Python freeze.
+
+## 2026-12-09 03:28 IST — Muse Ember helper on a reproducible 20% cohort sample
+
+The post-run Laya helper and observer now default to `opencode/muse-ember-1.1-free` at variant `xhigh`, verified present in the local OpenCode catalog. Regression freezes default to `helper_sample_rate` 0.20: the scheduler ranks planned jobs by SHA-256 of cohort name, NUL and job ID, records the first rounded count in `freeze.json`, and dispatches only those jobs with the helper enabled. Sampled jobs write reports, state and transcripts under `laya_helper_runs/<job-id>/<attempt-id>/` in the cohort root and leave the runner log unchanged; all other jobs keep `--no-helper`. Every job stays in cohort accounting, and an arm whose frozen helper lacks campaign-owned output requires `helper_sample_rate: 0`. Focused checks passed 143 cases; the 2,220-case fast gate recorded 2,218 passes and two skips. Both exited 0. Lifecycle: no restart needed; sampling applies to the next freeze, which is Wave 18.
+
+## 2026-12-09 04:05 IST — Wave 19 change set: trunk reservation, supply facts, loan transfer and selectable power
+
+Five related fixes from the Wave 17 forensic audit and the Wave 18 Muse Ember helper reports, verified together. Dedicated science now reserves the next owned foundation-trunk branch footprint, and a blocked unsubmitted branch recovers through a funded underground bypass with verified connection. Packet rows carry the owner-scoped unreserved bill, supplier reachability, bot cargo, craft and delivery deltas and placement refusals, and the compact board keeps cable and raw-ore rates with per-outlet occupancy and generation, load and satisfaction on each machine's own grid. Loan telemetry separates net, transferable, locked and sourceable stock, and the bounded transfer can reclaim one craft's worth from a stalled sibling loan while retaining the donor's own craft and protecting reservations, pickups and ghosts. The funded power bridge and the minimum 1.8 MW steam addition are now selectable operations, offered from a dead local grid or a measured joined-network deficit. All 46 new focused cases passed, and the 2,220-case fast gate recorded 2,218 passes and two skips. Both exited 0. No option IDs, weights or selection rules were added. Lifecycle: no restart needed; verification requires a fresh disposable Python freeze after Wave 18.
+
+## 2026-12-09 05:35 IST — Wave 20 retry, placement and delivery facts
+
+Typed faults now attach to the exact attempted option, so a repeated `infrastructure_collision` with unchanged stock, allocation and site sets the unchanged-failure fact and the existing `mission.ops-no-blind-retry` rule applies its 0.05 weight without any new rule. Collision receipts carry the plan, phase, positions and site bounds, and a generic `site_blocker` feature is available to every operation family. The steel district checks its full footprint against live occupancy and reservations before funding, and the builder can choose a clear alternate for an uncommitted site. The routine board reports outlet delivery, installed capacity and machine status counts, so an item can no longer read satisfied on installed capacity alone; the Wave 19 replay now reads copper plate as a delivery shortfall at 0.767 delivered against 7.292 required with 8.125 installed. The brief caps recent option summaries while the journal keeps the full menu. The `repeat_without_output` preference exists only as a quoted variant. All 163 focused cases passed, and the 2,220-case fast gate recorded 2,218 passes and two skips. Both exited 0. Default guideline weights, rules and option IDs are unchanged. Lifecycle: no restart needed; verification requires a fresh disposable Python freeze after Wave 19.
+
+## 2026-12-09 06:10 IST — Wave 20 lab lane ownership and attributable loan recovery
+
+The lab grid now reserves each of its twelve lane entrances and the tile immediately upstream, including dry lanes, while preserving the full six-belt footprint, and a new feed plan opens only its own two tiles. The Wave 19 replay reproduced `blocked_destination_approach` at (-21,-46) before the change and produced a funded green packet after red was installed. Loan receiver refusals now distinguish an ingredient missing from the owned request section from one requested by another active section, and name the sections with the per-craft requirement and remaining deficit. Donor probes report the candidate and the first rejected guard with same-tick general stock, donor stock, blocked ingredient, machine status, inserter linkage and committed pickups; the transfer still rechecks the donor and protects one craft, pickups, reservations and ghosts. An unsourceable cable deficit reaches the existing copper-cable producer, and a finite stock request can recover an eligible stalled standing cell when no producer is found. Focused runs passed 27 lab cases and 123 loan cases, and the 2,220-case fast gate recorded 2,218 passes and two skips. All exited 0. Option IDs and policy weights are unchanged. Lifecycle: no restart needed; verification requires a fresh disposable Python freeze after Wave 19.
+
+## 2026-12-09 06:35 IST — Wave 20 alternate steel site parameter
+
+A site-blocked steel placement now has a legal way forward. When the builder finds a clear alternate, the existing option carries `steel_site` with its split side and origin, through both a direct steel request and `produce pumpjack` reaching steel by the chemical ladder. The district planner checks the selected footprint before reserving materials, and a blocked site with no legal alternate returns `infrastructure_collision` with `details.cause = "no_alternate_site"` instead of repeating the first site. The runner records the alternate attempt and withholds a known blocked choice while its footprint is unchanged. Districts with installed or pending construction keep their committed footprint. All 31 focused cases passed, three healthy menus and their policy distributions matched the previous revision, and the 2,220-case fast gate recorded 2,218 passes and two skips. All exited 0. Lifecycle: no restart needed; verification requires a fresh disposable Python freeze after Wave 19.
+
+## 2026-12-09 07:20 IST — Wave 21 steel site search and repeat-deferral fact
+
+The steel district search keeps its original 24 splitter candidates first, then searches eight directions at radii 16, 32 and 48 around the iron output and 64, 80 and 96 around the mall, and also tries direct terminal and provider-chest feeds. An exhausted search now reports candidate counts, radii and rejection reasons. The frozen Wave 19 builder reproduced the recorded deferral for seed 99607, and with the same reconstructed occupancy the expanded search found a provider-fed site at (164, 4), outside the legacy candidate space. A repeated identical deterministic deferral with unchanged observed stock and site now sets the unchanged-failure fact after two matches, which the existing soft rule consumes; the 18,000-tick stall guard, option IDs, weights and rules are unchanged. Focused runs passed 28 cases plus the 66-case steel recovery and new-site files, and the 2,220-case fast gate recorded 2,218 passes and two skips. All exited 0. Lifecycle: no restart needed; verification requires a fresh disposable Python freeze after Wave 20.
+
+
+## 2026-12-10 01:30 IST — Stage 1 test suite purge
+
+Reduced 465 test modules to 105 and the fast gate from 2,220 cases to 861. Fixed log exception-scan time, the mission guideline quote, measurement-only power repair, and legacy scheduler dispatch refusal. The fast gate passed 860 cases in 30.04 s wall time. The routine non-integration suite passed 1,434 in 100.05 s. Each skipped the known processing-unit exception. Lifecycle: use the verified revision for the next cohort freeze.
+
+## 2026-12-10 01:50 IST — Stage 2 test suite purge and flake cleanup
+
+Consolidated the suite further to 95 test modules (29,793 LOC, 1,621 total collected cases in 0.66 s), eliminated all real `time.sleep` waits, wall-clock races, and remaining policy/weight/source-tripwire pins, and unified static AST checks under `tests/test_training_isolation.py` with `tests/support/source_ast.py`. Verified `-m fast` across three independent `PYTHONHASHSEED` runs (17, 83, 203: 856 passed, 1 skipped in ~14.5 s each, exit 0), the full routine suite (1,423 passed, 1 skipped in 50.22 s, exit 0), and `-m lua` (179 passed, exit 0). Pre-purge suite remains in git history at `1ae5d696`. Lifecycle: no restart or redeploy needed; next cohort freeze picks up the verified revision.
+
+## 2026-12-10 02:20 IST — Wave 21 mall anchor/batching cleanup and Blue/Purple + refinery stall fixes
+
+Removed legacy behaviors freed by the test purge and fixed the top live Wave 20 blockers: (1) promoted `electronic-circuit` to a permanent `_MALL_RECIPE_ANCHORS` anchor (1,000-item green-wire chest cap) so loans never hijack the sole circuit producer; (2) removed post-starter whole-stack mall batch inflation (`_ensure_mall_item`, `_rationed_mall_spare_target`, `mall_reserve_for`) and trimmed `INITIAL_BULK_STACKS` from 4 to 2 so small bills stay demand-sized with bounded 20% headroom; (3) armed the twelve already-implemented modernization levers (`release_placed_mall_bill`, `dependency_depth_reservations`, `per_packet_oil_precheck`, `loan_input_recovery`, `fast_loan_poll`, `power_shortfall_unlocks_power_district`, `steel_demand_unlocks_promotion`, `expandable_mall_grid`, `unbounded_post_plastic_extraction`, `pole_preserving_iron_growth`, `measured_belt_furnace_gates`, `hard_filter_terminal_extension_block`) across the three dedicated-science variants while preserving their base/opt-in layering; (4) fixed `ensure_produced("steel-plate")` to honor `allow_promotion=False` and credited stocked steel seeds in `_chemical_capability_started` so `pumpjack`/`chemical-plant` are no longer blocked by `steel_district` collisions; and (5) surfaced missing ghost items from `refinery_growth_construction_wait` into `shortages()`, withheld unchanged ghost-wait repeats on `op.extend`, and set `unchanged_failure` on unchanged `material_shortage` retries for dedicated science lines. Verified with `tests/test_wave21_stability_and_mall.py`, `-m fast` (861 passed, 1 skipped in 15 s, exit 0), routine non-integration suite (1,428 passed, 1 skipped in 51 s, exit 0), and `-m lua` (179 passed in 16 s, exit 0). Lifecycle: no live restart/redeploy; freeze this revision for Wave 21.
+
+## 2026-12-10 04:50 IST — Belt search-limit replay evidence
+
+The first exhausted dedicated belt search in a selected lab operation now retains its typed planner inputs and effective occupancy in the durable invocation. The focused regression reopened the exact snapshot and reproduced the search limit. The fast gate passed 862 cases with one skip. Wave 27 control seed 99605's original collision and reservation snapshot remains unavailable. Native evidence requires a fresh frozen disposable Python runner.
+
+## 2026-12-11 00:11 IST — Recheck steam fuel approaches on the Wave 40 base
+
+Wave 40 finite-steel seed 99602 recorded eight refusals where the steam layout's own fuel inserter blocked its fixed south approach at two terminal tiles. The existing alternate-heading fix clears both cases in offline replay on the Wave 40 shared control. The original funding and ownership checks still apply. The focused gate passed 51 cases and the fast gate passed 872 with one skip. Lifecycle requires a separate disposable comparison before any adoption.
+
+## 2026-12-12 02:50 IST — MP4 planner and power experiments
+
+Isolated five default-off treatments from the Wave 41 steam arm: two-chain science work, earlier owned precursor relief, a sustained-deficit steam trigger, remote drill/lab power and a single-tick intermediate demand read. In 19 historical W41/green-trace jobs, 15 showed sampled grid deficits for ≥60 game seconds, four for ≥180 and two for ≥300. Replay retains 293 of 830 grid-0 steam offers; no throughput claim. Focused tests 116 passed, fast 875 passed/one skipped. Requires a fresh frozen disposable comparison; no installed mod, production or running-arm changes.
+
+## 2026-12-12 04:31 IST — MP4 frontier closeout and chemical power preflight
+
+Miniship ab28418d, 24/24 C6 continuations stalled and cleaned, no C7–9 or MP4 RU. Four jobs had 43 dedicated chemical refusals plus two explicit bridge refusals at the same unpowered plastic outlet. Default-off ops-chemical-source-power screens routed sites and offers an ore-safe whole-cell substation on source repair. Offline partial maps reproduced 4/4 refusals and found candidate sites, not live installation or delivery. Focus 82 passed; fast 878 passed/one skipped. Requires a fresh authorized frozen comparison; no adoption or deployment.
+
+## 2026-12-12 04:34 IST — Recheck rejected mall capacity separately from materials
+
+Default-off ops-mall-capacity-retry supplies the existing soft retry preference with recent zero-output refusals against an unchanged full bank. On 6,667 frontier decisions, same-history replay reproduced logged probabilities; of 72 flagged selections, 67 hit the cap again and five lacked materials. Mean retry probability across 250 affected menus fell from 29.6% to 6.8% in replay, not a measured throughput gain. Focus 54 passed, fast 879 passed/one skipped. Needs a separate matched disposable arm, no production changes.
+
+### 2026-12-12 05:13 IST — MP4 lab arrival, route funding and circuit commissioning diagnostics
+
+- Default-off sibling branches `88d37534`, `a5755463`, `604da225` integrated for further disposable work. Combined focused tests 158/158, fast 880 passed/1 skipped. No adoption, redeploy or production change. Compare only newly frozen arms; never restart a live cohort to pick these up.
+
+### 2026-12-12 05:44 IST — MP4 observed supply path and goal funding
+
+- `3de182cd` links existing supply offers to outstanding science bills. `6bd07a77` offers a funded secondary foundation feed to starved, single-furnace science rows. In the 6× spectator trace, one 0.625 plate/s furnace fed four cable machines with 4/s input capacity. The modeled 108 surface + four underground route to the three added machines is a replay, not observed construction. Combined focus 157 passed; fast 880 passed/one skipped. Both switches default off. Isolated sibling pilots opened on their own revisions; no restart, deployment or adoption.
+
+### 2026-12-12 06:20 IST — MP4 feeder installation and loan checks
+
+- Feed treatment 99607 installed a paid 112-piece secondary route after the paired cutoff, not proof of throughput. Four pilots stalled 16/16, no MP4. Independent default-off bridge continuation and outlet preflight passed 94 and 142 focused tests respectively; fast 879 passed/two skipped each. The GUI half with a full provider also lost its previous stock cap. Test machine-specific restoration separately on fresh disposable runners only; no redeploy or adoption.
+
+### 2026-12-12 06:38 IST — paid feeds and unfinished provider configuration
+
+- FEED installed both supplemental routes; one was post-cutoff and neither earned MP4. Both later stalled at the plastic discharge. Bridge released 4/4 at C6. Guarded donor restoration `a505d1c2` and provider completion `801db407` passed 166/144 focused cases and 898 fast (two skips) each. Both are default-off in isolated disposable pilots. New feed readbacks separate installed hardware from later craft deltas; no branch attribution or acceptance credit. Fresh runners only, no adoption or redeployment.
+
+### 2026-12-12 06:57 IST — scoped expansion credit and power line receipts
+
+- `6da04836`: exact baseline replay on 8,485 GUI, FEED and frontier decisions. 107 copper extension weights changed when the bank was backed up; 63 one-step draws changed, not alternate factory outcomes. Focus 171, fast 898 passed/two skipped. OUTLET released 4/4 at C6. BRIDGE exposed no continuation in 666 treatment decisions: 23 funded prefixes ended in new waits without their submission identity. A default-off correction retains the receipt but never certifies power or stock. Newly frozen disposable runners only; no change to live units, installed mod or adoption.
+
+## 2026-12-12 07:09 IST — project the next pole as a real submission
+
+OWNER 99607 d131 had one transferable pole. An incomplete conversion held it,
+but the normal allocator could fund a complete one-hop bridge. The opt-in
+`ops-power-bridge-projection` variant tests that declaration on a private ledger
+after a paid prefix. A pending foreign ghost still blocks the hop. No placement,
+new reservation or claim that the lab was powered. Use a fresh disposable Python
+runner only; no mod change, active freeze change, deployment or adoption.
+
+## 2026-12-12 07:19 IST — bounded compact seed before perpetual input expansion
+
+OWNER 99605 d287 had 340 steel against two in a new pole supplier's startup
+bill, but a blocked steel district prevented submission. `ops-funded-compact-seed`
+checks all remaining crafts plus a bounded requester refill, preserving hardware,
+owned reservations, pending ghosts, the finite gate and separate replenishment
+need. The coverage and configuration paths are unchanged. Offline regression
+only. Fresh disposable runner required, no mod, live freeze or adoption change.
+
+## 2026-12-12 07:29 IST — direct steel supply separated from global iron
+
+Two retained C6 continuations ended with the same exhausted drill and a steel
+furnace holding four iron plates despite 4,800 plates elsewhere. Both recorded
+an earlier 240-site district refusal. `ops-steel-seed-readback` binds the
+actual seed units and ore census to a decision instead of inferring past
+availability from a later save. Offline tests only. Fresh disposable runner
+required; no production, adoption, installed mod or active freeze change.
+
+## 2026-12-12 07:44 IST — offline electrical fault report
+
+`tools.laya_power_report` separates sustained generating-grid deficits, dead
+loads, unpowered drills per ore outlet and lab status on their own clocks.
+The GUI journal recorded six unpowered copper drills in 325 observations
+although their grid was omitted. GATE ended 4/4 stalled, C6 only, zero RU,
+all physical prefixes and cleanup verified. Offline only, no restart or adoption.
+
+## 2026-12-12 08:03 IST — check the input lost to a mall loan
+
+The OUTLET 99607 lender switched to a circuit batch short four cable while
+the other cable machine served a belt. `ops-mall-displaced-input` can first
+make a verified shortfall on the same lender; requester WIP is not free
+stock. All 44 mini jobs released, zero MP4. Candidate tested offline only;
+requires a fresh disposable Python runner. No adoption or mod change.
+
+## 2026-12-12 08:16 IST — distinguish a single smelter from a whole district
+
+`tools.laya_feed_report` traces the dedicated row and checks its terminal
+reservation against earlier feed verifications. The GUI wire row ended
+output-full despite its undersized source. Two DISCHARGE jobs had a 1.5/s
+reservation gap, not measured missing delivery. Offline only; no restart.
+
+## 2026-12-12 08:22 IST — keep chest maintenance on standing cells
+
+The GATE 99605 transfer exposed a competing chest-cap refresh during a
+loan. `ops-mall-cap-ownership` skips the marked side, keeps its peer and
+retains the existing return checks. Offline tests only. No mod change;
+requires a fresh disposable runner. No adoption.
+
+## 2026-12-12 08:29 IST — recheck a growing row's booked plate draw
+
+`ops-science-feed-reprice` separates reservation review from construction.
+Offline checks reject an altered intake, missing trunk, insufficient ore or
+occupied budget without moving the branch. No delivery credit or adoption;
+requires a fresh disposable Python runner.
+
+## 2026-12-12 08:48 IST — read back the assembler paid for by a paired cell
+
+`ops-paid-mall-hardware` is off by default. DISCHARGE replay: 17/17
+reproduced gear refusals, eight projected passes without reducing another
+hold under assumed AM1 installation. Pending ghosts retain their bill;
+first-craft stock stays reserved. No new run, deployment or adoption.
+A fresh authorized disposable Python runner is required to test it.
+
+## 2026-12-12 08:56 IST — same-tick power bridge identity
+
+`ops-power-bridge-pairs` ties the targeted inserter and its assembler to
+one pole by native network and checks dead flow separately. Synthetic
+joins on 31 TAP menus, not installed power. Opt-in, no adoption or live
+change; a new disposable runner is required.
+
+## 2026-12-12 09:07 IST — power bridge continuation funding
+
+`ops-power-bridge-finish` checks the complete remaining route from a
+powered prefix without reducing others' pole holds. One of 31 modeled TAP
+continuations lengthened (one → three); none was selected in the run.
+Default off. New disposable runner only, not deployed or adopted.
+
+## 2026-12-12 09:12 IST — per-machine supplemental feed report
+
+`tools.laya_feed_report` splits verified downstream windows by machine.
+In three DISCHARGE worlds, 10/27 unit intervals with full output at both
+ends still advanced. All 75 deltas agree with native counters. Offline
+only; this does not imply a source-specific gain. No restart required.
+
+## 2026-12-12 09:28 IST — Miniship MP4 final readback
+
+76 headless C6 continuations plus one spectator run: all 77 retained completed level 3; none consumed packs or earned MP4. Only seed 205003 made blue (98), none made purple. All 14 scopes released. Validated `tracks/evidence-index/native-closeout-receipt.json` linked in the Laya current index. Documentation only; no runtime action or adoption.
+
+## 2026-12-12 13:38 IST — MP4 science throughput and purple inputs
+
+Science reporting now gives made/used packs per game second and limiting sets/s. FIRST 205003 averaged 0 purple SPS. W10 sequential 99605 averaged 0.00396 purple SPS made and used over its own window. Three isolated candidates expose early ingredient rows and measured growth, focus long belt searches, and quote surface ore repairs. Offline replay recovered 15/15 capped lab searches on 12 occupancy snapshots. The three-input rail replay uses partial terrain and a modeled site. No new earned MP4 evidence. Focused tests 314 passed, fast gate 899 passed and one skipped. Fresh frozen disposable runners required to test each candidate. No deployment or adoption.
+
+## 2026-12-12 14:02 IST — MP4 SPS cohort and spectator opened
+
+Miniship started the 40-job comparison on 379e98d1. All 12 admitted jobs verified strict C6 reload and advanced. Starship connected to the separate 3× rate variant after cleanup of one failed viewer setup. Opening receipt validated. Leave units running under their existing deadlines. No adoption or production change.
+
+## 2026-12-12 14:17 IST — protect logistic service during smelter growth
+
+SPS view2 stranded 618 copper plates outside logistic coverage. Managed smelter growth now requires the installed replacement provider on the old outlet network before removal and tier commit. Decision observations separate chest contents from network access. Offline save reconciliation and Lua regression passed, 102 focused tests passed, fast gate 899 passed and one skipped. The fresh C0 viewer and SPS-40 remain on their original freeze. A future disposable runner is needed to measure bot delivery.
+
+## 2026-12-12 14:43 IST — complete the current district before expansion
+
+Fresh C0 seed 99605 stalled after 198 decisions. New expansion now checks owned mine, haul and smelter installation. Legal new refinery sites use surveyed link cost. The optional construction queue retained nine outstanding splitters and surfaced circuits in offline replay. The modeled iron route saved two belts. Focused tests passed 254/254, fast gate 899 passed and one skipped. No runtime changes. A new disposable freeze is required to measure delivery and SPS.
+
+## 2026-12-12 15:19 IST — keep partially filled construction orders first
+
+The construction queue candidate ranks outstanding parts and inputs above ordinary mall work, recalculating after each partial installation. A matching active supplier lowers duplicate priority only while it can cover the balance. Verified 258 focused tests and 899 fast tests with one skip. Offline only. A future disposable freeze with the candidate enabled is needed for live measurement.
+
+## 2026-12-12 15:32 IST — recursive mall input diagnostics
+
+The disposable ops run inspector and journals now trace missing ingredients through requester stock, bot deliveries and possible upstream machines. Mocked Lua traced a splitter through circuits and cable to a copper producer without power. Verified 237 focused tests, 899 fast tests with one skip and a dashboard rendering check. No policy changes or launches. New evidence needs a fresh runner freeze and the updated dashboard.
+
+## 2026-12-12 15:40 IST — fresh C0 mall pilot
+
+Submitted four Miniship jobs at 6× on e6166056, changing only construction priority on two paired seeds. Coordinator and frozen job identities verified, 4/4 queued at opening. No change to existing cohorts, host limits or installed runtime.
+
+## 2026-12-12 15:47 IST — 20 additional C0 mall jobs
+
+The second disposable cohort is active with 20 queued at opening. Verified 24 distinct arm and seed combinations across both freezes on e6166056. The original pilot recorded native slot traces. No host limit or deployment changes.
+
+## 2026-12-12 17:37 IST — restore missing mall input surveys
+
+Four copied C0 terminal saves reproduced the idle furnace recipe lookup failure. The corrected survey matched 42/42 machine and requester identities and exposed an uncovered inserter assembler. Verified 241 focused tests, 899 fast tests with one skip, dashboard rendering and replay receipt. No restart or adoption. Future runs need a new freeze.
+
+## 2026-12-12 17:45 IST — logistic coverage at gated mall machines
+
+Native replay found a disabled inserter assembler outside logistics with both chests on network 2. Commissioning now requests coverage for uncovered gated machines and rechecks before recipe configuration. Verified 377 focused and 899 fast tests with one skip, plus native position replay. Existing runs retain their freeze. A fresh disposable cohort is needed to measure recovery.
+
+## 2026-12-12 17:46 IST — coverage comparison queued
+
+Verified four matched jobs and an active coordinator behind the existing 20-job campaign. Both arms use the repaired survey and construction queue. No jobs admitted at opening and no changes to running services.

@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "variant_id": "ops-repeat-without-output",
+  "description": "Weight a retry with no observed product output at 0.05, preserving the base no-blind-retry entries.",
+  "catalog": "docs/rl/laya_ops_guidelines.json",
+  "catalog_patch": {
+    "mission.ops-no-blind-retry": {
+      "source": "docs/rl/laya_variants/ops-repeat-without-output.md",
+      "quote": "Prefer a funded packet with verified inputs. Reuse its existing plan, and defer unchanged material or site failures until their funding or layout changes. Give a recently confirmed producer time to deliver before retrying the same request. Defer a repeated request when its last attempt recorded no product output.",
+      "prefer": [
+        {"when": {"unchanged_failure": true}, "weight": 0.05},
+        {"when": {"recent_producing": true}, "weight": 0.05},
+        {"when": {"funded_ready": true}, "weight": 3.0},
+        {"when": {"repeat_without_output": true}, "weight": 0.05}
+      ]
+    }
+  }
+}

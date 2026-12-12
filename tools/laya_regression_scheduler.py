@@ -50,11 +50,14 @@ TERMINAL = {"completed", "failed", "timeout", "cancelled", "cancelled_before_sta
 #: needed for strict_current_at_end and strict_reached is already computed.
 #: Keeping every row made one cohort's job-status.json 55 MB.
 STRICT_CURRENT_KEEP = 20
-# Live game speed is frozen per cohort. New cohorts run at 2x (120 UPS), as the
-# batch cohorts through C48 did; roots frozen before the field existed ran at
-# the runner's 1x default and keep it on resume, so no live cohort changes speed.
-DEFAULT_GAME_SPEED = 2.0
+# Live game speed is frozen per cohort. New cohorts default to 6x (360 UPS)
+# following owner directive 2026-12-08 after RCON packet coalescing (fe7fd335)
+# restored proportional decision cadence; historical 2x cohorts retain their
+# frozen field, and legacy roots without the field keep the runner's 1x default.
+DEFAULT_GAME_SPEED = 6.0
 LEGACY_GAME_SPEED = 1.0
+DEFAULT_HELPER_SAMPLE_RATE = 0.20
+HELPER_ROOT_ENV = 'LAYA_HELPER_ROOT'
 ACTION_PATH = 'deterministic'
 #: Full-cohort size by arm count, validation set included (user directive
 #: 2026-11-26, restated 2026-11-27): the single source for cohort sizing. Every
@@ -88,6 +91,14 @@ def validate_cohort_name(name):
     if BARE_MILESTONE_NAME.fullmatch(name):
         raise ValueError(f'Cohort name {name!r} collides with milestone ids; use a descriptive name '
                          f'such as laya-{name.lower()}-<design>-<jobs>-<YYYYMMDD>')
+
+
+def _sample_helper_jobs(name, jobs, rate):
+    def rank(job_id):
+        return hashlib.sha256(f'{name}\0{job_id}'.encode('utf-8')).digest(), job_id
+
+    count = int(len(jobs) * rate + 0.5)
+    return sorted((job['id'] for job in jobs), key=rank)[:count]
 
 
 def _mod_set(spec, arm):
@@ -529,6 +540,9 @@ def enqueue(repo, registry, spec):
     speed = spec.setdefault('game_speed', DEFAULT_GAME_SPEED)
     if type(speed) not in (int, float) or not .25 <= speed <= 8:
         raise ValueError('Game speed must be 0.25..8')
+    helper_rate = spec.setdefault('helper_sample_rate', DEFAULT_HELPER_SAMPLE_RATE)
+    if type(helper_rate) not in (int, float) or not 0 <= helper_rate <= 1:
+        raise ValueError('helper_sample_rate must be a number in 0..1')
     _validate_runtime(spec.get('runtime'), 'runtime')
     for _arm, _config in (spec.get('arms') or {}).items():
         if isinstance(_config, dict):
@@ -613,6 +627,8 @@ def enqueue(repo, registry, spec):
     if assignment is not None:
         from tools.laya_experiment_assignment import assign
         jobs = assign(jobs, spec['arms'], assignment, mixed=mixed)
+    helper_jobs = _sample_helper_jobs(name, jobs, helper_rate)
+    helper_arms = {job['arm'] for job in jobs if job['id'] in helper_jobs}
     checks = {arm: laya_manipulation_check.validate(raw, sum(job['arm'] == arm for job in jobs))
               for arm, raw in laya_manipulation_check.declarations(spec).items()}
     port_facts = validate_port_ranges(spec, len(jobs), registry)
@@ -621,6 +637,7 @@ def enqueue(repo, registry, spec):
     status = {'name': name, 'updated': time.time(), 'jobs': jobs}
     atomic_json(root/'job-status.json', status)
     freeze = {'state': 'preparing', 'planned_jobs': len(jobs), 'arms': [],
+              'helper_sampled_jobs': helper_jobs,
               'engine': spec.get('factorio_version', '2.1.23'), 'until': spec['until'],
               'kind': 'laya-mixed-start-v1' if mixed else 'laya-source-setup-v1', 'full_run_acceptance_gate': 'not_evaluated',
               'inference_artifact_pin_version': INFERENCE_ARTIFACT_PIN_VERSION,
@@ -686,6 +703,12 @@ def enqueue(repo, registry, spec):
             if ('restart_mod_migration' in spec
                     and not _declares_option((code/runner).read_text(), '--mod-migration-contract')):
                 raise ValueError(f'Frozen runner for {arm} lacks restart mod migration support')
+            helper = code/'tools/laya_helper_agent.py'
+            if arm in helper_arms and helper.is_file():
+                scope = _module_literals(helper.read_text(), {'CAMPAIGN_ROOT_ENV'})
+                if scope.get('CAMPAIGN_ROOT_ENV') != HELPER_ROOT_ENV:
+                    raise ValueError(f'Frozen arm {arm} lacks campaign-owned helper output support; '
+                                     'use a compatible revision or set helper_sample_rate to 0')
             mod_set, runtime_mods, mod_files = arm_runtime_mods(code, _mod_set(spec, arm), runner)
             freeze['mod_snapshot'] = validate_mod_snapshot(inputs_root/'mods', runtime_mods, files=mod_files,
                                                            arm=arm, mod_set=mod_set)
@@ -1214,8 +1237,6 @@ def _reserve_job(root):
     spec, freeze = read(root/'regression.json'), read(root/'freeze.json')
     if sha(root/'regression.json') != freeze.get('spec_sha256') or freeze['state'] != 'ready':
         raise ValueError('Suite is not ready or frozen specification changed')
-    if spec['max_game_ticks'] is None and freeze.get('run_budget') != _wall_only_budget(spec):
-        raise ValueError('Frozen wall-only run budget differs from specification')
     if 'restart_mod_migration' in spec and freeze.get('restart_launcher') != _restart_launcher_identity():
         raise ValueError('Frozen restart launcher changed')
     laya_experiment_contract.verify(root, spec, freeze, action_path=ACTION_PATH)
@@ -1225,6 +1246,11 @@ def _reserve_job(root):
         laya_experiment_contract.verify(root, spec, freeze, status, action_path=ACTION_PATH)
         if any(j.get('legacy_status_missing') for j in status['jobs']):
             raise laya_status_journal.JournalUnavailable('legacy job status missing; dispatch unavailable')
+        ticks = spec.get('max_game_ticks')
+        if 'max_game_ticks' not in spec or (ticks is not None and (type(ticks) is not int or ticks <= 0)):
+            raise ValueError('max_game_ticks must be supplied as a positive integer or explicit null')
+        if ticks is None and freeze.get('run_budget') != _wall_only_budget(spec):
+            raise ValueError('Frozen wall-only run budget differs from specification')
         now = time.time()
         if now + spec['trial_wall_seconds'] > datetime.fromisoformat(spec['until']).timestamp():
             for item in status['jobs']:
@@ -1287,6 +1313,11 @@ def _execute_job(root, executor, spec, freeze, job):
         except OSError:
             boot_id = None
         runtime_cfg = _runtime_settings(spec, job['arm'])
+        helper_root = None
+        if job['id'] in freeze.get('helper_sampled_jobs', ()):
+            helper_root = root/'laya_helper_runs'/job['id']/attempt_id
+            if helper_root.resolve() != helper_root:
+                raise ValueError('Helper output path must be owned by the cohort')
         attempt = {'version':1, 'id':attempt_id, 'started':time.time(),
                    'boot_id':boot_id, 'coordinator':{'pid':os.getpid(),
                    'creation_token':runner_process._process_creation_token(os.getpid())},
@@ -1297,6 +1328,7 @@ def _execute_job(root, executor, spec, freeze, job):
                    'mission':mission_settings(spec, job['arm']),
                    **({'run_budget': budget} if wall_only else {}),
                    **({'runtime': runtime_cfg} if runtime_cfg else {}),
+                   **({'helper_root': str(helper_root)} if helper_root is not None else {}),
                    'invocations':[], 'outcome':None}
         def begin(status):
             row = next(j for j in status['jobs'] if j['id'] == job['id'])
@@ -1349,8 +1381,13 @@ def _execute_job(root, executor, spec, freeze, job):
                     remaining = deadline - time.monotonic()
                     if wall_only and remaining <= 0:
                         raise subprocess.TimeoutExpired(command, 0)
+                    env = {**os.environ,
+                           'LAYA_CHECKPOINT_RUNTIME_ROOT':str(Path(spec['factorio_binary']).resolve().parents[2])}
+                    env.pop(HELPER_ROOT_ENV, None)
+                    if helper_root is not None and arguments[0] == 'run':
+                        env[HELPER_ROOT_ENV] = str(helper_root)
                     completed = executor(command, cwd=code, check=True, stdout=log, stderr=subprocess.STDOUT,
-                                env={**os.environ, 'LAYA_CHECKPOINT_RUNTIME_ROOT':str(Path(spec['factorio_binary']).resolve().parents[2])},
+                                env=env,
                                 timeout=remaining if wall_only else max(.1, remaining))
                 except BaseException as error:
                     if isinstance(error, subprocess.CalledProcessError):
@@ -1429,7 +1466,8 @@ def _execute_job(root, executor, spec, freeze, job):
             _update_job(root, job['id'], running_fields)
             limits = (['--max-wall-seconds', str(budget['max_wall_seconds']), '--campaign-deadline', budget['campaign_deadline']]
                       if wall_only else ['--max-game-ticks', str(spec['max_game_ticks'])])
-            run = ['run',*common,'--no-helper','--seed',str(job['seed']), *limits,
+            helper_args = [] if helper_root is not None else ['--no-helper']
+            run = ['run',*common,*helper_args,'--seed',str(job['seed']), *limits,
                    '--speed',f"{float(spec.get('game_speed', LEGACY_GAME_SPEED)):g}",*restart]
             if migration_path is not None:
                 run += ['--mod-migration-contract', str(migration_path)]

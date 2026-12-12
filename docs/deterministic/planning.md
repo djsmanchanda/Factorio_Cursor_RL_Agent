@@ -14,6 +14,12 @@ These names describe intended responsibilities, not permission to build speculat
 ## Planning principles
 
 - Plan machines, inputs, outputs, power, logistics, and expansion space together.
+- Before commissioning a stock-controlled mall recipe, check logistic coverage
+  at every gated assembler. Its provider and requester can both be in range
+  while the machine is outside. Construction may request coverage through
+  the normal reserved, funded path and must recheck before configuration.
+  Configuration-only retries cannot fund infrastructure. Ungated recipes
+  retain their existing chest checks.
 - Prefer a continuous direct belt over chest and inserter hops when both solve the same transport problem.
 - Bridges from existing output belts preserve their observed heading, including
   belt-to-chest conversion feeds. The first turn belongs on clear ground, not
@@ -23,6 +29,28 @@ These names describe intended responsibilities, not permission to build speculat
   outlet. Its own pipe routing, construction coverage and power plans share
   that reservation so the downstream belt can connect later. The drill survey
   uses the same footprint as final placement when choosing a site and heading.
+  A new dedicated science row builds one straight output trunk and reserves
+  splitter tap clearances. Each additional consumer funds one tap. Construction
+  bots recover the selected trunk belt and install the splitter and branch.
+  The original outlet stays fixed, and the saved branch becomes routable after
+  acknowledgement and installation readback.
+  Dedicated iron and copper consumers reserve plate throughput on the owned
+  foundation output. The first consumer funds the trunk and its splitter.
+  Later consumers add one named outlet apiece. Native readback checks the
+  installed adapter, belt links and item purity. Admission accounts for the
+  existing mall provider's requester draw and the other science reservations.
+  A shortfall returns `needs_extend` with the plate and the required rate.
+  Existing feedstock bindings still resolve on checkpoint reload.
+  The 6, 12, 18 and 24 furnace layouts share an output heading. Growth hands
+  over the overlapping part of the trunk in the refinery cutover and retains
+  the consumer outlet positions. The district saves the selected tier before
+  construction or funding can yield. When connected drills supply more ore
+  than the installed tier can smelt, the next extension grows only the refinery.
+  The existing provider stays active while its replacement hardware builds.
+  Dedicated circuits, gears and copper cable reserve belt capacity for science.
+  A mall stock request can grow the same row for combined demand and commission
+  one capped passive provider. A reserved tap prioritizes the through belt.
+  Older rows can use a clear side pickup and reserve its draw before attaching it.
   An offset dedicated-row continuation can return to a clear surface corner
   when the fixed outlet's straight approach is physically blocked. The corner
   faces the original outlet and reserves its approach away from other feeds.
@@ -36,6 +64,17 @@ These names describe intended responsibilities, not permission to build speculat
   destination and surveyed belt endpoints, direction constraints, attempted
   tiers, route limit, and planner reason. These details survive mission-blocker
   persistence; diagnostics do not relax route legality.
+  For selected `research_labs` operations, the first `search_limit` from a
+  dedicated belt link also records a `belt_route_search_limit` invocation fact.
+  It captures the failed attempt's endpoint headings, reach, bounds, turn
+  flags, search budget, and ordered typed occupancy. The occupancy includes
+  the native survey, pending footprints, combined reserved tiles, perimeter,
+  discharge exclusions and any exclusions from earlier tunnel-pair checks.
+  The complete compressed snapshot is capped at 96 KiB before base64 encoding.
+  An `over_limit` fact marks a case without a complete snapshot. In the frozen
+  Python revision, pass the invocation fact to
+  `orchestrator.belt_route_evidence.replay_search_limit` to rerun that search
+  offline.
 - Diagnose supply, delivery, inserter throughput, machine speed, and machine count in that order.
 - Repair existing capacity before duplicating it.
   A compact steel seed tries the nearest legal direct-starter sites in survey
@@ -83,9 +122,11 @@ These names describe intended responsibilities, not permission to build speculat
   Compatible requester count/cap updates do not change the selected feed.
   This recovery covers the default fast-inserter/transport-belt, three-tile
   east-flow chest-fed topology. Other inserter tiers that change feeder counts
-  remain unresolved. It does not reinterpret sideload/full-bus layouts, missing recipe declarations, or a legacy
-  dispatch fence. Non-journalled deterministic callers retain the existing
-  constructor-default validation. Successful routing and craft recovery remain
+  remain unresolved. Recovery also matches the selected single-input permanent
+  conversion layout, which takes a full-bus inlet and unloads into one
+  inventory-capped provider when requested. Missing recipe declarations and
+  legacy dispatch fences keep repair unresolved. Non-journalled deterministic
+  callers retain the existing constructor-default validation. Successful routing and craft recovery remain
   runtime evidence, separate from choosing the correct contract.
 - Change the tier of an owned machine through Factorio's native upgrade order,
   never an overlapping ghost or a destroy-and-rebuild pair. Scope every order
@@ -267,6 +308,14 @@ gated separately and is not changed by the release.
   The provider is a construction-storage side tap, not the main output path.
   It retains a fast inserter as the refinery grows; sizing that tap for all
   furnace output must not force a bulk-inserter/advanced-circuit dependency.
+  Before removing the old outlet, verify the exact new passive provider is
+  installed and belongs to the logistic network covering the old position.
+  For an uncovered chest, stage a funded roboport extension with the smelter
+  footprint reserved and read the network again. Keep the old outlet through
+  construction, missing readback or a split network. Check service again
+  before committing the tier, including recovery after a cutover. The decision
+  survey records stock and network membership for the committed and pending
+  providers separately. Furnace discharge alone cannot prove bot pickup.
 - Steel normally begins after the opening iron district is verified and its
   pioneer retired. The existing cycle-break path also admits the fully funded
   seed before retirement when the exact replacement is marked submitted and
@@ -314,9 +363,15 @@ gated separately and is not changed by the release.
   ghosts before every construction item is stocked only when every missing
   item has a producer and every solid prerequisite traces back to active raw
   extraction. Collision, ownership, and duplicate-pending checks still run
-  first, and missing items stay queued. Submit the non-destructive mine growth
-  once before waiting on refinery-growth ghosts; a later survey defers while
-  those mine ghosts are pending instead of opening a duplicate batch. A
+  first, and missing items stay queued. An owned foundation with a larger
+  refinery tier selected completes that tier before it submits more drills.
+  Before selecting another tier, check the current district's smelter and
+  ore link plus the acknowledged collector placements recorded for that
+  product and episode. Recheck at dispatch. Pending or missing parts block
+  growth even when all six furnaces stand and nominal drill capacity
+  exceeds smelting capacity. Resume a bound cutover under its own guards
+  because it may already have retired parts of the prior tier.
+  A later mine survey defers while its own ghosts are pending. A
   construction/coverage/power/output wait yields to queued mall work instead
   of spending the whole pass polling. The pending district retains its bill
   and prevents another expansion from taking that pass; optional core-mall
@@ -676,6 +731,12 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   not recoverable capacity. Recovery may adopt only an exact planner-shaped
   six-furnace module; until a direct refinery has produced plates, repair its
   power/transport path instead of expanding its mine or selecting another site.
+- Rank legal new refinery sites by surveyed ore route length plus output
+  distance to demand, using basic blueprint interfaces within the standard
+  expansion envelope. Use orientation to break ties. An eastbound collector
+  facing away from its destination can turn at the first empty handoff if
+  the alternate surface path uses fewer belts with no extra bends. Preserve
+  occupied interfaces, the route budget and the inline refinery approach.
 - New paired-mine siting has one global candidate budget across every possible
   future-reserve size. Each candidate row is surveyed once, then its supported
   reserve is measured; reserve fallback must not restart the same live RCON
@@ -829,6 +890,49 @@ plastic dependency claim) and the protected Nov 18 starter-chest return
 re-enables Group 2A (`ops_main_geometry_safety`), Groups 2A and 2B
 (`ops_main_full_semantics`) or named behaviours (`main_behavior_overrides`)
 only by opt-in variant; the protected return never flips.
+
+## Chained research lab grid
+
+Fresh dedicated-science episodes reserve one central lab district before
+producer and mall placement. The site is chosen near the base reference using
+terrain, resources, existing entities and committed corridors. The
+`dual-lane-lab-grid-v1` sidecar fixes the site's origin, row and column counts,
+and the full grid and approach footprint before any ghosts are submitted.
+MP4 reserves a 3 × 3 grid. The same template supports rectangular grids up to
+the controller's 256-lab limit when the dimensions are selected at reservation.
+
+Labs have 3 × 3 footprints on a four-tile pitch. Fast inserters carry packs east
+along each row and south down the first column. Every lab is reachable from
+the northwest intake lab. Medium poles occupy clear gap intersections on the
+lattice and the grid takes its power from the existing network. Construction
+can start with the intake lab and grow a reachable prefix through additional
+funded bills. Once all required feeds verify, the MP4 menu offers the first
+complete row of three and then the nine-lab grid. Each expansion retains
+installed equipment and pack routes.
+
+| Approach | Belt | Left lane | Right lane |
+|---|---:|---|---|
+| North | 1 | Automation (red) | Production (purple) |
+| North | 2 | Logistic (green) | Chemical (blue) |
+| North | 3 | Military | Utility |
+| West | 4 | Space | Metallurgic |
+| West | 5 | Electromagnetic | Agricultural |
+| West | 6 | Cryogenic | Promethium |
+
+Each producer connects to its own feeder. Opposing side feeds enter a straight
+trunk and load their near lane. An empty rear belt keeps the merge straight
+from the first pack onward. Each trunk turns into a separate intake inserter.
+Uncommissioned feeders and approaches stay reserved, including the four
+future Space Age belts. The dedicated MP4 producers supply belts 1 and 2.
+
+The lab sidecar retains exact source outlets, installed directions, routes
+and construction state. Older belt-fed row sidecars remain readable and
+reconcile their original geometry. Native readback verifies producer outlets,
+both transport lines on merged belts, merge parents, underground neighbors,
+inserter targets, and power. Terminal-lane counts and the furthest installed
+lab's inventory and working status describe the delivery sample. C7, C8 and
+C9 still require the force-scoped science counters and, for C9, the earned
+Mining Productivity 4 level.
 
 ## Deterministic power districts
 

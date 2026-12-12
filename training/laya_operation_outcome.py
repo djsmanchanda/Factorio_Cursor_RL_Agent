@@ -44,6 +44,18 @@ def normalize(receipt, operation=None, transaction_id=None):
             "evidence": {k: r[k] for k in EVIDENCE_FIELDS if k in r}}
 
 
+def deterministic_deferral_cause(receipt):
+    """Identify a planned refusal or explicit prerequisite handoff for retry comparison."""
+    code, state = receipt.get("code"), receipt.get("state")
+    if (receipt.get("ok") or receipt.get("classification") != "intended_difficulty" or not code
+            or (state != "planned" and (state, code) != ("supply_wait", "chemical_rung_required"))):
+        return None
+    details = receipt.get("details") or {}
+    # The generic code covers unrelated prerequisites. Keep the reason when it has no typed subcause.
+    message = receipt.get("message") if code == "production_prerequisite_deferred" and not details.get("cause") else None
+    return code, details, message
+
+
 def count(outcomes):
     outcomes = list(outcomes)
     counts = Counter(o.get("state", "unknown") if o.get("state") in STATES else "unknown" for o in outcomes)

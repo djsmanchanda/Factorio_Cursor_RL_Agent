@@ -26,16 +26,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from orchestrator import chemical_survey, live_base
-from orchestrator.extraction_transport import (
-    planned_footprint_tiles,
-    preflight_ingredient_transport,
-)
+from orchestrator.construction_coverage import extend_power, power_grid_anchor
+from orchestrator.extraction_transport import preflight_ingredient_transport
 from orchestrator.power_district import (
     SAFETY_MARGIN,
-    network_peak_consumption_kw,
     usable_metrics,
 )
-from planners.plan_validation import validate_build_plan
+from orchestrator.stage_transport import _direct_belt_approach_tiles
+from orchestrator.work_state import WorkStateSignal
+from planners.plan_validation import entity_footprint_tiles, validate_build_plan
 from planners.resource_layouts import verified_offshore_pump_output_tile
 
 Point = tuple[float, float]
@@ -88,6 +87,12 @@ def _load_state(
     actions = payload.get("retirement_actions")
     if not isinstance(actions, list) or not actions:
         raise RuntimeError("bootstrap steam state has no owned retirement actions")
+    anchor = payload.get("grid_anchor")
+    if anchor is not None and (
+        not isinstance(anchor, list) or len(anchor) != 2
+        or not all(type(value) in (int, float) and math.isfinite(value) for value in anchor)
+    ):
+        raise RuntimeError("bootstrap steam state grid anchor is invalid")
     return payload
 
 
@@ -135,6 +140,18 @@ def _retire_if_solar_is_ready(
     if state["lifecycle"] != "active":
         return False
     try:
+        if state.get("grid_anchor") is not None:
+            reference_point = tuple(state["grid_anchor"])
+            anchor = power_grid_anchor(client, surface, force, reference_point)
+            pole = next(position for entity, position in _core_placements(state["plan"])
+                        if entity == "medium-electric-pole")
+            network_id = live_base.pole_network_id(client, surface, pole)
+            if (anchor is None or network_id is None
+                    or network_id != live_base.pole_network_id(client, surface, anchor[0])):
+                return False
+            peak_load_kw = recent_consumption_kw(client, surface, force, reference_point)
+            if peak_load_kw is None:
+                return False
         firm = live_base.network_firm_generation_kw(client, surface, force, reference_point)
         total = live_base.network_generation_kw(client, surface, force, reference_point)
         storage = live_base.network_accumulator_storage_mj(client, surface, force, reference_point)
@@ -179,42 +196,62 @@ def _core_placements(plan: dict) -> tuple[tuple[str, Point], ...]:
 
 def _resume_steam_state(
     state: dict, client: object, bridge: object, surface: str, force: str, emit: Emit,
-) -> bool:
+    *, anchor: tuple[Point, str] | None = None,
+) -> dict:
     """Resubmit the same atomic plan, then join and observe its generated grid."""
+    if state['lifecycle'] == 'prepared':
+        _submit_steam_state(state, client, bridge, surface, force, emit)
+    plan = state["plan"]
+    expected = _core_placements(plan)
+    states = live_base.construction_entity_states(client, surface, force, expected)
+    if any(value != "installed" for value in states.values()):
+        emit("BOOTSTRAP STEAM: owned ghosts are still under construction")
+        return _steam_wait("infrastructure_construction_wait", "steam unit construction",
+                           state="constructing", project=state["project_id"])
+    pole = next(position for entity, position in expected if entity == "medium-electric-pole")
+    extend_power(client, bridge, surface, force, pole, emit,
+                 **({"powered_anchor": anchor, "top_up_generation": False} if anchor is not None else {}))
+    generation = live_base.network_generation_kw(client, surface, force, pole)
+    if anchor is not None:
+        network_id = live_base.pole_network_id(client, surface, pole)
+        if network_id is None or network_id != live_base.pole_network_id(client, surface, anchor[0]):
+            return _steam_wait("power_bridge_anchor_wait", "steam unit connection to the measured grid",
+                               steam_pole=list(pole), grid_anchor=list(anchor[0]))
+    if generation is None or generation <= 0:
+        if anchor is not None:
+            return _steam_wait("power_bridge_anchor_wait", "generation on the joined grid",
+                               grid_anchor=list(anchor[0]))
+        raise RuntimeError("bootstrap steam grid remained disconnected after pole hookup")
+    if not engines_ready(client, surface, force, plan, pole):
+        emit("BOOTSTRAP STEAM: waiting for steam at both connected engines; yielding to production")
+        return _steam_wait("bootstrap_steam_feed_wait", "water and coal at the boiler and steam at both engines",
+                           **state.get("supply", {}))
+    state["lifecycle"] = "active"
+    _save_state(getattr(bridge, "script_output", Path("")), state)
+    emit(f"BOOTSTRAP STEAM ACTIVE: generated network observed at {generation:.0f}kW")
+    return {"ok": True, "code": "done", "details": {"generation_kw": generation, **state.get("supply", {})}}
+
+
+def _submit_steam_state(state, client, bridge, surface, force, emit) -> None:
     from orchestrator.autonomous_builder import _ensure_plan_construction_coverage, _submit
-    from orchestrator.stage_services import extend_power
 
     plan = state["plan"]
-    if state['lifecycle'] == 'prepared':
+    try:
         _submit(
             client, bridge, surface, plan, state["project_id"], emit,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,
-                reserved_tiles=planned_footprint_tiles(plan),
+                reserved_tiles=_own_footprint_tiles(plan),
             ),
             require_funded=True,
         )
-        state['lifecycle'] = 'submitted'
-        _save_state(getattr(bridge, 'script_output', Path('')), state)
-    expected = _core_placements(plan)
-    signatures = live_base.entity_signatures_at(
-        client, surface, force, tuple(position for _entity, position in expected),
-    )
-    if any(signatures.get(position, {}).get("name") != entity for entity, position in expected):
-        emit("BOOTSTRAP STEAM: owned ghosts are still under construction")
-        return False
-    pole = next(position for entity, position in expected if entity == "medium-electric-pole")
-    extend_power(client, bridge, surface, force, pole, emit)
-    generation = live_base.network_generation_kw(client, surface, force, pole)
-    if generation is None or generation <= 0:
-        raise RuntimeError("bootstrap steam grid remained disconnected after pole hookup")
-    if not engines_ready(client, surface, force, plan, pole):
-        emit("BOOTSTRAP STEAM: waiting for steam at both connected engines; yielding to production")
-        return False
-    state["lifecycle"] = "active"
-    _save_state(getattr(bridge, "script_output", Path("")), state)
-    emit(f"BOOTSTRAP STEAM ACTIVE: generated network observed at {generation:.0f}kW")
-    return True
+    except WorkStateSignal as error:
+        error.details.update(state.get("supply", {}))
+        if error.code == "infrastructure_collision":
+            error.details["prerequisite"] = "unoccupied steam approach"
+        raise
+    state['lifecycle'] = 'submitted'
+    _save_state(getattr(bridge, 'script_output', Path('')), state)
 
 
 def engines_ready(client, surface: str, force: str, plan: dict, pole: Point) -> bool:
@@ -279,12 +316,16 @@ def recent_consumption_kw(client, surface: str, force: str, near: Point) -> floa
     return value if math.isfinite(value) and value >= 0 else None
 
 
-def build_bootstrap_steam_unit(site: dict) -> tuple[dict, Point]:
+def build_bootstrap_steam_unit(
+    site: dict, fuel_belt_direction: str = "south",
+) -> tuple[dict, Point]:
     """Build one boiler/engine pair beside a verified offshore-pump outlet.
 
     This is the canonical north-facing Factorio 2.1.17 boiler geometry.  The
     boiler's west/east water ports and north steam port connect to two
-    north-facing engines.  A direct belt and inserter feed coal from below.
+    north-facing engines.  A direct belt and inserter feed coal from below;
+    the terminal belt's heading is free because the inserter takes from either
+    lane, so callers choose it with ``fuel_belt_headings``.
     """
     output = verified_offshore_pump_output_tile(site)
     if output is None:
@@ -341,7 +382,7 @@ def build_bootstrap_steam_unit(site: dict) -> tuple[dict, Point]:
             {"name": "bootstrap_steam_direct_coal_feed", "actions": [
                 {"action_type": "place_ghost", "entity": "transport-belt",
                  "position": {"x": fuel_belt[0], "y": fuel_belt[1]},
-                 "direction": "south"},
+                 "direction": fuel_belt_direction},
                 {"action_type": "place_ghost", "entity": "inserter",
                  "position": {"x": fuel_inserter[0], "y": fuel_inserter[1]},
                  "direction": "south"},
@@ -352,20 +393,77 @@ def build_bootstrap_steam_unit(site: dict) -> tuple[dict, Point]:
     return plan, fuel_belt
 
 
+def _own_footprint_tiles(plan: dict) -> set[tuple[int, int]]:
+    """Oriented tiles of every unit placement (boiler 3x2, engines 3x5)."""
+    return {
+        tile
+        for phase in plan["phases"] for action in phase["actions"]
+        if action.get("action_type") == "place_ghost"
+        for tile in entity_footprint_tiles(action)
+    }
+
+
+def fuel_belt_headings(plan: dict, fuel_belt: Point, coal_source: Point) -> tuple[str, ...]:
+    """Terminal fuel-belt headings whose inline approach the unit leaves open.
+
+    The direct-belt rule only admits an inline, dual-lane approach from
+    upstream.  A heading whose upstream tiles are the unit's own inserter or
+    boiler can never be fed (a south heading waited on its own inserter in
+    the retained Wave 24 run), so it is not a candidate. Live
+    and foreign occupancy is still judged by the shared route survey.
+    """
+    own = _own_footprint_tiles(plan) - {(math.floor(fuel_belt[0]), math.floor(fuel_belt[1]))}
+    legal = [
+        heading for heading in ("north", "east", "south", "west")
+        if not _direct_belt_approach_tiles(fuel_belt, heading) & own
+    ]
+    return tuple(sorted(legal, key=lambda heading: min(
+        math.dist(coal_source, (x + 0.5, y + 0.5))
+        for x, y in _direct_belt_approach_tiles(fuel_belt, heading)
+    )))
+
+
 def maybe_ensure_bootstrap_steam_power(
     client: object, bridge: object, surface: str, force: str,
     reference_point: Point, emit: Emit,
 ) -> bool:
-    """Submit one funded steam unit when measured firm power is insufficient.
-
-    A false return means no capacity action was safe.  Material shortages and
-    typed construction deferrals intentionally propagate to the normal work
-    scheduler, which retains their exact bill and lifecycle state.
-    """
+    """Keep the deterministic loop's boolean contract, including retirement."""
     # Narrow unit harnesses model only the solar policy and have no live RCON
     # surface to survey.  Steam must never infer a deficit from absent evidence.
     if not hasattr(client, "command"):
         return False
+    result = _advance_steam_unit(client, bridge, surface, force, reference_point, emit)
+    if result["code"] == "bootstrap_steam_coal_route_unavailable":
+        raise RuntimeError("bootstrap steam requires a direct coal belt route")
+    return result["ok"] or result["code"] == "bootstrap_steam_coal_wait"
+
+
+def _steam_wait(code: str, prerequisite: str, *, state: str = "power_wait", **facts) -> dict:
+    return {"ok": False, "code": code, "classification": "intended_difficulty",
+            "state": state, "message": f"Bootstrap steam requires {prerequisite}",
+            "details": {"prerequisite": prerequisite, **facts}}
+
+
+def advance_bootstrap_steam_power(
+    client: object, bridge: object, surface: str, force: str, position: Point, emit: Emit,
+) -> dict:
+    """Advance one funded steam unit on the exact consumer's generating network."""
+    try:
+        anchor = power_grid_anchor(client, surface, force, position)
+        generation = live_base.network_generation_kw(client, surface, force, anchor[0]) if anchor else None
+    except live_base.TelemetryError as error:
+        return _steam_wait("bootstrap_steam_telemetry_unavailable", "verified grid generation",
+                           consumer_position=list(position), telemetry_error=str(error))
+    if generation is None or generation <= 0:
+        return _steam_wait("bootstrap_steam_grid_required", "a joined, generating grid",
+                           consumer_position=list(position))
+    return _advance_steam_unit(client, bridge, surface, force, anchor[0], emit, anchor=anchor)
+
+
+def _advance_steam_unit(
+    client: object, bridge: object, surface: str, force: str,
+    reference_point: Point, emit: Emit, *, anchor: tuple[Point, str] | None = None,
+) -> dict:
     try:
         firm = live_base.network_firm_generation_kw(
             client, surface, force, reference_point,
@@ -373,59 +471,101 @@ def maybe_ensure_bootstrap_steam_power(
         peak = recent_consumption_kw(client, surface, force, reference_point)
     except live_base.TelemetryError as error:
         emit(f"BOOTSTRAP STEAM DEFERRED: invalid power telemetry: {error}")
-        return False
+        return _steam_wait("bootstrap_steam_telemetry_unavailable", "measured firm generation and load",
+                           telemetry_error=str(error))
     if firm is None or peak is None:
         emit("BOOTSTRAP STEAM DEFERRED: no measured powered network is available")
-        return False
-    if _retire_if_solar_is_ready(
+        return _steam_wait("bootstrap_steam_telemetry_unavailable", "measured firm generation and load",
+                           firm_generation_kw=firm, measured_load_kw=peak)
+    if anchor is None and _retire_if_solar_is_ready(
         client, bridge, surface, force, reference_point, peak, emit,
     ):
-        return True
+        return {"ok": True, "code": "retired"}
     state = _load_state(
         getattr(bridge, "script_output", Path("")), surface, force,
         episode_id=getattr(bridge, "episode_id", None),
     )
     if state is not None:
+        if state.get("grid_anchor") is not None:
+            saved_anchor = power_grid_anchor(client, surface, force, tuple(state["grid_anchor"]))
+            if saved_anchor is None:
+                return _steam_wait("power_bridge_anchor_wait", "the steam unit's measured grid anchor",
+                                   grid_anchor=state["grid_anchor"])
+            if (anchor is not None and live_base.pole_network_id(client, surface, anchor[0])
+                    != live_base.pole_network_id(client, surface, saved_anchor[0])):
+                return _steam_wait("bootstrap_steam_other_grid", "the existing steam unit's grid",
+                                   grid_anchor=state["grid_anchor"], requested_anchor=list(anchor[0]))
+            anchor = saved_anchor
         if state["lifecycle"] == "active":
-            return False
-        return _resume_steam_state(state, client, bridge, surface, force, emit)
+            return _steam_wait("bootstrap_steam_unit_active", "availability of the bootstrap steam unit",
+                               lifecycle="active", project=state["project_id"])
+        return _resume_steam_state(state, client, bridge, surface, force, emit, anchor=anchor)
     need = measured_steam_need(firm, peak)
+    facts = {"firm_generation_kw": firm, "measured_load_kw": peak,
+             "target_kw": need.target_kw, "deficit_kw": need.deficit_kw}
     if need.required_units <= 0:
         emit(
             "BOOTSTRAP STEAM not needed: "
             f"firm={firm:.0f}kW target={need.target_kw:.0f}kW"
         )
-        return False
+        return _steam_wait("bootstrap_steam_no_deficit", "a measured generation deficit", **facts)
 
     # A coal mine is itself a fully funded, bot-built primitive.  Reuse it
     # when present; when absent, the existing coal-stage controller submits
     # that prerequisite and returns None for a fresh observation next pass.
     from orchestrator.stage_chemical import ensure_coal_mine
-    from orchestrator.autonomous_builder import _ensure_plan_construction_coverage, _submit, bring_stage_up
+    from orchestrator.autonomous_builder import bring_stage_up
 
-    coal_source = ensure_coal_mine(
-        client, bridge, surface, force, reference_point, bring_stage_up, emit,
-    )
+    try:
+        coal_source = ensure_coal_mine(
+            client, bridge, surface, force, reference_point, bring_stage_up, emit,
+        )
+    except WorkStateSignal as error:
+        error.details.setdefault("prerequisite", "coal")
+        raise
     if coal_source is None:
         emit("BOOTSTRAP STEAM deferred: coal mine construction is in flight")
-        return True
+        return _steam_wait("bootstrap_steam_coal_wait", "a serviced coal mine",
+                           state="constructing", **facts)
+    facts["coal_source"] = list(coal_source)
     site = chemical_survey.nearest_offshore_pump_site(
         client, surface, reference_point, allowed_directions=("east", "west"),
     )
     if site is None:
         emit("BOOTSTRAP STEAM DEFERRED: no legal shoreline was found")
-        return False
+        return _steam_wait("bootstrap_steam_water_unavailable", "a legal east/west shoreline for water",
+                           **facts)
     plan, fuel_belt = build_bootstrap_steam_unit(site)
-    plan["surface"], plan["force"] = surface, force
-    route = preflight_ingredient_transport(
-        client, surface, force, "bootstrap-steam", "coal", coal_source,
-        fuel_belt, 1, max_belt_route_tiles=MAX_COAL_ROUTE_TILES,
-        additional_blocked=planned_footprint_tiles(plan), mode="belt",
-        destination_is_belt=True,
-        destination_belt_direction="south",
-    )
+    facts["water_source"] = list(site["position"])
+    headings = fuel_belt_headings(plan, fuel_belt, coal_source)
+    route = None
+    approach_wait: WorkStateSignal | None = None
+    for heading in headings:
+        plan, fuel_belt = build_bootstrap_steam_unit(site, fuel_belt_direction=heading)
+        plan["surface"], plan["force"] = surface, force
+        try:
+            route = preflight_ingredient_transport(
+                client, surface, force, "bootstrap-steam", "coal", coal_source,
+                fuel_belt, 1, max_belt_route_tiles=MAX_COAL_ROUTE_TILES,
+                additional_blocked=_own_footprint_tiles(plan),
+                mode="belt", destination_is_belt=True,
+                destination_belt_direction=heading,
+            )
+        except WorkStateSignal as error:
+            # Foreign infrastructure on this approach stays authoritative;
+            # another free heading of the same terminal belt may still fit.
+            if error.code not in {"direct_belt_approach_wait", "belt_bridge_unroutable"}:
+                raise
+            approach_wait = error
+            continue
+        break
+    if route is None and approach_wait is not None:
+        approach_wait.details["attempted_fuel_belt_headings"] = list(headings)
+        raise approach_wait
     if route is None:
-        raise RuntimeError("bootstrap steam requires a direct coal belt route")
+        return _steam_wait("bootstrap_steam_coal_route_unavailable", "a clear coal belt approach",
+                           coal_destination=list(fuel_belt), **facts)
+    facts["fuel_belt_direction"] = heading
     route_actions, belt_type = route
     plan["phases"].append({
         "name": "bridge_coal_to_bootstrap_steam",
@@ -453,30 +593,14 @@ def maybe_ensure_bootstrap_steam_power(
     ]
     script_output = getattr(bridge, "script_output", Path(""))
     project_id = "bootstrap-steam:" + str(getattr(bridge, "episode_id", "unscoped"))
-    _save_state(script_output, {
+    state = {
         "version": 1, "surface": surface, "force": force,
         "episode_id": getattr(bridge, "episode_id", None), "lifecycle": "prepared",
         "project_id": project_id, "plan": plan, "plan_sha256": _plan_sha256(plan),
-        "retirement_actions": retirement_actions,
-    })
-    try:
-        _submit(
-            client, bridge, surface, plan, project_id, emit,
-            stage_coverage=lambda: _ensure_plan_construction_coverage(
-                client, bridge, surface, force, plan, emit,
-                reserved_tiles=planned_footprint_tiles(plan),
-            ),
-            require_funded=True,
-        )
-    except Exception:
-        # Atomic submission either placed no partial infrastructure or has an
-        # exact persisted retirement bill for the next reconciliation.  Keep
-        # the state rather than risking a duplicate burner block after restart.
-        raise
-    _save_state(script_output, {
-        "version": 1, "surface": surface, "force": force,
-        "episode_id": getattr(bridge, "episode_id", None), "lifecycle": "submitted",
-        "project_id": project_id, "plan": plan, "plan_sha256": _plan_sha256(plan),
-        "retirement_actions": retirement_actions,
-    })
-    return True
+        "retirement_actions": retirement_actions, "supply": facts,
+        **({"grid_anchor": list(anchor[0])} if anchor is not None else {}),
+    }
+    # Keep the exact bill and approach across funding waits and uncertain submission.
+    _save_state(script_output, state)
+    _submit_steam_state(state, client, bridge, surface, force, emit)
+    return {"ok": True, "code": "submitted", "details": {**facts, "added_capacity_kw": STEAM_UNIT_KW}}

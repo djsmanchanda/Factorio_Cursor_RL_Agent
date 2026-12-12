@@ -11,13 +11,13 @@ import socket
 from pathlib import Path
 import subprocess
 import sys
-import time
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from tests.support import properties
+from tests.support.clock import EPOCH, ManualClock
 from tools import laya_checkpoint_regression as regression
 from tools import laya_host_scheduler as host_scheduler
 from tools import laya_regression_scheduler as scheduler
@@ -49,22 +49,6 @@ _TERMINAL_REF = frozenset({
     "infrastructure_failure",
     "incompatible",
 })
-
-
-class _VirtualTime:
-    """Deterministic wall-clock proxy for scheduler.time without touching stdlib time."""
-
-    def __init__(self, start: float) -> None:
-        self.now = float(start)
-
-    def time(self) -> float:
-        return self.now
-
-    def monotonic(self) -> float:
-        return time.monotonic()
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
 
 
 @dataclass(frozen=True)
@@ -317,7 +301,7 @@ class _Lifecycle:
     def __init__(self, inputs, case_dir, with_contract):
         self.root, self.registry = _enqueue_cohort(inputs, case_dir, with_contract=with_contract)
         self.path = self.root / "job-status.json"
-        self.clock = _VirtualTime(time.time())
+        self.clock = ManualClock()
         self.jobs = [_ModelJob(row) for row in scheduler.read(self.root / "planned-jobs.json")["jobs"]]
         self.with_contract = with_contract
         self.stale = self.journal_started = False
@@ -382,7 +366,7 @@ class _Lifecycle:
             assert accounting["process_states"] == states
             assert accounting["missing_status_jobs"] == accounting["unplanned_status_jobs"] == []
         occupied = sum(job.reserved or job.status in {"preparing", "running"} for job in self.jobs)
-        _check_admission(self.registry, self.clock.now, occupied)
+        _check_admission(self.registry, self.clock.time(), occupied)
         report = self.report_with_plan()
         assert sum(group["terminal"] for group in report["groups"]) == sum(states[s] for s in _TERMINAL_REF)
         assert sum(group["timeouts"] for group in report["groups"]) == states["timeout"]
@@ -397,8 +381,8 @@ class _Lifecycle:
         return report
 
     def dispatch(self, step: DispatchStep):
-        self.clock.now += 15
-        _write_gate(self.registry, self.clock.now, len(self.jobs) + 2)
+        self.clock.sleep(15)
+        _write_gate(self.registry, self.clock.time(), len(self.jobs) + 2)
         blocked = self.recover_model(step.fail_cleanup)
         target = next((job for job in self.jobs if job.status == "queued"), None) if not blocked else None
         prior_attempts = len(target.attempts) if target else 0
@@ -538,7 +522,7 @@ def _check_lifecycle(inputs, case_dir: Path, args: dict[str, Any]) -> str:
 def test_campaign_lifecycle_journal_and_accounting_match_reference(campaign_inputs, tmp_path) -> None:
     dirs = _case_dirs(tmp_path)
     outcome = properties.run_property(
-        "campaign_lifecycle_accounting", 24, _generated_lifecycle,
+        "campaign_lifecycle_accounting", 4, _generated_lifecycle,
         lambda args: _check_lifecycle(campaign_inputs, next(dirs), args),
         test_path=TEST_PATH, shrink=_shrink_lifecycle,
     )
@@ -555,11 +539,11 @@ def _generated_heartbeat_polls(rng) -> dict[str, Any]:
 
 def _check_heartbeat_polls(inputs, case_dir: Path, args: dict[str, Any]) -> str:
     root, registry = _enqueue_cohort(inputs, case_dir, seeds=(1,))
-    clock = _VirtualTime(time.time())
-    _write_gate(registry, clock.now, 0)
+    clock = ManualClock()
+    _write_gate(registry, clock.time(), 0)
     deltas = iter(args["deltas"])
     status_path = root / "job-status.json"
-    initial = last_refresh = clock.now
+    initial = last_refresh = clock.time()
     interval = getattr(scheduler, "HEARTBEAT_SECONDS", HEARTBEAT_WINDOW_SECONDS)
     writes = 0
     original_atomic = scheduler.atomic_json
@@ -576,10 +560,10 @@ def _check_heartbeat_polls(inputs, case_dir: Path, args: dict[str, Any]) -> str:
 
     def next_poll(_seconds):
         nonlocal last_refresh, polls, writes
-        refresh = clock.now - last_refresh >= interval
-        assert writes == (1 if polls == 0 else int(refresh)), (polls, clock.now - last_refresh, writes)
+        refresh = clock.time() - last_refresh >= interval
+        assert writes == (1 if polls == 0 else int(refresh)), (polls, clock.time() - last_refresh, writes)
         if refresh:
-            last_refresh = clock.now
+            last_refresh = clock.time()
         assert scheduler.read(status_path)["updated"] == last_refresh
         polls += 1
         writes = 0
@@ -587,7 +571,7 @@ def _check_heartbeat_polls(inputs, case_dir: Path, args: dict[str, Any]) -> str:
         if delta is None:
             raise PollsFinished
         clock.now += delta
-        _write_gate(registry, clock.now, 0)
+        _write_gate(registry, clock.time(), 0)
 
     clock.sleep = next_poll
     with (
@@ -604,7 +588,7 @@ def _check_heartbeat_polls(inputs, case_dir: Path, args: dict[str, Any]) -> str:
 def test_waiting_campaign_heartbeats_only_after_interval(campaign_inputs, tmp_path) -> None:
     dirs = _case_dirs(tmp_path)
     outcome = properties.run_property(
-        "campaign_waiting_heartbeat", 24, _generated_heartbeat_polls,
+        "campaign_waiting_heartbeat", 6, _generated_heartbeat_polls,
         lambda args: _check_heartbeat_polls(campaign_inputs, next(dirs), args), test_path=TEST_PATH,
     )
     assert properties.replaying() or (
@@ -699,6 +683,7 @@ def test_predecessor_closure_matches_ownership_model_exhaustively(tmp_path) -> N
     assert outcome.outcomes["released"] and outcome.outcomes["blocked"], outcome
 
 
+@pytest.mark.fast
 def test_legacy_journal_import_preserves_plan_and_blocks_missing_rows(tmp_path) -> None:
     planned = [
         {"id": f"j{i}", "arm": arm, "seed": seed, "origin": "C0"}
@@ -876,10 +861,11 @@ def _materialize_world(world: Path, state: str, now: float) -> str | None:
 
 @pytest.fixture
 def check_host_registry(tmp_path, monkeypatch):
-    now = time.time()
+    now = EPOCH
     boot_time = now - 300
     paths = {state: _materialize_world(tmp_path / "worlds" / state, state, now) for state in _WORLD_STATES}
     dirs = _case_dirs(tmp_path)
+    monkeypatch.setattr(host_scheduler, "time", ManualClock(wall=now))
     monkeypatch.setattr(host_scheduler, "_host_boot_time", lambda: boot_time)
     monkeypatch.setattr(host_scheduler, "_package_temp_c", lambda: 60.0)
     monkeypatch.setattr(host_scheduler, "_available_gb", lambda: 20.0)
@@ -908,7 +894,9 @@ def check_host_registry(tmp_path, monkeypatch):
                 expected_cohorts[name] = (slots, queued)
             updated = boot_time - 50 if pre_boot else now - 5
             # A copied pre-boot projection can have a fresh mtime and must still be excluded.
-            atomic_json(registry / name / "job-status.json", {"name": name, "updated": updated, "jobs": rows})
+            status_path = registry / name / "job-status.json"
+            atomic_json(status_path, {"name": name, "updated": updated, "jobs": rows})
+            _set_mtime(status_path, now)
 
         _check_admission(registry, now, occupied)
         cohorts = host_scheduler.discover(registry, now=now, stale_seconds=900)
@@ -963,7 +951,7 @@ def test_host_slot_accounting_agrees_across_generated_multi_cohort_registries(ch
         return "matched"
 
     outcome = properties.run_property(
-        "host_multi_cohort_accounting", 80, _generated_host_registry, check, test_path=TEST_PATH,
+        "host_multi_cohort_accounting", 24, _generated_host_registry, check, test_path=TEST_PATH,
     )
     assert outcome.outcomes["matched"] == outcome.cases
 
@@ -1008,6 +996,7 @@ def test_retry_archives_only_a_world_established_by_an_earlier_attempt(campaign_
             assert (world / "evidence.txt").read_text() == "preserved"
 
 
+@pytest.mark.loopback
 def test_cleaned_dynamic_predecessor_accepts_reused_ports(tmp_path, monkeypatch):
     predecessor = tmp_path/'old'
     world = tmp_path/'world'

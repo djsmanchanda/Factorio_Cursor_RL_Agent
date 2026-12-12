@@ -5,6 +5,8 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 
+from training.laya_science_rates import update_science_rates
+
 VERSION = "laya-research-consumption-v1"
 DECISION_SAMPLE_VERSION = "laya-research-decision-sample-v1"
 SCIENCE_PACKS = ("automation-science-pack", "logistic-science-pack",
@@ -118,7 +120,7 @@ class ResearchObjective:
         return copy.deepcopy(self.state)
 
     def brief(self):
-        return copy.deepcopy({k: v for k, v in self.state.items() if k not in {"window", "previous", "initial"}})
+        return copy.deepcopy({k: v for k, v in self.state.items() if k not in {"window", "previous", "initial", "sps_samples"}})
 
     def targets(self, observation):
         return {p: self.state["target"] * coefficient
@@ -160,6 +162,7 @@ class ResearchObjective:
             s["previous"] = sample
             s["available"] = True
             s["reason"] = "observing"
+            update_science_rates(s, sample)
             earned_supply = all(sample[part][p] > initial[part][p]
                                 for part in ("produced", "consumed") for p in sample["packs"])
             s["earned"] = bool(not s["ineligible_start"] and sample["completed"] and sample["labs"] > 0
@@ -202,7 +205,7 @@ class ResearchObjective:
                     window.clear()
             return self.snapshot()
         except (KeyError, TypeError, ValueError) as error:
-            s.update(available=False, earned=False, reason=str(error), window=[])
+            s.update(available=False, earned=False, reason=str(error), window=[], sps_samples=[], science_sps=None)
             return self.snapshot()
 
 
@@ -396,6 +399,10 @@ def _incremental_lab_packs(observation, results):
                 packs[item] = targets[item]
 
     owned = observation.get("owned_labs") or {}
+    if owned.get("grid"):
+        if owned.get("reason") == "missing_lane" and packs.keys() <= set(owned["packs"]):
+            return {}
+        return packs
     previous_packs = ((last_lab or {}).get("params") or {}).get("packs") or {}
     if (packs.keys() < targets.keys() and owned.get("reason") == "missing_lane"
             and (last_lab or {}).get("ok") and packs.keys() <= previous_packs.keys()):
@@ -404,8 +411,12 @@ def _incremental_lab_packs(observation, results):
 
 
 def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
-                              incremental_lab_feeds=False):
-    """Expose one unfinished pack chain at a time and preserve unrelated construction choices."""
+                              incremental_lab_feeds=False, sequential_packs=False, workfront=False):
+    """Expose unfinished pack chains without displacing unrelated construction choices.
+
+    ``sequential_packs`` opens only the first unfinished pack in ``SCIENCE_PACKS`` order,
+    unless ``workfront`` lets a second chain overlap a pending final row.
+    """
     # A fresh C0 still needs its construction mall. Its stock and machines cannot
     # qualify as material sources for the dedicated operation.
     pack_names = set(SCIENCE_PACKS)
@@ -441,13 +452,22 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
             lab_block = (index, (result.get("details") or {}).get("item")) if result.get("code") == "research_lab_source_wait" else None
     active = next((p for p in eligible if p in latest and not latest[p].get("ok")), None)
     remaining = [p for p in eligible if not latest.get(p, {}).get("ok")]
-    if not targets or set(targets) - set(eligible) or (remaining and not incremental_lab_feeds):
+    if not targets or (not incremental_lab_feeds and (set(targets) - set(eligible) or remaining)):
         kept = [o for o in kept if o["family"] != "research_labs"]
     ids_needed = set()
-    if active:
+    if active and workfront:
+        # Keep both resumptions reachable, even if the newer one changes state.
+        # Never fan out from a blocked shared precursor, bill or unknown readback.
+        candidates = [p for p in remaining if p in latest]
+        prior = latest[active]
+        if (len(candidates) == 1 and prior.get("code") in {
+                "dedicated_science_construction", "dedicated_science_first_craft"}
+                and (prior.get("details") or {}).get("item") == active):
+            candidates.extend([p for p in remaining if p not in latest][:1])
+    elif active:
         candidates = [active]
     elif remaining:
-        candidates = remaining
+        candidates = remaining[:1] if sequential_packs else remaining
     else:
         # A verified row keeps its outlet in the world. Offer another operation
         # when the board needs extra machines or lab readback finds a lost source.
@@ -456,11 +476,21 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
             last = latest[item]
             installed = (last.get("details") or {}).get("machines", (last.get("params") or {}).get("machines", 1))
             wanted = scale.get(item, {}).get("params", {}).get("machines", 1)
-            if wanted > installed or (lab_block and lab_block[1] == item and lab_block[0] > latest_index[item]):
+            if wanted > installed:
+                candidates.append(item)
+    repair = None
+    if lab_block:
+        index, item = lab_block
+        if item in eligible and index > latest_index.get(item, -1):
+            repair = item
+            if item not in candidates:
                 candidates.append(item)
     for item in candidates:
         capacity = scale.get(item, {})
         params = {"item": item, "machines": 1, "stock_target": 1, **capacity.get("params", {})}
+        if item == repair:
+            last = latest.get(item, {})
+            params["machines"] = (last.get("details") or {}).get("machines", 1)
         if incremental_lab_feeds and item not in commissioned:
             # The lab option needs a verified outlet. Finish the first row
             # before a larger capacity request can start a pending extension.
@@ -468,12 +498,16 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
         key = f"science-line:{item}"
         name = f"op.scale_production.dedicated.{item}.{params['machines']}"
         previous = latest.get(item, {})
+        details = previous.get("details") or {}
+        flow = details.get("flow")
         kept.append({"option_id": name, "family": "scale_production", "product": item,
                      "need_id": key, "params": params,
                      "summary": f"build or reconcile the dedicated {item} line and its physical feeds",
                      "features": {**capacity.get("features", {}), "goal_need": True,
                                   "last_code": previous.get("code", "new"),
-                                  "dedicated_science_line": True}})
+                                  "dedicated_science_line": True},
+                     **({"operation_preview": {"blocked_row": details.get("item"), "flow": flow}}
+                        if flow else {})})
         ids_needed.add(key)
     ids = {o["option_id"] for o in kept}
     needs = []
@@ -484,6 +518,37 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     needs.extend({"need_id": o["need_id"], "condition": "available", "options": [o["option_id"]]}
                  for o in kept if o["need_id"] in ids_needed)
     return {**menu, "needs": needs, "options": kept}
+
+
+def first_lab_arrivals(observation, objective, seen):
+    """One stall-clock signal per newly supplied pack, never consumption or earned RU."""
+    current, initial = objective.state.get("previous"), objective.state.get("initial")
+    if (not _scoped_observation(observation) or not objective.state.get("available") or not initial or not current
+            or current["tick"] != observation["tick"] or current["tick"] <= initial["tick"]):
+        return {}
+    owned = observation.get("owned_labs") or {}
+    # Incremental grids report repair until the other lanes exist. Missing lanes
+    # alone do not invalidate the equipment and route checks on installed lanes.
+    if not owned.get("grid") or not (owned.get("state") == "ready" or (
+            owned.get("state") == "repair" and owned.get("reason") == "missing_lane")):
+        return {}
+    transport = owned.get("transport") or {}
+    frontier = transport.get("frontier") or {}
+    if not isinstance(frontier, Mapping):
+        return {}
+    tick, unit, inventory = frontier.get("tick"), frontier.get("unit"), frontier.get("inventory")
+    if (type(tick) is not int or tick < current["tick"] or type(unit) is not int or unit <= 0
+            or not isinstance(inventory, Mapping)):
+        return {}
+    arrivals = {}
+    for pack in SCIENCE_PACKS:
+        if (pack not in seen and pack in current["packs"] and pack in owned.get("packs", ())
+                and pack in transport.get("arrived_at_frontier", ()) and not initial["lab_inventory"].get(pack)
+                and current["produced"][pack] > initial["produced"][pack]
+                and type(inventory.get(pack)) is int and inventory[pack] > 0):
+            arrivals[pack] = {"tick": tick, "unit": unit}
+    seen.update(arrivals)
+    return arrivals
 
 
 def dedicated_pack_commissioned(result, earlier):
@@ -500,7 +565,7 @@ def dedicated_pack_commissioned(result, earlier):
         for r in previous)
 
 
-def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowledged):
+def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowledged, *, require_working=False):
     """Expose an upstream row when an owned consumer repeatedly lacks its sole input."""
     from training.laya_chain_facts import _repeated_shortages
     from training.laya_factory_status import machine_rate, observed_recipes
@@ -520,8 +585,8 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
         return {"surface": world.get("surface"), "force": world.get("force"),
                 "tick": world.get("tick"), "machines": machines}
 
-    current = scoped(facts)
-    shortages = _repeated_shortages(current, scoped(previous))
+    current, prior = scoped(facts), scoped(previous)
+    shortages = _repeated_shortages(current, prior)
     if not shortages:
         return
     needs = {n["item"]: n["goal_required_per_s"] for n in research_board["needs"] if n["goal_required_per_s"] > 0}
@@ -530,6 +595,15 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
     for machine in current["machines"]:
         owned[machine["recipe"]].append(machine["name"])
     candidates = (shortages.keys() & needs.keys() & owned.keys()) - set(SCIENCE_PACKS)
+    if require_working:
+        # A dry consumer with a full, unpowered or idle source needs delivery
+        # or power, not more machines. Require the same producers both times.
+        def working(world):
+            return {(m["recipe"], m["unit_number"]) for m in world["machines"]
+                    if type(m.get("unit_number")) is int and m.get("status") == "working"}
+
+        productive = Counter(recipe for recipe, _ in working(current) & working(prior))
+        candidates = {item for item in candidates if productive[item] == len(owned[item])}
     for item in sorted(candidates):
         consumers = {consumer: quantity for consumer, quantity in shortages[item].items() if consumer in needs}
         recipe = recipes.get(item)
@@ -553,11 +627,12 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
 
 
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,
-                         research_board=None, incremental_lab_history=None):
+                         research_board=None, incremental_lab_history=None, funded_lab_packet=None,
+                         construction_projects=None):
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
-    from planners.research_labs import LAB_PACKET_MAX, logistic_lab_row
+    from planners.research_labs import LAB_PACKET_MAX, SCIENCE_GRID_PACKS, belt_lab_grid, logistic_lab_row
     from orchestrator.material_reservations import plan_material_bill
     row_plan = logistic_lab_row
     if dedicated:
@@ -575,10 +650,13 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     lab_packs = packs
     if dedicated and incremental_lab_history is not None:
         lab_packs = _incremental_lab_packs(observation, incremental_lab_history)
-    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= set(SCIENCE_PACKS)
     working = observation["labs"]["working"]
     count = None
     owned = (observation.get("owned_labs") or {}) if dedicated else {}
+    grid = owned.get("grid")
+    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= (
+        SCIENCE_GRID_PACKS if grid else set(SCIENCE_PACKS)
+    )
     owned_state = owned.get("state", "unknown")
     legacy_unowned = lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned"
     first_owned_lab = dedicated and (owned_state == "unowned" or (owned_state == "unknown" and legacy_unowned))
@@ -595,7 +673,16 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         if pending_addition:
             count = pending
         elif first_owned_lab or (not labs and owned_state == "unknown"):
-            count = labs + 1
+            packet_base = owned.get("baseline_labs", labs)
+            count = packet_base + 1
+        elif grid and owned_state == "ready":
+            committed = owned["committed"]
+            # Commission one complete row before filling the reserved grid.
+            columns = grid["columns"]
+            proposed = columns if committed < columns else grid["rows"] * columns
+            if proposed > committed:
+                count = owned["target_count"] + proposed - committed
+                packet_base = owned["target_count"]
         elif owned_state == "ready":
             owned_committed = owned.get("committed")
             owned_working = owned.get("working")
@@ -614,20 +701,48 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     if lab_supported and count is not None and labs < 256:
         count = min(256, count)
         packet_count = max(1, min(LAB_PACKET_MAX, count - packet_base))
+        if grid:
+            old_count = owned.get("committed", 0)
+            new_count = old_count + packet_count if not pending_addition else old_count
+            new = plan_material_bill(belt_lab_grid(grid, new_count, set(owned["packs"]) | lab_packs.keys()))
+            old = plan_material_bill(belt_lab_grid(grid, old_count, owned["packs"])) if old_count and not pending_addition else {}
+            bill = {item: amount - old.get(item, 0) for item, amount in new.items() if amount > old.get(item, 0)}
+        else:
+            bill = plan_material_bill(row_plan(packet_count, lab_packs))
+        features = {"goal_need": current_goal, "lab_capacity_needed": wanted}
+        receipt = lab_receipt or {}
+        owner = (receipt.get("details") or {}).get("stage")
+        project = (construction_projects or {}).get(owner) or {}
+        if (dedicated and pending_addition and funded_lab_packet is not None
+                and receipt.get("code") == "material_shortage"
+                and (receipt.get("params") or {}).get("count") == count
+                and project.get("state") == "ready"):
+            funded = funded_lab_packet(count=count, packs=lab_packs, owner=owner)
+            if funded is not None:
+                bill = funded["remaining"]
+                features.update(funded_ready=True, verified_science_sources=funded["verified_sources"])
         options.append({"option_id": f"op.research_labs.{count}", "family": "research_labs",
                         "need_id": "research:labs", "product": "lab",
                         "summary": f"fund and supply owned labs through {count} (currently {labs})",
                         "params": {"count": count, "packs": lab_packs},
-                        ("row_bill" if dedicated else "bill"): plan_material_bill(row_plan(packet_count, lab_packs)),
-                        "features": {"goal_need": current_goal, "lab_capacity_needed": wanted}})
+                        ("row_bill" if dedicated else "bill"): bill,
+                        "features": features})
     # Repair/reconfigure existing owned packets without inventing a fresh site.
     reconcile_count = labs if owned_state == "unknown" else 0
     if owned_state in {"repair", "pending"}:
         reconcile_count = owned["target_count"]
     if reconcile_count and lab_supported and not (first_owned_lab or pending_addition):
-        options.append({"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
+        option = {"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
-                        "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}})
+                        "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}}
+        if grid and owned_state == "repair" and lab_packs.keys() - set(owned["packs"]):
+            installed = plan_material_bill(belt_lab_grid(grid, owned["committed"], owned["packs"]))
+            proposed = plan_material_bill(
+                belt_lab_grid(grid, owned["committed"], set(owned["packs"]) | lab_packs.keys())
+            )
+            option["row_bill"] = {item: n - installed.get(item, 0) for item, n in proposed.items()
+                                  if n > installed.get(item, 0)}
+        options.append(option)
     for candidate in observation.get("selection_candidates", []):
         target = candidate["technology"]
         canonical = candidate["canonical_name"]
@@ -693,3 +808,54 @@ def finite_material_progress(memory, results, transactions, production):
             previous["credited"] = credit
             advanced.append({"obligation": key, **previous})
     return advanced
+
+
+def add_feed_supplements(menu, session, facts, previous, results):
+    """Offer a new physical supply path, never infer one from aggregate stock."""
+    from orchestrator.science_feed_capacity import feed_deficits
+    from training.laya_chain_facts import _machine_identity_key, _repeated_shortages
+
+    if (facts.get('surface'), facts.get('force')) != ('nauvis', 'player') or type(facts.get('tick')) is not int:
+        return
+    deficits = feed_deficits(session)
+    if not deficits:
+        return
+    owned = session.acknowledged_science_machines()
+
+    def scoped(world):
+        return {**world, 'machines': [m for m in world.get('machines', ())
+                if _machine_identity_key(m) in owned
+                and m.get('status') in ('item_ingredient_shortage', 'no_ingredients')]}
+
+    shortages = _repeated_shortages(scoped(facts), scoped(previous or {}))
+    for fact in deficits:
+        item, part = fact['item'], fact['ingredient']
+        params = {key: fact[key] for key in ('item', 'ingredient', 'source_id')}
+        last = next((r for r in reversed(results) if r['operation'] == 'science_feed_capacity'
+                     and r.get('params') == params), {})
+        if fact['acknowledged'] and last.get('ok'):
+            # The original route has finished. Only a larger science commitment
+            # can open a separate allocation review; never resubmit its geometry.
+            old = (last.get('details') or {}).get('feed_capacity') or {}
+            review = fact.get('review')
+            if (review and last.get('code') == 'science_input_verified'
+                    and old.get('source_id') == fact['source_id']
+                    and type(old.get('science_output_reserved_per_s')) in (int, float)
+                    and fact['science_output_reserved_per_s'] > old['science_output_reserved_per_s'] + 1e-9):
+                family = 'reprice_science_feed'
+                option_id, need_id = f'op.{family}.{item}.{part}', f'science-reservation:{item}:{part}'
+                menu['options'].append({'option_id': option_id, 'family': family, 'product': item,
+                    'params': {**params, 'binding': review['binding']}, 'need_id': need_id, 'bill': {},
+                    'summary': f'check the larger {part} reservation for {item} on the existing branch',
+                    'features': {'goal_need': True, 'feed_capacity': fact}})
+                menu['needs'].append({'need_id': need_id, 'condition': 'available', 'options': [option_id]})
+            continue
+        dry = shortages.get(part, {}).get(item, 0)
+        if not dry and not fact['pending']:
+            continue
+        option_id, need_id = f'op.science_feed_capacity.{item}.{part}', f'science-feed:{item}:{part}'
+        menu['options'].append({'option_id': option_id, 'family': 'science_feed_capacity', 'product': item,
+            'params': params, 'need_id': need_id, 'summary': f'supplement {part} feed to dedicated {item}',
+            'features': {'goal_need': True, 'in_bottleneck': bool(dry), 'starved_machines': dry,
+                         'feed_capacity': fact}})
+        menu['needs'].append({'need_id': need_id, 'condition': 'available', 'options': [option_id]})

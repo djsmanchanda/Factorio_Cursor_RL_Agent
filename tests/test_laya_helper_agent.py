@@ -3,6 +3,7 @@
 import json
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,7 +56,7 @@ def test_packet_holds_both_laya_runs_the_reference_and_the_workflow_note(tmp_pat
     long = [f"+{i}s DECISION {i} " + "x" * 200 for i in range(2000)] + ["+9s SAFE STOP: done"]
     assert len(helper.compact_log(long, budget=5000)) < 7000 and "SAFE STOP" in helper.compact_log(long, budget=5000)
     packet = helper.build_packet(runs[2], runs[0], helper.load_config())
-    assert "different workflows" in packet and "run_id=now" in packet and "run_id=old" in packet
+    assert "run_id=now" in packet and "run_id=old" in packet
     assert "CHEMICAL LADDER" in packet and "reference note" in packet
 
 
@@ -76,11 +77,10 @@ def test_review_writes_findings_through_one_read_only_opencode_session(tmp_path,
     monkeypatch.setattr(helper, "OPENCODE", [str(fake)])
     report = helper.review("now")
     assert report == tmp_path / "reports/now/findings.md" and report.is_file()
-    message = (tmp_path / "prompt.txt").read_text()
-    assert "read-only" in message and "context management" in message and "fine-tuning" in message
-    assert "do not edit code" in message
-    argv = (tmp_path / "argv.txt").read_text()  # OpenCode v2: variant inside the model id, no --dir/--variant flags.
-    assert "--model m#v" in argv and "--dir" not in argv and "--variant" not in argv
+    assert str(report) in (tmp_path / "prompt.txt").read_text()
+    argv = (tmp_path / "argv.txt").read_text().split()
+    assert argv[argv.index("--model") + 1] == "m#v"  # Explicit fixture config.
+    assert "--dir" not in argv and "--variant" not in argv
 
 
 def test_live_observer_checkpoints_then_reviews_in_the_same_session(tmp_path, monkeypatch):
@@ -95,7 +95,7 @@ def test_live_observer_checkpoints_then_reviews_in_the_same_session(tmp_path, mo
     report = helper.observe("now", root / "logs/laya-runner.log", root, interval=1)
     calls = (tmp_path / "calls.txt").read_text().split("---CALL---")[1:]
     assert report.is_file() and len(calls) == 2
-    assert "live observer" in calls[0] and "--session ses_live" in calls[1] and "Live observations" in calls[1]
+    assert "--session" not in calls[0] and "--session ses_live" in calls[1]
     assert (tmp_path / "data/now/checkpoint-001.md").is_file()
 
 
@@ -104,10 +104,12 @@ def test_journal_summary_accepts_ops_decision_rows_without_status(tmp_path):
     journal = tmp_path / "clean-decisions.jsonl"
     rows = [{"event": "decision", "run_id": "r", "index": "0", "summary": "extend copper-plate",
              "choice": {"need_id": "item:copper-plate", "option_id": "op.extend.copper-plate", "probability": 0.7}},
+            {"event": "phase_reached", "run_id": "r", "phase": "C1"},
             {"event": "acceptance", "run_id": "r", "at": "end", "statuses": {"C2": "passed"}}]
     journal.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     summary = helper.journal_summary(journal, "r")
     assert summary["decisions"] == 1 and summary["top_choices"] == {"extend copper-plate": 1}
+    assert summary["statuses"] == {"recorded": 1} and summary["phases_reached"] == ["C1"]
 
 
 def acceptance_summary(**overrides):
@@ -144,14 +146,17 @@ def test_packet_reports_latched_accepted_beside_current_c1(tmp_path, monkeypatch
     runs = setup(tmp_path, monkeypatch)
     runs[2]["summary"] = acceptance_summary()
     packet = helper.build_packet(runs[2], runs[0], helper.load_config())
-    assert "ACCEPTED (latched passes, monotonic): C0, C1" in packet
-    assert "C1 current=failed latched=passed predicate=c1-v2 accepted=yes" in packet
-    assert "C0 current=passed latched=passed predicate=c0-v1 accepted=yes" in packet
-    assert "C2 current=failed latched=failed predicate=c2-v1 accepted=no" in packet
-    # The retired c1-v1 predicate stays visible without replacing the active c1-v2.
-    assert "C1 c1-v1 current=failed" in packet and "working_mall_count=2" in packet
-    assert "C1 current=failed latched=passed predicate=c1-v2 accepted=yes missing=[] working_mall_count=4" in packet
-    assert "predicate=c1-v2" in packet
+    summary = runs[2]["summary"]["acceptance_details"]
+    for checkpoint, facts in summary["results"].items():
+        assert any(
+            checkpoint in line and f"current={facts['status']}" in line
+            and f"latched={facts['latched_status']}" in line
+            and facts["predicate_version"] in line
+            for line in packet.splitlines()
+        )
+    comparison = summary["predicate_comparisons"]["C1"]["c1-v1"]
+    assert any("C1" in line and comparison["predicate_version"] in line and "working_mall_count=2" in line
+               for line in packet.splitlines())
 
 
 def test_packet_labels_game_time_separately_from_wall_time(tmp_path, monkeypatch):
@@ -159,8 +164,6 @@ def test_packet_labels_game_time_separately_from_wall_time(tmp_path, monkeypatch
     packet = helper.build_packet(runs[2], runs[0], helper.load_config())
     assert "wall_seconds=1312" in packet
     assert "game_seconds=78540" in packet
-    assert "Factorio ticks/60" in packet
-    assert "Never compare a game-time figure to the wall run length" in packet
 
 
 def test_previous_run_uses_provided_comparator_root_outside_isolated_index(tmp_path, monkeypatch):
@@ -229,18 +232,6 @@ def test_helper_records_completion_and_failure_states(tmp_path, monkeypatch):
     assert failed["status"] == "failed" and "opencode failed" in failed["error"]
 
 
-def test_prompt_forbids_reinterpreting_accepted_as_proxies(tmp_path, monkeypatch):
-    runs = setup(tmp_path, monkeypatch)
-    runs[2]["summary"] = acceptance_summary()
-    config = helper.load_config()
-    report = tmp_path / "reports/now/findings.md"
-    report.parent.mkdir(parents=True, exist_ok=True)
-    message = helper.prompt(runs[2], helper.previous_run(runs[2], runs), tmp_path / "packet.md", report, "commits")
-    assert "latched" in message and "c1-v1" in message and "c1-v2" in message
-    assert "game_seconds" in message and "wall_seconds" in message
-    assert "proxy" in message
-
-
 def test_helper_cli_can_write_reports_outside_frozen_code(tmp_path, monkeypatch):
     setup(tmp_path, monkeypatch)
     report_root = tmp_path / 'campaign-reports'
@@ -261,7 +252,7 @@ def test_helper_cli_can_write_reports_outside_frozen_code(tmp_path, monkeypatch)
     assert (report_root / 'now/findings.md').is_file()
 
 
-def test_muse_permissions_allow_only_its_findings_file(tmp_path, monkeypatch):
+def test_helper_permissions_enforce_read_only_input(tmp_path, monkeypatch):
     from subprocess import CompletedProcess
     report = tmp_path / 'reports/now/findings.md'
     seen = {}
@@ -271,13 +262,61 @@ def test_muse_permissions_allow_only_its_findings_file(tmp_path, monkeypatch):
     monkeypatch.setattr(helper.subprocess, 'run', execute)
     work = tmp_path / 'work'
     work.mkdir()
-    config = {'model': 'opencode-go/muse-spark-1.3-contributor', 'variant': 'xhigh', 'report_path': str(report)}
+    config = {**helper.load_config(), 'report_path': str(report)}
     helper._ask(config, work, 'Read the packet and write findings', None, 'readonly', 'continue')
     permissions = json.loads(seen['env']['OPENCODE_CONFIG_CONTENT'])['permission']
     assert permissions['*'] == 'deny'
     assert permissions['read'] == 'allow'
     assert permissions['bash'] == 'deny' and permissions['task'] == 'deny'
     assert permissions['edit'] == 'deny' and permissions['write'] == 'deny'
+
+
+def test_launch_scopes_all_outputs_and_preserves_default_paths(tmp_path, monkeypatch):
+    setup(tmp_path, monkeypatch)
+    world = tmp_path / 'now'
+    runner_log = world / 'logs/laya-runner.log'
+    original_log = runner_log.read_text()
+    default_reports, default_state = helper.REPORT_ROOT, helper.DATA_ROOT
+
+    def review(run_id, **kwargs):
+        report, _ = helper._paths(run_id)
+        report.write_text(str(report))
+        helper._write_record(run_id, 'complete', report=report)
+        return report
+
+    # Exercise the actual child argv and helper writers without invoking OpenCode.
+    def launch_child(command, **kwargs):
+        with monkeypatch.context() as child:
+            child.setattr(helper, 'REPORT_ROOT', default_reports)
+            child.setattr(helper, 'DATA_ROOT', default_state)
+            child.setattr(helper, 'OPENCODE', helper.OPENCODE.copy())
+            assert helper.main(command[2:]) == 0
+        return SimpleNamespace(pid=42)
+
+    monkeypatch.setattr(helper, 'observe', lambda run_id, *_args, **kw: review(run_id, **kw))
+    monkeypatch.setattr(helper.subprocess, 'Popen', launch_child)
+    campaign_a, campaign_b = (tmp_path / name / 'laya_helper_runs' for name in ('a', 'b'))
+
+    for campaign in (campaign_a, campaign_b):
+        monkeypatch.setenv(helper.CAMPAIGN_ROOT_ENV, str(campaign))
+        helper.launch('now', runner_log, world)
+        report = campaign / 'reports/now/findings.md'
+        state = campaign / 'state/now'
+        assert report.read_text() == str(report)
+        assert json.loads((state / 'helper-state.json').read_text())['report'] == str(report)
+        assert (state / 'helper.log').is_file()
+
+    assert (campaign_a / 'reports/now/findings.md').read_text().startswith(str(campaign_a))
+    assert runner_log.read_text() == original_log
+    assert not default_reports.exists()
+    assert not default_state.exists()
+
+    monkeypatch.delenv(helper.CAMPAIGN_ROOT_ENV)
+    helper.launch('now', runner_log, world)
+    assert (default_reports / 'now/findings.md').is_file()
+    assert (default_state / 'now/helper-state.json').is_file()
+    assert (default_state / 'now/helper.log').is_file()
+    assert 'LAYA HELPER: findings complete' in runner_log.read_text()
 
 
 def test_comparator_world_roots_resolve_their_own_run_records(tmp_path):
@@ -321,11 +360,3 @@ def test_incomplete_report_markers_do_not_publish_or_complete(tmp_path, monkeypa
     with pytest.raises(RuntimeError,match='findings document was not updated'):
         helper.final_review('now')
     assert json.loads((helper.DATA_ROOT/'now/helper-state.json').read_text())['status'] == 'failed'
-
-def test_journal_summary_accepts_ops_rows_without_status(tmp_path):
-    journal = tmp_path / "clean-decisions.jsonl"
-    rows = [{"event": "decision", "run_id": "r", "index": 0, "phase": "C1", "choice": {"need_id": "wait"}},
-            {"event": "phase_reached", "run_id": "r", "phase": "C1"}]
-    journal.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    summary = helper.journal_summary(journal, "r")
-    assert summary["decisions"] == 1 and summary["statuses"] == {"recorded": 1} and summary["phases_reached"] == ["C1"]

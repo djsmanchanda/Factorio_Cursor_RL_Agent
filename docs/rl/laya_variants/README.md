@@ -11,6 +11,44 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Construction queue candidate (2026-12-12)
+
+[Construction queue](ops-construction-queue.json) adds only
+`ops_construction_queue` to [rate frontier](ops-science-rate-frontier.json).
+Compare on matched C0 starts. Measure time from missing part to installation,
+time to finish the outstanding balance after partial installation, actual
+prerequisite crafts, repeat selections while a matching order advances
+and lab consumption in packs per game second.
+Both arms retain district completion checks and the same routing code.
+The candidate is off by default.
+
+### Science throughput candidates (2026-12-12)
+
+Each candidate adds one setting to
+[`ops-dedicated-science-seq-shared-no-scoped-loan-recovery`](ops-dedicated-science-seq-shared-no-scoped-loan-recovery.json).
+All are off by default. SPS observation and the first bounded search failure
+capture on `scale_production` are common instrumentation.
+
+- [Rate frontier](ops-science-rate-frontier.json) exposes direct assembler
+  inputs of unfinished packs. Expansion requires a recent production deficit,
+  nominal capacity below both demand and the output lane limit, and advancing
+  craft counters on the same working units across two surveys of the entire
+  acknowledged row. A draft can be reconciled and cannot authorize growth.
+- [Route focus](ops-science-route-focus.json) switches science row and lab
+  belt searches to weighted A* (1.5) after half the expansion budget. It can
+  change route cost. Check both the bill and funded dispatch. The label cap,
+  live reach, pairing, footprint and construction checks still apply.
+- [Repair budget](ops-science-repair-budget.json) checks fresh replacement
+  drills when tunnel ends are short. It considers up to six surveyed centers
+  at the same inlet with at most 2,000 expansions each. It charges the new
+  cell, surface link and turn, rechecks the proposed owner's full bill and
+  retains the original proposal if no funded alternative passes. Existing
+  pinned plans and final submission guards remain authoritative.
+
+Use a new frozen disposable cohort for each contrast. Measure offers, picks,
+funded packets, commissioning, rate by pack, complete sets/s and useful
+research over the common paired interval. See the [SPS contract](../Laya_Clean_Runner.md).
+
 Format and fields: `training/laya_variants.py`. Runner: `tools/laya_experiment.py`.
 Adopted, null and superseded variants live in [`archive/`](archive/README.md) with their verdicts.
 
@@ -432,3 +470,204 @@ jobs, and a family, option family or rule absent from the frozen arm. It cannot
 see a default-off switch, so declare an exposure the control cannot produce.
 Arms without the field, and cohorts with none, behave as before. A passed check
 shows exposure only, not efficacy or adoption eligibility.
+
+## MP4 planner diagnostics — 2026-12-12 (not adopted)
+
+Against `ops-dedicated-science-seq-shared-no-scoped-loan-recovery` on the **same code**,
+each of the following changes one setting. Use disposable C6 reloads only, not inherited
+MP4, and keep the native grid, pack consumption, research, timing and stall receipts.
+
+- `ops-sustained-grid-deficit`: qualify the explicit steam option by observed load and
+  same-grid satisfaction below 95% for at least 3,600 ticks across four or more distinct
+  samples, maximum gap 1,800 ticks. A healthy or unknown sample resets the streak.
+  Expose the streak in `physical_supply.grids`. This rejects short bursts, not all
+  possible roboport charging. It does not change nested deterministic power paths,
+  the one-minute consumption check, or the independent local wiring option.
+- `ops-remote-power-consumers`: include distressed drills and labs on the same native
+  survey as the assemblers. Keep them out of product delivery totals. Measure verified
+  reconnections, not just option selections or pole placements.
+- `ops-science-workfront`: permit a second chain in pack order when the selected
+  final pack row is under construction or awaiting first craft. Retain both resumptions;
+  do not treat a shared precursor, shortage or uncertain readback as permission to open
+  another chain. Lab source repairs remain independent. Check first physical delivery,
+  unfunded bills and whether the earlier chain loses service.
+- `ops-early-input-capacity`: before lab readiness, use the same repeated single-input
+  shortage and theoretical rate test as after readiness, but require all owned suppliers
+  to be working on both samples. Do not grow a blocked source to fix a dry destination.
+- `ops-batch-intermediate-demand`: group compatible working consumer surveys into one
+  read at a single tick. Keep unknown speed unknown. Compare operation wall and RCON
+  counts as well as goal outcomes; batching does not change any construction check.
+- `ops-chemical-source-power`: check pole footprints for the plant/refinery and
+  inserters after pipe routing and again before first dispatch. If medium poles
+  cannot reach an installed load, allow a perimeter substation covering the cell.
+  A site is not a wire route, funded build, or delivery: check native power, first
+  output transfer and downstream science separately. Explicit bridge calls are unchanged.
+- `ops-mall-capacity-retry`: a newly observed full bootstrap bank matching the last
+  refusal's cap and occupancy is a site-retry fact for that exact zero-output request.
+  Use the existing soft retry preference. Forget the fact on a newer request, observed
+  build progress, changed or unknown budget, or after 7,200 ticks. No slots are freed,
+  no menu entries removed, and material reservations do not establish admission.
+  Check actual refusals, productive alternatives and lab deliveries, not just weights.
+- `ops-first-lab-arrival`: credit the first observed supply of each required pack to
+  an owned, powered lab frontier once per episode, including verified installed lanes
+  while other lanes are missing. Require new production and no initial lab stock of
+  that pack. Persist receipts across resumes. This changes stall timing alone, not
+  research acceptance, and never credits continuing output or rebuilding the lane.
+- `ops-science-belt-budget`: for a new science row or lab feed short of underground
+  belts, compare one surface-favoring route on the same survey. Require fewer pairs and
+  enough owner-available surface belts after obligations and earlier work. No edits
+  to installed feeds; dispatch still verifies the full bill and route legality.
+- `ops-science-flow-trace`: on a dry first-craft handoff, sample verified upstream
+  producers, competing provider and directed belt segments together. Sparse samples
+  are not proof of disconnection. Use this as the **control** for
+  `ops-provider-cap-before-power`: same trace, but set the unit-guarded inventory
+  bar on a verified installed tap before power repair can yield to the mall. Keep the
+  power wait and require independent physical delivery. Check the actual bar and
+  downstream flow; an inventory bar restricts slots, not the total rate of withdrawals.
+- `ops-science-project-demand`: mark an existing `produce` offer as serving a goal
+  when a current goal lab or dedicated science request last reported that item short
+  and its exact owner still has a matching, balanced `supply_wait` deficit. Unrelated
+  decisions do not erase the link. This is goal ancestry, not proof of transferable
+  stock or delivery. It adds no offers and changes no stock targets, reservations,
+  legality checks, weights or exploration. Check funded dispatch, physical lab feeds
+  and native research against the same-code control; watch for displaced science work.
+- `ops-science-feed-capacity`: if the same acknowledged science machine twice
+  lacks only its plate input, compare its row's reserved science demand to the
+  single bound furnace, not global smelting or logistic inventory. A compatible
+  inlet can request a supplementary foundation branch at the uncovered rate.
+  Recheck connected ore and competing draws, installed unit identities, headings,
+  route legality and full funding. Preserve the original feed; do not join mixed
+  lanes. A verified route is not proof of additional throughput. Compare physical
+  branch activation, downstream crafts, deliveries and earned research against
+  the same-build control, including costs to other foundation users.
+- `ops-power-bridge-continuation`: against `ops-sustained-grid-deficit`, carry
+  an acknowledged partial bridge across unrelated operations. Re-offer the
+  existing bridge action at its exact pole only when a current same-grid drill
+  or lab is unpowered with demand but no generation or delivery. Keep one offer
+  per grid; record the prefix, outstanding bill and consumer units. The bill
+  does not grant stock. Check new pole installation, generation and consumer
+  operation separately; ignore transient low satisfaction on generating grids.
+- `ops-mall-outlet-clearance`: against `ops-sustained-grid-deficit`, check
+  each configured lender's actual output arm and provider for room for its
+  held stack followed by one craft. Keep the existing order and protections;
+  recheck the selected outlet before configuring the next step or promoting
+  a loan. A blocked in-flight batch stays owned. Compare observed refusals,
+  use of alternate halves, first provider delivery and downstream progress,
+  not merely the count of completed crafts or total network stock.
+- `ops-mall-displaced-input` against `ops-mall-outlet-clearance`: before a
+  new direct loan consumes the lender's product, separate live machines on
+  acknowledged belt-only science rows from potential logistic alternatives.
+  If the only other machine is the owned lender, price its gross input bill
+  against transferable stock after pending work and foreign reservations.
+  Only a verified shortfall can select a finite prerequisite on the same
+  machine. Require matching network counts and an open outlet for that step.
+  Keep existing loans, other inputs, credit, eligibility and release guards
+  unchanged. Compare `mall_displaced_input` facts, actual deliveries, displaced
+  work and native research at the earlier paired endpoint. No inventory move.
+- `ops-mall-donor-gate`: against `ops-sustained-grid-deficit`, retain the
+  verified original stop condition of a standing, non-anchor machine across
+  a temporary loan. The requester tag references the episode's acknowledged
+  guarded borrow, not a target inferred from a sibling. A current bill-backed
+  target takes precedence. Compare gate readbacks, idle overproduction and
+  legitimate shortfalls, then plastic delivery, pack consumption and MP4.
+  Legacy loans do not acquire a guessed condition.
+- `ops-mall-cap-ownership` against `ops-mall-donor-gate`: exclude just the
+  live assembler sides with a guarded donor marker from routine chest-cap
+  maintenance, including release-pending sides. A survey failure defers
+  the refresh, not the normal release checks. `MALL CAP HELD` records the
+  native tick, recipe, unit, requester and receipt. Compare borrower and
+  standing-neighbor cap readbacks, same-unit returns, retained markers and
+  downstream production. This neither clears existing circuit conditions
+  nor promotes an unverified return to success.
+- `ops-finish-science-provider`: against `ops-provider-cap-before-power`,
+  expose the outstanding slot bar on an installed, fully open science tap
+  even when fallback to the mall has satisfied the stock request. Require
+  the acknowledged pair, the exact live belt, arm and provider units and
+  a native bar readback. Neither a slot limit nor mall stock proves that a
+  circuit reached the belt-fed consumer. Compare those separately.
+- `ops-observe-science-feed`: common control for `ops-observe-feed-chemical-power`.
+  Both run `ops-science-feed-capacity` and record `outcome.feed_readback` at
+  acknowledged construction, verified installation and up to 12 later samples.
+  Native tick, belt lanes, participating units and craft deltas are diagnostic,
+  never progress credit. A merge does not establish which source supplied a
+  craft. Only `ops_chemical_source_power` differs. Check installed power at
+  the plastic discharge arm, delivered input, blue consumption and earned MP4;
+  an unexposed chemical treatment cannot test the physical hypothesis.
+- `ops-paid-mall-hardware` against `ops-observe-feed-chemical-power`:
+  deterministic paired-cell upkeep. When the assembler tier differs from
+  today's catalog, match the unique paid submission to this episode, owner,
+  sequence, half and hardware bill. Only installed hardware can be released;
+  pending ghosts and the first-craft reserve stay held. Compare the next
+  funded packet and displaced holds, not just the released count. Require
+  actual provider stock and lab progress at equal native tick cutoffs.
+- `ops-science-feed-reprice` against `ops-observe-science-feed`: after a
+  verified supplement, a larger committed science draw can expose a separate
+  `reprice_science_feed` choice for the same consumer. Require the exact
+  acknowledged route, native row and belt checks, unchanged prior reservation,
+  connected ore and room after other branches and the mall. Increase only
+  that booked rate; never place a second route or debit construction stock.
+  Compare the review and its refusals (`tools.laya_feed_report`), subsequent
+  branch admissions and research end points. This is accounting, not belt
+  throttling, delivery, or production credit.
+- `ops-district-relief` against `ops-science-feed-capacity`: report a ceiling
+  for the marginal gain of a furnace tier at the *current connected ore rate*.
+  Two consecutive fresh surveys of the same district with majority full output
+  and no starved or unpowered furnace distinguish backpressure from a measured
+  smelting bottleneck. A new tier on an otherwise satisfied plate no longer
+  inherits the global delivery-short bonus in that case. Keep the expansion
+  legal, preserve explicit and pending work, and restart the sample pair on
+  resume. Compare material spend, actual connections and science delivery.
+- `ops-power-bridge-receipts` against `ops-power-bridge-continuation`:
+  retain the acknowledged prefix even if a powered frontier immediately
+  discovers a shortage for the next hop. The remaining route bill is not a
+  reservation or a network stock target. In both arms, `bridge_survey` in the decision
+  journal distinguishes requested anchors, actual pole units, matched
+  low-power loads and eligible flow grids, including null for a missing read.
+  Check subsequent paid poles and actual consumer power and output separately.
+  No new route, generation criterion, supply authority or progress credit.
+
+- `ops-power-bridge-projection` against `ops-power-bridge-receipts`: after a
+  powered, acknowledged prefix, check the **one next hop** as a fresh submission
+  on an isolated ledger. `next_hop_preview` is neither a reservation nor a
+  placement. Keep every physical commitment and rerun ordinary funding at
+  dispatch. Compare predicted shortages with actual paid hops, powered loads
+  and science, not with gross network inventory.
+- `ops-power-bridge-pairs` against `ops-power-bridge-projection`: record
+  `bridge_survey.machine_pairs` for the actual arm targeted by a paid bridge.
+  One surveyed assembler, its attached arm and the original pole must share
+  a native network; both loads must have no power on the same dead flow grid.
+  Reuse the pole continuation, one option per grid, without changing power
+  geometry or weights. Compare actual powered units, crafts and delivered
+  science by the earlier native cutoff. A surveyed link is not a repair.
+- `ops-power-bridge-finish` against `ops-power-bridge-pairs`: once a prior
+  segment is verified installed and powered, try one projected declaration
+  for the whole remaining route before cutting it short. Keep the ordinary
+  prefix if a hold on a bridge material would shrink, the owner is busy,
+  or the full quote fails. Recheck at submission before acquiring a hold;
+  do not relocate an obstructing pole for a longer route. Normal geometry,
+  funding, ghost and installation checks still apply. Measure connected
+  loads and resumed work at matched ticks, not projected affordability.
+- `ops-funded-compact-seed` against `ops-science-project-demand`: let a
+  new, fully reserved finite paired half use stocked inputs before establishing
+  their permanent production. Price the hardware, every craft still owed and
+  a bounded requester refill against the owner's actual spendable stock after
+  ghosts and other holds. Recheck before dispatch; the first craft is not
+  charged twice. Keep the output gate, normal placement checks and unbacked
+  input flag. Compare planned and verified `funded_compact_seed` facts in the
+  invocation journal with paid ghosts, commissioned recipes, transfer to the
+  consumer and eventual replenishment. No effect on a pending commissioning,
+  an existing or promoted line, or a standing production request.
+
+Non-goals: automatic adoption, exemptions from material ownership or site validation,
+and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
+science and native MP4 completion under equal budgets, not the option count.
+- `ops-steel-seed-readback` against `ops-science-project-demand`: diagnostic
+  only. On a disposable research run, after the draw and before execution,
+  `steel_seed_readback` records one native survey of the eight units in the
+  acknowledged direct-mining seed. Its `tick` is not the decision tick. Empty
+  mining area, absent target **and** `no_minable_resources` identify depletion;
+  a low buffer, idle recipe or historical craft count cannot. Adjacent same-unit
+  counters and provider net change are separate from delivery and production
+  capacity. Missing observations break the interval. No site, funding, gate,
+  score, menu or milestone changes. Use identical instrumentation in both arms
+  of a subsequent repair test; additional read time is not a treatment gain.

@@ -3,15 +3,12 @@
 
 from __future__ import annotations
 
-import inspect
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-from orchestrator import autonomous_builder  # noqa: E402
-from orchestrator.autonomous_builder import (  # noqa: E402
+from orchestrator import autonomous_builder
+from orchestrator.autonomous_builder import (
     _MAX_UNCHANGED_PASSES,
     _PENDING_FOUNDATION_POLL_SECONDS,
     _controller_ground_progressed,
@@ -23,9 +20,8 @@ from orchestrator.autonomous_builder import (  # noqa: E402
     _refuse_to_spin,
     ProductionPrerequisiteDeferred,
 )
-from orchestrator.stage_services import StuckError  # noqa: E402
+from orchestrator.stage_services import StuckError
 
-_SOURCE = inspect.getsource(autonomous_builder)
 
 
 class _Task:
@@ -178,9 +174,8 @@ def test_a_line_sites_beside_its_heaviest_input_not_its_first() -> None:
     assert chosen == (5.0, 5.0)
 
 
-def test_an_unknown_source_leaves_the_callers_reference() -> None:
+def test_an_unknown_source_has_no_preferred_site() -> None:
     assert _heaviest_source("copper-cable", {}, 6) is None
-    assert "or reference_point" in _SOURCE
 
 
 def test_bots_building_resets_the_livelock_bound() -> None:

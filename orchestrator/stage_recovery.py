@@ -33,7 +33,7 @@ from orchestrator.stage_transport import (
 )
 from orchestrator.work_state import WorkStateSignal
 from planners.local_layout_planner import LocalLayoutPlanner
-from planners.recipe_data import LINE_RECIPES
+from planners.recipe_data import BELT_TIERS, INSERTER_TIERS, LINE_RECIPES
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
@@ -43,6 +43,9 @@ def _existing_stage_feed_plan(
     recipe: str, machine_positions: Sequence[Point],
     *, selected_modes: Mapping[str, str] | None = None,
     inserter_type: str = "fast-inserter",
+    belt_type: str = "transport-belt",
+    flow_direction: str = "east",
+    direct_bus: bool = False,
 ) -> tuple[dict, dict[str, str]]:
     """Reconstruct the supported chest-row layout using the shared constructor."""
     if not machine_positions:
@@ -73,7 +76,10 @@ def _existing_stage_feed_plan(
         modes = dict(selected_modes)
     plan = LocalLayoutPlanner().generate_line_layout(
         recipe, len(ordered), int(origin_x), int(origin_y),
-        feed_style="chest", terminal_collector=True, inserter_type=inserter_type,
+        feed_style="sideload" if direct_bus else "chest",
+        direct_bus_ingredients=tuple(modes) if direct_bus else None,
+        terminal_collector_only=direct_bus, terminal_collector=True,
+        inserter_type=inserter_type, belt_type=belt_type, flow_direction=flow_direction,
     )
     return plan, modes
 
@@ -114,7 +120,7 @@ def _owned_stage_feed_contract(bridge, surface, force, recipe, machine_positions
         unresolved('scope mismatch')
     positions = set(map(tuple, machine_positions))
 
-    def selected_topology(placed, template):
+    def selected_topology(placed, template, *, direct_bus=False):
         plan, _ = template
         plan = copy.deepcopy(plan)
         prototypes_by_mode = {"belt": "steel-chest", "logistic": "requester-chest"}
@@ -144,6 +150,13 @@ def _owned_stage_feed_contract(bridge, surface, force, recipe, machine_positions
                 entity = action["entity"]
                 if point in feed_ingredients or entity.endswith(("inserter", "transport-belt")):
                     topology[point] = (entity, action.get("direction"))
+        if direct_bus:
+            ingredient, = LINE_RECIPES[recipe]["ingredients"]
+            row_y = min(point[1] for point in topology if topology[point][0] in BELT_TIERS)
+            row_belts = [point for point in topology if point[1] == row_y and topology[point][0] in BELT_TIERS]
+            select_end = min if topology[row_belts[0]][1] == "east" else max
+            feeds[ingredient] = select_end(row_belts)
+            modes[ingredient] = "belt"
         if not all(point_actions.get(point)
                    and all(compatible(a, point, topology, feed_ingredients, modes) for a in point_actions[point])
                    for point in topology):
@@ -191,6 +204,25 @@ def _owned_stage_feed_contract(bridge, surface, force, recipe, machine_positions
             selected = selected_topology(placed, template)
             if selected is not None:
                 candidates.append((report['tick'], selected))
+        if len(LINE_RECIPES[recipe]["ingredients"]) == 1:
+            layout_placed = [a for phase in entry["plan"]["phases"]
+                             if phase["name"] in {"line_scaffolding", f"line_{recipe}"}
+                             for a in phase["actions"] if a.get("action_type") in _PLACEMENTS]
+            ox, oy = min(positions)
+            inset = next((a for a in layout_placed if _point(a) == (ox, oy - 2)
+                          and a["entity"] in INSERTER_TIERS), None)
+            input_belt = next((a for a in layout_placed if _point(a) == (ox, oy - 3)
+                               and a["entity"] in BELT_TIERS and a.get("direction") in {"east", "west"}), None)
+            if inset and input_belt:
+                template = _existing_stage_feed_plan(
+                    recipe, machine_positions, direct_bus=True, inserter_type=inset["entity"],
+                    belt_type=input_belt["entity"], flow_direction=input_belt["direction"],
+                )
+                selected = selected_topology(layout_placed, template, direct_bus=True)
+                if selected is not None and {
+                    _point(a) for a in layout_placed if a["entity"].endswith(("inserter", "belt", "splitter"))
+                } == selected[3].keys():
+                    candidates.append((report['tick'], selected))
     if not candidates:
         unresolved('no acknowledged complete selected row')
     selected = candidates[0][1]
@@ -226,6 +258,31 @@ def _existing_stage_feed_positions(
     return feeds, modes
 
 
+def owned_starved_stage_rows(bridge, recipe: str, statuses: Mapping[Point, str]) -> list[list[Point]]:
+    """Find submitted chest rows among the base-wide machines of one recipe."""
+    invocations = getattr(bridge, "operation_invocations", None)
+    if invocations is None:
+        return []
+    starved = {"item_ingredient_shortage", "no_ingredients"}
+    idle = starved | {"full_output", "disabled_by_control_behavior"}
+    rows = set()
+    for entry in invocations.returned_plans(phase_prefixes=("line_scaffolding",)):
+        if not acknowledged_layout(entry.get("report")):
+            continue
+        plan = entry["plan"]
+        if not any(p["name"] == f"line_{recipe}" for p in plan["phases"]):
+            continue
+        row = tuple(sorted({
+            tuple(a["position"][axis] for axis in ("x", "y"))
+            for phase in plan["phases"] for a in phase["actions"]
+            if a.get("action_type") in _PLACEMENTS and a.get("recipe") == recipe
+            and a.get("entity") in live_base.ASSEMBLER_TIERS
+        }))
+        if row and all(statuses.get(p) in idle for p in row) and any(statuses[p] in starved for p in row):
+            rows.add(row)
+    return [list(row) for row in sorted(rows)]
+
+
 def repair_existing_ingredient_transport(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, machine_positions: Sequence[Point],
@@ -239,6 +296,13 @@ def repair_existing_ingredient_transport(
     """
     feeds, modes, prototypes = _owned_stage_feed_contract(
         bridge, surface, force, recipe, machine_positions)
+    def belt_options(ingredient):
+        if prototypes[ingredient] not in BELT_TIERS:
+            return {}
+        heading = _inlet_heading(feeds[ingredient], machine_positions)
+        return {"destination_is_belt": True, "destination_belt_direction": heading,
+                "allow_chest_source_to_belt": True}
+
     def validate_endpoints():
         for ingredient, position in sorted(feeds.items()):
             entity = live_base.entity_at(client, surface, position)
@@ -249,6 +313,9 @@ def repair_existing_ingredient_transport(
                     f"existing {recipe} feed for {ingredient} expected {expected} at "
                     f"{position}, found {found}; refusing to guess a different endpoint"
                 )
+            options = belt_options(ingredient)
+            if options and live_base.transport_belt_direction_at(client, surface, position) != options["destination_belt_direction"]:
+                raise StuckError(f"existing {recipe} inlet at {position} changed belt direction")
 
     validate_endpoints()
 
@@ -282,6 +349,7 @@ def repair_existing_ingredient_transport(
                 sources[ingredient], feeds[ingredient], len(machine_positions), emit,
                 reuse_existing=True,
                 mode=modes[ingredient],
+                **belt_options(ingredient),
             ),
         )
     stuck = _diagnose_machines(
@@ -289,6 +357,23 @@ def repair_existing_ingredient_transport(
         bridge=bridge, force=force,
     )
     if stuck:
+        stuck = [(p, status) for p, status in stuck
+                 if status not in {"full_output", "disabled_by_control_behavior"}]
+        if not stuck:
+            return True
+        starved = [p for p, status in stuck if status in {"item_ingredient_shortage", "no_ingredients"}]
+        if len(starved) == len(stuck):
+            try:
+                missing = live_base.machine_input_shortages(client, surface, force, recipe, starved)
+            except (OSError, RuntimeError, ValueError):
+                missing = {}
+            raise WorkStateSignal(
+                f"{recipe} transport awaits ingredient delivery"
+                + (f" ({', '.join(sorted(missing))})" if missing else ""),
+                code="existing_line_repair_wait", classification="intended_difficulty", state="supply_wait",
+                details={"item": recipe, "blocked_inputs": missing, "suppliers": sources, "feeds": feeds,
+                         "machines": [{"position": p, "status": status} for p, status in stuck]},
+            )
         empty = [
             ingredient for ingredient, position in sorted(feeds.items())
             if live_base.chest_contents(client, surface, position).get(ingredient, 0) == 0
@@ -587,17 +672,31 @@ def _loader_drop(action):
     return x - dx, y - dy
 
 
-def _selected_routes(entries, recipe, ingredient, chest):
-    """Retain any acknowledged route to this exact chest, including still-built ghosts."""
+def _inlet_heading(position, machines):
+    return "west" if position[0] > max(point[0] for point in machines) else "east"
+
+
+def _selected_routes(entries, recipe, ingredient, inlet, *, heading=None):
+    """Retain any acknowledged route to this exact inlet, including its ghosts."""
     phase_name = f"bridge_{ingredient}_to_{recipe}"
+    if heading:
+        dx, dy = DIRECTION_VECTORS[heading]
+        tail = (inlet[0] - dx, inlet[1] - dy)
+
+    def reaches_inlet(a):
+        if a["action_type"] not in _PLACEMENTS:
+            return False
+        if heading:
+            return (_point(a) == tail and a.get("direction") == heading
+                    and a["entity"].endswith("belt") and a.get("underground_type") != "input")
+        return (a["entity"].endswith("inserter") and a.get("direction") in DIRECTION_VECTORS
+                and _loader_drop(a) == inlet)
+
     routes = {}
     for entry in entries:
         for phase in entry["plan"]["phases"]:
             actions = phase["actions"]
-            if phase["name"] != phase_name or not any(
-                a["entity"].endswith("inserter") and a.get("direction") in DIRECTION_VECTORS
-                and a["action_type"] in _PLACEMENTS and _loader_drop(a) == chest for a in actions
-            ):
+            if phase["name"] != phase_name or not any(map(reaches_inlet, actions)):
                 continue
             if not acknowledged_layout(entry.get("report")):
                 return None
@@ -612,6 +711,7 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
     """Read real loader targets, the connected belt corridor, and requester delivery."""
     spec = {
         "chest": chest, "prototype": prototype, "item": ingredient,
+        "direct": prototype in BELT_TIERS,
         "route": [{"name": a["entity"], "position": _point(a),
                    "direction": _DIRECTION_VALUES.get(a.get("direction")),
                    "underground": a.get("underground_type")} for a in route],
@@ -625,8 +725,12 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
         "local c=at(a.chest,a.prototype);local o={installed=c~=nil};"
         "local function finish() rcon.print(helpers.table_to_json(o)) end;"
         "if not c then return finish() end;"
-        "o.local_count=c.get_inventory(defines.inventory.chest).get_item_count(a.item);"
         "o.loader=false;o.connected=false;o.moving=0;o.unpowered={};"
+        "o.local_count=0;"
+        "if a.direct then "
+        "for j=1,2 do o.local_count=o.local_count+c.get_transport_line(j).get_item_count(a.item) end;"
+        "o.loader=#c.belt_neighbours.inputs>0;"
+        "else o.local_count=c.get_inventory(defines.inventory.chest).get_item_count(a.item);end;"
         "if c.type=='logistic-container' then "
         "local p=c.get_logistic_point(defines.logistic_member_index.logistic_container);"
         "if not p or not p.valid then return finish() end;"
@@ -654,9 +758,12 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
         "(p.type=='container' or p.type=='logistic-container') then source=e end end "
         "elseif e.type=='transport-belt' or e.type=='underground-belt' then "
         "belts[e.unit_number]=e;expected=expected+1 end end;"
-        "if not loader or expected==0 then return finish() end;"
-        "local tail=s.find_entities_filtered{position=loader.pickup_position,"
-        "type={'transport-belt','underground-belt'},force=f,limit=1}[1];"
+        "if (not a.direct and not loader) or expected==0 then return finish() end;"
+        "local tail=nil;"
+        "if a.direct then "
+        "if #c.belt_neighbours.inputs==1 then tail=c.belt_neighbours.inputs[1] end "
+        "else tail=s.find_entities_filtered{position=loader.pickup_position,"
+        "type={'transport-belt','underground-belt'},force=f,limit=1}[1] end;"
         "if not tail or not belts[tail.unit_number] then return finish() end;"
         "local open={tail};local seen={[tail.unit_number]=true};local external=false;local next=1;"
         "while next<=#open do local belt=open[next];next=next+1;"
@@ -689,10 +796,12 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
     return reading
 
 
-def _feed_status(client, surface, force, recipe, ingredient, chest, prototype, entries):
-    route = _selected_routes(entries, recipe, ingredient, chest)
+def _feed_status(client, surface, force, recipe, ingredient, chest, prototype, entries, *, heading=None):
+    route = _selected_routes(entries, recipe, ingredient, chest, heading=heading)
     reading = _feed_readback(client, surface, force, ingredient, chest, prototype, route or ())
     state = {"position": list(chest), "prototype": prototype}
+    if heading:
+        state["heading"] = heading
     if not reading["installed"]:
         return {**state, "status": "feed_hardware_missing"}
     state.update(on_site=reading["local_count"], incoming=reading["moving"])
@@ -752,7 +861,10 @@ def _inspect(client, bridge, surface, force, item, plan, machines, entries):
         "status": "installed",
         "unpowered": [list(point) for point in inserters if statuses[point] == "no_power"],
         "feeds": {
-            ingredient: _feed_status(client, surface, force, item, ingredient, point, prototypes[ingredient], entries)
+            ingredient: _feed_status(
+                client, surface, force, item, ingredient, point, prototypes[ingredient], entries,
+                **({"heading": _inlet_heading(point, machines)} if prototypes[ingredient] in BELT_TIERS else {}),
+            )
             for ingredient, point in sorted(feeds.items())
         },
     }
@@ -860,7 +972,9 @@ def resume_conversion_inputs(client, bridge, surface, force, item, layout, emit,
                 or current["unpowered"] or "no_power" in fresh_health.values()):
             _wait(item, layout, {**current, "status": "readback_changed_before_dispatch"})
         ensure_ingredient_transport(client, bridge, surface, force, item, ingredient, source,
-                                    destination, len(health), emit, mode="belt", defer_wait=True)
+                                    destination, len(health), emit, mode="belt", defer_wait=True,
+                                    **({"destination_is_belt": True, "destination_belt_direction": feed["heading"],
+                                        "allow_chest_source_to_belt": True} if "heading" in feed else {}))
         _wait(item, layout, {**status, "status": "belt_submitted", "ingredient": ingredient},
               code="conversion_input_construction_wait", state="constructing")
     if (any(count >= 1000 for count in counters.values())

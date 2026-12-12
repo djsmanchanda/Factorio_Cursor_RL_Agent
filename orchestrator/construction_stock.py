@@ -7,7 +7,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-INITIAL_BULK_STACKS = 4
+INITIAL_BULK_STACKS = 2
 INITIAL_MACHINE_STACKS = 1
 RESERVE_GROWTH_STACKS = 2
 MAX_JOB_SHARE = 0.5
@@ -81,6 +81,6 @@ def mall_reserve(
         growth = RESERVE_GROWTH_STACKS if opening > 1 else 1
         stacks = _round_growth(needed, opening, growth)
     count = stacks * stack_size
-    fill_chest = mature or item in {"iron-gear-wheel", "copper-cable"}
+    fill_chest = mature or item in {"iron-gear-wheel", "copper-cable", "electronic-circuit"}
     return MallReserve(count, count, stacks, fill_chest=fill_chest)
 

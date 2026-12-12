@@ -5,6 +5,7 @@ from contextvars import ContextVar
 
 
 _sink = ContextVar("operation_fact_sink", default=None)
+_first = ContextVar("operation_first_fact", default=None)
 
 
 def enabled():
@@ -15,6 +16,23 @@ def record(kind, **facts):
     sink = _sink.get()
     if sink is not None:
         sink({"kind": kind, **facts})
+
+
+def record_first(kind, build):
+    scope = _first.get()
+    if scope is not None and scope[0] == kind:
+        _first.set(None)
+        scope[1]({"kind": kind, **build()})
+
+
+@contextmanager
+def capture_first(kind, sink):
+    """Retain one lazily built diagnostic without enabling general fact capture."""
+    token = _first.set((kind, sink))
+    try:
+        yield
+    finally:
+        _first.reset(token)
 
 
 @contextmanager

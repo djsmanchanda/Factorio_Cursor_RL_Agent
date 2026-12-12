@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 from orchestrator import live_base
+from orchestrator.session_config import scaled_poll_seconds
 from tools.rcon_client import RconClient
 from tools.runtime_namespace import DETERMINISTIC_RUNTIME, resolve as resolve_runtime
 
@@ -163,7 +164,8 @@ class GameBridge:
     ) -> Path:
         directory = self.script_output / subdir
         deadline = time.monotonic() + timeout
-        sleep_seconds = min(0.01, self._poll_interval)
+        poll_cap = min(self._poll_interval, scaled_poll_seconds(self._poll_interval))
+        sleep_seconds = min(0.01, poll_cap)
         while time.monotonic() < deadline:
             if directory.is_dir():
                 fresh: list[tuple[int, str, Path]] = []
@@ -188,8 +190,8 @@ class GameBridge:
                         return candidate
                     except (json.JSONDecodeError, OSError):
                         pass
-            time.sleep(sleep_seconds)
-            sleep_seconds = min(self._poll_interval, sleep_seconds * 2.0)
+            time.sleep(min(sleep_seconds, max(0.0, deadline - time.monotonic())))
+            sleep_seconds = min(poll_cap, sleep_seconds * 2.0)
         raise BridgeError(
             f"Timed out after {timeout:.0f}s waiting for a new or updated file in {directory}. "
             "Is the mod loaded and the server unpaused (auto_pause off with zero players)?"

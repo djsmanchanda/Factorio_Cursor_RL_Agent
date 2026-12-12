@@ -18,6 +18,7 @@ from orchestrator.game_bridge import (
     load_json,
 )
 from orchestrator.operation_invocations import Invocations
+from orchestrator.session_config import OperationSessionConfig, use_session_config
 from tools.runtime_namespace import LAYA_RUNTIME, resolve as resolve_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +47,22 @@ def test_load_json_accepts_dict_and_path(tmp_path: Path) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
     assert load_json(path) == payload
     assert GameBridge.load_json(path) == payload
+
+
+@pytest.mark.parametrize("speed", [4, 6, 8])
+def test_report_poll_backoff_scales_without_shortening_wall_timeout(tmp_path, monkeypatch, speed):
+    from orchestrator import game_bridge
+
+    sleeps = []
+    monkeypatch.setattr(game_bridge.time, "monotonic", lambda: sum(sleeps))
+    monkeypatch.setattr(game_bridge.time, "sleep", sleeps.append)
+    bridge = _stub_bridge(script_output=tmp_path)
+    bridge._poll_interval = 0.5
+    with use_session_config(OperationSessionConfig(game_speed=speed)):
+        with pytest.raises(BridgeError, match="Timed out"):
+            bridge._wait_for_new_file(Path("reports"), {}, 1.0)
+    assert max(sleeps) == 0.5 / speed
+    assert sum(sleeps) == 1.0
 
 
 def test_run_inline_parses_prefixed_json_even_with_error_or_blocked_fields() -> None:

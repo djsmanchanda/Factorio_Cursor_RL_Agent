@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 from tools.laya_regression_scheduler import enqueue, read, run_one, run_campaign, recover, sha, TERMINAL
 from tools import laya_experiment_contract, laya_manipulation_check
 from training.laya_restart_checkpoint import load
+from training.laya_science_rates import format_sps, run_sps
 from orchestrator.checkpoint_milestones import MILESTONE_IDS
 
 
@@ -76,6 +77,7 @@ def report(root):
             else:
                 projected.append({**job, **row, 'status': row.get('status', 'unknown')})
         status['jobs'] = projected
+    science = []
     groups = {}
     for job in status['jobs']:
         origin = job.get('origin', job.get('checkpoint', 'unknown'))
@@ -100,6 +102,10 @@ def report(root):
         group['timeouts'] += state == 'timeout'
         loaded = job.get('loaded_tick')
         research = job.get('research_acceptance')
+        science.append({'id': job.get('id'), 'arm': job['arm'], 'seed': job.get('seed'),
+                        'status': state, 'stop': job.get('runner_stop'),
+                        'generation': generation, 'origin': origin,
+                        'sps': run_sps(research, loaded_tick=loaded, requested=group['research']['target'])})
         if isinstance(research, dict) and research.get('available') is True:
             group['research']['observed'] += 1
             group['research']['earned'] += research.get('earned') is True
@@ -189,6 +195,9 @@ def report(root):
             'effective_intervention_evidence': 'unknown', 'inference_eligibility': 'unknown',
             'kind': 'laya-restart-segment-v1', 'name': status['name'], 'groups': list(groups.values()),
             'planned': None if denominator['state'] == 'unavailable' else len(status['jobs']),
+            'science_sps': {'units': 'packs/game-second; sets normalized by research recipe',
+                            'window': 'native initial to last research observation per job, not matched',
+                            'jobs': science},
             'denominator_evidence': denominator, 'jobs': status['jobs'], 'until': spec.get('until'),
             'legacy_successor_fields_are_latches': True,
             'strict_evidence': 'post-load strict_current observations only; absent evidence is not failure',
@@ -245,10 +254,11 @@ def handoff_ready(root, predecessor):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['enqueue', 'step', 'run', 'cleanup', 'report', 'catalog', 'validate',
+    parser.add_argument('action', choices=['enqueue', 'step', 'run', 'cleanup', 'report', 'sps', 'catalog', 'validate',
                                            'handoff-ready'])
     parser.add_argument('--adaptive-workers', action='store_true',
                         help='use host admission instead of the frozen dispatch-pool cap; records an operational override')
+    parser.add_argument('--json', action='store_true', help='print structured output for the sps command')
     parser.add_argument('--spec', type=Path)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--registry', type=Path, default=ROOT/'data/laya-experiments')
@@ -291,6 +301,14 @@ def main(argv=None):
             except (OSError, ValueError) as error:
                 rows.append({'bundle': str(bundle), 'status': 'incompatible', 'error': str(error)})
         print(json.dumps(rows, indent=2))
+    elif args.action == 'sps':
+        rates = report(root)['science_sps']
+        if args.json:
+            print(json.dumps(rates, indent=2))
+        else:
+            print(f"{rates['units']} | {rates['window']}")
+            for row in rates['jobs']:
+                print(f"{row['id']} {row['status']} {row['stop'] or '-'} | {format_sps(row['sps'])}")
     elif args.action == 'report':
         print(json.dumps(report(root), indent=2))
     else:

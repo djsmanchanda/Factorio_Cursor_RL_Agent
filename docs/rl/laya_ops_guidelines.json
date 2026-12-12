@@ -189,6 +189,21 @@
       ]
     },
     {
+      "rule_id": "mission.ops-construction-queue",
+      "kind": "soft",
+      "scopes": ["mission.construction_queue"],
+      "source": "docs/rl/Laya_Strategy_Guidelines.md",
+      "quote": "Give missing construction parts and their precursors highest mall priority until the entire remaining bill is covered. Lower the priority of duplicate orders already being filled and requests waiting on an offered prerequisite.",
+      "prefer": [
+        {"when": {"queue_priority": "construction"}, "weight": 4.0,
+         "priority_over": {"family": ["produce", "produce_finite", "production_service", "mall_slot", "grow",
+                                       "raise_stock_gate", "resume_mall_cell", "reconcile_mall_loan"]}},
+        {"when": {"queue_priority": "needed"}, "weight": 4.0},
+        {"when": {"queue_priority": "in_progress"}, "weight": 0.15},
+        {"when": {"queue_priority": "awaiting_input"}, "weight": 0.1}
+      ]
+    },
+    {
       "rule_id": "mission.steel-for-poles",
       "kind": "soft",
       "scopes": [
@@ -460,13 +475,25 @@
         "mission.decide"
       ],
       "source": "docs/rl/Laya_Strategy_Guidelines.md",
-      "quote": "Retry a material-blocked transaction after its required stock or allocation changes; reuse its existing plan.",
+      "quote": "Prefer a funded packet with verified inputs. Reuse its existing plan, and defer unchanged material or site failures until their funding or layout changes. Give a recently confirmed producer time to deliver before retrying the same request.",
       "prefer": [
         {
           "when": {
             "unchanged_failure": true
           },
           "weight": 0.05
+        },
+        {
+          "when": {
+            "recent_producing": true
+          },
+          "weight": 0.05
+        },
+        {
+          "when": {
+            "funded_ready": true
+          },
+          "weight": 3.0
         }
       ]
     },

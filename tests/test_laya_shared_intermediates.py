@@ -146,7 +146,7 @@ def test_shared_choice_submits_one_funded_belt_layout_and_recovers_it(monkeypatc
     session._maintain_mall = lambda: None
     monkeypatch.setattr(builder, "MANAGED_INTERMEDIATE_SOURCES", {item: provider, raw: source})
     monkeypatch.setattr(builder, "_independent_mall_ready", lambda *_: True)
-    monkeypatch.setattr(builder, "_conversion_origin", lambda *_: (0, 0))
+    monkeypatch.setattr(builder, "_conversion_origin", lambda *_a, **_kw: (0, 0))
     monkeypatch.setattr(builder.live_base, "available_items", lambda *_: {})
     monkeypatch.setattr(builder.live_base, "entity_at", lambda _c, _s, point: (
         {"name": route_tier, "type": "transport-belt", "direction": "east"} if point == source else None
