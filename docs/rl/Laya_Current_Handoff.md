@@ -2,6 +2,31 @@
 
 # Laya current evidence index
 
+## 2026-12-12 19:48 IST — Miniship science and mall trials closed
+
+All 68 planned jobs below ended in genuine stalls. The registries record
+cleanup and reservation release. All 68 terminal saves passed SHA-256 and
+ZIP integrity checks. Every run had zero purple SPS, zero lab consumption,
+zero native MP4 research units and no earned MP4. No final strict C7–C9.
+
+| Disposable cohort | Frozen source | Strict C6 at end | Final proxy S1 |
+| --- | --- | --- | --- |
+| SPS 40 from C6 | `379e98d1` | 40/40 inherited | 40/40 |
+| C0 mall pilot | `e6166056` | 3/4 | 3/4 |
+| Additional C0 mall pairs | `e6166056` | control 4/10, queue 4/10 | control 3/10, queue 4/10 |
+| C0 gated assembler coverage | control `3c47b4ae`, coverage `282f93e3` | 1/2 each | 1/2 each |
+
+Both 99605 runs in the coverage comparison reached strict C6. Neither
+99607 run did. All four final slot traces were available with zero unknown
+slots. Different end ticks preclude a throughput comparison from these
+totals. Check whether coverage repair actually executed and measure the
+same supplier's subsequent crafts and requester delivery at paired ticks.
+
+The integrated source combines later fixes across branches. These jobs
+used their original freezes. No variant was adopted, no replacement run
+was queued and no live runtime was changed. A future disposable comparison
+needs a fresh code freeze and matching mod snapshot for atomic belt checks.
+
 ## 2026-12-12 17:46 IST — stock-controlled assembler coverage pilot
 
 The diagnostic cohort `laya-miniship-2126-mp4-mall-coverage-4-20261212`

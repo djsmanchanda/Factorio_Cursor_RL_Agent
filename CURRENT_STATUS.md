@@ -1466,3 +1466,7 @@ Native replay found a disabled inserter assembler outside logistics with both ch
 ## 2026-12-12 17:46 IST — coverage comparison queued
 
 Verified four matched jobs and an active coordinator behind the existing 20-job campaign. Both arms use the repaired survey and construction queue. No jobs admitted at opening and no changes to running services.
+
+## 2026-12-12 19:48 IST — integrate Miniship science, mall and commissioning work
+
+Combined the December 7–12 branches, retaining opt-in science and mall variants, guarded loan recovery, atomic belt checks and the standalone Lean pilot. Python 3.13 full suite passed 2,148 with one known skip. All eight Lean replay verdicts matched. The 68 earlier [science and mall jobs](docs/rl/Laya_Current_Handoff.md) stalled with zero purple SPS and no earned MP4. No adoption or deployment. Use a fresh disposable runner and rebuilt mod snapshot to test the combined code.
