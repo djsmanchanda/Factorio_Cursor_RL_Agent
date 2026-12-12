@@ -196,3 +196,66 @@ def test_explanation_budget_preserves_other_shortages_and_stops_deep_chains():
     assert paths[0].endswith("depth limit")
     assert "gear 1/2" in paths[1]
     assert trace["limited"] and len(paths) == 9 and paths[-1] == "additional paths omitted"
+
+
+@pytest.mark.lua
+def test_previous_furnace_recipe_uses_wrapped_prototype_as_a_hint_only(survey):
+    trace = survey("""
+        local furnace=machines[4]
+        furnace.type='furnace'
+        furnace.previous_recipe={name=furnace.get_recipe(),quality={name='normal'}}
+        furnace.get_recipe=function() return nil end
+        furnace.status=2
+    """)
+    assert trace["available"] and not trace["limited"] and not trace["unknown"]
+    assert trace["machines"]["4"]["current"] is False
+    path, = trace["slots"][0]["paths"]
+    assert "copper-plate #4 (previous recipe)" in path and "copper-ore 0/1" in path
+
+
+@pytest.mark.lua
+def test_bad_product_index_does_not_erase_slots(survey):
+    trace = survey("machines[4].get_recipe().products=nil")
+    assert trace["available"] and trace["limited"] and trace["unknown"] == 0
+    assert trace["first_issue"] == {"stage": "products", "unit": 4}
+    assert "products #4" in summary(trace)
+    assert "copper-plate 0/1 (no observed source)" in trace["slots"][0]["paths"][0]
+
+
+@pytest.mark.lua
+def test_drill_read_error_leaves_machine_observations_intact(survey):
+    trace = survey("""
+        machines[4].status=2
+        local find=game.surfaces.nauvis.find_entities_filtered
+        game.surfaces.nauvis.find_entities_filtered=function(q)
+            if q.type=='mining-drill' then error('drill unavailable') end
+            return find(q)
+        end
+    """)
+    assert trace["first_issue"] == {"stage": "extraction"} and trace["limited"]
+    assert trace["available"] and trace["starved"] == 3 and trace["unknown"] == 0
+    assert "copper-ore 0/1" in trace["slots"][0]["paths"][0]
+
+
+@pytest.mark.lua
+def test_disabled_supplier_reports_its_own_control_and_coverage(survey):
+    trace = survey("""
+      machines[2].status=5
+      machines[2].get_control_behavior=function()
+        return {connect_to_logistic_network=true,circuit_enable_disable=true,
+                logistic_condition={condition={first_signal={name='electronic-circuit'},
+                                    comparator='<',constant=38},fulfilled=false}}
+      end
+      game.surfaces.nauvis.find_logistic_network_by_position=function()
+        return {network_id=22,get_item_count=function() return 41 end}
+      end
+    """)
+    note = trace["slots"][1]["control_note"]
+    assert "electronic-circuit < 38, stock 41 on network 22, condition unmet" in note
+    assert "circuit control enabled" in note and note in trace["slots"][0]["paths"][0]
+    trace = survey("game.surfaces.nauvis.find_logistic_network_by_position=function() return nil end")
+    assert "machine outside logistics" in trace["slots"][1]["control_note"]
+    assert "stock 0" not in trace["slots"][1]["control_note"]
+    trace = survey("machines[2].get_control_behavior=nil")
+    assert trace["first_issue"] == {"stage": "control", "unit": 2}
+    assert "disabled by control behavior" in trace["slots"][0]["paths"][0]

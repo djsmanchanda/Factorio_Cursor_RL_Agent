@@ -1450,3 +1450,7 @@ Submitted four Miniship jobs at 6× on e6166056, changing only construction prio
 ## 2026-12-12 15:47 IST — 20 additional C0 mall jobs
 
 The second disposable cohort is active with 20 queued at opening. Verified 24 distinct arm and seed combinations across both freezes on e6166056. The original pilot recorded native slot traces. No host limit or deployment changes.
+
+## 2026-12-12 17:37 IST — restore missing mall input surveys
+
+Four copied C0 terminal saves reproduced the idle furnace recipe lookup failure. The corrected survey matched 42/42 machine and requester identities and exposed an uncovered inserter assembler. Verified 241 focused tests, 899 fast tests with one skip, dashboard rendering and replay receipt. No restart or adoption. Future runs need a new freeze.

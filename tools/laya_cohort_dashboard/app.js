@@ -760,6 +760,8 @@ const SERIES = [['Policy', 'policy_seconds', 'var(--c-p95)'], ['Executor', 'exec
 function mallInputs(trace) {
  if (!trace) return '';
  if (!trace.available) return '<section><h3>Mall slots</h3><p class="muted">Input survey unavailable for this decision.</p></section>';
+ const issue = trace.first_issue;
+ const warning = issue ? ` · ${esc(trace.issue_count)} read error${trace.issue_count === 1 ? '' : 's'}, first at ${esc(issue.stage)}${issue.unit ? ' #' + esc(issue.unit) : ''}` : '';
  const slots = [...trace.slots].sort((a, b) => Number(Boolean(b.paths.length)) - Number(Boolean(a.paths.length)));
  if (!slots.length) return '';
  const count = n => isNum(n) ? fmt(n, 0) : '—';
@@ -769,13 +771,13 @@ function mallInputs(trace) {
   const where = Array.isArray(slot.position) ? slot.position.join(', ') : 'unknown';
   const label = slot.order && slot.order !== slot.recipe ? `<br><small>Making ${esc(slot.recipe)}</small>` : '';
   const status = chip(slot.status.replaceAll('_', ' '), slot.paths.length ? 'warn' : slot.status === 'working' ? 'ok' : 'muted');
-  const paths = slot.paths.map(path => `<div>${esc(path)}</div>`).join('');
+  const paths = slot.paths.map(path => `<div>${esc(path)}</div>`).join('') || esc(slot.control_note || '—');
   const lines = parts.map(p => `<li><b>${esc(p.item)}</b> · ${esc(p.have)} of ${esc(p.required)} in machine${p.kind === 'item' ? ` · ${count(p.hand)} held · ${count(p.chest)} in requester · room for ${count(p.room)} · ${count(p.requested)} requested · ${count(p.incoming)} incoming · ${count(p.network_stock)} on network ${esc(p.network)}` : ''}</li>`).join('');
   const details = lines ? `<details><summary>Input counts</summary><ul>${lines}</ul></details>` : '';
-  return `<tr><td><b>${esc(slot.order || slot.recipe)}</b>${label}<br><small>#${esc(slot.unit)} · ${esc(where)}</small></td><td>${status}</td><td>${paths || '—'}${details}</td></tr>`;
+  return `<tr><td><b>${esc(slot.order || slot.recipe)}</b>${label}<br><small>#${esc(slot.unit)} · ${esc(where)}</small></td><td>${status}</td><td>${paths}${details}</td></tr>`;
  }).join('');
  return `<section><h3>Mall slots · ${count(trace.starved)} waiting for inputs</h3>
- <p class="hint">Tick ${esc(trace.tick)} · ${count(trace.unknown)} unverified${trace.limited ? ' · partial survey' : ''}. Counts show the next craft. Upstream machines are possible suppliers. A dash means no reading.</p>
+ <p class="hint">Tick ${esc(trace.tick)} · ${count(trace.unknown)} unverified${trace.limited ? ' · partial survey' : ''}${warning}. Counts show the next craft. Upstream machines are possible suppliers. A dash means no reading.</p>
  <div class="scroll"><table><thead><tr><th>Order and slot</th><th>Machine</th><th>Missing inputs and upstream checks</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 

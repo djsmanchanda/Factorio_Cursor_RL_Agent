@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-12 17:37 IST — C0 mall pilot closed and trace loss reproduced
+
+All four pilot jobs on `e6166056` stalled, with cleanup recorded. Strict final
+C6 held in three. Final proxy phases were S1 in three and C4 in one. No lab
+consumption or earned MP4. Of 2,970 decisions with a trace tick and nonempty
+slot list, 1,664 lacked a usable trace. Factorio 2.1.26 replay on copied
+terminal saves reproduced the previous-recipe wrapper failure on all four.
+The corrected trace read 42/42 slot identities. This checks terminal snapshots,
+not the missing historical readings. The separate 20-job campaign retains
+its original code and interpreter. No adoption.
+
 ## 2026-12-12 15:47 IST — 20 additional C0 mall trials
 
 Miniship launched `laya-miniship-2126-mp4-mall-20-20261212` at 15:47:11 IST.
