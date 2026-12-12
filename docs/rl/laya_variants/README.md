@@ -537,6 +537,14 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   craft. Only `ops_chemical_source_power` differs. Check installed power at
   the plastic discharge arm, delivered input, blue consumption and earned MP4;
   an unexposed chemical treatment cannot test the physical hypothesis.
+- `ops-district-relief` against `ops-science-feed-capacity`: report a ceiling
+  for the marginal gain of a furnace tier at the *current connected ore rate*.
+  Two consecutive fresh surveys of the same district with majority full output
+  and no starved or unpowered furnace distinguish backpressure from a measured
+  smelting bottleneck. A new tier on an otherwise satisfied plate no longer
+  inherits the global delivery-short bonus in that case. Keep the expansion
+  legal, preserve explicit and pending work, and restart the sample pair on
+  resume. Compare material spend, actual connections and science delivery.
 
 Non-goals: automatic adoption, exemptions from material ownership or site validation,
 and changing what counts as C7–C9. End-to-end evidence is newly made and consumed
