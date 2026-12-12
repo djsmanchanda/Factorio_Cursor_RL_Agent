@@ -71,14 +71,49 @@ _INCOMPATIBLE_PAIRS = frozenset({
 })
 
 
+def require_mall_gate_coverage(client, bridge, surface, force, recipe, positions, emit, *,
+                               repair_reserved_tiles=None):
+    """A stock gate reads at the assembler, even when both chests are served.
+
+    Configuration-only callers can check coverage but cannot start infrastructure.
+    After any repair, yield so the next attempt refreshes ownership and identities.
+    """
+    from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+    from orchestrator.construction_coverage import ensure_logistic_coverage
+
+    try:
+        networks = live_base.logistic_networks_covering(client, surface, force, positions)
+    except (live_base.TelemetryError, RconError, OSError) as error:
+        raise ProductionPrerequisiteDeferred(
+            f"{recipe} mall assembler coverage could not be verified",
+            code="mall_gate_coverage_unknown", state="coverage_wait",
+            details={"item": recipe, "positions": positions},
+        ) from error
+    missing = [p for p, network in zip(positions, networks, strict=True) if network is None]
+    if not missing:
+        return
+    if repair_reserved_tiles is not None:
+        ensure_logistic_coverage(client, bridge, surface, force, missing, emit,
+                                 reserved_tiles=repair_reserved_tiles)
+    raise ProductionPrerequisiteDeferred(
+        f"{recipe} stock control waits for logistic coverage at {missing}",
+        code="mall_gate_coverage_wait", state="coverage_wait",
+        details={"item": recipe, "positions": missing},
+    )
+
+
 def _configure_built_mall_recipes(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, machine_name: str, machine_positions: list[Point],
     stock_gate_target: int | None, emit: Callable[[str], None],
     *, preconditions: Mapping[Point, dict] | None = None,
     phase_name: str | None = None,
+    repair_reserved_tiles: set[tuple[int, int]] | None = None,
 ) -> dict | None:
     """Assign recipes after bots have turned mall ghosts into machines."""
+    if stock_gate_target is not None and machine_positions:
+        require_mall_gate_coverage(client, bridge, surface, force, recipe, machine_positions, emit,
+                                   repair_reserved_tiles=repair_reserved_tiles)
     actions = []
     for x, y in machine_positions:
         action = {
@@ -1561,6 +1596,9 @@ def build_packed_quad_stage(
                    center, area, seed_shared_substation(reference_point), [position], emit,
                    logistic_chest_positions=[*ingredient_sources.values(), center, provider],
                    reserved_tiles=mall_grid_reserved_tiles(reference_point))
+    if stock_gate_target is not None:
+        require_mall_gate_coverage(client, bridge, surface, force, recipe, [position], emit,
+                                   repair_reserved_tiles=mall_grid_reserved_tiles(reference_point))
     if not _configure_packed_quad(client, bridge, surface, force, recipe, allocation, machine,
                                   stock_gate_target, request_multiplier_override, emit):
         _defer_compact_allocation(recipe, allocation)
@@ -2161,6 +2199,7 @@ def build_compact_mall_stage(
     _configure_built_mall_recipes(
         client, bridge, surface, force, recipe,
         machine_name or spec["machine"], [machine], stock_gate_target, emit,
+        repair_reserved_tiles=reserved_tiles,
     )
     return provider
 
@@ -2280,6 +2319,7 @@ def build_quad_mall_stage(
     _configure_built_mall_recipes(
         client, bridge, surface, force, recipe,
         machine_name or spec["machine"], machines, stock_gate_target, emit,
+        repair_reserved_tiles=reserved_tiles,
     )
     provider_offset = (0.0, -1.0) if group == "top" else (0.0, 1.0)
     return (center[0] + provider_offset[0], center[1] + provider_offset[1])
