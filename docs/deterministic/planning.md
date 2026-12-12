@@ -359,6 +359,12 @@ gated separately and is not changed by the release.
   extraction. Collision, ownership, and duplicate-pending checks still run
   first, and missing items stay queued. An owned foundation with a larger
   refinery tier selected completes that tier before it submits more drills.
+  Before selecting another tier, check the current district's smelter and
+  ore link plus the acknowledged collector placements recorded for that
+  product and episode. Recheck at dispatch. Pending or missing parts block
+  growth even when all six furnaces stand and nominal drill capacity
+  exceeds smelting capacity. Resume a bound cutover under its own guards
+  because it may already have retired parts of the prior tier.
   A later mine survey defers while its own ghosts are pending. A
   construction/coverage/power/output wait yields to queued mall work instead
   of spending the whole pass polling. The pending district retains its bill
@@ -719,6 +725,12 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   not recoverable capacity. Recovery may adopt only an exact planner-shaped
   six-furnace module; until a direct refinery has produced plates, repair its
   power/transport path instead of expanding its mine or selecting another site.
+- Rank legal new refinery sites by surveyed ore route length plus output
+  distance to demand, using basic blueprint interfaces within the standard
+  expansion envelope. Use orientation to break ties. An eastbound collector
+  facing away from its destination can turn at the first empty handoff if
+  the alternate surface path uses fewer belts with no extra bends. Preserve
+  occupied interfaces, the route budget and the inline refinery approach.
 - New paired-mine siting has one global candidate budget across every possible
   future-reserve size. Each candidate row is surveyed once, then its supported
   reserve is measured; reserve fallback must not restart the same live RCON

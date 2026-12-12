@@ -3826,8 +3826,32 @@ def build_mining_stage(
             UNBACKED_DRAWS.discard(recipe)
             return provider
         if expand and isinstance(bootstrap, BootstrapDistrictState):
-            from orchestrator.foundation_capacity import capacity_observations, committed_refinery
+            from orchestrator.foundation_capacity import capacity_observations, committed_refinery, foundation_installations
 
+            from orchestrator.operation_invocations import ReadbackRequired
+
+            if not bootstrap.replacement_submitted and bootstrap.lifecycle_state != "pioneer":
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} foundation has not been submitted", code="foundation_installation_wait",
+                    state="constructing", details={"recipe": recipe},
+                )
+            if bootstrap.replacement_submitted and not bootstrap.refinery_growth_target:
+                try:
+                    progress = foundation_installations(
+                        client, [bootstrap], getattr(bridge, "operation_invocations", None),
+                    )[recipe]
+                except (live_base.TelemetryError, RconError, ReadbackRequired) as error:
+                    raise ProductionPrerequisiteDeferred(
+                        f"{recipe} installation could not be verified", code="foundation_installation_wait",
+                        state="constructing", details={"recipe": recipe},
+                    ) from error
+                operation_facts.record("foundation_installation", recipe=recipe, **progress)
+                if not progress["complete"]:
+                    raise ProductionPrerequisiteDeferred(
+                        f"{recipe} still needs its existing mine, haul or smelter completed",
+                        code="foundation_installation_wait", state="constructing",
+                        details={"recipe": recipe, **progress},
+                    )
             state = committed_refinery(bootstrap)
             if state is not None:
                 target = bootstrap.refinery_growth_target

@@ -258,6 +258,10 @@ def physical_supply(board: Mapping, local: Mapping, refinery_outputs: Mapping | 
             ore[witness["ore"]] = witness
     result = {"rates": rates, "ore_outlets": ore, "tick": local.get("tick"),
               "window_ticks": local.get("window_ticks"), "grids": local.get("grids") or {}}
+    installations = {item: row["installation"] for item, row in (refinery_outputs or {}).items()
+                     if "installation" in row}
+    if installations:
+        result["foundation_installations"] = installations
     if include_machines:
         result["machines"] = {item: rows for item, rows in (local.get("machines") or {}).items()
                               if item in LOCAL_SUPPLY_ITEMS}

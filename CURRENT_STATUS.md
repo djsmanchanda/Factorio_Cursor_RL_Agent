@@ -1430,3 +1430,7 @@ Miniship started the 40-job comparison on 379e98d1. All 12 admitted jobs verifie
 ## 2026-12-12 14:17 IST — protect logistic service during smelter growth
 
 SPS view2 stranded 618 copper plates outside logistic coverage. Managed smelter growth now requires the installed replacement provider on the old outlet network before removal and tier commit. Decision observations separate chest contents from network access. Offline save reconciliation and Lua regression passed, 102 focused tests passed, fast gate 899 passed and one skipped. The fresh C0 viewer and SPS-40 remain on their original freeze. A future disposable runner is needed to measure bot delivery.
+
+## 2026-12-12 14:43 IST — complete the current district before expansion
+
+Fresh C0 seed 99605 stalled after 198 decisions. New expansion now checks owned mine, haul and smelter installation. Legal new refinery sites use surveyed link cost. The optional construction queue retained nine outstanding splitters and surfaced circuits in offline replay. The modeled iron route saved two belts. Focused tests passed 254/254, fast gate 899 passed and one skipped. No runtime changes. A new disposable freeze is required to measure delivery and SPS.

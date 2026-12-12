@@ -1917,6 +1917,75 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
         menu["options"].append(option)
 
 
+def construction_inputs(targets, recipes, stock, eligible):
+    """Price one outstanding network bill through the solid mall recipes.
+
+    Different ghosts can need the same input. Reserve direct demand first,
+    share stock across parents and round up once per product, including belts.
+    """
+    levels = Counter(targets)
+    parents = {}
+    # Visit parents before inputs so shared dependencies see their full bill.
+    order, visited = [], set()
+
+    def visit(item, path):
+        if item in path:
+            return False
+        if item in visited:
+            return True
+        for part in recipes[item].get("ingredients", ()):
+            child = part["name"]
+            if eligible(child) and not visit(child, path | {item}):
+                return False
+        order.append(item)
+        visited.add(item)
+        return True
+
+    if not all(visit(item, set()) for item in sorted(targets)):
+        return {}, {}
+    for item in reversed(order):
+        missing = levels[item] - stock.get(item, 0)
+        if missing <= 0:
+            continue
+        recipe = recipes[item]
+        crafts = math.ceil(missing / recipe["product_amount"])
+        for part in recipe.get("ingredients", ()):
+            child = part["name"]
+            if child not in visited:
+                continue
+            count = math.ceil(crafts * part["amount"])
+            levels[child] += count
+            parents.setdefault(child, set()).add(item)
+    return {item: levels[item] for item in parents if levels[item] > stock.get(item, 0)}, parents
+
+
+def prioritize_orders(menu, economics):
+    """Mark live supply and handoffs only while the corresponding option exists."""
+    producing = {}
+    for loan in economics.get("loans") or ():
+        if (loan.get("machine_status") == "working" and loan.get("step_recipe") and not loan.get("releasing")
+                and not loan.get("ready_reason") and loan.get("current_recipe") == loan.get("step_recipe")):
+            for item, target in ((loan.get("making"), loan.get("production_target")),
+                                 (loan.get("step_recipe"), loan.get("step_target"))):
+                if item and type(target) is int:
+                    producing[item] = max(target, producing.get(item, 0))
+    choices = {o["product"]: o for o in menu["options"] if o["family"] == "produce"}
+    delegated = set()
+    for item, option in choices.items():
+        f = option["features"]
+        f.pop("queue_priority", None)
+        for parent in f.get("prerequisite_for", ()):
+            family, _, product = parent.partition(":")
+            if family == "produce" and product in choices:
+                delegated.add(product)
+        if f.get("construction_ghost_target") or f.get("construction_input_for") or f.get("prerequisite_for"):
+            f["queue_priority"] = "needed"
+        if f.get("recent_producing") or producing.get(item, 0) >= option["params"]["stock_target"]:
+            f["queue_priority"] = "in_progress"
+    for item in delegated:
+        choices[item]["features"]["queue_priority"] = "awaiting_input"
+
+
 def compile_options(board: Mapping, results: list[dict], tick: int | None = None, recipes: Mapping | None = None,
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
@@ -1927,7 +1996,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     refinery_outputs: Mapping | None = None,
                     starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
-                    construction_networks: Mapping | None = None,
+                    construction_networks: Mapping | None = None, construction_queue: bool = False,
                     imported_mall_observed: bool = False,
                     compact_mall_retry_available: Callable[[Mapping], bool] | None = None,
                     local: Mapping | None = None) -> dict:
@@ -1946,8 +2015,11 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     for plate, ready in (foundations or {}).items():
         if ready is True and stages.get(plate) == "starter":
             stages[plate] = "foundation"
+    unfinished = {item for item, row in (refinery_outputs or {}).items()
+                  if row.get("source_tick") == tick and not row.get("refinery_growth_target")
+                  and row.get("installation", {}).get("complete") is False}
     for plate, observation in (refinery_outputs or {}).items():
-        if (observation.get("source_tick") == tick and
+        if (observation.get("source_tick") == tick and plate not in unfinished and
                 (observation.get("refinery_growth_target") or observation.get("capacity", {}).get("smelter_only_target"))):
             stages[plate] = "foundation"
     prerequisites = named_prerequisites(results)
@@ -2028,6 +2100,10 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         if plate in (starter_retirements or {}) and "retire_starter" not in legal:
             # A selected teardown can survive a runner that lost its earlier foundation receipts.
             legal = tuple(operation for operation in legal if operation == "extend") + ("retire_starter",)
+        # A working drill count or furnace census cannot prove that the
+        # submitted line has all its splitters, arms and transport in place.
+        if plate in unfinished:
+            legal = tuple(operation for operation in legal if operation not in {"starter", "extend"})
         growth_owners = [f"prepare_{plate}_refinery_growth"]
         mine_owner = f"mining_{ore}"
         last_extend = last_all_by_key.get(("extend", plate), {})
@@ -2152,13 +2228,15 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     # The same ghost can appear in several roboports' networks. A single network's
     # gross bill is a lower bound on distinct ghosts; summing the bills can overbuy.
     # Compare that fixed level with global provider stock, the mall operation's scope.
-    ghost_targets = {}
+    reserved = Counter()
     for network in (construction_networks or {}).values():
         for item, required in (network.get("reserved") or {}).items():
-            if (type(required) is int and required > (stock or {}).get(item, 0)
-                    and item in (recipes or {}) and (enabled_recipes is None or enabled_recipes.get(item))
-                    and item not in PLATES and (from_started_plates(item) or imported_craft(item))):
-                ghost_targets[item] = max(required, ghost_targets.get(item, 0))
+            if type(required) is int and required > 0:
+                reserved[item] = max(required, reserved[item])
+    ghost_targets = {item: count for item, count in reserved.items()
+                     if count > provider_stock.get(item, 0) and item in (recipes or {})
+                     and (enabled_recipes is None or enabled_recipes.get(item))
+                     and item not in PLATES and (from_started_plates(item) or imported_craft(item))}
     for item, target in ghost_targets.items():
         # Historical bills without a stock snapshot still keep their own implied level.
         have = int((stock or {}).get(item, 0))
@@ -2169,6 +2247,21 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     demands = {item: {"target": levels.get(item, int((stock or {}).get(item, 0)) + missing),
                       "missing": missing, "capability": False, "parents": []}
                for item, missing in sorted(bill_shortages.items(), key=lambda kv: -kv[1])}
+    if construction_queue and ghost_targets:
+        def eligible(item):
+            return (item not in PLATES and item not in RAW and craftable(recipes, item)
+                    and (recipes[item].get("product_amount") or 0) > 0
+                    and (enabled_recipes is None or enabled_recipes.get(item)) and billed_craft(item))
+
+        inputs, parents = construction_inputs(
+            {item: count for item, count in reserved.items() if eligible(item)},
+            recipes, provider_stock, eligible,
+        )
+        for item, target in inputs.items():
+            demand = demands.setdefault(item, {"target": 0, "missing": 0, "parents": [], "capability": False})
+            demand.update(target=max(target, demand["target"]),
+                          missing=max(target - provider_stock.get(item, 0), demand["missing"]),
+                          construction_input_for=sorted(parents[item]))
     # Typed prerequisites remain selectable alongside construction shortages.
     # They can establish upstream capability that obtainable() cannot yet prove (e.g. plastic before oil).
     for item, demand in prerequisites.items():
@@ -2254,6 +2347,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                          "goal_need": item in goal or bool(sources.get(item, set()) & goal),
                          **({"chemical_ladder_index": demand["ladder_index"]} if "ladder_index" in demand else {}),
                          **({"packets_pending": packets_pending[item]} if item in packets_pending else {}),
+                         **({"construction_input_for": demand["construction_input_for"]}
+                            if "construction_input_for" in demand else {}),
                          **({"construction_ghost_target": ghost_targets[item]} if item in ghost_targets else {})}})
     # A feedstock producer at its limit (live 2026-10-15: one gear AM1 behind every belt, inserter and drill).
     for item, fact in saturated_feedstock(machines or [], recipes or {}, stock or {}, growable).items():
@@ -2684,6 +2779,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_dedicated_science_sequential_packs", settings.ops_dedicated_science_sequential_packs),
             ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
+            ("ops_construction_queue", settings.ops_construction_queue),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
@@ -3049,6 +3145,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             append_journal(journal, {"event": "refinery_cutover_production", "run_id": run_id, **cutover_sample})
         retirements = (session.starter_retirement_observations(facts)
                        if hasattr(session, "starter_retirement_observations") else {})
+        # A paid plan can disappear from the last failure while its ghosts still
+        # need hardware. Keep that supply path open throughout commissioning.
+        pending_foundation = any(row.get("installation", {}).get("pending")
+                                 for row in (refinery_outputs or {}).values())
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -3063,7 +3163,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               starter_retirements=retirements,
                                               research_supply_requests=supply_requests,
                                               construction_networks=(facts.get("networks")
-                                                  if settings.ops_supply_construction_ghosts else None),
+                                                  if settings.ops_supply_construction_ghosts or pending_foundation
+                                                  or settings.ops_construction_queue else None),
+                                              construction_queue=settings.ops_construction_queue,
                                               compact_mall_retry_available=getattr(
                                                   session, "compact_mall_retry_available", None),
                                               imported_mall_observed=observed_imported_mall(
@@ -3160,6 +3262,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site,
                                mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None)
         add_producing_retry_facts(menu, results, facts["tick"])
+        if settings.ops_construction_queue:
+            prioritize_orders(menu, economics)
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
         packets = construction_packets(menu, results, economics, science_project_demand=(
@@ -3227,7 +3331,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 tick=facts["tick"], projects=projects,
             )
         catalog = OPS_CATALOG if settings.catalog == default_catalog else settings.catalog
-        guidance = load_guideline_context(ROOT, phase["scopes"], catalog=catalog, max_rules=32)
+        scopes = list(phase["scopes"])
+        if settings.ops_construction_queue:
+            scopes.append("mission.construction_queue")
+        guidance = load_guideline_context(ROOT, scopes, catalog=catalog, max_rules=32)
         # The brief comes first and has its room reserved; the doc rules fill what is left.
         shown = {g["rule_id"] for g in guidance["guidelines"]}
         told = brief(results, board, phase, summary.get("phase_ticks", {}), samples[0][0], shown,

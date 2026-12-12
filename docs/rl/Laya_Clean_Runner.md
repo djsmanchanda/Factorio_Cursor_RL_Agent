@@ -136,6 +136,22 @@ complete fulfillment or finite-cell release contract. See the
 
 ## Decision facts and rules
 
+During foundation construction the ops runner exposes missing parts from
+the current network ghost bill, even after the originating operation stops
+reporting a shortage. A per-product installation survey separates pending
+ghosts from absent entities. A finished survey can stop polling until the
+next mining action or district revision. Expansion always checks again.
+
+The optional `ops_construction_queue` setting extends that bill to all
+construction and its craftable solid inputs. Each network supplies a gross
+level. Take the maximum per item across overlapping networks, reserve direct
+orders first, share ingredients across parents and round by recipe yield.
+Compare with provider stock once per item. A named handoff can raise the
+priority of the offered prerequisite while lowering its parent. A working
+loan covering the target or a recent matching production receipt lowers
+repeat priority. These preferences preserve exploration. They confer no
+construction funding or production credit.
+
 Ops observes interrupted paired-mall construction separately from recipe-bearing
 producers. A returned selected plan, persisted executor acknowledgement, placement
 ownership, current requester tags, complete hardware and absence of a shared-cell

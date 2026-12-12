@@ -61,7 +61,7 @@ from orchestrator.session_config import (
     scaled_wait_seconds,
     use_session_config,
 )
-from tools.rcon_client import RconClient
+from tools.rcon_client import RconClient, RconError
 
 SURFACE, FORCE = "nauvis", "player"
 PROFILE = "reduced-v1"  # no seed stock: every construction item is produced in the world
@@ -403,6 +403,7 @@ class DeterministicSession:
         self.script_output = server / "script-output"
         self.episode_id = origin_episode_id or logical_episode_id or f"laya-{root.name}"
         self.invocations = Invocations(self.script_output, self.episode_id)
+        self._installed_districts = {}
         self.reference_point = reference_point
         self.emit = emit
         self.capture_capability_facts = capture_capability_facts
@@ -714,6 +715,8 @@ class DeterministicSession:
         # service a different district, a mine or an unpowered roboport.
         self.bridge.bootstrap_districts = ab._BOOTSTRAP_DISTRICT_LEDGER
         record = self.invocations.begin(operation, params)
+        if operation in {"extend", "foundation"}:
+            getattr(self, "_installed_districts", {}).pop(params.get("recipe"), None)
         self.last_operation_id = record["operation_id"]
         def retain_fact(fact):
             record.setdefault("facts", []).append(copy.deepcopy(fact))
@@ -730,7 +733,7 @@ class DeterministicSession:
             record.setdefault("facts", []).append(fact)
         def retain_mechanism_fact(fact):
             if fact["kind"] in {"science_repair_budget", "science_belt_budget", "mall_outlet_clearance", "mall_displaced_input",
-                                "funded_compact_seed"}:
+                                "funded_compact_seed", "foundation_installation"}:
                 append_route_fact(fact)  # Save with the invocation outcome.
         route_evidence = (
             operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)
@@ -745,7 +748,7 @@ class DeterministicSession:
                       operation_facts.capture(retain_mechanism_fact)
                       if self.science_belt_budget_enabled or self.science_repair_budget_enabled
                       or self.mall_outlet_clearance_enabled
-                      or self.funded_compact_seed_enabled else
+                      or self.funded_compact_seed_enabled or operation == "extend" else
                       nullcontext()):
                     result = self._operations()[operation](
                         **{key: value for key, value in params.items() if key != "steel_site"},
@@ -927,7 +930,7 @@ class DeterministicSession:
 
     def refinery_output_observations(self, facts: Mapping) -> dict:
         """Use persisted ownership and the decision's existing native machine census."""
-        from orchestrator.foundation_capacity import capacity_observations, committed_refinery
+        from orchestrator.foundation_capacity import capacity_observations, committed_refinery, foundation_installations
         from orchestrator.operation_observation import refinery_output_observations
 
         if (facts.get("surface"), facts.get("force")) != (SURFACE, FORCE):
@@ -942,6 +945,18 @@ class DeterministicSession:
         states = {d.recipe: state for d in districts if d.recipe in outputs
                   and outputs[d.recipe]["known_statuses"] == d.replacement_furnaces
                   and (state := committed_refinery(d)) is not None}
+        # Stop polling finished construction until the next district revision
+        # or mining operation. Dispatch always resamples before binding a tier.
+        pending = [d for d in districts if d.recipe in outputs
+                   and self._installed_districts.get(d.recipe) != d.revision]
+        try:
+            installation = foundation_installations(self.client, pending, self.invocations)
+        except (ab.live_base.TelemetryError, ReadbackRequired, RconError):
+            installation = {}
+        for item, progress in installation.items():
+            outputs[item]["installation"] = progress
+            if progress["complete"]:
+                self._installed_districts[item] = outputs[item]["scope"]["district_revision"]
         targets = {item: outputs[item].get("refinery_growth_target") for item in states}
         for item, fact in capacity_observations(self.client, SURFACE, FORCE, states, growth_targets=targets).items():
             outputs[item]["capacity"] = fact
