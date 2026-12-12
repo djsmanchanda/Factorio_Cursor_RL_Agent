@@ -1446,3 +1446,7 @@ The disposable ops run inspector and journals now trace missing ingredients thro
 ## 2026-12-12 15:40 IST — fresh C0 mall pilot
 
 Submitted four Miniship jobs at 6× on e6166056, changing only construction priority on two paired seeds. Coordinator and frozen job identities verified, 4/4 queued at opening. No change to existing cohorts, host limits or installed runtime.
+
+## 2026-12-12 15:47 IST — 20 additional C0 mall jobs
+
+The second disposable cohort is active with 20 queued at opening. Verified 24 distinct arm and seed combinations across both freezes on e6166056. The original pilot recorded native slot traces. No host limit or deployment changes.
