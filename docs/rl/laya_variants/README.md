@@ -533,6 +533,14 @@ MP4, and keep the native grid, pack consumption, research, timing and stall rece
   target takes precedence. Compare gate readbacks, idle overproduction and
   legitimate shortfalls, then plastic delivery, pack consumption and MP4.
   Legacy loans do not acquire a guessed condition.
+- `ops-mall-cap-ownership` against `ops-mall-donor-gate`: exclude just the
+  live assembler sides with a guarded donor marker from routine chest-cap
+  maintenance, including release-pending sides. A survey failure defers
+  the refresh, not the normal release checks. `MALL CAP HELD` records the
+  native tick, recipe, unit, requester and receipt. Compare borrower and
+  standing-neighbor cap readbacks, same-unit returns, retained markers and
+  downstream production. This neither clears existing circuit conditions
+  nor promotes an unverified return to success.
 - `ops-finish-science-provider`: against `ops-provider-cap-before-power`,
   expose the outstanding slot bar on an installed, fully open science tap
   even when fallback to the mall has satisfied the stock request. Require

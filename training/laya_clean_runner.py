@@ -175,6 +175,7 @@ class Settings:
     ops_science_belt_budget: bool = False
     ops_mall_outlet_clearance: bool = False
     ops_mall_donor_gate: bool = False
+    ops_mall_cap_ownership: bool = False
     ops_mall_displaced_input: bool = False
     ops_steel_seed_readback: bool = False
     ops_funded_compact_seed: bool = False

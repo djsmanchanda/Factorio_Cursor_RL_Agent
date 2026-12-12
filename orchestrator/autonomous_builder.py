@@ -289,6 +289,7 @@ _QUAD_MALL_PACKING_ENABLED = False
 _LOAN_INPUT_RECOVERY_ENABLED = False
 _MALL_OUTLET_CLEARANCE_ENABLED = False
 _MALL_DONOR_GATE_ENABLED = False
+_MALL_CAP_OWNERSHIP_ENABLED = False
 _MALL_DISPLACED_INPUT_ENABLED = False
 # Clean-boundary levers (OperationSessionConfig docs); module fallbacks stay off for run().
 _NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED = False
@@ -325,6 +326,7 @@ _SESSION_LEVER_GLOBALS = {
     "loan_input_recovery": "_LOAN_INPUT_RECOVERY_ENABLED",
     "mall_outlet_clearance": "_MALL_OUTLET_CLEARANCE_ENABLED",
     "mall_donor_gate": "_MALL_DONOR_GATE_ENABLED",
+    "mall_cap_ownership": "_MALL_CAP_OWNERSHIP_ENABLED",
     "mall_displaced_input": "_MALL_DISPLACED_INPUT_ENABLED",
     "no_hidden_extend_substitution": "_NO_HIDDEN_EXTEND_SUBSTITUTION_ENABLED",
     "expose_chemical_ladder_rungs": "_EXPOSE_CHEMICAL_LADDER_RUNGS_ENABLED",
@@ -7597,9 +7599,27 @@ def refresh_feedstock_chest_caps(
     if not hasattr(client, "command"):
         return
     lines = live_base.find_assembler_lines(client, surface, force)
+    protected = {}
+    if _session_lever("mall_cap_ownership") and any(lines.get(item) for item in items):
+        from orchestrator.mall_donor_gate import guarded_borrowers
+
+        try:
+            tick, protected = guarded_borrowers(client, surface, force)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
+            raise ProductionPrerequisiteDeferred(
+                "Chest caps deferred: guarded borrower survey unavailable",
+                code="mall_cap_ownership_unknown", state="planned",
+            ) from error
     for item in items:
         cap = _feedstock_chest_cap(item)
         positions = lines.get(item)
+        if protected and positions:
+            # Ownership is per assembler, never per recipe or paired requester.
+            for position in positions:
+                if loan := protected.get(position):
+                    emit(f"  MALL CAP HELD: tick={tick} recipe={item} unit={loan.machine_unit} "
+                         f"requester={loan.requester_unit} releasing={loan.releasing} receipt={loan.donor_receipt}")
+            positions = tuple(p for p in positions if p not in protected)
         if cap is None or not positions:
             continue
         names = live_base.entity_names_at(client, surface, positions)

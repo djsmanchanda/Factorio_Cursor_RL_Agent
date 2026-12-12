@@ -364,7 +364,7 @@ def bootstrap_external_shortages(
     )
 
 
-def bootstrap_loan_rows_lua(*, include_health: bool = False) -> str:
+def bootstrap_loan_rows_lua(*, include_health: bool = False, require_sections: bool = False) -> str:
     """Survey requester loan records into ``loans`` in the Lua scope ``s,f``."""
     status_names = ""
     health = ""
@@ -393,7 +393,8 @@ def bootstrap_loan_rows_lua(*, include_health: bool = False) -> str:
         "local loans={};local prefix='" + _LOAN_PREFIX + "';"
         "for _,c in pairs(s.find_entities_filtered{name='requester-chest',force=f}) do "
         "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
-        "if ok and sections then for _,section in pairs(sections.sections) do "
+        + ("if not ok or not sections then return rcon.print('{}') end;" if require_sections else "")
+        + "if ok and sections then for _,section in pairs(sections.sections) do "
         "local g=section.group or '';if string.sub(g,1,#prefix)==prefix then "
         "local slot=section.get_slot(1);"
         "local ls" + (",lst,lp" if include_health else "") + "=machine_at(c.position.x-3,c.position.y);"

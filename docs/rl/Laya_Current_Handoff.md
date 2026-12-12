@@ -2,6 +2,15 @@
 
 # Laya current evidence index
 
+## 2026-12-12 08:22 IST — keep temporary loans out of standing chest caps
+
+GATE 99605 (`a505d1c2`) donor 3486 changed to cable with circuit control
+off at d48; the maintenance reservation covered its footprint, and d49
+saw control on again. Its return failed verification 167 times. The upkeep
+payload was not retained. `ops-mall-cap-ownership` tests prevention, not
+clearing a possibly unrelated circuit on return. Fresh disposable Python
+runner only, no deployment or in-place repair.
+
 ## 2026-12-12 08:16 IST — inspect the wire supply by physical row
 
 `python -m tools.laya_feed_report WORLD` reads the completed disposable
