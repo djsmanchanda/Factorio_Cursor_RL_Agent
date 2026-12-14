@@ -1,9 +1,11 @@
 # Path: training/laya_science_frontier.py | Purpose: Offer independent dedicated inputs and measured capacity growth for a science rate.
 """Translate a research rate into existing operations. Only the executor can commit a packet."""
 from collections import defaultdict
+import math
 
-from orchestrator.dedicated_science import ROW_BELT_CAPACITY
+from orchestrator.dedicated_science import DEDICATED_PACKET_MAX, ROW_BELT_CAPACITY
 from orchestrator.science_feedstocks import FEEDSTOCKS
+from planners.assembler_tiers import TIERS
 from training.laya_factory_status import goal_demand, machine_rate, observed_recipes
 from training.laya_research import SCIENCE_PACKS
 
@@ -61,6 +63,60 @@ def science_only_products(graph, economics):
         committed.update(project.get("missing") or {})
     committed.update(loan.get("making") for loan in loans)
     return graph.keys() - committed
+
+
+def add_balanced_starts(menu, board, facts, rows, graph, results=()):
+    """Offer a second first-build size using the common rate the physical rows can support."""
+    if not graph or rows is None:
+        return
+    recipes = dict(_assemblers(facts))
+    demand = goal_demand(board["targets"], recipes)
+    # Scale the entire bill together. Rounding each path separately oversizes
+    # shared inputs, especially when several packs draw advanced circuits.
+    rates = {}
+    fraction = 1.0
+    for item, need in demand.items():
+        required = need["required_per_s"]
+        if not math.isfinite(required) or required <= 0:
+            return
+        fraction = min(fraction, ROW_BELT_CAPACITY / required)
+        if item in graph:
+            recipe = recipes[item]
+            tier = next((t for t in TIERS if recipe["machine_speeds"].get(t, 0) > 0), None)
+            rate = machine_rate(tier, item, recipe) if tier else None
+            if not rate or not math.isfinite(rate) or rate <= 0:
+                return
+            rates[item] = rate
+            fraction = min(fraction, DEDICATED_PACKET_MAX * rate / required)
+
+    needs = {n["need_id"]: n for n in menu["needs"]}
+    existing = {o["option_id"] for o in menu["options"]}
+    latest = {r.get("need_id"): r for r in results if r.get("operation") == "scale_production"}
+    for option in list(menu["options"]):
+        item = option.get("product")
+        features = option.get("features", {})
+        if (item not in rates or item in rows or not features.get("dedicated_science_line")
+                or option["params"].get("machines") != 1
+                or features.get("rate_action", "commission") != "commission"):
+            continue
+        required = demand[item]["required_per_s"] * fraction
+        size = math.ceil(required / rates[item] - 1e-9)
+        # A refusal can precede the first recorded row. Keep the exact pending
+        # request selectable so its existing construction bill remains visible.
+        prior = latest.get(option["need_id"])
+        if prior and (prior.get("ok") or (prior.get("params") or {}).get("machines") != size):
+            continue
+        key = f"op.scale_production.dedicated.{item}.{size}"
+        if size <= 1 or key in existing:
+            continue
+        menu["options"].append({
+            **option, "option_id": key, "params": {**option["params"], "machines": size},
+            "summary": f"commission {size} dedicated {item} machines for {required:.4g}/s",
+            "features": {**features, "balanced_start": True, "design_required_per_s": required,
+                         "design_capacity_per_s": size * rates[item]},
+        })
+        needs[option["need_id"]]["options"].append(key)
+        existing.add(key)
 
 
 def _installed(rows, facts):

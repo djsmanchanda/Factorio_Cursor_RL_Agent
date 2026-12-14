@@ -11,6 +11,39 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Balanced science starts (2026-12-14)
+
+[Balanced starts](ops-science-balanced-start.json) adds just
+`ops_science_balanced_start` to [science supply graph](ops-science-supply-graph.json).
+It is off by default. An unbuilt, eligible row can offer a larger first
+packet alongside one machine. The controller combines the pack demands
+using observed yields and assembler speeds, then scales the whole graph
+to the most constrained lane or 12-machine packet. The selected executor
+still checks the site and full bill. Drafts retain their existing plan.
+Growing a producing row still requires measured evidence.
+
+In 24 archived C6 terminal projections with an assumed unfinished MP4
+request, every prior option remained available. The guided policy gave
+positive probability to starting two purple science assemblers in 24/24
+and eight advanced circuit assemblers in 20/24. The replay stopped before
+making a choice.
+
+The [physical fixture](../../../tests/fixtures/science_bus.lua) separately
+tests the [offline layout](../../deterministic/planning.md#offline-four-pack-factory).
+In one paired Factorio 2.1.26 test on seed 9, the same mines, smelters,
+chemistry, five labs, equipment stock and terrain supplied both designs.
+With one assembler for each of 16 recipes, labs consumed 324 complete sets
+by tick 1,620,000. With 29 assemblers and their associated belts, poles
+and inserters, they consumed 1,819 and earned MP4 at tick 1,445,308.
+Bots built the factory. Only the construction network, power, resource
+patches, equipment, earlier research and bonuses were supplied. Production
+materials and science moved through machines and belts.
+
+These are separate integration checks. No autonomous C9 or native victory
+was measured. Before adoption compare all planned jobs on matched frozen
+copies, including material shortfalls, funded placements, consumption,
+strict progression and simultaneous sustained 6× worlds.
+
 ### Science supply graph candidate (2026-12-14)
 
 [Science supply graph](ops-science-supply-graph.json) adds only
