@@ -11,6 +11,47 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Science construction and survey cost (2026-12-14)
+
+Compare each of these three independent, default-off variants to
+[construction queue](ops-construction-queue.json). Each changes one setting.
+
+- [Science orders](ops-science-order-queue.json) gives an existing production
+  order construction priority when a refused science or lab request still
+  owns a matching reservation. The receipt must name the same request,
+  stage and missing part, with required units equal to held plus missing.
+  `science_order_gaps` records the owners. The largest gap counts toward
+  the shortfall without adding overlapping commitments or increasing stock
+  targets. The queue still checks active loans and working mall cells.
+- [Source retries](ops-science-source-retry.json) links an unchanged science
+  request to the offered plate operation in `awaiting_plate_operation`.
+  Two identical zero-output `needs_extend` failures within 1,800 ticks
+  activate the existing soft retry preference. Progress on the relevant
+  plate, a changed request or absence of a remedy clears the link. The
+  policy can still retry.
+- [Batched consumer demand](ops-queue-batch-demand.json) tests the existing
+  `ops_batch_intermediate_demand` survey on this control. A single read
+  per ingredient measures working consumers' effective speeds at one tick.
+  The two copper-cable checks from the decision 419 workload in
+  `C0-starter-s99615` took 28 single-recipe commands. The catalog regression
+  reproduced both checks in two commands with simulated machine states.
+
+In the December 14 outlets replay (six jobs at `2a8b35ce`, 2,692 menus),
+802 decisions had confirmed supply gaps and reproducible probabilities.
+Mean probability assigned to those parts moved from 16.0% to 41.3%
+(678 higher, 111 equal, 13 lower). There were 1,845 menus without such
+gaps, 26 control mismatches and 19 sensitive to unknown working status.
+In a separate replay, 74 decisions matched the retry conditions. Mean
+probability of repeating the blocked request fell from 35.8% to 5.4%.
+Recorded menus remain fixed. These projections cannot establish delivery,
+research progress or sustained 6× speed.
+
+Use matched seeds and equal tick budgets to measure installed lines, first
+production and lab consumption by pack, native MP4 completion, and later
+victory milestones. Record control-loop time and the number of concurrent
+worlds actually sustaining 360 UPS over the same window. Keep stalled and
+failed runs in the denominator.
+
 ### Balanced science starts (2026-12-14)
 
 [Balanced starts](ops-science-balanced-start.json) adds just
@@ -19,7 +60,10 @@ It is off by default. An unbuilt, eligible row can offer a larger first
 packet alongside one machine. The controller combines the pack demands
 using observed yields and assembler speeds, then scales the whole graph
 to the most constrained lane or 12-machine packet. The selected executor
-still checks the site and full bill. Drafts retain their existing plan.
+still checks the site and full bill. A shared source construction, power
+or foundation verification wait keeps both initial sizes eligible. A
+row-specific refusal preserves the attempted option. An uncommissioned
+draft matching a failed larger request retains its exact size and bill.
 Growing a producing row still requires measured evidence.
 
 In 24 archived C6 terminal projections with an assumed unfinished MP4

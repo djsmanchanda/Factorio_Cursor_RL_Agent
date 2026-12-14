@@ -496,11 +496,11 @@ def _science_project_items(option: Mapping, demand: Mapping, owner: str, project
 
 
 def construction_packets(menu: Mapping, results: list[dict], economics: Mapping, *,
-                         science_project_demand: bool = False) -> dict:
+                         science_project_demand: bool = False, science_order_queue: bool = False) -> dict:
     """Bind evidence to the exact resumable request and optionally pass its goal to existing supply."""
     transactions = economics.get("transactions") or {}
     projects = economics.get("projects") or {}
-    goal_items = set()
+    goal_bills = {}
     # Do not promote older attempts when a newer receipt supersedes their material bill.
     latest = {(_key(r), r.get("need_id")): r for r in results}
     active_receipts = {id(r) for r in material_results(list(latest.values()), transactions)}
@@ -533,9 +533,10 @@ def construction_packets(menu: Mapping, results: list[dict], economics: Mapping,
             bill, basis = tx["missing"], "transaction"
         elif project.get("active") and isinstance(project.get("missing"), Mapping):
             bill, basis = project["missing"], "reservation"
-            if (science_project_demand and result.get("code") == "material_shortage"
+            if ((science_project_demand or science_order_queue) and result.get("code") == "material_shortage"
                     and result.get("need_id") == option["need_id"] and demand is details):
-                goal_items.update(_science_project_items(option, demand, owner, project))
+                for item in _science_project_items(option, demand, owner, project):
+                    goal_bills.setdefault(item, {})[owner] = bill[item]
         elif demand.get("required"):
             available = demand.get("available") or {}
             allocation = demand.get("material_allocation") or {}
@@ -559,10 +560,19 @@ def construction_packets(menu: Mapping, results: list[dict], economics: Mapping,
                 "infrastructure_collision"} else None),
             "ghosts": ghosts,
         }
-    if goal_items:
+    if goal_bills:
         for option in menu["options"]:
-            if option["family"] == "produce" and option["product"] in goal_items:
-                option["features"]["goal_need"] = True
+            if option["family"] != "produce" or option["product"] not in goal_bills:
+                continue
+            features = option["features"]
+            if science_project_demand:
+                features["goal_need"] = True
+            if science_order_queue:
+                # Keep the original network target. Reservations can overlap a
+                # transaction or ghost bill, so do not add their quantities.
+                gaps = goal_bills[option["product"]]
+                features["science_order_gaps"] = gaps
+                features["construction_shortfall"] = max(features.get("construction_shortfall", 0), *gaps.values())
     return packets
 
 
@@ -856,6 +866,38 @@ def _operation_key(operation: str, params: Mapping) -> tuple:
     if operation in POWER_OPERATIONS:
         return operation, (params.get("x"), params.get("y"))
     return operation, params.get("recipe") or params.get("item")
+
+
+def add_science_source_retry_facts(menu, results, tick):
+    """Link repeated science refusals to the still-offered plate operation that can resolve them."""
+    remedies = {(o["product"], consumer): o["option_id"] for o in menu["options"]
+                if o["family"] in {"starter", "foundation", "extend"}
+                for consumer in o["features"].get("needs_extend_for", ())}
+    if not remedies:
+        return
+    attempts, progress = {}, {}
+    for i, result in enumerate(results):
+        family, item = _key(result)
+        if family in PLATE_OPERATIONS and (result.get("ok") or result.get("code") in BUILT):
+            progress[item] = i
+        if family == "scale_production":
+            attempts.setdefault(item, []).append((i, result))
+    for option in menu["options"]:
+        if not option.get("features", {}).get("dedicated_science_line"):
+            continue
+        pair = attempts.get(option["product"], [])[-2:]
+        if len(pair) != 2:
+            continue
+        details = pair[-1][1].get("details") or {}
+        plate, consumer = details.get("extraction"), details.get("target_item")
+        remedy = remedies.get((plate, consumer))
+        if not remedy or progress.get(plate, -1) > pair[0][0]:
+            continue
+        if all(r.get("ok") is False and r.get("code") == "needs_extend" and r.get("product_delta") == 0
+               and r.get("need_id") == option["need_id"] and r.get("params") == option["params"]
+               and r.get("details") == details and type(r.get("tick")) is int and 0 <= tick - r["tick"] < WAIT_EXPIRY
+               for _, r in pair):
+            option["features"].update(unchanged_failure=True, awaiting_plate_operation=remedy)
 
 
 def add_producing_retry_facts(menu: dict, results: list[dict], tick: int) -> None:
@@ -2846,6 +2888,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
             ("ops_construction_queue", settings.ops_construction_queue),
+            ("ops_science_order_queue", settings.ops_science_order_queue),
+            ("ops_science_source_retry", settings.ops_science_source_retry),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
             ("ops_no_hidden_extend_substitution", settings.ops_no_hidden_extend_substitution),
             ("ops_expose_chemical_ladder_rungs", settings.ops_expose_chemical_ladder_rungs),
@@ -3315,7 +3359,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              measurement_only=measurement_only,
                                              incremental_lab_feeds=settings.ops_incremental_lab_feeds,
                                              sequential_packs=settings.ops_dedicated_science_sequential_packs,
-                                             workfront=settings.ops_science_workfront, supply_graph=supply_graph)
+                                             workfront=settings.ops_science_workfront, supply_graph=supply_graph,
+                                             science_rows=science_rows if settings.ops_science_balanced_start else None)
             if (settings.ops_finish_science_provider and objective and not measurement_only
                     and research.get("available") and not research["technology"]["target_completed"]):
                 from orchestrator.science_provider_finish import options as provider_options
@@ -3344,13 +3389,19 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site,
                                mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None)
         add_producing_retry_facts(menu, results, facts["tick"])
+        menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
+        if settings.ops_science_source_retry and science_active:
+            add_science_source_retry_facts(menu, results, facts["tick"])
+        add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
+        live_goal = ((settings.ops_science_project_demand or settings.ops_science_order_queue)
+                     and objective is not None and not measurement_only and research.get("available") is True
+                     and research["technology"]["target_completed"] is False)
+        packets = construction_packets(
+            menu, results, economics,
+            science_project_demand=live_goal and settings.ops_science_project_demand,
+            science_order_queue=live_goal and settings.ops_construction_queue and settings.ops_science_order_queue)
         if settings.ops_construction_queue:
             prioritize_orders(menu, economics, facts.get("recipes"), facts.get("machines"))
-        menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
-        add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})
-        packets = construction_packets(menu, results, economics, science_project_demand=(
-            settings.ops_science_project_demand and objective is not None and not measurement_only
-            and research.get("available") is True and research["technology"]["target_completed"] is False))
         local = {}
         bridge_survey = None
         mall_trace = None

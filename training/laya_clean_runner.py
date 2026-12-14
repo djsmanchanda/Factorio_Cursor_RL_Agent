@@ -162,6 +162,8 @@ class Settings:
     ops_shared_science_feedstocks: bool = False
     ops_supply_construction_ghosts: bool = False
     ops_construction_queue: bool = False
+    ops_science_order_queue: bool = False
+    ops_science_source_retry: bool = False
     # ops-no-hidden-extend: capacity gates refuse with a typed needs_extend instead of
     # building the extraction stage in place of the chosen operation.
     ops_no_hidden_extend_substitution: bool = False

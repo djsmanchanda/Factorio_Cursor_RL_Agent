@@ -101,11 +101,18 @@ def add_balanced_starts(menu, board, facts, rows, graph, results=()):
             continue
         required = demand[item]["required_per_s"] * fraction
         size = math.ceil(required / rates[item] - 1e-9)
-        # A refusal can precede the first recorded row. Keep the exact pending
-        # request selectable so its existing construction bill remains visible.
+        # A pending source is shared by both sizes. A refusal on the actual
+        # row, including a capacity shortfall, binds the original request.
         prior = latest.get(option["need_id"])
-        if prior and (prior.get("ok") or (prior.get("params") or {}).get("machines") != size):
-            continue
+        if prior:
+            code = prior.get("code")
+            source_wait = code in {"science_source_construction", "science_source_power"} or (
+                code == "needs_extend" and (prior.get("details") or {}).get("reason") in {
+                    "foundation_unverified", "foundation_output_unverified", "refinery_cutover_pending"})
+            attempted = prior.get("params") or {}
+            if (prior.get("ok") is not False or attempted.get("item") != item
+                    or (attempted.get("machines") != size and not (source_wait and attempted.get("machines") == 1))):
+                continue
         key = f"op.scale_production.dedicated.{item}.{size}"
         if size <= 1 or key in existing:
             continue

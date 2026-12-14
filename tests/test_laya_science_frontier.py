@@ -218,3 +218,88 @@ def test_balanced_start_sizes_the_whole_graph_and_keeps_the_fallback(factory):
                        code="material_shortage", params={"item": PURPLE, "machines": attempted})
         add_balanced_starts(resumed, board, f.facts, {}, graph, [receipt])
         assert {o["params"]["machines"] for o in resumed["options"] if o["product"] == PURPLE} == {1, attempted}
+    for code, reason, sizes in (
+        ("science_source_construction", None, {1, 3}),
+        ("science_source_power", None, {1, 3}),
+        ("needs_extend", "foundation_unverified", {1, 3}),
+        ("needs_extend", "foundation_plate_capacity", {1}),
+        ("dedicated_science_site_wait", None, {1}),
+    ):
+        resumed = deepcopy(single)
+        prior = dict(receipt, params={"item": PURPLE, "machines": 1}, code=code, details={"reason": reason})
+        add_balanced_starts(resumed, board, f.facts, {}, graph, [prior])
+        assert {o["params"]["machines"] for o in resumed["options"] if o["product"] == PURPLE} == sizes
+
+
+def test_balanced_pack_draft_preserves_its_funding_and_retry_identity(factory):
+    from training.laya_ops_runner import apply_site_retry_facts, construction_packets
+
+    owner = f"dedicated_science_{PURPLE}_0"
+    need = f"science-line:{PURPLE}"
+    key = f"op.scale_production.dedicated.{PURPLE}.2"
+    params = dict(item=PURPLE, machines=2, stock_target=1)
+    refusal = dict(operation="scale_production", option_id=key, params=params, need_id=need,
+                   code="material_shortage", tick=4100, ok=False, stock_at={"fast-inserter": 1},
+                   details=dict(stage=owner, required={"fast-inserter": 4}, available={"fast-inserter": 1}))
+    history = [refusal, {"operation": "wait", "tick": 4110, "ok": True}]
+
+    def project(rows):
+        return dedicated_science_options(
+            {"options": []}, {"targets": {PURPLE: .1}}, factory.facts, history, None,
+            measurement_only=False, incremental_lab_feeds=True, supply_graph={PURPLE: ("rail",)}, science_rows=rows)
+
+    menu = project({PURPLE: {"planned": 2, "acknowledged": ()}})
+    assert menu["needs"] == [{"need_id": need, "condition": "available", "options": [key]}]
+    assert menu["options"][0]["params"] == params
+    apply_site_retry_facts(menu, history, 4200, {"fast-inserter": 1}, {})
+    assert menu["options"][0]["features"]["unchanged_failure"]
+    packet = construction_packets(menu, history, {})[key]
+    assert packet["owner"] == owner and packet["unreserved_bill"] == {"fast-inserter": 3}
+    ready = {owner: {"active": True, "missing": {}}}
+    assert construction_packets(menu, history, {"projects": ready})[key]["unreserved_bill"] == {}
+    for stale in (None, {}, {PURPLE: {"planned": 3}}):
+        fallback = project(stale)
+        assert fallback["options"][0]["params"]["machines"] == 1
+        assert next(iter(construction_packets(fallback, history, {}).values()))["owner"] is None
+
+
+def test_repeated_science_source_refusal_needs_a_current_matching_remedy():
+    """Outlets C0-requests-s99615, decisions 160-162. The iron foundation was still missing."""
+    from training.laya_clean_runner import ROOT, Settings
+    from training.laya_ops_runner import WAIT_EXPIRY, add_science_source_retry_facts
+    from training.laya_variants import apply, load_variant
+
+    variants = ROOT / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(variants / "ops-construction-queue.json"))
+    assert apply(load_variant(variants / "ops-science-source-retry.json")) == (
+        replace(control, ops_science_source_retry=True), policy, runtime)
+    assert not Settings().ops_science_source_retry
+
+    params = dict(item=RED, machines=1, stock_target=1)
+    key = f"science-line:{RED}"
+    previous = dict(operation="scale_production", need_id=key, params=params, ok=False, tick=327081,
+                    code="needs_extend", product_delta=0, details=dict(extraction="iron-plate",
+                    target_item="iron-gear-wheel", consumer="iron-gear-wheel", reason="foundation_unverified"))
+    last = dict(previous, tick=327354)
+    foundation = dict(option_id="op.foundation.iron-plate", family="foundation", product="iron-plate",
+                      params={"recipe": "iron-plate"}, features={"needs_extend_for": ["iron-gear-wheel"]})
+
+    def retry(results, tick=327605, remedies=(foundation,)):
+        science = dict(family="scale_production", need_id=key, params=params, product=RED,
+                       features={"dedicated_science_line": True})
+        menu = {"options": [science, *remedies]}
+        add_science_source_retry_facts(menu, results, tick)
+        assert menu["options"][0] is science
+        return science["features"].get("awaiting_plate_operation")
+
+    pair = [previous, last]
+    # An unrelated production confirmation cannot prove that the foundation changed.
+    unrelated = dict(operation="produce", params={"item": "inserter"}, ok=True, code="producing")
+    assert retry([*pair, unrelated]) == foundation["option_id"]
+    assert not retry([last])
+    assert not retry(pair, remedies=())
+    assert not retry(pair, tick=previous["tick"] + WAIT_EXPIRY)
+    assert not retry([previous, dict(last, product_delta=1)])
+    assert not retry([previous, dict(last, params=dict(params, machines=2))])
+    assert not retry([previous, dict(last, details=dict(last["details"], reason="foundation_plate_capacity"))])
+    assert not retry([*pair, dict(operation="foundation", params=foundation["params"], ok=True)])
