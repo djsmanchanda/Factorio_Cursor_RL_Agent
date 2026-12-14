@@ -11,6 +11,39 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### First steel and the plastic supply chain (2026-12-14)
+
+Run the following default-off experiments in sequence. Each adds one
+setting to its predecessor.
+
+1. [Steel priority](ops-steel-seed-priority.json) builds on
+   [science orders](ops-science-order-queue.json). When the only missing
+   part for a new steel line is its provider chest, check whether an
+   undispatched duplicate mall cell holds it. Verify a standing producer,
+   paired chests and transferable output. Move that cell to the back of
+   its priority class only if the projected allocation funds the entire
+   line and costs exactly that one chest. The cell keeps its site, recipe,
+   first craft and outstanding order. Normal stock, construction
+   and placement checks still apply.
+2. [Direct mining](ops-steel-seed-direct-mining.json) adds a preference
+   for the existing drill and two-furnace layout over a passing belt of
+   iron plates. Survey up to 32 starts and check both pole positions per
+   unique footprint. Keep the belt option if the site is blocked or the
+   extra equipment is committed elsewhere. Reuse saved sites unchanged.
+3. [Finite mall batches](ops-steel-seed-finite.json) adds
+   `ops_dedicated_mall_batch`. A dedicated belt assembler can coexist
+   with a finite logistics request for the same item. If a separate
+   mall cell is still waiting for an outlet chest, the existing loan
+   allocator can fill that order from an eligible temporary cell.
+   This leaves the dedicated belt and the queued placement alone.
+
+Test actual steel delivery, plastic production, replacement chests and
+the deferred cell's resumption. Compare science output and consumption
+at equal game ticks too. A faster steel opening can delay red science.
+Use fresh frozen disposable runners. Keep scripted supply requests
+separate from autonomous decisions and rate proxies separate from earned
+checkpoints.
+
 ### Science construction and survey cost (2026-12-14)
 
 Compare each of these three independent, default-off variants to
