@@ -93,3 +93,58 @@ def test_unverified_or_closed_allocation_never_marks_a_supply_offer(change):
     original = deepcopy(menu)
     construction_packets(menu, [REFUSAL], {"projects": projects}, science_project_demand=True)
     assert menu == original
+
+
+def test_unplaced_science_order_competes_with_a_blocked_mall_handoff():
+    """C0-control-s99615, receipt at 354871 and selection at 362521, outlets-6."""
+    from orchestrator.laya_knowledge import load_guideline_context
+    from training.laya_guided_policy import GuidedPolicy, load_preferences
+    from training.laya_ops_runner import prioritize_orders
+
+    variants = ROOT / "docs/rl/laya_variants"
+    control, kwargs, runtime = apply(load_variant(variants / "ops-construction-queue.json"))
+    assert apply(load_variant(variants / "ops-science-order-queue.json")) == (
+        replace(control, ops_science_order_queue=True), kwargs, runtime)
+    assert not Settings().ops_science_order_queue
+    owner = "dedicated_science_iron-gear-wheel_0"
+    parts = {"assembling-machine-1": 1, "fast-inserter": 2, POLE: 2, "transport-belt": 100}
+    project = dict(active=True, state="supply_wait", required={**parts, BELT: 2},
+                   reserved=parts, missing={BELT: 2})
+    params = dict(item=PACK, machines=1, stock_target=1)
+    receipt = dict(operation="scale_production", params=params, ok=False, code="material_shortage",
+                   need_id=f"science-line:{PACK}", tick=354871,
+                   details=dict(stage=owner, available={"transport-belt": 235}, required={BELT: 2}))
+    state = load_guideline_context(ROOT, ["mission.decide", "mission.construction_queue"],
+                                   catalog=control.catalog, max_rules=32)
+    policy = GuidedPolicy(7, preferences=load_preferences(ROOT / control.catalog))
+
+    def project_menu(enabled, order=project, refusal=receipt, loans=()):
+        def offer(item, target, **features):
+            return dict(option_id=f"op.produce.{item}", family="produce", product=item, need_id=f"stock:{item}",
+                        params=dict(item=item, stock_target=target), features=features)
+
+        belt = offer(BELT, 2, shortage=2, goal_need=False)
+        plastic = offer("plastic-bar", 1, blocker_unchanged=True, repeat_without_output=True, goal_need=True,
+                        prerequisite_for=["produce:passive-provider-chest"])
+        chest = offer("passive-provider-chest", 3, goal_need=True, shortage=1)
+        menu = dedicated_science_options(
+            {"options": [belt, plastic, chest]}, {"targets": {PACK: 1}}, {"enabled_recipes": {PACK: True}},
+            [refusal], None, measurement_only=False)
+        economics = dict(projects={owner: order}, loans=loans)
+        construction_packets(menu, [refusal], economics, science_order_queue=enabled)
+        prioritize_orders(menu, economics)
+        assert belt["params"] == {"item": BELT, "stock_target": 2}
+        probabilities = {r["option_id"]: r["probability"] for r in policy.distribution(state, menu)}
+        return belt["features"], probabilities[belt["option_id"]], probabilities[plastic["option_id"]]
+
+    features, before, competing = project_menu(False)
+    assert "queue_priority" not in features and before < competing
+    features, after, competing = project_menu(True)
+    assert features["science_order_gaps"] == {owner: 2}
+    assert features["queue_priority"] == "construction" and after > competing > 0
+    for order in [dict(project, missing={}), dict(project, active=False), dict(project, reserved={BELT: 1})]:
+        assert "queue_priority" not in project_menu(True, order)[0]
+    assert "queue_priority" not in project_menu(True, refusal=dict(receipt, details=dict(stage=owner)))[0]
+    loan = dict(making=BELT, step_recipe=BELT, current_recipe=BELT, machine_status="working",
+                production_target=2, step_target=2, step_required_crafts=2, step_completed_crafts=0)
+    assert project_menu(True, loans=[loan])[0]["queue_priority"] == "in_progress"

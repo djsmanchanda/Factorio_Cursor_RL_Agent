@@ -1511,3 +1511,13 @@ MP4 at tick 1,445,308. Twelve concurrent unpaced replicas each consumed
 235 sets by tick 360,000. No autonomous victory or live 6× claim.
 134 focused and two native tests passed. Fast gate 939 passed, one skipped.
 Use a fresh disposable runner for the variant. No deployment or restart.
+
+## 2026-12-14 22:47 IST — science funding, retries and survey cost
+
+Preserved larger science drafts and batched paired mall reads. Separate
+opt-in queue and retry experiments moved mean missing-part probability
+from 16.0% to 41.3% on 802 replayed menus and repeated source requests
+from 35.8% to 5.4% on 74. The independent demand survey trial used two
+commands for 28 catalog reads in mocked Lua. Focused 536 passed, fast 939
+passed and one skipped. Fresh frozen disposable runners are needed for
+progression and simultaneous 6× evidence. No deployment or restart.

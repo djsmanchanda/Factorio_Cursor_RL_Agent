@@ -412,7 +412,7 @@ def _incremental_lab_packs(observation, results):
 
 def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
                               incremental_lab_feeds=False, sequential_packs=False, workfront=False,
-                              supply_graph=None):
+                              supply_graph=None, science_rows=None):
     """Expose unfinished pack chains without displacing unrelated construction choices.
 
     ``sequential_packs`` opens only the first unfinished pack in ``SCIENCE_PACKS`` order,
@@ -492,17 +492,20 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
                 candidates.append(item)
     for item in candidates:
         capacity = scale.get(item, {})
+        previous = latest.get(item, {})
         params = {"item": item, "machines": 1, "stock_target": 1, **capacity.get("params", {})}
         if item == repair:
-            last = latest.get(item, {})
-            params["machines"] = (last.get("details") or {}).get("machines", 1)
+            params["machines"] = (previous.get("details") or {}).get("machines", 1)
         if incremental_lab_feeds and item not in commissioned:
-            # The lab option needs a verified outlet. Finish the first row
-            # before a larger capacity request can start a pending extension.
+            # Finish the first row before requesting growth. A balanced draft
+            # already owns its full footprint, even before funding or ACK.
             params["machines"] = 1
+            planned = ((science_rows or {}).get(item) or {}).get("planned")
+            if (supply_graph and type(planned) is int and planned > 1 and previous.get("ok") is False
+                    and previous.get("params") == {**params, "machines": planned}):
+                params["machines"] = planned
         key = f"science-line:{item}"
         name = f"op.scale_production.dedicated.{item}.{params['machines']}"
-        previous = latest.get(item, {})
         details = previous.get("details") or {}
         flow = details.get("flow")
         kept.append({"option_id": name, "family": "scale_production", "product": item,
