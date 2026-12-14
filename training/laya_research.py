@@ -411,7 +411,8 @@ def _incremental_lab_packs(observation, results):
 
 
 def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
-                              incremental_lab_feeds=False, sequential_packs=False, workfront=False):
+                              incremental_lab_feeds=False, sequential_packs=False, workfront=False,
+                              supply_graph=None):
     """Expose unfinished pack chains without displacing unrelated construction choices.
 
     ``sequential_packs`` opens only the first unfinished pack in ``SCIENCE_PACKS`` order,
@@ -455,7 +456,11 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     if not targets or (not incremental_lab_feeds and (set(targets) - set(eligible) or remaining)):
         kept = [o for o in kept if o["family"] != "research_labs"]
     ids_needed = set()
-    if active and workfront:
+    if remaining and supply_graph:
+        # Each pack can advance its own physical suppliers. No pack receipt
+        # can close a sibling chain or prevent its resumption.
+        candidates = remaining
+    elif active and workfront:
         # Keep both resumptions reachable, even if the newer one changes state.
         # Never fan out from a blocked shared precursor, bill or unknown readback.
         candidates = [p for p in remaining if p in latest]

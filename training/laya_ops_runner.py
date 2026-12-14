@@ -2046,6 +2046,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     refinery_outputs: Mapping | None = None,
                     starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
+                    dedicated_products: frozenset[str] | set[str] = frozenset(),
                     construction_networks: Mapping | None = None, construction_queue: bool = False,
                     imported_mall_observed: bool = False,
                     compact_mall_retry_available: Callable[[Mapping], bool] | None = None,
@@ -2353,6 +2354,11 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                        if not tx.get("error") and tx.get("target_item") and "packets_pending" in tx}
     for need in board["needs"]:
         item = need["item"]
+        if item in dedicated_products:
+            # Only the synthetic standing-capability request belongs to the
+            # science row. Keep all actual bills, ghosts and named prerequisites
+            # above, including their original finite quantities.
+            continue
         # Built but starved of a fluid, or its packets not all released: capability is still missing upstream
         # (cohort 7: plastic machines stood, petroleum never arrived, and the menu went wait-only).
         starved = need["condition"] == "input_starved" and (
@@ -3209,6 +3215,18 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         # need hardware. Keep that supply path open throughout commissioning.
         pending_foundation = any(row.get("installation", {}).get("pending")
                                  for row in (refinery_outputs or {}).values())
+        supply_graph = {}
+        dedicated_products = set()
+        science_active = (settings.ops_dedicated_science_lines and objective and support_board
+                          and not measurement_only and objective.state.get("available")
+                          and research.get("available") and not research["technology"]["target_completed"])
+        route_science = settings.ops_science_supply_graph and phase["phase_id"] in {"S1", "R1"}
+        science_rows = (session.science_row_census() if science_active and
+                        (route_science or settings.ops_science_rate_frontier) else None)
+        if science_active and route_science:
+            from training.laya_science_frontier import science_only_products, science_supply_graph
+            supply_graph = science_supply_graph(support_board, facts, science_rows, objective.state)
+            dedicated_products = science_only_products(supply_graph, economics)
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -3222,6 +3240,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               refinery_outputs=refinery_outputs,
                                               starter_retirements=retirements,
                                               research_supply_requests=supply_requests,
+                                              dedicated_products=dedicated_products,
                                               construction_networks=(facts.get("networks")
                                                   if settings.ops_supply_construction_ghosts or pending_foundation
                                                   or settings.ops_construction_queue else None),
@@ -3294,7 +3313,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              measurement_only=measurement_only,
                                              incremental_lab_feeds=settings.ops_incremental_lab_feeds,
                                              sequential_packs=settings.ops_dedicated_science_sequential_packs,
-                                             workfront=settings.ops_science_workfront)
+                                             workfront=settings.ops_science_workfront, supply_graph=supply_graph)
             if (settings.ops_finish_science_provider and objective and not measurement_only
                     and research.get("available") and not research["technology"]["target_completed"]):
                 from orchestrator.science_provider_finish import options as provider_options
@@ -3309,12 +3328,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             if science_capacity_ready:
                 add_dedicated_input_capacity(menu, support_board, facts, prior_facts, owned_science,
                                              require_working=research.get("owned_labs", {}).get("state") != "ready")
-            if (settings.ops_science_rate_frontier and objective and support_board and not measurement_only
-                    and objective.state.get("available") and research.get("available")
-                    and not research["technology"]["target_completed"]):
+            if settings.ops_science_rate_frontier and science_active:
                 from training.laya_science_frontier import add_rate_frontier
-                add_rate_frontier(menu, support_board, facts, prior_facts, session.science_row_census(),
-                                  objective.state)
+                add_rate_frontier(menu, support_board, facts, prior_facts, science_rows,
+                                  objective.state, supply_graph=supply_graph)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)

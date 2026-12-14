@@ -178,6 +178,8 @@ class Settings:
     ops_science_route_focus: bool = False
     ops_science_repair_budget: bool = False
     ops_science_rate_frontier: bool = False
+    # Route pack demand to belt-fed assembly while keeping construction stock separate.
+    ops_science_supply_graph: bool = False
     ops_science_belt_budget: bool = False
     ops_mall_outlet_clearance: bool = False
     ops_mall_donor_gate: bool = False

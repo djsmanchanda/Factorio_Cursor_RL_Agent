@@ -11,6 +11,44 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Science supply graph candidate (2026-12-14)
+
+[Science supply graph](ops-science-supply-graph.json) adds only
+`ops_science_supply_graph` to [rate frontier](ops-science-rate-frontier.json).
+This is an opt-in research experiment for S1 and R1. A fresh, unfinished
+research sample, matching pack set and readable episode census allow the
+runner to trace enabled assembler recipes back to physical feedstocks.
+An incomplete graph keeps the previous behavior.
+
+All unfinished pack chains can compete even after a sibling fails. Before
+the first pack, Laya can also choose independent intermediate rows with
+feedstock inputs or observed crafts on acknowledged supplier machines.
+Pending rows can be reconciled. Capacity growth still needs measured
+shortfall and advancing counters. A shared ingredient appears once.
+The construction mall retains orders for real bills, active projects,
+loans and prerequisites. Science-only demand no longer creates a standing
+mall request for an assembler product that needs a belt-fed row.
+
+On 24 archived C6 end states from `mp4-frontier-24-20261212`, a controlled
+menu replay assumed an unfinished MP4 request and reused science receipts.
+The policy could select the purple pack row on 24/24 projections, up from
+0/24. This counts offers. No subsequent choices or outcomes were replayed.
+
+The [native fixture](../../../tests/fixtures/science_supply.lua) gives a
+separate test force seven feedstocks, prerequisite research and bonuses,
+power, construction parts, robots and a lab. It moves counted outputs
+between row endpoints and into the lab. The short test checks native
+crafts and lab use across 16 bot-built rows. In an extended local 2.1.26
+fixture, native MP4 research finished at tick 6,562,676 with 1,819 of each
+pack consumed. This isolates assembly and research from exploration,
+material acquisition, inter-row routing and autonomous construction order.
+
+For adoption, freeze matched disposable copies of earned C6 and fresh
+starts separately. Compare funded packets, distinct products delivered,
+the first complete set consumed, useful research units per game minute,
+strict milestones and native victory over the common window. Include
+stalls and failures. Keep the same runner speed and host admission policy.
+
 ### Construction queue candidate (2026-12-12)
 
 [Construction queue](ops-construction-queue.json) adds only

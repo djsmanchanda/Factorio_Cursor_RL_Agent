@@ -1,5 +1,6 @@
 # Path: tests/test_laya_science_frontier.py | Purpose: Check pack-independent commissioning and capacity derived from actual dedicated hardware.
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from orchestrator.dedicated_science import science_row_census
 from training.laya_factory_status import compile_status
 from training.laya_research import SCIENCE_PACKS, dedicated_science_options
-from training.laya_science_frontier import add_rate_frontier
+from training.laya_science_frontier import add_rate_frontier, science_only_products, science_supply_graph
 
 pytestmark = pytest.mark.training
 RED, GREEN, BLUE, PURPLE = SCIENCE_PACKS
@@ -110,3 +111,64 @@ def test_foreign_sidecar_cannot_authorize_commissioning(tmp_path, factory):
     path.write_text('{"episode_id":"other","version":2,"rows":{}}')
     factory.rows = science_row_census(session)
     assert factory.rows is None and not options(factory)
+
+
+def test_supply_graph_opens_independent_work_before_first_pack(factory):
+    from training.laya_clean_runner import ROOT, Settings
+    from training.laya_variants import apply, load_variant
+
+    variants = ROOT / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(variants / "ops-science-rate-frontier.json"))
+    assert apply(load_variant(variants / "ops-science-supply-graph.json")) == (
+        replace(control, ops_science_supply_graph=True), policy, runtime)
+    assert not Settings().ops_science_supply_graph
+
+    f = factory
+    recipes = f.facts["recipe_observations"]
+    recipes[RED] = recipe(RED, 1, 5, **{"copper-plate": 1})
+    recipes[GREEN] = recipe(GREEN, 1, 6, **{"iron-plate": 1})
+    recipes["iron-stick"] = recipe("iron-stick", 2, .5, **{"iron-plate": 1})
+    recipes["copper-cable"] = recipe("copper-cable", 2, .5, **{"copper-plate": 1})
+    f.state["previous"]["packs"] = dict.fromkeys(SCIENCE_PACKS, 1)
+    board = compile_status(f.facts, f.targets)
+    graph = science_supply_graph(board, f.facts, {}, f.state)
+    history = [dict(operation="scale_production", params={"item": RED}, need_id=f"science-line:{RED}",
+                    ok=False, code="material_shortage")]
+    menu = dedicated_science_options({"options": []}, board, f.facts, history, None, measurement_only=False,
+                                     sequential_packs=True, incremental_lab_feeds=True, supply_graph=graph)
+    for _ in range(2):
+        add_rate_frontier(menu, board, f.facts, None, {}, f.state, supply_graph=graph)
+    offers = {o["product"]: o for o in menu["options"]}
+    assert set(offers) == {*SCIENCE_PACKS, "iron-stick", "copper-cable"}
+    assert offers["copper-cable"]["features"]["prerequisite_for"] == [BLUE, PURPLE]
+    assert len(menu["options"]) == len(menu["needs"]) == len(offers)
+    # The survey contains a rail machine, but that mall copy cannot unlock the assembly chain.
+    assert all(o["params"]["machines"] == 1 for o in offers.values())
+    history[0].update(ok=True, code="producing", details={"crafts": 1})
+    resumed = dedicated_science_options({"options": []}, board, f.facts, history, None,
+                                        measurement_only=False, supply_graph=graph)
+    assert {o["product"] for o in resumed["options"]} == {GREEN, BLUE, PURPLE}
+    assert not science_supply_graph(board, f.facts, None, f.state)
+    assert not science_supply_graph(board, {**f.facts, "tick": 4201}, {}, f.state)
+    recipes["iron-stick"]["enabled"] = False
+    assert not science_supply_graph(board, f.facts, {}, f.state)
+
+
+def test_science_only_demand_cannot_erase_real_construction_or_loan():
+    from training.laya_ops_runner import compile_options
+
+    graph = {"rail": (), "electric-furnace": (), "productivity-module": (), "inserter": ()}
+    economics = {"projects": {"open": {"target_item": "electric-furnace"}},
+                 "loans": [{"making": "productivity-module"}]}
+    assert not science_only_products(graph, {**economics, "loans": None})
+    board = {"targets": {PURPLE: .25}, "needs": [
+        {"item": i, "condition": "unbuilt", "goal_required_per_s": 1} for i in graph]}
+    history = [dict(operation="mall_slot", params={"item": "iron-gear-wheel"}, ok=True),
+               dict(operation="scale_production", params={"item": PURPLE}, ok=False,
+                    code="material_shortage", stock_at={"inserter": 1},
+                    details={"required": {"inserter": 4}, "available": {"inserter": 1}})]
+    menu = compile_options(board, history, enabled_recipes=dict.fromkeys(graph, True),
+                           stock={"inserter": 1}, dedicated_products=science_only_products(graph, economics))
+    offers = {o["product"]: o["params"] for o in menu["options"] if o["family"] == "produce"}
+    assert set(offers) == {"electric-furnace", "productivity-module", "inserter"}
+    assert offers["inserter"] == {"item": "inserter", "stock_target": 4}

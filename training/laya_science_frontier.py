@@ -19,6 +19,50 @@ def _assemblers(facts):
             yield item, spec
 
 
+def science_supply_graph(board, facts, rows, state):
+    """Return the assembler dependencies of the current science mission, or no override.
+
+    A valid empty episode census permits a first build. An unreadable census
+    cannot establish ownership. Feedstocks have a separate physical builder.
+    """
+    sample = state.get("previous") or {}
+    targets = board.get("targets") or {}
+    if (rows is None or not targets or not targets.keys() <= set(SCIENCE_PACKS)
+            or not state.get("available") or sample.get("completed") is not False
+            or type(facts.get("tick")) is not int or sample.get("tick") != facts["tick"]
+            or (facts.get("surface"), facts.get("force")) != ("nauvis", "player")
+            or not facts.get("mods") or sample.get("mods") != facts["mods"]
+            or set(sample.get("packs") or {}) != targets.keys()):
+        return {}
+    recipes = dict(_assemblers(facts))
+    graph = {}
+
+    def visit(item, path):
+        if item in graph or item in FEEDSTOCKS:
+            return True
+        if item in path or item not in recipes:
+            return False
+        parts = tuple(p["name"] for p in recipes[item]["ingredients"])
+        if not all(visit(part, path | {item}) for part in parts):
+            return False
+        graph[item] = parts
+        return True
+
+    return graph if all(visit(pack, set()) for pack in targets) else {}
+
+
+def science_only_products(graph, economics):
+    """Preserve existing mall work even when its product is also a science input."""
+    projects, loans = economics.get("projects"), economics.get("loans")
+    if not graph or projects is None or loans is None:
+        return set()
+    committed = {p.get("target_item") for p in projects.values()}
+    for project in projects.values():
+        committed.update(project.get("missing") or {})
+    committed.update(loan.get("making") for loan in loans)
+    return graph.keys() - committed
+
+
 def _installed(rows, facts):
     """Join exact acknowledged recipe, tier and location. Ghosts and mall copies cannot contribute."""
     observed = defaultdict(list)
@@ -46,7 +90,7 @@ def _working_pair(before, after):
             and 0 <= before["products_finished"] < after["products_finished"])
 
 
-def add_rate_frontier(menu, board, facts, prior, rows, state):
+def add_rate_frontier(menu, board, facts, prior, rows, state, *, supply_graph=None):
     """Let a later pack's first ingredients compete with the sequential pack operation.
 
     Once built, only add capacity to rows demonstrably crafting below the required
@@ -54,7 +98,7 @@ def add_rate_frontier(menu, board, facts, prior, rows, state):
     """
     tick = facts.get("tick")
     sample = state.get("previous") or {}
-    if (not rows or not state.get("available") or sample.get("completed") is not False
+    if (rows is None or not (rows or supply_graph) or not state.get("available") or sample.get("completed") is not False
             or type(tick) is not int or sample.get("tick") != tick
             or (facts.get("surface"), facts.get("force")) != ("nauvis", "player")
             or sample.get("mods") != facts.get("mods")):
@@ -63,7 +107,7 @@ def add_rate_frontier(menu, board, facts, prior, rows, state):
     current = _installed(rows, facts)
     producing = {item for item, machines in current.items()
                  if all(type(m.get("products_finished")) is int and m["products_finished"] > 0 for m in machines)}
-    if not producing.intersection(targets, SCIENCE_PACKS):
+    if not supply_graph and not producing.intersection(targets, SCIENCE_PACKS):
         return
 
     recipes = dict(_assemblers(facts))
@@ -89,7 +133,13 @@ def add_rate_frontier(menu, board, facts, prior, rows, state):
         if item in SCIENCE_PACKS or item not in recipes or key in existing or not served[item] or required <= 0:
             continue
         if item not in producing:
-            if not direct[item]:
+            if supply_graph:
+                # Offer the next independent assembly step of each branch. A
+                # draft still needs reconciliation even if an input went dry.
+                if item not in supply_graph or (item not in rows and
+                        any(p not in FEEDSTOCKS and p not in producing for p in supply_graph[item])):
+                    continue
+            elif not direct[item]:
                 continue
             count = rows.get(item, {}).get("planned", 1)
             capacity = None if item in rows else 0.0

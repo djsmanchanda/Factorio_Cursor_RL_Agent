@@ -2,7 +2,10 @@
 import copy
 import json
 import math
+import os
 from pathlib import Path
+import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -140,6 +143,62 @@ def test_four_pack_closure_real_routes_and_straight_trunks(monkeypatch, graph):
         "copper-cable",
         "electronic-circuit",
     } <= built
+
+
+@pytest.mark.integration
+@pytest.mark.lua
+@pytest.mark.skipif(shutil.which("factorio") is None, reason="needs Factorio 2.1 with Space Age")
+def test_bots_build_science_graph_and_lab_consumes_all_packs(tmp_path, graph):
+    """Prepared feedstocks and counted transfers isolate assembly from inter-row routing."""
+    from training.laya_factory_status import compile_status
+    from training.laya_research import SCIENCE_PACKS, dedicated_science_options
+    from training.laya_science_frontier import science_supply_graph
+
+    recipes, inputs, _ = graph
+    # Adapt the deterministic catalog fixture to the observation format.
+    catalog = {name: {**recipes[name], "machine_speeds": {"assembling-machine-1": .5},
+                      "products": [dict(p, probability=1) for p in recipes[name]["products"]]}
+               for name in inputs}
+    packs = dict.fromkeys(SCIENCE_PACKS, 1)
+    facts = dict(tick=0, mods={"base": "2.1"}, surface="nauvis", force="player", recipe_observations=catalog)
+    state = dict(available=True, previous=dict(tick=0, mods=facts["mods"], completed=False, packs=packs))
+    board = compile_status(facts, dict.fromkeys(packs, .25))
+    supply = science_supply_graph(board, facts, {}, state)
+    menu = dedicated_science_options({"options": []}, board, facts, [], None, measurement_only=False,
+                                     sequential_packs=True, incremental_lab_feeds=True, supply_graph=supply)
+    assert {o["product"] for o in menu["options"]} == set(packs)
+    rows = []
+    raw = set()
+    for index, item in enumerate(supply):
+        origin = (-23 + 14 * (index % 4), -27 + 15 * (index // 4))
+        plan, outlets, feeds = science._row_layout(item, origin, 0, 1, set())
+        validate_build_plan(plan)
+        raw.update(feeds.keys() - supply.keys())
+        rows.append(dict(item=item, origin=origin, actions=list(actions(plan)), feeds=feeds, output=outlets[item][:2]))
+    assert raw == {"iron-plate", "copper-plate", "steel-plate", "stone", "stone-brick", "plastic-bar", "sulfur"}
+    assert len(rows) == 16
+
+    package = tmp_path / "mods" / "science_fixture_1.0.0"
+    package.mkdir(parents=True)
+    config = tmp_path / "config.ini"
+    data = os.environ.get("FACTORIO_READ_DATA", "__PATH__system-read-data__")
+    config.write_text(f"[path]\nread-data={data}\nwrite-data={tmp_path}\n[other]\nupdate-runner-threads-count=1\n")
+    (package / "info.json").write_text(json.dumps(dict(name="science_fixture", title="Science fixture",
+        author="test", version="1.0.0", factorio_version="2.1", dependencies=["space-age"])))
+    mods = ("base", "space-age", "quality", "elevated-rails", "science_fixture")
+    (package.parent / "mod-list.json").write_text(json.dumps({"mods": [dict(name=m, enabled=True) for m in mods]}))
+    spec = json.dumps(dict(rows=rows, packs=packs, raw=dict.fromkeys(sorted(raw), True)))
+    (package / "control.lua").write_text(f"local design=helpers.json_to_table([=[{spec}]=])\n" +
+                                        (CATALOG.parent / "science_supply.lua").read_text())
+    base = ["factorio", "--config", str(config), "--mod-directory", str(package.parent)]
+    save = str(tmp_path / "fixture.zip")
+    for args in (["--create", save, "--map-gen-seed", "9"], ["--benchmark", save, "--benchmark-ticks", "72001"]):
+        run = subprocess.run(base + args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+        assert run.returncode == 0, run.stdout[-3000:]
+    result = json.loads(run.stdout.split("SCIENCE 72000 ")[1].splitlines()[0])
+    assert result["ghosts"] == 0 and result["progress"] > 0
+    assert set(result["produced"]) == set(supply) and min(result["produced"].values()) > 0
+    assert set(result["consumed"]) == set(packs) and min(result["consumed"].values()) > 0
 
 
 @pytest.mark.parametrize("item", ["iron-gear-wheel", "electronic-circuit", "copper-cable"])
