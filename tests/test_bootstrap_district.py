@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -110,6 +111,31 @@ def test_lifecycle_persists_full_footprint_and_releases_after_output(
     assert state.replacement_actions[-1]["entity"] == "passive-provider-chest"
     assert not list(Draft7Validator(SCHEMA).iter_errors(payload))
     assert ledger.load("iron-plate") == state
+
+
+@pytest.mark.integration
+def test_concurrent_district_readers_see_replacements_and_keep_their_own_claims(tmp_path):
+    writer, state = _provisioned(tmp_path)
+    reader = _ledger(tmp_path)
+    first = reader.planned_placement_tiles()
+    assert (10, 10) in first["iron-plate"]
+    first["iron-plate"].clear()
+    assert (10, 10) in writer.planned_placement_tiles()["iron-plate"]
+    path = writer._path(state.recipe)
+    before = path.stat()
+    data = json.loads(path.read_text())
+    data["transport_actions"][0]["position"]["x"] = 99.5
+    replacement = path.with_suffix(".tmp")
+    replacement.write_text(json.dumps(data, separators=(",", ":"), sort_keys=True) + "\n")
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(path)
+    assert path.stat().st_size == before.st_size
+    assert (99, 10) in reader.planned_placement_tiles()["iron-plate"]
+    reader.force = "another-force"
+    with pytest.raises(BootstrapLifecycleError, match="scope"):
+        reader.planned_placement_tiles()
+    path.unlink()
+    assert not reader.planned_placement_tiles()
 
 
 def test_retiring_state_persists_exact_teardown_and_retained_provider(

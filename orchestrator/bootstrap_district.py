@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -335,6 +336,24 @@ def _refinery_expansion_envelope_tiles(state: BootstrapDistrictState) -> set[Til
     return planned_footprint_tiles(envelope)
 
 
+@lru_cache(maxsize=8)
+def _placement_claim(encoded: str) -> tuple[tuple[str, ...], str, frozenset[Tile] | None]:
+    """Reuse only the immutable geometry of an identical validated ledger entry."""
+    from orchestrator.extraction_transport import planned_footprint_tiles
+
+    state = BootstrapDistrictState.from_json(encoded)
+    scope = state.episode_id, state.surface, state.force, state.bootstrap_profile
+    if not state.replacement_actions:
+        return scope, state.recipe, None
+    tiles = planned_footprint_tiles({"phases": [{
+        "actions": state.replacement_actions + state.transport_actions,
+    }]})
+    tiles.update(state.reservations.get("refinery_growth", ()))
+    tiles.update(state.reservations.get("transport_service", ()))
+    tiles.update(_refinery_expansion_envelope_tiles(state))
+    return scope, state.recipe, frozenset(tiles)
+
+
 class BootstrapDistrictLedger:
     """Episode-scoped state store for iron, copper, and stone bootstrap districts."""
 
@@ -392,19 +411,17 @@ class BootstrapDistrictLedger:
 
     def planned_placement_tiles(self) -> dict[str, set[Tile]]:
         """Read committed placements and the reserved refinery and transport corridors."""
-        from orchestrator.extraction_transport import planned_footprint_tiles
-
-        return {
-            state.recipe: (
-                planned_footprint_tiles({"phases": [{
-                    "actions": state.replacement_actions + state.transport_actions,
-                }]})
-                | state.reservations.get("refinery_growth", frozenset())
-                | state.reservations.get("transport_service", frozenset())
-                | _refinery_expansion_envelope_tiles(state)
-            )
-            for state in self.states() if state.replacement_actions
-        }
+        claims = {}
+        scope = self.episode_id, self.surface, self.force, self.bootstrap_profile
+        # Re-read every file so atomic replacements, deletions and same-size
+        # edits are visible immediately. Each route gets its own mutable set.
+        for path in sorted(self.root.glob("*.json")):
+            owner, recipe, tiles = _placement_claim(path.read_text(encoding="utf-8"))
+            if owner != scope:
+                raise BootstrapLifecycleError("Persisted bootstrap district collection contains another run scope")
+            if tiles is not None:
+                claims[recipe] = set(tiles)
+        return claims
 
     def _save(self, state: BootstrapDistrictState) -> BootstrapDistrictState:
         path = self._path(state.recipe)

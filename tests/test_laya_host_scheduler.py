@@ -327,6 +327,21 @@ def test_floors_compare_one_x_equivalent_ups_and_show_measured(tmp_path):
     assert metrics['ups_p98'] == pytest.approx(50, abs=.5)
     assert metrics['total_ups'] == pytest.approx(60+50+60)
 
+    # The separate 6x counter uses fresh individual rates, never the extrapolated aggregate.
+    ready = world(tmp_path, "ready", "speed=6.0", 360)
+    below = world(tmp_path, "below", "speed=6.0", 359)
+    other = world(tmp_path, "other", "speed=8.0", 480)
+    ended = world(tmp_path, "ended", "speed=6.0", 360)
+    with (ended / "logs/laya-runner.log").open("a") as log:
+        log.write("+181s RUN END\n")
+    busy = world(tmp_path, "busy", "speed=6.0", 360)
+    (busy / "laya-runner.heartbeat.json").write_text(json.dumps({"elapsed_s": 300}))
+    cohort = host.Cohort("c", tmp_path, 0, 9, 3, 0, [ready, below, other, ended, busy])
+    sample = host.measure([cohort], window_s=180)
+    assert sample["six_x"] == {"samples": 2, "at_360_ups": 1, "min_ups": 359}
+    assert sample["active_slots"] == 9 and sample["ups_samples"] == 5
+    assert host.measure([], window_s=180)["six_x"] == {"samples": 0, "at_360_ups": 0, "min_ups": None}
+
 
 def test_an_idle_gap_resumes_the_measured_sweet_spot_instead_of_climbing():
     config = _config(start_slots=4, max_slots=16, step=2)
