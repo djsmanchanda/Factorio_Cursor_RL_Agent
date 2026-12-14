@@ -11,6 +11,39 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Recovering stalled construction and first labs (2026-12-15)
+
+Each candidate starts from [finite mall batches](ops-steel-seed-finite.json)
+and changes exactly one flag. They are independent, default-off comparisons.
+Use a shared finite control on identical starting saves and separate
+discovery 99615 from new seeds. The completed steel comparison predates
+these changes. No candidate has been adopted.
+
+| Candidate | What changes | Primary check |
+| --- | --- | --- |
+| [Lab site](ops-steel-lab-site-recovery.json) | New mines, refinery growth and ore routes protect the lab reservation. An entirely uncommitted grid can move after a collision or failed route. | Legal, funded, powered intake with actual delivery. Existing packets stay put. |
+| [Lab outlet](ops-steel-lab-outlet-recovery.json) | An acknowledged pack row with live matching machines and positive crafts can offer a first intake check after a shortage. | Source verification still rejects disconnected feeds. |
+| [Independent steel](ops-steel-independent-steel-seed.json) | Hold the seed's finite chest and allow a fully funded, self-mined seed before replacement iron. | New steel, plastic, circuits and replacement chests. Belt pickups retain the pioneer guard. |
+| [Loan recovery](ops-steel-stalled-loan-recovery.json) | Exclude borrowed cells from standing maintenance. Recheck identity, controls, inputs and craft counters before bounded refresh or guarded restoration. | A restored donor retains its recipe and work in progress. Unknown controls stay blocked. |
+| [Upstream mall preview](ops-steel-upstream-mall-preview.json) | Preview a complete paired cell through the allocator before rejecting parts held by the projects waiting for its output. | No loss to dispatched, unrelated, ready or protected projects. |
+| [Blocked orders](ops-steel-blocked-order-recovery.json) | Link recent unchanged shortages to offered suppliers outside a reverse handoff. Apply existing queue preferences, with no new hard filter. | The named part gets produced, the gap closes and the original order resumes. |
+| [Mall capacity](ops-steel-mall-capacity-retry.json) | Run the existing capacity retry check on the finite control. | A full pool discourages blind retries until capacity changes. |
+| [Science source](ops-steel-science-source-retry.json) | Run the existing source retry check on the finite control. | A repeated foundation refusal points to the available plate operation. |
+
+In a reduced offline replay, each of the five strict C6 terminal layouts
+overlapped 443 of 584 lab tiles with the iron district. With recorded
+science geometry and bootstrap district reservations, all five original
+sites hit a collision. The new search found five alternative red routes
+costing 34–56 surface belts and four underground belts each. The replay
+assumes the outlet verifies, omits live terrain and other commitments,
+and stops before payment. On mining 206158 decision 428, a menu replay
+shifted construction priority from advanced circuits to the missing
+long-handed inserter. Neither replay establishes autonomous progress.
+
+Measure first delivery for each lane, native pack consumption, strict
+C7–C9 and MP4, tool faults, earlier milestones and simultaneous 360 UPS
+windows at matched elapsed ticks. Keep every planned job in the comparison.
+
 ### First steel and the plastic supply chain (2026-12-14)
 
 Run the following default-off experiments in sequence. Each adds one

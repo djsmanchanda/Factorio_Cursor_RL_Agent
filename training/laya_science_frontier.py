@@ -147,6 +147,21 @@ def _installed(rows, facts):
     return installed
 
 
+def crafted_pack_rows(rows, facts, observation):
+    """Identify owned pack machines worth checking for a live outlet at dispatch."""
+    if (not rows or type(facts.get("tick")) is not int or facts["tick"] != observation.get("tick")
+            or (facts.get("surface"), facts.get("force")) != ("nauvis", "player")
+            or (observation.get("surface"), observation.get("force")) != ("nauvis", "player")):
+        return frozenset()
+    # An unfunded expansion may increase the planned count. Match the installed
+    # prefix, leaving live inspection of the entire feed to research_labs.
+    owned = {item: {**row, "planned": len(row["acknowledged"])}
+             for item, row in rows.items() if item in SCIENCE_PACKS and row["acknowledged"]}
+    return frozenset(item for item, machines in _installed(owned, facts).items()
+                     if all(type(m.get("products_finished")) is int and m["products_finished"] > 0
+                            for m in machines))
+
+
 def _working_pair(before, after):
     return (before["unit_number"] == after["unit_number"] and before.get("status") == after.get("status") == "working"
             and type(before.get("products_finished")) is int and type(after.get("products_finished")) is int

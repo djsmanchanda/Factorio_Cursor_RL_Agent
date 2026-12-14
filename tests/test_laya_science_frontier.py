@@ -303,3 +303,38 @@ def test_repeated_science_source_refusal_needs_a_current_matching_remedy():
     assert not retry([previous, dict(last, params=dict(params, machines=2))])
     assert not retry([previous, dict(last, details=dict(last["details"], reason="foundation_plate_capacity"))])
     assert not retry([*pair, dict(operation="foundation", params=foundation["params"], ok=True)])
+
+
+def test_first_lab_can_recheck_a_crafted_row_after_an_unfunded_order(factory):
+    from training.laya_research import ResearchObjective, add_research_options
+    from training.laya_science_frontier import crafted_pack_rows
+
+    facts = factory.facts
+    machine = facts["machines"][0]
+    machine.update(status="full_output", products_finished=16)
+    factory.rows[RED]["planned"] = 2  # The second assembler is only a draft.
+    observed = dict(surface="nauvis", force="player", tick=facts["tick"], available=True,
+                    technology={"science_packs": dict.fromkeys(SCIENCE_PACKS, 1)},
+                    owned_labs={"state": "unowned"}, labs={"total": 0, "working": 0})
+    refusal = dict(operation="scale_production", need_id=f"science-line:{RED}", params={"item": RED},
+                   tick=4000, ok=False, code="material_shortage")
+    board = {"targets": factory.targets, "needs": []}
+
+    def offered(history, rows):
+        menu = add_research_options({"options": []}, board, observed, facts, ResearchObjective(),
+                                    dedicated=True, incremental_lab_history=history, crafted_rows=rows)
+        return [o for o in menu["options"] if o["family"] == "research_labs"]
+
+    assert not offered([refusal], ())
+    candidates = crafted_pack_rows(factory.rows, facts, observed)
+    lab, = offered([refusal], candidates)
+    assert lab["params"] == {"count": 1, "packs": {RED: 1}}
+    assert lab["features"]["first_lab_crafted_packs"] == [RED]
+    assert "funded_ready" not in lab["features"]
+    broken = dict(operation="research_labs", code="research_lab_source_wait", tick=4100, details={"item": RED})
+    assert not offered([refusal, broken], candidates)
+    assert not offered([dict(refusal, code="dedicated_science_occupied")], candidates)
+    assert not crafted_pack_rows(factory.rows, facts, dict(observed, tick=4100))
+    assert not crafted_pack_rows(factory.rows, facts, dict(observed, force="other"))
+    for change in ({"products_finished": 0}, {"unit_number": None}, {"position": {"x": 4.5, "y": 5.5}}):
+        assert not crafted_pack_rows(factory.rows, dict(facts, machines=[dict(machine, **change)]), observed)

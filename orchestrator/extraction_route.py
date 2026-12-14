@@ -12,7 +12,10 @@ from planners.belt_bridge import plan_belt_route, RouteFailure
 from planners.transport_occupancy import Occupant, OccupantIdentity
 
 
-def live_route_preflight(client, surface: str, force: str, *, belt_type: str):
+def live_route_preflight(
+    client, surface: str, force: str, *, belt_type: str,
+    reserved_tiles: frozenset[tuple[int, int]] = frozenset(),
+):
     """Create one-pass candidate route checks; final combined plan still validates.
 
     New managed collectors run east. For an existing terminal we start on its
@@ -39,7 +42,16 @@ def live_route_preflight(client, surface: str, force: str, *, belt_type: str):
         margin = math.ceil((budget.max_route_tiles - direct) / 2) + 2
         low = (min(start[0], destination[0]) - margin, min(start[1], destination[1]) - margin)
         high = (max(start[0], destination[0]) + margin, max(start[1], destination[1]) + margin)
-        snapshot = live_base.transport_occupancy_snapshot(client, surface, low, high)
+        claimed = frozenset(
+            tile for tile in reserved_tiles
+            if low[0] - 1 <= tile[0] <= high[0] + 1 and low[1] - 1 <= tile[1] <= high[1] + 1
+        )
+        snapshot = live_base.transport_occupancy_snapshot(
+            client, surface, low, high,
+            **({"pending_claims": (Occupant("pending_plan", claimed, identity=OccupantIdentity(
+                district_id=f"siting-reserved:{surface}:{force}", entity_id="reserved-tiles",
+            )),)} if claimed else {}),
+        )
         reach = live_base.belt_underground_reach(client, belt_type)
         route = plan_belt_route(
             start, destination, belt_type=belt_type, occupancy=snapshot.occupancy,

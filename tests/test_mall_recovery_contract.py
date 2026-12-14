@@ -490,3 +490,48 @@ def test_paired_provider_cannot_choose_from_a_truncated_survey():
         client = SimpleNamespace(command=lambda _: raw)
         with pytest.raises(builder.live_base.TelemetryError):
             builder._paired_mall_provider(client, "nauvis", [(0, 0)])
+
+
+def test_upstream_cell_can_use_only_undispatched_consumers_partial_holds(tmp_path, monkeypatch):
+    """C0-priority-s206155 had five slots but both waiting districts held all twenty inserters."""
+    from orchestrator.material_reservations import MaterialReservationLedger
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    ledger = MaterialReservationLedger(tmp_path / "script-output", episode_id="trial", surface="nauvis", force="player")
+    stock = {"inserter": 20, "assembling-machine-1": 1, "iron-plate": 2, "iron-gear-wheel": 1}
+    cell = {**stock, "inserter": 2}
+    for owner, belts in (("stone", 70), ("iron", 186)):
+        ledger.declare(owner, {"inserter": 12, "transport-belt": belts}, stock)
+    assert [ledger.projects[k].reserved["inserter"] for k in ("stone", "iron")] == [12, 8]
+    pending = {}
+    monkeypatch.setattr(builder, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    for key, value in {
+        "_independent_mall_ready": False, "mall_slot_count": 3, "_bootstrap_mall_slot_limit": 8,
+        "_quad_bootstrap_mall_enabled": False, "_production_started": False,
+        "_funded_packed_quad_allocation": None, "preview_mall_allocation": ((32, 62), "left"),
+        "compact_mall_project_bill": cell, "construction_supply_chain_is_scheduled": False,
+        "_transferable_or_available_stock": stock,
+    }.items():
+        monkeypatch.setattr(builder, key, lambda *a, default=value, **kw: default)
+    monkeypatch.setattr(builder.live_base, "available_items", lambda *a: stock)
+    monkeypatch.setattr(builder.live_base, "pending_construction_items", lambda *a: pending)
+
+    def check(enabled, *, product="transport-belt", strict=False):
+        with use_session_config(OperationSessionConfig(dependency_depth_reservations=True,
+                                                       upstream_mall_preview=enabled)):
+            return builder._bootstrap_demand_cell_affordable(
+                SimpleNamespace(command=None), "nauvis", "player", product, 414, (0, 0),
+                strict_unreserved=strict)
+
+    original = ledger.path.read_bytes()
+    assert check(False) == (False, {"inserter": 2})
+    assert check(True) == (True, {})
+    assert not check(True, strict=True)[0]
+    assert not check(True, product="splitter")[0]
+    pending["inserter"] = 19
+    assert not check(True)[0]
+    pending.clear()
+    assert ledger.path.read_bytes() == original and len(ledger.projects) == 2
+    ledger.declare("committed", {"inserter": 19}, stock, hold_until_producing=True)
+    ledger.mark_constructing("committed", stock)
+    assert not check(True)[0]

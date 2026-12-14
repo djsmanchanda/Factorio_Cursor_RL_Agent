@@ -1540,3 +1540,15 @@ All four variants were advancing on 206152 with 36 jobs queued. Initial
 speed averaged 283 game ticks per wall second. Sustained 6× and research
 progress remain open. Keep `laya-miniship-2126-steel-40-20261215` frozen
 through closeout. No deployment or production restart.
+
+## 2026-12-15 04:08 IST — Steel comparison closed and progression fixes staged
+
+All 40 disposable jobs on `cfdc2b9c` stalled. Five earned strict C6,
+one delivered red science to a lab and none consumed packs. The cleanup
+gate, all 40 ZIPs and the evidence receipt passed. None of 26 concurrent
+four-world windows confirmed a 6× pair. Eight independent, default-off
+variants cover lab routing, supply, steel and loan recovery. The planner
+found alternative routes on 5/5 reduced C6 layouts. The full suite passed
+2,268 tests with two skips. No adoption, successor, deployment or restart.
+See [the closeout](docs/rl/Laya_Current_Handoff.md) and
+[variant definitions](docs/rl/laya_variants/README.md).

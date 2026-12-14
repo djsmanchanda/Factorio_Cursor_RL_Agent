@@ -193,6 +193,12 @@ class Settings:
     ops_steel_seed_priority: bool = False
     ops_steel_seed_direct_mining: bool = False
     ops_dedicated_mall_batch: bool = False
+    ops_lab_site_recovery: bool = False
+    ops_independent_steel_seed: bool = False
+    ops_upstream_mall_preview: bool = False
+    ops_stalled_loan_recovery: bool = False
+    ops_lab_outlet_recovery: bool = False
+    ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False
     ops_science_feed_capacity: bool = False
     ops_science_feed_reprice: bool = False

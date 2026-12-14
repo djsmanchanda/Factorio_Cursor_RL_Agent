@@ -84,6 +84,10 @@ class OperationSessionConfig:
     steel_seed_priority: bool = False
     steel_seed_direct_mining: bool = False
     dedicated_mall_batch: bool = False
+    lab_site_recovery: bool = False
+    independent_steel_seed: bool = False
+    upstream_mall_preview: bool = False
+    stalled_loan_recovery: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

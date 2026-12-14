@@ -1199,6 +1199,7 @@ def plan_local_extraction(
     route_preflight: RoutePreflight | None = None,
     observe: Callable[[str], None] | None = None,
     reserved_tiles: frozenset[tuple[int, int]] = frozenset(),
+    siting_exclusions: frozenset[tuple[int, int]] = frozenset(),
     link_route: CollectorLink | None = None,
 ) -> LocalExtractionPlan:
     """Reconcile mining, then reserve an exact, bounded, off-ore smelter.
@@ -1212,7 +1213,8 @@ def plan_local_extraction(
     When an owned district can neither grow straight nor add a parallel band,
     ``link_route`` lets a second collector on the same patch feed the owned
     collector's tail; ``reserved_tiles`` are recorded plan reservations that
-    the second site and its link must avoid.
+    the second site and its link must avoid. ``siting_exclusions`` protect
+    other districts from new mines and the whole refinery growth envelope.
     """
     if not isinstance(route_budget, LocalExtractionRouteBudget):
         raise TypeError("route_budget must be a LocalExtractionRouteBudget")
@@ -1458,7 +1460,7 @@ def plan_local_extraction(
                     lambda: _second_collector(
                         client, surface, ore, parallel_source, found, requested,
                         belt_type=belt_type, inserter_type=inserter_type,
-                        belt_stock=belt_stock, reserved_tiles=reserved_tiles,
+                        belt_stock=belt_stock, reserved_tiles=reserved_tiles | siting_exclusions,
                         link_route=link_route, causes=causes,
                     ),
                 )
@@ -1473,6 +1475,7 @@ def plan_local_extraction(
             lambda: _cached_new_direct_mine(
                 client, surface, ore, nearest_tile, patch_min, patch_max,
                 machine_count, belt_type, inserter_type, belt_stock,
+                blocked_tiles=siting_exclusions,
             ),
         )
         row_drill_count = drill_count // 2
@@ -1491,8 +1494,10 @@ def plan_local_extraction(
         recipe, drill_count, productivity,
     )
     geometries = {}
+    exclusion_bounds = {}
+    bootstrap_envelope_furnaces = max(12, furnace_count)
     for vertical_mirror in (False, True):
-        _current_bounds, feed_offset, output_offset = _smelter_layout_geometry(
+        current_bounds, feed_offset, output_offset = _smelter_layout_geometry(
             recipe, furnace_count, belt_type, inserter_type, "east",
             vertical_mirror,
         )
@@ -1500,8 +1505,21 @@ def plan_local_extraction(
             recipe, refinery_reserve_furnaces, belt_type,
             inserter_type, "east", vertical_mirror,
         )
+        rects = [current_bounds, maximum_bounds]
+        if siting_exclusions and refinery_reserve_furnaces < bootstrap_envelope_furnaces:
+            bootstrap_bounds, _, _ = _smelter_layout_geometry(
+                recipe, bootstrap_envelope_furnaces, belt_type,
+                inserter_type, "east", vertical_mirror,
+            )
+            rects.append(bootstrap_bounds)
         geometries[vertical_mirror] = (
             maximum_bounds, feed_offset, output_offset,
+        )
+        exclusion_bounds[vertical_mirror] = Rect(
+            min(rect.min_x for rect in rects),
+            min(rect.min_y for rect in rects),
+            max(rect.max_x for rect in rects),
+            max(rect.max_y for rect in rects),
         )
     default_bounds = geometries[False][0]
     footprint = (
@@ -1568,6 +1586,7 @@ def plan_local_extraction(
             client, surface, list(dict.fromkeys(aligned_anchors.values())),
             footprint[0], footprint[1], max_radius=60.0,
             avoid_resources=True, resource_clearance=MINING_APRON_TILES,
+            **({"reserved_tiles": siting_exclusions} if siting_exclusions else {}),
         ),
     ) if anchors else {}
     for anchor in anchors:
@@ -1589,6 +1608,13 @@ def plan_local_extraction(
             )
             if not _keeps_refinery_clearance(
                 candidate_min, candidate_max, reserved_refinery_areas,
+            ):
+                continue
+            growth_box = exclusion_bounds[vertical_mirror]
+            if siting_exclusions and box_touches_tiles(
+                siting_exclusions,
+                (candidate[0] + growth_box.min_x, candidate[1] + growth_box.min_y),
+                (candidate[0] + growth_box.max_x, candidate[1] + growth_box.max_y),
             ):
                 continue
             feed = (

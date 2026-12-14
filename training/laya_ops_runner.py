@@ -900,6 +900,45 @@ def add_science_source_retry_facts(menu, results, tick):
             option["features"].update(unchanged_failure=True, awaiting_plate_operation=remedy)
 
 
+def link_blocked_orders(menu: dict, results: list[dict], packets: Mapping, stock: Mapping, tick: int) -> None:
+    """Give an offered supplier the still-missing part of an exact refused bill."""
+    suppliers = {o["product"]: o for o in menu["options"] if o["family"] == "produce"}
+    latest = {(_key(r), r.get("need_id")): r for r in results}
+    gaps = {}
+    for order in menu["options"]:
+        key = order["option_id"]
+        prior = latest.get((_operation_key(order["family"], order.get("params") or {}), order["need_id"]))
+        packet = packets.get(key)
+        if (not prior or not packet or prior.get("option_id") != key or prior.get("code") != "material_shortage"
+                or prior.get("ok") is not False or prior.get("product_delta") != 0
+                or prior.get("params") != order.get("params")
+                or type(prior.get("tick")) is not int or not 0 <= tick - prior["tick"] < WAIT_EXPIRY
+                or order["features"].get("funded_ready")):
+            continue
+        seen = prior.get("stock_at") or {}
+        missing = packet.get("unreserved_bill") or {}
+        if not missing or any(item not in seen or stock.get(item, 0) > seen[item] for item in missing):
+            continue
+        gaps[key] = missing
+
+    # Resolve against the same menu snapshot in both directions. A blocked
+    # supplier (including the reverse handoff in a cycle) is not a remedy.
+    for order in menu["options"]:
+        key = order["option_id"]
+        remedies = []
+        for item, gap in gaps.get(key, {}).items():
+            supplier = suppliers.get(item)
+            if (not supplier or supplier["option_id"] in gaps or supplier["features"].get("unchanged_failure")
+                    or f"produce:{item}" in order["features"].get("prerequisite_for", ())):
+                continue
+            features = supplier["features"]
+            features.setdefault("missing_for_orders", {})[key] = gap
+            features["construction_shortfall"] = max(gap, features.get("construction_shortfall", 0))
+            remedies.append(supplier["option_id"])
+        if remedies:
+            order["features"].update(unchanged_failure=True, awaiting_supply_options=sorted(remedies))
+
+
 def add_producing_retry_facts(menu: dict, results: list[dict], tick: int) -> None:
     """A recent producer receipt covers the same request for one retry window."""
     latest = {_key(result): result for result in results}
@@ -2068,7 +2107,7 @@ def prioritize_orders(menu, economics, recipes=None, machines=()):
 
     for item, option in choices.items():
         f = option["features"]
-        if item in handoffs:
+        if item in handoffs or f.get("awaiting_supply_options"):
             f["queue_priority"] = "awaiting_input"
         elif item in covered or (f.get("recent_producing") and item not in construction):
             f["queue_priority"] = "in_progress"
@@ -2831,6 +2870,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steel_seed_priority_enabled = settings.ops_steel_seed_priority
     session.steel_seed_direct_mining_enabled = settings.ops_steel_seed_direct_mining
     session.dedicated_mall_batch_enabled = settings.ops_dedicated_mall_batch
+    session.lab_site_recovery_enabled = settings.ops_lab_site_recovery
+    session.independent_steel_seed_enabled = settings.ops_independent_steel_seed
+    session.upstream_mall_preview_enabled = settings.ops_upstream_mall_preview
+    session.stalled_loan_recovery_enabled = settings.ops_stalled_loan_recovery
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -2913,6 +2956,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_seed_priority", settings.ops_steel_seed_priority),
             ("ops_steel_seed_direct_mining", settings.ops_steel_seed_direct_mining),
             ("ops_dedicated_mall_batch", settings.ops_dedicated_mall_batch),
+            ("ops_lab_site_recovery", settings.ops_lab_site_recovery),
+            ("ops_independent_steel_seed", settings.ops_independent_steel_seed),
+            ("ops_upstream_mall_preview", settings.ops_upstream_mall_preview),
+            ("ops_stalled_loan_recovery", settings.ops_stalled_loan_recovery),
+            ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
+            ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
             ("ops_science_feed_reprice", settings.ops_science_feed_reprice),
@@ -3274,7 +3323,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                           and research.get("available") and not research["technology"]["target_completed"])
         route_science = settings.ops_science_supply_graph and phase["phase_id"] in {"S1", "R1"}
         science_rows = (session.science_row_census() if science_active and
-                        (route_science or settings.ops_science_rate_frontier) else None)
+                        (route_science or settings.ops_science_rate_frontier or settings.ops_lab_outlet_recovery)
+                        else None)
         if science_active and route_science:
             from training.laya_science_frontier import science_only_products, science_supply_graph
             supply_graph = science_supply_graph(support_board, facts, science_rows, objective.state)
@@ -3315,7 +3365,13 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                         track_feed or settings.ops_shared_intermediate_lines or settings.ops_early_input_capacity
                         or research["owned_labs"]["state"] == "ready"
                     )
+                crafted_rows = ()
+                if (settings.ops_lab_outlet_recovery and settings.ops_incremental_lab_feeds and science_rows
+                        and research.get("owned_labs", {}).get("state") == "unowned"):
+                    from training.laya_science_frontier import crafted_pack_rows
+                    crafted_rows = crafted_pack_rows(science_rows, facts, research)
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
+                                            crafted_rows=crafted_rows,
                                             lab_receipt=lab_receipt, research_board=support_board,
                                             incremental_lab_history=results if settings.ops_incremental_lab_feeds else None,
                                             funded_lab_packet=getattr(session, "funded_lab_packet", None),
@@ -3407,6 +3463,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             science_project_demand=live_goal and settings.ops_science_project_demand,
             science_order_queue=live_goal and settings.ops_construction_queue and settings.ops_science_order_queue)
         if settings.ops_construction_queue:
+            if settings.ops_blocked_order_recovery:
+                link_blocked_orders(menu, results, packets, stock, facts["tick"])
             prioritize_orders(menu, economics, facts.get("recipes"), facts.get("machines"))
         local = {}
         bridge_survey = None

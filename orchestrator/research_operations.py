@@ -14,6 +14,9 @@ from orchestrator import live_base
 
 MAX_REPORT_AGE = 300
 OBSERVATION_VERSION = "research-observation-v1"
+LAB_SITE_RECOVERY_MAX_CANDIDATES = 8
+_LAB_SITE_RECOVERY_MAX_RADIUS = 48.0
+_LAB_SITE_RECOVERY_STEP = 8.0
 
 
 def _number(value, *, minimum=0):
@@ -525,7 +528,7 @@ def _grid_external_reservations(session):
 def reserve_belt_lab_grid(session, *, dimensions=None, path=None, baseline=None):
     """Reserve the whole lab district before producers and mall cells take land."""
     from orchestrator import autonomous_builder as ab
-    from orchestrator.dedicated_science import _transport_conflict, owned_science_layout_tiles
+    from orchestrator.dedicated_science import _transport_conflict
     from planners.research_labs import DEFAULT_LAB_GRID, lab_grid_reserved_tiles, lab_grid_site
 
     if path is None:
@@ -548,9 +551,7 @@ def reserve_belt_lab_grid(session, *, dimensions=None, path=None, baseline=None)
     center = x - width // 2, y - height // 2
     anchors = [center, *((center[0] + dx * width, center[1] + dy * height)
                          for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)))]
-    reserved = _grid_external_reservations(session)
-    if getattr(session, "episode_id", None) and getattr(session, "script_output", None):
-        reserved |= owned_science_layout_tiles(session)
+    reserved = _grid_site_external_reservations(session, _grid_external_reservations(session))
     sites = live_base.find_clear_areas(
         session.client, "nauvis", anchors, width, height,
         avoid_all_resources=True, reserved_tiles=reserved,
@@ -589,7 +590,187 @@ def owned_lab_reservation_tiles(surface, force):
     return reserved
 
 
-def _physical_grid_plan(session, packet, grid, count, packs, *, verified_sources):
+def _lab_site_recovery_enabled(session) -> bool:
+    """Opt-in recovery lever read from active session config or session attribute."""
+    from orchestrator.session_config import active_session_config
+
+    config = active_session_config()
+    if config is not None and hasattr(config, "lab_site_recovery"):
+        return bool(config.lab_site_recovery)
+    return bool(getattr(session, "lab_site_recovery_enabled", False))
+
+
+def refinery_lab_reservation_tiles(surface, force):
+    """Respect the lab claim during new refinery siting only in the recovery arm."""
+    if not _lab_site_recovery_enabled(None):
+        return set()
+    return owned_lab_reservation_tiles(surface, force)
+
+
+def _grid_site_external_reservations(session, external):
+    from orchestrator.dedicated_science import owned_science_layout_tiles
+
+    reserved = set(external)
+    if getattr(session, "episode_id", None) and getattr(session, "script_output", None):
+        reserved |= owned_science_layout_tiles(session)
+    return reserved
+
+
+def _lab_grid_is_uncommitted(session, record, ledger, owner: str) -> bool:
+    """True only when a reserved lab grid has zero saved, funded, submitted or live commitments."""
+    from planners.research_labs import LAB_GRID_PHASE, LAB_PITCH
+
+    grid = record.get("grid")
+    if not grid or record.get("packets"):
+        return False
+    if ledger is not None:
+        if ledger.project_is_active(owner):
+            return False
+        projects = getattr(ledger, "projects", None)
+        if isinstance(projects, Mapping) and any(
+            (pid == owner or pid.startswith("belt_research_labs"))
+            and getattr(project, "state", None) != "failed"
+            for pid, project in projects.items()
+        ):
+            return False
+    invocations = getattr(getattr(session, "bridge", None), "operation_invocations", None)
+    if invocations is not None:
+        if any(
+            phase.get("name") == LAB_GRID_PHASE
+            for entry in invocations.returned_plans(phase_prefixes=(LAB_GRID_PHASE,))
+            for phase in entry.get("plan", {}).get("phases", ())
+        ):
+            return False
+    client = getattr(session, "client", None)
+    if hasattr(client, "command"):
+        from tools.rcon_client import RconError
+
+        ox, oy = grid["origin"]
+        lab_keys = [
+            ("lab", (ox + 1.5 + LAB_PITCH * col, oy + 1.5 + LAB_PITCH * row))
+            for row in range(grid["rows"]) for col in range(grid["columns"])
+        ]
+        try:
+            states = live_base.construction_entity_states(client, "nauvis", "player", lab_keys)
+        except (RconError, live_base.TelemetryError, OSError, ValueError):
+            return False
+        if any(states.get(key) != "unplaced" for key in lab_keys):
+            return False
+    return True
+
+
+def _grid_footprint_conflict(client, grid, external_reservations, sources):
+    """Return the first conflicting tile on the reserved grid, or None if completely clear."""
+    from planners.research_labs import _step, grid_pack_approach_tiles, grid_pack_entrances, lab_grid_reserved_tiles
+
+    reserved = lab_grid_reserved_tiles(grid)
+    entrances = grid_pack_entrances(grid)
+    allowed_source_tiles = set()
+    for pack, port in sources.items():
+        if pack not in entrances:
+            continue
+        approach = grid_pack_approach_tiles(entrances[pack])
+        pack_exit = {tuple(map(math.floor, _step(port[:2], port[2], distance))) for distance in (0, 1, 2)}
+        allowed_source_tiles.update(pack_exit & approach)
+    check_tiles = reserved - allowed_source_tiles
+    overlap = check_tiles & external_reservations
+    if overlap:
+        return sorted(overlap)[0]
+    if check_tiles:
+        xs, ys = zip(*check_tiles)
+        occupied = live_base.occupied_tiles(
+            client, "nauvis", (min(xs), min(ys)), (max(xs) + 1, max(ys) + 1),
+        )
+        hit = check_tiles & occupied
+        if hit:
+            return sorted(hit)[0]
+    return None
+
+
+def _recover_uncommitted_lab_grid(
+    session, grid, packet, count, packs, *, sources, external, site_reserved,
+    max_candidates: int = LAB_SITE_RECOVERY_MAX_CANDIDATES,
+):
+    """Search bounded legal sites using the real planner for an entirely uncommitted lab grid."""
+    from orchestrator.dedicated_science import _transport_conflict
+    from planners.research_labs import grid_pack_entrances, lab_grid_reserved_tiles, lab_grid_site
+
+    rows, columns = grid["rows"], grid["columns"]
+    relative = lab_grid_reserved_tiles(lab_grid_site(rows=rows, columns=columns))
+    xs, ys = zip(*relative)
+    left, top = min(xs), min(ys)
+    width, height = max(xs) - left + 1, max(ys) - top + 1
+    footprint = {(x - left, y - top) for x, y in relative}
+
+    mean_x = round(sum(port[0] for port in sources.values()) / len(sources))
+    mean_y = round(sum(port[1] for port in sources.values()) / len(sources))
+    source_center = (mean_x - width // 2, mean_y - height // 2)
+    ref_x, ref_y = map(round, session.reference_point)
+    ref_center = (ref_x - width // 2, ref_y - height // 2)
+
+    offsets = (
+        (0, 0),
+        (0, -1), (-1, 0), (1, 0), (0, 1),
+        (-1, -1), (1, -1), (-1, 1), (1, 1),
+        (0, -2), (-2, 0), (2, 0), (0, 2),
+    )
+    anchors = [(source_center[0] + dx * width, source_center[1] + dy * height) for dx, dy in offsets]
+    if abs(ref_center[0] - source_center[0]) <= 2 * width and abs(ref_center[1] - source_center[1]) <= 2 * height:
+        anchors.append(ref_center)
+    anchors = list(dict.fromkeys(anchors))
+
+    def collect_candidates(anchor_list, seen_origins):
+        sites = live_base.find_clear_areas(
+            session.client, "nauvis", anchor_list, width, height,
+            max_radius=_LAB_SITE_RECOVERY_MAX_RADIUS, step=_LAB_SITE_RECOVERY_STEP,
+            avoid_all_resources=True, reserved_tiles=site_reserved, footprint=footprint,
+        )
+        found = []
+        for sx, sy in dict.fromkeys(site for site in sites.values() if site is not None):
+            origin = (round(sx) - left, round(sy) - top)
+            if origin in seen_origins:
+                continue
+            seen_origins.add(origin)
+            candidate = lab_grid_site(origin, rows=rows, columns=columns)
+            entrances = grid_pack_entrances(candidate)
+            route_dist = sum(
+                abs(entrances[pack][0] - port[0]) + abs(entrances[pack][1] - port[1])
+                for pack, port in sources.items()
+            )
+            drift = abs(origin[0] - grid["origin"][0]) + abs(origin[1] - grid["origin"][1])
+            found.append((route_dist, drift, origin[0], origin[1], candidate))
+        found.sort()
+        return [candidate for *_, candidate in found]
+
+    seen = {tuple(grid["origin"])}
+    candidates = collect_candidates(anchors, seen)
+    if not candidates and ref_center not in anchors:
+        ref_anchors = [ref_center, *((ref_center[0] + dx * width, ref_center[1] + dy * height)
+                                     for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)))]
+        candidates = collect_candidates(list(dict.fromkeys(ref_anchors)), seen)
+
+    for candidate in candidates[:max_candidates]:
+        # Rank from the shared clear-area survey before spending per-site
+        # occupancy and transport reads. Stop at the first verified route.
+        if _grid_footprint_conflict(session.client, candidate, site_reserved, sources) is not None:
+            continue
+        if _transport_conflict(session.client, lab_grid_reserved_tiles(candidate)):
+            continue
+        candidate_verified = {}
+        try:
+            planned = _physical_grid_plan(
+                session, packet, candidate, count, packs,
+                verified_sources=candidate_verified, sources=sources, external=external,
+            )
+        except WorkStateSignal as error:
+            if error.code not in {"dedicated_belt_route_wait", "research_lab_collision_wait"}:
+                raise
+            continue
+        return candidate, planned, candidate_verified
+    return None
+
+
+def _physical_grid_plan(session, packet, grid, count, packs, *, verified_sources, sources=None, external=None):
     from orchestrator.stage_transport import plan_new_belt_link
     from planners.plan_validation import actions, entity_footprint_tiles
     from planners.research_labs import (
@@ -599,12 +780,15 @@ def _physical_grid_plan(session, packet, grid, count, packs, *, verified_sources
 
     old_sources = packet.get("sources", {})
     missing_packs = packs.keys() - old_sources.keys()
-    sources = _physical_pack_sources(session, old_sources.keys() | packs.keys(), old_sources)
+    sources = (
+        _physical_pack_sources(session, old_sources.keys() | packs.keys(), old_sources)
+        if sources is None else dict(sources)
+    )
     verified_sources.update(sources)
     plan = belt_lab_grid(grid, count, sources)
     plan["phases"].extend(packet.get("plan", {}).get("phases", [])[1:])
     reserved = lab_grid_reserved_tiles(grid)
-    external = _grid_external_reservations(session)
+    external = _grid_external_reservations(session) if external is None else external
     entrances = grid_pack_entrances(grid)
     # Protect exits of all sibling sources being connected in this transaction.
     exits = {pack: {tuple(map(math.floor, _step(port[:2], port[2], step))) for step in (0, 1)}
@@ -907,9 +1091,50 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         amount = min(grid["rows"] * grid["columns"], max(owned_target, committed))
         existing = owned[0] if owned else {"id": "belt_research_labs_0"}
         if amount and (amount > committed or packs.keys() - existing["sources"].keys()):
-            new_packet = packet = _physical_grid_plan(
-                session, existing, grid, amount, packs, verified_sources=verified_sources,
-            )
+            if (_lab_site_recovery_enabled(session)
+                    and _lab_grid_is_uncommitted(session, record, ledger, existing["id"])):
+                sources = _physical_pack_sources(session, packs.keys(), {})
+                external = _grid_external_reservations(session)
+                site_reserved = _grid_site_external_reservations(session, external)
+                conflict_tile = _grid_footprint_conflict(session.client, grid, site_reserved, sources)
+                primary_error = None
+                if conflict_tile is None:
+                    try:
+                        new_packet = packet = _physical_grid_plan(
+                            session, existing, grid, amount, packs,
+                            verified_sources=verified_sources, sources=sources, external=external,
+                        )
+                    except WorkStateSignal as error:
+                        if error.code not in {"dedicated_belt_route_wait", "research_lab_collision_wait"}:
+                            raise
+                        primary_error = error
+                else:
+                    primary_error = WorkStateSignal(
+                        "Uncommitted lab grid conflicts with external reservations",
+                        code="research_lab_collision_wait", state="planned",
+                        classification="intended_difficulty", details={"tile": list(conflict_tile)},
+                    )
+                if packet is None:
+                    recovered = _recover_uncommitted_lab_grid(
+                        session, grid, existing, amount, packs,
+                        sources=sources, external=external, site_reserved=site_reserved,
+                    )
+                    if recovered is None:
+                        raise primary_error
+                    recovered_grid, recovered_packet, recovered_verified = recovered
+                    old_origin = grid["origin"]
+                    record["grid"] = grid = recovered_grid
+                    verified_sources.update(recovered_verified)
+                    new_packet = packet = recovered_packet
+                    if callable(emit):
+                        emit(
+                            f"LAB SITE RECOVERY: relocated uncommitted {grid['rows']}x{grid['columns']} "
+                            f"lab grid from {old_origin} to {grid['origin']}"
+                        )
+            else:
+                new_packet = packet = _physical_grid_plan(
+                    session, existing, grid, amount, packs, verified_sources=verified_sources,
+                )
             owned[:] = [packet]
             save()
     if physical and not grid and packet is None:
