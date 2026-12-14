@@ -1480,3 +1480,13 @@ three candidate plans. These timings exclude RCON and gameplay. Verified 225
 focused tests and 939 fast tests with one skip. No deployment. Rebuild and
 sync the three mods, restart affected Factorio runtimes and use fresh runners
 before live use.
+
+## 2026-12-14 13:57 IST — independent science production choices
+
+The opt-in [science supply graph](docs/rl/laya_variants/ops-science-supply-graph.json)
+exposed purple science on 24/24 reconstructed C6 menus versus 0/24 for rate
+frontier. A prepared 2.1.26 fixture built 16 rows and completed MP4 at tick
+6,562,676 with supplied feedstocks and scripted transfers. No autonomous
+completion or adoption. The combined checks passed 228 focused tests and
+939 fast tests with one skip. Use a fresh frozen disposable runner for the
+comparison. No deployment or restart performed.

@@ -648,6 +648,13 @@ requesters after construction, connect normal power/logistics and request
 production capacity from the shared deterministic line operation. Sandbox lab
 scaffolding is omitted. Missing bills stay normal production needs.
 
+During S1 and R1 the opt-in [science supply graph](laya_variants/ops-science-supply-graph.json)
+can expose all unfinished pack chains and independent intermediate rows.
+It overrides sequential pack selection only with a fresh matching mission
+and a complete supported graph. It leaves funding, bot construction,
+physical source checks, lab delivery and research acceptance with their
+existing owners. See the [test scope and adoption criteria](laya_variants/README.md#science-supply-graph-candidate-2026-12-14).
+
 Science demand starts at **0.25** ingredient sets per game second and doubles
 through 0.5, 1, 2 and onward. Pack rates use the live ingredient coefficients;
 the status board propagates recipe demand upstream. A rung requires 18,000
