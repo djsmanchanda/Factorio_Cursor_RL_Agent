@@ -356,6 +356,9 @@ class DeterministicSession:
     mall_cap_ownership_enabled = False
     mall_displaced_input_enabled = False
     funded_compact_seed_enabled = False
+    steel_seed_priority_enabled = False
+    steel_seed_direct_mining_enabled = False
+    dedicated_mall_batch_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False

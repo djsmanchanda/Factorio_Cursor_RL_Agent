@@ -5635,22 +5635,120 @@ def _mined_steel_seed_candidate(
     giving up after the first. Both runtimes share this recovery.
     """
     from planners.steel_bootstrap import steel_seed
-    for site in live_base.direct_plate_starter_sites(
+    config = active_session_config()
+    explore = config and config.steel_seed_direct_mining
+    sites = live_base.direct_plate_starter_sites(
         client, surface, force, "iron-ore", reference_point,
-        limit=_STEEL_SEED_SITE_CANDIDATES,
-    ):
-        candidate = steel_seed(site.drill_position, site.output_direction, mined=True)
-        area = _plan_area(candidate, padding=1)
+        limit=32 if explore else _STEEL_SEED_SITE_CANDIDATES,
+    )
+    # The plate survey can return a site twice for opposite pole sides.
+    # A steel line has a different pole offset. Price both footprints from
+    # the same occupancy read, keeping the drill and both furnaces fixed.
+    starts = [(site.drill_position, site.output_direction) for site in sites]
+    for position, direction in (dict.fromkeys(starts) if explore else starts):
+        candidates = [steel_seed(position, direction, mined=True, pole_side=side)
+                      for side in ((1, -1) if explore else (1,))]
+        area = _plan_area({"phases": [phase for plan in candidates for phase in plan["phases"]]}, padding=1)
         occupied = live_base.occupied_tiles(client, surface, *area)
-        overlap = planned_footprint_tiles(candidate) & (occupied | reserved_tiles)
-        if not overlap:
-            return candidate
-        if fallback is not None and fallback["status"] == "no_plate_starter_site":
-            fallback.update(
-                status="steel_footprint_occupied", origin=list(site.drill_position),
-                direction=site.output_direction, occupied_tiles=sorted(overlap)[:4],
-            )
+        for candidate in candidates:
+            overlap = planned_footprint_tiles(candidate) & (occupied | reserved_tiles)
+            if not overlap:
+                return candidate
+            if fallback is not None and fallback["status"] == "no_plate_starter_site":
+                fallback.update(
+                    status="steel_footprint_occupied", origin=list(position),
+                    direction=direction, occupied_tiles=sorted(overlap)[:4],
+                )
     return None
+
+
+def _fund_steel_before_expansion(client, surface, force, ledger, plan, shortage, emit):
+    """Give a buildable steel starter the outlet of a queued duplicate, never a first producer."""
+    from orchestrator.construction_coverage import reservation_metadata
+
+    chest = "passive-provider-chest"
+    owner = "conversion_steel-plate"
+    if set(shortage.required) != {chest} or (surface, force) != (ledger.surface, ledger.force):
+        return False
+    # A preflight has a projected owner breakdown. After iron retirement the
+    # seed goes straight to declaration, so use the actual rebalance instead.
+    allocation = (shortage.details.get("material_allocation") or {}).get(chest)
+    for key, project in ledger.projects.items():
+        if not (key in allocation["foreign_reservations"] if allocation else project.reserved.get(chest)):
+            continue
+        cell = project.compact_cell
+        if (not cell or cell.dispatch_started or cell.demand_slot or project.target_item not in LINE_RECIPES
+                or project.state not in {"ready", "supply_wait"}):
+            continue
+        # A ghost or a temporary loan is not a standing alternative to the queued cell.
+        excluded = frozenset(compact_cell_machine_positions(cell.allocation)) | frozenset(
+            loan.machine_position for loan in active_bootstrap_loans(client, surface, force))
+        recipe = project.target_item
+        line = live_base.find_line(client, surface, force, recipe, LINE_RECIPES[recipe]["machine"],
+                                   include_ghosts=False, exclude_positions=excluded)
+        if not line or not (line.working_count or line.produced_count):
+            continue
+        if not _paired_mall_provider(client, surface, line.machine_positions):
+            continue
+        bill = plan_material_bill(plan)
+        if live_base.plan_construction_status(client, surface, force, plan)["unplaced"] != bill:
+            return False
+        stock = live_base.transferable_items(client, surface, force)
+        if stock.get(recipe, 0) <= 0:
+            continue
+        pending = live_base.pending_construction_items(client, surface, force)
+        free = {part: max(0, n - pending.get(part, 0)) for part, n in stock.items()}
+        if ledger.fund_before_expansion(owner, bill, free, expansion=project, item=chest,
+                                        source_producers=dict.fromkeys(bill, "stock"), **reservation_metadata(plan)):
+            emit(f"  STEEL SEED: funded before undispatched {key}, standing {recipe} verified")
+            return True
+    return False
+
+
+def _reserve_compact_steel(client, surface, force, ledger, plan, emit, *, released, reused):
+    owner = "conversion_steel-plate"
+    try:
+        if not released:
+            # Even a saved packet must recheck stock while iron is retiring.
+            assert_affordable(client, surface, force, plan, "compact_steel_seed_preflight", emit,
+                              reservation_claimants=(owner,))
+        if not reused:
+            assert_affordable(client, surface, force, plan, owner, emit, reserve_project=True,
+                              reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
+    except MaterialShortage as shortage:
+        config = active_session_config()
+        if (reused or not config or not config.steel_seed_priority
+                or not _fund_steel_before_expansion(client, surface, force, ledger, plan, shortage, emit)):
+            raise
+        # The projection cannot authorize a dispatch. Check the latest live
+        # placements, ghosts and available inventory through the usual gate.
+        assert_affordable(client, surface, force, plan, owner, emit, reserve_project=True,
+                          reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
+
+
+def _prefer_mined_steel(client, surface, force, ledger, reference_point, reserved, belt_plan, emit):
+    """Avoid relying on transient plates seen on a passing belt when independent iron is affordable."""
+    config = active_session_config()
+    if not config or not config.steel_seed_direct_mining:
+        return belt_plan
+    candidate = _mined_steel_seed_candidate(client, surface, force, reference_point, reserved_tiles=reserved)
+    if candidate is None:
+        emit("  STEEL SEED: retained belt pickup, no free dedicated mining site")
+        return belt_plan
+    # Only price the parts whose quantities increase. Both sites need the
+    # same inserters and outlet, and the full bill still goes through reserve.
+    stock = live_base.transferable_items(client, surface, force)
+    pending = live_base.pending_construction_items(client, surface, force)
+    free = {part: max(0, n - pending.get(part, 0)) for part, n in stock.items()}
+    available = ledger.preview_allocatable_stock(free, claimant="conversion_steel-plate")
+    belt_bill = plan_material_bill(belt_plan)
+    missing = {item: n - available.get(item, 0) for item, n in plan_material_bill(candidate).items()
+               if n > belt_bill.get(item, 0) and available.get(item, 0) < n}
+    if missing:
+        emit(f"  STEEL SEED: retained belt pickup, dedicated mining short {missing}")
+        return belt_plan
+    emit("  STEEL SEED: selected dedicated mining with verified extra hardware")
+    return candidate
 
 
 def _build_compact_steel_seed(client, bridge, surface, force, provider, reference_point, emit):
@@ -5747,6 +5845,8 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
                     break
             if plan is not None:
                 break
+        if plan is not None:
+            plan = _prefer_mined_steel(client, surface, force, ledger, reference_point, reserved, plan, emit)
         if plan is None:
             fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
             plan = _mined_steel_seed_candidate(
@@ -5762,16 +5862,9 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
                              "belt_rejections": rejections, "mined_fallback": fallback},
                 )
         plan.update(surface=surface, force=force)
-    if state.lifecycle_state != "released":
-        # A saved packet identifies the site. Its materials may have changed
-        # owners since the last attempt, so check before reserving on retry too.
-        assert_affordable(
-            client, surface, force, plan, "compact_steel_seed_preflight", emit,
-            reservation_claimants=(steel_project,),
-        )
+    _reserve_compact_steel(client, surface, force, ledger, plan, emit,
+                           released=state.lifecycle_state == "released", reused=reused)
     if not reused:
-        assert_affordable(client, surface, force, plan, steel_project, emit, reserve_project=True,
-                          reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
         path.write_text(json.dumps(plan, sort_keys=True))
     if reused:
         _recover_steel_seed_source(client, bridge, surface, force, path, plan, provider, state, emit)
@@ -7601,6 +7694,20 @@ def _has_producer(
 
 def _material_project_id(item: str) -> str:
     return f"paired_mall_{item}"
+
+
+def _waiting_for_mall_outlet(ledger, item, surface, force):
+    """A planned mall cell cannot borrow the output chest of another producer."""
+    if ledger is None or (ledger.surface, ledger.force) != (surface, force):
+        return False
+    project = ledger.projects.get(_material_project_id(item))
+    if not project or project.target_item != item or project.state != "supply_wait":
+        return False
+    cell = project.compact_cell
+    return bool(cell and not cell.dispatch_started and not cell.demand_slot
+                and not project.released_hardware
+                and project.required.get("passive-provider-chest") == 1
+                and not project.reserved.get("passive-provider-chest"))
 
 
 def _material_sources_and_rates(
@@ -13398,6 +13505,21 @@ def ensure_produced(
     if (reuse_standing or own_loan_only) and plan.existing is None:
         _reclaim_starved_standing_cell(client, bridge, surface, force, item, stock_target, reference_point, emit,
                                        dedicated_positions)
+    # A science assembler feeds its belt, not the logistics network. Its
+    # presence must not prevent a finite order using a separate mall loan.
+    config = active_session_config()
+    if (config and config.dedicated_mall_batch and dedicated_positions and own_loan_only
+            and not reuse_standing and plan.existing is None
+            and _waiting_for_mall_outlet(_MATERIAL_RESERVATION_LEDGER, item, surface, force)
+            and _is_pre_core_temporary_mall_item(client, surface, force, item)):
+        emit(f"  FINITE MALL: {item} outlet unfunded, checking existing cells for {stock_target}")
+        if _rationed_mall_batch(client, bridge, surface, force, item, stock_target,
+                                reference_point, emit, reuse_only=True):
+            raise ProductionPrerequisiteDeferred(
+                f"{item} is replenishing from a finite mall loan",
+                code="temporary_mall_batch", state="supply_wait",
+                details={"item": item, "target": stock_target, "reason": "unfunded_mall_outlet"},
+            )
     if reuse_standing and plan.existing is None:
         if _rationed_mall_batch(
             client, bridge, surface, force, item, stock_target, reference_point, emit, reuse_only=True,

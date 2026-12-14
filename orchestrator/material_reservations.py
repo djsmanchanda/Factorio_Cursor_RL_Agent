@@ -781,6 +781,46 @@ class MaterialReservationLedger:
         projected._save = lambda: None  # type: ignore[method-assign]
         return projected
 
+    def fund_before_expansion(
+        self, project_id: str, required: Mapping[str, int], stock: Mapping[str, int], *,
+        expansion: MaterialProject, item: str, **metadata,
+    ) -> bool:
+        """Move one undispatched expansion to the back of its priority class if it frees exactly one part.
+
+        The caller verifies a standing producer. Re-run allocation on the current
+        uncommitted stock. Either both bills survive with the requested transfer
+        and every other hold intact, or nothing changes on disk or in memory.
+        """
+        owner = self.projects.get(project_id)
+        cell = expansion.compact_cell
+        if (owner is None or owner.state not in {"ready", "supply_wait"}
+                or owner.compact_cell is not None or owner.priority != expansion.priority
+                or owner.sequence <= expansion.sequence or required.get(item) != 1
+                or self.projects.get(expansion.project_id) is not expansion
+                or expansion.state not in {"ready", "supply_wait"} or expansion.released_hardware
+                or expansion.project_id in self.dependency_claimants or expansion.first_craft.get(item)
+                or not cell or cell.dispatch_started or cell.demand_slot):
+            return False
+        before = self.projection()
+        if before.allocatable_stock(stock, claimant=project_id).get(item, 0):
+            return False
+        trial = before.projection()
+        trial.projects[expansion.project_id] = replace(
+            expansion, sequence=max(p.sequence for p in self.projects.values()) + 1,
+            revision=expansion.revision + 1,
+        )
+        funded = trial.declare(project_id, required, stock, priority=owner.priority, **metadata)
+        if funded.state != "ready":
+            return False
+        losses = {(key, part): count - trial.projects[key].reserved.get(part, 0)
+                  for key, other in before.projects.items() if key != project_id
+                  for part, count in other.reserved.items() if count > trial.projects[key].reserved.get(part, 0)}
+        if losses != {(expansion.project_id, item): 1}:
+            return False
+        with self._persist_update():
+            self.projects.update(trial.projects)
+        return True
+
     def preview_allocatable_stock(self, stock: Mapping[str, int], *, claimant: str | None = None) -> dict[str, int]:
         """Use the execution allocator on an isolated projection without acquiring holds."""
         return self.projection().allocatable_stock(stock, claimant=claimant)

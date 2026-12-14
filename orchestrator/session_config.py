@@ -81,6 +81,9 @@ class OperationSessionConfig:
     mall_cap_ownership: bool = False
     mall_displaced_input: bool = False
     funded_compact_seed: bool = False
+    steel_seed_priority: bool = False
+    steel_seed_direct_mining: bool = False
+    dedicated_mall_batch: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

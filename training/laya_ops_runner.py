@@ -2828,6 +2828,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.mall_cap_ownership_enabled = settings.ops_mall_cap_ownership
     session.mall_displaced_input_enabled = settings.ops_mall_displaced_input
     session.funded_compact_seed_enabled = settings.ops_funded_compact_seed
+    session.steel_seed_priority_enabled = settings.ops_steel_seed_priority
+    session.steel_seed_direct_mining_enabled = settings.ops_steel_seed_direct_mining
+    session.dedicated_mall_batch_enabled = settings.ops_dedicated_mall_batch
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -2907,6 +2910,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_mall_cap_ownership", settings.ops_mall_cap_ownership),
             ("ops_mall_displaced_input", settings.ops_mall_displaced_input),
             ("ops_funded_compact_seed", settings.ops_funded_compact_seed),
+            ("ops_steel_seed_priority", settings.ops_steel_seed_priority),
+            ("ops_steel_seed_direct_mining", settings.ops_steel_seed_direct_mining),
+            ("ops_dedicated_mall_batch", settings.ops_dedicated_mall_batch),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
             ("ops_science_feed_capacity", settings.ops_science_feed_capacity),
             ("ops_science_feed_reprice", settings.ops_science_feed_reprice),

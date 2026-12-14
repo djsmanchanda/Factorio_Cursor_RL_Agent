@@ -190,6 +190,9 @@ class Settings:
     ops_mall_displaced_input: bool = False
     ops_steel_seed_readback: bool = False
     ops_funded_compact_seed: bool = False
+    ops_steel_seed_priority: bool = False
+    ops_steel_seed_direct_mining: bool = False
+    ops_dedicated_mall_batch: bool = False
     ops_science_flow_trace: bool = False
     ops_science_feed_capacity: bool = False
     ops_science_feed_reprice: bool = False

@@ -1521,3 +1521,14 @@ from 35.8% to 5.4% on 74. The independent demand survey trial used two
 commands for 28 catalog reads in mocked Lua. Focused 536 passed, fast 939
 passed and one skipped. Fresh frozen disposable runners are needed for
 progression and simultaneous 6× evidence. No deployment or restart.
+
+## 2026-12-15 00:00 IST — first steel and replacement logistics chests
+
+Three opt-in trials cover steel priority, self-fed steel and temporary
+mall orders alongside belt-fed science. On the stuck 99615 donor a fresh
+autonomous controller made 529 steel, 3,614 plastic and eight advanced
+circuits in 376 decisions. Strict C4 and C6a, rate proxy C2, no research
+consumption. A separate restart on that autonomous oil build delivered
+one replacement chest and restored two pipe loans. Full suite 2,191
+passed, two skipped. Single-save diagnostics only. Use fresh frozen
+disposable runners for comparisons. All test servers stopped.
