@@ -2855,6 +2855,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_route_focus", settings.ops_science_route_focus),
             ("ops_science_repair_budget", settings.ops_science_repair_budget),
             ("ops_science_rate_frontier", settings.ops_science_rate_frontier),
+            ("ops_science_supply_graph", settings.ops_science_supply_graph),
+            ("ops_science_balanced_start", settings.ops_science_balanced_start),
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
             ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
@@ -3332,6 +3334,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 from training.laya_science_frontier import add_rate_frontier
                 add_rate_frontier(menu, support_board, facts, prior_facts, science_rows,
                                   objective.state, supply_graph=supply_graph)
+                if settings.ops_science_balanced_start and supply_graph:
+                    from training.laya_science_frontier import add_balanced_starts
+                    add_balanced_starts(menu, support_board, facts, science_rows, supply_graph, results)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)

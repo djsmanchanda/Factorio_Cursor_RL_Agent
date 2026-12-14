@@ -172,3 +172,49 @@ def test_science_only_demand_cannot_erase_real_construction_or_loan():
     offers = {o["product"]: o["params"] for o in menu["options"] if o["family"] == "produce"}
     assert set(offers) == {"electric-furnace", "productivity-module", "inserter"}
     assert offers["inserter"] == {"item": "inserter", "stock_target": 4}
+
+
+def test_balanced_start_sizes_the_whole_graph_and_keeps_the_fallback(factory):
+    from training.laya_clean_runner import ROOT, Settings
+    from training.laya_science_frontier import add_balanced_starts
+    from training.laya_variants import apply, load_variant
+
+    variants = ROOT / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(variants / "ops-science-supply-graph.json"))
+    assert apply(load_variant(variants / "ops-science-balanced-start.json")) == (
+        replace(control, ops_science_balanced_start=True), policy, runtime)
+    assert not Settings().ops_science_balanced_start
+
+    f = factory
+    recipes = f.facts["recipe_observations"]
+    recipes[RED] = recipe(RED, 1, 5, **{"copper-plate": 1})
+    recipes[GREEN] = recipe(GREEN, 1, 6, **{"iron-plate": 1})
+    recipes["iron-stick"] = recipe("iron-stick", 2, .5, **{"iron-plate": 1})
+    recipes["copper-cable"] = recipe("copper-cable", 2, .5, **{"copper-plate": 1})
+    f.state["previous"]["packs"] = dict.fromkeys(SCIENCE_PACKS, 1)
+    board = compile_status(f.facts, f.targets)
+    graph = science_supply_graph(board, f.facts, {}, f.state)
+    menu = dedicated_science_options({"options": []}, board, f.facts, [], None, measurement_only=False,
+                                     sequential_packs=True, incremental_lab_feeds=True, supply_graph=graph)
+    add_rate_frontier(menu, board, f.facts, None, {}, f.state, supply_graph=graph)
+    single = deepcopy(menu)
+    for _ in range(2):
+        add_balanced_starts(menu, board, f.facts, {}, graph)
+    sizes = {o["product"]: o["params"]["machines"] for o in menu["options"] if o["features"].get("balanced_start")}
+    # Shared AC needs 14.5 machines. One 12-machine packet scales every branch by 12/14.5.
+    assert sizes == {RED: 3, GREEN: 3, BLUE: 5, PURPLE: 3, "copper-cable": 2}
+    assert menu["options"][:len(single["options"])] == single["options"]
+    for need in menu["needs"]:
+        assert need["options"] == [o["option_id"] for o in menu["options"] if o["need_id"] == need["need_id"]]
+    rejected = deepcopy(single)
+    add_balanced_starts(rejected, board, f.facts, None, graph)
+    add_balanced_starts(rejected, board, f.facts, {}, {})
+    assert rejected == single
+    add_balanced_starts(rejected, board, f.facts, {PURPLE: {"planned": 1, "acknowledged": ()}}, graph)
+    assert [o["params"]["machines"] for o in rejected["options"] if o["product"] == PURPLE] == [1]
+    for attempted in (1, 3):
+        resumed = deepcopy(single)
+        receipt = dict(operation="scale_production", need_id=f"science-line:{PURPLE}", ok=False,
+                       code="material_shortage", params={"item": PURPLE, "machines": attempted})
+        add_balanced_starts(resumed, board, f.facts, {}, graph, [receipt])
+        assert {o["params"]["machines"] for o in resumed["options"] if o["product"] == PURPLE} == {1, attempted}

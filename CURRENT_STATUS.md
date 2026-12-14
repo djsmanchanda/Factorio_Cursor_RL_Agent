@@ -1501,3 +1501,13 @@ consumed 96 science sets by tick 360,000. Live 6× capacity remains unmeasured.
 The same 228 focused and 939 fast passes cover this change. Fresh runners
 pick up the geometry change. Updating the installed scheduler and restarting
 its service requires separate deployment. No live change.
+
+## 2026-12-14 21:38 IST — connected science factory and balanced starts
+
+Added an offline blueprint generator and a separate opt-in first-build
+choice. One paired native fixture consumed 1,819 complete sets with 29
+assemblers versus 324 with 16 by tick 1,620,000. The larger build earned
+MP4 at tick 1,445,308. Twelve concurrent unpaced replicas each consumed
+235 sets by tick 360,000. No autonomous victory or live 6× claim.
+134 focused and two native tests passed. Fast gate 939 passed, one skipped.
+Use a fresh disposable runner for the variant. No deployment or restart.

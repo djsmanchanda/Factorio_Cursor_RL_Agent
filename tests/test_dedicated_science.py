@@ -2,10 +2,8 @@
 import copy
 import json
 import math
-import os
 from pathlib import Path
 import shutil
-import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -178,24 +176,11 @@ def test_bots_build_science_graph_and_lab_consumes_all_packs(tmp_path, graph):
     assert raw == {"iron-plate", "copper-plate", "steel-plate", "stone", "stone-brick", "plastic-bar", "sulfur"}
     assert len(rows) == 16
 
-    package = tmp_path / "mods" / "science_fixture_1.0.0"
-    package.mkdir(parents=True)
-    config = tmp_path / "config.ini"
-    data = os.environ.get("FACTORIO_READ_DATA", "__PATH__system-read-data__")
-    config.write_text(f"[path]\nread-data={data}\nwrite-data={tmp_path}\n[other]\nupdate-runner-threads-count=1\n")
-    (package / "info.json").write_text(json.dumps(dict(name="science_fixture", title="Science fixture",
-        author="test", version="1.0.0", factorio_version="2.1", dependencies=["space-age"])))
-    mods = ("base", "space-age", "quality", "elevated-rails", "science_fixture")
-    (package.parent / "mod-list.json").write_text(json.dumps({"mods": [dict(name=m, enabled=True) for m in mods]}))
-    spec = json.dumps(dict(rows=rows, packs=packs, raw=dict.fromkeys(sorted(raw), True)))
-    (package / "control.lua").write_text(f"local design=helpers.json_to_table([=[{spec}]=])\n" +
-                                        (CATALOG.parent / "science_supply.lua").read_text())
-    base = ["factorio", "--config", str(config), "--mod-directory", str(package.parent)]
-    save = str(tmp_path / "fixture.zip")
-    for args in (["--create", save, "--map-gen-seed", "9"], ["--benchmark", save, "--benchmark-ticks", "72001"]):
-        run = subprocess.run(base + args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
-        assert run.returncode == 0, run.stdout[-3000:]
-    result = json.loads(run.stdout.split("SCIENCE 72000 ")[1].splitlines()[0])
+    from tests.support.science_factory import native_science
+
+    design = dict(rows=rows, packs=packs, raw=dict.fromkeys(sorted(raw), True))
+    output = native_science(tmp_path, CATALOG.parent / "science_supply.lua", design, 72001)
+    result = json.loads(output.split("SCIENCE 72000 ")[1].splitlines()[0])
     assert result["ghosts"] == 0 and result["progress"] > 0
     assert set(result["produced"]) == set(supply) and min(result["produced"].values()) > 0
     assert set(result["consumed"]) == set(packs) and min(result["consumed"].values()) > 0

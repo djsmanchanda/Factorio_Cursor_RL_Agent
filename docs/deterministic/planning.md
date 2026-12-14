@@ -896,6 +896,38 @@ re-enables Group 2A (`ops_main_geometry_safety`), Groups 2A and 2B
 (`ops_main_full_semantics`) or named behaviours (`main_behavior_overrides`)
 only by opt-in variant; the protected return never flips.
 
+## Offline four-pack factory
+
+The [science bus planner](../../orchestrator/science_bus.py) sizes a factory
+from pack ratios, game seconds per craft and products per craft. It sums
+all uses of an ingredient before rounding the number of machines. Each
+row has one collection belt. Splitters feed successive consumers and the
+last turn releases the belt column for reuse. The planner validates
+placement footprints and underground pairing. A single yellow lane is
+limited to 7.5 items per game second. Split larger targets across factories.
+
+Generate a blueprint, a ghost-only build plan and the equipment and inlet
+requirements in a new directory with the following command.
+
+```sh
+python -m tools.plan_science_bus tests/fixtures/player_recipe_catalog.json data/science-demo --rate .1 --labs 5
+```
+
+For a particular force, supply its recipe export with machine capabilities.
+The export must cover every recipe in the layout. Use `--packs` for a
+subset of the four MP4 packs or `--external-smelting` for plate and brick
+inputs. The two integer values of `--origin` translate the plan and inlet
+coordinates. The default 3,729-entity stamp needs an external power connection
+and five pure belts entering from the north. West to east, supply sulfur,
+plastic bars, stone, iron ore and copper ore. Rates are nominal design loads.
+Lab speed, inserters, congestion and initial fill affect actual consumption.
+
+This offline tool has no save access. It does not establish terrain,
+ownership, power, stock, placement permission or a research queue. Laya's
+[balanced start experiment](../rl/laya_variants/ops-science-balanced-start.json)
+uses its normal incremental executor and the existing lab district. It
+does not stamp the offline plan onto a world.
+
 ## Chained research lab grid
 
 Fresh dedicated-science episodes reserve one central lab district before
