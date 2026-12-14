@@ -8,6 +8,78 @@ from orchestrator import foundation_capacity, intermediate_scaling, live_base
 from orchestrator.session_config import OperationSessionConfig, use_session_config
 
 
+@pytest.mark.lua
+def test_construction_queue_cable_draw_batches_the_full_catalog(monkeypatch):
+    """Reproduce the two 14-recipe reads at C0-starter-s99615 decision 419."""
+    from copy import deepcopy
+    from dataclasses import replace
+    from pathlib import Path
+
+    from planners import recipe_data
+    from training.laya_clean_runner import ROOT
+    from training.laya_variants import apply, load_variant
+
+    directory = ROOT / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(directory / "ops-construction-queue.json"))
+    treatment = replace(control, ops_batch_intermediate_demand=True)
+    assert not control.ops_batch_intermediate_demand
+    assert apply(load_variant(directory / "ops-queue-batch-demand.json")) == (treatment, policy, runtime)
+
+    catalog = json.loads((Path(__file__).parent / "fixtures/player_recipe_catalog.json").read_text())
+    recipes = deepcopy(recipe_data.LINE_RECIPES)
+    monkeypatch.setattr(recipe_data, "LINE_RECIPES", recipes)
+    monkeypatch.setattr(intermediate_scaling, "LINE_RECIPES", recipes)
+    recipe_data.install_catalog_line_recipes(catalog)
+    lua = pytest.importorskip("lupa").LuaRuntime()
+    lua.globals().parse = lambda text: lua.table_from(json.loads(text), recursive=True)
+    lua.execute("""
+        helpers={json_to_table=parse}
+        defines={entity_status={working=1,full_output=2}}
+        rcon={print=function(s) reply=s end}
+        local function unit(name,recipe,speed,x)
+            return {name=name, get_recipe=function() return {name=recipe} end,
+                    status=1, crafting_speed=speed, position={x=x,y=3}}
+        end
+        a=unit('assembling-machine-1','electronic-circuit',.5,1)
+        b=unit('assembling-machine-3','advanced-circuit',1.25,5)
+        local function find(q)
+            local matches={}
+            local names=type(q.name)=='table' and q.name or {q.name}
+            for _,v in ipairs({a,b}) do
+                for _,name in ipairs(names) do
+                    if v.name==name then table.insert(matches,v) end
+                end
+            end
+            return matches
+        end
+        game={surfaces={nauvis={find_entities_filtered=find}},forces={player={}}}
+    """)
+
+    def draw(settings):
+        calls = []
+
+        def send(command):
+            calls.append(command)
+            lua.execute(command.removeprefix("/sc "))
+            return lua.globals().reply
+
+        def sample():
+            return intermediate_scaling.live_intermediate_demand(SimpleNamespace(command=send),
+                                                                 "nauvis", "player", "copper-cable")
+
+        with use_session_config(OperationSessionConfig(batch_intermediate_demand=settings.ops_batch_intermediate_demand)):
+            lua.globals().a.status = 1
+            first = sample()
+            lua.globals().a.status = 3
+            second = sample()
+            return (first, second), len(calls)
+
+    expected, single = draw(control)
+    observed, batched = draw(treatment)
+    assert expected == observed and expected[0] > expected[1] > 0
+    assert (single, batched) == (28, 2)
+
+
 def test_batch_preserves_draw_and_exclusions_and_never_reuses_a_read(monkeypatch):
     calls = []
     consumers = {name: {"machine": "assembling-machine-1", "ingredients": ["feed"],
