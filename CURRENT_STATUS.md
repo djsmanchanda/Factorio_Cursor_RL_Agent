@@ -1532,3 +1532,11 @@ consumption. A separate restart on that autonomous oil build delivered
 one replacement chest and restored two pipe loans. Full suite 2,191
 passed, two skipped. Single-save diagnostics only. Use fresh frozen
 disposable runners for comparisons. All test servers stopped.
+
+## 2026-12-15 00:51 IST — matched steel and research cohort launched
+
+Verified 40 fresh C0 jobs on `cfdc2b9c` across ten paired policy seeds.
+All four variants were advancing on 206152 with 36 jobs queued. Initial
+speed averaged 283 game ticks per wall second. Sustained 6× and research
+progress remain open. Keep `laya-miniship-2126-steel-40-20261215` frozen
+through closeout. No deployment or production restart.

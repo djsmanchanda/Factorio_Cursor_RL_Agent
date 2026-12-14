@@ -2,6 +2,27 @@
 
 # Laya current evidence index
 
+## 2026-12-15 00:51 IST — Miniship steel and research comparison started
+
+`laya-miniship-2126-steel-40-20261215` started at 00:49 IST. All 40
+disposable C0 jobs share commit `cfdc2b9c`, Factorio 2.1.26, one source
+save and one three-mod snapshot. The four arms form a sequence. Compare
+steel priority with the science order queue control, direct mining with
+priority, and finite mall batches with direct mining. Each step adds one
+setting. Pair by policy seed at the earlier elapsed game tick. Report
+discovery seed 99615 separately from 206151 through 206159.
+
+Each run targets Mining Productivity 4 at requested 6× for up to 1,200,000
+game ticks or 7,200 wall seconds. Preserve all outcomes, including failures.
+Measure steel, plastic, advanced circuits, replacement chests, lab consumption
+and native research. Report strict milestones separately from runner phases.
+
+At 00:51 IST the first four jobs on seed 206152 were advancing with 36
+queued. All four reported the C1 proxy and zero research units. Record
+actual 6× windows in `data/laya-orchestration/steel-40-20261215/six-x.jsonl`.
+The deadline is 2026-12-16 09:00 IST. Leave the frozen runners unchanged.
+No promotion, production restart or deployment.
+
 ## 2026-12-12 19:48 IST — Miniship science and mall trials closed
 
 All 68 planned jobs below ended in genuine stalls. The registries record
