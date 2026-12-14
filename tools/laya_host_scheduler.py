@@ -199,25 +199,31 @@ def world_speed(log: Path) -> float:
     return speed if speed > 0 else 1.0
 
 
-def world_ups(world: Path, window_s: float) -> float | None:
-    """Measured game updates per second from one runner's decision log."""
+def _decision_window(world: Path, window_s: float) -> tuple[float | None, int | None]:
+    """Return historical UPS and the latest decision time of a still-running world."""
     log = world / "logs/laya-runner.log"
     heartbeat = world / "laya-runner.heartbeat.json"
     if not log.exists() or not heartbeat.exists():
-        return None
+        return None, None
     try:
         tail = _tail(log)
     except OSError:
-        return None
+        return None, None
     points = [(int(elapsed), int(tick)) for elapsed, tick in DECISION.findall(tail)]
     if not points:
-        return None
+        return None, None
     last_elapsed = points[-1][0]
     recent = [point for point in points if point[0] >= last_elapsed - window_s]
     span = recent[-1][0] - recent[0][0] if len(recent) > 1 else 0
     if span < min(60.0, window_s / 2) or recent[-1][1] <= recent[0][1]:
-        return None
-    return (recent[-1][1] - recent[0][1]) / span
+        return None, None
+    ups = (recent[-1][1] - recent[0][1]) / span
+    return ups, None if RUN_END.search(tail.rstrip() + "\n") else last_elapsed
+
+
+def world_ups(world: Path, window_s: float) -> float | None:
+    """Measured game updates per second from one runner's decision log."""
+    return _decision_window(world, window_s)[0]
 
 
 #: The runner's last log line (training/laya_run_log.py). After it the job is shutting the world down.
@@ -416,17 +422,28 @@ def measure(cohorts: list[Cohort], *, window_s: float) -> dict[str, Any]:
     # floor means the same share of target speed for 1x and 2x cohorts.
     samples: list[float] = []
     measured: list[float] = []
+    six_x: list[float] = []
     speeds: set[float] = set()
     unstable: list[str] = []
     for cohort in cohorts:
         for world in cohort.worlds:
-            ups = world_ups(world, window_s)
+            ups, elapsed = _decision_window(world, window_s)
+            unhealthy = _world_unstable(world, window_s)
             if ups is not None:
                 speed = world_speed(world / "logs/laya-runner.log")
                 measured.append(ups)
                 samples.append(ups / speed)
                 speeds.add(speed)
-            if _world_unstable(world, window_s):
+                if speed == 6 and not unhealthy and elapsed is not None:
+                    # A heartbeat can keep advancing during a long operation.
+                    # Do not count the old decision rate as current throughput.
+                    try:
+                        beat = json.loads((world / "laya-runner.heartbeat.json").read_text())
+                        if abs(float(beat["elapsed_s"]) - elapsed) <= min(60, window_s / 2):
+                            six_x.append(ups)
+                    except (OSError, ValueError, TypeError, KeyError):
+                        pass
+            if unhealthy:
                 unstable.append(f"{cohort.name}:{world.name}")
     active_slots = sum(cohort.running for cohort in cohorts)
     ups_mean = statistics.fmean(samples) if samples else None
@@ -446,6 +463,8 @@ def measure(cohorts: list[Cohort], *, window_s: float) -> dict[str, Any]:
         "measured_ups_mean": measured_ups_mean,
         "measured_total_ups": measured_total_ups,
         "game_speeds": sorted(speeds),
+        "six_x": {"samples": len(six_x), "at_360_ups": sum(v >= 360 for v in six_x),
+                  "min_ups": min(six_x, default=None)},
         "unstable": unstable,
         "temp_c": _package_temp_c(),
         "available_gb": _available_gb(),

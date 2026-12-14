@@ -1490,3 +1490,14 @@ frontier. A prepared 2.1.26 fixture built 16 rows and completed MP4 at tick
 completion or adoption. The combined checks passed 228 focused tests and
 939 fast tests with one skip. Use a fresh frozen disposable runner for the
 comparison. No deployment or restart performed.
+
+## 2026-12-14 13:57 IST — reduce repeated work across concurrent worlds
+
+Reused immutable reservation geometry keyed by exact district contents.
+Eight concurrent readers returned identical claims, with median CPU time
+per lookup dropping from 131.08 to 0.45 ms. Added fresh per-world 6×
+counts to host metrics. Eight simultaneous portless engine fixtures each
+consumed 96 science sets by tick 360,000. Live 6× capacity remains unmeasured.
+The same 228 focused and 939 fast passes cover this change. Fresh runners
+pick up the geometry change. Updating the installed scheduler and restarting
+its service requires separate deployment. No live change.

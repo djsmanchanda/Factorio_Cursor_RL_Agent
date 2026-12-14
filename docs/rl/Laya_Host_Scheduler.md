@@ -21,6 +21,16 @@ completed per wall-hour in matched windows before claiming a throughput gain.
 
 ## Future cohorts
 
+The `metrics.six_x` report counts current, measured 6× runners only.
+`samples` counts qualifying decision windows, `at_360_ups` counts those
+averaging at least 360 actual game ticks per wall second and `min_ups`
+is the slowest of these samples, or null with none. A finished or unstable
+runner does not qualify. The latest decision must be within half a window
+of its heartbeat, capped at 60 seconds. The report does not extrapolate
+to unmeasured slots. Compare multiple complete windows with similar
+mission phases before claiming sustained capacity. Admission, normalized
+UPS floors and safety limits are unchanged.
+
 Freeze the committed scheduler-aware batch harness and matching runner code.
 Use a cohort root directly under the shared registry and distinct port bases.
 For Miniship the registry is
