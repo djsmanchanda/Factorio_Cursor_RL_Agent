@@ -59,9 +59,18 @@ A seed already planned, committed to construction or producing reports
 `seed_committed` or `seed_producing` instead of re-running the two-pole fence:
 the seed's own plan bill (one pole for the belt-side seed) stays in force.
 
-Before starter retirement, the compact steel seed requires a submitted iron
+Before starter retirement, a belt-fed compact steel seed requires a submitted iron
 replacement and verified iron in the pioneer provider. It may spend its own
 pole fence once its full packet is allocatable alongside foreign commitments.
+By default the same check applies to self-mined seeds. In the independent
+steel experiment only, the selected fence also protects the planner's
+finite chest bill. A fully funded self-mined packet matching the canonical
+layout can proceed without using any pioneer feed. The hold clears after
+submission or confirmed production. A committed belt plan cannot switch
+to this path. The [recovery variants](laya_variants/README.md#recovering-stalled-construction-and-first-labs-2026-12-15)
+also isolate loan maintenance, upstream mall funding and retry preferences.
+The stalled-loan experiment retains its two-poll confirmation and 1,800-tick
+cooldown in the runner process. A process restart loses that timing state.
 Starter retirement still requires measured output from the replacement and
 delivery to the replacement's provider. A combined mine/refinery preflight
 reports the owner bill, transferable and allocatable quantities, other pending
@@ -698,6 +707,12 @@ a paired result or a strict checkpoint.
 
 The dedicated belt-fed mode observes episode-owned lab packets independently of
 the surface lab census. Readback verifies route geometry and powered equipment.
+The lab-site experiment protects the district during new refinery siting.
+If there are no packet, funding, submission or live lab commitments, the
+builder can test up to eight alternative sites using verified outlets.
+Failure preserves the original grid. A separate outlet experiment allows
+positive crafts on acknowledged pack machines to prompt a first lab survey
+after an unfunded order. This grants no credit for connectivity or delivery.
 The menu offers reconciliation for unfinished packets or known damage and keeps
 the operation available when ownership or telemetry is unreadable. A complete,
 verified packet does not require another reconciliation decision.

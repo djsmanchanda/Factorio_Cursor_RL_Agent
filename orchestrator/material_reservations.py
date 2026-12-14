@@ -439,6 +439,7 @@ class MaterialReservationLedger:
     def set_dependency_budget(
         self, targets: Mapping[str, int], *,
         claimants: Collection[str] = (),
+        stock: Mapping[str, int] | None = None,
     ) -> None:
         """Hold finite stock for required startup dependency bills.
 
@@ -466,9 +467,11 @@ class MaterialReservationLedger:
         with self._persist_update():
             self.dependency_budget = new_budget
             self.dependency_claimants = new_claimants
+            if stock is not None:
+                self._rebalance(stock)
 
-    def clear_dependency_budget(self) -> None:
-        self.set_dependency_budget({}, claimants=())
+    def clear_dependency_budget(self, *, stock: Mapping[str, int] | None = None) -> None:
+        self.set_dependency_budget({}, claimants=(), stock=stock)
 
     @staticmethod
     def _active(project: MaterialProject) -> bool:
@@ -759,6 +762,8 @@ class MaterialReservationLedger:
     def shortage_targets(
         self, project_id: str, stock: Mapping[str, int],
     ) -> dict[str, int]:
+        from orchestrator.session_config import active_session_config
+
         if project_id not in self.projects:
             raise MaterialReservationError(f"Unknown material project {project_id!r}")
         with self._persist_update(advance_revision=False):
@@ -767,8 +772,23 @@ class MaterialReservationLedger:
         if not self._active(project):
             return {}
         targets = self.stock_targets()
+        config = active_session_config()
+        undeclared_budget: Counter[str] = Counter()
+        if (
+            config and config.independent_steel_seed and self.dependency_budget
+            and project_id not in self.dependency_claimants
+            and project.target_item not in self.dependency_budget
+        ):
+            declared_by_claimants: Counter[str] = Counter()
+            for other in self.projects.values():
+                if self._active(other) and other.project_id in self.dependency_claimants:
+                    declared_by_claimants.update(other.required)
+            for item, count in self.dependency_budget.items():
+                remainder = max(0, count - declared_by_claimants.get(item, 0))
+                if remainder:
+                    undeclared_budget[item] = remainder
         return {
-            item: targets[item]
+            item: targets[item] + undeclared_budget.get(item, 0)
             for item, required in project.required.items()
             if project.reserved.get(item, 0) < required
         }

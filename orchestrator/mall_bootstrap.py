@@ -714,6 +714,7 @@ def restore_bootstrap_loan_plan(
     provider_fill_chest: bool = False, stock_gate_target: int | None = None,
     chest_gate_target: int | None = None,
     retain_loan_tag: bool = False,
+    clear_chest_gate: bool = False,
 ) -> dict:
     """Restore the original recipe and request group after the seed is stocked.
 
@@ -768,8 +769,9 @@ def restore_bootstrap_loan_plan(
                     else {"logistic_condition": stock_gate(loan.original_recipe, stock_gate_target)}
                 ),
                 **(
-                    {} if chest_gate_target is None
-                    else {"chest_gate": chest_gate(loan.original_recipe, loan.provider_position, chest_gate_target)}
+                    {"chest_gate": chest_gate(loan.original_recipe, loan.provider_position, chest_gate_target)}
+                    if chest_gate_target is not None
+                    else ({"clear_chest_gate": True} if clear_chest_gate else {})
                 ),
             },
             _as_configuration(provider),

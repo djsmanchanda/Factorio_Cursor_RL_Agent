@@ -359,6 +359,10 @@ class DeterministicSession:
     steel_seed_priority_enabled = False
     steel_seed_direct_mining_enabled = False
     dedicated_mall_batch_enabled = False
+    lab_site_recovery_enabled = False
+    independent_steel_seed_enabled = False
+    upstream_mall_preview_enabled = False
+    stalled_loan_recovery_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False
@@ -654,11 +658,16 @@ class DeterministicSession:
 
     def _reserve_steel_seed(self) -> dict:
         """Verify this selected seed fence against current, allocated stock."""
-        if ab._production_started(self.client, SURFACE, FORCE, "steel-plate"):
-            # Not a build receipt: nothing was placed by this call.
-            return {"ok": True, "code": "seed_producing", "state": "producing"}
         ledger = ab._MATERIAL_RESERVATION_LEDGER
         project_id = "conversion_steel-plate"
+        if ab._production_started(self.client, SURFACE, FORCE, "steel-plate"):
+            # A restored runner can observe first output before confirming
+            # dispatch. The prospective chest hold is then obsolete.
+            if ab._independent_steel_seed_enabled() and ledger and project_id in ledger.dependency_claimants:
+                ab._release_steel_starter_chest_budget(
+                    ledger, stock=ab._transferable_or_available_stock(self.client, SURFACE, FORCE))
+            # Not a build receipt: nothing was placed by this call.
+            return {"ok": True, "code": "seed_producing", "state": "producing"}
         # A planned or submitted seed already owns its plan bill (the belt-side seed bills one pole);
         # re-running the two-pole fence would re-declare and drop that bill.
         project = None if ledger is None else ledger.projects.get(project_id)

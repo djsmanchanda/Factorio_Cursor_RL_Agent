@@ -1930,6 +1930,9 @@ def _relocate_roboport_for_expansion(
     old: Point, reserved_tiles: set[tuple[int, int]], emit: Callable[[str], None],
 ) -> None:
     """Move one obstructing service port while preserving all of its links."""
+    from orchestrator.research_operations import refinery_lab_reservation_tiles
+
+    reserved_tiles = set(reserved_tiles) | refinery_lab_reservation_tiles(surface, force)
     ports = [position for position in live_base.roboport_positions(
         client, surface, force,
     ) if position != old]
@@ -2975,6 +2978,15 @@ def _prepare_initial_refinery(
         f"modular refinery for {recipe}: building basic Start + End at {origin} "
         f"with {target} furnace(s)"
     )
+    from orchestrator.research_operations import refinery_lab_reservation_tiles
+
+    lab_reserved = refinery_lab_reservation_tiles(surface, force)
+    bootstrap = _bootstrap_state(recipe) if lab_reserved else None
+    owned_existing = (
+        bootstrap is not None
+        and bootstrap.lifecycle_state != "pioneer"
+        and bootstrap.replacement_origin == origin
+    )
     planned_blocked = planned_footprint_tiles(plan)
     build_plan = getattr(extraction, "build_plan", None)
     reserved_transport_belts = planned_entity_count(plan, "transport-belt")
@@ -2995,6 +3007,8 @@ def _prepare_initial_refinery(
         )
     else:
         owned_transport_tiles = _bootstrap_owned_transport_tiles(recipe, origin)
+        if lab_reserved:
+            planned_blocked |= (lab_reserved - owned_transport_tiles)
         route = preflight_ingredient_transport(
             client, surface, force, recipe, extraction.ore,
             ore_output, interface.ore_inputs[0], target,
@@ -3028,6 +3042,28 @@ def _prepare_initial_refinery(
         "name": f"bridge_{extraction.ore}_to_{recipe}",
         "actions": route_actions,
     })
+    if lab_reserved and not owned_existing:
+        vertical_mirror = getattr(extraction, "smelter_vertical_mirror", False)
+        growth_claims = set(planned_footprint_tiles(plan))
+        refinery_area = getattr(extraction, "smelter_reserved_area", None)
+        if refinery_area is not None:
+            growth_claims |= set(_area_tiles(refinery_area))
+        envelope = generate_managed_refinery_plan(
+            recipe, max(12, target), origin_x=origin[0], origin_y=origin[1],
+            variant=variant, vertical_mirror=vertical_mirror,
+        )
+        growth_claims |= set(planned_footprint_tiles(envelope))
+        overlap = sorted(growth_claims & lab_reserved)
+        if overlap:
+            raise StuckError(
+                f"new {recipe} modular refinery overlaps owned lab reservation at {overlap[:3]}",
+                code="refinery_lab_reservation_conflict",
+                details={
+                    "recipe": recipe,
+                    "collision_tiles": [list(tile) for tile in overlap[:3]],
+                    "overlap_count": len(overlap),
+                },
+            )
     _record_bootstrap_provisioning(
         recipe, extraction, replacement_plan, plan, route_actions,
         interface.provider,
@@ -3897,6 +3933,13 @@ def build_mining_stage(
                 getattr(bootstrap, "replacement_provider", None)
                 == mirrored_provider
             )
+        from orchestrator.research_operations import refinery_lab_reservation_tiles
+
+        lab_reserved = frozenset(refinery_lab_reservation_tiles(surface, force))
+        power_reserved = (
+            frozenset(load_reserved_tiles(bridge.script_output))
+            if expand and getattr(bridge, "script_output", None) else frozenset()
+        )
         extraction = plan_local_extraction(
             client, surface, force, recipe, reference_point, 3,
             belt_type=belt_type, inserter_type=_DEFAULT_INSERTER,
@@ -3911,7 +3954,10 @@ def build_mining_stage(
             unbounded_growth=post_plastic_growth,
             refinery_reserve_furnaces=refinery_reserve_furnaces,
             route_preflight=(
-                live_route_preflight(client, surface, force, belt_type=belt_type)
+                live_route_preflight(
+                    client, surface, force, belt_type=belt_type,
+                    reserved_tiles=lab_reserved,
+                )
                 if hasattr(client, "command") and owned_smelter_origin is None
                 else None
             ),
@@ -3922,11 +3968,8 @@ def build_mining_stage(
                 if (reserved_surface, reserved_force) == (surface, force)
                 and reserved_recipe != recipe
             ),
-            # Only an expansion can open a second collector on the owned patch.
-            reserved_tiles=(
-                frozenset(load_reserved_tiles(bridge.script_output))
-                if expand and getattr(bridge, "script_output", None) else frozenset()
-            ),
+            reserved_tiles=power_reserved,
+            siting_exclusions=lab_reserved,
             link_route=(
                 live_collector_link(client, surface, force, belt_type=belt_type)
                 if expand and hasattr(client, "command") else None
@@ -5705,13 +5748,124 @@ def _fund_steel_before_expansion(client, surface, force, ledger, plan, shortage,
     return False
 
 
+def _independent_steel_seed_enabled() -> bool:
+    """Whether an independently mined steel starter may precede iron replacement."""
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "independent_steel_seed", False))
+
+
+def _steel_starter_finite_chest_bill() -> dict[str, int]:
+    """Derive the steel starter's finite logistic chest bill from the canonical layout."""
+    from orchestrator.logistic_chest_budget import FINITE_LOGISTIC_CHESTS
+    from planners.steel_bootstrap import steel_seed
+
+    bill = plan_material_bill(steel_seed((0.5, 0.5), "east", mined=True))
+    return {
+        item: count for item, count in bill.items()
+        if item in FINITE_LOGISTIC_CHESTS and count > 0
+    }
+
+
+def _hold_steel_starter_chest_budget(
+    ledger: MaterialReservationLedger, *, stock: Mapping[str, int] | None = None,
+) -> None:
+    """Hold the steel starter's planner-derived finite chest in the dependency budget."""
+    owner = "conversion_steel-plate"
+    if not hasattr(ledger, "set_dependency_budget") or owner in ledger.dependency_claimants:
+        return
+    chest_bill = _steel_starter_finite_chest_bill()
+    if not chest_bill:
+        return
+    targets = dict(ledger.dependency_budget)
+    for item, count in chest_bill.items():
+        targets[item] = targets.get(item, 0) + count
+    ledger.set_dependency_budget(targets, claimants=(*ledger.dependency_claimants, owner), stock=stock)
+
+
+def _release_steel_starter_chest_budget(
+    ledger: MaterialReservationLedger, *, stock: Mapping[str, int] | None = None,
+) -> None:
+    """Release the steel starter's prospective chest hold once submitted or producing."""
+    owner = "conversion_steel-plate"
+    if not hasattr(ledger, "set_dependency_budget") or owner not in ledger.dependency_claimants:
+        return
+    chest_bill = _steel_starter_finite_chest_bill()
+    targets = dict(ledger.dependency_budget)
+    for item, count in chest_bill.items():
+        remaining = targets.get(item, 0) - count
+        if remaining > 0:
+            targets[item] = remaining
+        else:
+            targets.pop(item, None)
+    claimants = tuple(c for c in ledger.dependency_claimants if c != owner)
+    if not targets or not claimants:
+        ledger.clear_dependency_budget(stock=stock)
+    else:
+        ledger.set_dependency_budget(targets, claimants=claimants, stock=stock)
+
+
+def _steel_iron_retirement_wait(
+    lifecycle: str | None, submitted: bool, *, extra_details: Mapping[str, object] | None = None,
+) -> ProductionPrerequisiteDeferred:
+    condition = (
+        "verified iron in the pioneer provider" if submitted
+        else "submission of the owned iron replacement"
+    )
+    details: dict[str, object] = {
+        "iron_replacement_owner": "modular_iron-plate_refinery",
+        "iron_lifecycle": lifecycle,
+        "replacement_submitted": submitted,
+        "waiting_for": condition,
+    }
+    if extra_details:
+        details.update(extra_details)
+    return ProductionPrerequisiteDeferred(
+        f"compact steel waits for {condition} or verified starter retirement",
+        code="steel_iron_retirement_wait", state="retiring", details=details,
+    )
+
+
+def _steel_seed_reserved_tiles(science_aprons, state) -> set[tuple[int, int]]:
+    reserved = set(science_aprons)
+    if state is None:
+        return reserved
+    reserved.update(*(getattr(state, "reservations", {}) or {}).values())
+    for attr in ("pioneer_actions", "replacement_actions", "transport_actions"):
+        owned_actions = getattr(state, attr, ()) or ()
+        if owned_actions:
+            reserved.update(planned_footprint_tiles({"phases": [{"name": attr, "actions": owned_actions}]}))
+    return reserved
+
+
+def _is_independent_mined_steel_seed(plan: Mapping, surface: str, force: str) -> bool:
+    """Whether a steel seed plan is a canonical self-mined seed independent of iron feeds."""
+    from planners.steel_bootstrap import mined_seed_interfaces
+
+    if not isinstance(plan, Mapping) or "source_recovery" in plan:
+        return False
+    plan_surface = plan.get("surface")
+    plan_force = plan.get("force")
+    if (plan_surface is not None and plan_surface != surface) or (plan_force is not None and plan_force != force):
+        return False
+    try:
+        return mined_seed_interfaces(plan) is not None
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def _reserve_compact_steel(client, surface, force, ledger, plan, emit, *, released, reused):
     owner = "conversion_steel-plate"
+    independent = _independent_steel_seed_enabled()
     try:
         if not released:
             # Even a saved packet must recheck stock while iron is retiring.
-            assert_affordable(client, surface, force, plan, "compact_steel_seed_preflight", emit,
-                              reservation_claimants=(owner,))
+            if independent:
+                assert_affordable(client, surface, force, plan, owner, emit,
+                                  preview_submission=True,
+                                  reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
+            else:
+                assert_affordable(client, surface, force, plan, "compact_steel_seed_preflight", emit,
+                                  reservation_claimants=(owner,))
         if not reused:
             assert_affordable(client, surface, force, plan, owner, emit, reserve_project=True,
                               reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
@@ -5754,31 +5908,25 @@ def _prefer_mined_steel(client, surface, force, ledger, reference_point, reserve
 def _build_compact_steel_seed(client, bridge, surface, force, provider, reference_point, emit):
     """Fund and remember a belt-side seed, falling back to direct mining."""
     from orchestrator.science_feedstocks import owned_outlet_apron_tiles
+    from planners.plan_validation import validate_build_plan
     from planners.steel_bootstrap import steel_seed, VECTORS
     state = _bootstrap_state("iron-plate")
-    if state is None or state.lifecycle_state != "released":
+    released = state is not None and state.lifecycle_state == "released"
+    lifecycle = state.lifecycle_state if state is not None else None
+    submitted = lifecycle not in {None, "pioneer"} and getattr(state, "replacement_submitted", False)
+    belt_allowed = released or (submitted and _verified_iron_pioneer_output(client, surface, provider))
+    independent_only = False
+    if not belt_allowed:
         # The iron replacement needs medium poles, while the steel seed makes
-        # the steel that replenishes those poles. Once the exact replacement
-        # has been submitted and its temporary pioneer provider has delivered
-        # iron, let the fenced two-pole steel seed break that cycle. Retirement
-        # still waits for the replacement's own first-output lifecycle proof.
-        lifecycle = state.lifecycle_state if state is not None else None
-        submitted = lifecycle not in {None, "pioneer"} and getattr(state, "replacement_submitted", False)
-        if not submitted or not _verified_iron_pioneer_output(client, surface, provider):
-            condition = (
-                "verified iron in the pioneer provider" if submitted
-                else "submission of the owned iron replacement"
-            )
-            raise ProductionPrerequisiteDeferred(
-                f"compact steel waits for {condition} or verified starter retirement",
-                code="steel_iron_retirement_wait", state="retiring",
-                details={
-                    "iron_replacement_owner": "modular_iron-plate_refinery",
-                    "iron_lifecycle": lifecycle,
-                    "replacement_submitted": submitted,
-                    "waiting_for": condition,
-                },
-            )
+        # the steel that replenishes those poles. Pioneer belt pickup still
+        # waits for replacement submission plus verified pioneer output, and
+        # retirement still waits for its own first-output lifecycle proof.
+        # Under independent_steel_seed, a truly independent self-mined seed
+        # may still proceed without relying on the pioneer.
+        if not _independent_steel_seed_enabled():
+            raise _steel_iron_retirement_wait(lifecycle, submitted)
+        independent_only = True
+    elif not released:
         emit(
             "  STEEL STARTER CYCLE BREAK: using verified iron pioneer output "
             "before full starter retirement; the fenced pole reserve funds it"
@@ -5798,9 +5946,30 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     )
     path = ledger.path.with_suffix(".steel-seed.json")
     science_aprons = owned_outlet_apron_tiles(bridge, surface, force)
+    reserved = (_steel_seed_reserved_tiles(science_aprons, state) if independent_only
+                else set().union(science_aprons, *getattr(state, "reservations", {}).values()))
     reused = path.exists()
     if reused:
         plan = json.loads(path.read_text())
+        if independent_only and not _is_independent_mined_steel_seed(plan, surface, force):
+            raise _steel_iron_retirement_wait(lifecycle, submitted)
+    elif independent_only:
+        fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
+        plan = _mined_steel_seed_candidate(
+            client, surface, force, reference_point, fallback=fallback, reserved_tiles=reserved,
+        )
+        if plan is None:
+            raise _steel_iron_retirement_wait(
+                lifecycle, submitted, extra_details={"independent_mined_fallback": fallback},
+            )
+        plan.update(surface=surface, force=force)
+        if not _is_independent_mined_steel_seed(plan, surface, force):
+            raise _steel_iron_retirement_wait(lifecycle, submitted)
+        validate_build_plan(plan)
+        emit(
+            "  STEEL STARTER INDEPENDENT MINE: selected self-mined steel seed "
+            "before iron replacement (no pioneer reliance)"
+        )
     else:
         x, y = provider
         lua = (
@@ -5817,7 +5986,6 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         sources.sort(key=lambda p: math.dist(p, reference_point))
         occupied = live_base.occupied_tiles(client, surface, (x-45, y-45), (x+45, y+45))
         # Reserve the complete future refinery, not only today's live bodies.
-        reserved = set().union(science_aprons, *state.reservations.values())
         blocked = occupied | reserved
         checked = occupied_count = reserved_count = 0
         rejections = []
@@ -5863,17 +6031,23 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
                 )
         plan.update(surface=surface, force=force)
     _reserve_compact_steel(client, surface, force, ledger, plan, emit,
-                           released=state.lifecycle_state == "released", reused=reused)
+                           released=released, reused=reused)
     if not reused:
         path.write_text(json.dumps(plan, sort_keys=True))
-    if reused:
+    if reused and belt_allowed:
         _recover_steel_seed_source(client, bridge, surface, force, path, plan, provider, state, emit)
     _record_steel_seed_health(client, surface, force, path, plan, "before_submit", reused=reused)
+    coverage_reserved = planned_footprint_tiles(plan) | (reserved if independent_only else science_aprons)
     _submit(client, bridge, surface, plan, steel_project, emit,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,
-                reserved_tiles=planned_footprint_tiles(plan) | science_aprons),
+                reserved_tiles=coverage_reserved),
             reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY)
+    if _independent_steel_seed_enabled() and steel_project in ledger.dependency_claimants:
+        live_stock = live_base.transferable_items(client, surface, force)
+        pending = live_base.pending_construction_items(client, surface, force) if hasattr(client, "command") else {}
+        uncommitted = {item: max(0, count - pending.get(item, 0)) for item, count in live_stock.items()}
+        _release_steel_starter_chest_budget(ledger, stock=uncommitted)
     actions = plan["phases"][0]["actions"]
     positions = lambda name: [(a["position"]["x"], a["position"]["y"]) for a in actions if a["entity"] == name]
     furnaces = positions("electric-furnace")
@@ -7018,6 +7192,22 @@ def _refresh_mall_cell(
     existing, spec = plan.existing, plan.spec
     mall_storage_limit = plan.mall_storage_limit
     mall_provider: Point | None = None
+    if existing and not upgrade_bootstrap and hasattr(client, "command") and not _mineable(item):
+        from orchestrator import stalled_loan_recovery
+
+        if stalled_loan_recovery.is_enabled():
+            try:
+                _tick, borrowed = stalled_loan_recovery.all_borrowed_cells(client, surface, force)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
+                raise ProductionPrerequisiteDeferred(
+                    f"Mall refresh deferred for {item}: borrowed-cell survey unavailable",
+                    code="mall_loan_ownership_unknown", state="planned",
+                ) from error
+            if borrowed and any(point in borrowed for point in existing.machine_positions):
+                owned = tuple(point for point in existing.machine_positions if point not in borrowed)
+                if not owned:
+                    return None
+                existing = replace(existing, machine_positions=owned, machine_count=len(owned))
     if existing and not upgrade_bootstrap and len(existing.machine_positions) == 1:
         machine_position = existing.machine_positions[0]
         requester_position = (machine_position[0] - 3, machine_position[1])
@@ -7790,16 +7980,28 @@ def refresh_feedstock_chest_caps(
         return
     lines = live_base.find_assembler_lines(client, surface, force)
     protected = {}
-    if _session_lever("mall_cap_ownership") and any(lines.get(item) for item in items):
-        from orchestrator.mall_donor_gate import guarded_borrowers
+    tick = None
+    if any(lines.get(item) for item in items):
+        from orchestrator import stalled_loan_recovery
 
-        try:
-            tick, protected = guarded_borrowers(client, surface, force)
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
-            raise ProductionPrerequisiteDeferred(
-                "Chest caps deferred: guarded borrower survey unavailable",
-                code="mall_cap_ownership_unknown", state="planned",
-            ) from error
+        if stalled_loan_recovery.is_enabled():
+            try:
+                tick, protected = stalled_loan_recovery.all_borrowed_cells(client, surface, force)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
+                raise ProductionPrerequisiteDeferred(
+                    "Chest caps deferred: borrowed-cell ownership survey unavailable",
+                    code="mall_cap_ownership_unknown", state="planned",
+                ) from error
+        elif _session_lever("mall_cap_ownership"):
+            from orchestrator.mall_donor_gate import guarded_borrowers
+
+            try:
+                tick, protected = guarded_borrowers(client, surface, force)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
+                raise ProductionPrerequisiteDeferred(
+                    "Chest caps deferred: guarded borrower survey unavailable",
+                    code="mall_cap_ownership_unknown", state="planned",
+                ) from error
     for item in items:
         cap = _feedstock_chest_cap(item)
         positions = lines.get(item)
@@ -8680,6 +8882,8 @@ def _restore_bootstrap_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     loan: MallBootstrapLoan, emit: Callable[[str], None], *, reason: str,
     reference_point: Point | None = None,
+    require_identity_guard: bool = False,
+    clear_chest_gate: bool = False,
 ) -> None:
     """Restore the borrowed cell before another dependency may claim it."""
     global _BOOTSTRAP_LOAN_CONFIGURATION_REVISION
@@ -8696,7 +8900,10 @@ def _restore_bootstrap_loan(
                            _RAISED_STOCK_GATE_FLOORS.get(key, 0))
         emit(f"  MALL DONOR GATE: {loan.original_recipe} unit {loan.machine_unit} "
              f"original <{captured}, restoring <{restore_gate} from {loan.donor_receipt}")
-    guard_identity = bool(loan.donor_receipt) or (_session_lever("loan_input_recovery") and hasattr(client, "command"))
+    guard_identity = (
+        bool(loan.donor_receipt)
+        or ((require_identity_guard or _session_lever("loan_input_recovery")) and hasattr(client, "command"))
+    )
     if guard_identity:
         _require_loan_executor(client, surface, force, loan)
         if not loan.machine_unit or not loan.requester_unit:
@@ -8747,6 +8954,7 @@ def _restore_bootstrap_loan(
         chest_gate_target=(packed_quad_chest_cap(loan.original_recipe) if packed
                            else _feedstock_chest_cap(loan.original_recipe)),
         retain_loan_tag=hasattr(client, "command"),
+        clear_chest_gate=clear_chest_gate,
     )
     plan["surface"], plan["force"] = surface, force
     if guard_identity:
@@ -10313,6 +10521,12 @@ def _advance_bootstrap_loan(
                 emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "
                      "craft or clock evidence regressed behind the durable observation")
                 return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
+            from orchestrator import stalled_loan_recovery
+
+            if stalled_loan_recovery.is_enabled():
+                stalled_loan_recovery.tracker().clear_loan(
+                    stalled_loan_recovery.scope_key(client, surface, force), loan,
+                )
             _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1
             emit(
                 f"  MALL BOOTSTRAP LOAN PROGRESS: {step.recipe} craft count "
@@ -10373,6 +10587,17 @@ def _advance_bootstrap_loan(
                          f"local inputs {'short' if evidence.fed is False else 'unknown'}")
                     return (f"borrowed {loan.original_recipe} cell waits for "
                             f"{step.recipe} ingredients for the {loan.target_item} seed")
+                from orchestrator import stalled_loan_recovery
+
+                if stalled_loan_recovery.is_enabled():
+                    return _recover_disabled_stalled_loan(
+                        client, bridge, surface, force, loan, step, emit,
+                        actual=actual, available=available, after=after,
+                        products_finished=products_finished, after_tick=after_tick,
+                        minimum_fulfilled=minimum_fulfilled, live_loan_group=live_loan_group,
+                        gate_retries=gate_retries, refresh_key=refresh_key,
+                        retry_observation=retry_observation, reference_point=reference_point,
+                    )
                 gate = evidence.gate
                 constant = gate.get("constant") if isinstance(gate, Mapping) else None
                 mismatch = (evidence.recipe == step.recipe and isinstance(gate, Mapping)
@@ -10440,6 +10665,213 @@ def _advance_bootstrap_loan(
     return (
         f"borrowed {loan.original_recipe} cell is producing temporary "
         f"{step.recipe} for the {loan.target_item} seed"
+    )
+
+
+def _recover_disabled_stalled_loan(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    loan: MallBootstrapLoan, step, emit: Callable[[str], None], *,
+    actual: Mapping[str, int], available: int, after: int | None,
+    products_finished: int | None, after_tick: int | None,
+    minimum_fulfilled: bool, live_loan_group: str,
+    gate_retries, refresh_key: str, retry_observation: bool,
+    reference_point: Point | None,
+) -> str:
+    """Opt-in safe recovery for a fed, non-progressing, control-disabled borrowed cell."""
+    global _BOOTSTRAP_LOAN_PROGRESS_REVISION, _BOOTSTRAP_LOAN_CONFIGURATION_REVISION
+    from orchestrator import stalled_loan_recovery
+
+    if not retry_observation or after is None or after_tick is None or gate_retries is None:
+        emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "
+             "requires a known durable budget, advancing time, monotonic crafts and known control readback")
+        return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
+    if (
+        loan.step_baseline_finished is not None
+        and loan.step_required_crafts is not None
+        and after - loan.step_baseline_finished >= loan.step_required_crafts
+    ):
+        # Completed step belongs to the advancement/release path, never stall abort.
+        return f"borrowed {loan.original_recipe} cell waits for {step.recipe} advancement"
+
+    control = stalled_loan_recovery.observe_disabled_loan_control(client, surface, force, loan)
+    # The control probe runs after the craft poll. Work may have resumed
+    # between reads, invalidating both a gate rewrite and a forced restore.
+    if (not control or control["tick"] < after_tick or control.get("products_finished") != after
+            or after != products_finished):
+        stalled_loan_recovery.tracker().clear_loan(stalled_loan_recovery.scope_key(client, surface, force), loan)
+        return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
+    owned_caps: dict[str, tuple[int, ...]] = {}
+    for recipe_name in {step.recipe, loan.original_recipe}:
+        caps = tuple(
+            cap for cap in (_feedstock_chest_cap(recipe_name), packed_quad_chest_cap(recipe_name))
+            if cap is not None
+        )
+        if caps:
+            owned_caps[recipe_name] = caps
+    classification = stalled_loan_recovery.classify_disabled_loan(
+        loan, step, control, owned_chest_caps=owned_caps,
+    )
+    scope = stalled_loan_recovery.scope_key(client, surface, force)
+    stall_tracker = stalled_loan_recovery.tracker()
+
+    if classification == "not_disabled":
+        stall_tracker.clear_loan(scope, loan)
+        emit(
+            f"  MALL BOOTSTRAP LOAN STATUS CHANGED: {step.recipe} at "
+            f"{loan.machine_position} is {control['status']}; "
+            f"waiting for crafts toward {step.target_count}"
+        )
+        return (
+            f"borrowed {loan.original_recipe} cell waits for "
+            f"{step.recipe} production for the {loan.target_item} seed"
+        )
+    if classification == "unverified":
+        emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "
+             "disabled control identity or readback could not be verified")
+        return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
+    if classification in {"unsupported_circuit_control", "unsupported_control"}:
+        emit(
+            f"  MALL BOOTSTRAP LOAN UNSUPPORTED CONTROL: {step.recipe} at "
+            f"{loan.machine_position} is disabled by unsupported control behavior "
+            f"({classification}); refusing to override control or release lock"
+        )
+        raise ProductionPrerequisiteDeferred(
+            f"{loan.target_item} loan at {loan.machine_position} is disabled by unsupported control behavior",
+            code="mall_loan_unsupported_control",
+            state="supply_wait",
+            details={
+                "target_item": loan.target_item,
+                "original_recipe": loan.original_recipe,
+                "step_recipe": step.recipe,
+                "step_target_count": step.target_count,
+                "available_stock": available,
+                "machine_position": list(loan.machine_position),
+                "machine_unit": loan.machine_unit,
+                "requester_unit": loan.requester_unit,
+                "classification": classification,
+                "circuit_enabled": control.get("circuit_enabled"),
+                "logistic_condition": control.get("logistic_condition"),
+                "circuit_condition": control.get("circuit_condition"),
+                "green_wire_only_provider": control.get("green_wire_only_provider"),
+                "donor_restored": False,
+            },
+        )
+
+    recovery_reason: str | None = None
+    clear_owned_cap = False
+    if classification in {"refresh_logistic_gate", "refresh_owned_cap_and_gate"}:
+        attempts = gate_retries.charge(refresh_key, after_tick)
+        if attempts is None:
+            return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
+        if attempts > 0:
+            _require_loan_executor(client, surface, force, loan)
+            plan = bootstrap_loan_plan(
+                loan, step,
+                baseline_finished=after,
+                minimum_crafts=(
+                    0 if minimum_fulfilled
+                    else _bootstrap_loan_minimum_crafts(loan, step, actual)
+                ),
+                previous_group=(
+                    live_loan_group if live_loan_group != loan.group else None
+                ),
+            )
+            plan["surface"], plan["force"] = surface, force
+            actions = plan["phases"][0]["actions"]
+            if actions[0]["entity"] == "requester-chest":
+                actions[0], actions[1] = actions[1], actions[0]
+            actions[0]["configuration_preconditions"] = mall_configuration_guard(
+                control["unit_number"], control["recipe"], control["logistic_condition"],
+                control["circuit_enabled"], loan.requester_position,
+                control["requester_unit"], control["requester_groups"],
+            )
+            try:
+                _submit(client, bridge, surface, plan, f"bootstrap_loan_{loan.target_item}", emit)
+            except StuckError as error:
+                if "configuration_precondition_failed" not in str(error):
+                    raise
+                raise _loan_stock_blocker(
+                    loan, surface, force, "mall_loan_scope_unverified",
+                    "disabled loan control state changed before guarded refresh",
+                    counter=after,
+                ) from error
+            _BOOTSTRAP_LOAN_CONFIGURATION_REVISION += 1
+            _MALL_REFRESH_SIGNATURES.clear()
+            _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1
+            stall_tracker.clear_loan(scope, loan)
+            emit(
+                f"  MALL BOOTSTRAP LOAN GATE REFRESH: {step.recipe} at "
+                f"{loan.machine_position} was disabled below {step.target_count} "
+                f"({classification}, attempt {attempts}); re-applied guarded loan gate and continuing"
+            )
+            return (
+                f"borrowed {loan.original_recipe} cell is producing "
+                f"temporary {step.recipe} for the {loan.target_item} seed"
+            )
+        recovery_reason = "gate_refresh_exhausted"
+        clear_owned_cap = classification == "refresh_owned_cap_and_gate"
+    elif classification == "stalled_matching_gate":
+        stall_count = stall_tracker.record_stall(
+            scope, loan, step.recipe, classification, after, after_tick,
+        )
+        if stall_count < stalled_loan_recovery.PERSISTENT_STALL_POLLS:
+            emit(
+                f"  MALL BOOTSTRAP LOAN STALL OBSERVED: {step.recipe} at "
+                f"{loan.machine_position} disabled below {step.target_count} with matching gate "
+                f"({stall_count}/{stalled_loan_recovery.PERSISTENT_STALL_POLLS}); re-observing before restore"
+            )
+            return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
+        recovery_reason = "stalled_matching_gate"
+
+    assert recovery_reason is not None
+    if loan.original_recipe == loan.target_item and loan.target_item in _NON_VACATABLE_STANDING_CELLS:
+        raise ProductionPrerequisiteDeferred(
+            f"{loan.target_item} standing cell at {loan.machine_position} is persistently disabled below {step.target_count}",
+            code="mall_loan_stalled_unrecoverable",
+            state="supply_wait",
+            details={
+                "target_item": loan.target_item,
+                "step_recipe": step.recipe,
+                "step_target_count": step.target_count,
+                "available_stock": available,
+                "machine_position": list(loan.machine_position),
+                "reason": recovery_reason,
+                "donor_restored": False,
+            },
+        )
+    _restore_bootstrap_loan(
+        client, bridge, surface, force, loan, emit,
+        reference_point=reference_point,
+        reason=f"stalled disabled loan recovery ({recovery_reason}) on {step.recipe}",
+        require_identity_guard=True,
+        clear_chest_gate=clear_owned_cap,
+    )
+    stall_tracker.clear_loan(scope, loan)
+    until_tick = stall_tracker.record_cooldown(
+        scope, loan.machine_position, tick=after_tick,
+        target_item=loan.target_item, step_recipe=step.recipe, reason=recovery_reason,
+    )
+    emit(
+        f"  MALL BOOTSTRAP LOAN STALLED RECOVERY: restored {loan.original_recipe} at "
+        f"{loan.machine_position} ({recovery_reason}); cooldown until tick {until_tick}"
+    )
+    raise ProductionPrerequisiteDeferred(
+        f"restored stalled {loan.target_item} loan at {loan.machine_position} ({recovery_reason}); retrying after re-observation",
+        code="mall_loan_stalled_restored",
+        state="supply_wait",
+        details={
+            "target_item": loan.target_item,
+            "original_recipe": loan.original_recipe,
+            "step_recipe": step.recipe,
+            "step_target_count": step.target_count,
+            "available_stock": available,
+            "machine_position": list(loan.machine_position),
+            "machine_unit": loan.machine_unit,
+            "requester_unit": loan.requester_unit,
+            "reason": recovery_reason,
+            "donor_restored": True,
+            "cooldown_until_tick": until_tick,
+        },
     )
 
 
@@ -10650,6 +11082,16 @@ def _borrow_free_mall_cell(
         -int(stock.get(recipe, 0)),
         recipe,
     ))
+    from orchestrator import stalled_loan_recovery
+
+    recovery_enabled = stalled_loan_recovery.is_enabled()
+    cooldown_scope = stalled_loan_recovery.scope_key(client, surface, force) if recovery_enabled else None
+    cooldown_tick: int | None = None
+    if recovery_enabled and hasattr(client, "command"):
+        try:
+            cooldown_tick = live_base.game_tick(client)
+        except Exception:
+            cooldown_tick = None
     candidates: list[tuple[int, int, int, str, Point, tuple[int, int], str]] = []
     def note(recipe, reason, position=None):
         if observations is not None:
@@ -10738,6 +11180,15 @@ def _borrow_free_mall_cell(
                 # provider; borrowing its other half would mix products.
                 note(original_recipe, 'active_loan_origin', machine_position)
                 continue
+            if (
+                recovery_enabled
+                and cooldown_scope is not None
+                and stalled_loan_recovery.tracker().active_cooldown(
+                    cooldown_scope, machine_position, cooldown_tick,
+                ) is not None
+            ):
+                note(original_recipe, 'stalled_loan_cooldown', machine_position)
+                continue
             if not allow_shared_provider and mall_slot_uses_shared_provider(
                 client, surface, machine_position, reference_point,
             ):
@@ -10818,6 +11269,16 @@ def _vacant_mall_half(
     vacancy is borrowed as a finite cell of the target -- the existing release path vacates it again -- so no
     new restore semantics and no producer protection are relaxed.
     """
+    from orchestrator import stalled_loan_recovery
+
+    recovery_enabled = stalled_loan_recovery.is_enabled()
+    cooldown_scope = stalled_loan_recovery.scope_key(client, surface, force) if recovery_enabled else None
+    cooldown_tick: int | None = None
+    if recovery_enabled and hasattr(client, "command"):
+        try:
+            cooldown_tick = live_base.game_tick(client)
+        except Exception:
+            cooldown_tick = None
     halves = [(origin, side, position) for origin, side, position in mall_slot_positions(reference_point)
               if origin not in excluded_origins]
     unset = live_base.unset_assemblers_at(client, surface, force, [position for _, _, position in halves])
@@ -10828,6 +11289,15 @@ def _vacant_mall_half(
         fact = {'recipe': None, 'position': list(position), 'reason': 'support_missing'}
         if observations is not None:
             observations.append(fact)
+        if (
+            recovery_enabled
+            and cooldown_scope is not None
+            and stalled_loan_recovery.tracker().active_cooldown(
+                cooldown_scope, tuple(position), cooldown_tick,
+            ) is not None
+        ):
+            fact['reason'] = 'stalled_loan_cooldown'
+            continue
         requester_position = (origin[0] + 4.5, origin[1] + 1.5)
         provider_position = (origin[0] + 4.5, origin[1] + 1.5 + (-1.0 if side == "left" else 1.0))
         requester = live_base.entity_at(client, surface, requester_position)
@@ -13533,20 +14003,43 @@ def ensure_produced(
             code="standing_mall_provider_unavailable", state="supply_wait",
         )
     if (not upgrade_bootstrap and hasattr(client, "command") and not _mineable(item)
-            and (existing := plan.existing) and len(existing.machine_positions) == 1):
-        for loan in active_bootstrap_loans(client, surface, force):
-            if (loan.machine_position == existing.machine_positions[0]
-                    and loan.original_recipe == loan.current_recipe == item
-                    and loan.target_item != item):
-                # A loan can run its donor's recipe as a prerequisite. It still
-                # owns the requester and craft gate until the loan releases it.
-                remedy = _submit_bootstrap_loan(
-                    client, bridge, surface, force, loan, emit, reference_point=reference_point,
-                )
+            and (existing := plan.existing) and existing.machine_positions):
+        from orchestrator import stalled_loan_recovery
+
+        if stalled_loan_recovery.is_enabled():
+            try:
+                _tick, borrowed = stalled_loan_recovery.all_borrowed_cells(client, surface, force)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
                 raise ProductionPrerequisiteDeferred(
-                    remedy, code="temporary_mall_batch", state="supply_wait",
-                    details={"item": item, "target": stock_target, "loan_target": loan.target_item},
-                )
+                    f"Mall refresh deferred for {item}: borrowed-cell survey unavailable",
+                    code="mall_loan_ownership_unknown", state="planned",
+                ) from error
+            if existing.machine_positions and all(point in borrowed for point in existing.machine_positions):
+                loan = borrowed[existing.machine_positions[0]]
+                if loan.current_recipe == item and loan.target_item != item:
+                    # A borrowed cell running this recipe as a prerequisite is owned by its
+                    # active loan; service it instead of overwriting its gate with a standing cap.
+                    remedy = _submit_bootstrap_loan(
+                        client, bridge, surface, force, loan, emit, reference_point=reference_point,
+                    )
+                    raise ProductionPrerequisiteDeferred(
+                        remedy, code="temporary_mall_batch", state="supply_wait",
+                        details={"item": item, "target": stock_target, "loan_target": loan.target_item},
+                    )
+        elif len(existing.machine_positions) == 1:
+            for loan in active_bootstrap_loans(client, surface, force):
+                if (loan.machine_position == existing.machine_positions[0]
+                        and loan.original_recipe == loan.current_recipe == item
+                        and loan.target_item != item):
+                    # A loan can run its donor's recipe as a prerequisite. It still
+                    # owns the requester and craft gate until the loan releases it.
+                    remedy = _submit_bootstrap_loan(
+                        client, bridge, surface, force, loan, emit, reference_point=reference_point,
+                    )
+                    raise ProductionPrerequisiteDeferred(
+                        remedy, code="temporary_mall_batch", state="supply_wait",
+                        details={"item": item, "target": stock_target, "loan_target": loan.target_item},
+                    )
     mall_provider = _refresh_mall_cell(
         client, bridge, surface, force, item, plan, emit,
         upgrade_bootstrap=upgrade_bootstrap,
@@ -13842,6 +14335,37 @@ def _drain_aware_pop_due(
     return any(loan.target_item == item for loan in loans)
 
 
+def _upstream_mall_preview(ledger, item, bill, stock, pending):
+    """Can a new cell be funded solely from free stock and its waiting consumers?
+
+    The ordinary allocator orders a producer before consumers once declared.
+    Preview that same order before refusing its first cell. Never change the
+    real reservations or count parts already owed to construction ghosts.
+    """
+    owner = _material_project_id(item)
+    if ledger.project_is_active(owner):
+        return False
+    free = {part: max(0, count - pending.get(part, 0)) for part, count in stock.items()}
+    before = ledger.projection()
+    before.allocatable_stock(free, claimant=owner)
+    trial = before.projection()
+    producer = trial.declare(owner, bill, free, target_item=item, priority=100, hold_until_producing=True)
+    if producer.state != "ready":
+        return False
+    unlocked = False
+    for name, project in before.projects.items():
+        if name == owner:
+            continue
+        remaining = trial.projects[name].reserved
+        if any(remaining.get(part, 0) < count for part, count in project.reserved.items()):
+            if (project.state != "supply_wait" or project.required.get(item, 0) <= project.reserved.get(item, 0)
+                    or name in before.dependency_claimants
+                    or (project.compact_cell and project.compact_cell.dispatch_started)):
+                return False
+            unlocked = True
+    return unlocked
+
+
 def _bootstrap_demand_cell_affordable(
     client: RconClient, surface: str, force: str, item: str, target: int,
     reference_point: Point, *, strict_unreserved: bool = False, rejected_slot: dict[str, object] | None = None,
@@ -13932,6 +14456,13 @@ def _bootstrap_demand_cell_affordable(
         if available.get(ingredient, 0) < required
     }
     if shortage and not strict_unreserved and hasattr(client, "command"):
+        config = active_session_config()
+        if (config and config.upstream_mall_preview and ledger is not None
+                and not (quad_mall or packed or independent_mall)
+                and all(stock.get(part, 0) >= required for part, required in bill.items())
+                and _upstream_mall_preview(ledger, item, bill, stock,
+                                           live_base.pending_construction_items(client, surface, force))):
+            return True, {}
         # A reserved-but-flowing input is not stolen by one more cell: when
         # its producer chain runs to raw extraction and spendable stock is
         # present, the cell bill draws from surplus flow that refills behind
@@ -18176,12 +18707,20 @@ def _reserve_steel_starter_power_seed(
     )
     if ledger is None or not needs_steel:
         return
+    project_id = "conversion_steel-plate"
     if _production_started(client, surface, force, "steel-plate"):
+        if _independent_steel_seed_enabled() and project_id in ledger.dependency_claimants:
+            _release_steel_starter_chest_budget(
+                ledger, stock=_transferable_or_available_stock(client, surface, force),
+            )
         return
     bill = _steel_starter_power_seed_bill()
     stock = _transferable_or_available_stock(client, surface, force)
-    project_id = "conversion_steel-plate"
     existing = ledger.projects.get(project_id)
+    if _independent_steel_seed_enabled() and not (
+        existing is not None and existing.state == "constructing"
+    ):
+        _hold_steel_starter_chest_budget(ledger, stock=stock)
     # Runner restarts call this startup fence again.  Once the compact packet
     # has expanded the same project to its full persisted bill, never shrink
     # it back to the two-pole opening estimate and accidentally expose its

@@ -2,6 +2,82 @@
 
 # Laya current evidence index
 
+## 2026-12-15 03:56 IST — Steel comparison closed on Miniship
+
+The 40 jobs in `laya-miniship-2126-steel-40-20261215` at `cfdc2b9c`
+all stalled after 17,375 decisions in total. Each inherited C0. The
+registry cleanup gate passed, admission was released and all 40 terminal
+ZIPs passed hash and integrity checks. The coordinator and observer
+exited successfully. No cancellation, timeout or runner exception.
+The freeze starts with `ef98921d3bea` and terminal status with
+`db204e7a2e42`. Retained prefixes have no restart validation.
+
+Each entry below counts **jobs** on the nine new policy seeds 206151
+through 206159. Production means a positive change from initial state to
+the retained prefix. Strict C4, C6a and C6 were newly earned and held at
+the last check. The phase proxy uses the runner's separate events.
+
+| Arm | Steel | Plastic | Advanced circuits | New providers / requesters | Strict C4 / C6a / C6 | Proxy C4 / C6 | Lab |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 4 | 2 | 2 | 2 / 0 | 2 / 2 / 0 | 0 / 0 | 0 |
+| Priority | 3 | 3 | 3 | 3 / 2 | 3 / 3 / 1 | 1 / 1 | 0 |
+| Mining | 5 | 4 | 4 | 3 / 3 | 4 / 3 / 2 | 2 / 2 | 1 |
+| Finite | 6 | 6 | 6 | 6 / 0 | 6 / 4 / 1 | 1 / 1 | 0 |
+
+The four runs on discovery seed **99615** are separate. Control and
+finite produced steel, plastic, advanced circuits and provider chests,
+and earned strict C4 and C6a. Mining made steel. Priority made none of
+those items. Only finite made requester chests and green science, reached
+proxy C4 and C6, and earned strict C6. None built a lab.
+
+For the paired analysis, stop counting events at the earlier elapsed
+game tick from load to final objective observation for each seed pair.
+The nine new-seed pairs per comparison give the following counts.
+
+| Earlier arm → later arm | Strict C4 | Strict C6a | Strict C6 | Proxy C4 and C6, each |
+| --- | ---: | ---: | ---: | ---: |
+| Control → priority | 1 → 1 | 1 → 1 | 0 → 0 | 0 → 0 |
+| Priority → mining | 1 → 1 | 1 → 0 | 0 → 0 | 0 → 0 |
+| Mining → finite | 4 → 4 | 2 → 3 | 1 → 0 | 1 → 0 |
+
+The common windows ranged from 35,375 to 581,808 ticks. On 99615,
+the first two comparisons were all zero at 49,273 ticks. Mining → finite
+was 0 → 1 on each measure at 379,894 ticks. Terminal material totals use
+unequal windows and cannot establish a paired improvement. Across all
+40 jobs, strict C4 / C6a / C6 were 17 / 14 / 5, proxy C4 / C6 were
+5 / 5. Seven had final C5 with no C5 earned event. No strict C7–C9.
+
+Only mining 206156 logged priority funding. Explicit direct-mining
+selection appeared 42 times across three jobs, 39 on mining 99615.
+Twenty saved seed plans were mined, including fallback choices. Ten
+finite orders across finite 206152 and 206157 cited an unfunded mall
+outlet. These are exposures. Repeated selections can describe one site.
+There were 147 typed fault events across 18 jobs and 68 untyped stuck
+events across four. Counts of affected jobs by arm in table order were
+1 / 4 / 7 / 6 typed and one each untyped.
+
+Of 75 lab invocations, 47 failed routing, 13 reported collisions and nine
+failed source verification. Finite 99615 decision 602, tick 697257,
+operation `6a224a39fe0d4e12bb738ef65c39291e` could not route the red
+outlet. The remaining six calls all came from mining 206151. One was
+short of parts, four waited for construction and decision 646 at tick
+725184 confirmed one lab in `e09251a13a8846349056f93eb494b331`. Its
+inventory held four red packs. The grid reported missing lanes. The last
+decisions reported insufficient iron capacity and no power anchor.
+Thirteen runs produced red, one green, none blue or purple. Native
+consumption, MP4 units and MP4 completions were zero throughout.
+
+The 62 observer samples include 26 four-world windows with all four
+decision logs bracketing the same 180 wall seconds. Mean per-world rate
+over the brackets was 291.7 ticks/s. None confirmed 360. Bounds with a
+two-second timestamp allowance ruled it out in 103/104 world-windows.
+The remaining one was indeterminate. No simultaneous 6× pair was observed.
+
+**Decision.** No adoption or successor. The completion gate failed.
+Protecting and rerouting the first lab merits a matched test. Track paid
+installation, pack arrivals on every required lane and native consumption
+separately. New fixes on the redesign branch were absent from this freeze.
+
 ## 2026-12-15 00:51 IST — Miniship steel and research comparison started
 
 `laya-miniship-2126-steel-40-20261215` started at 00:49 IST. All 40

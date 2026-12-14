@@ -1,4 +1,8 @@
 # Path: tests/test_laya_construction_queue.py | Purpose: Keep unfinished district work and outstanding mall bills visible.
+from dataclasses import replace
+
+import pytest
+
 from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import ROOT
 from training.laya_guided_policy import GuidedPolicy, load_preferences
@@ -144,3 +148,89 @@ def test_typed_prerequisites_inherit_construction_priority_only_while_parent_is_
     del chest["features"]["construction_shortfall"]
     prioritize_orders(menu, {})
     assert oil["features"]["queue_priority"] == "needed"
+
+
+def test_refused_order_points_to_present_supplier_only_while_its_actual_gap_persists():
+    from training.laya_ops_runner import WAIT_EXPIRY, construction_packets, link_blocked_orders
+
+    part = "passive-provider-chest"
+    product = "advanced-circuit"
+    refusal = dict(operation="produce", option_id="op.produce." + product, need_id="stock:" + product,
+                   params={"item": product, "stock_target": 8}, code="material_shortage", ok=False,
+                   details={"stage": "paired", "required": {part: 5, "inserter": 1},
+                            "available": {part: 3, "inserter": 4}},
+                   stock_at={part: 3, "inserter": 4}, tick=100, product_delta=0)
+
+    def check(history, *, stock=3, tick=200, project=None, blocked=False):
+        order = dict(family="produce", product=product, params=refusal["params"], features={},
+                     option_id=refusal["option_id"], need_id=refusal["need_id"])
+        supply = dict(family="produce", product=part, option_id="op.produce." + part,
+                      params={"item": part, "stock_target": 5}, need_id="stock:" + part,
+                      features={"unchanged_failure": blocked})
+        menu = {"options": [order, supply]}
+        packets = construction_packets(menu, history, {"projects": {"paired": project}})
+        link_blocked_orders(menu, history, packets, {part: stock, "inserter": 10}, tick)
+        prioritize_orders(menu, {})
+        return order["features"], supply["features"]
+
+    order, supply = check([refusal])
+    assert order["unchanged_failure"] and order["awaiting_supply_options"] == ["op.produce." + part]
+    assert supply["queue_priority"] == "construction" and supply["construction_shortfall"] == 2
+    assert supply["missing_for_orders"] == {refusal["option_id"]: 2}
+    assert order["queue_priority"] == "awaiting_input"
+    for changed in (dict(stock=4), dict(tick=100 + WAIT_EXPIRY), dict(blocked=True),
+                    dict(project={"active": True, "missing": {}})):
+        assert not check([refusal], **changed)[0]
+    for later in (dict(refusal, product_delta=1), dict(refusal, params={"item": product, "stock_target": 9}),
+                  dict(refusal, code="producing", ok=True)):
+        assert not check([refusal, later])[0]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_only_independent_suppliers_can_break_a_construction_cycle(reverse):
+    from training.laya_ops_runner import link_blocked_orders
+
+    circuit, chest, arm = "advanced-circuit", "passive-provider-chest", "long-handed-inserter"
+    options = [dict(family="produce", product=item, option_id="op.produce." + item,
+                    need_id="stock:" + item, params={"item": item, "stock_target": 1}, features={})
+               for item in (circuit, chest, arm)]
+    parent, provider, spare = options
+    parent["features"]["prerequisite_for"] = ["produce:" + chest]
+    # The provider needs this very circuit. The long-handed inserter can proceed.
+    refusal = dict(parent, operation="produce", code="material_shortage", tick=100, product_delta=0,
+                   ok=False, stock_at={chest: 0, arm: 0})
+    packets = {parent["option_id"]: {"unreserved_bill": {chest: 1, arm: 2}}}
+    menu = {"options": options[::-1] if reverse else options}
+    link_blocked_orders(menu, [refusal], packets, {}, 200)
+    prioritize_orders(menu, {})
+    assert parent["features"]["awaiting_supply_options"] == [spare["option_id"]]
+    assert "missing_for_orders" not in provider["features"]
+    assert [o["features"]["queue_priority"] for o in options] == ["awaiting_input", "awaiting_input", "construction"]
+
+
+@pytest.mark.parametrize("lever", [
+    "lab_site_recovery", "independent_steel_seed", "stalled_loan_recovery", "upstream_mall_preview",
+    "lab_outlet_recovery", "blocked_order_recovery", "mall_capacity_retry", "science_source_retry",
+])
+def test_steel_recovery_variants_are_independent(tmp_path, lever):
+    from orchestrator.operation_session import DeterministicSession
+    from tests.test_laya_ops_runner import FakeSession, FakeWorld, run
+    from training.laya_variants import apply
+
+    variants = ROOT / "docs/rl/laya_variants"
+    base, policy, runtime = apply(load_variant(variants / "ops-steel-seed-finite.json"))
+    flag = "ops_" + lever
+    assert getattr(base, flag) is False
+    settings = replace(base, **{flag: True})
+    variant = variants / f"ops-steel-{lever.replace('_', '-')}.json"
+    assert apply(load_variant(variant)) == (settings, policy, runtime)
+
+    session, messages = FakeSession(), []
+    run(FakeWorld(), GuidedPolicy(3), journal=tmp_path / "journal.jsonl", decisions=1, measure_ticks=600,
+        seed=3, run_id="steel", session=session, settings=settings, emit=messages.append)
+    assert any(flag in line for line in messages)
+    for field in ("lab_site_recovery", "independent_steel_seed", "stalled_loan_recovery", "upstream_mall_preview"):
+        runtime_session = DeterministicSession.__new__(DeterministicSession)
+        assert getattr(runtime_session.config, field) is False
+        setattr(runtime_session, field + "_enabled", getattr(session, field + "_enabled"))
+        assert getattr(runtime_session.config, field) is (field == lever)
