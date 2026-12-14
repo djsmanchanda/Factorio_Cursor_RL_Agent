@@ -43,8 +43,10 @@ local function collides_with_tiles(entity)
   return false
 end
 
-local function exact_position_occupants(surface, force, position)
-  local exact = {}
+-- One spatial read per target per pass. Never carry preflight results into
+-- execution: an earlier action may have removed or built the target.
+local function placement_target(surface, force, name, position, accept_ghost, check_occupancy)
+  local ghost, occupied
   local candidates = surface.find_entities_filtered({
     area = {
       { position.x - 0.01, position.y - 0.01 },
@@ -53,12 +55,18 @@ local function exact_position_occupants(surface, force, position)
     force = force
   })
   for _, entity in pairs(candidates) do
-    if entity.position.x == position.x and entity.position.y == position.y
-      and collides_with_tiles(entity) then
-      table.insert(exact, entity)
+    local center = entity.position
+    if center.x == position.x and center.y == position.y then
+      if entity.name == name then
+        return entity
+      elseif accept_ghost and entity.name == "entity-ghost" and entity.ghost_name == name then
+        ghost = ghost or entity
+      elseif check_occupancy and not occupied and collides_with_tiles(entity) then
+        occupied = true
+      end
     end
   end
-  return exact
+  return ghost, occupied
 end
 
 local function collision_layers(prototype)
@@ -217,8 +225,7 @@ end
 local function atomic_placement_blocked(surface, force, action, removals)
   local direction = action.direction and defines.direction[action.direction] or nil
   local position = placement_position(action, direction)
-  local existing = find_exact_entity(surface, force, action.entity, position)
-    or find_exact_ghost(surface, force, "entity-ghost", action.entity, position)
+  local existing = placement_target(surface, force, action.entity, position, true, false)
   if existing then
     local prototype = prototypes.entity[action.entity]
     local kind = prototype and prototype.type
@@ -1138,12 +1145,7 @@ local function ensure_pole_wiring(surface, force, area)
 end
 
 local function place_entity_or_ghost(surface, force, action, position, direction, place_ghost)
-  local existing = find_exact_entity(surface, force, action.entity, position)
-  if place_ghost then
-    -- Query ghosts even when the built entity takes precedence.
-    local ghost = find_exact_ghost(surface, force, "entity-ghost", action.entity, position)
-    existing = existing or ghost
-  end
+  local existing, occupied = placement_target(surface, force, action.entity, position, place_ghost, true)
   if existing then
     local failure
     if needs_reconfiguration(action, existing) then
@@ -1155,7 +1157,7 @@ local function place_entity_or_ghost(surface, force, action, position, direction
   if not place_ghost and force.name == "player" then
     return nil, "direct_construction_forbidden"
   end
-  if #exact_position_occupants(surface, force, position) > 0 then
+  if occupied then
     return nil, "exact_position_occupied_by_different_entity"
   end
 

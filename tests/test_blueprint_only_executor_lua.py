@@ -65,7 +65,7 @@ prototypes={entity={['oil-refinery']={type='assembling-machine'}}}
 local created=0
 surface={name='nauvis',find_entities_filtered=function(opts)
  if opts.type=='entity-ghost' then return {} end
- if opts.name=='oil-refinery' then return {actor} end;return {} end,
+ if opts.force==actor.force and (opts.name==nil or opts.name==actor.name) then return {actor} end;return {} end,
  create_entity=function() created=created+1;error('unexpected replacement') end}
 game={tick=1,surfaces={nauvis=surface},forces={player=actor.force}}
 commands={add_command=function(name,help,fn) execute=fn end}
@@ -91,7 +91,7 @@ assert(actor.position.x==10.5 and actor.position.y==20.5)
 
 def test_atomic_spatial_hash_and_inline_report_contract():
     script = f'package.path = "{ROOT}/factorio_mod/?.lua;" .. package.path\n' + '''
-local writes = 0
+local writes, reads = 0, 0
 local rcon_out = {}
 rcon = { print = function(msg) rcon_out[#rcon_out + 1] = msg end }
 prototypes = { entity = {
@@ -103,7 +103,7 @@ prototypes = { entity = {
 } }
 local surface = {
   name = "planner-sandbox",
-  find_entities_filtered = function() return {} end,
+  find_entities_filtered = function() reads = reads + 1; return {} end,
   get_tile = function() return { valid = true, collides_with = function() return false end } end,
   can_place_entity = function() return true end,
   create_entity = function(spec) return { valid = true, name = spec.name, position = spec.position } end,
@@ -135,6 +135,8 @@ payload = {
 }
 execute({ parameter = "{}" })
 assert(last_report.ok == true and last_report.placed_entities == 120)
+-- At most one lookup per center in preflight and one after preceding edits.
+assert(reads <= 2 * #actions)
 assert(writes == 0 and #rcon_out == 1 and rcon_out[1] == '__RCON_JSON__:{"ok":true}')
 
 -- Overlapping action across a 4x4 cell boundary (x=3.5 vs x=3.6) must still block.
