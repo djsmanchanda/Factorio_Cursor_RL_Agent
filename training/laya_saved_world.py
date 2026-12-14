@@ -12,7 +12,7 @@ import uuid
 import shutil
 from pathlib import Path
 
-from jsonschema import Draft7Validator
+from jsonschema import Draft7Validator, validators
 
 from orchestrator.game_bridge import BridgeError, GameBridge, load_json
 from orchestrator.laya_operations import sha256_hash
@@ -28,11 +28,38 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST_ROOT = ROOT / "data" / "laya-saved-world"
 BOUNDS = {"x_min": -128, "y_min": -128, "x_max_exclusive": 128, "y_max_exclusive": 128}
 SCOPE = {"surface": "nauvis", "force": "player", "bounds": BOUNDS}
-FACTS_VALIDATOR = Draft7Validator(json.loads((ROOT / "schemas/laya_saved_world.schema.json").read_text()))
 _REPORT_DIR = Path("laya_saved_world")
 _REPORT_TOKEN = "saved-world-report"
 _REPORT_WAIT_SECONDS = 0.25
 _LOG = logging.getLogger(__name__)
+
+
+def _facts_validator():
+    schema = json.loads((ROOT / "schemas/laya_saved_world.schema.json").read_text())
+    stock = schema["definitions"]["stock"]
+    standard = Draft7Validator.VALIDATORS["additionalProperties"]
+
+    def counts(validator, rule, instance, parent):
+        # All keys in a stock map share one rule. Hundreds of unused items
+        # report zero. Validate each distinct integer once within this map.
+        if (parent is not stock or type(instance) is not dict or
+                "properties" in parent or "patternProperties" in parent):
+            yield from standard(validator, rule, instance, parent)
+            return
+        checked = set()
+        for name, count in instance.items():
+            if type(count) is int and count in checked:
+                continue
+            errors = list(validator.descend(count, rule, path=name))
+            if errors:
+                yield from errors
+            elif type(count) is int:
+                checked.add(count)
+
+    return validators.extend(Draft7Validator, {"additionalProperties": counts})(schema)
+
+
+FACTS_VALIDATOR = _facts_validator()
 
 
 class SavedWorldError(RuntimeError):
@@ -431,7 +458,7 @@ class SavedWorldAdapter:
             return result
 
     def _query(self, *, survey_terrain: bool, candidates=None, inspect=None):
-        centers = self.quad_centers() if survey_terrain else None
+        centers = self.quad_centers() if survey_terrain and inspect is None else None
         cached_sig = getattr(self, "_cached_catalog_sig", None)
         cached_products = getattr(self, "_cached_product_items", None)
         payload = {"bounds": BOUNDS, "candidates": candidates, "inspect": inspect,
@@ -507,10 +534,18 @@ class SavedWorldAdapter:
                   for ticks in (300, 1800)]
         return legal, {"proposed": proposed, "validations": results}
 
+    def tick(self) -> int:
+        reply = live_base.run_silent_command(
+            self.bridge, "if game.tick_paused and game.ticks_to_run == 0 then rcon.print(game.tick) end",
+        ).strip()
+        if not reply.isdecimal():
+            raise SavedWorldError("saved-world clock must be paused")
+        return int(reply)
+
     def advance(self, ticks):
         if not isinstance(ticks, int) or not 1 <= ticks <= 18000:
             raise SavedWorldError("step must be 1..18000 ticks")
-        start = self.query()["tick"]
+        start = self.tick()
         live_base.run_silent_command(self.bridge, f"game.tick_paused=true; game.speed=16; game.ticks_to_run={ticks}")
         deadline = time.monotonic() + max(30, ticks / 60)
         while time.monotonic() < deadline:
@@ -600,5 +635,5 @@ class SavedWorldAdapter:
                     if not receipt["configuration"]["ok"]:
                         raise SavedWorldError("pending configuration failed")
                 receipt["status"] = "observed"
-                receipt["configured_tick"] = self.query()["tick"]
+                receipt["configured_tick"] = self.tick()
             path.write_text(json.dumps(receipt, indent=2) + "\n")

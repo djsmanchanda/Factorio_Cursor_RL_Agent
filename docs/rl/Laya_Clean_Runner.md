@@ -75,6 +75,20 @@ Receipts must retain transaction identity, selected parameters, typed cause,
 ownership, resource use and observed postconditions. A successful return is not
 by itself proof of delivered output or a standing producer.
 
+Saved-world reads use the smallest survey that can answer the request.
+Plan inspection checks exact centers and force for built entities and ghosts.
+Candidate validation also surveys all roboports, logistic containers and
+outstanding ghosts for funding. Both skip the recipe catalog and terrain.
+Full geometry observations skip empty groups of 8 by 8 resource samples,
+preserving the original sample order and intersection checks elsewhere.
+Operations continue to read fresh factory facts without terrain. Repeated
+integer counts share one schema check within a single stock map only.
+
+The layout executor reads each placement center once per pass for the
+matching entity, ghost and potential blockers. Execution reads again after
+preflight because earlier actions can change occupancy within the same tick.
+Do not use inspection or a prior successful validation as placement authority.
+
 For bounded PM diagnostics, `tools.laya_pm_replay replay --capability-facts` records
 native line-query text/replies (including an atomic query tick and force/surface
 identity), production-capability results and the selected chemical rung in the

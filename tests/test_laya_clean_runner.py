@@ -180,6 +180,42 @@ def test_live_world_waits_on_the_running_clock_without_pausing(monkeypatch, spee
     assert f"game.speed={float(speed)}" in world.bridge.commands[0]
 
 
+def test_paused_world_refuses_to_step_if_clock_is_running(monkeypatch):
+    from training.laya_saved_world import SavedWorldAdapter, SavedWorldError
+    from orchestrator import live_base
+
+    world = object.__new__(SavedWorldAdapter)
+    world.bridge = object()
+    calls = []
+
+    def running(_bridge, body):
+        calls.append(body)
+        return ""
+
+    monkeypatch.setattr(live_base, "run_silent_command", running)
+    with pytest.raises(SavedWorldError, match="must be paused"):
+        world.advance(300)
+    assert len(calls) == 1
+
+
+def test_stock_validation_preserves_draft7_paths_and_types():
+    from jsonschema import Draft7Validator
+    from training.laya_saved_world import FACTS_VALIDATOR
+
+    reference = Draft7Validator(FACTS_VALIDATOR.schema)
+    stock = {"belt": 1, "pipe": 1, "iron": 0, "copper": 0, "gear": 1.5}
+    sample = {"version": "saved-world-v1", "tick": 3, "surface": "nauvis", "force": "player",
+              "observation_scope": "deterministic_operations", "mods": {}, "networks": {}, "ports": [],
+              "machines": [], "poles": [], "player_stock": {}, "researched": {}, "pending_ghosts": 0,
+              "production": stock, "consumption": {}}
+    reference.validate(sample)
+    for changes in ({}, {"a": True, "b": False}, {"a": -1, "b": -1}, {"a": None, "b": []}):
+        sample["production"] = {**stock, **changes}
+        def errors(validator):
+            return sorted((tuple(err.path), err.validator) for err in validator.iter_errors(sample))
+        assert errors(FACTS_VALIDATOR) == errors(reference)
+
+
 def test_live_world_observes_with_the_shared_helper_minus_only_the_pause_assertion():
     from pathlib import Path
     from training.laya_clean_runner import PAUSED_ASSERTION

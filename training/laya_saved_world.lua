@@ -4,6 +4,35 @@ local surface = assert(game.surfaces.nauvis)
 local force = assert(game.forces.player)
 assert(game.tick_paused and game.ticks_to_run == 0, "saved-world clock must be paused")
 
+-- A plan query needs exact identities, not an index of the entire factory.
+-- The radius is only a broad phase. A neighbour must never count as built.
+local function plan_target(action)
+  local pos = action.position
+  local pending = false
+  for _, e in pairs(surface.find_entities_filtered{force=force, position=pos, radius=0.05}) do
+    local center = e.position
+    if center.x == pos.x and center.y == pos.y then
+      if e.type == "entity-ghost" then
+        if e.ghost_name == action.entity then pending = true end
+      elseif e.name == action.entity then
+        return "built"
+      end
+    end
+  end
+  return pending and "pending" or "missing"
+end
+
+if request.inspect then
+  local result = {built=0, pending=0, missing=0}
+  for _, phase in ipairs(request.inspect.phases) do
+    for _, action in ipairs(phase.actions) do
+      local state = plan_target(action)
+      result[state] = result[state] + 1
+    end
+  end
+  return result
+end
+
 local function contents(inventory)
   local result = {}
   for key, v in pairs(inventory.get_contents()) do
@@ -20,17 +49,17 @@ local facts = {version="saved-world-v1", tick=game.tick, surface="nauvis", force
 local generation = {}
 local containers = {}
 local ghosts = {}
-local track_lookup = (request.candidates ~= nil or request.inspect ~= nil)
-local built_positions = track_lookup and {} or nil
-local ghost_positions = track_lookup and {} or nil
+local filter = {force=force}
+if request.candidates then
+  -- Funding depends on the whole network, including outstanding ghosts.
+  filter.type = {"roboport", "logistic-container", "entity-ghost"}
+end
 local status_names = {}
 for name, id in pairs(defines.entity_status) do status_names[id] = name end
-for _, e in pairs(surface.find_entities_filtered{force=force}) do
-  facts.infrastructure_counts[e.name]=(facts.infrastructure_counts[e.name] or 0)+1
+for _, e in pairs(surface.find_entities_filtered(filter)) do
+  local name = e.name
+  facts.infrastructure_counts[name]=(facts.infrastructure_counts[name] or 0)+1
   local etype = e.type
-  if built_positions and etype ~= "entity-ghost" and e.position then
-    built_positions[e.name .. ":" .. e.position.x .. "," .. e.position.y] = true
-  end
   if etype == "generator" or etype == "solar-panel" or etype == "electric-energy-interface" then
     local ok, id = pcall(function() return e.electric_network_id end)
     if ok and id then generation[tostring(id)] = true end
@@ -72,9 +101,6 @@ for _, e in pairs(surface.find_entities_filtered{force=force}) do
     table.insert(containers, e)
   elseif etype == "entity-ghost" then
     facts.pending_ghosts = facts.pending_ghosts + 1
-    if ghost_positions and e.ghost_name and e.position then
-      ghost_positions[e.ghost_name .. ":" .. e.position.x .. "," .. e.position.y] = true
-    end
     table.insert(ghosts, e)
   end
 end
@@ -133,6 +159,67 @@ for _, e in ipairs(ghosts) do
     end
   end
 end
+
+local function in_network(pos, id)
+  for _, port in ipairs(facts.ports) do
+    if port.network==id and port.energy>0 and math.abs(port.position.x-pos.x)<=port.construction_radius-2
+      and math.abs(port.position.y-pos.y)<=port.construction_radius-2 then return true end
+  end
+  return false
+end
+local function validate(candidate)
+  local bounds = request.bounds
+  local network=candidate.network
+  if candidate.network_anchor then
+    network=nil
+    for _,port in ipairs(facts.ports) do
+      if port.position.x==candidate.network_anchor.x and port.position.y==candidate.network_anchor.y then network=port.network end
+    end
+  end
+  local net=network and facts.networks[network]
+  if not net or net.construction_robots==0 then return "no_construction_network" end
+  local bill={}
+  for _, phase in ipairs(candidate.plan.phases) do
+    for _, a in ipairs(phase.actions) do
+      if a.action_type~="place_ghost" then return "ghosts_only" end
+      local p=a.position
+      if p.x<bounds.x_min+2 or p.y<bounds.y_min+2 or p.x>=bounds.x_max_exclusive-2 or p.y>=bounds.y_max_exclusive-2 then return "scope" end
+      if not in_network(p,network) then return "construction_coverage" end
+      local prototype=prototypes.entity[a.entity]
+      if not prototype then return "prototype" end
+      if prototype.type=="logistic-container" then
+        if not in_logistic_network(p,network) then return "logistic_coverage" end
+        if net.logistic_robots==0 then return "no_logistic_robots" end
+      end
+      local item=(prototype.items_to_place_this or {})[1]
+      if not item then return "unfundable_prototype" end
+      if plan_target(a) ~= "built" then
+        bill[item.name]=(bill[item.name] or 0)+item.count
+        if not surface.can_place_entity{name=a.entity,position=p,direction=defines.direction[a.direction or "north"],force=force} then return "collision" end
+      end
+      if a.recipe then
+        local r=force.recipes[a.recipe]
+        if not r or not r.enabled then return "recipe_unavailable" end
+        local supported=false
+        for _,category in pairs(r.categories or r.prototype.categories or {}) do
+          if prototype.crafting_categories and prototype.crafting_categories[category] then supported=true end
+        end
+        if not supported then return "recipe_category" end
+        if prototype.ingredient_count and prototype.ingredient_count>0 and #r.ingredients>prototype.ingredient_count then return "recipe_ingredients" end
+      end
+    end
+  end
+  for name,count in pairs(bill) do
+    if (net.items[name] or 0)-(net.reserved[name] or 0)<count then return "item_shortfall:"..name end
+  end
+  return nil,bill
+end
+if request.candidates then
+  local results={}
+  for _, c in ipairs(request.candidates) do local reason,bill=validate(c); results[c.option_id]={reason=reason,bill=bill} end
+  return {tick=game.tick, validations=results}
+end
+
 for _, p in pairs(game.players) do
   local inv=p.get_main_inventory()
   if inv then facts.player_stock[p.name]=contents(inv) end
@@ -296,87 +383,37 @@ if request.survey_terrain == false then
   facts.resources = nil
   facts.observation_scope = "deterministic_operations"
 else
-  for x=bounds.x_min+2.5,bounds.x_max_exclusive-2,4 do
-    for y=bounds.y_min+2.5,bounds.y_max_exclusive-2,4 do
-      local resources=surface.find_entities_filtered{type="resource",area={{x-1.4,y-1.4},{x+1.4,y+1.4}}}
-      local amount={}
-      for _, e in pairs(resources) do
-        if e.name=="iron-ore" or e.name=="copper-ore" or e.name=="coal" or e.name=="stone" then
-          amount[e.name]=(amount[e.name] or 0)+e.amount
+  local function sample(x, y)
+    local resources=surface.find_entities_filtered{type="resource",area={{x-1.4,y-1.4},{x+1.4,y+1.4}}}
+    local amount={}
+    for _, e in pairs(resources) do
+      if e.name=="iron-ore" or e.name=="copper-ore" or e.name=="coal" or e.name=="stone" then
+        amount[e.name]=(amount[e.name] or 0)+e.amount
+      end
+    end
+    for name, count in pairs(amount) do table.insert(facts.resources,{item=name,position={x=x,y=y},remaining=count}) end
+  end
+  -- Discard empty 8x8 groups of samples with one native query. In occupied
+  -- groups keep the exact engine intersection test and original x-major order.
+  local xmax, ymax = bounds.x_max_exclusive-2, bounds.y_max_exclusive-2
+  for left=bounds.x_min+2.5,xmax,32 do
+    local right = math.min(left+28,xmax)
+    local rows = {}
+    for top=bounds.y_min+2.5,ymax,32 do
+      local bottom = math.min(top+28,ymax)
+      local area = {{left-1.4,top-1.4},{right+1.4,bottom+1.4}}
+      if surface.count_entities_filtered{type="resource",area=area,limit=1} > 0 then
+        rows[#rows+1] = top
+      end
+    end
+    for x=left,right,4 do
+      for _, top in ipairs(rows) do
+        for y=top,math.min(top+28,ymax),4 do
+          sample(x, y)
         end
       end
-      for name, count in pairs(amount) do table.insert(facts.resources,{item=name,position={x=x,y=y},remaining=count}) end
     end
   end
 end
 
-local function in_network(pos, id)
-  for _, port in ipairs(facts.ports) do
-    if port.network==id and port.energy>0 and math.abs(port.position.x-pos.x)<=port.construction_radius-2
-      and math.abs(port.position.y-pos.y)<=port.construction_radius-2 then return true end
-  end
-  return false
-end
-if request.inspect then
-  local result={built=0,pending=0,missing=0}
-  for _, phase in ipairs(request.inspect.phases) do for _, a in ipairs(phase.actions) do
-    local key = a.entity .. ":" .. a.position.x .. "," .. a.position.y
-    if built_positions[key] then result.built=result.built+1
-    elseif ghost_positions[key] then result.pending=result.pending+1
-    else result.missing=result.missing+1 end
-  end end
-  return result
-end
-local function validate(candidate)
-  local network=candidate.network
-  if candidate.network_anchor then
-    network=nil
-    for _,port in ipairs(facts.ports) do
-      if port.position.x==candidate.network_anchor.x and port.position.y==candidate.network_anchor.y then network=port.network end
-    end
-  end
-  local net=network and facts.networks[network]
-  if not net or net.construction_robots==0 then return "no_construction_network" end
-  local bill={}
-  for _, phase in ipairs(candidate.plan.phases) do
-    for _, a in ipairs(phase.actions) do
-      if a.action_type~="place_ghost" then return "ghosts_only" end
-      local p=a.position
-      if p.x<bounds.x_min+2 or p.y<bounds.y_min+2 or p.x>=bounds.x_max_exclusive-2 or p.y>=bounds.y_max_exclusive-2 then return "scope" end
-      if not in_network(p,network) then return "construction_coverage" end
-      local prototype=prototypes.entity[a.entity]
-      if not prototype then return "prototype" end
-      if prototype.type=="logistic-container" then
-        if not in_logistic_network(p,network) then return "logistic_coverage" end
-        if net.logistic_robots==0 then return "no_logistic_robots" end
-      end
-      local item=(prototype.items_to_place_this or {})[1]
-      if not item then return "unfundable_prototype" end
-      local exists = built_positions[a.entity .. ":" .. p.x .. "," .. p.y] == true
-      if not exists then
-        bill[item.name]=(bill[item.name] or 0)+item.count
-        if not surface.can_place_entity{name=a.entity,position=p,direction=defines.direction[a.direction or "north"],force=force} then return "collision" end
-      end
-      if a.recipe then
-        local r=force.recipes[a.recipe]
-        if not r or not r.enabled then return "recipe_unavailable" end
-        local supported=false
-        for _,category in pairs(r.categories or r.prototype.categories or {}) do
-          if prototype.crafting_categories and prototype.crafting_categories[category] then supported=true end
-        end
-        if not supported then return "recipe_category" end
-        if prototype.ingredient_count and prototype.ingredient_count>0 and #r.ingredients>prototype.ingredient_count then return "recipe_ingredients" end
-      end
-    end
-  end
-  for name,count in pairs(bill) do
-    if (net.items[name] or 0)-(net.reserved[name] or 0)<count then return "item_shortfall:"..name end
-  end
-  return nil,bill
-end
-if request.candidates then
-  local results={}
-  for _, c in ipairs(request.candidates) do local reason,bill=validate(c); results[c.option_id]={reason=reason,bill=bill} end
-  return {tick=game.tick, validations=results}
-end
 return facts
