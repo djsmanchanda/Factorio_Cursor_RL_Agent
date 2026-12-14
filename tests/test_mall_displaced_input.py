@@ -45,7 +45,7 @@ def rig(tmp_path, monkeypatch):
                  surface='nauvis', unit_number=3181, requesters=[dict(position=[36.5, 33.5], groups=groups,
                                                                    force='player', unit_number=3186)])
     belt = dict(donor, position=[84.5, 28.5], unit_number=7043, requesters=[])
-    packet = dict(ack='ok', plan={'phases': [{'actions': [dict(entity=loan.machine_name, recipe=CABLE,
+    packet = dict(count=1, ack='ok', plan={'phases': [{'actions': [dict(entity=loan.machine_name, recipe=CABLE,
                                                                position={'x': 84.5, 'y': 28.5})]}]})
     row = dict(packets=[packet], ports={CIRCUIT: [73.5, 31.5, 'west']})
     reservations = mall_control.reservations_path(output)
@@ -75,7 +75,7 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(live_base, 'transferable_items', lambda *_: state.transfer)
     monkeypatch.setattr(live_base, 'pending_construction_items', lambda *_: state.pending)
     monkeypatch.setattr(live_base, 'mall_gate_survey', lambda *_: state.machines)
-    monkeypatch.setattr(dedicated_science, '_load', lambda _: {'rows': {CABLE: row}})
+    monkeypatch.setattr(dedicated_science, '_ownership', lambda _: {CABLE: dedicated_science._summarize_row(CABLE, row)})
 
     def command(lua):
         state.seen.append(lua)

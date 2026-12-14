@@ -47,7 +47,8 @@ def refresh(monkeypatch):
     monkeypatch.setattr(ab, '_MALL_REFRESH_SIGNATURES', set())
     monkeypatch.setattr(live_base, 'find_assembler_lines', lambda *_: {ITEM: (LEFT, RIGHT)})
     monkeypatch.setattr(live_base, 'entity_names_at', lambda *args: {p: 'assembling-machine-1' for p in args[-1]})
-    monkeypatch.setattr(ab, '_paired_mall_provider', lambda *args: DONOR.provider_position)
+    monkeypatch.setattr(ab, '_paired_mall_providers',
+                        lambda client, surface, built: [(p, DONOR.provider_position) for p in built])
     monkeypatch.setattr(ab, '_submit', lambda *args: receipts.append(args[3]['phases'][0]['actions']))
 
     def run(raw, config=ON):

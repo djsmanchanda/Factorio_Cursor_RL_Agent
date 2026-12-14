@@ -435,3 +435,58 @@ def test_under_sized_existing_line_cannot_escape_the_global_slot_cap(monkeypatch
         )
 
     assert raised.value.code == "bootstrap_mall_slot_cap"
+
+
+@pytest.mark.lua
+def test_paired_provider_reads_a_whole_pair_once_and_rechecks_after_a_change():
+    import shutil
+    import subprocess
+
+    lua = shutil.which("lua")
+    if not lua:
+        pytest.skip("needs Lua")
+    # The left-hand provider is a ghost initially. Both machines
+    # can use the requester at x=3, with a robot directly above it.
+    setup = """
+    local function lookup(q)
+        local x,y=q.position[1],q.position[2]
+        local name=nil
+        if x==3 and y==0 then name='requester-chest'
+        elseif x==3 and y==-1 then name=first
+        elseif x==3 and y==1 then name='passive-provider-chest' end
+        local out={{type='logistic-robot'},{type='construction-robot'},{type='combat-robot'}}
+        if name then table.insert(out,{type=name,name=name}) end
+        return out
+    end
+    game={surfaces={nauvis={find_entities_filtered=lookup}}}
+    rcon={print=print}
+    """
+    calls = []
+    first = "entity-ghost"
+
+    def command(text):
+        calls.append(text)
+        script = f"first='{first}'\n" + setup + text.removeprefix("/sc ")
+        return subprocess.run([lua, "-"], input=script, check=True, capture_output=True, text=True, timeout=5).stdout
+
+    client = SimpleNamespace(command=command)
+    machines = [(0, 0), (6, 0)]
+    assert builder._paired_mall_provider(client, "nauvis", machines) == (3, 1)
+    assert len(calls) == 1
+    first = "passive-provider-chest"
+    assert builder._paired_mall_provider(client, "nauvis", machines) == (3, -1)
+    assert len(calls) == 2
+    assert builder._paired_mall_provider(client, "nauvis", []) is None
+    assert len(calls) == 2
+    assert list(builder._paired_mall_providers(client, "nauvis", machines)) == [
+        ((0, 0), (3, -1)), ((6, 0), (3, 1))]
+    assert len(calls) == 3
+    assert list(builder._paired_mall_providers(client, "nauvis", [(x, 10) for x in range(17)])) == []
+    assert len(calls) == 5
+
+
+def test_paired_provider_cannot_choose_from_a_truncated_survey():
+    for raw in ("1=requester-chest,2=passive-provider-chest", "0=requester-chest", "1=", "1=missing,1=missing"):
+        client = SimpleNamespace(command=lambda _: raw)
+        with pytest.raises(builder.live_base.TelemetryError):
+            builder._paired_mall_provider(client, "nauvis", [(0, 0)])

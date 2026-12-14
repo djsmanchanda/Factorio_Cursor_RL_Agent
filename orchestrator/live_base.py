@@ -1180,18 +1180,24 @@ def _ring_offsets(radius: float) -> list[float]:
     return [0.0] if radius == 0 else [-radius, radius]
 
 
+# Flying robots can cross a pole or a chest while it is surveyed. They
+# must not hide the first stationary entity, including a real ghost.
+def _stationary_entity_lua(point: str) -> str:
+    return (
+        "local e=nil;for _,candidate in pairs(s.find_entities_filtered{position="
+        + point + ",radius=0.4}) do "
+        "if candidate.type~='logistic-robot' and candidate.type~='construction-robot' "
+        "and candidate.type~='combat-robot' then e=candidate break end end;"
+    )
+
+
 def entity_at(client: RconClient, surface: str, position: Point) -> dict | None:
     """The single entity (if any) occupying `position`, with enough detail to
     decide whether it's safe to auto-clear (see is_safe_to_clear)."""
     lua = (
         "local s=game.surfaces['" + surface + "'];"
-        # Flying robots can cross a pole while it is surveyed. They do not
-        # occupy its construction tile and must not hide the real entity.
-        "local e=nil;for _,candidate in pairs(s.find_entities_filtered{position={"
-        + str(position[0]) + "," + str(position[1]) + "},radius=0.4}) do "
-        "if candidate.type~='logistic-robot' and candidate.type~='construction-robot' "
-        "and candidate.type~='combat-robot' then e=candidate break end end;"
-        "if not e then rcon.print('NONE') return end;"
+        + _stationary_entity_lua("{" + str(position[0]) + "," + str(position[1]) + "}")
+        + "if not e then rcon.print('NONE') return end;"
         "local ghost=(e.type=='entity-ghost' and e.ghost_name or '-');"
         "rcon.print(e.name..' '..e.type..' '..(e.force and e.force.name or 'neutral')..' '..ghost)"
     )
@@ -1232,6 +1238,7 @@ def unset_assemblers_at(
 
 def entity_names_at(
     client: RconClient, surface: str, positions: Sequence[Point],
+    *, ignore_flying_robots: bool = False,
 ) -> dict[Point, str | None]:
     """Resolve exact entity names for many positions in one RCON round trip."""
     if not positions:
@@ -1240,16 +1247,19 @@ def entity_names_at(
     lua = (
         "local s=game.surfaces['" + surface + "'];local out={};"
         "for i,p in ipairs({" + literal + "}) do "
-        "local e=s.find_entities_filtered{position=p,radius=0.4,limit=1}[1];"
-        "out[#out+1]=i..'='..(e and e.name or 'missing') end;"
+        + (_stationary_entity_lua("p") if ignore_flying_robots else
+           "local e=s.find_entities_filtered{position=p,radius=0.4,limit=1}[1];")
+        + "out[#out+1]=i..'='..(e and e.name or 'missing') end;"
         "rcon.print(table.concat(out,','))"
     )
     raw = _sc(client, lua)
     names: dict[Point, str | None] = {}
-    for pair in raw.split(","):
+    for expected, pair in enumerate(raw.split(","), 1):
         if not pair:
             continue
         index, _, name = pair.partition("=")
+        if ignore_flying_robots and (index != str(expected) or expected > len(positions) or not name):
+            raise TelemetryError("Invalid position in stationary entity survey")
         names[tuple(positions[int(index) - 1])] = (
             None if name == "missing" else name
         )

@@ -1162,3 +1162,56 @@ def test_first_craft_reads_mixed_belt_inlet_delivery_and_output(monkeypatch):
     assert machine["inlets"]["iron-plate"]["inserter"]["position"] == circuit["inserter"]["position"]
     assert machine["outputs"][0]["destination"]["free_belt_entries"] == 1
     assert flow["outlets"]["logistic-science-pack"]["items"] == 0
+
+
+def test_ownership_index_rechecks_exact_content_and_episode(tmp_path, monkeypatch):
+    item = "iron-gear-wheel"
+    session = SimpleNamespace(script_output=tmp_path, episode_id="owned")
+    plan, ports, feeds = science._row_layout(item, (10, 10), 0, 1, set())
+    intake, heading = feeds["iron-plate"]
+    plan["phases"].append({"name": "feed_iron-plate", "actions": [science._ghost("transport-belt", intake, heading)]})
+    packet = dict(count=1, plan=plan, ack=science.plan_sha256(plan))
+    row = dict(origin=[10, 10], sources={"iron-plate": [intake[0], intake[1] - 1, heading]},
+               ports=ports, packets=[packet])
+    record = dict(version=2, episode_id="owned", rows={item: row})
+    science._save(session, record)
+    path = science._path(session)
+    snapshot = path.read_bytes()
+    reads = []
+    original = science.decode_science_record
+
+    def trace(raw, episode):
+        reads.append(episode)
+        return original(raw, episode)
+
+    monkeypatch.setattr(science, "decode_science_record", trace)
+    science._row_index.cache_clear()
+    first = science.science_row_census(session)
+    acknowledged = first[item]["acknowledged"]
+    first[item].clear()
+    assert science.owns_shared_intermediate(session, item)
+    assert science.dedicated_machine_positions(session, item) == {(11.5, 13.5)}
+    assert science.belt_only_machines(session, item) == set(acknowledged)
+    assert science.science_row_census(session)[item] == {"planned": 1, "acknowledged": acknowledged}
+    assert reads == ["owned"]
+
+    foreign = SimpleNamespace(script_output=tmp_path, episode_id="other")
+    science._save(foreign, record)
+    assert science.science_row_census(foreign) is None
+    assert reads[-1] == "other"
+
+    # Invalid content even if a checkpoint restore preserves size and mtime.
+    import os
+    stamp = path.stat().st_mtime_ns
+    path.write_bytes(snapshot.replace(b'"nauvis"', b'"vulcan"'))
+    os.utime(path, ns=(stamp, stamp))
+    assert path.stat().st_size == len(snapshot)
+    assert science.science_row_census(session) is None
+    with pytest.raises(ValueError, match="packet identity"):
+        science.dedicated_machine_positions(session, item)
+    packet["ack"] = None
+    science._save(session, record)
+    assert science.science_row_census(session)[item] == {"planned": 1, "acknowledged": ()}
+    assert not science.belt_only_machines(session, item)
+    path.unlink()
+    assert science.science_row_census(session) == {}

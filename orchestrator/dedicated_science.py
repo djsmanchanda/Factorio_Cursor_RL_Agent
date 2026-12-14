@@ -6,7 +6,10 @@ from __future__ import annotations
 import json
 import math
 import re
+from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
+from typing import NamedTuple
 
 from orchestrator import live_base
 from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
@@ -126,17 +129,41 @@ def _load(session):
     return {"version": 2, "episode_id": session.episode_id, "rows": {}}
 
 
+class _RowSummary(NamedTuple):
+    planned: int
+    acknowledged: tuple[tuple[str, tuple[float, float]], ...]
+    belt_only: bool
+
+
+def _summarize_row(item, row):
+    return _RowSummary(
+        sum(p["count"] for p in row["packets"]),
+        tuple((a["entity"], _position(a)) for p in row["packets"] if p["ack"]
+              for a in actions(p["plan"]) if a.get("recipe") == item),
+        not any(k.startswith("logistic_") for k in row)
+        and LOGISTIC_CONSUMER not in row["ports"] and LOGISTIC_CONSUMER not in row.get("branches", {}),
+    )
+
+
+@lru_cache(maxsize=1)
+def _row_index(raw: bytes, episode_id: str):
+    """Keep one immutable ownership index. Mutable dispatch records still use _load."""
+    rows = decode_science_record(raw, episode_id)["rows"]
+    return MappingProxyType({item: _summarize_row(item, row) for item, row in rows.items()})
+
+
+def _ownership(session):
+    path = _path(session)
+    return _row_index(path.read_bytes(), session.episode_id) if path.exists() else {}
+
+
 def science_row_census(session):
     """Include drafts so a missing ACK never looks like a free site for expansion."""
     try:
-        rows = _load(session)["rows"]
+        rows = _ownership(session)
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return {item: {
-        "planned": sum(p["count"] for p in row["packets"]),
-        "acknowledged": tuple((a["entity"], _position(a)) for p in row["packets"] if p["ack"]
-                              for a in actions(p["plan"]) if a.get("recipe") == item),
-    } for item, row in rows.items()}
+    return {item: {"planned": row.planned, "acknowledged": row.acknowledged} for item, row in rows.items()}
 
 
 def acknowledged_science_machines(session):
@@ -1749,25 +1776,18 @@ def _reconcile(session, item, row, record):
 
 def dedicated_machine_positions(session, item):
     """Positions committed to belt delivery by the episode's acknowledged row."""
-    row = _load(session)["rows"].get(item)
-    if row is None:
-        return frozenset()
-    return frozenset(_position(action) for packet in row["packets"] if packet["ack"] is not None
-                     for action in actions(packet["plan"]) if action.get("recipe") == item)
+    row = _ownership(session).get(item)
+    return frozenset(pos for _, pos in row.acknowledged) if row else frozenset()
 
 
 def belt_only_machines(session, item):
     """Acknowledged row placements, excluding rows with even a pending provider outlet."""
-    row = _load(session)["rows"].get(item)
-    if (not row or any(key.startswith("logistic_") for key in row)
-            or LOGISTIC_CONSUMER in row["ports"] or LOGISTIC_CONSUMER in row.get("branches", {})):
-        return frozenset()
-    return frozenset((a["entity"], _position(a)) for p in row["packets"] if p["ack"]
-                     for a in actions(p["plan"]) if a.get("recipe") == item)
+    row = _ownership(session).get(item)
+    return frozenset(row.acknowledged) if row and row.belt_only else frozenset()
 
 
 def owns_shared_intermediate(session, item):
-    return item in SHARED_INTERMEDIATES and item in _load(session)["rows"]
+    return item in SHARED_INTERMEDIATES and item in _ownership(session)
 
 
 def _recipe_rate(item, machines, ingredient=None):

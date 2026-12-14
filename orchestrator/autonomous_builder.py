@@ -6651,17 +6651,28 @@ def _paired_mall_provider(
     client: RconClient, surface: str, machine_positions: Sequence[Point],
 ) -> Point | None:
     """Find the provider assigned to one machine in a paired mall cell."""
-    for machine_x, machine_y in machine_positions:
-        for requester_dx, provider_dy in ((3, -1), (-3, 1), (-3, -1)):
-            requester = (machine_x + requester_dx, machine_y)
-            requester_entity = live_base.entity_at(client, surface, requester)
-            if not requester_entity or requester_entity["name"] != "requester-chest":
-                continue
-            provider = (requester[0], machine_y + provider_dy)
-            provider_entity = live_base.entity_at(client, surface, provider)
-            if provider_entity and provider_entity["name"] == "passive-provider-chest":
-                return provider
-    return None
+    return next((provider for _, provider in _paired_mall_providers(client, surface, machine_positions)), None)
+
+
+def _paired_mall_providers(
+    client: RconClient, surface: str, machine_positions: Sequence[Point],
+) -> Iterator[tuple[Point, Point]]:
+    """Survey one batch at a time and return each machine's first physical provider."""
+    # Preserve layout precedence. Both halves and their possible shared
+    # requester are observed in the same tick, without a read per chest.
+    for start in range(0, len(machine_positions), 16):
+        batch = machine_positions[start:start + 16]
+        candidates = [[((x + dx, y), (x + dx, y + dy)) for dx, dy in ((3, -1), (-3, 1), (-3, -1))]
+                      for x, y in batch]
+        points = list(dict.fromkeys(p for pairs in candidates for pair in pairs for p in pair))
+        names = live_base.entity_names_at(client, surface, points, ignore_flying_robots=True)
+        if names.keys() != set(points):
+            raise live_base.TelemetryError("Incomplete paired mall chest survey")
+        for machine, pairs in zip(batch, candidates):
+            for requester, provider in pairs:
+                if names[requester] == "requester-chest" and names[provider] == "passive-provider-chest":
+                    yield machine, provider
+                    break
 
 
 @dataclass(frozen=True)
@@ -7695,11 +7706,10 @@ def refresh_feedstock_chest_caps(
         if cap is None or not positions:
             continue
         names = live_base.entity_names_at(client, surface, positions)
+        built = [position for position in positions if names.get(position) in live_base.ASSEMBLER_TIERS]
         machines = tuple(
             (str(names[position]), position, chest)
-            for position in positions
-            if names.get(position) in live_base.ASSEMBLER_TIERS
-            and (chest := _paired_mall_provider(client, surface, [position])) is not None
+            for position, chest in _paired_mall_providers(client, surface, built)
         )
         if not machines:
             continue
