@@ -211,7 +211,7 @@ def test_only_independent_suppliers_can_break_a_construction_cycle(reverse):
 @pytest.mark.parametrize("lever", [
     "lab_site_recovery", "independent_steel_seed", "stalled_loan_recovery", "upstream_mall_preview",
     "quad_request_continuity", "pipe_tail_recovery", "smelter_belt_extension", "refinery_growth_corridor",
-    "lab_outlet_recovery", "blocked_order_recovery", "mall_capacity_retry", "science_source_retry",
+    "lab_outlet_recovery", "blocked_order_recovery", "mall_capacity_retry", "science_source_retry", "provider_pressure",
 ])
 def test_steel_recovery_variants_are_independent(tmp_path, lever):
     from orchestrator.operation_session import DeterministicSession
@@ -238,3 +238,66 @@ def test_steel_recovery_variants_are_independent(tmp_path, lever):
         assert getattr(runtime_session.config, field) is False
         setattr(runtime_session, field + "_enabled", getattr(session, field + "_enabled"))
         assert getattr(runtime_session.config, field) is (field == lever)
+
+
+def test_provider_pressure_preserves_loan_and_paid_work_and_leaves_exploration(monkeypatch):
+    from copy import deepcopy
+    from orchestrator import mall_builder
+    from training.laya_ops_runner import add_provider_pressure
+
+    chest = "passive-provider-chest"
+    monkeypatch.setattr(mall_builder, "compact_mall_project_bill", lambda _: {chest: 1})
+    def offer(item, family="produce", **features):
+        return dict(option_id=item, product=item, family=family, features=features)
+    def project(item, missing=1):
+        return dict(active=True, target_item=item, required={chest: 1}, missing={chest: missing})
+    projects = {item: project(item) for item in ("advanced-circuit", "inserter", "splitter")}
+    projects["splitter"] = project("splitter", 0)
+    economics = dict(slots=dict(scope="bootstrap"), stock=dict(unreserved={chest: 5}),
+                     cells=[dict(recipe=i, standing=True) for i in ("inserter", "splitter")],
+                     loans=[], projects=projects)
+    original = deepcopy(economics)
+    packets = {item: dict(owner=item) for item in projects}
+    menu = {"options": [offer(i) for i in projects]}
+    add_provider_pressure(menu, economics, packets, {})
+    first, duplicate, paid = [o["features"] for o in menu["options"]]
+    assert first["provider_margin"] == 0 and not first["provider_competition"]
+    assert duplicate["provider_margin"] == -1 and duplicate["provider_competition"]
+    assert paid["provider_cost"] == 0 and not paid["provider_competition"]
+    assert economics == original
+    catalog = "docs/rl/laya_ops_guidelines.json"
+    policy = GuidedPolicy(7, preferences=load_preferences(ROOT / catalog))
+    def probabilities(scopes):
+        state = load_guideline_context(ROOT, scopes, catalog=catalog, max_rules=32)
+        return [r["probability"] for r in policy.distribution(state, menu)]
+    assert len(set(probabilities(["mission.construction_queue"]))) == 1
+    a, b, c = probabilities(["mission.provider_pressure"])
+    assert 0 < b < a == c
+    for changes in (dict(loans=[dict(making="inserter")]), dict(cells=None),
+                    dict(slots=dict(scope="demand")), dict(loans=None), dict(stock={})):
+        fresh = {"options": [offer("inserter")]}
+        add_provider_pressure(fresh, {**economics, **changes}, packets, {})
+        assert fresh["options"][0]["features"] == {}
+
+
+def test_provider_pressure_prices_only_uncommitted_optional_growth():
+    from training.laya_ops_runner import add_provider_pressure
+
+    item = "iron-plate"
+    chest = "passive-provider-chest"
+    economics = dict(slots=dict(scope="bootstrap"), stock=dict(unreserved={}), cells=[], loans=[],
+                     projects={"ac": dict(target_item="advanced-circuit", active=True,
+                                          required={chest: 1}, missing={chest: 1})})
+    def growth(bound=None, **changes):
+        facts = dict(smelter_only=True, refinery_growth_target=12, goal_need=True, plate_condition="satisfied")
+        facts.update(changes)
+        menu = {"options": [dict(option_id=item, family="extend", product=item, features=facts)]}
+        add_provider_pressure(menu, economics, {}, {item: {"refinery_growth_target": bound,
+                                                          "capacity": {"smelter_only_target": 12}}})
+        return facts.get("provider_competition")
+    assert growth()
+    assert not growth(bound=12)
+    assert not growth(plate_condition="short")
+    assert not growth(needs_extend_for=["electronic-circuit"])
+    assert not growth(reserved_growth_ready=True)
+    assert not growth(refinery_growth_target=18)

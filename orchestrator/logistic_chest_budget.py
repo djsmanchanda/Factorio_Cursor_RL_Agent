@@ -57,3 +57,41 @@ def plan_dependency_chest_budget(
     for bill in by_claimant.values():
         totals.update(bill)
     return DependencyChestBudget(targets=dict(sorted(totals.items())), claimants=tuple(by_claimant))
+
+
+def provider_pressure(economics):
+    """Estimate the uncovered provider bill without claiming any kit stock.
+
+    The estimate prices one compact cell per missing dependency. Prefer a
+    recorded outstanding bill over an estimate, including a fully paid one.
+    A temporary loan is not a request to construct a cell.
+    """
+    from orchestrator.autonomous_builder import _CORE_MALL_RECIPE_ITEMS, _CORE_MALL_TEMPORARY_PREREQUISITES
+    from orchestrator.mall_builder import compact_mall_project_bill
+
+    compact_dependencies = _CORE_MALL_RECIPE_ITEMS | _CORE_MALL_TEMPORARY_PREREQUISITES | {"long-handed-inserter"}
+
+    chest = "passive-provider-chest"
+    free = (economics.get("stock") or {}).get("unreserved")
+    cells, loans, projects = (economics.get(k) for k in ("cells", "loans", "projects"))
+    if ((economics.get("slots") or {}).get("scope") != "bootstrap"
+            or any(v is None for v in (free, cells, loans, projects))):
+        return None
+    available = free.get(chest, 0)
+    if type(available) is not int or available < 0:
+        return None
+    standing = {c["recipe"] for c in cells if c.get("standing") and not c.get("loaned")}
+    borrowed = {item for loan in loans for item in (loan.get("making"), loan.get("current_recipe"),
+                                                     loan.get("lender"), loan.get("step_recipe"))}
+    pending = set(compact_dependencies) - standing - borrowed
+    recorded = {}
+    for owner, project in projects.items():
+        item = project.get("target_item")
+        if (project.get("active") and item in pending and project.get("required", {}).get(chest, 0) > 0):
+            recorded[owner] = project["missing"].get(chest, 0)
+    projected = pending - {projects[owner]["target_item"] for owner in recorded}
+    estimate = plan_dependency_chest_budget(
+        sorted(projected), bill_for=compact_mall_project_bill, project_id_for=str,
+    )
+    return dict(free=available, recorded=recorded, projected=estimate.targets.get(chest, 0),
+                standing=standing, borrowed=borrowed)

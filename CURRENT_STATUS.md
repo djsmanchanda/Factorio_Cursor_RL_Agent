@@ -1591,3 +1591,11 @@ New opt-in plate branches survived all five straight cutovers through
 36 furnaces in offline iron and copper planner replays. Existing saved
 branches stay fixed. 66 focused tests and the fast gate passed. Test
 in a future disposable runner. No deployment or measured rate gain.
+
+## 2026-12-16 04:32 IST — Keep startup providers available
+
+The opt-in provider pressure rule lowers competing weights without
+reserving stock. First-attempt sensitivity replay changed the odds of
+14 selected expansions across 13 jobs. No new gameplay. 77 focused
+tests passed, full suite 2,307 passed and two skipped. Fresh disposable
+runner required for measurement. No adoption or deployment.
