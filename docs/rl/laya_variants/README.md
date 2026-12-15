@@ -32,6 +32,7 @@ these changes. No candidate has been adopted.
 | [Shared requester](ops-steel-quad-request-continuity.json) | Verify the vertical machine and its pickup, then add a missing request group on the shared chest. | Both machines retain their requests through a loan or conversion and the surviving consumer crafts. |
 | [Pipe recovery](ops-steel-pipe-tail-recovery.json) | Requeue a last uncarried pipe behind an unbuildable robot order after checking the original receipt, funding and assignment. | A different order can install the pipe and the plant produces with the existing fleet. |
 | [Smelter belt](ops-steel-smelter-belt-extension.json) | After adjacent sites fail, run the iron intake underground to a clear furnace site. | Verify both tunnel ends, the pure upstream feed, power and steel production. |
+| [Refinery growth corridor](ops-steel-refinery-growth-corridor.json) | Place the first new plate branch beyond the 36-furnace outlet if the extra belt and branch fit. Try 30 then the legacy layout if crowded. Never move a saved branch. | Compare the extra 24 or 12 belts against first gear delivery, cutovers and measured plate flow. The basic belt limit still applies. |
 | [Storage before teardown](ops-steel-storage-proven-teardown.json) | Enable the existing storage check for mine and machine retirement. Count the removed entities and their contents against usable storage before dispatching bots. | No order when the recovered load will not fit. Retry after stock drains or room opens. |
 
 [Central yellow storage](ops-steel-central-storage.json) adds only

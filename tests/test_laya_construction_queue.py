@@ -210,7 +210,7 @@ def test_only_independent_suppliers_can_break_a_construction_cycle(reverse):
 
 @pytest.mark.parametrize("lever", [
     "lab_site_recovery", "independent_steel_seed", "stalled_loan_recovery", "upstream_mall_preview",
-    "quad_request_continuity", "pipe_tail_recovery", "smelter_belt_extension",
+    "quad_request_continuity", "pipe_tail_recovery", "smelter_belt_extension", "refinery_growth_corridor",
     "lab_outlet_recovery", "blocked_order_recovery", "mall_capacity_retry", "science_source_retry",
 ])
 def test_steel_recovery_variants_are_independent(tmp_path, lever):
@@ -232,7 +232,7 @@ def test_steel_recovery_variants_are_independent(tmp_path, lever):
     assert any(flag in line for line in messages)
     for field in (
         "lab_site_recovery", "independent_steel_seed", "stalled_loan_recovery", "upstream_mall_preview",
-        "quad_request_continuity", "pipe_tail_recovery", "smelter_belt_extension",
+        "quad_request_continuity", "pipe_tail_recovery", "smelter_belt_extension", "refinery_growth_corridor",
     ):
         runtime_session = DeterministicSession.__new__(DeterministicSession)
         assert getattr(runtime_session.config, field) is False

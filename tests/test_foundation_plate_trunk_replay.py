@@ -836,3 +836,56 @@ def test_w27_belt_capped_iron_refinery_defers_instead_of_widening_through_paid_b
     upgraded = capacity.capacity_observations(world.client, SURFACE, FORCE, {item: state})[item]
     assert upgraded["output_belt_saturated"] is None
     assert upgraded["smelter_only_target"] == 30
+
+
+@pytest.mark.parametrize("item,mirror", [("iron-plate", True), ("copper-plate", False)])
+def test_first_branch_survives_all_straight_refinery_cutovers(world, item, mirror):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    origin = (-61, -10)
+    geometry = dict(origin_x=origin[0], origin_y=origin[1], vertical_mirror=mirror)
+    world.foundation(item, origin, owned=True, mirror=mirror)
+    consumer = "iron-gear-wheel" if item == "iron-plate" else "copper-cable"
+    with use_session_config(OperationSessionConfig(refinery_growth_corridor=True)):
+        outlet = _ensure(world, item, consumer, 1, shared=False)
+    path = trunks._path(world.bridge, SURFACE, FORCE)
+    original = path.read_bytes()
+    row = trunks._load(path, EPISODE)[item]
+    assert row["priority_trunk"][0] == 16.5
+    # Resume with the flag off. A paid branch is never reprovisioned.
+    for previous in range(6, 36, 6):
+        state = capacity.committed_refinery(world.ledger.load(item))
+        target = previous + 6
+        delta = generate_managed_refinery_extension_plan(item, previous, target, current_variant="basic", **geometry)
+        _, amended = trunks.amend_refinery_delta(world.bridge, SURFACE, FORCE, state, target, delta)
+        world.sync(amended)
+        plan = generate_managed_refinery_plan(item, target, variant="basic", **geometry)
+        world.ledger.update_replacement(
+            item, replacement_provider=refinery_interfaces(target, variant="basic", **geometry).provider,
+            replacement_furnaces=target, replacement_actions=tuple(actions(plan)),
+        )
+        assert science_feedstocks.science_feedstock_endpoint(
+            world.client, world.bridge, SURFACE, FORCE, item, source_key=consumer,
+        ) == outlet
+        assert path.read_bytes() == original
+    row["priority_trunk"][0] += 1
+    with pytest.raises(ValueError, match="identity"):
+        trunks._verify_row(state, row)
+
+
+def test_growth_corridor_shortens_before_occupied_or_reserved_land(world, monkeypatch):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    world.foundation("iron-plate", (-61, -10), owned=True, mirror=True)
+    state = capacity.committed_refinery(world.ledger.load("iron-plate"))
+    def choose():
+        return trunks._choose_row(world.client, world.bridge, SURFACE, FORCE, state, "transport-belt")
+    old = choose()
+    assert old["priority_trunk"] == [-7.5, -22.5, "east"]
+    monkeypatch.setattr(science_feedstocks, "_placeable",
+                        lambda _, packet: all(a["position"]["x"] < 10 for a in packet))
+    with use_session_config(OperationSessionConfig(refinery_growth_corridor=True)):
+        assert choose()["priority_trunk"] == [4.5, -22.5, "east"]
+        monkeypatch.setattr(science_feedstocks, "_district_reserved_tiles", lambda _: {(5, -23)})
+        assert choose() == old
+        trunks._verify_row(state, old)
