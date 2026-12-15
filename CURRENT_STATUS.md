@@ -1577,3 +1577,10 @@ The opt-in stalled-loan repair now checks disabled cells even with zero
 poll delay. Matching observations on distinct ticks can support a guarded
 refresh. Gate and retry details distinguish unverified waits. 60 focused
 tests and the fast gate passed. No live run, restart or adoption.
+
+## 2026-12-16 04:20 IST — Preserve robots during port relocation
+
+Opt-in handoff retained both 50-robot fleets in the isolated 2.1.26
+finite 99615 fixture. Expiry left the old port intact. 135 focused tests
+and the fast gate passed. Rebuild both bundles for a future disposable
+test. No deployment, campaign or adoption.
