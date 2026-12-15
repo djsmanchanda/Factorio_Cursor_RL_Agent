@@ -33,7 +33,28 @@ these changes. No candidate has been adopted.
 | [Pipe recovery](ops-steel-pipe-tail-recovery.json) | Requeue a last uncarried pipe behind an unbuildable robot order after checking the original receipt, funding and assignment. | A different order can install the pipe and the plant produces with the existing fleet. |
 | [Smelter belt](ops-steel-smelter-belt-extension.json) | After adjacent sites fail, run the iron intake underground to a clear furnace site. | Verify both tunnel ends, the pure upstream feed, power and steel production. |
 | [Refinery growth corridor](ops-steel-refinery-growth-corridor.json) | Place the first new plate branch beyond the 36-furnace outlet if the extra belt and branch fit. Try 30 then the legacy layout if crowded. Never move a saved branch. | Compare the extra 24 or 12 belts against first gear delivery, cutovers and measured plate flow. The basic belt limit still applies. |
+| [Provider pressure](ops-steel-provider-pressure.json) | Compare unreserved passive providers with estimated startup cell costs before spending another one. Lower the weight of competing duplicate cells and optional new refinery outlets. | Check first advanced circuit, replacement providers, earlier milestones and plate delivery at matched ticks. |
 | [Storage before teardown](ops-steel-storage-proven-teardown.json) | Enable the existing storage check for mine and machine retirement. Count the removed entities and their contents against usable storage before dispatching bots. | No order when the recovered load will not fit. Retry after stock drains or room opens. |
+
+The provider pressure estimate applies only during bootstrap. It counts
+the outstanding provider bills of declared dependency cells, then prices
+one compact cell for each remaining chest recipe, its steel chest and
+advanced circuit inputs, and long-handed inserters. A standing cell,
+active loan or already funded project reduces this estimate. Temporary
+batches and shared providers may make real demand smaller. No materials
+are reserved. The quoted preference multiplies competing weights by 0.25.
+A bound refinery expansion, a plate shortage or an explicit request for
+more supply keeps its existing weight.
+
+In a 2026-12-16 sensitivity replay of 17,375 decisions across the closed
+steel cohort, the duplicate-only comparison applied in three decisions
+and zero selected actions. For refinery growth the historical menus did
+not preserve a separate binding field. Treating only new smelter offers
+before the first extension attempt as unbound affected 162 decisions in
+15 jobs. With the rule shown, the policy assigned lower probabilities to
+all 14 selected offers in 13 jobs. Nine had positive unreserved stock.
+The replay used the repository recipe catalog and did not advance the
+game. It cannot establish how many chests would have been saved.
 
 [Central yellow storage](ops-steel-central-storage.json) adds only
 `ops_central_storage` to the storage-before-teardown candidate. For an

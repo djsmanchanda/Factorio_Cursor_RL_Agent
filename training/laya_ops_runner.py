@@ -2047,6 +2047,48 @@ def construction_inputs(targets, recipes, stock, eligible):
     return {item: levels[item] for item in parents if levels[item] > stock.get(item, 0)}, parents
 
 
+def add_provider_pressure(menu, economics, packets, refineries):
+    """Attach a soft comparison only where the chest cost has an identified basis."""
+    from orchestrator.logistic_chest_budget import provider_pressure
+
+    pressure = provider_pressure(economics)
+    if pressure is None:
+        return
+    recorded = pressure["recorded"]
+    need = sum(recorded.values()) + pressure["projected"]
+    chest = "passive-provider-chest"
+    for option in menu["options"]:
+        item, family = option.get("product"), option["family"]
+        features = option["features"]
+        if item in pressure["borrowed"] or not item:
+            continue
+        packet = packets.get(option["option_id"]) or {}
+        owner = packet.get("owner")
+        project = economics["projects"].get(owner) or {}
+        duplicate = False
+        growth = False
+        if project.get("active") and project.get("required", {}).get(chest, 0):
+            cost = project["missing"].get(chest, 0)
+            basis = "current_project"
+            duplicate = (family in {"grow", "produce", "production_service", "mall_slot"}
+                         and project.get("target_item") == item and item in pressure["standing"])
+        elif (family == "extend" and features.get("smelter_only") and not features.get("needs_extend_for")
+              and (features.get("plate_condition") == "satisfied"
+                   or (not features.get("goal_need") and not features.get("plate_condition")))
+              and not features.get("reserved_growth_ready") and item in refineries
+              and not refineries[item].get("refinery_growth_target")
+              and refineries[item].get("capacity", {}).get("smelter_only_target") == features["refinery_growth_target"]
+              and f"prepare_{item}_refinery_growth" not in economics["projects"]):
+            # The new outlet is installed before the previous provider is retired.
+            cost, basis, growth = 1, "new_refinery_outlet", True
+        else:
+            continue
+        margin = pressure["free"] - need - cost + recorded.get(owner, 0)
+        features.update(provider_free=pressure["free"], provider_dependency_estimate=need,
+                        provider_cost=cost, provider_cost_basis=basis, provider_margin=margin,
+                        provider_competition=bool(cost and need and margin < 0 and (duplicate or growth)))
+
+
 def prioritize_orders(menu, economics, recipes=None, machines=()):
     """Distinguish unfinished construction from an already covered production request."""
     choices = {o["product"]: o for o in menu["options"] if o["family"] == "produce"}
@@ -2940,6 +2982,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
             ("ops_construction_queue", settings.ops_construction_queue),
+            ("ops_provider_pressure", settings.ops_provider_pressure),
             ("ops_science_order_queue", settings.ops_science_order_queue),
             ("ops_science_source_retry", settings.ops_science_source_retry),
             ("ops_research_supply_deficit", settings.ops_research_supply_deficit),
@@ -3547,6 +3590,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         scopes = list(phase["scopes"])
         if settings.ops_construction_queue:
             scopes.append("mission.construction_queue")
+        if settings.ops_provider_pressure:
+            add_provider_pressure(menu, economics, packets, refinery_outputs or {})
+            scopes.append("mission.provider_pressure")
         guidance = load_guideline_context(ROOT, scopes, catalog=catalog, max_rules=32)
         # The brief comes first and has its room reserved; the doc rules fill what is left.
         shown = {g["rule_id"] for g in guidance["guidelines"]}

@@ -189,6 +189,16 @@
       ]
     },
     {
+      "rule_id": "mission.ops-provider-pressure",
+      "kind": "soft",
+      "scopes": ["mission.provider_pressure"],
+      "source": "docs/rl/Laya_Strategy_Guidelines.md",
+      "quote": "When spare passive providers cannot cover estimated startup dependencies, give lower priority to duplicate mall cells and optional refinery expansion that would consume another provider.",
+      "prefer": [
+        {"when": {"provider_competition": true}, "weight": 0.25}
+      ]
+    },
+    {
       "rule_id": "mission.ops-construction-queue",
       "kind": "soft",
       "scopes": ["mission.construction_queue"],
