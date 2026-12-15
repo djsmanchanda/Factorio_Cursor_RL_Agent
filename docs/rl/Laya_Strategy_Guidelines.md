@@ -35,6 +35,12 @@ deliveries. Prefer belts for sustained material flows. Check network coverage,
 actual requests, available robots and assigned orders before attributing a stall
 to fleet size. A queued job can stall while other robots are idle.
 
+Keep working providers in place unless the current build needs their
+removal. When usable storage is short and yellow storage chests can be
+made, expand storage on protected central pads within the same network.
+Remove the original chest only after the new space is physically usable
+and sufficient for the contents and recovered hardware.
+
 ## Decision preferences
 
 Apply these to the current objective, measured bottleneck, accessible stock,

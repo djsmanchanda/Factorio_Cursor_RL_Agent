@@ -4281,6 +4281,8 @@ def build_mining_stage(
         retire_depleted_mines(
             client, bridge, surface, force, ore, reference_point, emit,
         )
+    except WorkStateSignal:
+        raise
     except RuntimeError as error:
         raise StuckError(str(error)) from error
     # The plate line now exists (or its bootstrap cell does): an earlier pass

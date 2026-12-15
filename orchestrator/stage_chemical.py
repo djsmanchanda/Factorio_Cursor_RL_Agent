@@ -886,6 +886,8 @@ def ensure_coal_mine(
             )
         else:
             retire_depleted_mines(client, bridge, surface, force, "coal", reference, emit)
+    except WorkStateSignal:
+        raise
     except RuntimeError as error:
         raise StuckError(str(error)) from error
     existing = (

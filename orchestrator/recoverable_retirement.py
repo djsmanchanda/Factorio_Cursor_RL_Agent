@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 
-from orchestrator import live_base
+from orchestrator import live_base, retirement_storage
 from orchestrator.game_bridge import GameBridge, load_json
 from orchestrator.session_config import (
     is_fast_execution,
@@ -49,7 +49,7 @@ class RecoverableRetirementStorageWait(RecoverableRetirementPending, WorkStateSi
 
 def require_teardown_storage_room(
     client: RconClient, surface: str, force: str,
-    targets: tuple[tuple[str, Point], ...], label: str,
+    targets: tuple[tuple[str, Point], ...], label: str, *, bridge=None, emit=None,
 ) -> None:
     """Refuse to order a bot teardown whose cargo has nowhere to go.
 
@@ -66,6 +66,8 @@ def require_teardown_storage_room(
             needed=1, free=0,
         )
     if room[1] < room[0]:
+        if bridge is not None and emit is not None:
+            retirement_storage.stage_storage(client, bridge, surface, force, targets[0][1], emit)
         raise RecoverableRetirementStorageWait(
             f"{label} waits for logistic storage: {room[0]} stack(s) to recover, "
             f"{room[1]} empty storage stack(s)", needed=room[0], free=room[1],
@@ -282,12 +284,12 @@ def _retire_actions_via_bots(
             raise RecoverableRetirementPending(f"Construction bots are recovering {label} provider at {position}")
         if state != "empty":
             raise RecoverableRetirementPending(f"{label} provider readback is unknown at {position}")
-    if (require_storage_room or require_empty_provider
+    if (require_storage_room or require_empty_provider or retirement_storage.enabled()
             or session_semantics.uses_main_behavior("storage_proven_teardown")):
         require_teardown_storage_room(client, surface, force, tuple(
             (action["entity"], (float(action["position"]["x"]), float(action["position"]["y"])))
             for action in matching
-        ), label)
+        ), label, bridge=bridge, emit=emit)
 
     block = f"recoverable_{label}"
     deconstruction_actions = [

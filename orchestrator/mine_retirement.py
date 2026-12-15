@@ -20,7 +20,7 @@ from orchestrator.session_config import (
     scaled_poll_seconds,
     scaled_wait_seconds,
 )
-from orchestrator import live_base
+from orchestrator import live_base, retirement_storage
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
@@ -151,7 +151,7 @@ def retire_depleted_mines(
             continue
         unordered = [entity for entity in entities if not entity["marked"]]
         from orchestrator import session_semantics
-        if unordered and session_semantics.uses_main_behavior("storage_proven_teardown"):
+        if unordered and (retirement_storage.enabled() or session_semantics.uses_main_behavior("storage_proven_teardown")):
             # Chests full of ore would otherwise send every bot to a full
             # storage. Operation-session semantics: integrate orders the
             # teardown without this room proof.
@@ -159,7 +159,7 @@ def retire_depleted_mines(
                 require_teardown_storage_room(client, surface, force, tuple(
                     (entity["name"], (entity["position"]["x"], entity["position"]["y"]))
                     for entity in entities
-                ), f"{resource} mine at {drill}")
+                ), f"{resource} mine at {drill}", bridge=bridge, emit=emit)
             except RecoverableRetirementStorageWait as error:
                 emit(f"MINE RETIREMENT DEFERRED: {error}")
                 continue

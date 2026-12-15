@@ -454,7 +454,7 @@ def save_state(script_output: Path | str, state: Mapping[str, object]) -> None:
     temporary.replace(path)
 
 
-def load_reserved_tiles(script_output: Path | str) -> set[tuple[int, int]]:
+def load_reserved_tiles(script_output: Path | str, *, exclude_owner: str | None = None) -> set[tuple[int, int]]:
     tiles: set[tuple[int, int]] = set()
     log_path = reservation_log_path(script_output)
     if log_path.exists():
@@ -467,7 +467,7 @@ def load_reserved_tiles(script_output: Path | str) -> set[tuple[int, int]]:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or (exclude_owner and entry.get("name") == exclude_owner):
                 continue
             for tile in entry.get("tiles", []):
                 if isinstance(tile, list) and len(tile) == 2:

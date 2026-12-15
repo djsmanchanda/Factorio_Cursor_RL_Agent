@@ -366,6 +366,7 @@ class DeterministicSession:
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False
     smelter_belt_extension_enabled = False
+    central_storage_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False
@@ -440,6 +441,7 @@ class DeterministicSession:
         except ReadbackRequired:
             return  # Keep read-only observation available; no constructor maintenance.
         self.bridge.operation_invocations = self.invocations
+        self.bridge.storage_reference = self.reference_point
         if clamped_speed != 1.0 and hasattr(self.bridge, "set_game_speed"):
             self.bridge.set_game_speed(clamped_speed)
         # One seam for the merged-main-only builder behaviours: inside this
