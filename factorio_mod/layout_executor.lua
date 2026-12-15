@@ -1478,7 +1478,7 @@ local function execute_build_plan(authorization, build_plan)
   return counts
 end
 commands.add_command("layout_executor_capabilities", "Read executor protocol capabilities.", function()
-  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1,"loan_craft_baseline":1}')
+  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1,"loan_craft_baseline":1,"roboport_transfer":1}')
 end)
 
 commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with explicit positions on planner-sandbox.", function(command)

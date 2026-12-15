@@ -25,7 +25,17 @@
             "additionalProperties": false
           },
           "name": { "type": "string" },
-          "block": { "type": "string" }
+          "block": { "type": "string" },
+          "transfer": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source_unit", "receiver_unit", "position"],
+            "properties": {
+              "source_unit": {"type": "integer", "minimum": 1},
+              "receiver_unit": {"type": "integer", "minimum": 1},
+              "position": {"$ref": "#/properties/actions/items/properties/position"}
+            }
+          }
         },
         "additionalProperties": false
       }

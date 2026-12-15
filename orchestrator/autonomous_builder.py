@@ -1932,7 +1932,13 @@ def _relocate_roboport_for_expansion(
     """Move one obstructing service port while preserving all of its links."""
     from orchestrator.research_operations import refinery_lab_reservation_tiles
 
+    from orchestrator import roboport_transfer
+
     reserved_tiles = set(reserved_tiles) | refinery_lab_reservation_tiles(surface, force)
+    config = active_session_config()
+    source, phase, committed = None, "relocate_smelter_roboport", None
+    if config and config.roboport_transfer:
+        source, phase, committed = roboport_transfer.resume(client, bridge, surface, force, old)
     ports = [position for position in live_base.roboport_positions(
         client, surface, force,
     ) if position != old]
@@ -1953,7 +1959,7 @@ def _relocate_roboport_for_expansion(
         },
         key=lambda point: (math.dist(point, old), point),
     )
-    replacement = next((
+    replacement = committed or next((
         point for point in candidates
         if all(math.dist(point, neighbor) <= _ROBOPORT_LINK_DISTANCE
                for neighbor in neighbors)
@@ -1973,15 +1979,20 @@ def _relocate_roboport_for_expansion(
         "before expanding the furnace line"
     )
     place = {"surface": surface, "force": force, "phases": [{
-        "name": "relocate_smelter_roboport",
+        "name": phase,
         "actions": [{"action_type": "place_entity", "entity": "roboport",
                      "position": {"x": replacement[0], "y": replacement[1]}}],
     }]}
-    _submit(client, bridge, surface, place, "relocate_smelter_roboport", emit)
+    if committed is None:
+        _submit(client, bridge, surface, place, phase, emit)
+    elif committed not in ports or footprint_tile_indices(committed, 4) & reserved_tiles:
+        roboport_transfer.wait("unobstructed installed replacement")
     if not extend_power(client, bridge, surface, force, replacement, emit):
         status = live_base.entity_status_name(client, surface, replacement)
         if status in {"no_power", "low_power"}:
             raise StuckError(f"replacement roboport at {replacement} cannot be powered")
+    if source is not None:
+        return roboport_transfer.retire(client, bridge, old, source, replacement, emit)
     remove = {"surface": surface, "force": force, "phases": [{
         "name": "retire_obstructing_roboport",
         "actions": [{"action_type": "remove_entity", "entity": "roboport",

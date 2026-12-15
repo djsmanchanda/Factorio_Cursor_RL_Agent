@@ -201,6 +201,7 @@ class Settings:
     ops_pipe_tail_recovery: bool = False
     ops_smelter_belt_extension: bool = False
     ops_central_storage: bool = False
+    ops_roboport_transfer: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

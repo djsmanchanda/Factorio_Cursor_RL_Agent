@@ -101,6 +101,22 @@ losses. A port move must also return stored robots to active service.
 No robot manufacture was observed. These findings do not establish a
 change in MP4 attainment or simultaneous game speed.
 
+[Roboport transfer](ops-steel-roboport-transfer.json) adds only
+`ops_roboport_transfer` to central storage. Resume the acknowledged
+replacement for the exact source, verify power, network and links, then
+use temporary native requests for existing robots. Each fleet must fit
+one stack. A fresh authorized retry must verify storage space and an
+empty robot inventory before bots can retire the port. An unchanged
+temporary request expires after 600 ticks, checked every 30 ticks.
+No robot manufacturing is needed.
+
+On another isolated finite 99615 copy the Lua helper transferred the
+robots from 20416 to an eligible existing neighbor. After 3,600 ticks
+one network still held 50 construction and 50 logistic robots with the
+old port removed. Without a retry, the request expired and both ports
+remained. The fixture selected the neighbor and issued the removal on
+readiness. Autonomous placement and retries still need a matched test.
+
 Measure first delivery for each lane, native pack consumption, strict
 C7–C9 and MP4, tool faults, earlier milestones and simultaneous 360 UPS
 windows at matched elapsed ticks. Keep every planned job in the comparison.

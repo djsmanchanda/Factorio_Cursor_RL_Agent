@@ -367,6 +367,7 @@ class DeterministicSession:
     pipe_tail_recovery_enabled = False
     smelter_belt_extension_enabled = False
     central_storage_enabled = False
+    roboport_transfer_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False

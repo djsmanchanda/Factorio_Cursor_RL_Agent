@@ -3,6 +3,8 @@
 
 
 local command_support = require("command_support")
+local transfer = require("roboport_transfer")
+local namespace = require("namespace")
 local shared = require("sandbox_shared")
 local get_or_create_sandbox_surface = shared.get_or_create_sandbox_surface
 local get_or_create_planner_force = shared.get_or_create_planner_force
@@ -102,7 +104,23 @@ local function execute_deconstruction(authorization, plan, surface, force)
       goto continue
     end
 
-    target.order_deconstruction(force)
+    if entry.transfer ~= nil then
+      local guard = entry.transfer
+      local reason = "invalid_transfer"
+      if namespace.is_active() and entry.name == "roboport" and entry.action == "deconstruct_entity"
+          and type(guard) == "table" and type(guard.position) == "table" then
+        local receiver = find_exact_entity(surface, force, "roboport", guard.position)
+        reason = transfer.prepare(target, receiver, guard)
+      end
+      if reason ~= "ready" or not target.order_deconstruction(force) then
+        table.insert(results, {action=entry.action, status="failed",
+                               reason=reason == "ready" and "order_rejected" or reason})
+        processed = processed + 1
+        goto continue
+      end
+    else
+      target.order_deconstruction(force)
+    end
     table.insert(results, { action = entry.action, status = "success" })
     processed = processed + 1
     ::continue::
