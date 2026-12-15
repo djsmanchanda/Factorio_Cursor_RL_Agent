@@ -1570,3 +1570,10 @@ requests a yellow chest, reserves a central pad and waits for actual space.
 In the isolated 2.1.26 discovery fixture a bot-built chest made room for
 the full provider and removal completed. 57 focused tests and the fast
 gate passed. No new campaign, adoption, deployment or restart.
+
+## 2026-12-16 04:10 IST — Nonblocking loan recovery
+
+The opt-in stalled-loan repair now checks disabled cells even with zero
+poll delay. Matching observations on distinct ticks can support a guarded
+refresh. Gate and retry details distinguish unverified waits. 60 focused
+tests and the fast gate passed. No live run, restart or adoption.

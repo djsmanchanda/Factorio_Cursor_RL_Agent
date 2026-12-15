@@ -883,3 +883,39 @@ def test_lua_all_borrowed_cells_rejects_unavailable_requester_sections():
 
     with pytest.raises(ValueError):
         recovery.all_borrowed_cells(SimpleNamespace(command=command), *SCOPE)
+
+
+def test_fast_disabled_loan_rechecks_on_next_tick_without_sleep(disabled_loan_rig, monkeypatch):
+    rig = disabled_loan_rig
+    monkeypatch.setattr(ab, "is_fast_execution", lambda: True)
+    rig.ticks = [273518, 273518]
+    assert "producing temporary" in rig.run(OFF)
+    assert "observation" in rig.run(ON)
+    assert "observation" in rig.run(ON)
+    assert not rig.submissions
+    rig.ticks = [273550, 273550]
+    assert "producing temporary" in rig.run(ON)
+    assert len(rig.submissions) == 1
+    assert rig.submissions[0][1]["phases"][0]["actions"][0]["logistic_condition"]["constant"] == 18
+
+
+def test_fast_observations_do_not_bridge_different_units_or_craft_progress():
+    loan = _s206153_loan()
+    step = MallBootstrapStep("electronic-circuit", 18, 18)
+    def sample(tick, unit, crafts):
+        return recovery.tracker().previous_poll(
+            SCOPE, replace(loan, machine_unit=unit), step, crafts, crafts, tick, tick)
+    assert sample(5, 1, 20) == 5
+    assert sample(8, 2, 20) == 8
+    assert sample(10, 2, 21) == 10
+    assert sample(9, 2, 21) == 9
+    assert sample(15, 2, 21) == 9
+
+
+def test_gate_wait_log_identifies_foreign_signal_without_refresh(disabled_loan_rig):
+    rig = disabled_loan_rig
+    rig.control.update(circuit_enabled=False, logistic_condition=stock_gate("steel-plate", 18))
+    assert "observation" in rig.run(OFF)
+    assert not rig.submissions
+    assert any("target=18" in m and "steel-plate" in m and "mismatch=False" in m
+               and "retry_observation=True" in m for m in rig.messages)
