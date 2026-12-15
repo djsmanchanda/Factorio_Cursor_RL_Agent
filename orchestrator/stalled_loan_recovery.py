@@ -331,11 +331,26 @@ class StalledLoanTracker:
 
     def __init__(self) -> None:
         self._stalls: dict[tuple, dict[str, int]] = {}
+        self._fast_samples: dict[tuple, tuple] = {}
         self._cooldowns: dict[tuple, dict[str, Any]] = {}
 
     def clear(self) -> None:
         self._stalls.clear()
         self._cooldowns.clear()
+        self._fast_samples.clear()
+
+    def previous_poll(self, scope, loan, step, before, after, start, end):
+        """Pair two nonblocking samples only for the same unchanged loan and machines."""
+        key = (*scope, loan.machine_position)
+        previous = self._fast_samples.pop(key, None)
+        if (any(type(v) is not int or v < 0 for v in (before, after, start, end))
+                or before != after or end < start):
+            return start
+        signature = (loan.live_group, loan.machine_unit, loan.requester_unit, step.recipe, step.target_count, after)
+        self._fast_samples[key] = (signature, end)
+        if start == end and previous and previous[0] == signature and previous[1] < start:
+            return previous[1]
+        return start
 
     @staticmethod
     def _stall_key(
@@ -368,6 +383,7 @@ class StalledLoanTracker:
         return existing["count"]
 
     def clear_loan(self, scope: tuple[str, str, str], loan: MallBootstrapLoan) -> None:
+        self._fast_samples.pop((*scope, loan.machine_position), None)
         prefix = (*scope, loan.live_group, loan.machine_position)
         for key in tuple(self._stalls):
             if key[:len(prefix)] == prefix:

@@ -8653,6 +8653,8 @@ class LoanInputEvidence:
     gate: Mapping[str, object] | None
     crafts: int | None
     fed: bool | None
+    observed_gate: Mapping[str, object] | None = None
+    circuit_enabled: bool | None = None
 
 
 def _loan_input_evidence(
@@ -8687,13 +8689,14 @@ def _loan_input_evidence(
         rows = live_base.mall_gate_survey(client, surface, force)
         row = next(row for row in rows if tuple(row.get("position", ())) == tuple(loan.machine_position))
         recipe = row.get("recipe")
-        gate = row.get("gate") if row.get("circuit_enabled") is False else None
+        observed_gate, circuit_enabled = row.get("gate"), row.get("circuit_enabled")
+        gate = observed_gate if circuit_enabled is False else None
     except Exception:
-        recipe = gate = None
+        recipe = gate = observed_gate = circuit_enabled = None
     fed = (all(local.get(item, 0) >= amount for item, amount in needs.items())
            if local is not None and needs else None)
     return LoanInputEvidence(global_stock, allocatable, requester, local, None,
-                             electrical, None, None, recipe, gate, crafts, fed)
+                             electrical, None, None, recipe, gate, crafts, fed, observed_gate, circuit_enabled)
 
 
 def _loan_step_cell_fed(client, surface, force, loan, step) -> bool | None:
@@ -10507,8 +10510,22 @@ def _advance_bootstrap_loan(
             after_tick = None
         if not scoped_step and after == products_finished:
             _report_starved_loan(client, surface, force, loan, step, after, emit=emit)
-        if poll_seconds <= 0.0 and is_fast_execution():
+        from orchestrator import stalled_loan_recovery
+
+        fast_poll = poll_seconds <= 0.0 and is_fast_execution()
+        if fast_poll and stalled_loan_recovery.is_enabled():
+            # A no-wait call may begin and end on the same game tick. Only a
+            # previous observation of the identical loan can establish elapsed time.
+            before_tick = stalled_loan_recovery.tracker().previous_poll(
+                stalled_loan_recovery.scope_key(client, surface, force), loan, step,
+                products_finished, after, before_tick, after_tick,
+            )
+        if fast_poll and (not stalled_loan_recovery.is_enabled() or after != products_finished):
             if after is not None and products_finished is not None and after > products_finished:
+                if stalled_loan_recovery.is_enabled():
+                    stalled_loan_recovery.tracker().clear_loan(
+                        stalled_loan_recovery.scope_key(client, surface, force), loan,
+                    )
                 _BOOTSTRAP_LOAN_PROGRESS_REVISION += 1
                 emit(
                     f"  MALL BOOTSTRAP LOAN PROGRESS: {step.recipe} craft count "
@@ -10527,8 +10544,6 @@ def _advance_bootstrap_loan(
                 emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "
                      "craft or clock evidence regressed behind the durable observation")
                 return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
-            from orchestrator import stalled_loan_recovery
-
             if stalled_loan_recovery.is_enabled():
                 stalled_loan_recovery.tracker().clear_loan(
                     stalled_loan_recovery.scope_key(client, surface, force), loan,
@@ -10593,8 +10608,6 @@ def _advance_bootstrap_loan(
                          f"local inputs {'short' if evidence.fed is False else 'unknown'}")
                     return (f"borrowed {loan.original_recipe} cell waits for "
                             f"{step.recipe} ingredients for the {loan.target_item} seed")
-                from orchestrator import stalled_loan_recovery
-
                 if stalled_loan_recovery.is_enabled():
                     return _recover_disabled_stalled_loan(
                         client, bridge, surface, force, loan, step, emit,
@@ -10614,8 +10627,12 @@ def _advance_bootstrap_loan(
                             and constant == int(constant)
                             and constant != step.target_count)
                 if not retry_observation or not mismatch:
+                    readback = evidence.observed_gate or gate
                     emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "
-                         "requires a known durable budget, advancing time, monotonic crafts and known mismatched control readback")
+                         f"target={step.target_count} recipe={evidence.recipe} gate={readback} "
+                         f"circuit_enabled={evidence.circuit_enabled} mismatch={mismatch} "
+                         f"retry_observation={retry_observation} budget={gate_retries is not None} "
+                         f"ticks={before_tick}->{after_tick} crafts={products_finished}->{after}")
                     return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
                 attempts = gate_retries.charge(refresh_key, after_tick)
                 if attempts is None:
@@ -10689,7 +10706,8 @@ def _recover_disabled_stalled_loan(
 
     if not retry_observation or after is None or after_tick is None or gate_retries is None:
         emit(f"  MALL BOOTSTRAP LOAN OBSERVATION WAIT: {step.recipe} "
-             "requires a known durable budget, advancing time, monotonic crafts and known control readback")
+             f"target={step.target_count} retry_observation={retry_observation} "
+             f"budget={gate_retries is not None} tick={after_tick} crafts={products_finished}->{after}")
         return f"borrowed {loan.original_recipe} cell waits for {step.recipe} observation"
     if (
         loan.step_baseline_finished is not None
