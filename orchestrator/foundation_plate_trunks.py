@@ -13,6 +13,7 @@ from orchestrator.foundation_capacity import BELT_RATES, PLATES, capacity_observ
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.mission_state import _atomic_write
 from orchestrator.refinery_state import _matches_signature, recover_managed_refinery
+from orchestrator.session_config import active_session_config
 from orchestrator.stage_transport import belt_discharges, next_shared_consumer_port, shared_consumer_placements
 from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH
@@ -51,15 +52,42 @@ def _adapter_tail(state, tier=None):
     return x + 1, y
 
 
-def _new_row(state, belt, source_tier=None):
-    # Keep the first splitter outside all four opening layouts. Their final
-    # output is collinear, so a cutover consumes only a prefix of this spine.
+# Tiers through 36 share one outlet axis. At 42 the template changes rows.
+# Keep the old 24 geometry canonical for saved worlds and cramped sites.
+_CORRIDORS = (36, 30, 24)
+
+
+def _new_row(state, belt, source_tier=None, *, corridor=24):
     tier = source_tier or state.furnace_count
     tail = _adapter_tail(state, tier)
-    future = [_adapter_tail(state, n)[0] for n in (6, 12, 18, 24) if n >= tier]
+    head = _adapter_tail(state, max(tier, corridor))
     return {"origin": list(state.origin), "variant": state.variant, "vertical_mirror": state.vertical_mirror,
             "source_tier": tier, "belt_type": belt,
-            "priority_trunk": [max([tail[0], *future]) + 2, tail[1], "east"], "consumer_ports": {}}
+            "priority_trunk": [head[0] + 2, tail[1], "east"], "consumer_ports": {}}
+
+
+def _choose_row(client, bridge, surface, force, state, belt):
+    from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
+
+    default = _new_row(state, belt)
+    config = active_session_config()
+    if not config or not config.refinery_growth_corridor or state.furnace_count >= _CORRIDORS[0]:
+        return default
+    reserved = (_district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+                | reserved_branch_tiles(bridge, surface, force))
+    for corridor in _CORRIDORS:
+        if corridor <= max(24, state.furnace_count):
+            break
+        row = _new_row(state, belt, corridor=corridor)
+        port = next_shared_consumer_port(row)
+        # The common prefix already crosses this refinery's own expansion reserve.
+        extra = [a for a in _spine(state, row) if _position(a)[0] > default["priority_trunk"][0]]
+        placements = [*extra, *shared_consumer_placements(row, port)]
+        if (reserved.isdisjoint(_branch_apron(row, port))
+                and all(reserved.isdisjoint(entity_footprint_tiles(a)) for a in placements)
+                and _placeable(client, placements)):
+            return row
+    return default
 
 
 def _spine(state, row, tier=None):
@@ -113,7 +141,12 @@ def _save(path, episode_id, surface, force, rows):
 
 
 def _verify_row(state, row):
-    reference = _new_row(state, row["belt_type"], row["source_tier"])
+    for corridor in _CORRIDORS:
+        reference = _new_row(state, row["belt_type"], row["source_tier"], corridor=corridor)
+        if row["priority_trunk"] == reference["priority_trunk"]:
+            break
+    else:
+        raise ValueError("Invalid foundation trunk identity")
     if (set(row) != set(reference) or row["belt_type"] not in BELT_RATES
             or any(row[k] != reference[k] for k in reference if k != "consumer_ports")):
         raise ValueError("Invalid foundation trunk identity")
@@ -429,7 +462,7 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             _needs_extend(item, consumer, reason="foundation_output_unverified")
         return None
     tail, belt = source
-    row = row or _new_row(state, belt)
+    row = row or _choose_row(client, bridge, surface, force, state, belt)
     _verify_row(state, row)
     ports = row["consumer_ports"]
     previous = ports.get(consumer)

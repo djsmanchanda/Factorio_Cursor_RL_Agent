@@ -1584,3 +1584,10 @@ Opt-in handoff retained both 50-robot fleets in the isolated 2.1.26
 finite 99615 fixture. Expiry left the old port intact. 135 focused tests
 and the fast gate passed. Rebuild both bundles for a future disposable
 test. No deployment, campaign or adoption.
+
+## 2026-12-16 04:23 IST — Room for plate expansion
+
+New opt-in plate branches survived all five straight cutovers through
+36 furnaces in offline iron and copper planner replays. Existing saved
+branches stay fixed. 66 focused tests and the fast gate passed. Test
+in a future disposable runner. No deployment or measured rate gain.

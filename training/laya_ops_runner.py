@@ -2879,6 +2879,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.smelter_belt_extension_enabled = settings.ops_smelter_belt_extension
     session.central_storage_enabled = settings.ops_central_storage
     session.roboport_transfer_enabled = settings.ops_roboport_transfer
+    session.refinery_growth_corridor_enabled = settings.ops_refinery_growth_corridor
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -2970,6 +2971,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_smelter_belt_extension", settings.ops_smelter_belt_extension),
             ("ops_central_storage", settings.ops_central_storage),
             ("ops_roboport_transfer", settings.ops_roboport_transfer),
+            ("ops_refinery_growth_corridor", settings.ops_refinery_growth_corridor),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
