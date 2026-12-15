@@ -200,6 +200,7 @@ class Settings:
     ops_quad_request_continuity: bool = False
     ops_pipe_tail_recovery: bool = False
     ops_smelter_belt_extension: bool = False
+    ops_central_storage: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

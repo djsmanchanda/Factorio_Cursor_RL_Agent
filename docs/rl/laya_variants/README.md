@@ -34,6 +34,25 @@ these changes. No candidate has been adopted.
 | [Smelter belt](ops-steel-smelter-belt-extension.json) | After adjacent sites fail, run the iron intake underground to a clear furnace site. | Verify both tunnel ends, the pure upstream feed, power and steel production. |
 | [Storage before teardown](ops-steel-storage-proven-teardown.json) | Enable the existing storage check for mine and machine retirement. Count the removed entities and their contents against usable storage before dispatching bots. | No order when the recovered load will not fit. Retry after stock drains or room opens. |
 
+[Central yellow storage](ops-steel-central-storage.json) adds only
+`ops_central_storage` to the storage-before-teardown candidate. For an
+already selected removal with insufficient space, it requests one chest
+once the recipe and advanced circuits are available. It places one funded
+ghost at a time on a clear 2×2 pad near the reference point, leaving a
+one-tile margin. A later survey must show enough usable space for the
+entire batch. A pending ghost cannot satisfy that check. Unrelated chests
+and retained providers that are still draining stay in place.
+
+In a 2026-12-16 offline 2.1.26 replay of finite 99615, a stocked assembler
+was switched to yellow chests and given a one-item network gate. The
+fixture applied the controller's site and capacity surveys, with no
+historical reservation ledger. A bot built a chest by tick 953280. Space
+rose from 15 to 63 slots against 49 required. The fixture then ordered
+the provider removed. It was gone at tick 1018800, with 49/50 construction
+bots free. The long haul still occupied the fleet for much of the interval.
+The fixture supplied the recipe change, ghost and removal order. Autonomous
+selection, reservation handling and progression require matched trials.
+
 In a reduced offline replay, each of the five strict C6 terminal layouts
 overlapped 443 of 584 lab tiles with the iron district. With recorded
 science geometry and bootstrap district reservations, all five original

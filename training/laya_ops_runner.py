@@ -2877,6 +2877,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.quad_request_continuity_enabled = settings.ops_quad_request_continuity
     session.pipe_tail_recovery_enabled = settings.ops_pipe_tail_recovery
     session.smelter_belt_extension_enabled = settings.ops_smelter_belt_extension
+    session.central_storage_enabled = settings.ops_central_storage
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -2966,6 +2967,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_quad_request_continuity", settings.ops_quad_request_continuity),
             ("ops_pipe_tail_recovery", settings.ops_pipe_tail_recovery),
             ("ops_smelter_belt_extension", settings.ops_smelter_belt_extension),
+            ("ops_central_storage", settings.ops_central_storage),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),

@@ -1562,3 +1562,11 @@ robot counts. In an isolated 2.1.26 replay, removing a provider needing
 roboport removal separately lost 27 docked bots. The replay receipt
 validated and the full suite passed 2,285 tests with two skips.
 No rollout, restart, new cohort or adoption. MP4 impact remains untested.
+
+## 2026-12-16 04:08 IST — Central storage before necessary removals
+
+The opt-in [storage expansion](docs/rl/laya_variants/ops-steel-central-storage.json)
+requests a yellow chest, reserves a central pad and waits for actual space.
+In the isolated 2.1.26 discovery fixture a bot-built chest made room for
+the full provider and removal completed. 57 focused tests and the fast
+gate passed. No new campaign, adoption, deployment or restart.
