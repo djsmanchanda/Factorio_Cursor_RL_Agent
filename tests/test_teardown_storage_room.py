@@ -96,7 +96,7 @@ def test_mine_retirement_defers_chests_that_storage_cannot_take(monkeypatch):
     monkeypatch.setattr(mine_retirement, "find_resource_mines", lambda *_a: [mine])
     monkeypatch.setattr(mine_retirement, "nearest_patch", lambda *_a: None)
     def storage(_client, _surface, _force, targets):
-        assert targets == (("steel-chest", 10.5, 20.5),)
+        assert targets == (("steel-chest", (10.5, 20.5)),)
         return 30, 2
 
     monkeypatch.setattr(live_base, "teardown_storage_room", storage)

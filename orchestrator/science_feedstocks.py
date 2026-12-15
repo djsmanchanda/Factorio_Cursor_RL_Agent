@@ -14,7 +14,7 @@ from orchestrator.construction_coverage import StuckError, _power_bridge_hops, _
 from orchestrator.foundation_capacity import PLATES as FOUNDATION_PLATES
 from orchestrator.mission_state import _atomic_write
 from orchestrator.material_reservations import active_material_ledger
-from orchestrator.operation_invocations import _strict_json, plan_sha256
+from orchestrator.operation_invocations import _strict_json, acknowledged_layout, plan_sha256
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.session_config import active_session_config
 from planners.belt_bridge import UNDERGROUND_REACH, opposite
@@ -96,7 +96,7 @@ def _plan(actions):
             'phases': [{'name': 'physical_science_feedstock', 'actions': actions}]}
 
 
-def _cell(item, centre, direction, *, outlet_direction=None):
+def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None):
     """A drill drops onto its terminal belt. A smelter or plant discharges onto its own belt."""
     centre = tuple(centre)
     ports = {}
@@ -142,6 +142,13 @@ def _cell(item, centre, direction, *, outlet_direction=None):
                 _ghost('inserter', _shift(centre, direction, 2), direction=opposite(direction)),
                 _ghost('transport-belt', output, direction=output[2]),
             ])
+    if inlet_span is not None:
+        if (SMELTING.get(item) not in SMELTING or type(inlet_span) is not int
+                or not 2 <= inlet_span <= UNDERGROUND_REACH['transport-belt']):
+            raise ValueError('Invalid smelter inlet tunnel')
+        for role, distance in (('input', -4 - inlet_span), ('output', -4)):
+            actions.append(_ghost('underground-belt', _shift(centre, direction, distance),
+                                  direction=direction, underground_type=role))
     return actions, output, ports
 
 
@@ -156,12 +163,13 @@ def _identity(bridge, surface, force):
     return episode, path
 
 
-def _manifest(item, consumer, centre, direction, pipes, taps=None, *, outlet_direction=None):
-    layout, output, ports = _cell(item, centre, direction, outlet_direction=outlet_direction)
+def _manifest(item, consumer, centre, direction, pipes, taps=None, *, outlet_direction=None, inlet_span=None):
+    layout, output, ports = _cell(item, centre, direction, outlet_direction=outlet_direction, inlet_span=inlet_span)
     return {'item': item, 'consumer': consumer, 'centre': list(centre), 'direction': direction,
             'endpoint': list(output), 'ports': {i: list(p) for i, p in ports.items()},
             'dependencies': {i: _dependency_key(item, consumer, i) for i in _inputs(item)},
             **({'taps': taps} if taps else {}),
+            **({'inlet_span': inlet_span} if inlet_span is not None else {}),
             'plan': _plan(layout + pipes)}
 
 
@@ -364,7 +372,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 SMELTING.get(item) not in SMELTING or outlet_direction not in _perpendicular(direction)
             ):
                 raise ValueError('Invalid science smelter outlet heading')
-            cells, _, _ = _cell(item, point, direction, outlet_direction=outlet_direction)
+            cells, _, _ = _cell(item, point, direction, outlet_direction=outlet_direction,
+                                inlet_span=m.get('inlet_span'))
             actions = m['plan']['phases'][0]['actions']
             pipes = actions[len(cells):]
             if any(a != _ghost('pipe', _position(a)) for a in pipes):
@@ -374,7 +383,7 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 raise ValueError('Overlapping science feedstock reservations')
             occupied.update(tiles)
             if m != _manifest(item, consumer, point, direction, pipes, m.get('taps'),
-                              outlet_direction=outlet_direction):
+                              outlet_direction=outlet_direction, inlet_span=m.get('inlet_span')):
                 raise ValueError('Unexpected science feedstock cell hardware')
             own_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
             pipe_tiles.update(own_pipes)
@@ -456,11 +465,14 @@ def _validate_links(m, parents, pipes, *, legacy_point_extent=False, owned_pipes
             raise ValueError('Wrong science feedstock parent')
         if ingredient not in FLUIDS:
             source = parent['endpoint']
-            if (m['direction'] == opposite(source[2]) or
-                    _shift(source, source[2], 1) != _shift(m['centre'], m['direction'], -3)):
+            span = m.get('inlet_span')
+            if span is not None and source[2] != m['direction']:
+                raise ValueError('Misaligned smelter inlet tunnel')
+            inlet = _shift(m['centre'], m['direction'], -3 if span is None else -4 - span)
+            if m['direction'] == opposite(source[2]) or _shift(source, source[2], 1) != inlet:
                 raise ValueError('Disconnected solid feedstock input')
     route = {_tile(_position(a)) for a in pipes}
-    cells, _, _ = _cell(item, m['centre'], m['direction'])
+    cells, _, _ = _cell(item, m['centre'], m['direction'], inlet_span=m.get('inlet_span'))
     occupied = set().union(*(entity_footprint_tiles(a) for a in cells))
     occupied.update(_tile(parent['endpoint']) for parent in parents.values())
     if route & occupied:
@@ -532,9 +544,22 @@ end
 def _placeable(client, actions):
     lua = _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
+local smelter=false
+for _,a in ipairs(placements) do if a.entity=='electric-furnace' then smelter=true break end end
 for _,a in ipairs(placements) do
   if not can_place_fresh(s,a.entity,a.position,a.direction) then
     rcon.print('blocked') return
+  end
+  if smelter and a.entity=='underground-belt' then
+    for _,e in pairs(s.find_entities_filtered{position=a.position,radius=prototypes.entity[a.entity].max_underground_distance}) do
+      if (e.name==a.entity or (e.type=='entity-ghost' and e.ghost_name==a.entity))
+        and e.direction==defines.direction[a.direction] then
+        local vertical=a.direction=='north' or a.direction=='south'
+        if (vertical and e.position.x==a.position.x) or (not vertical and e.position.y==a.position.y) then
+          rcon.print('blocked') return
+        end
+      end
+    end
   end
 end
 rcon.print('clear')
@@ -903,7 +928,7 @@ def _chemical_power_enabled(item):
 def _source_substation_loads(item, manifest, actions):
     ore = SMELTING.get(item)
     sideways = ore in SMELTING and manifest['endpoint'][2] != manifest['direction']
-    if ore in ORES or sideways or _chemical_power_enabled(item):
+    if ore in ORES or sideways or manifest.get('inlet_span') or _chemical_power_enabled(item):
         return _source_power_loads(actions)
     return ()
 
@@ -1035,18 +1060,32 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
             for outlet_direction in _perpendicular(direction)
         ))
     reason = 'all candidate cells occupied'
-    for centre, direction, outlet_direction, preflight in layouts:
-        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction)
+    attempts = ((c, d, out, pre, None) for c, d, out, pre in layouts)
+    config = active_session_config()
+    if (config and config.smelter_belt_extension and item in SMELTING and solid in SMELTING
+            and not selected_smelter):
+        # Keep the original tap. Tunnel under a crossing only after every adjacent layout fails.
+        source = parents[solid]['endpoint']
+        flow = source[2]
+        attempts = chain(attempts, (
+            (_shift(source, flow, span + 5), flow, out, [], span)
+            for span in range(2, UNDERGROUND_REACH['transport-belt'] + 1)
+            for out in (flow, *_perpendicular(flow))
+        ))
+    for centre, direction, outlet_direction, preflight, span in attempts:
+        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span)
         footprint = _site_placements(m)
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
-        needs_power_check = outlet_direction != direction or (SMELTING.get(item) in ORES and not selected_smelter)
+        needs_power_check = (span is not None or outlet_direction != direction
+                             or (SMELTING.get(item) in ORES and not selected_smelter))
         if needs_power_check and not _has_source_power_site(client, footprint, reserved):
             reason = 'no ore-safe power hookup for the smelter and inserters'
             continue
         try:
             pipes, taps = _pipe_routes(client, m, parents, reserved)
-            m = _manifest(item, consumer, centre, direction, pipes, taps, outlet_direction=outlet_direction)
+            m = _manifest(item, consumer, centre, direction, pipes, taps,
+                          outlet_direction=outlet_direction, inlet_span=span)
             validate_build_plan(m['plan'])
             _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
         except ValueError as error:
@@ -1424,11 +1463,19 @@ for i,a in ipairs(q.cell) do
   bypos[pid(e.position)]=e
   owned[e.unit_number]=true
   if e.type~='pipe' then protected[e.unit_number]=true end
-  if e.type=='transport-belt' then
+  if e.type=='transport-belt' or e.type=='underground-belt' then
     local input=e.belt_neighbours.inputs
     local is_intake=q.intake and pid(a.position)==pid(q.intake)
-    if is_intake then
+    if a.underground_type then
       local src=at(q.solid_source,'transport-belt')
+      if e.belt_to_ground_type~=a.underground_type then rcon.print('wrong tunnel role') return end
+      if a.underground_type=='input' then
+        if not src or #input~=1 or input[1]~=src or e.underground_belt_neighbour~=at(q.tunnel_exit,'underground-belt')
+          then rcon.print('disconnected smelter tunnel') return end
+      end
+    elseif is_intake then
+      local src=at(q.solid_source,'transport-belt')
+      if q.tunnel_exit then src=at(q.tunnel_exit,'underground-belt') end
       if not src or #input~=1 or input[1]~=src then rcon.print('disconnected upstream belt') return end
     elseif has_reps and pid(a.position)==pid(q.raw_belt) then
       for _,inp in pairs(input) do
@@ -1437,7 +1484,7 @@ for i,a in ipairs(q.cell) do
         end
       end
     elseif #input>0 then rcon.print('foreign belt feed') return end
-    local item=is_intake and q.belt_item or q.item
+    local item=(is_intake or a.underground_type) and q.belt_item or q.item
     for lane=1,2 do for _,v in pairs(e.get_transport_line(lane).get_contents()) do
       if v.name~=item then rcon.print('mixed belt') return end
     end end
@@ -1626,7 +1673,8 @@ def installed_feedstock_counts(session, high_water):
 def _observe(client, m, parents, *, replacements=(), construction_states=None):
     item, direction, centre = m['item'], m['direction'], m['centre']
     endpoint = m['endpoint']
-    cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None)
+    cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None,
+                       inlet_span=m.get('inlet_span'))
     # Long routes use the engine's native segment identity for continuity. Every selected
     # individual pipe is also installed before this source may be handed on.
     count = len(cell)
@@ -1659,6 +1707,7 @@ def _observe(client, m, parents, *, replacements=(), construction_states=None):
          'raw_belt': pos(2), 'belt_item': solid or item,
          'solid_source': parents[solid]['endpoint'][:2] if solid else None,
          'intake': pos(-3) if solid else None,
+         'tunnel_exit': pos(-4) if m.get('inlet_span') else None,
          'output_fluid': item if item in FLUIDS else None,
          'transfers': transfers, 'inputs': {i: p['endpoint'] for i, p in parents.items()},
          'area': area, 'areas': areas,
@@ -1817,6 +1866,84 @@ def _check_petroleum_tap(client, manifest, parents, actions):
                          state='supply_wait', classification='intended_difficulty') from error
 
 
+_PIPE_QUEUE = """
+local s,f=game.surfaces.nauvis,game.forces.player
+local ghosts=s.find_entities_filtered{type='entity-ghost',ghost_name='pipe',force=f,position=q.pos,radius=0.01}
+local function revive(g)
+  return s.can_place_entity{name=g.ghost_name,position=g.position,direction=g.direction,force=f,
+    build_check_type=defines.build_check_type.ghost_revive}
+end
+local g=ghosts[1]
+if #ghosts~=1 or not g.unit_number or g.position.x~=q.pos[1] or g.position.y~=q.pos[2]
+  or not revive(g) then rcon.print('wait') return end
+local networks=s.find_logistic_networks_by_construction_area(g.position,f)
+if #networks~=1 then rcon.print('wait') return end
+local n=networks[1]
+if n.available_construction_robots<1 or n.get_item_count('pipe')<1 or #n.construction_robots>256 then
+  rcon.print('wait') return
+end
+local proof
+for _,bot in pairs(n.construction_robots) do
+  local orders=bot.robot_order_queue
+  for i,order in ipairs(orders) do
+    if order.target==g then
+      local head=orders[1].target
+      local cargo=bot.get_inventory(defines.inventory.robot_cargo)
+      if proof or i==1 or not head or not head.valid or head.type~='entity-ghost' or head.force~=f
+        or head.surface~=s or head.ghost_name=='pipe' or not head.unit_number or revive(head)
+        or math.abs(bot.position.x-head.position.x)>0.5 or math.abs(bot.position.y-head.position.y)>0.5
+        or not cargo or cargo.get_item_count('pipe')>0 or not orders[1].item_to_place
+        or cargo.get_item_count(orders[1].item_to_place.name)==0 then rcon.print('wait') return end
+      proof={ghost=g.unit_number,bot=bot.unit_number,head=head.unit_number,blocker=head.ghost_name,
+        position=head.position,index=i,free=n.available_construction_robots}
+    end
+  end
+end
+if not proof then rcon.print('wait') return end
+if not q.confirm then rcon.print(helpers.table_to_json(proof)) return end
+if proof.ghost~=q.confirm.ghost or proof.bot~=q.confirm.bot or proof.head~=q.confirm.head
+  or proof.index~=q.confirm.index then rcon.print('wait') return end
+rcon.print(g.destroy() and 'cleared' or 'wait')
+"""
+
+
+def _requeue_pipe(client, bridge, plan, sha, pending, emit):
+    """Release one queued, uncarried pipe behind an unbuildable job, once per owned plan."""
+    invocations = getattr(bridge, 'operation_invocations', None)
+    if not invocations or not invocations.episode_id or invocations.episode_id != getattr(bridge, 'episode_id', None):
+        return None
+    if _ghost('pipe', pending) not in plan['phases'][0]['actions']:
+        return None
+    result = _query(client, 'q', {'pos': pending}, _PIPE_QUEUE)
+    if result == 'wait':
+        return None
+    proof = json.loads(result)
+    phase = 'science_pipe_requeue_' + sha
+    owned = False
+    for entry in invocations.returned_plans(phase_prefixes=('physical_science_feedstock', phase)):
+        if not acknowledged_layout(entry['report']):
+            continue
+        if any(p['name'] == phase for p in entry['plan']['phases']):
+            return None
+        if entry['plan'] == plan:
+            owned = True
+    if not owned:
+        return None
+
+    def release():
+        if _query(client, 'q', {'pos': pending, 'confirm': proof}, _PIPE_QUEUE) != 'cleared':
+            raise StuckError('Pipe assignment changed before requeue', code='science_source_construction',
+                             state='constructing', classification='intended_difficulty')
+
+    # Fund before cancelling. If dispatch fails, the unchanged manifest still
+    # owns the missing tile and the normal unplaced path will resume it.
+    repair = _plan([_ghost('pipe', pending)])
+    repair['phases'][0]['name'] = phase
+    _submit(client, bridge, 'nauvis', repair, phase, emit, require_funded=True,
+            max_retries=0, pre_dispatch=release, preserve_poles=True)
+    return proof
+
+
 def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, plan, sha, unsubmitted,
                       reserved, emit, *, parents=None, taps=False, placeable_actions=None,
                       substation_loads=(), observe_result='hardware', label='source', preflight_poles=(),
@@ -1867,8 +1994,19 @@ def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, 
                 raise
             submit(step)
     if unplaced or 'pending' in states.values():
+        details = {}
+        config = active_session_config()
+        if (config and config.pipe_tail_recovery and item in CHEMICAL and label == 'source'
+                and not unplaced and record_entry.get('dispatch_started') is True):
+            pending = [pos for (name, pos), status in states.items() if name == 'pipe' and status == 'pending']
+            details = {'pending_pipes': len(pending), 'pipe_positions': pending[:8]}
+            if len(pending) == 1 and list(states.values()).count('pending') == 1:
+                proof = _requeue_pipe(client, bridge, plan, sha, pending[0], emit)
+                if proof:
+                    details['requeued_from'] = proof
         raise StuckError(f'Dedicated {item} {label} awaits installed hardware',
-                         code='science_source_construction', state='constructing', classification='intended_difficulty')
+                         code='science_source_construction', state='constructing',
+                         classification='intended_difficulty', details=details)
     if observe_result.startswith('power '):
         _, x, y = observe_result.split()
         p = float(x), float(y)

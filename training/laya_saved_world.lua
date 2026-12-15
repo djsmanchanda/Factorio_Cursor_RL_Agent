@@ -67,7 +67,7 @@ for _, e in pairs(surface.find_entities_filtered(filter)) do
     local net = e.logistic_network; local id = tostring(net.network_id)
     if not facts.networks[id] then facts.networks[id] = {items={}, reserved={},
       construction_robots=net.all_construction_robots, available_construction_robots=net.available_construction_robots,
-      logistic_robots=net.all_logistic_robots} end
+      logistic_robots=net.all_logistic_robots, available_logistic_robots=net.available_logistic_robots} end
     table.insert(facts.ports, {position=e.position, network=id, energy=e.energy,
       construction_radius=e.prototype.construction_radius, logistic_radius=e.prototype.logistic_radius})
   elseif etype == "electric-pole" then

@@ -2874,6 +2874,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.independent_steel_seed_enabled = settings.ops_independent_steel_seed
     session.upstream_mall_preview_enabled = settings.ops_upstream_mall_preview
     session.stalled_loan_recovery_enabled = settings.ops_stalled_loan_recovery
+    session.quad_request_continuity_enabled = settings.ops_quad_request_continuity
+    session.pipe_tail_recovery_enabled = settings.ops_pipe_tail_recovery
+    session.smelter_belt_extension_enabled = settings.ops_smelter_belt_extension
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -2960,6 +2963,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_independent_steel_seed", settings.ops_independent_steel_seed),
             ("ops_upstream_mall_preview", settings.ops_upstream_mall_preview),
             ("ops_stalled_loan_recovery", settings.ops_stalled_loan_recovery),
+            ("ops_quad_request_continuity", settings.ops_quad_request_continuity),
+            ("ops_pipe_tail_recovery", settings.ops_pipe_tail_recovery),
+            ("ops_smelter_belt_extension", settings.ops_smelter_belt_extension),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
