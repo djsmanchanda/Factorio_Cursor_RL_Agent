@@ -7208,6 +7208,10 @@ def _refresh_mall_cell(
                 if not owned:
                     return None
                 existing = replace(existing, machine_positions=owned, machine_count=len(owned))
+        from orchestrator.mall_builder import ensure_quad_requests
+
+        ensure_quad_requests(client, bridge, surface, force, item, existing.machine_positions,
+                             reference_point, emit, multiplier=getattr(plan, "mall_request_multiplier", None))
     if existing and not upgrade_bootstrap and len(existing.machine_positions) == 1:
         machine_position = existing.machine_positions[0]
         requester_position = (machine_position[0] - 3, machine_position[1])

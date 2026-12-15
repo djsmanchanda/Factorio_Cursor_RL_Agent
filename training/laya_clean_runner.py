@@ -197,6 +197,9 @@ class Settings:
     ops_independent_steel_seed: bool = False
     ops_upstream_mall_preview: bool = False
     ops_stalled_loan_recovery: bool = False
+    ops_quad_request_continuity: bool = False
+    ops_pipe_tail_recovery: bool = False
+    ops_smelter_belt_extension: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

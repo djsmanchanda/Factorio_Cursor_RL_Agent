@@ -1552,3 +1552,13 @@ found alternative routes on 5/5 reduced C6 layouts. The full suite passed
 2,268 tests with two skips. No adoption, successor, deployment or restart.
 See [the closeout](docs/rl/Laya_Current_Handoff.md) and
 [variant definitions](docs/rl/laya_variants/README.md).
+
+## 2026-12-16 00:09 IST — Delivery and construction robot availability
+
+Fixed the mine retirement storage survey and added four independent
+[delivery variants](docs/rl/laya_variants/README.md) plus free logistic
+robot counts. In an isolated 2.1.26 replay, removing a provider needing
+49 slots with 15 available occupied all 50 construction robots. Direct
+roboport removal separately lost 27 docked bots. The replay receipt
+validated and the full suite passed 2,285 tests with two skips.
+No rollout, restart, new cohort or adoption. MP4 impact remains untested.

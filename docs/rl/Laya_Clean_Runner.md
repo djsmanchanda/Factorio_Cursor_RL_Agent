@@ -17,6 +17,14 @@ matched evaluation. Read [current evidence](Laya_Current_Handoff.md) for run sta
 
 ## Runtime and decision authority
 
+Saved-world network observations now include `available_logistic_robots`
+alongside `logistic_robots` and the two construction counts. A missing
+availability field in older journals means unknown. Compare the network that
+serves the consumer at the decision tick. A busy fleet alone does not establish
+that a specific job is waiting for a robot. Before Mining Productivity 4, use
+the existing fleet and move sustained deliveries onto belts. Neither robot
+recipe is in the current deterministic production catalog.
+
 `tools/run_laya_clean.py` prepares and runs disposable copies of
 `mod_playground`. Its two action paths share the saved-world lifecycle,
 status board, guided policy, journals and console, but expose different choices.

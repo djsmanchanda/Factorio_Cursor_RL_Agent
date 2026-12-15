@@ -157,7 +157,7 @@ def retire_depleted_mines(
             # teardown without this room proof.
             try:
                 require_teardown_storage_room(client, surface, force, tuple(
-                    (entity["name"], entity["position"]["x"], entity["position"]["y"])
+                    (entity["name"], (entity["position"]["x"], entity["position"]["y"]))
                     for entity in entities
                 ), f"{resource} mine at {drill}")
             except RecoverableRetirementStorageWait as error:

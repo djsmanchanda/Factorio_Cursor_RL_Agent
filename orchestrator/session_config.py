@@ -88,6 +88,9 @@ class OperationSessionConfig:
     independent_steel_seed: bool = False
     upstream_mall_preview: bool = False
     stalled_loan_recovery: bool = False
+    quad_request_continuity: bool = False
+    pipe_tail_recovery: bool = False
+    smelter_belt_extension: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

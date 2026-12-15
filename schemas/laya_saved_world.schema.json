@@ -77,6 +77,6 @@
     "count": {"type": "number", "minimum": 0},
     "stock": {"type": "object", "additionalProperties": {"$ref": "#/definitions/count"}},
     "position": {"type": "object", "additionalProperties": false, "required": ["x", "y"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
-    "network": {"type": "object", "additionalProperties": false, "required": ["items", "reserved", "construction_robots", "available_construction_robots", "logistic_robots"], "properties": {"items": {"$ref": "#/definitions/stock"}, "reserved": {"$ref": "#/definitions/stock"}, "construction_robots": {"type": "integer", "minimum": 0}, "available_construction_robots": {"type": "integer", "minimum": 0}, "logistic_robots": {"type": "integer", "minimum": 0}}}
+    "network": {"type": "object", "additionalProperties": false, "required": ["items", "reserved", "construction_robots", "available_construction_robots", "logistic_robots"], "properties": {"items": {"$ref": "#/definitions/stock"}, "reserved": {"$ref": "#/definitions/stock"}, "construction_robots": {"type": "integer", "minimum": 0}, "available_construction_robots": {"type": "integer", "minimum": 0}, "logistic_robots": {"type": "integer", "minimum": 0}, "available_logistic_robots": {"type": "integer", "minimum": 0}}}
   }
 }

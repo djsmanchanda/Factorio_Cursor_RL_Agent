@@ -29,6 +29,10 @@ these changes. No candidate has been adopted.
 | [Blocked orders](ops-steel-blocked-order-recovery.json) | Link recent unchanged shortages to offered suppliers outside a reverse handoff. Apply existing queue preferences, with no new hard filter. | The named part gets produced, the gap closes and the original order resumes. |
 | [Mall capacity](ops-steel-mall-capacity-retry.json) | Run the existing capacity retry check on the finite control. | A full pool discourages blind retries until capacity changes. |
 | [Science source](ops-steel-science-source-retry.json) | Run the existing source retry check on the finite control. | A repeated foundation refusal points to the available plate operation. |
+| [Shared requester](ops-steel-quad-request-continuity.json) | Verify the vertical machine and its pickup, then add a missing request group on the shared chest. | Both machines retain their requests through a loan or conversion and the surviving consumer crafts. |
+| [Pipe recovery](ops-steel-pipe-tail-recovery.json) | Requeue a last uncarried pipe behind an unbuildable robot order after checking the original receipt, funding and assignment. | A different order can install the pipe and the plant produces with the existing fleet. |
+| [Smelter belt](ops-steel-smelter-belt-extension.json) | After adjacent sites fail, run the iron intake underground to a clear furnace site. | Verify both tunnel ends, the pure upstream feed, power and steel production. |
+| [Storage before teardown](ops-steel-storage-proven-teardown.json) | Enable the existing storage check for mine and machine retirement. Count the removed entities and their contents against usable storage before dispatching bots. | No order when the recovered load will not fit. Retry after stock drains or room opens. |
 
 In a reduced offline replay, each of the five strict C6 terminal layouts
 overlapped 443 of 584 lab tiles with the iron district. With recorded
@@ -39,6 +43,44 @@ assumes the outlet verifies, omits live terrain and other commitments,
 and stops before payment. On mining 206158 decision 428, a menu replay
 shifted construction priority from advanced circuits to the missing
 long-handed inserter. Neither replay establishes autonomous progress.
+
+**Delivery checks, 2026-12-16 00:04 IST.** Offline Factorio 2.1.26
+benchmarks used copies of the closed steel cohort's terminal saves.
+At matching observations in 7,200-tick runs, adding the missing vertical
+request yielded nine additional advanced-circuit crafts on priority 206154
+and eight on mining 206156. On finite 99615, a robot carrying a roboport
+could not place it over an existing port. The last petroleum pipe was
+third in that robot's queue while 49 construction robots were free.
+Requeuing only that ghost yielded eight plastic crafts. The three
+unchanged copies made zero additional crafts at those machines. These
+tests applied individual actions without running the autonomous policy.
+A separate 12,000-tick fixture on finite 99615 used the observed crossing
+and a separately selected power pole. Bots built the new underground
+intake and the furnace completed 23 steel crafts by the last sample.
+
+Of 597 individual provider chests in 40 terminal copies, 79 across 23
+jobs would have exceeded usable storage if deconstructed alone. Only
+finite 206158 actually had a provider marked. All 28 construction fleet
+members had orders for it. It cleared within 3,600 more ticks. A separate
+stress test on finite 99615 ordered a 4,800-item provider removed with
+15 slots free and 49 required. By the last sample of 54,000 ticks,
+2,972 remained and zero construction bots were free. Leaving the
+provider in place kept 49 free. Storage pressure can tie up the fleet
+even while recovered items continue to trickle through.
+
+The journal had zero free construction bots in 1,009 of 17,375 decisions.
+Historical logistic availability is unknown. Each terminal copy had at
+least 32 free logistic bots. Nineteen jobs ended below the starting 50
+construction robots, a combined shortfall of 198. All 19 recorded
+roboport relocation. On separate copies of finite 99615, port 20416
+held 27 construction robots. Leaving it alone kept 50 in the network.
+Direct removal via the executor's destroy primitive left 23 in the
+network and none in storage. Native deconstruction left 30 in the
+network and 20 in storage after 3,600 ticks. All three copies had one
+network. This isolates the risk without proving the cause of historical
+losses. A port move must also return stored robots to active service.
+No robot manufacture was observed. These findings do not establish a
+change in MP4 attainment or simultaneous game speed.
 
 Measure first delivery for each lane, native pack consumption, strict
 C7–C9 and MP4, tool faults, earlier milestones and simultaneous 360 UPS

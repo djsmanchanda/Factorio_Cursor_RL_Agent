@@ -363,6 +363,9 @@ class DeterministicSession:
     independent_steel_seed_enabled = False
     upstream_mall_preview_enabled = False
     stalled_loan_recovery_enabled = False
+    quad_request_continuity_enabled = False
+    pipe_tail_recovery_enabled = False
+    smelter_belt_extension_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False

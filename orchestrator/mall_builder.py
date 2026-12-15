@@ -12,7 +12,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from orchestrator import live_base, resource_patches
-from orchestrator.configuration_preconditions import supports_guarded_configuration
+from orchestrator.configuration_preconditions import supports_configuration_preconditions, supports_guarded_configuration
+from orchestrator.session_config import active_session_config
 from orchestrator.construction_stock import FALLBACK_STACK_SIZE
 from orchestrator.extraction_transport import planned_footprint_tiles
 from orchestrator.game_bridge import GameBridge
@@ -1891,6 +1892,64 @@ def rebuild_incomplete_mall_cell(
     return True
 
 
+def ensure_quad_requests(client, bridge, surface, force, recipe, positions, reference_point, emit, *,
+                         multiplier=None):
+    """Keep the vertical consumer independent of loans on the horizontal slot."""
+    config = active_session_config()
+    if not config or not config.quad_request_continuity:
+        return
+    for center in dense_mall_module_centers(reference_point):
+        for side, (group, _) in _PACKED_QUAD_SIDES.items():
+            x, y = center
+            vertical, = compact_cell_machine_positions((center, side))
+            if vertical not in positions:
+                continue
+            dy = QUAD_MALL_PROVIDER_OFFSETS[group][1]
+            # The horizontal cell can already have changed recipe. Verify the actual
+            # vertical pickup instead of inferring ownership from a nearby machine.
+            lua = f"""
+local s=game.surfaces[{json.dumps(surface)}]
+local f=game.forces[{json.dumps(force)}]
+local function at(name,y)
+  local e=s.find_entity(name, {{{x},y}})
+  if e and e.force==f and e.position.x=={x} and e.position.y==y and not e.to_be_deconstructed() then return e end
+end
+local c=at('requester-chest',{y})
+local arm=at('long-handed-inserter',{y + 2 * dy})
+local m=arm and arm.drop_target
+if not c or not m or arm.pickup_target~=c or m.force~=f or m.type~='assembling-machine'
+  or m.position.x~={x} or m.position.y~={vertical[1]} or m.to_be_deconstructed()
+  or not m.get_recipe() or m.get_recipe().name~={json.dumps(recipe)} then rcon.print('{{}}') return end
+local groups={{}}
+for _,section in pairs(c.get_logistic_sections().sections) do
+  if section.valid and section.group and section.group~='' then groups[#groups+1]=section.group end
+end
+rcon.print(helpers.table_to_json({{unit=c.unit_number,groups=groups,machine=m.name}}))
+"""
+            snapshot = json.loads(live_base.run_silent_command(client, " ".join(lua.splitlines())))
+            if not snapshot:
+                continue
+            groups = snapshot["groups"]
+            if any(g.startswith("mall:") and g.endswith((":" + group, ":" + side)) for g in groups):
+                continue
+            if supports_configuration_preconditions(client) is not True:
+                raise StuckError("Cannot guard a shared mall requester update",
+                                 code="mall_requester_unverified", state="supply_wait")
+            spec = LINE_RECIPES[recipe]
+            section = recipe_logistic_section(
+                recipe, spec["ingredients"], spec["amounts"], machine=snapshot["machine"],
+                craft_time=spec["craft_time"], consumer=group, multiplier_override=multiplier,
+            )
+            action = {
+                "action_type": "configure_entity", "entity": "requester-chest",
+                "position": {"x": x, "y": y}, "logistic_sections": [section],
+                "configuration_preconditions": {"unit_number": snapshot["unit"]},
+            }
+            name = f"quad_mall_requests_{recipe}_{group}"
+            plan = {"surface": surface, "force": force, "phases": [{"name": name, "actions": [action]}]}
+            _submit(client, bridge, surface, plan, name, emit)
+
+
 def refresh_paired_mall_requests(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, machine_positions: list[Point], reference_point: Point,
@@ -2321,5 +2380,7 @@ def build_quad_mall_stage(
         machine_name or spec["machine"], machines, stock_gate_target, emit,
         repair_reserved_tiles=reserved_tiles,
     )
+    ensure_quad_requests(client, bridge, surface, force, recipe, machines, reference_point, emit,
+                         multiplier=request_multiplier_override)
     provider_offset = (0.0, -1.0) if group == "top" else (0.0, 1.0)
     return (center[0] + provider_offset[0], center[1] + provider_offset[1])

@@ -29,6 +29,12 @@ the current guided sampler's weights.
 Science production alone is not mission completion. Recipe, technology and rate
 facts come from the world and the versioned objective, not historical handoffs.
 
+Defer manufacturing additional construction and logistic robots until after
+Mining Productivity 4. Use the starter fleet for construction and small mall
+deliveries. Prefer belts for sustained material flows. Check network coverage,
+actual requests, available robots and assigned orders before attributing a stall
+to fleet size. A queued job can stall while other robots are idle.
+
 ## Decision preferences
 
 Apply these to the current objective, measured bottleneck, accessible stock,

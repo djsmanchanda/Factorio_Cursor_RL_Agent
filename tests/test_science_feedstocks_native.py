@@ -13,18 +13,20 @@ from orchestrator import science_feedstocks as sources
 @pytest.mark.integration
 @pytest.mark.lua
 @pytest.mark.skipif(shutil.which('factorio') is None, reason='requires a local Factorio 2.1 executable')
-def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize('inlet_span', [None, 2])
+def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monkeypatch, inlet_span):
     # The standalone benchmark uses fixture placement and power. Supply is mined or pumped.
     cells = {}
     def cell(item, x, y, direction='east', pipes=()):
         parent = {i: cells[i] for i in sources._inputs(item)}
         route = [sources._ghost('pipe', p) for p in pipes]
-        m = sources._manifest(item, '', (x, y), direction, route)
+        m = sources._manifest(item, '', (x, y), direction, route,
+                              inlet_span=inlet_span if item == 'steel-plate' else None)
         sources._validate_links(m, parent, route)
         cells[item] = m
     cell('iron-ore', -29.5, 10.5)
     cell('iron-plate', -23.5, 10.5)
-    cell('steel-plate', -16.5, 10.5)
+    cell('steel-plate', -16.5 if inlet_span is None else -15.5 + inlet_span, 10.5)
     cell('stone', -29.5, 19.5)
     cell('stone-brick', -23.5, 19.5)
     cell('copper-ore', -29.5, 28.5)
@@ -95,7 +97,7 @@ script.on_init(function()
   for _,r in pairs(resources) do s.create_entity{name=r[1],position=r[2],amount=1000000} end
   for _,a in pairs(actions) do
     local e=assert(s.create_entity{name=a.entity,position=a.position,direction=defines.direction[a.direction or 'north'],
-                                   force=f,mirroring=a.mirroring,recipe=a.recipe})
+                                   force=f,mirroring=a.mirroring,recipe=a.recipe,type=a.underground_type})
     if a.mirroring~=nil then e.mirroring=a.mirroring end
     if a.recipe then e.set_recipe(a.recipe) end
   end
