@@ -5811,8 +5811,11 @@ def _release_steel_starter_chest_budget(
         else:
             targets.pop(item, None)
     claimants = tuple(c for c in ledger.dependency_claimants if c != owner)
-    if not targets or not claimants:
-        ledger.clear_dependency_budget(stock=stock)
+    if not targets or not any(c != _PPC_LADDER_SPENT for c in claimants):
+        if _PPC_LADDER_SPENT in claimants:
+            ledger.set_dependency_budget({}, claimants=(_PPC_LADDER_SPENT,), stock=stock)  # never re-arm the ladder
+        else:
+            ledger.clear_dependency_budget(stock=stock)
     else:
         ledger.set_dependency_budget(targets, claimants=claimants, stock=stock)
 
@@ -12318,6 +12321,10 @@ def _reserve_compact_mall_project(
     sources, rates = _material_sources_and_rates(
         client, surface, force, bill, stock,
     )
+    if _ppc_ladder_enabled():
+        _maintain_ppc_ladder(client, surface, force, emit, stock=stock)
+        if _claim_ppc_ladder(ledger, project_id, item, bill, stock):
+            emit(f"  PPC LADDER RESERVE: {project_id} claims the held passive-provider chest for {item}")
     try:
         project = ledger.declare(
             project_id, bill, stock, target_item=item,
@@ -14672,6 +14679,40 @@ def _missing_rotating_input(
     return None
 
 
+def _stocked_ingredient_loan_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "stocked_ingredient_loan", False))
+
+
+def _stocked_ingredient_loan(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    item: str, target: int, reference_point: Point, emit: Callable[[str], None],
+    stock: Mapping[str, int],
+) -> str | None:
+    """Lend a gear or cable anchor whose stock, not its machine, carries this batch (stocked_ingredient_loan).
+
+    Only a direct ingredient of ``item`` qualifies, only when its network stock covers the batch's
+    need of it, and only for the exact bill; the normal loan lifecycle restores the anchor. Lending
+    it also stops it drawing the shared plate the batch needs.
+    """
+    spec = LINE_RECIPES[item]
+    crafts = math.ceil(max(0, target - stock.get(item, 0)) / spec.get("product_amount", 1))
+    for lender, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
+        need = math.ceil(amount * crafts)
+        if lender not in _BOOTSTRAP_LOAN_PREFERRED or need <= 0 or stock.get(lender, 0) < need:
+            continue
+        remedy = _start_bootstrap_loan(
+            client, bridge, surface, force, item, target, reference_point, emit,
+            spare_target_count=target, allowed_original_recipes=frozenset({lender}),
+            protected_lender_stock=need,
+        )
+        if remedy is not None:
+            emit(f"  STOCKED INGREDIENT LOAN: {lender} stock {stock[lender]} covers {need} "
+                 f"for {item} through {target}")
+            return remedy
+    return None
+
+
 def _rationed_mall_batch(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, target: int, reference_point: Point,
@@ -14960,6 +15001,9 @@ def _rationed_mall_batch(
         client, bridge, surface, force, item, target, reference_point, emit,
         spare_target_count=spare_target,
     )
+    if remedy is None and _stocked_ingredient_loan_enabled() and not active_bootstrap_loans(client, surface, force):
+        remedy = _stocked_ingredient_loan(client, bridge, surface, force, item, target, reference_point, emit, stock)
+        spare_target = target if remedy is not None else spare_target
     if remedy is None:
         active = active_bootstrap_loans(client, surface, force)
         # Borrower availability across the restore->borrow seam is state/
@@ -18690,6 +18734,15 @@ def _reserve_plastic_output_chest(
 ) -> None:
     """Hold one passive-provider chest for the plastic stage under the packet's own ledger name, so the
     packet's later reservation inherits it and no other project can spend it."""
+    _fence_plastic_output_chest(client, surface, force, construction_targets, emit)
+    if _ppc_ladder_enabled():
+        _maintain_ppc_ladder(client, surface, force, emit, arm=True)
+
+
+def _fence_plastic_output_chest(
+    client: RconClient, surface: str, force: str,
+    construction_targets: Mapping[str, int], emit: Callable[[str], None],
+) -> None:
     ledger = _MATERIAL_RESERVATION_LEDGER
     needs_plastic = any(
         item == "plastic-bar" or "plastic-bar" in _recipe_ingredient_closure(item)
@@ -18720,6 +18773,142 @@ def _reserve_plastic_output_chest(
         "PLASTIC OUTPUT RESERVE: held "
         f"{project.reserved.get('passive-provider-chest', 0)}/1 passive-provider chest for the plastic stage"
     )
+
+
+# ppc_ladder_reserve (opt-in, Wave 2): beside the steel seed and plastic output chests, hold one
+# more passive-provider chest for the first mall cell that makes hardware a path project (steel
+# seed, plastic packet, bootstrap steam) still misses. 3 of the kit's 14 are held, so the C39
+# all-chests deadlock cannot recur. Markers in the persisted dependency claimants carry the slot:
+# the sentinel while armed, ``>project`` once claimed, ``!spent`` so it never re-arms.
+_PPC_LADDER_OWNER = "ppc_path_ladder"
+_PPC_LADDER_RESERVE = {"passive-provider-chest": 1}
+_PPC_LADDER_CLAIMED = _PPC_LADDER_OWNER + ">"
+_PPC_LADDER_SPENT = _PPC_LADDER_OWNER + "!spent"
+
+
+def _ppc_ladder_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "ppc_ladder_reserve", False))
+
+
+def _ppc_ladder_markers(ledger: MaterialReservationLedger) -> tuple[str, ...]:
+    return tuple(c for c in ledger.dependency_claimants if c.startswith(_PPC_LADDER_OWNER))
+
+
+def _ppc_ladder_claimant(ledger: MaterialReservationLedger) -> str | None:
+    return next((m[len(_PPC_LADDER_CLAIMED):] for m in _ppc_ladder_markers(ledger)
+                 if m.startswith(_PPC_LADDER_CLAIMED)), None)
+
+
+def _ppc_path_projects(ledger: MaterialReservationLedger) -> list[MaterialProject]:
+    """Active projects on the path to the first PPC craft: steel seed, plastic packet, bootstrap steam."""
+    return [
+        project for key, project in ledger.projects.items()
+        if (key in {"conversion_steel-plate", _PLASTIC_OUTPUT_PACKET} or key.startswith("bootstrap-steam:"))
+        and ledger.project_is_active(key)
+    ]
+
+
+def _hold_ppc_ladder_budget(
+    ledger: MaterialReservationLedger, *, stock: Mapping[str, int] | None = None,
+) -> bool:
+    """Arm the ladder slot once per episode; any earlier marker means it was armed before."""
+    if not hasattr(ledger, "set_dependency_budget") or _ppc_ladder_markers(ledger):
+        return False
+    targets = dict(ledger.dependency_budget)
+    for item, count in _PPC_LADDER_RESERVE.items():
+        targets[item] = targets.get(item, 0) + count
+    ledger.set_dependency_budget(
+        targets, claimants=(*ledger.dependency_claimants, _PPC_LADDER_OWNER), stock=stock)
+    return True
+
+
+def _release_ppc_ladder_budget(
+    ledger: MaterialReservationLedger, *, stock: Mapping[str, int] | None = None,
+) -> bool:
+    """Drop the held chest and its claimant; keep only the spent marker so the slot never re-arms."""
+    markers = _ppc_ladder_markers(ledger)
+    if _PPC_LADDER_OWNER not in markers:
+        return False
+    dropped = {*markers, _ppc_ladder_claimant(ledger)}
+    targets = dict(ledger.dependency_budget)
+    for item, count in _PPC_LADDER_RESERVE.items():
+        remaining = targets.get(item, 0) - count
+        if remaining > 0:
+            targets[item] = remaining
+        else:
+            targets.pop(item, None)
+    claimants = (*(c for c in ledger.dependency_claimants if c not in dropped), _PPC_LADDER_SPENT)
+    ledger.set_dependency_budget(targets, claimants=claimants, stock=stock)
+    return True
+
+
+def _claim_ppc_ladder(
+    ledger: MaterialReservationLedger, project_id: str, item: str,
+    bill: Mapping[str, int], stock: Mapping[str, int],
+) -> bool:
+    """Name the first PPC-consuming mall cell that makes a missing path part as the slot's claimant.
+
+    The slot is the last resort: a qualifying cell the free pool still funds leaves it armed, so an
+    early generic cell (gear for a missing steam engine) cannot spend the chest a later boiler needs.
+    """
+    markers = _ppc_ladder_markers(ledger)
+    chests = {chest: bill.get(chest, 0) for chest in _PPC_LADDER_RESERVE if bill.get(chest, 0) > 0}
+    if _PPC_LADDER_OWNER not in markers or _ppc_ladder_claimant(ledger) is not None or not chests:
+        return False
+    missing = {part for project in _ppc_path_projects(ledger)
+               for part, count in project.required.items() if project.reserved.get(part, 0) < count}
+    if not any(item == part or item in _recipe_ingredient_closure(part) for part in missing):
+        return False
+    free = ledger.preview_allocatable_stock(stock, claimant=project_id)
+    if (all(free.get(chest, 0) >= count for chest, count in chests.items())
+            or any(free.get(chest, 0) + _PPC_LADDER_RESERVE[chest] < count for chest, count in chests.items())):
+        return False  # the free pool funds it, or the one held chest cannot complete it
+    ledger.set_dependency_budget(
+        dict(ledger.dependency_budget),
+        claimants=(*ledger.dependency_claimants, project_id, _PPC_LADDER_CLAIMED + project_id), stock=stock)
+    return True
+
+
+def _maintain_ppc_ladder(
+    client: RconClient, surface: str, force: str, emit: Callable[[str], None], *,
+    arm: bool = False, stock: Mapping[str, int] | None = None,
+) -> None:
+    """Arm, unclaim or release the ladder slot from current ledger and production facts."""
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None or not hasattr(ledger, "set_dependency_budget"):
+        return
+    markers = _ppc_ladder_markers(ledger)
+    if markers and _PPC_LADDER_OWNER not in markers:
+        return  # spent or released: never re-arm
+    if not markers and not arm:
+        return
+    if stock is None:
+        stock = _transferable_or_available_stock(client, surface, force)
+    claimant = _ppc_ladder_claimant(ledger)
+    project = ledger.projects.get(claimant) if claimant else None
+    reason = None
+    if project is not None and project.state in {"constructing", "completed"}:
+        reason = f"claimant {claimant} {project.state}"
+    elif not _ppc_path_projects(ledger):
+        reason = "no active path project"
+    else:
+        reason = next((f"{item} production started" for item in ("plastic-bar", "passive-provider-chest")
+                       if _production_started(client, surface, force, item)), None)
+    if reason is not None:
+        if _release_ppc_ladder_budget(ledger, stock=stock):
+            emit(f"PPC LADDER RESERVE: released ({reason})")
+        return
+    if claimant is not None and (project is None or not ledger.project_is_active(claimant)):
+        # The claim never reached construction: the chest is unspent, so the slot is open again.
+        ledger.set_dependency_budget(
+            dict(ledger.dependency_budget),
+            claimants=tuple(c for c in ledger.dependency_claimants
+                            if c not in {claimant, _PPC_LADDER_CLAIMED + claimant}),
+            stock=stock)
+        emit(f"PPC LADDER RESERVE: {claimant} left without building; slot open again")
+    elif not markers and _hold_ppc_ladder_budget(ledger, stock=stock):
+        emit("PPC LADDER RESERVE: holding 1 passive-provider chest for a missing steel/plastic/steam hardware cell")
 
 
 def _reserve_steel_starter_power_seed(

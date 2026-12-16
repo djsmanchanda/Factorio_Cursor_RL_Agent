@@ -197,6 +197,27 @@ def network_stock(facts):
     return stock
 
 
+def _positive_production(facts: Mapping, item: str) -> bool:
+    production = facts.get("production") if isinstance(facts, Mapping) else None
+    if not isinstance(production, Mapping):
+        return False
+    value = production.get(item)
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def _positive_stock(facts: Mapping, item: str) -> bool:
+    networks = facts.get("networks") if isinstance(facts, Mapping) else None
+    if not isinstance(networks, Mapping):
+        return False
+    for network in networks.values():
+        items = network.get("items") if isinstance(network, Mapping) else None
+        if isinstance(items, Mapping):
+            value = items.get(item)
+            if type(value) in (int, float) and math.isfinite(value) and value > 0:
+                return True
+    return False
+
+
 def site_retry_observation(result, stock, projects, observe_site):
     """Record the topology and material inputs a failed operation could observe."""
     details = result.get("details") or {}
@@ -759,31 +780,55 @@ def named_prerequisites(results: list[dict]) -> dict[str, dict]:
     return demands
 
 
-def extend_requests(results: list[dict]) -> dict[str, list[str]]:
+def extend_requests(results: list[dict], *, tick: int | None = None,
+                    retain_pending: bool = False) -> dict[str, list[str]]:
     """Plate -> items whose latest outcome was a typed needs_extend naming that plate's extraction.
 
     Production gates and dedicated feedstock reservations name the plate lifecycle that unblocks them. A request retires
     once its named remedy succeeds so the consumer can retry (and re-issue needs_extend if still short),
     while staying active through any prerequisite starter or foundation steps needed to reach it.
+    With ``retain_pending`` a recent refusal also survives later non-plate outcomes until its named plate
+    operation progresses, the pack line itself succeeds or WAIT_EXPIRY elapses.
     """
     latest: dict[tuple[str, str], tuple[int, dict]] = {}
+    latest_needs_extend: dict[tuple[str, str], tuple[int, dict]] = {}
     latest_remedy_ok: dict[tuple[str, str], int] = {}
+    plate_progress: dict[str, int] = {}
     for idx, r in enumerate(results):
         key = _key(r)
         latest[key] = (idx, r)
         if r.get("ok"):
             latest_remedy_ok[key] = idx
+        if r.get("code") == "needs_extend" and not r.get("ok"):
+            latest_needs_extend[key] = (idx, r)
+        family, item = key
+        if family in PLATE_OPERATIONS and (r.get("ok") or r.get("code") in BUILT):
+            plate_progress[item] = idx
     requests: dict[str, set[str]] = {}
     for key, (idx, r) in latest.items():
+        retained = False
         if r.get("ok") or r.get("code") != "needs_extend":
-            continue
-        details = r.get("details") or {}
+            if not retain_pending:
+                continue
+            refusal = latest_needs_extend.get(key)
+            if refusal is None:
+                continue
+            idx, r = refusal
+            retained = True
+        details = r.get("details")
+        details = details if isinstance(details, Mapping) else {}
         extraction, blocked = details.get("extraction"), details.get("target_item") or key[1]
         remedy_family = details.get("family") if isinstance(details.get("family"), str) and details.get("family") else "extend"
-        if isinstance(extraction, str) and isinstance(blocked, str):
-            if latest_remedy_ok.get((remedy_family, extraction), -1) > idx:
-                continue
-            requests.setdefault(extraction, set()).add(blocked)
+        if not (isinstance(extraction, str) and isinstance(blocked, str)):
+            continue
+        if latest_remedy_ok.get((remedy_family, extraction), -1) > idx:
+            continue
+        if retained and (
+                latest_remedy_ok.get(key, -1) > idx or plate_progress.get(extraction, -1) > idx
+                or type(tick) is not int or type(r.get("tick")) is not int
+                or not 0 <= tick - r["tick"] < WAIT_EXPIRY):
+            continue
+        requests.setdefault(extraction, set()).add(blocked)
     return {plate: sorted(items) for plate, items in requests.items()}
 
 
@@ -868,6 +913,12 @@ def _operation_key(operation: str, params: Mapping) -> tuple:
     return operation, params.get("recipe") or params.get("item")
 
 
+def _needs_extend_identity(details) -> tuple:
+    details = details if isinstance(details, Mapping) else {}
+    return (details.get("extraction"), details.get("target_item"),
+            details.get("reason"), details.get("consumer"))
+
+
 def add_science_source_retry_facts(menu, results, tick):
     """Link repeated science refusals to the still-offered plate operation that can resolve them."""
     remedies = {(o["product"], consumer): o["option_id"] for o in menu["options"]
@@ -893,9 +944,11 @@ def add_science_source_retry_facts(menu, results, tick):
         remedy = remedies.get((plate, consumer))
         if not remedy or progress.get(plate, -1) > pair[0][0]:
             continue
+        identity = _needs_extend_identity(details)
         if all(r.get("ok") is False and r.get("code") == "needs_extend" and r.get("product_delta") == 0
                and r.get("need_id") == option["need_id"] and r.get("params") == option["params"]
-               and r.get("details") == details and type(r.get("tick")) is int and 0 <= tick - r["tick"] < WAIT_EXPIRY
+               and _needs_extend_identity(r.get("details")) == identity
+               and type(r.get("tick")) is int and 0 <= tick - r["tick"] < WAIT_EXPIRY
                for _, r in pair):
             option["features"].update(unchanged_failure=True, awaiting_plate_operation=remedy)
 
@@ -1696,9 +1749,16 @@ def add_cable_capacity_option(menu: dict, board: Mapping, phase: Mapping, facts:
     return menu
 
 
-def add_c6_consumer_options(menu: dict, phase: Mapping, facts: Mapping) -> dict:
+def add_c6_consumer_options(menu: dict, phase: Mapping, facts: Mapping,
+                            preserve_c6_consumer: bool = False) -> dict:
     """Offer the permanent consumer service while the C6 advanced-circuit goal is active."""
-    if phase.get("phase_id") not in {"C6", "S1"}:
+    active = phase.get("phase_id") in {"C6", "S1"}
+    if preserve_c6_consumer:
+        if _positive_production(facts, "productivity-module"):
+            return menu
+        active = active or (_positive_production(facts, "advanced-circuit")
+                            or _positive_stock(facts, "advanced-circuit"))
+    if not active:
         return menu
     catalog = facts.get("recipe_observations")
     recipe = catalog.get("productivity-module") if isinstance(catalog, Mapping) else None
@@ -2173,7 +2233,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     construction_networks: Mapping | None = None, construction_queue: bool = False,
                     imported_mall_observed: bool = False,
                     compact_mall_retry_available: Callable[[Mapping], bool] | None = None,
-                    local: Mapping | None = None) -> dict:
+                    local: Mapping | None = None, science_source_retry: bool = False) -> dict:
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
@@ -2199,7 +2259,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     prerequisites = named_prerequisites(results)
     for item, demand in prerequisites.items():
         sources.setdefault(item, set()).update(parent.split(":", 1)[1] for parent in demand["parents"])
-    extend_needs = extend_requests(results)
+    extend_needs = extend_requests(results, tick=tick, retain_pending=science_source_retry)
     for plate in PLATES.keys() & prerequisites.keys():
         demand = prerequisites[plate]
         if demand.get("supplier_input"):
@@ -2922,6 +2982,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.central_storage_enabled = settings.ops_central_storage
     session.roboport_transfer_enabled = settings.ops_roboport_transfer
     session.refinery_growth_corridor_enabled = settings.ops_refinery_growth_corridor
+    session.trunk_science_draw_enabled = settings.ops_trunk_science_draw
+    session.power_bridge_tail_restock_enabled = settings.ops_power_bridge_tail_restock
+    session.ppc_ladder_reserve_enabled = settings.ops_ppc_ladder_reserve
+    session.stocked_ingredient_loan_enabled = settings.ops_stocked_ingredient_loan
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -2965,6 +3029,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_conversion_input_resume", settings.ops_conversion_input_resume),
             ("ops_stage_delivery_yield", settings.ops_stage_delivery_yield),
             ("ops_dedicated_science_lines", settings.ops_dedicated_science_lines),
+            ("ops_c6_consumer_preserve", settings.ops_c6_consumer_preserve),
             ("ops_sustained_grid_deficit", settings.ops_sustained_grid_deficit),
             ("ops_remote_power_consumers", settings.ops_remote_power_consumers),
             ("ops_power_bridge_continuation", settings.ops_power_bridge_continuation),
@@ -3015,6 +3080,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_central_storage", settings.ops_central_storage),
             ("ops_roboport_transfer", settings.ops_roboport_transfer),
             ("ops_refinery_growth_corridor", settings.ops_refinery_growth_corridor),
+            ("ops_trunk_science_draw", settings.ops_trunk_science_draw),
+            ("ops_power_bridge_tail_restock", settings.ops_power_bridge_tail_restock),
+            ("ops_ppc_ladder_reserve", settings.ops_ppc_ladder_reserve),
+            ("ops_stocked_ingredient_loan", settings.ops_stocked_ingredient_loan),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
@@ -3405,10 +3474,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               compact_mall_retry_available=getattr(
                                                   session, "compact_mall_retry_available", None),
                                               imported_mall_observed=observed_imported_mall(
-                                                  getattr(adapter, "manifest", None) or {}, facts, economics)),
+                                                  getattr(adapter, "manifest", None) or {}, facts, economics),
+                                              science_source_retry=settings.ops_science_source_retry),
                               results, economics, reconcile_loans=settings.mall_loan_reconciliation)
         if settings.production_service:
-            menu = add_c6_consumer_options(menu, phase, facts)
+            menu = add_c6_consumer_options(menu, phase, facts,
+                                           preserve_c6_consumer=settings.ops_c6_consumer_preserve)
         if settings.cable_capacity:
             menu = add_cable_capacity_option(menu, board, phase, facts, results, stock)
         if objective:
@@ -3477,7 +3548,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              incremental_lab_feeds=settings.ops_incremental_lab_feeds,
                                              sequential_packs=settings.ops_dedicated_science_sequential_packs,
                                              workfront=settings.ops_science_workfront, supply_graph=supply_graph,
-                                             science_rows=science_rows if settings.ops_science_balanced_start else None)
+                                             science_rows=science_rows if settings.ops_science_balanced_start else None,
+                                             preserve_c6_consumer=settings.ops_c6_consumer_preserve)
             if (settings.ops_finish_science_provider and objective and not measurement_only
                     and research.get("available") and not research["technology"]["target_completed"]):
                 from orchestrator.science_provider_finish import options as provider_options

@@ -362,6 +362,10 @@ class DeterministicSession:
     lab_site_recovery_enabled = False
     independent_steel_seed_enabled = False
     upstream_mall_preview_enabled = False
+    trunk_science_draw_enabled = False
+    power_bridge_tail_restock_enabled = False
+    ppc_ladder_reserve_enabled = False
+    stocked_ingredient_loan_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

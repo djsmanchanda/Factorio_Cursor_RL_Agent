@@ -87,6 +87,13 @@ class OperationSessionConfig:
     lab_site_recovery: bool = False
     independent_steel_seed: bool = False
     upstream_mall_preview: bool = False
+    # Wave 2 progression levers (2026-12-17): shared trunk rows count at their science draw; a
+    # power-bridge shortage names the whole tail; one ladder PPC slot for a steel/plastic/boiler
+    # hardware cell; a stocked direct-ingredient cell may be lent.
+    trunk_science_draw: bool = False
+    power_bridge_tail_restock: bool = False
+    ppc_ladder_reserve: bool = False
+    stocked_ingredient_loan: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

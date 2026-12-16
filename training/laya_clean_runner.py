@@ -143,6 +143,9 @@ class Settings:
     ops_stage_delivery_yield: bool = False
     ops_research_supply_deficit: bool = False
     ops_dedicated_science_lines: bool = False
+    # ops-c6-consumer-preserve: offer and keep the compact productivity-module consumer service while
+    # advanced circuits are produced, even before proxy phase C6 and under dedicated science lines.
+    ops_c6_consumer_preserve: bool = False
     ops_sustained_grid_deficit: bool = False
     ops_remote_power_consumers: bool = False
     ops_power_bridge_continuation: bool = False
@@ -204,6 +207,10 @@ class Settings:
     ops_central_storage: bool = False
     ops_roboport_transfer: bool = False
     ops_refinery_growth_corridor: bool = False
+    ops_trunk_science_draw: bool = False
+    ops_power_bridge_tail_restock: bool = False
+    ops_ppc_ladder_reserve: bool = False
+    ops_stocked_ingredient_loan: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

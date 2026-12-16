@@ -247,14 +247,21 @@ def _construction_ghost_diagnostics(
     return diagnostics
 
 
+def _uncommitted_construction_stock(
+    client: RconClient, surface: str, force: str, placements: Sequence[tuple[str, Point]],
+) -> dict[str, int]:
+    """Transferable stock less the ghosts other work already committed (``placements`` excluded)."""
+    stock = live_base.transferable_items(client, surface, force)
+    foreign = live_base.pending_construction_items(client, surface, force, exclude=placements)
+    return {item: max(0, count - foreign.get(item, 0)) for item, count in stock.items()}
+
+
 def _owner_construction_stock(
     client: RconClient, surface: str, force: str,
     placements: Sequence[tuple[str, Point]], owner: str,
 ) -> dict[str, int] | None:
     try:
-        stock = live_base.transferable_items(client, surface, force)
-        foreign = live_base.pending_construction_items(client, surface, force, exclude=placements)
-        uncommitted = {item: max(0, count - foreign.get(item, 0)) for item, count in stock.items()}
+        uncommitted = _uncommitted_construction_stock(client, surface, force, placements)
         ledger = active_material_ledger()
         return ledger.preview_allocatable_stock(uncommitted, claimant=owner) if ledger else uncommitted
     except (RuntimeError, OSError, ValueError):
@@ -1486,6 +1493,44 @@ def _funded_bridge_prefix(placements, stock):
     return len(placements)
 
 
+def _tail_restock_shortage(shortage, tail, ledger, uncommitted):
+    """Name the stock that lets the next attempt fund the whole remaining bridge tail.
+
+    The next-hop refusal names one pole. Waiting partial holders absorb that pole before the
+    bridge preview sees it, so restock the tail plus their deficit. Only the reported number
+    changes: funding and legality still run on the next attempt.
+    """
+    tail_bill = Counter(name for name, _ in tail)
+    next_bill = Counter(name for name, _ in tail[:1])
+    deficit: Counter[str] = Counter()
+    if ledger is not None:
+        projected = ledger.projection()
+        projected.allocatable_stock(uncommitted, claimant="power_bridge")  # rebalance a copy; never saved
+        for project in projected.projects.values():
+            if project.project_id != "power_bridge" and projected.project_is_active(project.project_id):
+                for item in tail_bill:
+                    deficit[item] += max(0, project.required.get(item, 0) - project.reserved.get(item, 0))
+    required = dict(shortage.required)
+    for item, count in tail_bill.items():
+        required[item] = required.get(item, 0) + count - next_bill[item] + deficit[item]
+    raised = MaterialShortage(shortage.stage, required, shortage.available)
+    raised.details.update({k: v for k, v in shortage.details.items() if k not in {"required", "available", "stage"}})
+    raised.details.update(next_hop_required=dict(shortage.required), tail_restock_bill=dict(tail_bill),
+                          partial_deficit=dict(+deficit))
+    return raised
+
+
+def _restock_bridge_tail(client, surface, force, shortage, tail):
+    """The whole-tail shortage, or None to keep the next-hop refusal (last hop, or unreadable stock)."""
+    if len(tail) < 2:
+        return None
+    try:
+        return _tail_restock_shortage(shortage, tail, active_material_ledger(),
+                                      _uncommitted_construction_stock(client, surface, force, tail))
+    except (RuntimeError, OSError, ValueError):
+        return None
+
+
 def _power_bridge_plan(surface, force, placements, *, prefix=False):
     phase = _POWER_BRIDGE_PREFIX_PHASE if prefix else "power_bridge"
     actions = [
@@ -2055,6 +2100,10 @@ def extend_power(
                               **({"preview_submission": True} if project_next else {}))
         except MaterialShortage as shortage:
             shortage.details.update(details, stock_at=shortage.available)
+            enlarged = (_restock_bridge_tail(client, surface, force, shortage, tail)
+                        if config and config.power_bridge_tail_restock else None)
+            if enlarged is not None:
+                raise enlarged from shortage
             raise
         if project_next:
             details["next_hop_preview"]["affordable"] = True
