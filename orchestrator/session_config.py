@@ -94,6 +94,9 @@ class OperationSessionConfig:
     power_bridge_tail_restock: bool = False
     ppc_ladder_reserve: bool = False
     stocked_ingredient_loan: bool = False
+    steam_kit_finite_batch: bool = False
+    prestaged_roboport_footprint: bool = False
+    belt_upgrade_on_saturation: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False
