@@ -97,6 +97,8 @@ class OperationSessionConfig:
     steam_kit_finite_batch: bool = False
     prestaged_roboport_footprint: bool = False
     belt_upgrade_on_saturation: bool = False
+    protect_uncommissioned_mall: bool = False
+    require_provider_logistic_before_retire: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

@@ -2115,6 +2115,26 @@ def _bring_modular_refinery_up(
             client, bridge, surface, force, interface.power_anchor,
             f"modular refinery for {recipe}", emit, reserved_tiles=reserved, refinery=refinery,
         )
+    def _provider_has_logistic_coverage() -> bool:
+        config = active_session_config()
+        if config is None or not getattr(config, "require_provider_logistic_before_retire", False):
+            return True
+        if not hasattr(client, "command"):
+            return True
+        try:
+            covered = live_base.logistic_networks_covering(
+                client, surface, force, [interface.provider],
+            )
+        except (live_base.TelemetryError, RconError):
+            return False
+        if not covered or covered[0] is None:
+            emit(
+                f"  RETIREMENT DEFERRED: {recipe} replacement provider at {interface.provider} "
+                "awaits logistic coverage before retiring pioneer starter"
+            )
+            return False
+        return True
+
     def retire_delivered_starter():
         state = _bootstrap_state(recipe)
         if (state is None or state.lifecycle_state not in {"provisioning", "validating"}
@@ -2123,6 +2143,8 @@ def _bring_modular_refinery_up(
             return
         if (_measured_bootstrap_replacement_output(client, surface, recipe, state) <= 0
                 or live_base.chest_contents(client, surface, interface.provider).get(recipe, 0) <= 0):
+            return
+        if not _provider_has_logistic_coverage():
             return
         _ensure_power_anchor_on_generated_network(client, bridge, surface, force,
             interface.power_anchor, "first-output replacement", emit, refinery=state)
@@ -3770,6 +3792,36 @@ def _build_initial_plate_smelter(
         variant="basic",
         vertical_mirror=getattr(extraction, "smelter_vertical_mirror", False),
     )
+    config = active_session_config()
+    if (
+        config is not None
+        and getattr(config, "require_provider_logistic_before_retire", False)
+        and hasattr(client, "command")
+    ):
+        try:
+            covered = live_base.logistic_networks_covering(
+                client, surface, force, [provider],
+            )
+        except (live_base.TelemetryError, RconError):
+            covered = (None,)
+        if not covered or covered[0] is None:
+            ensure_logistic_coverage(
+                client, bridge, surface, force, [provider], emit,
+                reserved_tiles=planned_footprint_tiles(plan),
+            )
+            try:
+                covered = live_base.logistic_networks_covering(
+                    client, surface, force, [provider],
+                )
+            except (live_base.TelemetryError, RconError):
+                covered = (None,)
+            if not covered or covered[0] is None:
+                raise ProductionPrerequisiteDeferred(
+                    f"{recipe} replacement provider at {provider} awaits logistic coverage before starter retirement",
+                    code="refinery_provider_coverage_wait",
+                    state="coverage_wait",
+                    details={"recipe": recipe, "provider": list(provider)},
+                )
     _retire_standing_bootstrap_cells(
         client, bridge, surface, force, recipe, extraction.ore,
         ore_output, emit,
@@ -11699,6 +11751,26 @@ def _feeder_waiter_preempts(
     return None
 
 
+def _uncommissioned_paired_mall_origins() -> frozenset[Point]:
+    """Cell origins whose paired mall half is placed/constructing and awaiting commissioning."""
+    config = active_session_config()
+    if config is None or not getattr(config, "protect_uncommissioned_mall", False):
+        return frozenset()
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return frozenset()
+    origins: set[Point] = set()
+    for owner, project in ledger.projects.items():
+        if (
+            ledger.project_is_active(owner)
+            and project.compact_cell is not None
+            and project.compact_cell.dispatch_started
+        ):
+            origin, _side = project.compact_cell.allocation
+            origins.add((float(origin[0]), float(origin[1])))
+    return frozenset(origins)
+
+
 def _start_bootstrap_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     target_item: str, target_count: int, reference_point: Point,
@@ -11726,7 +11798,11 @@ def _start_bootstrap_loan(
         allow_shared_provider=allow_shared_provider,
         require_stocked_original=require_stocked_original,
         protected_lender_stock=protected_lender_stock,
-        excluded_origins=excluded_origins | {_loan_cell_origin(loan) for loan in existing},
+        excluded_origins=(
+            excluded_origins
+            | {_loan_cell_origin(loan) for loan in existing}
+            | _uncommissioned_paired_mall_origins()
+        ),
         selected_outlet=selected_outlet,
     )
     if borrowed is None:

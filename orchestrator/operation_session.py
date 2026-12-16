@@ -369,6 +369,8 @@ class DeterministicSession:
     steam_kit_finite_batch_enabled = False
     prestaged_roboport_footprint_enabled = False
     belt_upgrade_on_saturation_enabled = False
+    protect_uncommissioned_mall_enabled = False
+    require_provider_logistic_before_retire_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False
