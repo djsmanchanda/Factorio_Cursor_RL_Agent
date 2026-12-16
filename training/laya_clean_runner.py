@@ -216,6 +216,7 @@ class Settings:
     ops_belt_upgrade_on_saturation: bool = False
     ops_protect_uncommissioned_mall: bool = False
     ops_require_provider_logistic_before_retire: bool = False
+    ops_lab_relocate_only: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

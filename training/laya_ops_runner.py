@@ -2991,6 +2991,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.belt_upgrade_on_saturation_enabled = settings.ops_belt_upgrade_on_saturation
     session.protect_uncommissioned_mall_enabled = settings.ops_protect_uncommissioned_mall
     session.require_provider_logistic_before_retire_enabled = settings.ops_require_provider_logistic_before_retire
+    session.lab_relocate_only_enabled = settings.ops_lab_relocate_only
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3094,6 +3095,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_belt_upgrade_on_saturation", settings.ops_belt_upgrade_on_saturation),
             ("ops_protect_uncommissioned_mall", settings.ops_protect_uncommissioned_mall),
             ("ops_require_provider_logistic_before_retire", settings.ops_require_provider_logistic_before_retire),
+            ("ops_lab_relocate_only", settings.ops_lab_relocate_only),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),

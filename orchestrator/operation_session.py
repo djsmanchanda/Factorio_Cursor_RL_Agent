@@ -371,6 +371,7 @@ class DeterministicSession:
     belt_upgrade_on_saturation_enabled = False
     protect_uncommissioned_mall_enabled = False
     require_provider_logistic_before_retire_enabled = False
+    lab_relocate_only_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False
