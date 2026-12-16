@@ -2989,6 +2989,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steam_kit_finite_batch_enabled = settings.ops_steam_kit_finite_batch
     session.prestaged_roboport_footprint_enabled = settings.ops_prestaged_roboport_footprint
     session.belt_upgrade_on_saturation_enabled = settings.ops_belt_upgrade_on_saturation
+    session.protect_uncommissioned_mall_enabled = settings.ops_protect_uncommissioned_mall
+    session.require_provider_logistic_before_retire_enabled = settings.ops_require_provider_logistic_before_retire
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3090,6 +3092,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steam_kit_finite_batch", settings.ops_steam_kit_finite_batch),
             ("ops_prestaged_roboport_footprint", settings.ops_prestaged_roboport_footprint),
             ("ops_belt_upgrade_on_saturation", settings.ops_belt_upgrade_on_saturation),
+            ("ops_protect_uncommissioned_mall", settings.ops_protect_uncommissioned_mall),
+            ("ops_require_provider_logistic_before_retire", settings.ops_require_provider_logistic_before_retire),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
