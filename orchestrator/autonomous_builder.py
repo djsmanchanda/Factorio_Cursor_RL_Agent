@@ -3916,6 +3916,25 @@ def build_mining_stage(
                     fact = capacity_observations(client, surface, force, {recipe: state}).get(recipe, {})
                     target = fact.get("smelter_only_target")
                     if fact.get("ore_exceeds_smelting") and target is None:
+                        config = active_session_config()
+                        if (
+                            config is not None
+                            and getattr(config, "belt_upgrade_on_saturation", False)
+                            and post_plastic_iron
+                            and fact.get("output_belt_saturated")
+                        ):
+                            upgraded = _upgrade_owned_plate_transport(
+                                client, bridge, surface, force, recipe, emit,
+                            )
+                            if upgraded > 0:
+                                raise ProductionPrerequisiteDeferred(
+                                    f"{recipe} ordered {upgraded} owned transport belt upgrade(s) "
+                                    "to lift output belt saturation; awaiting construction bots",
+                                    code="refinery_growth_construction_wait",
+                                    state="constructing",
+                                    details={**fact, "upgraded_belts": upgraded},
+                                )
+                            fact = {**fact, "needs_fast_belt": True}
                         raise ProductionPrerequisiteDeferred(
                             f"{recipe} has more connected ore than its refinery tier can process",
                             code="refinery_capacity_limit", state="supply_wait", details=fact,
@@ -8294,12 +8313,21 @@ _POST_AC_FINITE_BATCH_ENABLED = False
 _RECONCILE_SUPERSEDED_PIPE_CLAIM_ENABLED = False
 
 
+_STEAM_KIT_BATCH_ITEMS = frozenset({"boiler", "steam-engine", "stone-furnace"})
+
+
+def _steam_kit_finite_batch_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "steam_kit_finite_batch", False))
+
+
 def _rationed_batch_item(item: str) -> bool:
     """Whether ``item`` may be made as a finite borrowed-cell batch."""
     return (
         item in RATIONED_MALL_BATCH_ITEMS
         or (_session_lever("ac_consumer_batch") and item in _AC_CONSUMER_BATCH_ITEMS)
         or (_session_lever("engine_batch") and item == "engine-unit")
+        or (_steam_kit_finite_batch_enabled() and item in _STEAM_KIT_BATCH_ITEMS)
     )
 
 

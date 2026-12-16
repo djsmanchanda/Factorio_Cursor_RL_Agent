@@ -1355,6 +1355,7 @@ def _long_reach_bridge_hops(
 def _hookup_pole_position(
     client: RconClient, surface: str, consumer: Point,
     blocked: set[tuple[int, int]], toward: Point, pole_name: str,
+    *, consumer_footprint: int | None = None,
 ) -> Point | None:
     """Where to park the pole that will actually SUPPLY an unwired consumer.
 
@@ -1365,6 +1366,7 @@ def _hookup_pole_position(
     """
     candidates = _hookup_pole_candidates(
         client, surface, consumer, blocked, toward, pole_name,
+        consumer_footprint=consumer_footprint,
     )
     if not candidates:
         return None
@@ -1375,6 +1377,7 @@ def _hookup_pole_candidates(
     client: RconClient, surface: str, consumer: Point,
     blocked: set[tuple[int, int]], toward: Point, pole_name: str,
     *, also_supply: Sequence[tuple[Point, int]] = (),
+    consumer_footprint: int | None = None,
 ) -> list[Point]:
     """Return legal terminal-pole positions covering ``consumer``.
 
@@ -1384,7 +1387,10 @@ def _hookup_pole_candidates(
     ghosts filled the area before its power anchor was reserved.
     """
     entity = live_base.entity_at(client, surface, consumer)
-    footprint = ENTITY_FOOTPRINTS.get(entity["name"], 1) if entity else 1
+    footprint = (
+        ENTITY_FOOTPRINTS.get(entity["name"], 1)
+        if entity else (consumer_footprint or 1)
+    )
     return hookup_pole_sites(consumer, footprint, blocked, pole_name, also_supply=also_supply)
 
 
@@ -1637,6 +1643,7 @@ def extend_power(
     substation_loads: Sequence[tuple[Point, int]] = (),
     powered_anchor: tuple[Point, str] | None = None,
     top_up_generation: bool = True,
+    consumer_footprint: int | None = None,
     _retried: bool = False,
     _powered_anchor: tuple[Point, str] | None = None,
 ) -> bool | PowerExtensionResult:
@@ -1820,16 +1827,17 @@ def extend_power(
         # to stop on a free tile whose supply area covers it.
         geometric_candidates = _hookup_pole_candidates(
             client, surface, near_position, set(), target_position, bridge_pole,
+            consumer_footprint=consumer_footprint,
         )
         endpoint = _hookup_pole_position(
             client, surface, near_position, hookup_blocked, target_position,
-            bridge_pole,
+            bridge_pole, consumer_footprint=consumer_footprint,
         )
         if endpoint is None and substation_loads and avoid_resources and bridge_pole == "medium-electric-pole":
             name = "substation"
             sites = _hookup_pole_candidates(
                 client, surface, near_position, hookup_blocked, target_position, name,
-                also_supply=substation_loads,
+                also_supply=substation_loads, consumer_footprint=consumer_footprint,
             )
             if sites:
                 endpoint = min(sites, key=lambda point: distance(point, target_position))
@@ -1907,6 +1915,7 @@ def extend_power(
                     client, bridge, surface, force, near_position, emit,
                     reserved_tiles=reserved_tiles, detailed=detailed, avoid_resources=avoid_resources,
                     substation_loads=substation_loads, top_up_generation=top_up_generation,
+                    consumer_footprint=consumer_footprint,
                     _retried=_retried, _powered_anchor=alternate,
                 )
         district_details = {"district_reserved_tiles": {
@@ -2070,6 +2079,7 @@ def extend_power(
             substation_loads=substation_loads,
             powered_anchor=powered_anchor,
             top_up_generation=top_up_generation,
+            consumer_footprint=consumer_footprint,
             _retried=True,
         )
     if remaining_bill:
@@ -2483,9 +2493,16 @@ def extend_roboport_coverage(
                 power_reserved = set(reserved_tiles or ())
                 power_reserved.update(footprint_tile_indices(position, 4))
                 try:
+                    config = active_session_config()
+                    port_footprint = (
+                        ENTITY_FOOTPRINTS["roboport"]
+                        if config and getattr(config, "prestaged_roboport_footprint", False)
+                        else None
+                    )
                     powered = extend_power(
                         client, bridge, surface, force, position, emit,
                         reserved_tiles=power_reserved,
+                        consumer_footprint=port_footprint,
                     )
                 except StuckError as error:
                     if not funded_wave or position != wave[-1] or not _complete_bridge_is_building(error, position):
