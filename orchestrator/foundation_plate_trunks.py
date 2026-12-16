@@ -403,7 +403,33 @@ def endpoint(client, bridge, surface, force, item, consumer, *, rate=None, emit=
     return _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit)
 
 
-def _require_capacity(client, surface, force, state, row, belt, item, consumer, rate):
+def _counted_port_rates(bridge, item, ports):
+    """Count a shared dedicated row at most at the plate its downstream science and mall tap draw.
+
+    Bookings stay as stored. Any other port, or an unreadable science record, counts at its booking.
+    """
+    from orchestrator import dedicated_science as science  # lazy: dedicated_science imports this module
+
+    counted = {key: port["rate"] for key, port in ports.items()}
+    try:
+        record = science._load(SimpleNamespace(script_output=bridge.script_output, episode_id=bridge.episode_id))
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return counted
+    for key, port in ports.items():
+        row = record["rows"].get(key) if key in science.SHARED_INTERMEDIATES else None
+        spec = LINE_RECIPES.get(key, {})
+        if not row or not row.get("science_rates") or item not in spec.get("ingredients", ()):
+            continue
+        try:
+            _, demand = science._shared_demand(key, row, record, None, None, row.get("logistic_target"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        per_output = spec["amounts"][list(spec["ingredients"]).index(item)] / spec.get("product_amount", 1)
+        counted[key] = min(port["rate"], demand * per_output)
+    return counted
+
+
+def _require_capacity(client, surface, force, state, row, belt, item, consumer, rate, *, bridge=None):
     facts = capacity_observations(client, surface, force, {item: state}).get(item)
     if facts is None:
         raise WorkStateSignal(f"{item} connected ore capacity is unverified", code="foundation_capacity_unknown",
@@ -413,6 +439,13 @@ def _require_capacity(client, surface, force, state, row, belt, item, consumer, 
     requests = live_base.logistic_request_total(client, surface, force, item)
     mall = min(feeder_rate("fast-inserter"), requests / 60)
     reserved = sum(p["rate"] for k, p in row["consumer_ports"].items() if k != consumer)
+    config = active_session_config()
+    counted = {}
+    if config and config.trunk_science_draw:
+        others = {k: p for k, p in row["consumer_ports"].items() if k != consumer}
+        counted = {"booked_reserved_rate": reserved,
+                   "counted_reserved_rate": sum(_counted_port_rates(bridge, item, others).values())}
+        reserved = counted["counted_reserved_rate"]
     standing = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
     shortfall = reserved + mall + rate - standing
     if shortfall > 1e-9:
@@ -420,7 +453,7 @@ def _require_capacity(client, surface, force, state, row, belt, item, consumer, 
                       standing_rate=standing, reserved_rate=reserved, baseline_rate=mall,
                       required_rate=rate, shortfall_rate=shortfall,
                       required_per_second=rate, reserved_per_second=reserved, mall_per_second=mall,
-                      **facts)
+                      **counted, **facts)
 
 
 def increase_installed_rate(client, bridge, surface, force, item, consumer, *, port, before, rate):
@@ -467,7 +500,7 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
     ports = row["consumer_ports"]
     previous = ports.get(consumer)
     if build and (previous is None or rate > previous["rate"]):
-        _require_capacity(client, surface, force, state, row, belt, item, consumer, rate)
+        _require_capacity(client, surface, force, state, row, belt, item, consumer, rate, bridge=bridge)
         if previous is not None or not ports:
             ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}
             rows[item] = row
@@ -523,7 +556,8 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
                     expected, before, target = increase
                     if port["port"] != expected or port["rate"] != before:
                         return None
-                    _require_capacity(client, surface, force, state, row, belt, item, consumer, target)
+                    _require_capacity(client, surface, force, state, row, belt, item, consumer, target,
+                                      bridge=bridge)
                     port["rate"] = target
                     _save(path, bridge.episode_id, surface, force, rows)
                 return tuple(port["port"])

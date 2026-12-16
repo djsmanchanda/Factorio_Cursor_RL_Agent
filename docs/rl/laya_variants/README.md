@@ -11,6 +11,20 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Wave 2 progression fixes (2026-12-17)
+
+Each default-off candidate starts from [finite mall batches](ops-steel-seed-finite.json) and adds one opt-in flag targeting a verified `steel-40` failure mechanism:
+
+| Candidate | What changes | Primary check |
+| --- | --- | --- |
+| [C6 consumer preserve](ops-steel-c6-consumer-preserve.json) | Offer and retain the compact `productivity-module` consumer service once advanced circuits are produced, even under `ops_dedicated_science_lines`, until the first module is crafted. | Strict C6 completion on C4/C6a factories where `op.production_service.productivity-module` was previously stripped. |
+| [Trunk science draw](ops-steel-trunk-science-draw.json) | In `foundation_plate_trunks._require_capacity`, count sibling shared-intermediate ports at `min(booked, science_derived_draw)` without altering stored bookings. | Green-science `electronic-circuit` admission without starving live demand. |
+| [Power-bridge tail restock](ops-steel-power-bridge-tail-restock.json) | Report the full remaining bridge tail plus waiting-project pole deficit on `power_bridge` material shortages while preserving all funding and legality checks. | Multi-hop bridge completion in one restock batch instead of one pole per attempt. |
+| [PPC ladder reserve](ops-steel-ppc-ladder-reserve.json) | Hold one last-resort passive-provider-chest ladder slot (3/14 total with steel seed and plastic output) for missing steel/plastic/steam mall hardware until build, plastic, or first PPC craft. | Oil/power mall funding without C39 over-hold deadlock. |
+| [Stocked ingredient loan](ops-steel-stocked-ingredient-loan.json) | When ordinary bootstrap borrowing fails with no active loan, allow lending a stocked direct-ingredient gear or cable cell whose inventory covers the requested batch. | Drill/belt batch funding when gear cells monopolize iron plate. |
+
+Also fixed `ops_science_source_retry` to compare stable refusal identity keys `(extraction, target_item, reason, consumer)` rather than live tick-stamped `details`, and to retain `needs_extend_for` across interleaved non-plate refusals within `WAIT_EXPIRY`.
+
 ### Recovering stalled construction and first labs (2026-12-15)
 
 Each candidate starts from [finite mall batches](ops-steel-seed-finite.json)

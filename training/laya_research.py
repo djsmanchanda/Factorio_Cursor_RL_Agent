@@ -18,6 +18,14 @@ def _observed_count(value):
     return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
 
 
+def _positive_production(facts, item):
+    production = facts.get("production") if isinstance(facts, Mapping) else None
+    if not isinstance(production, Mapping):
+        return False
+    value = production.get(item)
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
 def _scoped_observation(observation):
     return (observation.get("available") is True
             and (observation.get("surface"), observation.get("force")) == ("nauvis", "player")
@@ -423,7 +431,7 @@ def _incremental_lab_packs(observation, results, *, crafted_rows=()):
 
 def dedicated_science_options(menu, board, facts, results, observation, *, measurement_only,
                               incremental_lab_feeds=False, sequential_packs=False, workfront=False,
-                              supply_graph=None, science_rows=None):
+                              supply_graph=None, science_rows=None, preserve_c6_consumer=False):
     """Expose unfinished pack chains without displacing unrelated construction choices.
 
     ``sequential_packs`` opens only the first unfinished pack in ``SCIENCE_PACKS`` order,
@@ -433,11 +441,13 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
     # qualify as material sources for the dedicated operation.
     pack_names = set(SCIENCE_PACKS)
     scale = {o["product"]: o for o in menu["options"] if o["family"] == "scale_production"}
+    preserve_consumer = preserve_c6_consumer and not _positive_production(facts, "productivity-module")
     kept = [o for o in menu["options"]
             if o.get("product") not in pack_names
             and o["family"] != "scale_production"
             and not (o["family"] in {"production_service", "resume_conversion_inputs"}
-                     and o.get("product") == "productivity-module")]
+                     and o.get("product") == "productivity-module"
+                     and not preserve_consumer)]
     if observation is None:
         targets = board.get("targets", {})
     elif observation.get("available"):
