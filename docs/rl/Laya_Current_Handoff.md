@@ -67,6 +67,66 @@ decisions reported insufficient iron capacity and no power anchor.
 Thirteen runs produced red, one green, none blue or purple. Native
 consumption, MP4 units and MP4 completions were zero throughout.
 
+**Copper and blue science, checked 2026-12-15 04:14 IST.** Across
+17,375 recorded decisions, 12 jobs attempted green 184 times. One
+received a producing receipt. The frozen sequential pack menu offered
+blue only in finite 99615, 29 times. The other four strict C6 jobs never
+got a blue option. No job received a purple option.
+
+Copper delayed the inserter precursor in finite 99615 at decisions
+605 and 608. Connected supply was 1.95 plates/s against 2.117 plates/s
+including existing demand. Green waited for a copper branch at 619
+and reached production at 884. The only two green attempts across the
+cohort reporting copper `needs_extend` both cited pending refinery
+cutover. Low output transfer alone cannot distinguish a missing feed
+from a backed-up belt.
+
+All four blue attempts in finite 99615 (894, 896, 897, 908) stopped at
+the same dedicated plastic source with zero submissions. During those
+attempts the copper delivery estimate was 1.223–1.626 of 7.292 plates/s,
+with 4,814 plates in network stock and ten of twelve furnaces reporting
+full output. Stock in the network does not establish belt delivery.
+The plastic plan had been short one plant and 90 pipes at decision 726.
+At tick 848761 the executor acknowledged the full 363-pipe plan.
+The retained prefix shows the dedicated plant at (35.5, −48.5) with
+zero crafts and a fluid shortage. Two other plastic plants had completed
+2,670 crafts between them. One pipe and one roboport were reserved
+network-wide. No evidence identifies the specific unfinished tile.
+Trace pending placements, petroleum connectivity and first plastic
+output on this exact route before treating copper expansion as the
+remedy. This is a diagnosis of one exposed seed.
+
+**Shared requester follow-up, 2026-12-15 04:26 IST.** Four of the 40
+runner logs recorded a permanent conversion of a borrowed advanced-circuit
+assembler. In priority 206154 the left assembler became a requester-chest
+producer at decision 501. In mining 206156 it became a provider-chest
+producer at 440. The top assembler still needed the shared requester's
+inputs. Its first repair waits were at 519 and 443 respectively, before
+the later mining pipe loan at 559.
+
+All 36 priority and 32 mining repair calls reported four missing cables.
+Unreserved network stock at those decisions never fell below 1,702 and
+1,039 cables respectively. Mining also lacked two plastic bars at the line
+with at least 4,410 free in storage. The shared chest had no observed
+named advanced-circuit group at any of the 68 calls. None submitted a
+requester update. In 60 calls the input trace also showed zero cables at
+the top machine. Control and mining 206151 had similar conversions with
+zero such repair calls. The histories do not establish the contents of
+unnamed sections or prove that restoring a group would clear the stall.
+
+Test a shared chest through borrowing, restoration and permanent
+conversion. Verify the remaining machine receives inputs and crafts while
+the new producer retains its own requests. Check the dedicated plastic
+route independently. In finite 99615, 16 dedicated advanced-circuit
+attempts from decision 784 also waited for plastic hardware. At 907 the
+engine line found no free steel source site.
+
+**2026-12-16 00:04 IST update.** Subsequent [isolated save tests](laya_variants/README.md#recovering-stalled-construction-and-first-labs-2026-12-15)
+located the unfinished petroleum pipe, demonstrated renewed circuit
+and plastic production, and tested a belt crossing for steel. The storage
+stress test reproduced prolonged fleet saturation. The original cohort
+remains closed. The new variants are unadopted.
+
 The 62 observer samples include 26 four-world windows with all four
 decision logs bracketing the same 180 wall seconds. Mean per-world rate
 over the brackets was 291.7 ticks/s. None confirmed 360. Bounds with a
