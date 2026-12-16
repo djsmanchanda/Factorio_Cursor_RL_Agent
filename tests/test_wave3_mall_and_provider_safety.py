@@ -119,11 +119,25 @@ def test_require_provider_logistic_before_retire_blocks_uncovered_provider(monke
     assert retired == ["retired"]
 
 
+def test_lab_relocate_only_enables_relocation_without_refinery_reservation():
+    from orchestrator import research_operations as ro
+
+    session = SimpleNamespace(lab_site_recovery_enabled=False, lab_relocate_only_enabled=False)
+    assert ro._lab_grid_relocation_enabled(session) is False
+    assert ro.refinery_lab_reservation_tiles("nauvis", "player") == set()
+
+    with use_session_config(OperationSessionConfig(lab_relocate_only=True)):
+        assert ro._lab_grid_relocation_enabled(session) is True
+        assert ro._lab_site_recovery_enabled(session) is False
+        assert ro.refinery_lab_reservation_tiles("nauvis", "player") == set()
+
+
 def test_wave3_safety_variant_jsons():
     base = json.loads((ROOT / "docs/rl/laya_variants/ops-steel-seed-finite.json").read_text())
     for fname, flag in [
         ("ops-steel-protect-uncommissioned-mall.json", "ops_protect_uncommissioned_mall"),
         ("ops-steel-require-provider-logistic-before-retire.json", "ops_require_provider_logistic_before_retire"),
+        ("ops-steel-lab-relocate-only.json", "ops_lab_relocate_only"),
     ]:
         data = json.loads((ROOT / "docs/rl/laya_variants" / fname).read_text())
         assert data["catalog"] == base["catalog"]

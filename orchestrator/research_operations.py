@@ -600,6 +600,18 @@ def _lab_site_recovery_enabled(session) -> bool:
     return bool(getattr(session, "lab_site_recovery_enabled", False))
 
 
+def _lab_grid_relocation_enabled(session) -> bool:
+    """Enable uncommitted lab grid relocation without shifting bootstrap iron refinery placement."""
+    if _lab_site_recovery_enabled(session):
+        return True
+    from orchestrator.session_config import active_session_config
+
+    config = active_session_config()
+    if config is not None and hasattr(config, "lab_relocate_only"):
+        return bool(config.lab_relocate_only)
+    return bool(getattr(session, "lab_relocate_only_enabled", False))
+
+
 def refinery_lab_reservation_tiles(surface, force):
     """Respect the lab claim during new refinery siting only in the recovery arm."""
     if not _lab_site_recovery_enabled(None):
@@ -1091,7 +1103,7 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         amount = min(grid["rows"] * grid["columns"], max(owned_target, committed))
         existing = owned[0] if owned else {"id": "belt_research_labs_0"}
         if amount and (amount > committed or packs.keys() - existing["sources"].keys()):
-            if (_lab_site_recovery_enabled(session)
+            if (_lab_grid_relocation_enabled(session)
                     and _lab_grid_is_uncommitted(session, record, ledger, existing["id"])):
                 sources = _physical_pack_sources(session, packs.keys(), {})
                 external = _grid_external_reservations(session)

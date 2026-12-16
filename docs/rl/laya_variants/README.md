@@ -970,3 +970,14 @@ science and native MP4 completion under equal budgets, not the option count.
   capacity. Missing observations break the interval. No site, funding, gate,
   score, menu or milestone changes. Use identical instrumentation in both arms
   of a subsequent repair test; additional read time is not a treatment gain.
+- `ops-steel-lab-relocate-only`, `ops-steel-protect-uncommissioned-mall`, and
+  `ops-steel-require-provider-logistic-before-retire` against
+  `ops-steel-seed-finite`: opt-in Wave 3 safety levers isolated from Wave 2
+  findings (`laya-miniship-2126-drive-w2-24-20261217`). `ops_lab_relocate_only`
+  enables uncommitted lab grid relocation on collision or failed belt routing
+  without reserving lab tiles during initial iron refinery siting;
+  `ops_protect_uncommissioned_mall` excludes active `dispatch_started` paired
+  mall cells from bootstrap loan borrowing until commissioned;
+  `ops_require_provider_logistic_before_retire` defers pioneer starter
+  retirement when the replacement refinery's provider chest lacks logistic
+  network coverage.
