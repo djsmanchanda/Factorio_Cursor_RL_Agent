@@ -1936,7 +1936,9 @@ def _expand_remote_crude_if_starved(
             )
             return False
         outputs = [site["output"] for site in spots]
-        source = generate_pumpjack_source(spots, outputs)
+        source = strip_local_power(
+            generate_pumpjack_source(spots, outputs), remove_substations=False,
+        )
         links: list[tuple[str, dict]] = []
         foreign = list(foreign_networks)
         endpoints = [crude_to, *outputs]

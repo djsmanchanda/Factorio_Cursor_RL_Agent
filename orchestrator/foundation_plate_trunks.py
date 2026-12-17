@@ -154,10 +154,13 @@ def _verify_row(state, row):
     for consumer, entry in _ordered_ports(row):
         rate = entry["rate"]
         gap = entry.get("trunk_gap", 0)
+        head_ug = entry.get("head_underground", False)
         if (not isinstance(consumer, str) or not consumer or
                 type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0 or
                 type(gap) is not int or (gap != 0 and not 2 <= gap <= UNDERGROUND_REACH[row["belt_type"]] + 1) or
-                {k: v for k, v in entry.items() if k != "rate"} != next_shared_consumer_port(expected, trunk_gap=gap)):
+                type(head_ug) is not bool or (head_ug and gap == 0) or
+                {k: v for k, v in entry.items() if k != "rate"} != next_shared_consumer_port(
+                    expected, trunk_gap=gap, head_underground=head_ug)):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
 
@@ -324,7 +327,54 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
         if (not occupancy.underground_pairing_conflicts((entrance, exit_), {entrance.tile: exit_.tile}, reach=reach)
                 and _placeable(client, placements)):
             return {**port, "rate": previous["rate"]}
+    config = active_session_config()
+    if config and config.trunk_head_underground_bypass and (x, y) not in reserved:
+        head_sig = live_base.entity_signatures_at(client, surface, force, [head]).get(head, {})
+        foreign_into_head = any(
+            tile == (x, y) and heading != "east"
+            for tile, heading in belt_discharges(occupancy.occupants)
+        )
+        if head_sig.get("name") == belt and head_sig.get("direction") == "east" and not foreign_into_head:
+            blocked_head = blocked - {(x, y)}
+            max_gap = min(reach, UNDERGROUND_REACH[belt] + 1)
+            for gap in range(2, max_gap + 1):
+                port = next_shared_consumer_port(row, trunk_gap=gap, head_underground=True)
+                if blocked_head & _branch_apron(row, port):
+                    continue
+                placements = shared_consumer_placements(row, port)
+                entrance, exit_ = [
+                    UndergroundEndpoint(
+                        tuple(map(math.floor, _position(a))), a["entity"], a["direction"], a["underground_type"],
+                    )
+                    for a in placements[-2:]
+                ]
+                fresh = [a for a in placements if _position(a) != head]
+                if (not occupancy.underground_pairing_conflicts((entrance, exit_), {entrance.tile: exit_.tile}, reach=reach)
+                        and _placeable(client, fresh)):
+                    return {**port, "rate": previous["rate"]}
     return None
+
+
+def _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit):
+    """Remove the owned terminal belt at entrance_pos before installing a head_underground bypass."""
+    if not port.get("head_underground"):
+        return
+    entrance_pos = _position(placements[-2])
+    heading = port["trunk_continuation"][2]
+    sig = live_base.entity_signatures_at(client, surface, force, [entrance_pos]).get(entrance_pos, {})
+    if sig.get("name") == row["belt_type"] and sig.get("direction") == heading:
+        remove = [{
+            "action_type": "remove_entity",
+            "entity": row["belt_type"],
+            "position": {"x": entrance_pos[0], "y": entrance_pos[1]},
+            "direction": heading,
+        }]
+        plan = _plan(surface, force, f"{owner}_retire_head", remove)
+        _submit(client, bridge, surface, plan, f"{owner}_retire_head", emit, require_funded=False, max_retries=0)
+        raise WorkStateSignal(
+            f"{owner} awaits construction", code="science_source_construction",
+            state="constructing", classification="intended_difficulty", details={"owner": owner},
+        )
 
 
 def _growth_on_spine(client, surface, force, district, state, spine):
@@ -556,14 +606,16 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             _needs_extend(item, consumer, reason="refinery_growth_owns_spine", target_furnaces=tier,
                           occupants=[{"entity": a["entity"], "position": list(_position(a)),
                                       "planned_direction": a.get("direction")} for a in occupied])
-    if not _install(client, bridge, surface, force, f"foundation_trunk_{item}", spine, emit, build=build):
-        return None
-    path_points = [tail, *map(_position, spine)]
-    edges = list(zip(path_points, path_points[1:]))
-    trunk_head = path_points[-1]
     consumers = [key for key, _ in _ordered_ports(row)]
     if consumer not in ports:
         consumers.append(consumer)
+    first_head_ug = bool(consumers and ports.get(consumers[0], {}).get("head_underground"))
+    spine_install = spine[:-1] if first_head_ug else spine
+    if spine_install and not _install(client, bridge, surface, force, f"foundation_trunk_{item}", spine_install, emit, build=build):
+        return None
+    path_points = [tail, *map(_position, spine_install)]
+    edges = list(zip(path_points, path_points[1:]))
+    trunk_head = path_points[-1]
     for index, key in enumerate(consumers):
         if key not in ports:
             # Finish predecessor packets before binding another outlet downstream.
@@ -571,9 +623,13 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             _save(path, bridge.episode_id, surface, force, rows)
         port = ports[key]
         placements = shared_consumer_placements(row, port)
+        next_head_ug = bool(index + 1 < len(consumers) and ports.get(consumers[index + 1], {}).get("head_underground"))
+        install_placements = [placements[0], placements[1], placements[3], *placements[4:]] if next_head_ug else placements
         owner = f"foundation_branch_{item}_{index}"
+        if build and port.get("head_underground"):
+            _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
         try:
-            installed = _install(client, bridge, surface, force, owner, placements, emit, build=build)
+            installed = _install(client, bridge, surface, force, owner, install_placements, emit, build=build)
         except StuckError as error:
             if not build or error.code != "foundation_trunk_site_wait" or index != len(ports) - 1:
                 raise
@@ -583,14 +639,22 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             ports[key] = port
             _save(path, bridge.episode_id, surface, force, rows)
             placements = shared_consumer_placements(row, port)
+            if port.get("head_underground"):
+                _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
             installed = _install(client, bridge, surface, force, owner, placements, emit, build=build)
         if not installed:
             return None
         splitter, continuation, next_head, outlet, *approach = map(_position, placements)
-        branch_path = [trunk_head, *approach, splitter, continuation, next_head]
-        edges.extend(zip(branch_path, branch_path[1:]))
-        edges.append((splitter, outlet))
-        trunk_head = next_head
+        if next_head_ug:
+            branch_path = [trunk_head, *approach, splitter, continuation]
+            edges.extend(zip(branch_path, branch_path[1:]))
+            edges.append((splitter, outlet))
+            trunk_head = continuation
+        else:
+            branch_path = [trunk_head, *approach, splitter, continuation, next_head]
+            edges.extend(zip(branch_path, branch_path[1:]))
+            edges.append((splitter, outlet))
+            trunk_head = next_head
         if key == consumer:
             if _verify_flow(client, surface, force, item, edges):
                 if increase is not None:

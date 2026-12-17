@@ -1036,3 +1036,15 @@ science and native MP4 completion under equal budgets, not the option count.
   whenever an `iron-plate` trunk row already exists (fixing `steel_district`
   splitter collisions on `iron-plate` science trunks while keeping downstream
   science trunk extensions unblocked).
+- `ops-steel-transitive-stocked-loan` and
+  `ops-steel-trunk-head-underground-bypass` against `ops-steel-seed-finite`
+  (also bundled in `ops-steel-w5-frontier`): opt-in Wave 5B fixes from Wave 3
+  journals. `ops_transitive_stocked_loan` lets stocked-ingredient loans borrow a
+  transitive gear/cable anchor when every direct ingredient depending on it is
+  already stocked for the batch, or a stocked non-circuit direct assembler
+  ingredient (fixing 330+ `rationed_mall_borrow_deferred` `splitter` deadlocks
+  across `s206151` and `s206156`); `ops_trunk_head_underground_bypass` lets
+  `foundation_plate_trunks` convert the owned terminal trunk belt into an
+  underground-belt entrance to jump perpendicular obstructions immediately
+  adjacent to `trunk_head` (fixing 17× `foundation_branch_iron-plate_3: blocked
+  plate trunk placement` over `feed_iron-plate` in `C0-w3_full_scale-s206155`).

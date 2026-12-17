@@ -1778,7 +1778,9 @@ def allocate_shared_consumer_port(
             **saved["rows"][item]["consumer_ports"][consumer_key]}
 
 
-def next_shared_consumer_port(row: dict, destination: Point | None = None, *, trunk_gap: int = 0) -> dict:
+def next_shared_consumer_port(
+    row: dict, destination: Point | None = None, *, trunk_gap: int = 0, head_underground: bool = False,
+) -> dict:
     """Allocate geometry beyond the existing trunk head without changing any consumer."""
     trunk_head = row["priority_trunk"]
     dx, dy = DIRECTION_VECTORS[trunk_head[2]]
@@ -1806,6 +1808,7 @@ def next_shared_consumer_port(row: dict, destination: Point | None = None, *, tr
         "trunk_continuation": cont_2,
         "destination": [float(destination[0]), float(destination[1])] if destination is not None else None,
         **({"trunk_gap": trunk_gap} if trunk_gap else {}),
+        **({"head_underground": True} if head_underground else {}),
     }
 
 
@@ -1830,7 +1833,8 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
         from planners.belt_bridge import _underground_action
 
         # Bypass an obstruction between the old head and the relocated splitter.
-        for offset, role in ((gap + 2, "input"), (3, "output")):
+        input_offset = gap + 3 if entry.get("head_underground") else gap + 2
+        for offset, role in ((input_offset, "input"), (3, "output")):
             tile = (math.floor(x - offset * dx), math.floor(y - offset * dy))
             placements.append(_underground_action(tile, belt, heading, role))
     return placements

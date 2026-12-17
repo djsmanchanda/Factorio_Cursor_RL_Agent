@@ -6774,7 +6774,8 @@ def _prep_steel_district(client, bridge, surface, force, reference_point, mall_t
     except StuckError:
         raise
     except WorkStateSignal as deferred:
-        if not isinstance(deferred, ProductionPrerequisiteDeferred) and not _session_lever("steel_trunk_tail_feed"):
+        config = active_session_config()
+        if not isinstance(deferred, ProductionPrerequisiteDeferred) and not (config and config.steel_trunk_tail_feed):
             raise
         emit(f"STEEL DISTRICT WAIT: {deferred}; keeping the compact seed")
         return False
@@ -15042,6 +15043,11 @@ def _stocked_ingredient_loan_enabled() -> bool:
     return bool(config is not None and getattr(config, "stocked_ingredient_loan", False))
 
 
+def _transitive_stocked_loan_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "transitive_stocked_loan", False))
+
+
 def _stocked_ingredient_loan(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     item: str, target: int, reference_point: Point, emit: Callable[[str], None],
@@ -15052,12 +15058,72 @@ def _stocked_ingredient_loan(
     Only a direct ingredient of ``item`` qualifies, only when its network stock covers the batch's
     need of it, and only for the exact bill; the normal loan lifecycle restores the anchor. Lending
     it also stops it drawing the shared plate the batch needs.
+    When ``ops_transitive_stocked_loan`` is enabled, also allow borrowing:
+      1. A transitive gear/cable anchor when every direct ingredient of ``item`` that depends on it
+         is already stocked for the entire batch (and the anchor item has positive stock), or
+      2. A non-circuit, non-core direct assembler ingredient (e.g. ``transport-belt`` for ``splitter``)
+         whose network stock covers the entire batch need.
     """
     spec = LINE_RECIPES[item]
     crafts = math.ceil(max(0, target - stock.get(item, 0)) / spec.get("product_amount", 1))
-    for lender, amount in zip(spec["ingredients"], spec["amounts"], strict=True):
-        need = math.ceil(amount * crafts)
-        if lender not in _BOOTSTRAP_LOAN_PREFERRED or need <= 0 or stock.get(lender, 0) < need:
+    if crafts <= 0:
+        return None
+    direct_needs = [
+        (lender, math.ceil(amount * crafts))
+        for lender, amount in zip(spec["ingredients"], spec["amounts"], strict=True)
+    ]
+    if _stocked_ingredient_loan_enabled():
+        for lender, need in direct_needs:
+            if lender not in _BOOTSTRAP_LOAN_PREFERRED or need <= 0 or stock.get(lender, 0) < need:
+                continue
+            remedy = _start_bootstrap_loan(
+                client, bridge, surface, force, item, target, reference_point, emit,
+                spare_target_count=target, allowed_original_recipes=frozenset({lender}),
+                protected_lender_stock=need,
+            )
+            if remedy is not None:
+                emit(f"  STOCKED INGREDIENT LOAN: {lender} stock {stock[lender]} covers {need} "
+                     f"for {item} through {target}")
+                return remedy
+    if not _transitive_stocked_loan_enabled():
+        return None
+    direct_set = {ing for ing, _ in direct_needs}
+    closure = _recipe_ingredient_closure(item)
+    transitive_anchors = sorted(
+        (lender for lender in _BOOTSTRAP_LOAN_PREFERRED if lender not in direct_set and lender in closure),
+        key=lambda lender: (-int(stock.get(lender, 0)), lender),
+    )
+    for lender in transitive_anchors:
+        if stock.get(lender, 0) < 1:
+            continue
+        deps = [
+            (ing, dep_need)
+            for ing, dep_need in direct_needs
+            if dep_need > 0 and (ing == lender or lender in _recipe_ingredient_closure(ing))
+        ]
+        if not deps or any(stock.get(ing, 0) < dep_need for ing, dep_need in deps):
+            continue
+        remedy = _start_bootstrap_loan(
+            client, bridge, surface, force, item, target, reference_point, emit,
+            spare_target_count=target, allowed_original_recipes=frozenset({lender}),
+            protected_lender_stock=1,
+        )
+        if remedy is not None:
+            dep_summary = ", ".join(f"{ing}={stock.get(ing, 0)}/{dep_need}" for ing, dep_need in deps)
+            emit(
+                f"  TRANSITIVE STOCKED LOAN (ops_transitive_stocked_loan): {lender} stock "
+                f"{stock[lender]} lent for {item} through {target} ({dep_summary} stocked)"
+            )
+            return remedy
+    for lender, need in direct_needs:
+        if (
+            lender in _BOOTSTRAP_LOAN_PREFERRED
+            or lender in CORE_MALL_PRODUCERS
+            or lender in {"electronic-circuit", "advanced-circuit"}
+            or need <= 0
+            or stock.get(lender, 0) < need
+            or LINE_RECIPES.get(lender, {}).get("machine") not in live_base.ASSEMBLER_TIERS
+        ):
             continue
         remedy = _start_bootstrap_loan(
             client, bridge, surface, force, item, target, reference_point, emit,
@@ -15065,8 +15131,10 @@ def _stocked_ingredient_loan(
             protected_lender_stock=need,
         )
         if remedy is not None:
-            emit(f"  STOCKED INGREDIENT LOAN: {lender} stock {stock[lender]} covers {need} "
-                 f"for {item} through {target}")
+            emit(
+                f"  DIRECT STOCKED LOAN (ops_transitive_stocked_loan): {lender} stock "
+                f"{stock[lender]} covers {need} for {item} through {target}"
+            )
             return remedy
     return None
 
@@ -15359,7 +15427,11 @@ def _rationed_mall_batch(
         client, bridge, surface, force, item, target, reference_point, emit,
         spare_target_count=spare_target,
     )
-    if remedy is None and _stocked_ingredient_loan_enabled() and not active_bootstrap_loans(client, surface, force):
+    if (
+        remedy is None
+        and (_stocked_ingredient_loan_enabled() or _transitive_stocked_loan_enabled())
+        and not active_bootstrap_loans(client, surface, force)
+    ):
         remedy = _stocked_ingredient_loan(client, bridge, surface, force, item, target, reference_point, emit, stock)
         spare_target = target if remedy is not None else spare_target
     if remedy is None:

@@ -279,21 +279,29 @@ def test_wave5_frontier_settings_and_variant_jsons():
     assert defaults.ops_exclude_steel_seed_drills is False
     assert defaults.ops_shared_requester_loan_delivery is False
     assert defaults.ops_steel_trunk_tail_feed is False
+    assert defaults.ops_transitive_stocked_loan is False
+    assert defaults.ops_trunk_head_underground_bypass is False
 
     cfg = OperationSessionConfig()
     assert cfg.exclude_steel_seed_drills is False
     assert cfg.shared_requester_loan_delivery is False
     assert cfg.steel_trunk_tail_feed is False
+    assert cfg.transitive_stocked_loan is False
+    assert cfg.trunk_head_underground_bypass is False
 
     assert DeterministicSession.exclude_steel_seed_drills_enabled is False
     assert DeterministicSession.shared_requester_loan_delivery_enabled is False
     assert DeterministicSession.steel_trunk_tail_feed_enabled is False
+    assert DeterministicSession.transitive_stocked_loan_enabled is False
+    assert DeterministicSession.trunk_head_underground_bypass_enabled is False
 
     base = json.loads((ROOT / "docs/rl/laya_variants/ops-steel-seed-finite.json").read_text())
     for fname, flag in [
         ("ops-steel-exclude-steel-seed-drills.json", "ops_exclude_steel_seed_drills"),
         ("ops-steel-shared-requester-loan-delivery.json", "ops_shared_requester_loan_delivery"),
         ("ops-steel-steel-trunk-tail-feed.json", "ops_steel_trunk_tail_feed"),
+        ("ops-steel-transitive-stocked-loan.json", "ops_transitive_stocked_loan"),
+        ("ops-steel-trunk-head-underground-bypass.json", "ops_trunk_head_underground_bypass"),
     ]:
         data = json.loads((ROOT / "docs/rl/laya_variants" / fname).read_text())
         assert data["variant_id"] == fname.removesuffix(".json")
@@ -309,4 +317,164 @@ def test_wave5_frontier_settings_and_variant_jsons():
         "ops_exclude_steel_seed_drills": True,
         "ops_shared_requester_loan_delivery": True,
         "ops_steel_trunk_tail_feed": True,
+        "ops_transitive_stocked_loan": True,
+        "ops_trunk_head_underground_bypass": True,
     }
+
+
+def test_transitive_stocked_loan_unblocks_splitter_from_stocked_anchors(monkeypatch):
+    monkeypatch.setitem(ab.LINE_RECIPES, "splitter", {
+        "machine": "assembling-machine-1", "ingredients": ("electronic-circuit", "iron-plate", "transport-belt"),
+        "amounts": (5, 5, 4), "product_amount": 1,
+    })
+    monkeypatch.setitem(ab.LINE_RECIPES, "transport-belt", {
+        "machine": "assembling-machine-1", "ingredients": ("iron-gear-wheel", "iron-plate"),
+        "amounts": (1, 1), "product_amount": 2,
+    })
+    monkeypatch.setitem(ab.LINE_RECIPES, "electronic-circuit", {
+        "machine": "assembling-machine-1", "ingredients": ("copper-cable", "iron-plate"),
+        "amounts": (3, 1), "product_amount": 1,
+    })
+    monkeypatch.setitem(ab.LINE_RECIPES, "iron-gear-wheel", {
+        "machine": "assembling-machine-1", "ingredients": ("iron-plate",), "amounts": (2,), "product_amount": 1,
+    })
+    monkeypatch.setitem(ab.LINE_RECIPES, "copper-cable", {
+        "machine": "assembling-machine-1", "ingredients": ("copper-plate",), "amounts": (1,), "product_amount": 2,
+    })
+
+    # Exact s206151 stock: all direct ingredients of 7 splitters are stocked, plus 1032 gears & 1021 cables.
+    stock = {
+        "splitter": 0, "electronic-circuit": 57, "iron-plate": 1323,
+        "transport-belt": 164, "iron-gear-wheel": 1032, "copper-cable": 1021,
+    }
+    borrowed: list[tuple[frozenset[str] | None, int | None]] = []
+
+    def _fake_start(_c, _b, _s, _f, _item, _target, _ref, _emit, *, allowed_original_recipes=None, protected_lender_stock=None, **_kw):
+        borrowed.append((allowed_original_recipes, protected_lender_stock))
+        return f"loan:{sorted(allowed_original_recipes)}"
+
+    monkeypatch.setattr(ab, "_start_bootstrap_loan", _fake_start)
+
+    # Default off (even with stocked_ingredient_loan=True): direct ingredients are not gear/cable -> None.
+    with use_session_config(OperationSessionConfig(stocked_ingredient_loan=True, transitive_stocked_loan=False)):
+        assert ab._stocked_ingredient_loan(object(), object(), "nauvis", "player", "splitter", 7, (0, 0), lambda _m: None, stock) is None
+        assert borrowed == []
+
+    # Opt-in ON: borrows fullest transitive anchor (iron-gear-wheel=1032) because transport-belt (164 >= 28) is stocked.
+    with use_session_config(OperationSessionConfig(stocked_ingredient_loan=True, transitive_stocked_loan=True)):
+        res = ab._stocked_ingredient_loan(object(), object(), "nauvis", "player", "splitter", 7, (0, 0), lambda _m: None, stock)
+        assert res == "loan:['iron-gear-wheel']"
+        assert borrowed == [(frozenset({"iron-gear-wheel"}), 1)]
+
+    # If transport-belt is short (10 < 28), iron-gear-wheel is NOT lent; copper-cable IS lent because electronic-circuit (57 >= 35) is stocked.
+    borrowed.clear()
+    short_belt = {**stock, "transport-belt": 10}
+    with use_session_config(OperationSessionConfig(stocked_ingredient_loan=True, transitive_stocked_loan=True)):
+        res = ab._stocked_ingredient_loan(object(), object(), "nauvis", "player", "splitter", 7, (0, 0), lambda _m: None, short_belt)
+        assert res == "loan:['copper-cable']"
+        assert borrowed == [(frozenset({"copper-cable"}), 1)]
+
+    # If neither gear nor cable cell can be borrowed, falls back to direct stocked transport-belt (never electronic-circuit!).
+    borrowed.clear()
+
+    def _only_belt(_c, _b, _s, _f, _item, _target, _ref, _emit, *, allowed_original_recipes=None, protected_lender_stock=None, **_kw):
+        borrowed.append((allowed_original_recipes, protected_lender_stock))
+        if allowed_original_recipes == frozenset({"transport-belt"}):
+            return "loan:['transport-belt']"
+        return None
+
+    monkeypatch.setattr(ab, "_start_bootstrap_loan", _only_belt)
+    with use_session_config(OperationSessionConfig(stocked_ingredient_loan=False, transitive_stocked_loan=True)):
+        res = ab._stocked_ingredient_loan(object(), object(), "nauvis", "player", "splitter", 7, (0, 0), lambda _m: None, stock)
+        assert res == "loan:['transport-belt']"
+        assert all(r != frozenset({"electronic-circuit"}) for r, _ in borrowed)
+        assert borrowed[-1] == (frozenset({"transport-belt"}), 28)
+
+
+def test_trunk_head_underground_bypass_jumps_adjacent_belt(monkeypatch):
+    from planners.transport_occupancy import Occupant, RouteOccupancy
+    from orchestrator import science_feedstocks
+    from orchestrator.stage_transport import next_shared_consumer_port, shared_consumer_placements
+
+    # Exact s206155 geometry: trunk_head at (25.5, -22.5), perpendicular feed_iron-plate at (26.5, -22.5) facing north.
+    state = SimpleNamespace(recipe="iron-plate", origin=[-61.0, -10.0], variant="basic", vertical_mirror=True, furnace_count=6)
+    row = trunks._new_row(state, "transport-belt")
+    for consumer in ("iron-gear-wheel", "iron-stick", "pipe"):
+        row["consumer_ports"][consumer] = {**next_shared_consumer_port(row), "rate": 1.0}
+    head_port = row["consumer_ports"]["pipe"]
+    head = (head_port["trunk_continuation"][0], head_port["trunk_continuation"][1])
+    hx, hy = int(head[0] // 1), int(head[1] // 1)
+    row["consumer_ports"]["electronic-circuit"] = {**next_shared_consumer_port(row), "rate": 1.0}
+
+    # Build occupancy: standing eastbound belts at (hx-1, hy), (hx, hy) and perpendicular northbound belt at (hx+1, hy).
+    occupants = (
+        Occupant("live_entity", frozenset({(hx - 1, hy)}), name="transport-belt", direction="east"),
+        Occupant("live_entity", frozenset({(hx, hy)}), name="transport-belt", direction="east"),
+        Occupant("live_entity", frozenset({(hx + 1, hy)}), name="transport-belt", direction="north"),
+    )
+    occ = RouteOccupancy(occupants)
+
+    monkeypatch.setattr(live_base, "entity_signatures_at", lambda _c, _s, _f, positions: {
+        p: ({"name": "transport-belt", "direction": "east"} if p == head else {"name": "NONE"})
+        for p in positions
+    })
+    monkeypatch.setattr(live_base, "belt_underground_reach", lambda _c, _b: 5)
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot", lambda *_a, **_kw: SimpleNamespace(occupancy=occ))
+    monkeypatch.setattr(science_feedstocks, "_district_reserved_tiles", lambda _b: set())
+    monkeypatch.setattr(science_feedstocks, "owned_feedstock_power_tiles", lambda *_a, **_kw: set())
+    monkeypatch.setattr(science_feedstocks, "_placeable", lambda _c, acts: all(
+        (int(a["position"]["x"] // 1), int(a["position"]["y"] // 1)) != (hx + 1, hy) for a in acts
+    ))
+
+    # Default off -> cannot jump adjacent obstruction at hx+1 because entrance is also at hx+1.
+    with use_session_config(OperationSessionConfig(trunk_head_underground_bypass=False)):
+        assert trunks._bypass_unbuilt_branch(object(), SimpleNamespace(), "nauvis", "player", row, "electronic-circuit", head, "foundation_branch_iron-plate_3") is None
+
+    # Opt-in ON -> converts owned head (hx, hy) to underground input and jumps cleanly to (hx+2, hy).
+    with use_session_config(OperationSessionConfig(trunk_head_underground_bypass=True)):
+        bypass = trunks._bypass_unbuilt_branch(object(), SimpleNamespace(), "nauvis", "player", row, "electronic-circuit", head, "foundation_branch_iron-plate_3")
+    assert bypass is not None
+    assert bypass["trunk_gap"] == 2
+    assert bypass["head_underground"] is True
+    placements = shared_consumer_placements(row, bypass)
+    entrance, exit_ = placements[-2], placements[-1]
+    assert entrance["underground_type"] == "input"
+    assert (entrance["position"]["x"], entrance["position"]["y"]) == head
+    assert exit_["underground_type"] == "output"
+    assert (exit_["position"]["x"], exit_["position"]["y"]) == (head[0] + 2.0, head[1])
+
+    # _verify_row accepts the saved head_underground=True port and rejects head_underground=True with trunk_gap=0.
+    row["consumer_ports"]["electronic-circuit"] = bypass
+    trunks._verify_row(state, row)
+    bad_row = {**row, "consumer_ports": {**row["consumer_ports"], "electronic-circuit": {**bypass, "trunk_gap": 0}}}
+    with pytest.raises(ValueError):
+        trunks._verify_row(state, bad_row)
+
+    # _retire_head_belt_if_present submits remove_entity while belt stands, then is a no-op once cleared.
+    submitted = []
+    monkeypatch.setattr(trunks, "_submit", lambda _c, _b, _s, plan, name, _emit, **_kw: submitted.append((name, plan)))
+    with pytest.raises(trunks.WorkStateSignal) as sig:
+        trunks._retire_head_belt_if_present(object(), SimpleNamespace(), "nauvis", "player", row, bypass, placements, "foundation_branch_iron-plate_3", lambda _m: None)
+    assert sig.value.code == "science_source_construction"
+    assert len(submitted) == 1
+    assert submitted[0][0] == "foundation_branch_iron-plate_3_retire_head"
+    assert submitted[0][1]["phases"][0]["actions"][0]["action_type"] == "remove_entity"
+
+    monkeypatch.setattr(live_base, "entity_signatures_at", lambda _c, _s, _f, positions: {p: {"name": "NONE"} for p in positions})
+    trunks._retire_head_belt_if_present(object(), SimpleNamespace(), "nauvis", "player", row, bypass, placements, "foundation_branch_iron-plate_3", lambda _m: None)
+
+
+def test_crude_expansion_strips_electric_energy_interface():
+    from planners.infrastructure import strip_local_power
+    from planners.resource_layouts import generate_pumpjack_source
+
+    spots = [{"position": (10.5, 10.5), "direction": "south", "output": (11, 12)}]
+    raw = generate_pumpjack_source(spots, [(11, 12)])
+    raw_entities = {a["entity"] for ph in raw["phases"] for a in ph["actions"]}
+    assert "electric-energy-interface" in raw_entities
+
+    cleaned = strip_local_power(raw, remove_substations=False)
+    cleaned_entities = {a["entity"] for ph in cleaned["phases"] for a in ph["actions"]}
+    assert "electric-energy-interface" not in cleaned_entities
+    assert "pumpjack" in cleaned_entities
+    assert "substation" in cleaned_entities

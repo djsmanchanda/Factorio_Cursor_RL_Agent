@@ -226,6 +226,8 @@ class Settings:
     ops_exclude_steel_seed_drills: bool = False
     ops_shared_requester_loan_delivery: bool = False
     ops_steel_trunk_tail_feed: bool = False
+    ops_transitive_stocked_loan: bool = False
+    ops_trunk_head_underground_bypass: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False
