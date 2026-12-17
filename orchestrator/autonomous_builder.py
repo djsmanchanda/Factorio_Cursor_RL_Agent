@@ -14351,17 +14351,44 @@ def ensure_produced(
             # in this function can raise minimum_machines; a 1-machine PM cell
             # was being built as a 7-machine district.
             minimum_machines = min(minimum_machines, max(1, int(machine_cap)))
-        _build_assembled_stage(
-            client, bridge, surface, force, item, reference_point, emit, plan,
-            mall_provider, upgrade_bootstrap=upgrade_bootstrap,
-            stock_gate_target=stock_gate_target,
-            machine_count=max(1, int(minimum_machines)),
-            zero_provider=zero_provider,
-            **({"compact_project": compact_project} if compact_project is not None else {}),
-            **({"finite_target": stock_target} if own_loan_only and not dedicated_positions
-               and compact_project is not None and (config := active_session_config())
-               and config.funded_compact_seed else {}),
-        )
+        try:
+            _build_assembled_stage(
+                client, bridge, surface, force, item, reference_point, emit, plan,
+                mall_provider, upgrade_bootstrap=upgrade_bootstrap,
+                stock_gate_target=stock_gate_target,
+                machine_count=max(1, int(minimum_machines)),
+                zero_provider=zero_provider,
+                **({"compact_project": compact_project} if compact_project is not None else {}),
+                **({"finite_target": stock_target} if own_loan_only and not dedicated_positions
+                   and compact_project is not None and (config := active_session_config())
+                   and config.funded_compact_seed else {}),
+            )
+        except StuckError as error:
+            config = active_session_config()
+            if (
+                config is not None
+                and getattr(config, "pole_self_borrow_fallback", False)
+                and item == "medium-electric-pole"
+                and not upgrade_bootstrap
+                and not dedicated_positions
+                and error.code == "material_shortage"
+                and "medium-electric-pole" in str(error)
+                and _rationed_mall_batch(
+                    client, bridge, surface, force, item, max(1, stock_target),
+                    reference_point, emit, force_temporary=True, reuse_only=True,
+                )
+            ):
+                emit(
+                    f"  POLE SELF-BORROW FALLBACK (ops_pole_self_borrow_fallback): "
+                    f"borrowed an already-powered mall cell to craft {max(1, stock_target)} {item}"
+                )
+                raise ProductionPrerequisiteDeferred(
+                    f"{item} is being made via borrowed mall cell to break pole self-shortage",
+                    code="temporary_mall_batch",
+                    state="supply_wait",
+                    details={"item": item, "target": max(1, stock_target), "reason": "pole_self_shortage"},
+                ) from error
+            raise
         return None
     build_mining_stage(client, bridge, surface, force, item, reference_point, emit)
     return None
