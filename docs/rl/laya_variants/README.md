@@ -996,3 +996,15 @@ science and native MP4 completion under equal budgets, not the option count.
   borrows while a needed raw input is absent from the network (105 boiler and
   stone-furnace decisions on `stone: verified_exhaustion` in
   `C0-w3_c6_green_labs-s206152`).
+- `ops-steel-pole-self-borrow-fallback` against `ops-steel-seed-finite`: opt-in
+  Wave 4 lever (`ops_pole_self_borrow_fallback`) that falls back to borrowing an
+  already-powered mall cell when building `medium-electric-pole` fails with a
+  `material_shortage` referencing `medium-electric-pole` (breaking the circular
+  `power_bridge` self-deadlock seen 30× in `C0-w3_c6_green_labs-s206153` and
+  20× in `s99615`).
+- Staged diagnostic ladder bundles (`ops-steel-w2-c6-boot`,
+  `ops-steel-w2-green-labs`, `ops-steel-w2-full-scale`,
+  `ops-steel-w3-c6-green-labs`, `ops-steel-w3-full-scale`,
+  `ops-steel-w4-full-scale`): multi-flag diagnostic variants evaluated across
+  the 2026-12-17 8-hour Miniship improvement drive; non-adopting and not
+  single-factor causal proofs.
