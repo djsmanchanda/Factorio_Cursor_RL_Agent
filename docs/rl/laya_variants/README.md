@@ -981,3 +981,18 @@ science and native MP4 completion under equal budgets, not the option count.
   `ops_require_provider_logistic_before_retire` defers pioneer starter
   retirement when the replacement refinery's provider chest lacks logistic
   network coverage.
+- `ops-steel-roboport-hookup-siting`, `ops-steel-quota-aware-loan-borrow`, and
+  `ops-steel-exhausted-loan-restore` against `ops-steel-seed-finite`: opt-in
+  Wave 4 levers from `steel-40` and `laya-miniship-2126-drive-w3-24-20261217`.
+  `ops_roboport_hookup_siting` sites coverage roboports outside district
+  placement claims with a free terminal-pole ring, falls back once to the
+  unclaimed-tile site, and pre-stages port power with the 4×4 footprint
+  (219 `power_bridge_anchor_wait` rings in steel-40);
+  `ops_quota_aware_loan_borrow` lets permanent pipe conversion borrow only
+  donors its standing-quota guard converts and otherwise opens a standing pipe
+  cell (38 borrow-and-restore decisions on the sole transport-belt cell in
+  `C0-w3_full_scale-s206152`); `ops_exhausted_loan_restore` returns the donor
+  of an unstarted loan step on a verifiably absent raw input and refuses fresh
+  borrows while a needed raw input is absent from the network (105 boiler and
+  stone-furnace decisions on `stone: verified_exhaustion` in
+  `C0-w3_c6_green_labs-s206152`).

@@ -1634,6 +1634,55 @@ def advance_power_bridge(client, bridge, surface, force, position, emit) -> dict
     )
 
 
+def _district_claims(bridge: GameBridge, surface: str, force: str) -> dict[str, set[tuple[int, int]]]:
+    """Every planned district placement claim in this episode's scope, by recipe.
+
+    New bridge poles still require their complete footprints to clear these
+    claims; an unreadable ledger is a hard power-routing failure, not empty.
+    """
+    districts = getattr(bridge, "bootstrap_districts", None)
+    if not isinstance(districts, BootstrapDistrictLedger) or (
+        districts.episode_id, districts.surface, districts.force
+    ) != (bridge.episode_id, surface, force):
+        return {}
+    try:
+        return districts.planned_placement_tiles()
+    except (OSError, BootstrapLifecycleError) as error:
+        raise StuckError(
+            f"cannot read district placements for power routing: {error}",
+            code="power_district_reservations_unreadable",
+        ) from error
+
+
+def _district_claim_tiles(bridge: GameBridge, surface: str, force: str) -> set[tuple[int, int]]:
+    return set().union(*_district_claims(bridge, surface, force).values())
+
+
+def _roboport_hookup_site_ok(blocked: set[tuple[int, int]]) -> Callable[[Point], bool]:
+    """Pure-geometry siting check (lever ``roboport_hookup_siting``).
+
+    A planned 4x4 port must keep at least one terminal-pole site outside
+    ``blocked`` and its own footprint, or ``extend_power`` can never hook it up
+    (steel-40: 219 ``power_bridge_anchor_wait`` on ports sited inside district
+    claims). Live occupancy stays ``extend_power``'s check.
+    """
+    pole = "medium-electric-pole"
+    pole_size = int(POLE_SPECS[pole]["size"])
+    port_size = ENTITY_FOOTPRINTS["roboport"]
+    seen: dict[Point, bool] = {}
+
+    def site_ok(position: Point) -> bool:
+        if position not in seen:
+            port = footprint_tile_indices(position, port_size)
+            seen[position] = any(
+                footprint_tile_indices(spot, pole_size).isdisjoint(port)
+                for spot in hookup_pole_sites(position, port_size, blocked, pole)
+            )
+        return seen[position]
+
+    return site_ok
+
+
 def extend_power(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     near_position: Point, emit: Callable[[str], None], *,
@@ -1807,18 +1856,7 @@ def extend_power(
                 client, surface, corridor_min, corridor_max,
             )
     blocked |= (reserved_tiles or set()) | owned_lab_reservation_tiles(surface, force)
-    district_claims = {}
-    districts = getattr(bridge, "bootstrap_districts", None)
-    if isinstance(districts, BootstrapDistrictLedger) and (
-        districts.episode_id, districts.surface, districts.force
-    ) == (bridge.episode_id, surface, force):
-        try:
-            district_claims = districts.planned_placement_tiles()
-        except (OSError, BootstrapLifecycleError) as error:
-            raise StuckError(
-                f"cannot read district placements for power routing: {error}",
-                code="power_district_reservations_unreadable",
-            ) from error
+    district_claims = _district_claims(bridge, surface, force)
     district_tiles = set().union(*district_claims.values())
     hookup_blocked = blocked | district_tiles
     blocked -= {(math.floor(target_position[0]), math.floor(target_position[1]))}
@@ -2447,17 +2485,36 @@ def extend_roboport_coverage(
          f"{gap:.0f} tiles from {target_position} "
          f"({purpose} radius is {radius:.0f}) -- chaining roboports out")
     ideals = roboport_chain(nearest, target_position, radius)
-    try:
-        placed = clear_chain_positions(
-            client, surface, nearest, target_position, ideals,
-            service_radius=radius, service_square=square,
-            link_distance=_ROBOPORT_LINK_DISTANCE,
-            reserved_tiles=reserved_tiles,
-        )
-    except ValueError as error:
-        raise StuckError(
-            f"roboport chain cannot avoid existing infrastructure: {error}"
-        ) from error
+    config = active_session_config()
+    hookup_siting = bool(config and getattr(config, "roboport_hookup_siting", False))
+    placed = None
+    if hookup_siting:
+        # Site ports where extend_power can hook them up: outside district
+        # claims and with a free terminal-pole ring. One fallback below keeps
+        # today's placement reachable when no such corridor exists.
+        siting = set(reserved_tiles or ()) | _district_claim_tiles(bridge, surface, force)
+        try:
+            placed = clear_chain_positions(
+                client, surface, nearest, target_position, ideals,
+                service_radius=radius, service_square=square,
+                link_distance=_ROBOPORT_LINK_DISTANCE,
+                reserved_tiles=siting, site_ok=_roboport_hookup_site_ok(siting),
+            )
+        except ValueError as error:
+            emit(f"  ROBOPORT HOOKUP SITING (ops_roboport_hookup_siting): no claim-free site keeps "
+                 f"a hookup ring ({error}); siting on unreserved tiles only")
+    if placed is None:
+        try:
+            placed = clear_chain_positions(
+                client, surface, nearest, target_position, ideals,
+                service_radius=radius, service_square=square,
+                link_distance=_ROBOPORT_LINK_DISTANCE,
+                reserved_tiles=reserved_tiles,
+            )
+        except ValueError as error:
+            raise StuckError(
+                f"roboport chain cannot avoid existing infrastructure: {error}"
+            ) from error
     if not placed:
         raise StuckError(
             f"{target_position} is outside {purpose} coverage of the roboport at "
@@ -2496,7 +2553,8 @@ def extend_roboport_coverage(
                     config = active_session_config()
                     port_footprint = (
                         ENTITY_FOOTPRINTS["roboport"]
-                        if config and getattr(config, "prestaged_roboport_footprint", False)
+                        if config and (getattr(config, "prestaged_roboport_footprint", False)
+                                       or getattr(config, "roboport_hookup_siting", False))
                         else None
                     )
                     powered = extend_power(

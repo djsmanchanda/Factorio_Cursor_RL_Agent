@@ -8373,6 +8373,16 @@ def _steam_kit_finite_batch_enabled() -> bool:
     return bool(config is not None and getattr(config, "steam_kit_finite_batch", False))
 
 
+def _quota_aware_loan_borrow_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "quota_aware_loan_borrow", False))
+
+
+def _exhausted_loan_restore_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "exhausted_loan_restore", False))
+
+
 def _rationed_batch_item(item: str) -> bool:
     """Whether ``item`` may be made as a finite borrowed-cell batch."""
     return (
@@ -9909,13 +9919,20 @@ def _mall_promotion_host_surplus(
     host recipe must keep its BASELINE_MACHINES quota afterwards. The scoped
     recovery arm requires an observed donor count for this comparison.
     """
+    return _host_recipe_surplus(client, surface, force, loan.original_recipe)
+
+
+def _host_recipe_surplus(
+    client: RconClient, surface: str, force: str, original_recipe: str,
+) -> tuple[int, int]:
+    """``_mall_promotion_host_surplus`` for a host recipe before any loan is proposed."""
     host_count = 0
     if hasattr(client, "command"):
         scoped = _session_lever("loan_input_recovery")
         try:
             host_line = live_base.find_line(
-                client, surface, force, loan.original_recipe,
-                LINE_RECIPES.get(loan.original_recipe, {}).get("machine", "assembling-machine-1"),
+                client, surface, force, original_recipe,
+                LINE_RECIPES.get(original_recipe, {}).get("machine", "assembling-machine-1"),
                 **({"include_ghosts": False} if scoped else {}),
             )
             if host_line is not None:
@@ -9927,13 +9944,81 @@ def _mall_promotion_host_surplus(
             host_count = 0 if scoped else 99
     else:
         host_count = 99
-    baseline_needed = BASELINE_MACHINES.get(loan.original_recipe, 0)
+    baseline_needed = BASELINE_MACHINES.get(original_recipe, 0)
     if (
-        loan.original_recipe == "copper-cable"
+        original_recipe == "copper-cable"
         and _copper_cable_consumers_active(client, surface, force)
     ):
         baseline_needed = max(baseline_needed, 2)
     return host_count, baseline_needed
+
+
+def _pipe_donor_protected_minimum(original_recipe: str, baseline_needed: int) -> int:
+    """Standing machines a permanent-pipe donor keeps: its baseline quota, or one non-vacatable cell."""
+    return max(baseline_needed, 1 if original_recipe in _NON_VACATABLE_STANDING_CELLS else 0)
+
+
+def _pipe_conversion_donors(client: RconClient, surface: str, force: str) -> frozenset[str]:
+    """Donor recipes the permanent-pipe conversion may borrow.
+
+    Lever ``quota_aware_loan_borrow`` keeps borrow selection in parity with the
+    fulfilled-loan quota guard in ``_advance_bootstrap_loan``: a donor at or
+    below its protected standing minimum is restored the moment it is chosen,
+    so the same read-only borrow repeated every pass (w3-24 s206152: 38
+    decisions chose and restored the sole transport-belt cell while the pipe
+    rung never got a producer; w3-24 full_scale s206152). Lever off: every permanent donor, unchanged.
+    """
+    if not _quota_aware_loan_borrow_enabled():
+        return _PIPE_PERMANENT_DONORS
+    convertible = set()
+    for recipe in sorted(_PIPE_PERMANENT_DONORS):
+        if _pipe_donor_protected_minimum(recipe, BASELINE_MACHINES.get(recipe, 0)) == 0 and recipe != "copper-cable":
+            convertible.add(recipe)  # The guard never restores it; no survey needed.
+            continue
+        host_count, baseline_needed = _host_recipe_surplus(client, surface, force, recipe)
+        protected_min = _pipe_donor_protected_minimum(recipe, baseline_needed)
+        if protected_min == 0 or host_count > protected_min:  # The guard's exact complement.
+            convertible.add(recipe)
+    return frozenset(convertible)
+
+
+def _raw_inputs_exhausting_loan(loan: MallBootstrapLoan, error: ProductionPrerequisiteDeferred) -> list[str]:
+    """Raw inputs that leave a borrowed cell's unstarted step with nothing to craft.
+
+    Lever ``exhausted_loan_restore``. A raw resource has no catalog recipe, so
+    no mall cell or feeder can make it; when the readback verifies it is absent
+    (nothing reachable or incoming) and the step has made nothing, holding the
+    donor cell only blocks other loans (w3-24 c6_green_labs s206152: a boiler
+    loan held a cable cell for 105 decisions on ``stone: verified_exhaustion``).
+    """
+    if not _exhausted_loan_restore_enabled() or loan.proposed:
+        return []
+    details = error.details or {}
+    inputs = details.get("inputs") or {}
+    if (error.code not in {"mall_loan_input_unavailable", "rotating_mall_prerequisite_wait"}
+            or details.get("crafts_done") != 0 or details.get("group") != loan.live_group or not inputs):
+        return []
+    if any(item in LINE_RECIPES or row.get("reason") != "verified_exhaustion"
+           or row.get("reachable") or row.get("incoming") for item, row in inputs.items()):
+        return []
+    return sorted(inputs)
+
+
+def _absent_raw_loan_inputs(
+    client: RconClient, surface: str, force: str, target_item: str, target_count: int,
+) -> dict[str, int]:
+    """Raw inputs a fresh borrow for ``target_item`` would need that the network holds none of.
+
+    The external-shortage switch treats an uncatalogued raw item as produced
+    (``_production_started`` has no line to check), so a cell was borrowed for
+    stone-furnace while no stone ever reached the network.
+    """
+    actual, usable = _bootstrap_loan_stock(client, surface, force, target_item)
+    return {
+        shortage.item: shortage.count
+        for shortage in bootstrap_external_shortages(target_item, target_count, usable, actual)
+        if shortage.item not in LINE_RECIPES and int(actual.get(shortage.item, 0)) <= 0
+    }
 
 
 def _submit_bootstrap_loan(
@@ -9948,6 +10033,16 @@ def _submit_bootstrap_loan(
             reference_point=reference_point, release_when_met=release_when_met,
         )
     except ProductionPrerequisiteDeferred as error:
+        exhausted_raw = _raw_inputs_exhausting_loan(loan, error)
+        if exhausted_raw:
+            _restore_bootstrap_loan(
+                client, bridge, surface, force, loan, emit, reference_point=reference_point,
+                reason=(f"{loan.target_item} step {loan.current_recipe} has made nothing and needs raw "
+                        f"{', '.join(exhausted_raw)} the network verifiably lacks"),
+            )
+            error.details["donor_restored"] = True
+            error.details["raw_inputs_exhausted"] = exhausted_raw
+            raise
         native = (error.details.get("inputs") or {}).get(loan.original_recipe, {})
         legacy_locked = (not _session_lever("loan_input_recovery") and native.get("sourceable") == 0
                          and native.get("reason") == "stock_outside_owner_scope")
@@ -10330,10 +10425,7 @@ def _advance_bootstrap_loan(
             host_count, baseline_needed = _mall_promotion_host_surplus(
                 client, surface, force, loan,
             )
-            protected_min = max(
-                baseline_needed,
-                1 if loan.original_recipe in _NON_VACATABLE_STANDING_CELLS else 0,
-            )
+            protected_min = _pipe_donor_protected_minimum(loan.original_recipe, baseline_needed)
             if protected_min > 0 and host_count <= protected_min:
                 _restore_bootstrap_loan(
                     client, bridge, surface, force, loan, emit,
@@ -11790,6 +11882,17 @@ def _start_bootstrap_loan(
             return _submit_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
+            )
+    if _exhausted_loan_restore_enabled() and hasattr(client, "command"):
+        absent = _absent_raw_loan_inputs(client, surface, force, target_item, target_count)
+        if absent:
+            emit(f"  LOAN RAW INPUT GATE (ops_exhausted_loan_restore): {target_item} needs raw "
+                 + ", ".join(f"{name}={count}" for name, count in sorted(absent.items()))
+                 + " that the logistics network does not hold; no mall cell is borrowed")
+            raise ProductionPrerequisiteDeferred(
+                f"{target_item} needs raw {', '.join(sorted(absent))} that the logistics network does not hold",
+                code="loan_raw_input_unavailable", state="supply_wait",
+                details={"target": target_item, "required": target_count, "raw_inputs": dict(sorted(absent.items()))},
             )
     selected_outlet = {}
     borrowed = _borrow_free_mall_cell(
@@ -14054,15 +14157,23 @@ def ensure_produced(
         ) is None
     ):
         target = max(stock_target, _CHEMICAL_BATCH_TARGETS["pipe"])
+        pipe_donors = _pipe_conversion_donors(client, surface, force)
         remedy = _start_bootstrap_loan(
             client, bridge, surface, force, item, target,
             reference_point, emit,
             spare_target_count=target,
-            allowed_original_recipes=_PIPE_PERMANENT_DONORS,
+            allowed_original_recipes=pipe_donors,
             allow_shared_provider=True,
             require_stocked_original=True,
-        )
-        if remedy is None:
+        ) if pipe_donors else None
+        if remedy is not None:
+            raise ProductionPrerequisiteDeferred(
+                remedy,
+                code="pipe_permanent_slot_conversion",
+                state="constructing",
+                details={"target_stock": target},
+            )
+        if not _quota_aware_loan_borrow_enabled():
             stock = live_base.available_items(client, surface, force)
             raise StuckError(
                 "permanent pipe mall needs one stocked demand slot to convert, "
@@ -14071,19 +14182,18 @@ def ensure_produced(
                 classification="intended_difficulty",
                 state="supply_wait",
                 details={
-                    "eligible_recipes": sorted(_PIPE_PERMANENT_DONORS),
+                    "eligible_recipes": sorted(pipe_donors),
                     "stocked_eligible_recipes": sorted(
-                        recipe for recipe in _PIPE_PERMANENT_DONORS
+                        recipe for recipe in pipe_donors
                         if stock.get(recipe, 0) > 0
                     ),
                 },
             )
-        raise ProductionPrerequisiteDeferred(
-            remedy,
-            code="pipe_permanent_slot_conversion",
-            state="constructing",
-            details={"target_stock": target},
-        )
+        # No donor the quota guard would convert: the pipe rung needs a real
+        # producer, so open the standing pipe cell every other item gets once
+        # advanced circuits release independent cells.
+        emit("  PIPE DONOR PARITY (ops_quota_aware_loan_borrow): no borrowable pipe donor is above its "
+             "protected standing quota; opening a standing pipe cell instead of converting one")
     if (
         item == "automation-science-pack"
         and not _metal_starter_transition_complete(client, surface, force)
