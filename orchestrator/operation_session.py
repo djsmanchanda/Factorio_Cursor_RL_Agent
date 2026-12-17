@@ -380,6 +380,8 @@ class DeterministicSession:
     exclude_steel_seed_drills_enabled = False
     shared_requester_loan_delivery_enabled = False
     steel_trunk_tail_feed_enabled = False
+    transitive_stocked_loan_enabled = False
+    trunk_head_underground_bypass_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

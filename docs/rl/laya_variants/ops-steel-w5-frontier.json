@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-steel-w5-frontier",
-  "description": "Wave 5 full frontier bundle: ops-steel-w5-blue-purple + ops_exclude_steel_seed_drills + ops_shared_requester_loan_delivery + ops_steel_trunk_tail_feed.",
+  "description": "Wave 5 full frontier bundle: ops-steel-w5-blue-purple + ops_exclude_steel_seed_drills + ops_shared_requester_loan_delivery + ops_steel_trunk_tail_feed + ops_transitive_stocked_loan + ops_trunk_head_underground_bypass.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,
@@ -62,6 +62,8 @@
     "ops_propagated_science_demand": true,
     "ops_exclude_steel_seed_drills": true,
     "ops_shared_requester_loan_delivery": true,
-    "ops_steel_trunk_tail_feed": true
+    "ops_steel_trunk_tail_feed": true,
+    "ops_transitive_stocked_loan": true,
+    "ops_trunk_head_underground_bypass": true
   }
 }

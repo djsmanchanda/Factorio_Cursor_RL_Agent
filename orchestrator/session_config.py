@@ -111,6 +111,8 @@ class OperationSessionConfig:
     exclude_steel_seed_drills: bool = False
     shared_requester_loan_delivery: bool = False
     steel_trunk_tail_feed: bool = False
+    transitive_stocked_loan: bool = False
+    trunk_head_underground_bypass: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False
