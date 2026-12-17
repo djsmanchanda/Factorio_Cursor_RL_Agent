@@ -2,6 +2,30 @@
 
 # Laya current evidence index
 
+## 2026-12-17 09:00 IST — 8-hour progression drive closed on Miniship (Waves 1–4)
+
+Four sequential frozen 2.1.26 disposable cohorts ran on Miniship (`01:17–08:55 IST`) over the exact copied C0 source (`347eba65...`) and three-mod snapshot from `laya-miniship-2126-steel-40-20261215`:
+
+| Wave / Cohort | Revision | Planned / Run / Cancel | Cleanup / Receipt | Best Arm (All / Unseen Eval) | Matched Control (All / Eval) |
+|---|---|---:|---|---|---|
+| Baseline `steel-40-20261215` | `cfdc2b9c` | 40 / 40 / 0 | 0 issues | `finite` (`n=10`/9): C4 `7/10` (`6/9`), C6 `2/10` (`1/9`), red `4`, grn `1`, labs `0` | `control` (`n=10`/9): C4 `3/10` (`2/9`), C6 `0/10` (`0/9`), labs `0` |
+| Wave 1 `drive-w1-50-20261217` | `32875dc0` | 50 / 19 / 31 | 0 issues | `lab_site` (`n=4`): `1` lab + `90` red (`s206159`); `upstream` (`n=4`): C6 `2/4` | `control` (`n=4`): C4 `3/4`, C6 `2/4`, labs `0` |
+| Wave 2 `drive-w2-24-20261217` | `859b67ec` | 24 / 24 / 0 | 0 issues, receipt valid | **`w2_c6_boot`** (`n=6`/5): **C4 `6/6` (`5/5`), C6 `5/6` (`4/5`), red `4/6`**, labs `0`, typed faults `23` | `control` (`n=6`/5): C4 `2/6` (`1/5`), C6 `1/6` (`0/5`), red `2`, grn `1` (`s99615`), labs `0`, faults `92` |
+| Wave 3 `drive-w3-24-20261217` | `06bcf762` | 24 / 24 / 0 | 0 issues, receipt valid | **`w3_full_scale`** (`n=8`/7): **C4 `6/8` (`6/7`), C6 `3/8` (`3/7`), red `4/8` (`362` total), labs `3/8` (`2/7` eval: `132`, `115`, `99` red)** | `control` (`n=8`/7): C4 `3/8` (`2/7`), C6 `2/8` (`1/7`), red `3/8`, labs `1/8` (`s206151`) |
+| Wave 4 `drive-w4-10-20261217` | `5720b6e0` | 10 / 4 / 6 | 0 issues | **`w4_full_scale`** (`n=2`/1): `s99615` strict **C2/C4/C6/C6a + `1` lab + `139` red** (matched-tick beat control C6 `1 vs 0`, labs `1 vs 0`); `s206152` stalled on `request_ownership_unverified` | `control` (`n=2`/1): C4 `2/2` (`1/1`), C6 `1/2` (`1/1`), red `2/2` (`16` each), labs `0/2` (`3×`/`4× dedicated_belt_route_wait`) |
+
+Across all 71 executed jobs (49.1 mean effective UPS / `~295` measured UPS at `6×`), native pack consumption and MP4 units remained `0`. Multi-flag rungs are diagnostic only (no automatic adoption or single-flag causal claim). Key verified fixes landed on `design/mod-redesign` through `5720b6e0`:
+- Pre-C4 & C6 boot (`c8c4944f`, `90302d3f`): `ops_c6_consumer_preserve`, `ops_science_source_retry` matcher/retention fix, `ops_trunk_science_draw`, `ops_power_bridge_tail_restock`, `ops_ppc_ladder_reserve`, `ops_stocked_ingredient_loan`, `ops_steam_kit_finite_batch`, `ops_prestaged_roboport_footprint`, `ops_belt_upgrade_on_saturation`.
+- Lab & mall safety (`44075bd0`, `62ecdd9d`): `ops_lab_relocate_only` (decoupled uncommitted lab relocation from `ops_lab_site_recovery`'s iron-refinery displacement regression, eliminating `research_lab_collision_wait` and `dedicated_belt_route_wait` across all Wave 3/4 treatment runs), `ops_protect_uncommissioned_mall`, `ops_require_provider_logistic_before_retire`.
+- Wave 4 siting & loan guards (`a1720ee9`, `5720b6e0`): `ops_roboport_hookup_siting`, `ops_quota_aware_loan_borrow`, `ops_exhausted_loan_restore`, `ops_pole_self_borrow_fallback` — eliminated `pipe_permanent_slot_conversion` (`38× → 0`), `stone: verified_exhaustion` loan hostage (`105× → 0`), and `medium-electric-pole` power-bridge self-deadlock (`20–30× → 0`) on matched Wave 4 seeds.
+
+Remaining active frontier before green/blue/purple science + lab consumption + MP4:
+1. `steel-plate` promotion collision (`steel_district: footprint blocked`) starving post-lab green science (`w3_full_scale-s206153`).
+2. `foundation_trunk_site_wait` (`foundation_branch_iron-plate_3: blocked plate trunk placement`, `w3_full_scale-s206155`) and `copper-plate` foundation `needs_extend` (`w4_full_scale-s99615`).
+3. `bootstrap_lifecycle_conflict: iron-plate transport source moved` (`w2_full_scale-s206152`, `w3_c6_green_labs-s206155`, `w3_full_scale-s206159`).
+4. `pipe loan: iron-plate: request_ownership_unverified` (`w4_full_scale-s206152`).
+5. No live lab consumption yet because MP4 requires all 4 packs (red + green + blue + purple) simultaneously.
+
 ## 2026-12-15 03:56 IST — Steel comparison closed on Miniship
 
 The 40 jobs in `laya-miniship-2126-steel-40-20261215` at `cfdc2b9c`
