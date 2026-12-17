@@ -155,11 +155,14 @@ def _verify_row(state, row):
         rate = entry["rate"]
         gap = entry.get("trunk_gap", 0)
         head_ug = entry.get("head_underground", False)
+        tunnel = entry.get("outlet_tunnel")
         if (not isinstance(consumer, str) or not consumer or
                 type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0 or
                 type(gap) is not int or (gap != 0 and not 2 <= gap <= UNDERGROUND_REACH[row["belt_type"]] + 1) or
                 type(head_ug) is not bool or (head_ug and gap == 0) or
-                {k: v for k, v in entry.items() if k != "rate"} != next_shared_consumer_port(
+                (tunnel is not None and (type(tunnel) is not int
+                                         or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
+                {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
                     expected, trunk_gap=gap, head_underground=head_ug)):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
@@ -334,7 +337,8 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
             tile == (x, y) and heading != "east"
             for tile, heading in belt_discharges(occupancy.occupants)
         )
-        if head_sig.get("name") == belt and head_sig.get("direction") == "east" and not foreign_into_head:
+        # entity_signatures_at reports native integer directions (east=4); compare through the template matcher.
+        if _matches_signature({"entity": belt, "direction": "east"}, head_sig) and not foreign_into_head:
             blocked_head = blocked - {(x, y)}
             max_gap = min(reach, UNDERGROUND_REACH[belt] + 1)
             for gap in range(2, max_gap + 1):
@@ -359,10 +363,10 @@ def _retire_head_belt_if_present(client, bridge, surface, force, row, port, plac
     """Remove the owned terminal belt at entrance_pos before installing a head_underground bypass."""
     if not port.get("head_underground"):
         return
-    entrance_pos = _position(placements[-2])
+    entrance_pos = _position(placements[-3] if port.get("outlet_tunnel") else placements[-2])
     heading = port["trunk_continuation"][2]
     sig = live_base.entity_signatures_at(client, surface, force, [entrance_pos]).get(entrance_pos, {})
-    if sig.get("name") == row["belt_type"] and sig.get("direction") == heading:
+    if _matches_signature({"entity": row["belt_type"], "direction": heading}, sig):
         remove = [{
             "action_type": "remove_entity",
             "entity": row["belt_type"],
@@ -375,6 +379,89 @@ def _retire_head_belt_if_present(client, bridge, surface, force, row, port, plac
             f"{owner} awaits construction", code="science_source_construction",
             state="constructing", classification="intended_difficulty", details={"owner": owner},
         )
+
+
+def _outlet_tunnel_reach(client, bridge, surface, force, row, entry):
+    """Shortest straight outlet tunnel past a foreign approach occupant, or None when none is needed or fits."""
+    from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
+    from planners.belt_bridge import _underground_action
+
+    belt = row["belt_type"]
+    underground = belt.replace("transport-belt", "underground-belt")
+    px, py, heading = entry["port"]
+    dx, dy = DIRECTION_VECTORS[heading]
+    reach = min(live_base.belt_underground_reach(client, underground), UNDERGROUND_REACH[belt])
+    x, y = math.floor(px), math.floor(py)
+    occupancy = live_base.transport_occupancy_snapshot(
+        client, surface, (x - reach - 2, y - reach - 2), (x + reach + 3, y + reach + 3),
+    ).occupancy
+    occupied = {tile for o in occupancy.occupants for tile in o.tiles}
+    if (x + dx, y + dy) not in occupied:
+        return None
+    # The exit and the consumer route's first tile need clear, unreserved ground and no foreign inflow.
+    blocked = (occupied | _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+               | reserved_branch_tiles(bridge, surface, force))
+    blocked.update(tile for tile, _heading in belt_discharges(occupancy.occupants))
+    entrance = UndergroundEndpoint((x, y), underground, heading, "input")
+    for distance in range(2, reach + 1):
+        exit_tile = (x + distance * dx, y + distance * dy)
+        if {exit_tile, (exit_tile[0] + dx, exit_tile[1] + dy)} & blocked:
+            continue
+        exit_ = UndergroundEndpoint(exit_tile, underground, heading, "output")
+        if (not occupancy.underground_pairing_conflicts((entrance, exit_), {entrance.tile: exit_.tile}, reach=reach)
+                and _placeable(client, [_underground_action(exit_tile, belt, heading, "output")])):
+            return distance
+    return None
+
+
+def outlet_route_source(client, bridge, surface, force, item, port, *, convert=False, emit=print):
+    """Where a consumer route starts behind an owned trunk outlet: the outlet, or its tunnel exit.
+
+    With ``ops_trunk_outlet_source_interface`` and ``convert``, an outlet whose approach tile
+    carries a foreign entity is rebuilt as an underground pair under it. The installed outlet belt
+    otherwise discharges into that entity and the consumer route has no legal first tile.
+    """
+    config = active_session_config()
+    if not (config and config.trunk_outlet_source_interface):
+        return port
+    if not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None):
+        return port
+    path = _path(bridge, surface, force)
+    if not path.exists():
+        return port
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = _load(path, bridge.episode_id)
+        row = rows.get(item)
+        match = next(((index, entry) for index, (_key, entry) in enumerate(_ordered_ports(row))
+                      if list(entry["port"]) == list(port)), None) if row else None
+        if match is None:
+            return port
+        index, entry = match
+        px, py, heading = entry["port"]
+        dx, dy = DIRECTION_VECTORS[heading]
+        if distance := entry.get("outlet_tunnel"):
+            return [px + distance * dx, py + distance * dy, heading]
+        if not convert:
+            return port
+        distance = _outlet_tunnel_reach(client, bridge, surface, force, row, entry)
+        if distance is None:
+            return port
+        entry["outlet_tunnel"] = distance
+        _save(path, bridge.episode_id, surface, force, rows)
+        owner = f"foundation_branch_{item}_{index}"
+        emit(f"  TRUNK OUTLET TUNNEL (ops_trunk_outlet_source_interface): {owner} outlet at ({px}, {py}) "
+             f"tunnels {distance} tiles {heading} under a foreign approach occupant")
+        sig = live_base.entity_signatures_at(client, surface, force, [(px, py)]).get((px, py), {})
+        if _matches_signature({"entity": row["belt_type"], "direction": heading}, sig):
+            remove = [{"action_type": "remove_entity", "entity": row["belt_type"],
+                       "position": {"x": px, "y": py}, "direction": heading}]
+            _submit(client, bridge, surface, _plan(surface, force, f"{owner}_retire_outlet", remove),
+                    f"{owner}_retire_outlet", emit, require_funded=False, max_retries=0)
+    # The next endpoint pass installs the tunnel and verifies its flow before any consumer routes from it.
+    raise WorkStateSignal(f"{owner} outlet tunnel awaits construction", code="science_source_construction",
+                          state="constructing", classification="intended_difficulty",
+                          details={"owner": owner, "outlet_tunnel": distance, "port": list(entry["port"])})
 
 
 def _growth_on_spine(client, surface, force, district, state, spine):
@@ -644,7 +731,11 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             installed = _install(client, bridge, surface, force, owner, placements, emit, build=build)
         if not installed:
             return None
-        splitter, continuation, next_head, outlet, *approach = map(_position, placements)
+        tunnel_exit = _position(placements[-1]) if port.get("outlet_tunnel") else None
+        body = placements[:-1] if tunnel_exit is not None else placements
+        splitter, continuation, next_head, outlet, *approach = map(_position, body)
+        if tunnel_exit is not None:
+            edges.append((outlet, tunnel_exit))
         if next_head_ug:
             branch_path = [trunk_head, *approach, splitter, continuation]
             edges.extend(zip(branch_path, branch_path[1:]))

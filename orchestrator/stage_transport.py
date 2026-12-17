@@ -1837,6 +1837,14 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
         for offset, role in ((input_offset, "input"), (3, "output")):
             tile = (math.floor(x - offset * dx), math.floor(y - offset * dy))
             placements.append(_underground_action(tile, belt, heading, role))
+    if reach := entry.get("outlet_tunnel"):
+        from planners.belt_bridge import _underground_action
+
+        # The outlet tunnels under a foreign entity on its approach; the exit stays last.
+        ox, oy = DIRECTION_VECTORS[direction]
+        placements[3] = _underground_action((math.floor(px), math.floor(py)), belt, direction, "input")
+        placements.append(_underground_action(
+            (math.floor(px + reach * ox), math.floor(py + reach * oy)), belt, direction, "output"))
     return placements
 
 

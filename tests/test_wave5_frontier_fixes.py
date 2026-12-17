@@ -420,7 +420,7 @@ def test_trunk_head_underground_bypass_jumps_adjacent_belt(monkeypatch):
     occ = RouteOccupancy(occupants)
 
     monkeypatch.setattr(live_base, "entity_signatures_at", lambda _c, _s, _f, positions: {
-        p: ({"name": "transport-belt", "direction": "east"} if p == head else {"name": "NONE"})
+        p: ({"name": "transport-belt", "direction": 4} if p == head else {"name": "NONE"})  # native east
         for p in positions
     })
     monkeypatch.setattr(live_base, "belt_underground_reach", lambda _c, _b: 5)

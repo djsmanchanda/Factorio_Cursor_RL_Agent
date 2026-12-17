@@ -6388,7 +6388,8 @@ def _plan_steel_district(client, surface, force, reference_point, reserved, stee
         plans = []
         for feed, phases, source, route_kwargs in feeds:
             feed_name = feed.get("feed", "splitter")
-            feed_key = tuple(feed.items())
+            # A trunk_port feed carries a JSON list; key on a hashable copy, keep `site` JSON-shaped.
+            feed_key = tuple((k, tuple(v) if isinstance(v, list) else v) for k, v in feed.items())
             for label, radius, (ox, oy) in origins:
                 site = {**feed, "origin": [ox, oy]}
                 key = (feed_key, ox, oy)

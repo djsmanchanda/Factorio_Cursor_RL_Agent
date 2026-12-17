@@ -1057,3 +1057,23 @@ science and native MP4 completion under equal budgets, not the option count.
   belt-only dedicated science `plastic-bar` plant prevented the logistics-network
   oil cell from being built and starved `advanced-circuit` on
   `plastic-bar: verified_exhaustion`).
+- `ops-steel-trunk-outlet-source-interface` and
+  `ops-steel-suppress-raw-input-loan-retry` against `ops-steel-seed-finite`
+  (plus diagnostic bundle `ops-steel-w6-frontier` = `ops-steel-w5-frontier` +
+  both): opt-in Wave 6 levers from the `drive2-w5-12` journals.
+  `ops_trunk_outlet_source_interface` rebuilds an owned plate-trunk outlet as
+  an underground pair when its approach tile carries a foreign entity, and
+  starts the dedicated row's route after the tunnel exit. In `s206153` the
+  `iron-gear-wheel` outlet at (18.5, -21.5) was installed facing a pre-existing
+  westbound `bridge_advanced-circuit_to_productivity-module` belt: it side-loaded
+  plate into that belt and gave red science no legal source tile. Only a row's
+  first packet converts; the trunk identity and science manifest stay unchanged.
+  `ops_suppress_raw_input_loan_retry` sets `unchanged_failure` on an option
+  whose last refusal was `loan_raw_input_unavailable` while every named raw
+  input is still absent from network stock. In `s206159`, 32 boiler or
+  stone-furnace refusals on raw `stone` were each retried at full weight. The
+  option stays explorable. Wave 6 also fixes two Wave 5 levers in place: the
+  `ops_steel_trunk_tail_feed` site key (12× `unhashable type: 'list'` in
+  `s206152`), and the `ops_trunk_head_underground_bypass` head check, which read
+  native integer directions as the string `"east"` and never fired live
+  (49× `foundation_branch_iron-plate_3` in `s99615`).

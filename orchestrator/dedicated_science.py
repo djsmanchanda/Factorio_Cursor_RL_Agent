@@ -15,7 +15,7 @@ from orchestrator import live_base
 from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
 from orchestrator.construction_coverage import _submit, assert_affordable, extend_power
 from orchestrator.foundation_capacity import BELT_RATES
-from orchestrator.foundation_plate_trunks import reserved_branch_tiles
+from orchestrator.foundation_plate_trunks import outlet_route_source, reserved_branch_tiles
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
@@ -2175,6 +2175,12 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                            else {}),
                         **({"demand_rate": part_rate} if use_trunks else {}),
                     )
+                    if use_trunks:
+                        # Opt-in: a trunk outlet facing a foreign occupant serves this row from its tunnel exit.
+                        pos = outlet_route_source(
+                            session.client, session.bridge, SURFACE, FORCE, part, pos,
+                            convert=record["rows"].get(product) is None, emit=session.emit,
+                        )
                 else:
                     if part not in inputs:
                         _wait("dedicated_science_unsupported", part, "planned")

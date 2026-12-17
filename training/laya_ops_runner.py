@@ -299,7 +299,18 @@ def _same_mall_cap(receipt, slots, tick):
     )
 
 
-def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None, *, mall_slots=None):
+def _raw_loan_inputs_still_absent(receipt, stock):
+    """The loan gate refused a borrow for raw inputs the network held none of; it still holds none."""
+    raw = (receipt.get("details") or {}).get("raw_inputs")
+    return (
+        receipt.get("code") == "loan_raw_input_unavailable" and not receipt.get("ok")
+        and isinstance(raw, dict) and bool(raw)
+        and all(int(stock.get(item, 0)) <= 0 for item in raw)
+    )
+
+
+def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None, *, mall_slots=None,
+                           raw_input_retry=False):
     latest, exact, district_streaks, by_option = {}, {}, {}, {}
     last_progress = -1
     for index, result in enumerate(results):
@@ -341,6 +352,9 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
                 and _same_mall_cap(previous, mall_slots, tick)):
             # Keep loans, other targets and the original option available to exploration.
             features.update(mall_cap_unchanged=True, unchanged_failure=True)
+        if raw_input_retry and latest[key] is previous and _raw_loan_inputs_still_absent(previous, stock):
+            # Re-borrowing cannot succeed until the named raw input reaches the network; keep it explorable.
+            features.update(raw_input_unchanged=True, unchanged_failure=True)
         if key[0] == "extend" and not previous.get("ok") and previous.get("code") == "refinery_trunk_cutover_unroutable":
             target = (previous.get("details") or {}).get("target_furnaces")
             if target is not None and target == features.get("refinery_growth_target"):
@@ -3003,6 +3017,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.transitive_stocked_loan_enabled = settings.ops_transitive_stocked_loan
     session.trunk_head_underground_bypass_enabled = settings.ops_trunk_head_underground_bypass
     session.exclude_science_feedstock_chemical_enabled = settings.ops_exclude_science_feedstock_chemical
+    session.trunk_outlet_source_interface_enabled = settings.ops_trunk_outlet_source_interface
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3119,6 +3134,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_transitive_stocked_loan", settings.ops_transitive_stocked_loan),
             ("ops_trunk_head_underground_bypass", settings.ops_trunk_head_underground_bypass),
             ("ops_exclude_science_feedstock_chemical", settings.ops_exclude_science_feedstock_chemical),
+            ("ops_trunk_outlet_source_interface", settings.ops_trunk_outlet_source_interface),
+            ("ops_suppress_raw_input_loan_retry", settings.ops_suppress_raw_input_loan_retry),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
@@ -3613,7 +3630,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         observe_site = getattr(session, "blocked_site_revision", None)
         projects = economics.get("projects") or {}
         apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site,
-                               mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None)
+                               mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None,
+                               raw_input_retry=settings.ops_suppress_raw_input_loan_retry)
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         if settings.ops_science_source_retry and science_active:
