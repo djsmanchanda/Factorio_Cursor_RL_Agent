@@ -1048,3 +1048,12 @@ science and native MP4 completion under equal budgets, not the option count.
   underground-belt entrance to jump perpendicular obstructions immediately
   adjacent to `trunk_head` (fixing 17× `foundation_branch_iron-plate_3: blocked
   plate trunk placement` over `feed_iron-plate` in `C0-w3_full_scale-s206155`).
+- `ops-steel-exclude-science-feedstock-chemical` against `ops-steel-seed-finite`
+  (also bundled in `ops-steel-w5-frontier`): opt-in Wave 5C isolation lever
+  (`ops_exclude_science_feedstock_chemical`) excluding dispatched
+  `science_feedstocks` chemical plants (`plastic-bar`, `sulfur`, `sulfuric-acid`)
+  from `stage_chemical` oil-cell checks and `autonomous_builder` chemical-ladder
+  capability queries (fixing the `C0-w3_full_scale-s99615` deadlock where a
+  belt-only dedicated science `plastic-bar` plant prevented the logistics-network
+  oil cell from being built and starved `advanced-circuit` on
+  `plastic-bar: verified_exhaustion`).

@@ -2285,6 +2285,34 @@ def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:
     return tuple(sorted(positions))
 
 
+def owned_chemical_machine_positions(bridge, surface, force, recipe) -> tuple[Point, ...]:
+    """Return (x, y) tuples for all dispatched science-feedstock chemical plants crafting ``recipe``."""
+    episode, path = _identity(bridge, surface, force)
+    data = _load(path, episode)
+    positions: set[Point] = set()
+    for entry in data['sources'].values():
+        if entry.get('dispatch_started') is False:
+            continue
+        manifests = [
+            entry['manifest'],
+            *(rep for rep in entry.get('replacements', ()) if rep.get('dispatch_started') is not False),
+        ]
+        for manifest in manifests:
+            plan = manifest.get('plan') or {}
+            for phase in plan.get('phases') or ():
+                for action in phase.get('actions') or ():
+                    if (
+                        action.get('entity') == 'chemical-plant'
+                        and action.get('recipe') == recipe
+                        and isinstance(action.get('position'), dict)
+                        and 'x' in action['position']
+                        and 'y' in action['position']
+                    ):
+                        pos = action['position']
+                        positions.add((float(pos['x']), float(pos['y'])))
+    return tuple(sorted(positions))
+
+
 def ensure_science_feedstock(client, bridge, surface, force, item, reference_point, emit=print, *, source_key=None,
                              shared=False, demand_rate=None) -> Endpoint:
     """Advance funded construction and hand out only a recursively verified physical source.

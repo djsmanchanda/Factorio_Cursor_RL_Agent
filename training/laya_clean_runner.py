@@ -228,6 +228,7 @@ class Settings:
     ops_steel_trunk_tail_feed: bool = False
     ops_transitive_stocked_loan: bool = False
     ops_trunk_head_underground_bypass: bool = False
+    ops_exclude_science_feedstock_chemical: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

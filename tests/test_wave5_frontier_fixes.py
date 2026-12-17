@@ -281,6 +281,7 @@ def test_wave5_frontier_settings_and_variant_jsons():
     assert defaults.ops_steel_trunk_tail_feed is False
     assert defaults.ops_transitive_stocked_loan is False
     assert defaults.ops_trunk_head_underground_bypass is False
+    assert defaults.ops_exclude_science_feedstock_chemical is False
 
     cfg = OperationSessionConfig()
     assert cfg.exclude_steel_seed_drills is False
@@ -288,12 +289,14 @@ def test_wave5_frontier_settings_and_variant_jsons():
     assert cfg.steel_trunk_tail_feed is False
     assert cfg.transitive_stocked_loan is False
     assert cfg.trunk_head_underground_bypass is False
+    assert cfg.exclude_science_feedstock_chemical is False
 
     assert DeterministicSession.exclude_steel_seed_drills_enabled is False
     assert DeterministicSession.shared_requester_loan_delivery_enabled is False
     assert DeterministicSession.steel_trunk_tail_feed_enabled is False
     assert DeterministicSession.transitive_stocked_loan_enabled is False
     assert DeterministicSession.trunk_head_underground_bypass_enabled is False
+    assert DeterministicSession.exclude_science_feedstock_chemical_enabled is False
 
     base = json.loads((ROOT / "docs/rl/laya_variants/ops-steel-seed-finite.json").read_text())
     for fname, flag in [
@@ -302,6 +305,7 @@ def test_wave5_frontier_settings_and_variant_jsons():
         ("ops-steel-steel-trunk-tail-feed.json", "ops_steel_trunk_tail_feed"),
         ("ops-steel-transitive-stocked-loan.json", "ops_transitive_stocked_loan"),
         ("ops-steel-trunk-head-underground-bypass.json", "ops_trunk_head_underground_bypass"),
+        ("ops-steel-exclude-science-feedstock-chemical.json", "ops_exclude_science_feedstock_chemical"),
     ]:
         data = json.loads((ROOT / "docs/rl/laya_variants" / fname).read_text())
         assert data["variant_id"] == fname.removesuffix(".json")
@@ -319,6 +323,7 @@ def test_wave5_frontier_settings_and_variant_jsons():
         "ops_steel_trunk_tail_feed": True,
         "ops_transitive_stocked_loan": True,
         "ops_trunk_head_underground_bypass": True,
+        "ops_exclude_science_feedstock_chemical": True,
     }
 
 
@@ -478,3 +483,77 @@ def test_crude_expansion_strips_electric_energy_interface():
     assert "electric-energy-interface" not in cleaned_entities
     assert "pumpjack" in cleaned_entities
     assert "substation" in cleaned_entities
+
+
+def test_exclude_science_feedstock_chemical_isolates_oil_cell_and_ladder(tmp_path, monkeypatch):
+    from orchestrator import science_feedstocks, stage_chemical
+    from orchestrator.session_config import use_session_bridge
+
+    bridge = SimpleNamespace(episode_id="ep-chem", script_output=tmp_path)
+    sf_dir = tmp_path / "science-feedstocks" / "ep-chem"
+    sf_dir.mkdir(parents=True)
+    # Exact s99615 dedicated science plastic-bar plant at (24.5, -53.5).
+    (sf_dir / "nauvis-player.json").write_text(json.dumps({
+        "version": 1,
+        "episode_id": "ep-chem",
+        "surface": "nauvis",
+        "force": "player",
+        "sources": {
+            '["plastic-bar","advanced-circuit"]': {
+                "dispatch_started": True,
+                "manifest": {
+                    "item": "plastic-bar",
+                    "consumer": "advanced-circuit",
+                    "centre": [24.5, -53.5],
+                    "direction": "north",
+                    "endpoint": [24.5, -56.5, "north"],
+                    "dependencies": {},
+                    "plan": {
+                        "surface": "nauvis",
+                        "force": "player",
+                        "phases": [{
+                            "name": "plastic_science",
+                            "actions": [{
+                                "action_type": "place_ghost",
+                                "entity": "chemical-plant",
+                                "recipe": "plastic-bar",
+                                "direction": "north",
+                                "position": {"x": 24.5, "y": -53.5},
+                            }],
+                        }],
+                    },
+                },
+            },
+        },
+    }))
+    monkeypatch.setattr(science_feedstocks, "_load", lambda path, _ep: json.loads(path.read_text()))
+
+    assert science_feedstocks.owned_chemical_machine_positions(bridge, "nauvis", "player", "plastic-bar") == ((24.5, -53.5),)
+    assert science_feedstocks.owned_chemical_machine_positions(bridge, "nauvis", "player", "sulfur") == ()
+
+    # Fake find_line that returns the science plastic plant unless excluded.
+    def _fake_find_line(_c, _s, _f, recipe, machine, *, exclude_positions=frozenset(), **_kw):
+        if recipe != "plastic-bar" or machine != "chemical-plant":
+            return None
+        if (24.5, -53.5) in exclude_positions:
+            return None
+        return SimpleNamespace(
+            recipe="plastic-bar", machine_positions=((24.5, -53.5),),
+            machine_count=1, working_count=1, produced_count=8,
+        )
+
+    monkeypatch.setattr(live_base, "find_line", _fake_find_line)
+    monkeypatch.setattr(live_base, "nearest_container", lambda *_a, **_kw: (10.5, 10.5))
+    monkeypatch.setitem(ab.LINE_RECIPES, "plastic-bar", {
+        "machine": "chemical-plant", "ingredients": ("coal", "petroleum-gas"), "amounts": (1, 20), "product_amount": 2,
+    })
+
+    # Default off -> science plant hijacks BOTH _existing_outputs and _production_started.
+    with use_session_config(OperationSessionConfig(exclude_science_feedstock_chemical=False)), use_session_bridge(bridge):
+        assert stage_chemical._existing_outputs(object(), "nauvis", "player", bridge=bridge) == {"plastic-bar": (10.5, 10.5)}
+        assert ab._production_started(object(), "nauvis", "player", "plastic-bar") is True
+
+    # Opt-in ON -> science plant is excluded from BOTH _existing_outputs and _production_started (via active bridge).
+    with use_session_config(OperationSessionConfig(exclude_science_feedstock_chemical=True)), use_session_bridge(bridge):
+        assert stage_chemical._existing_outputs(object(), "nauvis", "player", bridge=bridge) == {}
+        assert ab._production_started(object(), "nauvis", "player", "plastic-bar") is False

@@ -113,6 +113,7 @@ class OperationSessionConfig:
     steel_trunk_tail_feed: bool = False
     transitive_stocked_loan: bool = False
     trunk_head_underground_bypass: bool = False
+    exclude_science_feedstock_chemical: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False
@@ -179,9 +180,19 @@ class OperationSessionConfig:
 _ACTIVE: ContextVar[OperationSessionConfig | None] = ContextVar("operation_session_config", default=None)
 
 
+_ACTIVE_BRIDGE: ContextVar[object | None] = ContextVar(
+    "orchestrator.session_config._ACTIVE_BRIDGE", default=None,
+)
+
+
 def active_session_config() -> OperationSessionConfig | None:
     """The config of the innermost open session scope, or None outside any session."""
     return _ACTIVE.get()
+
+
+def active_session_bridge() -> object | None:
+    """The bridge of the innermost open session scope, or None outside any session."""
+    return _ACTIVE_BRIDGE.get()
 
 
 def is_fast_execution() -> bool:
@@ -240,3 +251,13 @@ def use_session_config(config: OperationSessionConfig) -> Iterator[OperationSess
         yield config
     finally:
         _ACTIVE.reset(token)
+
+
+@contextmanager
+def use_session_bridge(bridge: object | None) -> Iterator[object | None]:
+    """Scope ``bridge`` for the enclosed calls; the previous bridge returns even when they raise."""
+    token = _ACTIVE_BRIDGE.set(bridge)
+    try:
+        yield bridge
+    finally:
+        _ACTIVE_BRIDGE.reset(token)

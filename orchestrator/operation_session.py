@@ -59,6 +59,7 @@ from orchestrator.session_config import (
     OperationSessionConfig,
     clamp_game_speed,
     scaled_wait_seconds,
+    use_session_bridge,
     use_session_config,
 )
 from tools.rcon_client import RconClient, RconError
@@ -298,7 +299,11 @@ def _scoped(method):
     @functools.wraps(method)
     def scoped(self, *args, **kwargs):
         config = self.config
-        with use_session_config(config), session_semantics.use_integrate_semantics(config.main_behaviors()):
+        with (
+            use_session_config(config),
+            use_session_bridge(getattr(self, "bridge", None)),
+            session_semantics.use_integrate_semantics(config.main_behaviors()),
+        ):
             return method(self, *args, **kwargs)
     return scoped
 
@@ -382,6 +387,7 @@ class DeterministicSession:
     steel_trunk_tail_feed_enabled = False
     transitive_stocked_loan_enabled = False
     trunk_head_underground_bypass_enabled = False
+    exclude_science_feedstock_chemical_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False
