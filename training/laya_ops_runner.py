@@ -2996,6 +2996,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.quota_aware_loan_borrow_enabled = settings.ops_quota_aware_loan_borrow
     session.exhausted_loan_restore_enabled = settings.ops_exhausted_loan_restore
     session.pole_self_borrow_fallback_enabled = settings.ops_pole_self_borrow_fallback
+    session.propagated_science_demand_enabled = settings.ops_propagated_science_demand
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3104,6 +3105,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_quota_aware_loan_borrow", settings.ops_quota_aware_loan_borrow),
             ("ops_exhausted_loan_restore", settings.ops_exhausted_loan_restore),
             ("ops_pole_self_borrow_fallback", settings.ops_pole_self_borrow_fallback),
+            ("ops_propagated_science_demand", settings.ops_propagated_science_demand),
+            ("ops_parallel_science_packs", settings.ops_parallel_science_packs),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
@@ -3569,7 +3572,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                              sequential_packs=settings.ops_dedicated_science_sequential_packs,
                                              workfront=settings.ops_science_workfront, supply_graph=supply_graph,
                                              science_rows=science_rows if settings.ops_science_balanced_start else None,
-                                             preserve_c6_consumer=settings.ops_c6_consumer_preserve)
+                                             preserve_c6_consumer=settings.ops_c6_consumer_preserve,
+                                             parallel_packs=settings.ops_parallel_science_packs)
             if (settings.ops_finish_science_provider and objective and not measurement_only
                     and research.get("available") and not research["technology"]["target_completed"]):
                 from orchestrator.science_provider_finish import options as provider_options
@@ -3587,7 +3591,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             if settings.ops_science_rate_frontier and science_active:
                 from training.laya_science_frontier import add_rate_frontier
                 add_rate_frontier(menu, support_board, facts, prior_facts, science_rows,
-                                  objective.state, supply_graph=supply_graph)
+                                  objective.state, supply_graph=supply_graph,
+                                  propagate_demand=settings.ops_propagated_science_demand)
                 if settings.ops_science_balanced_start and supply_graph:
                     from training.laya_science_frontier import add_balanced_starts
                     add_balanced_starts(menu, support_board, facts, science_rows, supply_graph, results)

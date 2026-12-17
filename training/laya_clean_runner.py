@@ -221,6 +221,8 @@ class Settings:
     ops_quota_aware_loan_borrow: bool = False
     ops_exhausted_loan_restore: bool = False
     ops_pole_self_borrow_fallback: bool = False
+    ops_propagated_science_demand: bool = False
+    ops_parallel_science_packs: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

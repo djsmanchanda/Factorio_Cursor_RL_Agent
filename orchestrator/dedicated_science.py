@@ -2019,7 +2019,18 @@ def physical_science_output(session, item, *, failure=None):
     return outlet
 
 
-def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_target=None, shared_stock=False):
+def _propagated_science_demand_enabled(session) -> bool:
+    """Propagate effective downstream science demand rather than full 1-machine nominal rates."""
+    from orchestrator.session_config import active_session_config
+
+    config = active_session_config()
+    if config is not None and hasattr(config, "propagated_science_demand"):
+        return bool(config.propagated_science_demand)
+    return bool(getattr(session, "propagated_science_demand_enabled", False))
+
+
+def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_target=None, shared_stock=False,
+                         demand_rate=None):
     """Advance the selected recipe through its recursive graph. Stock target records demand only."""
     import fcntl
 
@@ -2027,7 +2038,9 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
 
     if (type(machines) is not int or not 1 <= machines <= 256 or type(stock_target) is not int or stock_target < 1
             or (shared_stock and (item not in SHARED_INTERMEDIATES or type(logistic_target) is not int
-                                  or logistic_target < 1))):
+                                  or logistic_target < 1))
+            or (demand_rate is not None and (type(demand_rate) not in (int, float)
+                                             or not math.isfinite(demand_rate) or demand_rate <= 0))):
         raise ValueError("Invalid dedicated science capacity")
     catalog = load_json(session.bridge.export_recipe_catalog(force=FORCE))
     if catalog.get("force") != FORCE:
@@ -2082,7 +2095,9 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             previous_count = sum(p["count"] for p in row["packets"]) if row else 0
             requested = max(previous_count, requested)
             use_trunks = getattr(session, "foundation_plate_trunks_enabled", False)
+            propagate = use_trunks and _propagated_science_demand_enabled(session)
             rates = None
+            required = None
             minimum = max(previous_count, 1)
             target = logistic_target if product == item else None
             if use_trunks and product in SHARED_INTERMEDIATES:
@@ -2097,6 +2112,9 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                 # more slowly if the inlet cannot feed an extra machine just
                 # to run its provider inserter at full speed.
                 minimum = max(minimum, math.ceil(sum(rates.values()) / per_machine - 1e-9))
+            elif propagate and product not in MINING_PRODUCTIVITY_PACKS and consumer is not None and demand_rate is not None:
+                rates = dict((row or {}).get("science_rates", {}))
+                rates[consumer] = max(rates.get(consumer, 0), demand_rate)
             if use_trunks:
                 for part in spec["ingredients"]:
                     if part not in SHARED_INTERMEDIATES:
@@ -2111,8 +2129,37 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                     requested = min(requested, limit)
             # Request only the active packet's inputs so construction can advance in bounded steps.
             supplied_machines = min(requested, previous_count + DEDICATED_PACKET_MAX)
+            effective_output = None
+            if propagate:
+                nominal = _recipe_rate(product, supplied_machines)
+                if product in SHARED_INTERMEDIATES:
+                    if required is not None and required > 0:
+                        effective_output = min(nominal, required)
+                    elif demand_rate is not None:
+                        effective_output = min(nominal, demand_rate)
+                    else:
+                        effective_output = nominal
+                elif product not in MINING_PRODUCTIVITY_PACKS:
+                    if rates:
+                        effective_output = min(nominal, sum(rates.values()))
+                    elif demand_rate is not None:
+                        effective_output = min(nominal, demand_rate)
+                    else:
+                        effective_output = nominal
+                else:
+                    effective_output = nominal
+
+            def _part_demand(part):
+                if not use_trunks:
+                    return None
+                if not propagate:
+                    return _recipe_rate(product, supplied_machines, part)
+                idx = list(spec["ingredients"]).index(part)
+                return effective_output * spec["amounts"][idx] / spec.get("product_amount", 1)
+
             sources = {}
             for part in spec["ingredients"]:
+                part_rate = _part_demand(part)
                 if part in FEEDSTOCKS:
                     pos = ensure_science_feedstock(
                         session.client,
@@ -2126,13 +2173,13 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                         # Default runs keep the legacy call; the opt-in factor may tap owned outlets.
                         **({"shared": True} if getattr(session, "shared_science_feedstocks_enabled", False) is True
                            else {}),
-                        **({"demand_rate": _recipe_rate(product, supplied_machines, part)} if use_trunks else {}),
+                        **({"demand_rate": part_rate} if use_trunks else {}),
                     )
                 else:
                     if part not in inputs:
                         _wait("dedicated_science_unsupported", part, "planned")
                     upstream, _ = advance(part, 1, active | {product}, consumer=product,
-                                          demand_rate=_recipe_rate(product, supplied_machines, part) if use_trunks else None)
+                                          demand_rate=part_rate if use_trunks else None)
                     pos = _consumer_port(session, part, upstream, record, product)
                 sources[part] = list(pos)
             row = record["rows"].get(product)
@@ -2193,7 +2240,8 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             checked[key] = row, observed
             return checked[key]
 
-        row, observed = advance(item, machines, set())
+        root_demand = demand_rate if _propagated_science_demand_enabled(session) else None
+        row, observed = advance(item, machines, set(), demand_rate=root_demand)
         provider = _provider_tap(session, item, row, record) if logistic_target is not None else None
         if shared_stock and not _delivering_provider(session, item, row, record, logistic_target):
             _wait("dedicated_science_provider_delivery_wait", item, "supply_wait", provider=provider)

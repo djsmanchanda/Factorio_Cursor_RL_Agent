@@ -376,6 +376,7 @@ class DeterministicSession:
     quota_aware_loan_borrow_enabled = False
     exhausted_loan_restore_enabled = False
     pole_self_borrow_fallback_enabled = False
+    propagated_science_demand_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

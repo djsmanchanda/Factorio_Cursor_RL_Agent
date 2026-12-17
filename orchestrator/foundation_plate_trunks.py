@@ -403,8 +403,33 @@ def endpoint(client, bridge, surface, force, item, consumer, *, rate=None, emit=
     return _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit)
 
 
-def _counted_port_rates(bridge, item, ports):
-    """Count a shared dedicated row at most at the plate its downstream science and mall tap draw.
+def _recursive_row_demand(science, key, record, seen):
+    """Trace effective output rate of a dedicated science row from downstream science packs."""
+    if key in seen or key not in record["rows"]:
+        return None
+    row = record["rows"][key]
+    if key in science.MINING_PRODUCTIVITY_PACKS:
+        return science._recipe_rate(key, sum(p["count"] for p in row["packets"]))
+    rates = row.get("science_rates")
+    if not rates:
+        return None
+    total = 0.0
+    for consumer, saved in rates.items():
+        eff = saved
+        if consumer in record["rows"] and consumer in LINE_RECIPES and key in LINE_RECIPES[consumer].get("ingredients", ()):
+            c_out = _recursive_row_demand(science, consumer, record, seen | {key})
+            if c_out is not None:
+                c_spec = LINE_RECIPES[consumer]
+                c_coeff = c_spec["amounts"][list(c_spec["ingredients"]).index(key)] / c_spec.get("product_amount", 1)
+                eff = min(saved, c_out * c_coeff)
+        total += eff
+    if key in science.SHARED_INTERMEDIATES and row.get("logistic_target"):
+        total += feeder_rate("inserter")
+    return total
+
+
+def _counted_port_rates(bridge, item, ports, *, all_rows=False):
+    """Count dedicated rows at most at the plate their downstream science and mall tap draw.
 
     Bookings stay as stored. Any other port, or an unreadable science record, counts at its booking.
     """
@@ -416,14 +441,26 @@ def _counted_port_rates(bridge, item, ports):
     except (AttributeError, OSError, ValueError, KeyError, TypeError):
         return counted
     for key, port in ports.items():
-        row = record["rows"].get(key) if key in science.SHARED_INTERMEDIATES else None
+        if not all_rows and key not in science.SHARED_INTERMEDIATES:
+            continue
+        row = record["rows"].get(key)
         spec = LINE_RECIPES.get(key, {})
-        if not row or not row.get("science_rates") or item not in spec.get("ingredients", ()):
+        if not row or item not in spec.get("ingredients", ()):
             continue
-        try:
-            _, demand = science._shared_demand(key, row, record, None, None, row.get("logistic_target"))
-        except (KeyError, TypeError, ValueError):
-            continue
+        if all_rows:
+            try:
+                demand = _recursive_row_demand(science, key, record, frozenset())
+            except (KeyError, TypeError, ValueError):
+                continue
+            if demand is None:
+                continue
+        else:
+            if not row.get("science_rates"):
+                continue
+            try:
+                _, demand = science._shared_demand(key, row, record, None, None, row.get("logistic_target"))
+            except (KeyError, TypeError, ValueError):
+                continue
         per_output = spec["amounts"][list(spec["ingredients"]).index(item)] / spec.get("product_amount", 1)
         counted[key] = min(port["rate"], demand * per_output)
     return counted
@@ -441,10 +478,14 @@ def _require_capacity(client, surface, force, state, row, belt, item, consumer, 
     reserved = sum(p["rate"] for k, p in row["consumer_ports"].items() if k != consumer)
     config = active_session_config()
     counted = {}
-    if config and config.trunk_science_draw:
+    if config and (config.trunk_science_draw or config.propagated_science_demand):
         others = {k: p for k, p in row["consumer_ports"].items() if k != consumer}
-        counted = {"booked_reserved_rate": reserved,
-                   "counted_reserved_rate": sum(_counted_port_rates(bridge, item, others).values())}
+        counted = {
+            "booked_reserved_rate": reserved,
+            "counted_reserved_rate": sum(
+                _counted_port_rates(bridge, item, others, all_rows=bool(config.propagated_science_demand)).values()
+            ),
+        }
         reserved = counted["counted_reserved_rate"]
     standing = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
     shortfall = reserved + mall + rate - standing
