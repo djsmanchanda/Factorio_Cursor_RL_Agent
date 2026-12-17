@@ -100,6 +100,12 @@ class OperationSessionConfig:
     protect_uncommissioned_mall: bool = False
     require_provider_logistic_before_retire: bool = False
     lab_relocate_only: bool = False
+    # Wave 4 levers (2026-12-17): roboport siting keeps a hookup ring outside district claims; pipe
+    # conversion borrows only donors its quota guard converts; a loan step on an exhausted raw input
+    # returns its donor, and a fresh borrow refuses while a raw input is absent from the network.
+    roboport_hookup_siting: bool = False
+    quota_aware_loan_borrow: bool = False
+    exhausted_loan_restore: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

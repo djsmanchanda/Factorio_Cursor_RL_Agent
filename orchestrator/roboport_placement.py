@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 from orchestrator import live_base
 from planners.infrastructure_geometry import footprint_tile_indices
@@ -37,6 +38,7 @@ def _local_chain_positions(
     link_distance: float,
     search_radius: int = 10,
     reserved_tiles: set[tuple[int, int]] | None = None,
+    site_ok: Callable[[Point], bool] | None = None,
 ) -> list[Point]:
     """Move chain centres off live and already-planned infrastructure."""
     reserved = reserved_tiles or set()
@@ -61,6 +63,7 @@ def _local_chain_positions(
                 or _service_distance(point, target, service_square) <= service_radius
             )
             and not (footprint_tile_indices(point, 4) & reserved)
+            and (site_ok is None or site_ok(point))
             and live_base.area_clear(
                 client, surface,
                 (point[0] - 2, point[1] - 2),
@@ -88,6 +91,7 @@ def _alternate_chain_positions(
     service_square: bool,
     link_distance: float,
     reserved_tiles: set[tuple[int, int]],
+    site_ok: Callable[[Point], bool] | None = None,
 ) -> list[Point]:
     """Search a bounded connected corridor after a local ideal is blocked.
 
@@ -117,6 +121,7 @@ def _alternate_chain_positions(
             if point != target
             and not (footprint_tile_indices(point, 4) & blocked)
             and not (footprint_tile_indices(point, 4) & reserved_tiles)
+            and (site_ok is None or site_ok(point))
         }
         return sorted(points, key=lambda point: (math.dist(point, ideal), point))
 
@@ -165,27 +170,32 @@ def clear_chain_positions(
     link_distance: float,
     search_radius: int = 10,
     reserved_tiles: set[tuple[int, int]] | None = None,
+    site_ok: Callable[[Point], bool] | None = None,
 ) -> list[Point]:
     """Place a chain locally, then search alternate connected corridors.
 
     A blocked local ideal is recoverable when another corridor can connect the
     source to the target. Only after the bounded fallback is exhausted does the
     caller receive ``ValueError`` and decide whether the stage should defer.
+    ``site_ok`` is an optional pure-geometry predicate every chosen centre
+    must also satisfy (the caller's hookup check; kept as a callable so this
+    module stays free of construction_coverage imports).
     """
     reserved = reserved_tiles or set()
+    extra = {} if site_ok is None else {"site_ok": site_ok}
     try:
         return _local_chain_positions(
             client, surface, source, target, ideals,
             service_radius=service_radius, service_square=service_square,
             link_distance=link_distance, search_radius=search_radius,
-            reserved_tiles=reserved,
+            reserved_tiles=reserved, **extra,
         )
     except ValueError as local_error:
         try:
             return _alternate_chain_positions(
                 client, surface, source, target, ideals,
                 service_radius=service_radius, service_square=service_square,
-                link_distance=link_distance, reserved_tiles=reserved,
+                link_distance=link_distance, reserved_tiles=reserved, **extra,
             )
         except ValueError as alternate_error:
             raise ValueError(

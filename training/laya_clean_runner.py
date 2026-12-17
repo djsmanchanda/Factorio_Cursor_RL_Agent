@@ -217,6 +217,9 @@ class Settings:
     ops_protect_uncommissioned_mall: bool = False
     ops_require_provider_logistic_before_retire: bool = False
     ops_lab_relocate_only: bool = False
+    ops_roboport_hookup_siting: bool = False
+    ops_quota_aware_loan_borrow: bool = False
+    ops_exhausted_loan_restore: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False
