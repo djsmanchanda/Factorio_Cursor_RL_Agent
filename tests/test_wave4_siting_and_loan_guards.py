@@ -288,12 +288,73 @@ def test_fresh_borrow_refuses_while_raw_input_is_absent(monkeypatch):
         assert borrow() is None and borrows == ["boiler", "boiler"]
 
 
+def test_pole_self_borrow_fallback_breaks_power_bridge_self_deadlock(monkeypatch):
+    from orchestrator import mall_construction
+
+    monkeypatch.setitem(recipe_data.LINE_RECIPES, "medium-electric-pole", {
+        "machine": "assembling-machine-1", "ingredients": ["iron-stick", "steel-plate", "copper-plate"], "amounts": [4, 2, 2],
+    })
+    monkeypatch.setattr(mall_construction, "resume_managed_paired_mall", lambda *a, **k: None)
+    monkeypatch.setattr(mall_construction, "resume_for_item", lambda *a, **k: None)
+    monkeypatch.setattr(ab, "_MATERIAL_RESERVATION_LEDGER", None)
+    monkeypatch.setattr(ab, "_is_pre_core_temporary_mall_item", lambda *a, **k: False)
+    monkeypatch.setattr(ab, "_is_post_ac_finite_batch_item", lambda *a, **k: False)
+    monkeypatch.setattr(ab, "_StandingProducerCensus", lambda *a, **k: SimpleNamespace())
+    monkeypatch.setattr(ab, "_standing_mall_stock_target", lambda *a, **k: 5)
+    monkeypatch.setattr(ab, "_effective_mall_stock_gate", lambda *a, **k: 5)
+    monkeypatch.setattr(ab, "_refresh_mall_cell", lambda *a, **k: None)
+    monkeypatch.setattr(ab, "_mineable", lambda item: False)
+    monkeypatch.setattr(
+        ab, "_plan_line",
+        lambda *a, **k: SimpleNamespace(
+            existing=None, desired_machines=1, machine_type="assembling-machine-1",
+            recipe="medium-electric-pole", promote_to_line=False,
+            spec={"machine": "assembling-machine-1", "set_recipe": True},
+        ),
+    )
+    monkeypatch.setattr(ab, "_reserve_compact_mall_project", lambda *a, **k: None)
+
+    def fail_bridge(*a, **k):
+        raise ab.StuckError(
+            "power_bridge needs material the base does not have -- medium-electric-pole: need 4, short 4",
+            code="material_shortage", state="planned",
+        )
+
+    monkeypatch.setattr(ab, "_build_assembled_stage", fail_bridge)
+    borrowed = []
+    monkeypatch.setattr(
+        ab, "_rationed_mall_batch",
+        lambda *a, **k: (borrowed.append((a[4], k.get("force_temporary"), k.get("reuse_only"))) or True),
+    )
+
+    # Default off: re-raises original StuckError.
+    with pytest.raises(ab.StuckError) as exc:
+        ab.ensure_produced(
+            SimpleNamespace(), SimpleNamespace(), "nauvis", "player", "medium-electric-pole",
+            (0.0, 0.0), NO_EMIT, upgrade_bootstrap=False, stock_target=5,
+        )
+    assert exc.value.code == "material_shortage"
+    assert borrowed == []
+
+    # Opt-in on: falls back to borrowing an already-powered mall cell.
+    with use_session_config(OperationSessionConfig(pole_self_borrow_fallback=True)):
+        with pytest.raises(ab.ProductionPrerequisiteDeferred) as deferred:
+            ab.ensure_produced(
+                SimpleNamespace(), SimpleNamespace(), "nauvis", "player", "medium-electric-pole",
+                (0.0, 0.0), NO_EMIT, upgrade_bootstrap=False, stock_target=5,
+            )
+    assert deferred.value.code == "temporary_mall_batch"
+    assert deferred.value.details["reason"] == "pole_self_shortage"
+    assert borrowed == [("medium-electric-pole", True, True)]
+
+
 def test_wave4_variant_jsons_are_single_flag_diffs():
     base = json.loads((ROOT / "docs/rl/laya_variants/ops-steel-seed-finite.json").read_text())
     expected = {
         "ops-steel-roboport-hookup-siting.json": "ops_roboport_hookup_siting",
         "ops-steel-quota-aware-loan-borrow.json": "ops_quota_aware_loan_borrow",
         "ops-steel-exhausted-loan-restore.json": "ops_exhausted_loan_restore",
+        "ops-steel-pole-self-borrow-fallback.json": "ops_pole_self_borrow_fallback",
     }
     for name, flag in expected.items():
         data = json.loads((ROOT / "docs/rl/laya_variants" / name).read_text())

@@ -2995,6 +2995,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.roboport_hookup_siting_enabled = settings.ops_roboport_hookup_siting
     session.quota_aware_loan_borrow_enabled = settings.ops_quota_aware_loan_borrow
     session.exhausted_loan_restore_enabled = settings.ops_exhausted_loan_restore
+    session.pole_self_borrow_fallback_enabled = settings.ops_pole_self_borrow_fallback
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3102,6 +3103,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_roboport_hookup_siting", settings.ops_roboport_hookup_siting),
             ("ops_quota_aware_loan_borrow", settings.ops_quota_aware_loan_borrow),
             ("ops_exhausted_loan_restore", settings.ops_exhausted_loan_restore),
+            ("ops_pole_self_borrow_fallback", settings.ops_pole_self_borrow_fallback),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),

@@ -106,6 +106,7 @@ class OperationSessionConfig:
     roboport_hookup_siting: bool = False
     quota_aware_loan_borrow: bool = False
     exhausted_loan_restore: bool = False
+    pole_self_borrow_fallback: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False
