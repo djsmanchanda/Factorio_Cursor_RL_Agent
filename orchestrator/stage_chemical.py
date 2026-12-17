@@ -1080,9 +1080,38 @@ def ensure_coal_mine(
     return None
 
 
+def _excluded_science_chemical_positions(
+    bridge: object | None, surface: str, force: str, recipe: str,
+) -> frozenset[Point]:
+    """Return dedicated science-feedstock chemical-plant positions when opt-in exclusion is armed."""
+    from orchestrator.session_config import active_session_bridge, active_session_config
+
+    config = active_session_config()
+    if not (config and config.exclude_science_feedstock_chemical):
+        return frozenset()
+    effective_bridge = bridge if bridge is not None else active_session_bridge()
+    if (
+        effective_bridge is None
+        or not getattr(effective_bridge, "episode_id", None)
+        or not getattr(effective_bridge, "script_output", None)
+        or (surface, force) != ("nauvis", "player")
+    ):
+        return frozenset()
+    from orchestrator import science_feedstocks
+
+    reader = getattr(science_feedstocks, "owned_chemical_machine_positions", None)
+    if not callable(reader):
+        return frozenset()
+    try:
+        return frozenset(reader(effective_bridge, surface, force, recipe))
+    except (OSError, ValueError):
+        return frozenset()
+
+
 def _existing_outputs(
     client: RconClient, surface: str, force: str,
     resumable: Collection[str] = (),
+    *, bridge: object | None = None,
 ) -> dict[str, Point]:
     """Healthy oil outputs; defer on a half-built stage nobody owns a resume for.
 
@@ -1092,7 +1121,11 @@ def _existing_outputs(
     result: dict[str, Point] = {}
     incomplete: list[str] = []
     for recipe in ("plastic-bar", "sulfur"):
-        line = live_base.find_line(client, surface, force, recipe, "chemical-plant")
+        excluded = _excluded_science_chemical_positions(bridge, surface, force, recipe)
+        line = live_base.find_line(
+            client, surface, force, recipe, "chemical-plant",
+            **({"exclude_positions": excluded} if excluded else {}),
+        )
         if line is not None:
             chest = live_base.nearest_container(
                 client, surface, force, line.machine_positions[-1],
@@ -1519,7 +1552,11 @@ def _extend_sulfur_stage(
         logistic_chest_positions=chests,
     )
     if cooperative:
-        line = live_base.find_line(client, surface, force, "sulfur", "chemical-plant", include_ghosts=False)
+        excluded_sulfur = _excluded_science_chemical_positions(bridge, surface, force, "sulfur")
+        line = live_base.find_line(
+            client, surface, force, "sulfur", "chemical-plant", include_ghosts=False,
+            **({"exclude_positions": excluded_sulfur} if excluded_sulfur else {}),
+        )
         if line is None or not set(positions).issubset(line.machine_positions):
             raise StuckError("installed sulfur machines have unverified recipes", code="sulfur_recipe_unverified")
         served = live_base.logistic_network_ids(client, surface, chests)
@@ -2035,7 +2072,7 @@ def ensure_oil_cell(
         _scale_oil_record_path(bridge, surface, force),
     ).get("deferred_sulfur", {}).get("complete") is False
     existing = _existing_outputs(
-        client, surface, force, ("sulfur",) if sulfur_pending else (),
+        client, surface, force, ("sulfur",) if sulfur_pending else (), bridge=bridge,
     ) or {}
     if sulfur_pending:
         if "sulfur" not in existing:
@@ -3014,7 +3051,11 @@ def scale_oil(
             "scale_oil records its rows beside the episode's oil transaction; this bridge has no "
             "episode identity", code="scale_oil_unrecorded", classification="bug", state="failed",
         )
-    plastic = live_base.find_line(client, surface, force, "plastic-bar", "chemical-plant", include_ghosts=False)
+    excluded_plastic = _excluded_science_chemical_positions(bridge, surface, force, "plastic-bar")
+    plastic = live_base.find_line(
+        client, surface, force, "plastic-bar", "chemical-plant", include_ghosts=False,
+        **({"exclude_positions": excluded_plastic} if excluded_plastic else {}),
+    )
     plastic_chest = None
     if (plastic is not None and len(plastic.machine_positions) >= OPENING_PLASTIC_COUNT
             and (plastic.working_count > 0 or plastic.produced_count > 0)):

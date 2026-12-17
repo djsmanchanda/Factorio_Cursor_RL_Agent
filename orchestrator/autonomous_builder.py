@@ -13450,12 +13450,42 @@ def _chemical_rung_credit_mode(
     return None
 
 
+def _excluded_science_chemical_positions(
+    bridge: object | None, surface: str, force: str, recipe: str,
+) -> frozenset[Point]:
+    """Return science-feedstock chemical-plant positions to ignore in mall/ladder capability checks."""
+    from orchestrator.session_config import active_session_bridge
+
+    config = active_session_config()
+    if not (config and config.exclude_science_feedstock_chemical):
+        return frozenset()
+    effective_bridge = bridge if bridge is not None else active_session_bridge()
+    if (
+        effective_bridge is None
+        or not getattr(effective_bridge, "episode_id", None)
+        or not getattr(effective_bridge, "script_output", None)
+        or (surface, force) != ("nauvis", "player")
+    ):
+        return frozenset()
+    from orchestrator import science_feedstocks
+
+    reader = getattr(science_feedstocks, "owned_chemical_machine_positions", None)
+    if not callable(reader):
+        return frozenset()
+    try:
+        return frozenset(reader(effective_bridge, surface, force, recipe))
+    except (OSError, ValueError):
+        return frozenset()
+
+
 def _chemical_capability_started(
-    client: RconClient, surface: str, force: str, item: str,
+    client: RconClient, surface: str, force: str, item: str, *, bridge: object | None = None,
 ) -> bool:
     if item == "sulfuric-acid":
+        excluded = _excluded_science_chemical_positions(bridge, surface, force, item)
         line = live_base.find_line(
             client, surface, force, item, "chemical-plant",
+            **({"exclude_positions": excluded} if excluded else {}),
         )
         result = line is not None and (
             line.working_count > 0 or line.produced_count > 0
@@ -13487,7 +13517,10 @@ def _chemical_capability_started(
         if result or rotating:
             return result
     with operation_facts.collect("production_capability") as capability:
-        result = _production_started(client, surface, force, item)
+        result = _production_started(
+            client, surface, force, item,
+            **({"bridge": bridge} if bridge is not None else {}),
+        )
     if (
         not result
         and item == "steel-plate"
@@ -13668,11 +13701,14 @@ def _unfunded_ladder_ingredient(
 
 
 def _missing_chemical_ladder_predecessor(
-    client: RconClient, surface: str, force: str, item: str,
+    client: RconClient, surface: str, force: str, item: str, *, bridge: object | None = None,
 ) -> str | None:
     predecessors = _chemical_ladder_predecessors(item)
     for predecessor in predecessors:
-        if not _chemical_capability_started(client, surface, force, predecessor):
+        if not _chemical_capability_started(
+            client, surface, force, predecessor,
+            **({"bridge": bridge} if bridge is not None else {}),
+        ):
             operation_facts.record("chemical_ladder_selection", item=item, selected=predecessor,
                                    predecessors=predecessors, surface=surface, force=force)
             return predecessor
@@ -13890,7 +13926,7 @@ def _ensure_chemical_ladder_predecessor(
     if not predecessors:
         return
     predecessor = _missing_chemical_ladder_predecessor(
-        client, surface, force, item,
+        client, surface, force, item, bridge=bridge,
     )
     if predecessor is None:
         return
@@ -17632,7 +17668,7 @@ def _unborrowed_recipe_positions(
 
 
 def _production_started(
-    client: RconClient, surface: str, force: str, item: str,
+    client: RconClient, surface: str, force: str, item: str, *, bridge: object | None = None,
 ) -> bool:
     """Whether an upstream line is working now or has produced before.
 
@@ -17663,8 +17699,13 @@ def _production_started(
     if spec is None:
         return observed(True, "no_catalog_spec")
     with operation_facts.collect("line_query") as queries:
+        excluded = (
+            _excluded_science_chemical_positions(bridge, surface, force, item)
+            if spec["machine"] == "chemical-plant" else frozenset()
+        )
         line = live_base.find_line(
             client, surface, force, item, spec["machine"],
+            **({"exclude_positions": excluded} if excluded else {}),
         )
     if line is None:
         return observed(False, "no_matching_line")

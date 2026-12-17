@@ -3002,6 +3002,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steel_trunk_tail_feed_enabled = settings.ops_steel_trunk_tail_feed
     session.transitive_stocked_loan_enabled = settings.ops_transitive_stocked_loan
     session.trunk_head_underground_bypass_enabled = settings.ops_trunk_head_underground_bypass
+    session.exclude_science_feedstock_chemical_enabled = settings.ops_exclude_science_feedstock_chemical
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3117,6 +3118,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_trunk_tail_feed", settings.ops_steel_trunk_tail_feed),
             ("ops_transitive_stocked_loan", settings.ops_transitive_stocked_loan),
             ("ops_trunk_head_underground_bypass", settings.ops_trunk_head_underground_bypass),
+            ("ops_exclude_science_feedstock_chemical", settings.ops_exclude_science_feedstock_chemical),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
