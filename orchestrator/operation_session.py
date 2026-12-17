@@ -388,6 +388,7 @@ class DeterministicSession:
     transitive_stocked_loan_enabled = False
     trunk_head_underground_bypass_enabled = False
     exclude_science_feedstock_chemical_enabled = False
+    trunk_outlet_source_interface_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

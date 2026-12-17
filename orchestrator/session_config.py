@@ -114,6 +114,9 @@ class OperationSessionConfig:
     transitive_stocked_loan: bool = False
     trunk_head_underground_bypass: bool = False
     exclude_science_feedstock_chemical: bool = False
+    # An owned plate-trunk outlet whose approach tile carries a foreign entity tunnels under it;
+    # the consumer route starts after the tunnel exit (Wave 6).
+    trunk_outlet_source_interface: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False
