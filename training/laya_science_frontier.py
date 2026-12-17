@@ -168,7 +168,7 @@ def _working_pair(before, after):
             and 0 <= before["products_finished"] < after["products_finished"])
 
 
-def add_rate_frontier(menu, board, facts, prior, rows, state, *, supply_graph=None):
+def add_rate_frontier(menu, board, facts, prior, rows, state, *, supply_graph=None, propagate_demand=False):
     """Let a later pack's first ingredients compete with the sequential pack operation.
 
     Once built, only add capacity to rows demonstrably crafting below the required
@@ -241,8 +241,11 @@ def add_rate_frontier(menu, board, facts, prior, rows, state, *, supply_graph=No
                     "prerequisite_for": sorted(served[item]), "required_per_s": required,
                     "capacity_per_s": capacity, "target_sets_per_s": state["target"],
                     "nominal_sets_per_s": None if capacity is None else capacity * state["target"] / required}
+        params = {"item": item, "machines": count, "stock_target": 1}
+        if propagate_demand and kind in {"commission", "reconcile"}:
+            params["demand_rate"] = round(required, 6)
         menu["options"].append({"option_id": option_id, "family": "scale_production", "product": item,
-                                "need_id": key, "params": {"item": item, "machines": count, "stock_target": 1},
+                                "need_id": key, "params": params,
                                 "summary": f"{kind} dedicated {item} toward {required:.4g}/s for science",
                                 "features": features})
         menu["needs"].append({"need_id": key, "condition": "available", "options": [option_id]})

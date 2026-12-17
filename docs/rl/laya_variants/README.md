@@ -1005,6 +1005,18 @@ science and native MP4 completion under equal budgets, not the option count.
 - Staged diagnostic ladder bundles (`ops-steel-w2-c6-boot`,
   `ops-steel-w2-green-labs`, `ops-steel-w2-full-scale`,
   `ops-steel-w3-c6-green-labs`, `ops-steel-w3-full-scale`,
-  `ops-steel-w4-full-scale`): multi-flag diagnostic variants evaluated across
-  the 2026-12-17 8-hour Miniship improvement drive; non-adopting and not
-  single-factor causal proofs.
+  `ops-steel-w4-full-scale`, `ops-steel-w5-blue-purple`): multi-flag diagnostic
+  variants evaluated across the 2026-12-17 8-hour Miniship improvement drive;
+  non-adopting and not single-factor causal proofs.
+- `ops-steel-propagated-science-demand` and `ops-steel-parallel-science-packs`
+  against `ops-steel-seed-finite`: opt-in science planning fixes targeting why
+  blue and purple science failed to start after the redesign.
+  `ops_propagated_science_demand` propagates effective downstream science
+  demand (instead of full 1-machine nominal rates) through dedicated
+  intermediates (`inserter`, `electronic-circuit`, `iron-stick`, `pipe`,
+  `copper-cable`, `iron-gear-wheel`) and recursively across all plate-trunk
+  ports, fixing the 12×–18× over-booking that triggered false `needs_extend`
+  refusals on 6-furnace iron and copper refineries.
+  `ops_parallel_science_packs` opens green, blue, and purple pack operations in
+  parallel once `automation-science-pack` is commissioned, removing the
+  sequential pack lockout when green stalls or before phase `S1`.
