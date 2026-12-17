@@ -108,6 +108,9 @@ class OperationSessionConfig:
     exhausted_loan_restore: bool = False
     pole_self_borrow_fallback: bool = False
     propagated_science_demand: bool = False
+    exclude_steel_seed_drills: bool = False
+    shared_requester_loan_delivery: bool = False
+    steel_trunk_tail_feed: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

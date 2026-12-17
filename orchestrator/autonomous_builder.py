@@ -3930,6 +3930,10 @@ def build_mining_stage(
                 excluded_drill_positions = tuple(sorted(starter_drills))
         if dedicated_drill_positions:
             excluded_drill_positions = tuple(sorted(set(excluded_drill_positions) | set(dedicated_drill_positions)))
+        if recipe == "iron-plate":
+            steel_seed_drills = _steel_seed_drill_positions()
+            if steel_seed_drills:
+                excluded_drill_positions = tuple(sorted(set(excluded_drill_positions) | steel_seed_drills))
         if expand and recipe == "iron-plate" and getattr(bootstrap, "pending_refinery_growth", None):
             provider = _resume_bound_iron_refinery(client, bridge, surface, force, bootstrap, emit)
             UNBACKED_DRAWS.discard(recipe)
@@ -6235,13 +6239,73 @@ def _steel_district_ring(label, anchor, radius, directions):
             for dx, dy in directions]
 
 
-def _steel_district_feeds(client, surface, force, provider):
+def _steel_seed_drill_positions() -> set[Point]:
+    """Return drill coordinates owned by the independent steel seed when opt-in exclusion is armed."""
+    config = active_session_config()
+    if not (config and config.exclude_steel_seed_drills):
+        return set()
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return set()
+    seed_path = ledger.path.with_suffix(".steel-seed.json")
+    if not seed_path.exists():
+        return set()
+    try:
+        plan = json.loads(seed_path.read_text())
+    except (OSError, ValueError, TypeError):
+        return set()
+    drills: set[Point] = set()
+    for phase in plan.get("phases") or ():
+        for action in phase.get("actions") or ():
+            if action.get("entity") == "electric-mining-drill":
+                pos = action.get("position")
+                if isinstance(pos, Mapping) and "x" in pos and "y" in pos:
+                    drills.add((float(pos["x"]), float(pos["y"])))
+    return drills
+
+
+def _steel_iron_trunk_port(client, bridge, surface, force, emit) -> tuple[float, float, str] | None:
+    """Allocate or verify a shared iron-plate trunk port for steel_district when a plate trunk already exists."""
+    config = active_session_config()
+    if not (config and config.steel_trunk_tail_feed):
+        return None
+    if bridge is None or not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None):
+        return None
+    from orchestrator import foundation_plate_trunks as trunks
+
+    try:
+        rows = trunks._load(trunks._path(bridge, surface, force), bridge.episode_id)
+    except (OSError, ValueError):
+        return None
+    if "iron-plate" not in rows:
+        return None
+    spec = LINE_RECIPES["steel-plate"]
+    furnace_rate = MACHINE_SPEEDS[spec["machine"]] / spec["craft_time"]
+    iron_draw = (
+        _STEEL_DISTRICT_FURNACES * furnace_rate
+        * dict(zip(spec["ingredients"], spec["amounts"], strict=True))["iron-plate"]
+    )
+    return trunks.endpoint(
+        client, bridge, surface, force, "iron-plate", "steel-plate", rate=iron_draw, emit=emit,
+    )
+
+
+def _steel_district_feeds(client, surface, force, provider, *, trunk_port=None):
     from planners.belt_bridge import DIRECTION_VECTORS
     from orchestrator.stage_transport import _through_belt_source
 
     source = _through_belt_source(client, surface, "iron-plate", provider)
     split_feeds, other_feeds = [], []
     anchor = provider
+    if trunk_port is not None:
+        px, py, heading = trunk_port
+        if heading in DIRECTION_VECTORS:
+            dx, dy = DIRECTION_VECTORS[heading]
+            nxt = (px + dx, py + dy)
+            anchor = (px, py)
+            split_feeds.append(({"feed": "trunk_port", "trunk_port": [px, py]}, [], nxt, {
+                "planned_belt_source": nxt, "through_flow_direction": heading,
+            }))
     if source is not None:
         # Follow the existing output to its unused terminal. Keep the provider tap
         # and all live belts in place, whichever continuation fits.
@@ -6253,7 +6317,8 @@ def _steel_district_feeds(client, surface, force, provider):
             nxt = (source[0] + dx, source[1] + dy)
             entity = live_base.entity_at(client, surface, nxt)
             if entity is None:
-                anchor = source
+                if trunk_port is None:
+                    anchor = source
                 for side in (-1, 1):
                     px, py = -dy * side, dx * side
                     split = {"name": "steel_iron_split", "actions": [{
@@ -6282,7 +6347,7 @@ def _steel_district_feeds(client, surface, force, provider):
 
 
 def _plan_steel_district(client, surface, force, reference_point, reserved, steel_site, *,
-                         exclude_site=None, search=None):
+                         exclude_site=None, search=None, trunk_port=None):
     """Find a complete clear district plan without reserving or building it."""
     from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
     from planners.plan_validation import occupied_tile_indices, validate_no_collisions
@@ -6299,7 +6364,9 @@ def _plan_steel_district(client, surface, force, reference_point, reserved, stee
     if iron is None or iron.replacement_provider is None:
         reject("no_iron_source")
         raise ProductionPrerequisiteDeferred("steel district waits for its iron source")
-    anchor, split_feeds, other_feeds = _steel_district_feeds(client, surface, force, iron.replacement_provider)
+    anchor, split_feeds, other_feeds = _steel_district_feeds(
+        client, surface, force, iron.replacement_provider, trunk_port=trunk_port,
+    )
     if not split_feeds and not other_feeds:
         reject("no_available_iron_feed")
 
@@ -6336,7 +6403,7 @@ def _plan_steel_district(client, surface, force, reference_point, reserved, stee
                     search["feeds"].append(feed_name)
                 if feed_key not in feed_collisions:
                     fixed = phases
-                    if feed_name == "terminal":
+                    if feed_name in {"terminal", "trunk_port"}:
                         # The router treats its starting tile as owned. Check this
                         # proposed handoff against real footprints and reservations first.
                         fixed = [{"name": "steel_iron_feed", "actions": [{
@@ -6374,7 +6441,7 @@ def _plan_steel_district(client, surface, force, reference_point, reserved, stee
                     code = getattr(error, "code", "belt_route_invalid")
                     reject("belt_route_unroutable" if code == "untyped_stuck" else code)
                     continue
-                if feed_name == "terminal" and (
+                if feed_name in {"terminal", "trunk_port"} and (
                     not route or tuple(route[0]["position"][axis] for axis in ("x", "y")) != source
                     or (route[0].get("underground_type") == "input"
                         and route[0].get("direction") != route_kwargs["through_flow_direction"])
@@ -6421,6 +6488,10 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
         return tuple(record["provider"])
     native = hasattr(client, "command")
     reserved = _district_reserved_tiles(bridge) if native and (surface, force) == ("nauvis", "player") else set()
+    config = active_session_config()
+    if config and config.steel_trunk_tail_feed and native and (surface, force) == ("nauvis", "player"):
+        from orchestrator.foundation_plate_trunks import reserved_branch_tiles
+        reserved = reserved | reserved_branch_tiles(bridge, surface, force)
     first_collision = None
     if record and native:
         first_collision = _steel_district_collision(client, surface, force, record["plan"], reserved, resume=True)
@@ -6441,12 +6512,17 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
                 )
             record = None
     if record is None:
+        trunk_port = _steel_iron_trunk_port(client, bridge, surface, force, emit) if native else None
+        if trunk_port is not None and (surface, force) == ("nauvis", "player"):
+            from orchestrator.foundation_plate_trunks import reserved_branch_tiles
+            reserved = reserved | reserved_branch_tiles(bridge, surface, force)
         search = {}
         try:
             record, collision = _plan_steel_district(
                 client, surface, force, reference_point, reserved, steel_site, search=search,
                 exclude_site=(first_collision.details.get("steel_site")
                               if selection is not None and first_collision and steel_site is None else None),
+                trunk_port=trunk_port,
             )
         except ProductionPrerequisiteDeferred:
             if first_collision:
@@ -6457,6 +6533,7 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
             try:
                 alternate, _ = _plan_steel_district(
                     client, surface, force, reference_point, reserved, None, exclude_site=steel_site, search=search,
+                    trunk_port=trunk_port,
                 )
             except ProductionPrerequisiteDeferred:
                 raise _steel_site_refusal(first_collision, search=search) from None
@@ -6694,7 +6771,11 @@ def _prep_steel_district(client, bridge, surface, force, reference_point, mall_t
         _mark_binding_demands(shortage)
         emit(f"STEEL DISTRICT SUPPLY: {shortage.required}; keeping the compact seed")
         return False
-    except ProductionPrerequisiteDeferred as deferred:
+    except StuckError:
+        raise
+    except WorkStateSignal as deferred:
+        if not isinstance(deferred, ProductionPrerequisiteDeferred) and not _session_lever("steel_trunk_tail_feed"):
+            raise
         emit(f"STEEL DISTRICT WAIT: {deferred}; keeping the compact seed")
         return False
     if output is not None:
@@ -9368,6 +9449,36 @@ def _cell_stock_scopes(client, surface, force, target, stock):
     return ledger.preview_stock_scopes(remaining, claimant=_material_project_id(target))
 
 
+def _loan_request_ownership_ok(row: Mapping[str, Any], group: str = "") -> bool:
+    """Allow delivery to a paired mall requester shared only with its opposite-side mall sibling when opt-in armed."""
+    if row.get("exclusive_request"):
+        return True
+    config = active_session_config()
+    if not (config and config.shared_requester_loan_delivery):
+        return False
+    ownership = row.get("request_ownership")
+    if not isinstance(ownership, Mapping) or ownership.get("case") != "item_requested_by_other_active_section":
+        return False
+    owned = ownership.get("owned_section")
+    others = ownership.get("other_sections")
+    if not isinstance(owned, Mapping) or not isinstance(others, list) or not others:
+        return False
+    owned_group = str(group or owned.get("group") or "")
+    if ":left:" in owned_group or owned_group.endswith(":left"):
+        sibling_suffix = ":right"
+    elif ":right:" in owned_group or owned_group.endswith(":right"):
+        sibling_suffix = ":left"
+    else:
+        return False
+    return all(
+        isinstance(sec, Mapping)
+        and isinstance(sec.get("group"), str)
+        and sec["group"].startswith("mall:")
+        and sec["group"].endswith(sibling_suffix)
+        for sec in others
+    )
+
+
 def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, missing, emit, *, fill_request=False):
     """Move transferable stock into the verified requester for blocked ingredients."""
     delivered = {}
@@ -9387,7 +9498,7 @@ def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, m
                 if "source_free" in row:
                     pending = stock.get(ingredient, 0) - available - floor
                     available = max(0, min(available, row["source_free"] - floor - pending))
-                    if not row["exclusive_request"] or row.get("incoming") is None:
+                    if not _loan_request_ownership_ok(row, cell.group) or row.get("incoming") is None:
                         available = 0
                 row["sourceable"] = available
             if available <= 0:
@@ -9396,6 +9507,9 @@ def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, m
                 client, surface, force, cell, counter, ingredient, math.ceil(amount),
                 available, floor, across_networks=True,
                 **({"fill_request": True} if fill_request else {}),
+                **({"allow_paired_sibling": True}
+                   if isinstance(row, dict) and "exclusive_request" in row and not row["exclusive_request"]
+                   else {}),
             )
             if moved:
                 delivered[ingredient] = moved
@@ -9579,7 +9693,7 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
             ):
                 return
             row.setdefault("reason", (
-                "request_ownership_unverified" if snapshot is not None and not row["exclusive_request"]
+                "request_ownership_unverified" if snapshot is not None and not _loan_request_ownership_ok(row, cell.group)
                 else "incoming_unknown" if row.get("incoming") is None
                 else "source_unreachable_committed_or_unknown" if row.get("transferable") or row.get("reachable")
                 else "stock_outside_owner_scope" if row.get("locked", 0) > 0
@@ -9599,7 +9713,7 @@ def _report_starved_loan(client, surface, force, loan, step, counter, *, emit=No
 
 def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, item, row, emit):
     """Feed the next craft from another demonstrably starved loan's surplus WIP."""
-    if not row.get("exclusive_request") or row.get("incoming") is None:
+    if not _loan_request_ownership_ok(row, cell.group) or row.get("incoming") is None:
         return False
     row["reclaimable"] = 0
     row["general_sourceable"] = row.get("sourceable", 0)
@@ -9651,6 +9765,7 @@ def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, i
             moved = live_base.deliver_loan_input(
                 client, surface, force, cell, counter, item, per_craft, sourceable, floor,
                 across_networks=True, donor=donor,
+                **({"allow_paired_sibling": True} if not row.get("exclusive_request") else {}),
             )
             if moved:
                 emit(f"  LOAN INPUT RECLAIMED: {moved} {item} for {target} from {loan.target_item} "
@@ -9724,7 +9839,8 @@ def _reconcile_starved_loan(
         floor = protected.get(item, 0)
         pending = stock[item] - owned - floor
         sourceable = max(0, min(owned, row["source_free"] - floor - pending))
-        if not row.get("exclusive_request"):
+        ownership_ok = _loan_request_ownership_ok(row, cell.group)
+        if not ownership_ok:
             reason = "request_ownership_unverified"
         elif incoming is None:
             reason = "incoming_unknown"
@@ -9734,6 +9850,7 @@ def _reconcile_starved_loan(
             try:
                 moved = live_base.deliver_loan_input(
                     client, surface, force, cell, counter, item, per_craft, sourceable, floor,
+                    **({"allow_paired_sibling": True} if not row.get("exclusive_request") else {}),
                 )
             except (OSError, RuntimeError, ValueError):
                 moved = None
@@ -9757,7 +9874,7 @@ def _reconcile_starved_loan(
             reason = "reachability_unknown"
         short[item] = {**row, "local": local, "allocatable": owned, "protected": protected.get(item, 0),
                        "net": row["aggregate"], "locked": row["aggregate"] - row["transferable"],
-                       "sourceable": sourceable if row.get("exclusive_request") and incoming is not None else 0,
+                       "sourceable": sourceable if ownership_ok and incoming is not None else 0,
                        "next_craft_quantity": per_craft,
                        "missing_next_craft": per_craft - local - (incoming or 0), "reason": reason}
         if _reclaim_blocked_loan_input(

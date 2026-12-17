@@ -1020,3 +1020,19 @@ science and native MP4 completion under equal budgets, not the option count.
   `ops_parallel_science_packs` opens green, blue, and purple pack operations in
   parallel once `automation-science-pack` is commissioned, removing the
   sequential pack lockout when green stalls or before phase `S1`.
+- `ops-steel-exclude-steel-seed-drills`,
+  `ops-steel-shared-requester-loan-delivery`, and
+  `ops-steel-steel-trunk-tail-feed` against `ops-steel-seed-finite` (plus
+  diagnostic bundle `ops-steel-w5-frontier`): opt-in Wave 5 frontier fixes
+  from Wave 2–4 journals. `ops_exclude_steel_seed_drills` excludes independent
+  steel-seed drills in `.steel-seed.json` from `iron-plate` mining stage scans
+  (fixing `bootstrap_lifecycle_conflict: iron-plate transport source moved` and
+  `iron-ore refinery feed requires an existing source belt` across 4 Wave 2–3
+  runs); `ops_shared_requester_loan_delivery` permits loan input delivery and
+  reclaim on a paired mall requester shared only with its opposite-side standing
+  mall sibling (fixing 35× `mall_loan_input_unavailable: request_ownership_unverified`
+  in `C0-w4_full_scale-s206152`); `ops_steel_trunk_tail_feed` allocates
+  `steel_district` a shared `"steel-plate"` port on `foundation_plate_trunks`
+  whenever an `iron-plate` trunk row already exists (fixing `steel_district`
+  splitter collisions on `iron-plate` science trunks while keeping downstream
+  science trunk extensions unblocked).

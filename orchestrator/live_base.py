@@ -3663,6 +3663,7 @@ def deliver_loan_input(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
     counter: int | None, item: str, per_craft: int, limit: int, protected: int,
     *, across_networks: bool = False, fill_request: bool = False, donor: LoanInputDonor | None = None,
+    allow_paired_sibling: bool = False,
 ) -> int | None:
     """Refill a tagged requester up to one craft or its configured request."""
     # A standing cell can consume a single craft before its next controller pass.
@@ -3679,8 +3680,23 @@ def deliver_loan_input(
             "if chest and count>0 then sources[#sources+1]={inv=chest,count=count};total=total+count end;"
             "if input and wip>0 then sources[#sources+1]={inv=input,count=wip};total=total+wip end;"
         )
+    sibling_suffix = None
+    if allow_paired_sibling:
+        if ":left:" in cell.group or cell.group.endswith(":left"):
+            sibling_suffix = ":right"
+        elif ":right:" in cell.group or cell.group.endswith(":right"):
+            sibling_suffix = ":left"
+    if sibling_suffix is not None:
+        other_check = (
+            f"local foreign=false;local sib={lua_string(sibling_suffix)};"
+            "for _,sec in pairs(other_items[item] or {}) do "
+            "local g=sec.group or '';if not (g:sub(1,5)=='mall:' and g:sub(-#sib)==sib) then foreign=true end end;"
+            "if not own_items[item] or foreign "
+        )
+    else:
+        other_check = "if not own_items[item] or other_items[item] "
     lua = _loan_cell_scope_lua(surface, force, cell, counter) + (
-        f"local item={lua_string(item)};if not own_items[item] or other_items[item] "
+        f"local item={lua_string(item)};" + other_check
         + ("or (net and not deliveries) " if across_networks else "or not deliveries ")
         + "or m.status~=defines.entity_status.item_ingredient_shortage "
         + ("or m.crafting_progress~=0 " if donor is not None else "")

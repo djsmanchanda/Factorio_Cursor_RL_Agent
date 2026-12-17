@@ -223,6 +223,9 @@ class Settings:
     ops_pole_self_borrow_fallback: bool = False
     ops_propagated_science_demand: bool = False
     ops_parallel_science_packs: bool = False
+    ops_exclude_steel_seed_drills: bool = False
+    ops_shared_requester_loan_delivery: bool = False
+    ops_steel_trunk_tail_feed: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False
