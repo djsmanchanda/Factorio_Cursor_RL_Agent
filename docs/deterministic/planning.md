@@ -913,6 +913,33 @@ requirements in a new directory with the following command.
 python -m tools.plan_science_bus tests/fixtures/player_recipe_catalog.json data/science-demo --rate .1 --labs 5
 ```
 
+For a faster first purple craft, add `--priority-pack production-science-pack`
+and `--belt fast-transport-belt`. The selected pack's dependencies get
+earlier splitter taps. The belt tier applies to the entire stamp, including
+underground pairs and lab feeds. The green recipe still consumes basic
+belts. The planner checks the transport unlocks and retains the original
+lane capacity limit. Supply the equipment listed in `requirements.json`,
+external power and five pure southbound feeds in the indicated order.
+
+Factorio 2.1.26, prepared seed 9, 0.1 sets/s design, five labs, one run
+per layout. Timings are the first positive native counter sampled every
+60 ticks. Final counts use 1,620,000 ticks. The fixture provides equipment,
+construction bots, resource patches, prior research and power. Separate
+mines and chemistry provide the stamp's inputs.
+
+| Row order | Belt | First purple (s) | First consumed (s) | Purple made | MP4 earned at tick |
+|---|---|---:|---:|---:|---:|
+| Standard | Basic | 627 | 655 | 2,115 | 1,445,308 |
+| Standard | Fast | 479 | 494 | 2,121 | 1,440,301 |
+| Standard | Express | 441 | 451 | 2,121 | 1,439,205 |
+| Purple first | Basic | 487 | 567 | 1,680 | Incomplete |
+| Purple first | Fast | 390 | 430 | 1,686 | Incomplete |
+| Purple first | Express | 390 | 417 | 1,686 | Incomplete |
+
+The standard order completed more research over this window. Earlier
+splitter access helped startup and changed how much supply reached other
+rows. Neither option changes autonomous runner defaults.
+
 For a particular force, supply its recipe export with machine capabilities.
 The export must cover every recipe in the layout. Use `--packs` for a
 subset of the four MP4 packs or `--external-smelting` for plate and brick

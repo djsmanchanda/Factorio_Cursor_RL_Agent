@@ -113,8 +113,8 @@ def _support(parts):
             place("passive-provider-chest", cx + .5, cy + .5)
     power = []
     for action in stations.copy() + parts:
-        if action["entity"] in {"transport-belt", "splitter", "underground-belt", "pipe",
-                                "passive-provider-chest", "medium-electric-pole", "offshore-pump"}:
+        if (action["entity"].endswith(("transport-belt", "splitter", "underground-belt"))
+                or action["entity"] in {"pipe", "passive-provider-chest", "medium-electric-pole", "offshore-pump"}):
             continue
         x, y = action["position"]["x"], action["position"]["y"]
         if any(max(abs(x - i), abs(y - j)) <= 8 for i, j in power):

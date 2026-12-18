@@ -93,3 +93,28 @@ def test_fail_before_export_on_locked_drifted_or_overloaded_row(catalog):
     for invalid in ({'rate': float('nan')}, {'origin': [0]}, {'labs': 0}, {'smelt': 1}):
         with pytest.raises(ValueError):
             science_bus(PACKS, **{"rate": .1, "labs": 5, **invalid})
+
+
+def test_purple_priority_reorders_dependencies_without_changing_demand(catalog):
+    purple = "production-science-pack"
+    base = from_catalog(catalog, PACKS, rate=.1, labs=5)
+    first = from_catalog(catalog, PACKS, rate=.1, labs=5, priority_pack=purple, belt="fast-transport-belt")
+    assert first.machines == base.machines
+    assert first.demand == pytest.approx(base.demand)
+    assert next(item for item in first.machines if item in PACKS) == purple
+    assert list(first.machines).index("rail") < list(first.machines).index(purple)
+    assert sum(first.bill.values()) < sum(base.bill.values())
+    encoded = json.loads(zlib.decompress(base64.b64decode(blueprint_string(first)[1:])))["blueprint"]
+    entities = encoded["entities"]
+    assert any(e.get("recipe") == "transport-belt" for e in entities)  # Green still wants yellow belts.
+    for item in ("transport-belt", "underground-belt", "splitter"):
+        assert item not in first.bill
+        assert sum(e["name"] == "fast-" + item for e in entities) == first.bill["fast-" + item] > 0
+
+
+def test_priority_requires_a_requested_pack_and_available_transport(catalog):
+    with pytest.raises(ValueError, match="priority pack"):
+        science_bus({"automation-science-pack": 1}, rate=.1, labs=1, priority_pack="production-science-pack")
+    next(r for r in catalog["recipes"] if r["name"] == "fast-splitter")["enabled"] = False
+    with pytest.raises(ValueError, match="fast-splitter"):
+        from_catalog(catalog, PACKS, rate=.1, labs=5, belt="fast-transport-belt")
