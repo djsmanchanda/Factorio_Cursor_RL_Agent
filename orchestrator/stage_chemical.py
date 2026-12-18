@@ -2071,8 +2071,12 @@ def ensure_oil_cell(
     sulfur_pending = target_output == "sulfur" and _load_scale_oil_record(
         _scale_oil_record_path(bridge, surface, force),
     ).get("deferred_sulfur", {}).get("complete") is False
+    from orchestrator.session_config import active_session_config
+
+    cfg = active_session_config()
     existing = _existing_outputs(
-        client, surface, force, ("sulfur",) if sulfur_pending else (), bridge=bridge,
+        client, surface, force, ("sulfur",) if sulfur_pending else (),
+        **({"bridge": bridge} if cfg and cfg.exclude_science_feedstock_chemical else {}),
     ) or {}
     if sulfur_pending:
         if "sulfur" not in existing:

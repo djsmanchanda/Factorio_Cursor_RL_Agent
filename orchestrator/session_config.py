@@ -117,6 +117,17 @@ class OperationSessionConfig:
     # An owned plate-trunk outlet whose approach tile carries a foreign entity tunnels under it;
     # the consumer route starts after the tunnel exit (Wave 6).
     trunk_outlet_source_interface: bool = False
+    # Wave 6 package 2. A steel-plate science smelter whose every site lies on ore may take its
+    # terminal pole on ore after every ore-safe layout fails. A cached AC producer held at zero
+    # crafts by its own stock gate opens that gate one unit above network stock. A second
+    # collector link may cross the owned mine's own unbuilt growth band. A steel trunk port is
+    # booked only when the trunk surplus covers the district draw. A pending ghost whose owner
+    # stock sits outside its construction network publishes that stock or returns the bill.
+    science_steel_power_fallback: bool = False
+    verify_managed_ac_live: bool = False
+    second_collector_own_corridor: bool = False
+    steel_trunk_surplus_rate: bool = False
+    network_aware_construction_funding: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

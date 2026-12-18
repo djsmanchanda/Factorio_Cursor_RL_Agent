@@ -8,12 +8,13 @@ import time
 from collections import OrderedDict
 from copy import deepcopy
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import Mapping
 
 from orchestrator import demand_siting, extraction_capacity, extraction_state, live_base, resource_patches
 from orchestrator import session_semantics
+from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from planners.mining_geometry import mining_drill_positions, paired_mining_drill_positions
 from planners.plan_validation import ENTITY_FOOTPRINTS, actions
@@ -712,6 +713,14 @@ def _second_collector(
         raise unbuildable("no_second_site", "no live link planner was supplied")
     owned_tiles = owned_collector_tiles(owned)
     blocked = frozenset(reserved_tiles) | owned_tiles
+    config = active_session_config()
+    # ops_second_collector_own_corridor: a verified growth limit shrinks the owned corridor, but the
+    # mine's recorded default growth band still claims the tail. That band is the mine's own, not a
+    # foreign claim, so the link may cross it to reach the owned tail. Row siting stays unchanged.
+    own_band = (
+        owned_collector_tiles(replace(owned, row_capacity=owned.drill_count + RESERVED_PAIR_COLUMNS)) - owned_tiles
+        if config and config.second_collector_own_corridor else frozenset()
+    )
     row_pairs = min(
         max(1, requested // 2),
         math.floor((patch.maximum[0] - patch.minimum[0]) / 3) + 1,
@@ -778,7 +787,7 @@ def _second_collector(
         # that every possible layout has been considered.
         search_blocked = search_blocked | frozenset(_plan_tiles(plan))
         avoid = (
-            (frozenset(reserved_tiles) - owned_tiles)
+            (frozenset(reserved_tiles) - owned_tiles - own_band)
             | frozenset(tuple(tile) for tile in plan.get("reserved_tiles", ()))
             | frozenset(_plan_tiles(plan))
         )

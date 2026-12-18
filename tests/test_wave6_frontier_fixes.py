@@ -253,6 +253,9 @@ def test_wave6_settings_and_variant_jsons():
     w5 = json.loads((variants / "ops-steel-w5-frontier.json").read_text())
     w6 = json.loads((variants / "ops-steel-w6-frontier.json").read_text())
     assert w6["variant_id"] == "ops-steel-w6-frontier" and w6["catalog"] == w5["catalog"]
+    package2 = {flag: True for flag in ("ops_science_steel_power_fallback", "ops_verify_managed_ac_live",
+                                        "ops_second_collector_own_corridor", "ops_steel_trunk_surplus_rate",
+                                        "ops_network_aware_construction_funding")}
     assert w6["settings"] == {**w5["settings"], "ops_trunk_outlet_source_interface": True,
-                              "ops_suppress_raw_input_loan_retry": True}
+                              "ops_suppress_raw_input_loan_retry": True, **package2}
     assert set(w6["settings"]) <= set(Settings.__dataclass_fields__)

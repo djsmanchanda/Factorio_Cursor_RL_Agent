@@ -3018,6 +3018,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.trunk_head_underground_bypass_enabled = settings.ops_trunk_head_underground_bypass
     session.exclude_science_feedstock_chemical_enabled = settings.ops_exclude_science_feedstock_chemical
     session.trunk_outlet_source_interface_enabled = settings.ops_trunk_outlet_source_interface
+    session.science_steel_power_fallback_enabled = settings.ops_science_steel_power_fallback
+    session.verify_managed_ac_live_enabled = settings.ops_verify_managed_ac_live
+    session.second_collector_own_corridor_enabled = settings.ops_second_collector_own_corridor
+    session.steel_trunk_surplus_rate_enabled = settings.ops_steel_trunk_surplus_rate
+    session.network_aware_construction_funding_enabled = settings.ops_network_aware_construction_funding
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3136,6 +3141,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_exclude_science_feedstock_chemical", settings.ops_exclude_science_feedstock_chemical),
             ("ops_trunk_outlet_source_interface", settings.ops_trunk_outlet_source_interface),
             ("ops_suppress_raw_input_loan_retry", settings.ops_suppress_raw_input_loan_retry),
+            ("ops_science_steel_power_fallback", settings.ops_science_steel_power_fallback),
+            ("ops_verify_managed_ac_live", settings.ops_verify_managed_ac_live),
+            ("ops_second_collector_own_corridor", settings.ops_second_collector_own_corridor),
+            ("ops_steel_trunk_surplus_rate", settings.ops_steel_trunk_surplus_rate),
+            ("ops_network_aware_construction_funding", settings.ops_network_aware_construction_funding),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
