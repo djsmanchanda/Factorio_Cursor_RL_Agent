@@ -660,7 +660,7 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
 
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,
                          research_board=None, incremental_lab_history=None, funded_lab_packet=None,
-                         construction_projects=None, crafted_rows=()):
+                         construction_projects=None, crafted_rows=(), research_committed=False):
     """Expose independent mechanics and measured capacity facts without choosing one."""
     if not observation.get("available"):
         return menu
@@ -672,7 +672,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         row_plan = belt_lab_row
     options = list(menu["options"])
     packs = observation["technology"]["science_packs"]
-    current_goal = bool(set(packs) & set(board["targets"]))
+    current_goal = research_committed or bool(set(packs) & set(board["targets"]))
     labs = observation["labs"]["total"]
     capacity = observation.get("capacity")
     wanted = 1 if not labs else labs
@@ -769,6 +769,10 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         option = {"option_id": "op.research_labs.reconcile", "family": "research_labs", "product": "lab",
                         "need_id": "research:labs", "summary": "reconcile funded lab power and belt feeds" if dedicated else "reconcile funded lab power and pack requests",
                         "params": {"count": reconcile_count, "packs": lab_packs}, "features": {"goal_need": current_goal}}
+        if dedicated and owned_state in {"pending", "repair"} and not working and labs:
+            # An installed lab still needs power even when the upstream belt is empty.
+            if (observation["labs"].get("status_counts") or {}).get("no_power") == labs:
+                option["features"]["lab_power_missing"] = True
         if dedicated and lab_receipt and lab_receipt.get("params") == option["params"]:
             remaining = (lab_receipt.get("details") or {}).get("remaining_bridge_bill")
             attempt_tick = lab_receipt.get("tick")

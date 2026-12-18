@@ -470,6 +470,23 @@ def test_sequential_grid_commission_restart_and_incremental_funding(monkeypatch,
     prior = available[SCIENCE_PACKS[0]]
     available[SCIENCE_PACKS[0]] = [*prior[:2], "north"]
     assert ops.observe_owned_belt_labs(session, packs)["reason"] == "research_lab_source_wait"
+    # Loss of the upstream outlet must not strand a verified, installed lab.
+    power_failed = "lab"
+    bridges = []
+    monkeypatch.setattr(ab, "extend_power", lambda *args, **kw: bridges.append(args[4]))
+    before = path.read_bytes()
+    with pytest.raises(WorkStateSignal) as error:
+        ops.build_labs(session, count=1 + inherited_labs, packs=packs)
+    assert error.value.code == "research_lab_source_wait"
+    assert len(bridges) == 1 and ("medium-electric-pole", bridges[0]) in installed
+    assert path.read_bytes() == before
+    key = next(key for key in installed if key[0] == "lab")
+    pending[key] = installed.pop(key)
+    with pytest.raises(WorkStateSignal) as error:
+        ops.build_labs(session, count=1 + inherited_labs, packs=packs)
+    assert error.value.code == "research_lab_source_wait" and len(bridges) == 1
+    installed[key] = pending.pop(key)
+    power_failed = None
     available[SCIENCE_PACKS[0]] = prior
 
     while sum(name == "lab" for name, _ in installed) < 9:

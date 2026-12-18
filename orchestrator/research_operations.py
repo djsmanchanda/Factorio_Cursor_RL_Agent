@@ -1053,6 +1053,18 @@ def observe_owned_belt_labs(session, packs):
     return {**facts, "state": "ready", "working": working}
 
 
+def _repair_grid_power(session, placements, reserved_tiles, unpowered):
+    if not unpowered:
+        return
+    from orchestrator import autonomous_builder as ab
+
+    consumer = unpowered[0]["x"], unpowered[0]["y"]
+    poles = [point for entity, point in placements if entity == "medium-electric-pole"]
+    nearest = min(poles, key=lambda point: math.dist(point, consumer))
+    ab.extend_power(session.client, session.bridge, "nauvis", "player", nearest, session.emit,
+                    reserved_tiles=reserved_tiles)
+
+
 def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
     """One funded, persisted lab packet; retries reconcile the same geometry."""
     from planners.research_labs import (
@@ -1190,10 +1202,19 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         owner = packet["id"]
         plan_hash = plan_sha256(plan)
         actions = [a for phase in plan["phases"] for a in phase["actions"]]
+        source_wait = None
         if physical:
             expected = packet["sources"]
             unchecked = {p for p in expected if verified_sources.get(p) != expected[p]}
-            verified_sources.update(_physical_pack_sources(session, unchecked, expected))
+            try:
+                verified_sources.update(_physical_pack_sources(session, unchecked, expected))
+            except WorkStateSignal as error:
+                # An existing lab can regain power while its upstream outlet
+                # is unavailable. Never build or certify a lane on that basis.
+                if (error.code != "research_lab_source_wait" or not grid
+                        or packet.get("construction_ack") != plan_hash or not hasattr(c, "command")):
+                    raise
+                source_wait = error
             index = owned.index(packet)
             previous = owned[index - 1] if index else None
         placements = [(a["entity"], (a["position"]["x"], a["position"]["y"])) for a in actions]
@@ -1215,6 +1236,12 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
         missing = actions
         if hasattr(c, "command") and (physical or recorded_ack or packet.get("complete")):
             states = live_base.construction_entity_states(c, surface, force, placements)
+            if source_wait is not None:
+                if all(states.get(key) == "installed" for key in placements):
+                    health = _lab_equipment_health(c, actions)
+                    if health and all(row["found"] for row in health):
+                        _repair_grid_power(session, placements, reserved_tiles, _unpowered_lab_equipment(health))
+                raise source_wait
             missing = [a for a, key in zip(actions, placements, strict=True) if states[key] == "unplaced"]
             coverage_target = packet.get("coverage_target")
             if coverage_target is not None:
@@ -1284,12 +1311,10 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                          else _check_lab_transport(c, packet, previous))
         unpowered = unpowered_equipment() if physical else []
         if not physical or unpowered:
-            poles = [position for entity, position in placements if entity == "medium-electric-pole"]
             if grid:
-                consumer = unpowered[0]["x"], unpowered[0]["y"]
-                nearest = min(poles, key=lambda point: math.dist(point, consumer))
-                ab.extend_power(c, b, surface, force, nearest, emit, reserved_tiles=reserved_tiles)
+                _repair_grid_power(session, placements, reserved_tiles, unpowered)
             else:
+                poles = [position for entity, position in placements if entity == "medium-electric-pole"]
                 for position in poles:
                     ab.extend_power(c, b, surface, force, position, emit)
             if not physical:

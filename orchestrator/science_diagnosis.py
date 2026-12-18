@@ -248,6 +248,16 @@ def diagnose_science_status(
     working_labs = int(current["working_labs"])
     no_power_labs = int(current["status_counts"].get("no_power", 0))
 
+    if zero_required_packs_present and working_labs == 0 and no_power_labs == current["total_labs"] > 0:
+        return _result(
+            LAB_POWER_LIMITED,
+            "run_power_diagnosis",
+            "All labs report no power and no required science packs are buffered.",
+            current_identity,
+            comparison_identities,
+            comparison,
+        )
+
     if zero_required_packs_present and working_labs == 0:
         return _result(
             SCIENCE_DELIVERY_OR_SUPPLY_MISSING,

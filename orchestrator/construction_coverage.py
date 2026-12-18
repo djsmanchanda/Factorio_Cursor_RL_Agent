@@ -1210,7 +1210,13 @@ def _power_bridge_hops(
             cursor = pole_centre(leg_end) if include_end else leg_end
         if not route_legal:
             continue
-        hops = list(dict.fromkeys(hops))
+        # A detour can double back through a previous pole. Removing duplicate
+        # hops would splice two legal legs into an out-of-reach wire.
+        chain = [start, *hops, end]
+        if len(chain) != len(set(chain)) or any(
+            distance(left, right) > spacing for left, right in zip(chain, chain[1:])
+        ):
+            continue
         collisions = sum((math.floor(x), math.floor(y)) in blocked for x, y in hops)
         length = sum(distance(a, b) for a, b in zip(route, route[1:]))
         candidates.append((collisions, length, tuple(route), hops))

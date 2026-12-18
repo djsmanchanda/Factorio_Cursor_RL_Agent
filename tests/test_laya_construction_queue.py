@@ -301,3 +301,28 @@ def test_provider_pressure_prices_only_uncommitted_optional_growth():
     assert not growth(needs_extend_for=["electronic-circuit"])
     assert not growth(reserved_growth_ready=True)
     assert not growth(refinery_growth_target=18)
+
+
+def test_open_bills_survive_other_choices_and_release_inputs_when_funded():
+    recipes = {"splitter": {"product_amount": 1, "ingredients": [{"name": "gear", "amount": 2}]},
+               "gear": {"product_amount": 1, "ingredients": []}}
+    history = [{"ok": True, "operation": "mall_slot", "params": {"item": "gear"}}, {"operation": "wait"}]
+    bill = dict(active=True, state="supply_wait", required={"splitter": 3},
+                reserved={"splitter": 1}, missing={"splitter": 2})
+    projects = {"growth": bill, "held": dict(active=True, state="ready", reserved={"splitter": 2})}
+
+    def targets(stock, **kwargs):
+        menu = compile_options({"needs": []}, history, recipes=recipes, stock=stock,
+                               construction_projects=projects, construction_queue=True, **kwargs)
+        return {o["product"]: o["params"]["stock_target"] for o in menu["options"] if o["family"] == "produce"}
+
+    stock = {"splitter": 3, "gear": 1}
+    assert targets(stock) == {}
+    assert targets(stock, project_inputs=True) == {"splitter": 5, "gear": 4}
+    assert targets(stock, project_inputs=True, construction_networks={"a": {"reserved": {"splitter": 4}}}) == {
+        "splitter": 5, "gear": 4}
+    assert not targets({"splitter": 5}, project_inputs=True)
+    bill["missing"]["splitter"] = 99
+    assert not targets(stock, project_inputs=True)
+    bill.update(missing={"splitter": 2}, active=False)
+    assert not targets(stock, project_inputs=True)

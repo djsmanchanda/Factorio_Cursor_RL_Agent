@@ -128,3 +128,17 @@ def test_expensive_coarse_search_reconsiders_shorter_hops(monkeypatch):
         new = cc._power_bridge_hops(start, LAB, SPACING, blocked, orthogonal=True)
     assert len(old) == 12 and len(new) <= 6
     assert_legal(new, blocked, orthogonal=True, source=start)
+
+
+@pytest.mark.parametrize("orthogonal", [False, True])
+@pytest.mark.parametrize("vertical", [False, True])
+def test_blocked_midpoint_never_splices_backtracking_legs(lattice, orthogonal, vertical):
+    # A collinear U-turn used to splice a 16-tile edge across a 9-tile wire.
+    start = (0.5, 0.5)
+    end = (0.5, 15.5) if vertical else (15.5, 0.5)
+    blocked = {(0, 8) if vertical else (8, 0)}
+    with use_session_config(LEVER):
+        chain = [start, *cc._power_bridge_hops(start, end, SPACING, blocked, orthogonal=orthogonal), end]
+    assert len(chain) == len(set(chain))
+    assert not blocked.intersection((math.floor(x), math.floor(y)) for x, y in chain)
+    assert all(distance(a, b) <= SPACING for a, b in zip(chain, chain[1:]))
