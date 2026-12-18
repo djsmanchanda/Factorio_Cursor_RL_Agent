@@ -660,6 +660,58 @@ def _counted_port_rates(bridge, item, ports, *, all_rows=False):
     return counted
 
 
+_STEEL_DISTRICT_CONSUMER = "steel-plate"  # autonomous_builder._steel_iron_trunk_port's consumer key
+
+
+def _uncommitted_steel_draw(bridge, item, ports):
+    """Return the steel district port's booking while its promotion is provably uncommitted, else 0.
+
+    Lever ``ops_steel_port_uncommitted_release``: the port, its branch hardware and every other
+    booking stay as stored. A recorded district, a science claim on the same key or any unreadable
+    record means the draw is (or may be) committed, so it counts in full.
+    """
+    config = active_session_config()
+    port = ports.get(_STEEL_DISTRICT_CONSUMER)
+    if not (config and config.steel_port_uncommitted_release) or item != "iron-plate" or port is None:
+        return 0.0
+    ledger = active_material_ledger()
+    episode = getattr(bridge, "episode_id", None)
+    if (ledger is None or not episode or ledger.episode_id != episode
+            or (ledger.surface, ledger.force) != ("nauvis", "player")):
+        return 0.0
+    district = ledger.projects.get("steel_district")
+    if district is not None and district.state in {"constructing", "completed"}:
+        return 0.0
+    from orchestrator import dedicated_science as science  # lazy: dedicated_science imports this module
+    from orchestrator import science_feedstocks as feedstocks
+
+    try:
+        # Missing episode files are not evidence of a spare port. Only an absent
+        # district record is expected, since it precedes submission on the build path.
+        feed_episode, feed_path = feedstocks._identity(bridge, "nauvis", "player")
+        if ledger.path.parents[2] != feed_path.parents[3]:
+            return 0.0
+        try:
+            ledger.path.with_suffix(".steel-district.json").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            return 0.0
+        seed = json.loads(ledger.path.with_suffix(".steel-seed.json").read_bytes())
+        if (seed["surface"], seed["force"]) != (ledger.surface, ledger.force) or not seed["phases"]:
+            return 0.0
+        record = science.decode_science_record(science._path(bridge).read_bytes(), episode)
+        if _STEEL_DISTRICT_CONSUMER in record["rows"]:
+            return 0.0
+        sources = feedstocks.decode_feedstock_record(feed_path.read_bytes(), feed_episode)["sources"]
+        if any(json.loads(key) == [item, _STEEL_DISTRICT_CONSUMER] for key in sources):
+            return 0.0
+        rate = port["rate"]
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return 0.0
+    return float(rate) if type(rate) in (int, float) and math.isfinite(rate) and rate > 0 else 0.0
+
+
 def _require_capacity(client, surface, force, state, row, belt, item, consumer, rate, *, bridge=None):
     facts = capacity_observations(client, surface, force, {item: state}).get(item)
     if facts is None:
@@ -681,6 +733,14 @@ def _require_capacity(client, surface, force, state, row, belt, item, consumer, 
             ),
         }
         reserved = counted["counted_reserved_rate"]
+    released = (0.0 if consumer == _STEEL_DISTRICT_CONSUMER else
+                _uncommitted_steel_draw(bridge, item, row["consumer_ports"]))
+    if released:
+        # The steel port counts at its booking in both sums above; drop only that design draw.
+        reserved -= released
+        if "counted_reserved_rate" in counted:
+            counted["counted_reserved_rate"] = reserved
+        counted["uncommitted_steel_rate"] = released
     standing = min(facts["plate_per_second"], BELT_RATES[belt], BELT_RATES[row["belt_type"]])
     shortfall = reserved + mall + rate - standing
     if shortfall > 1e-9:
@@ -740,6 +800,10 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}
             rows[item] = row
             _save(path, bridge.episode_id, surface, force, rows)
+    elif build and _uncommitted_steel_draw(bridge, item, {consumer: previous}):
+        # Others were admitted without this uncommitted draw, so reuse at the same stored rate
+        # re-admits the full booking before any district commits on the port.
+        _require_capacity(client, surface, force, state, row, belt, item, consumer, previous["rate"], bridge=bridge)
     # One continuous spine. Recheck predecessor branches because each lies
     # on the transport path to later allocations.
     spine = _spine(state, row)

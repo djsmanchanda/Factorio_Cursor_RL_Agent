@@ -3036,6 +3036,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.verify_managed_ac_live_enabled = settings.ops_verify_managed_ac_live
     session.second_collector_own_corridor_enabled = settings.ops_second_collector_own_corridor
     session.steel_trunk_surplus_rate_enabled = settings.ops_steel_trunk_surplus_rate
+    session.steel_port_uncommitted_release_enabled = settings.ops_steel_port_uncommitted_release
     session.network_aware_construction_funding_enabled = settings.ops_network_aware_construction_funding
     session.prune_stale_same_side_loan_sections_enabled = settings.ops_prune_stale_same_side_loan_sections
     session.steel_seed_starvation_refeed_enabled = settings.ops_steel_seed_starvation_refeed
@@ -3167,6 +3168,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_verify_managed_ac_live", settings.ops_verify_managed_ac_live),
             ("ops_second_collector_own_corridor", settings.ops_second_collector_own_corridor),
             ("ops_steel_trunk_surplus_rate", settings.ops_steel_trunk_surplus_rate),
+            ("ops_steel_port_uncommitted_release", settings.ops_steel_port_uncommitted_release),
             ("ops_network_aware_construction_funding", settings.ops_network_aware_construction_funding),
             ("ops_prune_stale_same_side_loan_sections", settings.ops_prune_stale_same_side_loan_sections),
             ("ops_steel_seed_starvation_refeed", settings.ops_steel_seed_starvation_refeed),
