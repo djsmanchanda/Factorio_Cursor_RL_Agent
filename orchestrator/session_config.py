@@ -130,6 +130,7 @@ class OperationSessionConfig:
     # Other iron trunk admissions skip the steel port's draw while no steel district is recorded;
     # steel reuse then re-admits its full booking first.
     steel_port_uncommitted_release: bool = False
+    science_smelter_draw: bool = False
     network_aware_construction_funding: bool = False
     # Wave 7. Loan borrow/promotion plans clear stale same-side ``mall:*:<side>`` request sections
     # left on a shared requester, and delivery treats an opposite-side bootstrap loan tag as the
