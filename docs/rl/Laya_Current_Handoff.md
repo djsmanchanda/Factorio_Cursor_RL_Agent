@@ -2,6 +2,130 @@
 
 # Laya current evidence index
 
+## 2026-12-18 11:50 IST — Miniship Waves 5–8 closed
+
+The second drive ran from 04:10 to 11:50 IST. All 48 jobs started and
+cleaned up. There were 38 stalls and ten wall timeouts. All terminal
+save hashes and ZIPs verified, including timeouts. Timeouts lack final
+runner acceptance. The saved worlds show no science consumption and
+the last observations show no MP4 progress. No rollout or successor.
+
+Each wave used a frozen copy of the same C0 save (347eba65), Factorio
+2.1.26 and the same mods (4ed2856c). Within a wave, both arms share
+the revision. Control uses finite batches, treatment uses that wave's
+frontier bundle. The following cells give control / treatment counts
+by each run's own endpoint. Each side has six jobs. Strict events
+exclude inherited C0. Earlier completed-only figures omitted timeouts.
+
+| Wave | Revision | Wall seconds | Timeouts | C4 earned | C6 earned | Red packs | Green packs | Labs |
+|---|---|---:|---|---|---|---|---|---|
+| 5 | 88abe2c1 | 2400 | 1 / 0 | 2 / 6 | 1 / 2 | 131 / 848 | 0 / 46 | 1 / 4 |
+| 6 | 5cd6ea38 | 2400 | 2 / 0 | 3 / 6 | 2 / 3 | 148 / 252 | 0 / 0 | 1 / 1 |
+| 7 | c8be72d7 | 2400 | 1 / 0 | 2 / 6 | 1 / 2 | 32 / 188 | 0 / 0 | 0 / 1 |
+| 8 | 357f4c74 | 1800 | 2 / 4 | 2 / 6 | 1 / 2 | 48 / 511 | 0 / 0 | 0 / 3 |
+
+Across 24 jobs per arm, strict C6 earned was 5 / 9, held at last
+observation 5 / 8, and proxy phase C6 reached 5 / 7. Median elapsed
+ticks were 190,398 / 507,216. New advanced circuits totaled 728 / 1,250
+and passive providers 169 / 350. Five treatment jobs showed red in a
+lab, one also showed green (Wave 5, 206151). No job made blue or purple.
+All three Wave 8 treatment labs were unpowered on copied-save inspection.
+
+### Paired elapsed time
+
+Stop both arms at the earlier terminal prefix elapsed tick of each pair.
+Bound cumulative pack counts with surrounding native observations.
+Repeated policy seeds on one map are descriptive. Bundles changed
+between waves. Counts below are control / treatment.
+
+| Seeds | Pairs | Strict C4 | Strict C6 | Proxy C6 | Red packs | Green packs |
+|---|---:|---|---|---|---|---|
+| 206151, 206152, 206153, 206155, 206159 | 20 | 7 / 8 | 3 / 1 | 3 / 4 | 211–212 / 394–395 | 0 / 16 |
+| 99615 discovery | 4 | 2 / 2 | 2 / 1 | 2 / 1 | 32 / 66 | 0 / 0 |
+
+The matched red advantage depends on Wave 5 seed 206155 alone
+(16 / 266). Wave 8 evaluation pairs produced 32 / 0 red by their
+matched cutoffs. Avoid an aggregate speed or adoption claim.
+Wave 8 matched journal faults totaled 99 / 9 typed and 0 / 2 untyped.
+One control accounted for 92 retirement failures after an inserter
+occupied the expected furnace position.
+
+### Historical comparison
+
+Only discovery seed 99615 overlaps the six December 12–14 Miniship
+2.1.26 fresh MP4 cohorts. Those 39 jobs ended with no labs and used
+different mod snapshots. The outlets starter at 2a8b35ce reached C6
+after 299,443 ticks. Wave 5 reached it after 359,140. By the same
+505,491-tick horizon the older job had zero red, while Wave 5 made
+164 and delivered red to a lab. Wave 8 earned no strict C6 on that
+seed. The November 30 Starship validation made 24 blue in nine
+treatments. The December 12 job with 98 blue started at C6.
+None of this establishes superiority over the old code.
+
+Local evidence lives under
+`data/laya-orchestration/improve-8h-20261218/wave8/closeout/` in the
+main checkout. See `matched.json`, `all-wave-prefixes.json`,
+`outcomes.json`, and the validated `closeout-receipt.json`. The
+`completed-only` export is incomplete for endpoint analysis.
+The configured 6× multiplier does not establish sustained capacity.
+
+### What the isolated repairs changed
+
+At the Wave 8 seed 206152 terminal save (tick 790,695), the powered
+end of the partly built route was at (157.5, 12.5). Replaying the
+original anchor alone missed the expensive retry. With the remaining
+route planned from the new anchor, `4a50de83` cut 12 poles to six.
+Two offline 2.1.26 benchmarks started with nine poles, six held by
+other projects. A fixture offered each route its funded prefix every
+60 ticks using the saved reservation projection and native outstanding
+ghosts. Both had 50 construction robots throughout and received no
+items. The old route first powered the lab at +285 seconds and showed
+red at +286. The shorter route did both by +91. Both had four red in
+the lab at +600. The fixture submitted planner-generated ghosts on a
+copy. Autonomous selection, later competing orders and live changes
+to the ledger were outside this test.
+
+The same run reserved 3.75 iron/s for an unbuilt steel district.
+The terminal booking table reproduced two circuit-feed refusals at
+decisions 709 and 726. Both passed capacity under `82ac6c8b`. Steel
+must pass the full check on reuse. A district record conservatively
+keeps the booking even if that district used the provider fallback.
+No green craft is established by these planner checks.
+
+At seed 99615 tick 722,392 the installed steel requester had no
+logistic coverage and held zero iron. The network had 4,800 iron,
+nine roboports and zero medium poles. With `7d55c4b3`, the planner
+requests coverage for that paid chest. The shared siting routine
+chose a clear site at (20, 9). The power check accepted the existing
+pole on replay of the native queries. A fixture placed one funded
+roboport ghost there on a private copy. Bots built it by +3 seconds,
+iron reached the chest by +14 and the next steel craft finished by
++23. Over 36,000 ticks the furnace went from 742 to 822 crafts.
+An unchanged copy stayed at 742. The gain is 80 crafts, with no
+claim of surplus network stock. This measures the effect of the
+order after submission. Autonomous dispatch remains untested.
+
+On seed 206152, `9e7f3432` cleared the rejected site from the next
+retry in 25/25 recorded refusals at decisions 570–623. That restores
+search eligibility. No replacement district was observed on that save.
+See the [four isolated comparisons](laya_variants/README.md#isolated-follow-ups-to-wave-8-2026-12-18).
+Local receipts in this checkout are under
+`data/mod_redesign_helper_runs/2026-12-18/{replay,steel}-receipt.json`.
+Validate them against the main checkout.
+
+The existing [prepared factory test](../../tests/test_science_bus.py)
+reproduced MP4 at tick 1,445,308 on both 2.1.26 and 2.1.27. Labs consumed
+1,819 complete sets by tick 1,620,000. The test supplies a layout,
+terrain, power, construction stock, robots and earlier research.
+The 48 autonomous jobs above did not reproduce that result.
+
+The recorded controller timestamps also support an estimate of
+simultaneous speed. Across 42 nonoverlapping 180-second windows with
+four reporting worlds, median per-world speed was 299.75 ticks/s.
+No window showed all four at 360. These are end-of-decision samples
+with one-second timestamps and interpolation across at most 12 seconds.
+They cannot establish a hardware ceiling or isolate simulation load.
+
 ## 2026-12-17 09:00 IST — 8-hour progression drive closed on Miniship (Waves 1–4)
 
 Four sequential frozen 2.1.26 disposable cohorts ran on Miniship (`01:17–08:55 IST`) over the exact copied C0 source (`347eba65...`) and three-mod snapshot from `laya-miniship-2126-steel-40-20261215`:

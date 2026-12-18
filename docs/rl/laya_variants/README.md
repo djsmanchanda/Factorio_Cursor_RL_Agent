@@ -1218,3 +1218,20 @@ science and native MP4 completion under equal budgets, not the option count.
   because six drills fed the science belt and the 12→24 mine batch lacked 10 drills.
   Not fixed: the unfunded mine batch, the MEP/exclusive-loan `stock_outside_owner_scope`
   chain (`s206153`) and the `s206159` AC output route.
+
+## Isolated follow-ups to Wave 8 (2026-12-18)
+
+Each file adds one default-off setting to [Wave 8 frontier](ops-steel-w8-frontier.json).
+The four changes postdate the campaign. None has passed the adoption gate.
+
+| Candidate | Exposure to check | Native outcome |
+|---|---|---|
+| [Shorter power routes](ops-steel-w8-costly-bridge-route-search.json) | Expensive initial route or retry from a partially built bridge | Fewer paid poles and earlier power and pack delivery to the lab |
+| [Uncommitted steel draw](ops-steel-w8-steel-port-uncommitted-release.json) | An unbuilt steel district reserves iron needed for circuits | Green production and delivery while steel still fits on recheck |
+| [Steel requester coverage](ops-steel-w8-steel-seed-refeed-logistic-coverage.json) | An exhausted or starved seed has an uncovered intake | A covered requester receives iron and the furnace crafts beyond its buffer |
+| [Steel site reselection](ops-steel-w8-unavailable-site-reselect.json) | The planner rejects the exact carried site as unavailable | A legal alternate district builds and produces steel |
+
+Use identical C0 copies, matched elapsed windows and a shared Wave 8 control.
+Keep discovery seed 99615 separate. A historical runner comparison requires
+a separate frozen pre-redesign arm. Track science consumption, MP4 progress,
+earlier services and faults across all planned jobs, including timeouts.

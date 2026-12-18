@@ -1605,3 +1605,16 @@ runner required for measurement. No adoption or deployment.
 - What: landed 15 opt-in default-off progression levers across commits `c8c4944f`, `90302d3f`, `859b67ec`, `44075bd0`, `62ecdd9d`, `06bcf762`, `a1720ee9`, and `5720b6e0` (C6 consumer preservation, science-source retry identity/retention, trunk science-derived draw, power-bridge tail restock, PPC ladder reserve, stocked-ingredient loan, steam-kit finite batching, prestaged roboport 4×4 footprint, belt upgrade on saturation, uncommissioned mall protection, provider logistic coverage before retirement, `ops_lab_relocate_only` decoupled from refinery reservation, district-aware roboport hookup siting, quota-aware loan borrow parity, exhausted raw-input loan restore, and pole self-borrow fallback).
 - Evidence: `pytest -m fast` remained green throughout (`939 passed, 1 skipped`, `940/940` collected) plus focused suites (`88`, `44`, `48`, `21`, `22` passed). Executed four disposable 2.1.26 Miniship cohorts (`108` planned, `71` executed, `37` cleanly cancelled-before-start, `0` cleanup issues; Wave 2 & Wave 3 `closeout-receipt.json` validated via `tools.laya_evidence_receipt`): Wave 2 `w2_c6_boot` raised unseen-seed strict progression from `1/5 → 5/5` C4 and `0/5 → 4/5` C6 (`5/6` all, `4×` fewer typed faults vs control); Wave 3 `w3_full_scale` achieved `6/7` eval C4 (`3/7` eval C6) and installed `3/8` labs (`132`, `115`, `99` red packs, zero lab collision/route waits, vs `1/8` in control and `0/10` in steel-40 finite); Wave 4 `w4_full_scale` reached strict `C2/C4/C6/C6a` + `1` lab + `139` red packs on `s99615` with `0` pipe-slot churn, `0` stone-exhaustion locks, and `0` pole self-deadlocks. Zero lab pack consumption and zero MP4 units across all runs; green/blue/purple science remain the active frontier.
 - Lifecycle: all drive systemd units exited cleanly (`0` active units, `0` Factorio processes); diagnostic only on disposable worlds — no production deployment, mod redeploy, or automatic adoption. See `docs/rl/Laya_Current_Handoff.md`.
+
+## 2026-12-18 17:04 IST — Miniship Waves 5–8 and post-drive checks
+
+All 48 jobs cleaned up, with 38 stalls, ten timeouts and zero pack consumption.
+Across 20 evaluation pairs at equal elapsed ticks the frontier earned strict C6
+once and the same-revision controls three times. Four opt-in fixes followed.
+In isolated Factorio 2.1.26 copies, a shorter route delivered red at 91 vs
+286 seconds and one funded roboport restored 80 steel crafts vs zero in
+600 seconds. Planner replays admitted both blocked circuit feeds and released
+25/25 rejected steel sites. Full suite 2,463 passed, two skipped. The prepared
+four-pack factory separately earned MP4 on 2.1.26. No autonomous success or
+adoption. A new disposable runner with an explicit variant is needed to measure
+these changes. No campaign, deployment or restart pending.
