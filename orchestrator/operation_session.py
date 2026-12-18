@@ -397,6 +397,7 @@ class DeterministicSession:
     network_aware_construction_funding_enabled = False
     prune_stale_same_side_loan_sections_enabled = False
     steel_seed_starvation_refeed_enabled = False
+    steel_seed_refeed_logistic_coverage_enabled = False
     steel_seed_capability_credit_enabled = False
     partial_stocked_ladder_batch_enabled = False
     trunk_head_pole_clear_or_reserve_enabled = False

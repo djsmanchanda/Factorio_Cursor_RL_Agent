@@ -139,6 +139,9 @@ class OperationSessionConfig:
     # by an unstarted chemical rung runs at the target its stocked rung ingredients cover.
     prune_stale_same_side_loan_sections: bool = False
     steel_seed_starvation_refeed: bool = False
+    # Starvation refeed only commissions a requester inside a logistic network; a paid uncovered feed
+    # is kept and gets logistic coverage, and delivery must exceed the furnace's buffered iron.
+    steel_seed_refeed_logistic_coverage: bool = False
     steel_seed_capability_credit: bool = False
     partial_stocked_ladder_batch: bool = False
     # Wave 8. Power bridges route around every saved plate-trunk spine and branch apron, and a trunk
