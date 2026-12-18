@@ -231,6 +231,11 @@ class Settings:
     ops_exclude_science_feedstock_chemical: bool = False
     ops_trunk_outlet_source_interface: bool = False
     ops_suppress_raw_input_loan_retry: bool = False
+    ops_science_steel_power_fallback: bool = False
+    ops_verify_managed_ac_live: bool = False
+    ops_second_collector_own_corridor: bool = False
+    ops_steel_trunk_surplus_rate: bool = False
+    ops_network_aware_construction_funding: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

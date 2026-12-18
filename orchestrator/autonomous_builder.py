@@ -6285,9 +6285,22 @@ def _steel_iron_trunk_port(client, bridge, surface, force, emit) -> tuple[float,
         _STEEL_DISTRICT_FURNACES * furnace_rate
         * dict(zip(spec["ingredients"], spec["amounts"], strict=True))["iron-plate"]
     )
-    return trunks.endpoint(
-        client, bridge, surface, force, "iron-plate", "steel-plate", rate=iron_draw, emit=emit,
-    )
+    try:
+        return trunks.endpoint(
+            client, bridge, surface, force, "iron-plate", "steel-plate", rate=iron_draw, emit=emit,
+        )
+    except WorkStateSignal as error:
+        details = error.details or {}
+        if not (config.steel_trunk_surplus_rate and error.code == "needs_extend"
+                and details.get("reason") == "foundation_plate_capacity"):
+            raise
+        # The tail port is fed first, so a booking below the district's draw would starve the
+        # science ports upstream. Keep the trunk for a district it can carry; otherwise feed
+        # the district from the provider, as without ops_steel_trunk_tail_feed.
+        surplus = details.get("standing_rate", 0.0) - details.get("reserved_rate", 0.0) - details.get("baseline_rate", 0.0)
+        emit(f"  STEEL TRUNK PORT DEFERRED (ops_steel_trunk_surplus_rate): iron trunk surplus {surplus:.3f}/s "
+             f"< steel district draw {iron_draw:.3f}/s; feeding the district from the iron provider")
+        return None
 
 
 def _steel_district_feeds(client, surface, force, provider, *, trunk_port=None):
@@ -14122,6 +14135,40 @@ def _request_shared_intermediate(client, bridge, surface, force, item, reference
     return reconcile_shared_intermediate(client, surface, force, item, count, submission, bridge=bridge, emit=emit)
 
 
+def _open_gated_managed_producer(client, bridge, surface, force, item, emit) -> None:
+    """Opt-in (ops_verify_managed_ac_live): a cached producer held at zero crafts by its own gate is not live.
+
+    A new cell's stock gate can close at the current network count, while the chemical ladder waits
+    for that cell's first craft before it opens the bills that would raise the gate. Open the gate
+    one unit above the count the gate reads; the raised floor holds until the craft proves the rung.
+    """
+    if _production_started(client, surface, force, item, bridge=bridge):
+        return
+    spec = LINE_RECIPES[item]
+    line = live_base.find_line(client, surface, force, item, spec["machine"])
+    positions = _unborrowed_recipe_positions(client, surface, force, line) if line is not None else ()
+    statuses = live_base.entity_statuses(client, surface, positions) if positions else {}
+    gated = tuple(p for p in positions if statuses.get(tuple(p)) == "disabled_by_control_behavior")
+    if not gated:
+        return  # Starved or missing producers keep the legacy cached answer.
+    stock = live_base.network_item_count(client, surface, force, gated[0], item)
+    if stock is None:
+        return
+    target = stock + 1
+    key = (surface, force, item)
+    _RAISED_STOCK_GATE_FLOORS[key] = max(_RAISED_STOCK_GATE_FLOORS.get(key, 0), target)
+    _configure_owned_mall_gate(client, bridge, surface, force, item,
+                               replace(line, machine_positions=gated), spec, target, emit)
+    emit(f"  MANAGED PRODUCER GATED (ops_verify_managed_ac_live): {item} at {gated[0]} has 0 crafts and is "
+         f"disabled by its stock gate at network stock {stock}; opening the gate through {target}")
+    raise ProductionPrerequisiteDeferred(
+        f"cached {item} producer at {gated[0]} has not crafted; its stock gate now opens through {target}",
+        code="managed_producer_first_craft", state="producing",
+        details={"item": item, "machines": [list(p) for p in gated], "network_stock": stock,
+                 "gate_target": target, "cached_output": list(MANAGED_INTERMEDIATE_SOURCES.get(item) or ())},
+    )
+
+
 def ensure_produced(
     client: RconClient, bridge: GameBridge, surface: str, force: str, item: str,
     reference_point: Point, emit: Callable[[str], None], *,
@@ -14159,6 +14206,10 @@ def ensure_produced(
                 "steel district promotion has no compact seed record to promote",
                 code="steel_promotion_no_seed", state="planned")
     if item in MANAGED_INTERMEDIATE_SOURCES:
+        config = active_session_config()
+        if (config and config.verify_managed_ac_live and item == "advanced-circuit"
+                and hasattr(client, "command")):
+            _open_gated_managed_producer(client, bridge, surface, force, item, emit)
         if not upgrade_bootstrap:
             _refresh_owned_standing_gates(client, bridge, surface, force, emit, requested={item: stock_target})
         _complete_material_producer(item)

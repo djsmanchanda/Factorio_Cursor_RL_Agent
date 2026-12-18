@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-steel-w6-frontier",
-  "description": "Wave 6 frontier bundle: ops-steel-w5-frontier + ops_trunk_outlet_source_interface + ops_suppress_raw_input_loan_retry. Wave 6 also fixes two w5 levers in code (steel trunk_port feed key, native trunk-head direction).",
+  "description": "Wave 6 frontier bundle: ops-steel-w5-frontier + ops_trunk_outlet_source_interface + ops_suppress_raw_input_loan_retry. Wave 6 also fixes two w5 levers in code (steel trunk_port feed key, native trunk-head direction). Package 2 adds ops_science_steel_power_fallback, ops_verify_managed_ac_live, ops_second_collector_own_corridor, ops_steel_trunk_surplus_rate and ops_network_aware_construction_funding.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,
@@ -67,6 +67,11 @@
     "ops_trunk_head_underground_bypass": true,
     "ops_exclude_science_feedstock_chemical": true,
     "ops_trunk_outlet_source_interface": true,
-    "ops_suppress_raw_input_loan_retry": true
+    "ops_suppress_raw_input_loan_retry": true,
+    "ops_science_steel_power_fallback": true,
+    "ops_verify_managed_ac_live": true,
+    "ops_second_collector_own_corridor": true,
+    "ops_steel_trunk_surplus_rate": true,
+    "ops_network_aware_construction_funding": true
   }
 }

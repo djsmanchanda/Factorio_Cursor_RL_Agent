@@ -1077,3 +1077,42 @@ science and native MP4 completion under equal budgets, not the option count.
   `s206152`), and the `ops_trunk_head_underground_bypass` head check, which read
   native integer directions as the string `"east"` and never fired live
   (49× `foundation_branch_iron-plate_3` in `s99615`).
+- `ops-steel-science-steel-power-fallback`, `ops-steel-verify-managed-ac-live`,
+  `ops-steel-second-collector-own-corridor`, `ops-steel-trunk-surplus-rate` and
+  `ops-steel-network-aware-construction-funding` against `ops-steel-seed-finite`
+  (all five added to `ops-steel-w6-frontier`): opt-in Wave 6 package 2 levers
+  from the `drive2-w5-12` journals.
+  `ops_science_steel_power_fallback`: in `s206151` the steel-plate science
+  source taps the iron trunk port at (36.5, -21.5), which stands on the iron-ore
+  field. A dedicated belt row at y=-19.5 blocks the three adjacent cells. Every
+  tunnel layout is placeable but has no ore-free pole site in reach, giving 8×
+  `science_source_site_wait` "no ore-safe power hookup" for blue and engine-unit.
+  After every ore-safe layout fails only its power check, a steel cell may take
+  its terminal pole on ore, and dispatch wires it with an ore-permitting hookup.
+  Entity collisions and reservations stay blocked. The tunnel layouts need
+  `ops_smelter_belt_extension`, so the single-flag arm is a wiring check.
+  `ops_verify_managed_ac_live`: in `s206155` the cached advanced-circuit cell at
+  (55.5, 45.5) stayed `disabled_by_control_behavior` at 0 crafts. Its stock gate
+  had closed at network stock. `op.produce.advanced-circuit` returned the cached
+  `producing` 71×, and the ladder refused passive-provider-chest 88× until that
+  cell crafted. The lever opens the gate one unit above network stock and holds
+  that as a raised floor. It returns `managed_producer_first_craft` until the
+  first craft proves the rung.
+  `ops_second_collector_own_corridor`: `s206151`'s 10× iron
+  `district_expansion_unbuildable` never reached the 8-row limit (1–3 rows
+  surveyed). Rows at (30, 13) and (50, 4) were found, but every link failed
+  `blocked_destination` at the owned tail (40, -9). That tile lies in the mine's
+  own `mining_iron-ore` growth band, which a verified growth limit had removed
+  from the owned corridor. The link may now cross that band; row siting, live
+  entities and other claims are unchanged.
+  `ops_steel_trunk_surplus_rate`: the tail trunk port is fed first, so booking
+  less than the 6-furnace draw (3.75/s) would starve upstream science ports.
+  When the trunk surplus cannot carry the full draw (`s206151`: 0.56/s;
+  `s206159`: 24× `needs_extend`), the district uses the provider feed it uses
+  without `ops_steel_trunk_tail_feed`. It acts only with that lever.
+  `ops_network_aware_construction_funding`: in `s206152` a pending
+  `passive-provider-chest` ghost waited 22× with `network_item_count=0`,
+  `owner_allocatable=1`. The owner's funded stock sat outside the ghost's
+  construction network, which the evidence shows held none. The wait now
+  publishes that stock into the ghost's network once, using a storage chest
+  before a passive provider. If nothing moves, it returns the bill to the mall.

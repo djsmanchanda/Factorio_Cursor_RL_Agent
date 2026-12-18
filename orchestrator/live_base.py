@@ -4216,6 +4216,56 @@ def transfer_stock(
         return 0
 
 
+def publish_to_construction_network(
+    client: RconClient, surface: str, force: str, item: str, count: int, near: Point,
+) -> int:
+    """Move up to `count` transferable `item` from outside the one network covering `near` into it.
+
+    Sources follow ``transfer_stock`` (ordinary, passive-provider and storage chests) but exclude
+    the target network, whose stock bots can already reach. The destination is a storage chest of
+    that network, else a passive provider. Units leave a source in the same transaction that
+    inserts them. Returns the number moved; 0 when no single network or destination exists.
+    """
+    if not item.replace("-", "").isalnum() or count <= 0:
+        return 0
+    lua = (
+        "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
+        "local nets=s.find_logistic_networks_by_construction_area({"
+        + str(near[0]) + "," + str(near[1]) + "},f);"
+        "if not nets or #nets~=1 then rcon.print('0') return end;local n=nets[1];"
+        "local function net(c) local ok,v=pcall(function() return c.logistic_network end);"
+        "if ok then return v end;return nil end;"
+        "local function mode(c) local m=nil;pcall(function() m=c.prototype.logistic_mode end);return m end;"
+        "local dst=nil;"
+        "for _,c in pairs(s.find_entities_filtered{type='logistic-container',force=f}) do "
+        "local m=mode(c);"
+        "if (m=='storage' or m=='passive-provider') and net(c)==n "
+        "and c.can_insert({name='" + item + "',count=1}) then "
+        "if m=='storage' then dst=c break end;dst=dst or c end end;"
+        "if not dst then rcon.print('0') return end;"
+        "local remaining=" + str(int(count)) + ";"
+        "for _,c in pairs(s.find_entities_filtered{type={'container','logistic-container'},force=f}) do "
+        "if remaining<=0 then break end;local m=mode(c);"
+        "if c.unit_number~=dst.unit_number and net(c)~=n "
+        "and (m==nil or m=='passive-provider' or m=='storage') then "
+        "pcall(function() local i=c.get_inventory(defines.inventory.chest);"
+        "local have=i.get_item_count('" + item + "');"
+        "if have>0 then local take=math.min(have,remaining);"
+        "local inserted=dst.insert({name='" + item + "',count=take});"
+        "if inserted>0 then local ok,got=pcall(function() return i.remove({name='" + item + "',count=inserted}) end);"
+        "got=ok and (tonumber(got) or 0) or 0;"
+        "if got<inserted then local undone=dst.get_inventory(defines.inventory.chest).remove({name='" + item
+        + "',count=inserted-got});assert(undone==inserted-got,'publish rollback failed') end;"
+        "remaining=remaining-got end end end) end end;"
+        "rcon.print(tostring(" + str(int(count)) + "-remaining))"
+    )
+    raw = _sc(client, lua)
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 0
+
+
 def requester_requesting(
     client: RconClient, surface: str, item: str, near: Point,
     *, radius: float = 30.0,

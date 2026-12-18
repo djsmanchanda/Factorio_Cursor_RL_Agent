@@ -389,6 +389,11 @@ class DeterministicSession:
     trunk_head_underground_bypass_enabled = False
     exclude_science_feedstock_chemical_enabled = False
     trunk_outlet_source_interface_enabled = False
+    science_steel_power_fallback_enabled = False
+    verify_managed_ac_live_enabled = False
+    second_collector_own_corridor_enabled = False
+    steel_trunk_surplus_rate_enabled = False
+    network_aware_construction_funding_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

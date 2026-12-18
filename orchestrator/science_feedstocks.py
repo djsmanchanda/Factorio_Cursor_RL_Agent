@@ -1018,11 +1018,14 @@ def _mine_smelter_power(client, mine, smelting, reserved):
     return None
 
 
-def _has_source_power_site(client, footprint, reserved):
-    """Test terminal footprints only. Wire routing and funding remain live service checks."""
+def _has_source_power_site(client, footprint, reserved, *, allow_ore=False):
+    """Test terminal footprints only. Wire routing and funding remain live service checks.
+
+    ``allow_ore`` treats resource tiles as free pole sites; entities and reservations stay blocked.
+    """
     loads = _source_power_loads(footprint)
     low, high = _bounds([point for point, _ in loads], POLE_SPECS['substation']['supply'] + 3)
-    blocked = live_base.occupied_tiles(client, 'nauvis', low, high, include_resources=True) | set(reserved)
+    blocked = live_base.occupied_tiles(client, 'nauvis', low, high, include_resources=not allow_ore) | set(reserved)
     blocked.update(_placement_tiles(footprint))
     producer, size = loads[0]
     if hookup_pole_sites(producer, size, blocked, 'substation', also_supply=loads):
@@ -1038,6 +1041,12 @@ def _has_source_power_site(client, footprint, reserved):
         if max(abs(x - y) for x, y in zip(point, pole, strict=True)) >= reach:
             return False
     return True
+
+
+def _ore_power_fallback(item):
+    """Opt-in: a processed-plate smelter (steel) may hook up on ore when no ore-safe site exists."""
+    config = active_session_config()
+    return bool(config and config.science_steel_power_fallback and SMELTING.get(item) in SMELTING)
 
 
 def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=None, *,
@@ -1072,6 +1081,17 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
             for span in range(2, UNDERGROUND_REACH['transport-belt'] + 1)
             for out in (flow, *_perpendicular(flow))
         ))
+
+    def routed(centre, direction, outlet_direction, span):
+        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span)
+        pipes, taps = _pipe_routes(client, m, parents, reserved)
+        m = _manifest(item, consumer, centre, direction, pipes, taps,
+                      outlet_direction=outlet_direction, inlet_span=span)
+        validate_build_plan(m['plan'])
+        _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
+        return m
+
+    power_only = []
     for centre, direction, outlet_direction, preflight, span in attempts:
         m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span)
         footprint = _site_placements(m)
@@ -1081,13 +1101,10 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
                              or (SMELTING.get(item) in ORES and not selected_smelter))
         if needs_power_check and not _has_source_power_site(client, footprint, reserved):
             reason = 'no ore-safe power hookup for the smelter and inserters'
+            power_only.append((centre, direction, outlet_direction, span, footprint))
             continue
         try:
-            pipes, taps = _pipe_routes(client, m, parents, reserved)
-            m = _manifest(item, consumer, centre, direction, pipes, taps,
-                          outlet_direction=outlet_direction, inlet_span=span)
-            validate_build_plan(m['plan'])
-            _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
+            m = routed(centre, direction, outlet_direction, span)
         except ValueError as error:
             reason = str(error)
             continue
@@ -1098,6 +1115,17 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         if preflight and power_preflight is not None:
             power_preflight.update(preflight[0])
         return m
+    if power_only and _ore_power_fallback(item):
+        # A steel cell beside an on-ore trunk port has no ore-free pole site in reach. Its own
+        # footprint already stands on ore; only after every ore-safe layout failed may the
+        # terminal pole join it. Entity collisions and reservations remain blocked.
+        for centre, direction, outlet_direction, span, footprint in power_only:
+            if not _has_source_power_site(client, footprint, reserved, allow_ore=True):
+                continue
+            try:
+                return routed(centre, direction, outlet_direction, span)
+            except ValueError as error:
+                reason = str(error)
     raise StuckError(f'No physical {item} source could be placed and routed: {reason}',
                      code='science_source_site_wait', state='planned', classification='intended_difficulty')
 
@@ -1947,7 +1975,7 @@ def _requeue_pipe(client, bridge, plan, sha, pending, emit):
 def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, plan, sha, unsubmitted,
                       reserved, emit, *, parents=None, taps=False, placeable_actions=None,
                       substation_loads=(), observe_result='hardware', label='source', preflight_poles=(),
-                      construction_states=None):
+                      construction_states=None, ore_power=False):
     actions = plan['phases'][0]['actions']
     states = construction_states
     if states is None:
@@ -2010,8 +2038,13 @@ def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, 
     if observe_result.startswith('power '):
         _, x, y = observe_result.split()
         p = float(x), float(y)
+        # ops_science_steel_power_fallback: wire on ore only when the sited cell has no ore-safe hookup.
+        on_ore = ore_power and not _has_source_power_site(client, _site_placements(record_entry['manifest']), reserved)
+        if on_ore:
+            emit(f'  SCIENCE SOURCE ORE POWER (ops_science_steel_power_fallback): {item} {label} at {p} '
+                 'has no ore-safe hookup; wiring its terminal pole on ore')
         extend_power(client, bridge, 'nauvis', 'player', p, emit,
-                     reserved_tiles=reserved, substation_loads=substation_loads)
+                     reserved_tiles=reserved, substation_loads=substation_loads, avoid_resources=not on_ore)
         raise StuckError(f'Dedicated {item} {label} awaits power at {p}',
                          code='science_source_power', state='power_wait', classification='intended_difficulty')
 
@@ -2210,7 +2243,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             placeable_actions=_source_dispatch_placements(record),
             substation_loads=_source_substation_loads(item, m, actions),
             observe_result=result, label='source', preflight_poles=poles,
-            construction_states=construction_states,
+            construction_states=construction_states, ore_power=_ore_power_fallback(item),
         )
         # Every built target was checked above. A mismatched recipe, source or direction
         # stays unverified and cannot authorize new siting or logistics fallback.

@@ -286,6 +286,8 @@ def _await_bot_built_infrastructure(
     config = active_session_config()
     conversion_resume = bool(config and config.conversion_input_resume
                              and owner.startswith("conversion_") and submitted_hash)
+    network_aware = bool(config and config.network_aware_construction_funding)
+    published: dict[str, int] = {}
     started = time.monotonic()
     diagnosis_seconds = scaled_wait_seconds(
         _INFRASTRUCTURE_DIAGNOSIS_SECONDS, fast_seconds=0.0,
@@ -347,9 +349,23 @@ def _await_bot_built_infrastructure(
                         not item or count is None or robots is None
                         or robots != record.get("available_construction_robots")
                         or record.get("assigned_bots") or record.get("items_in_transit")
-                        or (allocatable is not None and allocatable.get(item, 0) >= record.get("required", 1))
                     ):
                         continue
+                    if allocatable is not None and allocatable.get(item, 0) >= record.get("required", 1):
+                        if not network_aware:
+                            continue
+                        # ops_network_aware_construction_funding: the owner's funded stock is outside the
+                        # ghost's network, where no bot can fetch it. Publish it there once, else return the bill.
+                        if item not in published:
+                            published[item] = live_base.publish_to_construction_network(
+                                client, surface, force, item,
+                                int(record.get("required", 1)) - int(count), tuple(record["position"]),
+                            )
+                            emit(f"  CONSTRUCTION STOCK PUBLISH (ops_network_aware_construction_funding): {owner} "
+                                 f"{item} network {count}/{record.get('required', 1)}, owner allocatable "
+                                 f"{allocatable.get(item, 0)}; moved {published[item]} into the ghost's network")
+                        if published[item] > 0:
+                            continue
                     try:
                         supply_scheduled = construction_supply_chain_is_scheduled(
                             client, surface, force, item,
