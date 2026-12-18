@@ -236,6 +236,10 @@ class Settings:
     ops_second_collector_own_corridor: bool = False
     ops_steel_trunk_surplus_rate: bool = False
     ops_network_aware_construction_funding: bool = False
+    ops_prune_stale_same_side_loan_sections: bool = False
+    ops_steel_seed_starvation_refeed: bool = False
+    ops_steel_seed_capability_credit: bool = False
+    ops_partial_stocked_ladder_batch: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False

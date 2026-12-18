@@ -3023,6 +3023,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.second_collector_own_corridor_enabled = settings.ops_second_collector_own_corridor
     session.steel_trunk_surplus_rate_enabled = settings.ops_steel_trunk_surplus_rate
     session.network_aware_construction_funding_enabled = settings.ops_network_aware_construction_funding
+    session.prune_stale_same_side_loan_sections_enabled = settings.ops_prune_stale_same_side_loan_sections
+    session.steel_seed_starvation_refeed_enabled = settings.ops_steel_seed_starvation_refeed
+    session.steel_seed_capability_credit_enabled = settings.ops_steel_seed_capability_credit
+    session.partial_stocked_ladder_batch_enabled = settings.ops_partial_stocked_ladder_batch
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3146,6 +3150,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_second_collector_own_corridor", settings.ops_second_collector_own_corridor),
             ("ops_steel_trunk_surplus_rate", settings.ops_steel_trunk_surplus_rate),
             ("ops_network_aware_construction_funding", settings.ops_network_aware_construction_funding),
+            ("ops_prune_stale_same_side_loan_sections", settings.ops_prune_stale_same_side_loan_sections),
+            ("ops_steel_seed_starvation_refeed", settings.ops_steel_seed_starvation_refeed),
+            ("ops_steel_seed_capability_credit", settings.ops_steel_seed_capability_credit),
+            ("ops_partial_stocked_ladder_batch", settings.ops_partial_stocked_ladder_batch),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),

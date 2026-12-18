@@ -3663,9 +3663,13 @@ def deliver_loan_input(
     client: RconClient, surface: str, force: str, cell: LoanCellIdentity,
     counter: int | None, item: str, per_craft: int, limit: int, protected: int,
     *, across_networks: bool = False, fill_request: bool = False, donor: LoanInputDonor | None = None,
-    allow_paired_sibling: bool = False,
+    allow_paired_sibling: bool = False, allow_sibling_loan_tag: bool = False,
 ) -> int | None:
-    """Refill a tagged requester up to one craft or its configured request."""
+    """Refill a tagged requester up to one craft or its configured request.
+
+    ``allow_sibling_loan_tag`` (ops_prune_stale_same_side_loan_sections) also accepts the
+    opposite half's live ``mall-bootstrap:v4`` loan tag as the paired sibling's section.
+    """
     # A standing cell can consume a single craft before its next controller pass.
     # Cap the refill at the live request and deduct stock already in the feed.
     target = "math.ceil(own_min[item] or 0)" if fill_request else str(per_craft)
@@ -3690,7 +3694,10 @@ def deliver_loan_input(
         other_check = (
             f"local foreign=false;local sib={lua_string(sibling_suffix)};"
             "for _,sec in pairs(other_items[item] or {}) do "
-            "local g=sec.group or '';if not (g:sub(1,5)=='mall:' and g:sub(-#sib)==sib) then foreign=true end end;"
+            "local g=sec.group or '';if not (g:sub(1,5)=='mall:' and g:sub(-#sib)==sib) "
+            + ("and g:match('^mall%-bootstrap:v4:[^:]*:[^:]*:[^:]*:[^:]*:([^:]*)')~=sib:sub(2) "
+               if allow_sibling_loan_tag else "")
+            + "then foreign=true end end;"
             "if not own_items[item] or foreign "
         )
     else:

@@ -1116,3 +1116,49 @@ science and native MP4 completion under equal budgets, not the option count.
   construction network, which the evidence shows held none. The wait now
   publishes that stock into the ghost's network once, using a storage chest
   before a passive provider. If nothing moves, it returns the bill to the mall.
+- `ops-steel-prune-stale-same-side-loan-sections`, `ops-steel-seed-starvation-refeed`,
+  `ops-steel-seed-capability-credit` and `ops-steel-partial-stocked-ladder-batch`
+  against `ops-steel-seed-finite` (plus diagnostic bundle `ops-steel-w7-frontier` =
+  `ops-steel-w6-frontier` + all four): opt-in Wave 7 levers from the `drive2-w6-12`
+  journals.
+  `ops_prune_stale_same_side_loan_sections`: in `s206151` 128 loan passes stopped at
+  `request_ownership_unverified` while the network held 3,000–4,800 iron plates. Bots
+  could not reach the requester, so delivery depended on the ownership check. Two of
+  three cells had been converted to pipe by `PIPE MALL PERMANENT` from a loan that was
+  never configured. That conversion clears only the loan tag, so `mall:inserter:left`
+  and `mall:transport-belt:left` stayed active beside the next borrower's iron-plate
+  request. The third cell shared its requester with the opposite half's live
+  `mall-bootstrap:v4:…:right:…` loan tag, which the sibling rule did not cover. Borrow
+  and promotion plans now clear every other same-side `mall:*:<side>` group on the
+  shared requester. Python and native delivery accept an opposite-side v4 loan tag
+  as the sibling.
+  `ops_steel_seed_starvation_refeed`: the same one-drill mined seed at (18.5, 4.5)
+  starved in `s206152`, `s99615` (iron furnace at 0 ore) and `s206155` (steel furnace
+  at 4/5 iron for 500 s). It had made 630–984 steel. The seed stays the managed steel
+  source, so nothing re-checked it. Poles (72× `existing_line_repair_wait` in
+  `s206152`) and the six-furnace district starved on that same steel: `s206155`
+  logged 60+ `steel_district` shortages of 6 electric furnaces plus 19–23 poles, and
+  `s206152`/`s99615` had no district site in 240 candidates. Before any steel or
+  steel-consumer production, one health read checks the seed. An exhausted drill, or
+  an unchanged steel craft counter over 7,200 ticks while the furnace waits for
+  ingredients, adds the existing one-inserter, one-requester intake. It feeds that
+  furnace iron plate from the network and needs no iron belt terminal or steel. The
+  feed is removed with the seed when the district retires it.
+  `ops_steel_seed_capability_credit`: `s99615` parked oil-refinery 7× on
+  `chemical_capability_wait: steel-plate` because the idle seed furnace has no recipe
+  and the line survey misses it. A positive craft counter on the seed's steel furnace
+  now credits the rung, so steel supply surfaces as a typed material shortage.
+  `ops_partial_stocked_ladder_batch`: in `s206159`, `paired_mall_advanced-circuit`
+  needed total stock `passive-provider-chest=5` (26× `material_shortage`). The
+  passive-provider-chest batch at target 6 needed 6 advanced circuits but had 5 in
+  stock, so the all-or-nothing rung check parked it as
+  `chemical_capability_handoff: advanced-circuit`. A blocked finite batch now runs at
+  the largest target that its stocked unstarted rungs fully cover (5 chests). Any
+  rung outside the direct bill still parks it.
+  Not fixed (Wave 8): `s206155` retried `extend iron-plate` 31× into
+  `refinery_capacity_limit` (`needs_fast_belt`) while all 24 iron furnaces were
+  output-blocked. Fast belts would not raise consumption, which was starved by the
+  steel drought. `s206152` retried `extend iron-plate` 15× into
+  `managed_extension_infrastructure_conflict` against a substation at (-16, -12) and
+  a belt at (-13.5, -16.5) inside the extension footprint, although the terminal
+  extension filter withheld the same option 159× in that run.
