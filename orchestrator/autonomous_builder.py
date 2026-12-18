@@ -2272,6 +2272,23 @@ def _refinery_cutover_installed(client, surface, force, cutover, recipe, provide
     return all(states.get(target) == "installed" for target in targets)
 
 
+def _provider_link_ready(reading, recipe, previous, replacement, details, emit) -> bool:
+    """Whether an installed replacement provider may take over its previous outlet's network."""
+    network = reading.get("provider_network")
+    if network and network == reading.get("previous_network"):
+        return True
+    config = active_session_config()
+    if network and "previous_network" not in reading and config and config.refinery_cutover_and_provider_guard:
+        # ops_refinery_cutover_and_provider_guard: the old outlet sits outside every logistic cell,
+        # so no network can lose it and the covered replacement is strictly better. Live W7
+        # s206155: old provider (-45.5, -24.5) uncovered, new one on network 2, 8 waits, iron 0.
+        emit(f"  REFINERY PROVIDER LINK (ops_refinery_cutover_and_provider_guard): previous {recipe} "
+             f"outlet {previous} has no logistic network; cutting over to {replacement} on network {network}")
+        operation_facts.record("refinery_provider_link_uncovered_previous", **details, **reading)
+        return True
+    return False
+
+
 def _extend_plate_smelter(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, state: ManagedRefineryState, target_machines: int,
@@ -2357,9 +2374,9 @@ def _extend_plate_smelter(
                     f"{recipe} growth awaits the installed provider at {replacement}",
                     code="refinery_growth_construction_wait", state="constructing", details=details,
                 )
-            network = reading.get("provider_network")
-            if network and network == reading.get("previous_network"):
+            if _provider_link_ready(reading, recipe, previous, replacement, details, emit):
                 return
+            network = reading.get("provider_network")
             if attempt or network:
                 break
             ensure_logistic_coverage(
@@ -4027,6 +4044,15 @@ def build_mining_stage(
             frozenset(load_reserved_tiles(bridge.script_output))
             if expand and getattr(bridge, "script_output", None) else frozenset()
         )
+        science_belts = frozenset()
+        session_config = active_session_config()
+        if (expand and session_config and session_config.science_avoid_drill_drop_tiles
+                and getattr(bridge, "script_output", None) and getattr(bridge, "episode_id", None)):
+            # ops_science_avoid_drill_drop_tiles. Live W7 s206152: the +1315s iron mine batch adopted
+            # the electronic-circuit row's iron feed belts on y=-13.5 as its collector and its six
+            # drills dropped ore onto them (23 foreign_item_feed, then 8 foreign_belt refusals).
+            from orchestrator.dedicated_science import owned_science_layout_tiles
+            science_belts = frozenset(owned_science_layout_tiles(bridge))
         extraction = plan_local_extraction(
             client, surface, force, recipe, reference_point, 3,
             belt_type=belt_type, inserter_type=_DEFAULT_INSERTER,
@@ -4061,6 +4087,7 @@ def build_mining_stage(
                 live_collector_link(client, surface, force, belt_type=belt_type)
                 if expand and hasattr(client, "command") else None
             ),
+            **({"protected_tiles": science_belts} if science_belts else {}),
         )
     except (
         stage_extraction.PendingSystemDeferred,
@@ -6518,12 +6545,21 @@ def _refeed_starved_steel_seed(client, bridge, surface, force, emit) -> None:
     if now - _STEEL_SEED_REFEED_CHECKED_AT[0] < _STEEL_SEED_REFEED_INTERVAL_SECONDS:
         return
     _STEEL_SEED_REFEED_CHECKED_AT[0] = now
-    from orchestrator.steel_seed_recovery import plan_starved_seed_refeed, save_seed, SteelSeedRecoveryWait
+    from orchestrator.steel_seed_recovery import (
+        plan_starved_seed_refeed, save_seed, starvation_refeed_commission, SteelSeedRecoveryWait,
+    )
     sidecar = _steel_seed_refeed_sidecar(ledger)
     try:
-        record = plan_starved_seed_refeed(client, surface, force, json.loads(seed_path.read_text()), sidecar)
+        seed = json.loads(seed_path.read_text())
+        submitted = sidecar.exists() and json.loads(sidecar.read_text()).get("submitted")
+        # A submitted feed is not done until its built chest requests iron and the furnace crafts.
+        step = starvation_refeed_commission(client, surface, force, seed, sidecar) if submitted else None
+        record = None if submitted else plan_starved_seed_refeed(client, surface, force, seed, sidecar)
     except (SteelSeedRecoveryWait, ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         emit(f"  STEEL SEED STARVATION REFEED WAIT: {error}")
+        return
+    if step is not None:
+        _commission_starved_steel_seed_refeed(client, bridge, surface, force, step, emit)
         return
     if record is None:
         return
@@ -6541,6 +6577,35 @@ def _refeed_starved_steel_seed(client, bridge, surface, force, emit) -> None:
         return
     state = json.loads(sidecar.read_text()) if sidecar.exists() else {}
     save_seed(sidecar, {**state, **record, "submitted": True})
+
+
+def _commission_starved_steel_seed_refeed(client, bridge, surface, force, step, emit) -> None:
+    """Restore the feed's owned ghosts or write its iron request; never raises into the caller."""
+    name = step["state"]
+    if name in {"unplaced", "configure"}:
+        plan = step["plan"]
+        owner = "steel_seed_starvation_refeed" + ("_configure" if name == "configure" else "")
+        funded = {} if name == "configure" else {
+            "stage_coverage": lambda: _ensure_plan_construction_coverage(
+                client, bridge, surface, force, plan, emit, reserved_tiles=planned_footprint_tiles(plan)),
+            "reservation_priority": _STEEL_STARTER_RESERVATION_PRIORITY, "require_funded": True}
+        try:
+            _submit(client, bridge, surface, plan, owner, emit, **funded)
+        except (MaterialShortage, ProductionPrerequisiteDeferred, StuckError, WorkStateSignal) as error:
+            emit(f"  STEEL SEED STARVATION REFEED WAIT: {error}")
+            return
+        if name == "configure":
+            chest = plan["phases"][0]["actions"][0]
+            request = chest["logistic_request"]
+            emit(f"  STEEL SEED STARVATION REFEED CONFIGURED (ops_steel_seed_starvation_refeed): built requester at "
+                 f"({chest['position']['x']}, {chest['position']['y']}) requested {step['requested']}; "
+                 f"now requests {request['name']} x{request['count']}")
+    elif name == "delivered":
+        delivered = step["delivered"]
+        emit(f"  STEEL SEED STARVATION REFEED DELIVERED (ops_steel_seed_starvation_refeed): steel furnace crafts "
+             f"{delivered['baseline']} -> {delivered['crafts']} from the configured requester")
+    elif step["changed"]:
+        emit(f"  STEEL SEED STARVATION REFEED WAIT: starvation feed is {name}")
 
 
 def _steel_seed_furnace_crafts(client, surface: str, force: str) -> int | None:

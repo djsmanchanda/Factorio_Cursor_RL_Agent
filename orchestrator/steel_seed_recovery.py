@@ -412,6 +412,60 @@ def plan_starved_seed_refeed(client, surface, force, plan, sidecar):
     raise SteelSeedRecoveryWait("starved steel seed has no free furnace intake with a stocked requester chest")
 
 
+def starvation_refeed_commission(client, surface, force, plan, sidecar):
+    """Next step for a submitted starvation feed, or None once its furnace crafted from it.
+
+    A ghost's request never survives construction: the mod's ``on_robot_built_entity`` hook
+    (``factorio_mod/control.lua`` -> ``trash_requesters.revive_with_trash``) recreates every
+    bot-built player requester with only the trash flag. Live Wave 7 built five such feeds that
+    requested nothing (+0/+18/+0/+14/+0 steel). The request is therefore written to the built
+    chest with ``configure_entity`` and re-checked until the furnace's counter moves.
+    """
+    state = json.loads(sidecar.read_text()) if sidecar.exists() else {}
+    if not state.get("submitted") or state.get("delivery_observed"):
+        return None
+    repair = state.get("plan")
+    if not isinstance(repair, dict) or state.get("plan_sha256") != _hash(repair):
+        raise SteelSeedRecoveryWait("steel seed starvation feed ownership changed")
+    placements = [a for phase in repair["phases"] for a in phase["actions"]]
+    chest = next(a for a in placements if a["entity"] == "requester-chest")
+    request = chest["logistic_request"]
+    position = (chest["position"]["x"], chest["position"]["y"])
+
+    def step(name, **facts):
+        if state.get("commission") != name:
+            save_seed(sidecar, {**state, "commission": name, **facts})
+            operation_facts.record("steel_seed_starvation_refeed_commission", state=name, **facts)
+        return {"state": name, "changed": state.get("commission") != name, **facts}
+
+    targets = [(a["entity"], (a["position"]["x"], a["position"]["y"])) for a in placements]
+    states = live_base.construction_entity_states(client, surface, force, targets)
+    if "unplaced" in states.values():
+        return {**step("unplaced"), "plan": repair}  # Resubmit the same owned ghosts.
+    if states[("requester-chest", position)] != "installed":
+        return step("constructing")
+    requested = live_base.requester_request_count(client, surface, force, position, request["name"])
+    if requested is None:
+        raise SteelSeedRecoveryWait("starvation feed requester request is unreadable")
+    if requested < request["count"]:
+        return {**step("configure"), "requested": requested, "plan": {
+            "surface": surface, "force": force, "phases": [{"name": "steel_seed_starvation_refeed_configure",
+                "actions": [{"action_type": "configure_entity", "entity": "requester-chest",
+                             "position": dict(chest["position"]), "logistic_request": dict(request)}]}]}}
+    health = live_base.plan_entity_health(client, surface, force, plan)
+    furnace = _row(health, mined_seed_interfaces(plan)["furnace"])
+    crafts = furnace.get("lifetime_crafts")
+    if not furnace["found"] or furnace["reads"].get("lifetime_crafts") != "value" or type(crafts) is not int:
+        raise SteelSeedRecoveryWait("steel seed craft counter is unknown")
+    configured = state.get("configured")
+    if not isinstance(configured, dict) or type(configured.get("crafts")) is not int:
+        return step("configured", configured={"tick": health["tick"], "crafts": crafts})
+    if crafts > configured["crafts"]:
+        return step("delivered", delivery_observed=True,
+                    delivered={"tick": health["tick"], "crafts": crafts, "baseline": configured["crafts"]})
+    return step("configured")
+
+
 def starvation_refeed_retirement_actions(sidecar):
     """Remove the starvation feed with the seed it served."""
     if not sidecar.exists():

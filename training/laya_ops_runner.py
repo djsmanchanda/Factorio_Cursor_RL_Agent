@@ -1006,6 +1006,20 @@ def link_blocked_orders(menu: dict, results: list[dict], packets: Mapping, stock
             order["features"].update(unchanged_failure=True, awaiting_supply_options=sorted(remedies))
 
 
+def suppress_unchanged_failure_priority(menu: dict) -> None:
+    """ops_priority_respects_unchanged_failure: an unchanged failure keeps its no-blind-retry penalty.
+
+    ``priority_over`` floors a construction-queue option at a multiple of its best ordinary peer
+    after every multiplicative rule. Live Wave 7 s206152 #571: boiler and stone-furnace carried
+    ``raw_input_unchanged`` and ``unchanged_failure`` yet the 4x floor over a 10.0 peer restored
+    weight 40.0 and the loan was retried 19 times. The marked row is neither lifted nor a peer.
+    """
+    for option in menu["options"]:
+        features = option.get("features")
+        if features and (features.get("unchanged_failure") or features.get("raw_input_unchanged")):
+            features["priority_floor_suppressed"] = True
+
+
 def add_producing_retry_facts(menu: dict, results: list[dict], tick: int) -> None:
     """A recent producer receipt covers the same request for one retry window."""
     latest = {_key(result): result for result in results}
@@ -3027,6 +3041,9 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steel_seed_starvation_refeed_enabled = settings.ops_steel_seed_starvation_refeed
     session.steel_seed_capability_credit_enabled = settings.ops_steel_seed_capability_credit
     session.partial_stocked_ladder_batch_enabled = settings.ops_partial_stocked_ladder_batch
+    session.trunk_head_pole_clear_or_reserve_enabled = settings.ops_trunk_head_pole_clear_or_reserve
+    session.science_avoid_drill_drop_tiles_enabled = settings.ops_science_avoid_drill_drop_tiles
+    session.refinery_cutover_and_provider_guard_enabled = settings.ops_refinery_cutover_and_provider_guard
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3154,6 +3171,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_seed_starvation_refeed", settings.ops_steel_seed_starvation_refeed),
             ("ops_steel_seed_capability_credit", settings.ops_steel_seed_capability_credit),
             ("ops_partial_stocked_ladder_batch", settings.ops_partial_stocked_ladder_batch),
+            ("ops_priority_respects_unchanged_failure", settings.ops_priority_respects_unchanged_failure),
+            ("ops_trunk_head_pole_clear_or_reserve", settings.ops_trunk_head_pole_clear_or_reserve),
+            ("ops_science_avoid_drill_drop_tiles", settings.ops_science_avoid_drill_drop_tiles),
+            ("ops_refinery_cutover_and_provider_guard", settings.ops_refinery_cutover_and_provider_guard),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
@@ -3799,6 +3820,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         apply_site_retry_facts({"options": [o for o in menu["options"] if o["family"] in {
             *POWER_OPERATIONS, "rocket_feed", "platform_starter_launch", "platform_collector",
         }]}, results, facts["tick"], stock, projects, observe_site)
+        if settings.ops_priority_respects_unchanged_failure:
+            suppress_unchanged_failure_priority(menu)
         loop_timing.record("menu", menu_started)
         if process_trace is None:
             choice, policy_seconds = loop_timing.measure("policy", policy.choose, state, menu)

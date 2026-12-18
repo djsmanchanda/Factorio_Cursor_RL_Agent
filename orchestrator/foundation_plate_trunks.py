@@ -192,6 +192,56 @@ def reserved_branch_tiles(bridge, surface, force):
     return tiles
 
 
+def reserved_trunk_tiles(bridge, surface, force):
+    """ops_trunk_head_pole_clear_or_reserve: each saved row's whole spine plus its branch claims.
+
+    A row is saved before its spine is built, so these tiles stay free until ``_install`` places
+    them. The source tier gives the westmost adapter tail, so the spine covers every later tier.
+    Live W7 s99615: a coal power bridge put a pole on copper spine tile (133.5, 20.5) at +281s,
+    after the trunk row was saved at +263s, and the trunk waited on it 89 times.
+    """
+    if (surface, force) != ("nauvis", "player") or not getattr(bridge, "episode_id", None) \
+            or not getattr(bridge, "script_output", None):
+        return set()
+    tiles = set()
+    for item, row in _load(_path(bridge, surface, force), bridge.episode_id).items():
+        state = SimpleNamespace(recipe=item, origin=row["origin"], variant=row["variant"],
+                                vertical_mirror=row["vertical_mirror"], furnace_count=row["source_tier"])
+        try:
+            spine = _spine(state, row)
+        except StuckError:
+            continue
+        tiles.update(tile for a in spine for tile in entity_footprint_tiles(a))
+    return tiles | reserved_branch_tiles(bridge, surface, force)
+
+
+def _clear_owned_trunk_poles(client, bridge, surface, force, name, foreign, signatures, emit):
+    """ops_trunk_head_pole_clear_or_reserve: move own poles, and only poles, off trunk placements.
+
+    Signatures are force-filtered, so every occupant here is ours. Any non-pole occupant keeps
+    the site wait. The shared pole-obstruction path keeps each moved pole's wire links and
+    dependents powered, or refuses.
+    """
+    from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
+    from planners.infrastructure import POLE_SPECS
+
+    config = active_session_config()
+    if not (config and config.trunk_head_pole_clear_or_reserve) or not all(
+            signatures[_position(a)]["name"] in POLE_SPECS for a in foreign):
+        return False
+    poles = sorted({(signatures[_position(a)]["name"], _position(a)) for a in foreign})
+    emit(f"  TRUNK HEAD POLE CLEAR (ops_trunk_head_pole_clear_or_reserve): {name} placement occupied by own "
+         + ", ".join(f"{pole}@{position}" for pole, position in poles) + "; relocating through pole obstruction")
+    try:
+        relocate_obstructing_poles(client, bridge, surface, force, _plan(surface, force, name, foreign),
+                                   name, emit, _submit)
+    except PoleObstruction as obstruction:
+        raise StuckError(f"{name}: occupied plate trunk placement; {obstruction}", code="foundation_trunk_site_wait",
+                         state="planned", details={"position": list(_position(foreign[0])),
+                                                   "pole_obstruction": obstruction.details}) from obstruction
+    return True
+
+
 def _district(bridge, surface, force, item):
     from orchestrator.bootstrap_district import BootstrapDistrictLedger
 
@@ -260,10 +310,17 @@ def _cutover_has_started(bridge, surface, force, state):
 
 def _install(client, bridge, surface, force, name, placements, emit, *, build):
     keys = [(a["entity"], _position(a)) for a in placements]
-    states = live_base.construction_entity_states(client, surface, force, keys)
-    signatures = live_base.entity_signatures_at(client, surface, force, [p for _, p in keys])
-    foreign = [a for a, (_, p) in zip(placements, keys, strict=True)
-               if signatures.get(p, {}).get("name") != "NONE" and not _matches_signature(a, signatures.get(p))]
+
+    def survey():
+        states = live_base.construction_entity_states(client, surface, force, keys)
+        signatures = live_base.entity_signatures_at(client, surface, force, [p for _, p in keys])
+        return states, signatures, [a for a, (_, p) in zip(placements, keys, strict=True)
+                                    if signatures.get(p, {}).get("name") != "NONE"
+                                    and not _matches_signature(a, signatures.get(p))]
+
+    states, signatures, foreign = survey()
+    if foreign and build and _clear_owned_trunk_poles(client, bridge, surface, force, name, foreign, signatures, emit):
+        states, signatures, foreign = survey()
     if foreign:
         if not build:
             return False

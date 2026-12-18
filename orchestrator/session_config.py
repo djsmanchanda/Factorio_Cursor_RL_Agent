@@ -138,6 +138,14 @@ class OperationSessionConfig:
     steel_seed_starvation_refeed: bool = False
     steel_seed_capability_credit: bool = False
     partial_stocked_ladder_batch: bool = False
+    # Wave 8. Power bridges route around every saved plate-trunk spine and branch apron, and a trunk
+    # placement occupied only by own electric poles relocates them through the shared pole-obstruction
+    # path. Dedicated-science routes avoid live drill and foreign inserter drop tiles, and mine
+    # collectors never adopt or drop onto science-owned belt tiles. Refinery growth may cut over to a
+    # covered provider when its previous outlet sits outside every logistic network.
+    trunk_head_pole_clear_or_reserve: bool = False
+    science_avoid_drill_drop_tiles: bool = False
+    refinery_cutover_and_provider_guard: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

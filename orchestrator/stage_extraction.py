@@ -17,7 +17,7 @@ from orchestrator import session_semantics
 from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from planners.mining_geometry import mining_drill_positions, paired_mining_drill_positions
-from planners.plan_validation import ENTITY_FOOTPRINTS, actions
+from planners.plan_validation import ENTITY_FOOTPRINTS, actions, entity_footprint_tiles
 from planners.smelter_block import (
     FURNACES_PER_MODULE, REFINERY_GENERATION_1_CAPACITIES,
     generate_managed_refinery_plan, refinery_interfaces,
@@ -896,8 +896,14 @@ def buildable_batch_prefix_with_cause(
 def _buildable_straight_batch_prefix(
     client: RconClient, surface: str, force: str, ore: str,
     positions: tuple[Point, ...], *, belt_y: float, belt_type: str, belt_direction: str,
+    protected_tiles: frozenset[tuple[int, int]] = frozenset(),
 ) -> tuple[tuple[Point, ...], str | None]:
-    """Trim the drill prefix at the first incompatible collector footprint."""
+    """Trim the drill prefix at the first incompatible collector footprint.
+
+    A same-tier, same-heading belt reads as reusable collector. ``protected_tiles`` are another
+    owner's belts (ops_science_avoid_drill_drop_tiles): a column whose collector, and so its
+    drills' drop tiles, lies on one is blocked rather than adopted.
+    """
     prefix, stop = buildable_batch_prefix_with_cause(client, surface, ore, positions)
     columns = [shared_belt_column_positions(x, belt_y) for x, _ in prefix[::2]]
     blocked = live_base.blocked_collector_belt_tiles(
@@ -905,7 +911,8 @@ def _buildable_straight_batch_prefix(
         belt_type=belt_type, direction=belt_direction,
     )
     for index, column in enumerate(columns):
-        if not blocked.isdisjoint(column):
+        if not blocked.isdisjoint(column) or any(
+                (math.floor(x), math.floor(y)) in protected_tiles for x, y in column):
             return prefix[:2 * index], "corridor_blocked"
     return prefix, stop
 
@@ -1210,6 +1217,7 @@ def plan_local_extraction(
     reserved_tiles: frozenset[tuple[int, int]] = frozenset(),
     siting_exclusions: frozenset[tuple[int, int]] = frozenset(),
     link_route: CollectorLink | None = None,
+    protected_tiles: frozenset[tuple[int, int]] = frozenset(),
 ) -> LocalExtractionPlan:
     """Reconcile mining, then reserve an exact, bounded, off-ore smelter.
 
@@ -1224,6 +1232,7 @@ def plan_local_extraction(
     collector's tail; ``reserved_tiles`` are recorded plan reservations that
     the second site and its link must avoid. ``siting_exclusions`` protect
     other districts from new mines and the whole refinery growth envelope.
+    ``protected_tiles`` are other owners' belts no collector growth may adopt or drop onto.
     """
     if not isinstance(route_budget, LocalExtractionRouteBudget):
         raise TypeError("route_budget must be a LocalExtractionRouteBudget")
@@ -1366,6 +1375,7 @@ def plan_local_extraction(
                 client, surface, force, ore,
                 extraction_capacity.phase_batch_positions(candidate, requested),
                 belt_y=candidate.shared_belt_y, belt_type=belt_type, belt_direction=belt_direction,
+                **({"protected_tiles": protected_tiles} if protected_tiles else {}),
             )
             positions = complete_six_drill_prefix(prefix)
             if positions:
@@ -1446,6 +1456,10 @@ def plan_local_extraction(
                     merge_failures.append(f"band {band_order}: {error}")
                     causes["parallel"] = "merge_reach"
                     continue
+                if protected_tiles and any(
+                        protected_tiles.intersection(entity_footprint_tiles(a)) for a in actions(candidate_plan)):
+                    causes["parallel"] = "corridor_blocked"
+                    continue
                 selected_parallel = (
                     candidate_positions, candidate_plan, parallel_belt_y,
                 )
@@ -1469,7 +1483,7 @@ def plan_local_extraction(
                     lambda: _second_collector(
                         client, surface, ore, parallel_source, found, requested,
                         belt_type=belt_type, inserter_type=inserter_type,
-                        belt_stock=belt_stock, reserved_tiles=reserved_tiles | siting_exclusions,
+                        belt_stock=belt_stock, reserved_tiles=reserved_tiles | siting_exclusions | protected_tiles,
                         link_route=link_route, causes=causes,
                     ),
                 )

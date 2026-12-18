@@ -4303,6 +4303,52 @@ def requester_requesting(
     return None
 
 
+def item_drop_tiles(
+    client: RconClient, surface: str, low: Point, high: Point,
+) -> set[tuple[int, int]]:
+    """Tiles where a mining drill (built or ghost) or a built inserter in the box puts its items."""
+    lua = (
+        "local s=game.surfaces[" + lua_string(surface) + "];local out={};"
+        "local area={{" + f"{low[0]},{low[1]}" + "},{" + f"{high[0]},{high[1]}" + "}};"
+        "local function put(p) out[#out+1]=math.floor(p.x)..','..math.floor(p.y) end;"
+        "for _,e in pairs(s.find_entities_filtered{area=area,type={'mining-drill','inserter'}}) do "
+        "local ok,p=pcall(function() return e.drop_position end);if ok and p then put(p) end end;"
+        # A ghost drill has no drop_position; rotate its prototype's north-facing output vector.
+        "for _,e in pairs(s.find_entities_filtered{area=area,ghost_type='mining-drill'}) do "
+        "local v=e.ghost_prototype.vector_to_place_result;if v then "
+        "local x,y=v[1] or v.x,v[2] or v.y;local d=e.direction;"
+        "if d==defines.direction.east then x,y=-y,x elseif d==defines.direction.south then x,y=-x,-y "
+        "elseif d==defines.direction.west then x,y=y,-x end;"
+        "put({x=e.position.x+x,y=e.position.y+y}) end end;"
+        "rcon.print(table.concat(out,';'))"
+    )
+    raw = _sc(client, lua).strip()
+    return {tuple(int(v) for v in entry.split(",")) for entry in raw.split(";") if entry}
+
+
+def requester_request_count(
+    client: RconClient, surface: str, force: str, position: Point, item: str,
+) -> int | None:
+    """Total ``item`` requested by the built requester chest at ``position``; None without one."""
+    lua = (
+        "local s=game.surfaces[" + lua_string(surface) + "];local f=game.forces[" + lua_string(force) + "];"
+        "local c=nil;for _,e in pairs(s.find_entities_filtered{position={"
+        + str(position[0]) + "," + str(position[1]) + "},radius=0.4,name='requester-chest',force=f}) do "
+        "if math.abs(e.position.x-(" + str(position[0]) + "))<0.01 and "
+        "math.abs(e.position.y-(" + str(position[1]) + "))<0.01 then c=e break end end;"
+        "if not c then rcon.print('NONE') return end;"
+        "local ok,sections=pcall(function() return c.get_logistic_sections() end);"
+        "if not ok or not sections then rcon.print('NONE') return end;"
+        "local total=0;for _,section in pairs(sections.sections) do "
+        "for i=1,section.filters_count do local slot=section.get_slot(i);"
+        "if slot and slot.value then local name=slot.value.name or slot.value;"
+        "if name==" + lua_string(item) + " then total=total+(tonumber(slot.min) or 0) end end end end;"
+        "rcon.print(math.floor(total))"
+    )
+    raw = _sc(client, lua).strip()
+    return None if raw == "NONE" else int(raw)
+
+
 def requester_logistic_groups(
     client: RconClient, surface: str, position: Point,
 ) -> tuple[str, ...]:

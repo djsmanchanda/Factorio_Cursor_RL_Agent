@@ -411,9 +411,14 @@ class GuidedPolicy:
                          "rules": hits, "features": f})
         # Compare against ordinary options only, after all multiplicative
         # rules. Equally urgent peers never ratchet up one another's scores.
+        # A row marked ``priority_floor_suppressed`` (ops_priority_respects_unchanged_failure: its
+        # last attempt failed unchanged) keeps its penalized weight and sets no peer floor.
         if priorities:
-            ordinary = [row for row in rows if row["option_id"] not in priorities]
+            ordinary = [row for row in rows if row["option_id"] not in priorities
+                        and not row["features"].get("priority_floor_suppressed")]
             for row in rows:
+                if row["features"].get("priority_floor_suppressed"):
+                    continue
                 if pref := priorities.get(row["option_id"]):
                     best = max((peer["weight"] for peer in ordinary
                                 if matches(pref["priority_over"], peer["features"])), default=1.0)

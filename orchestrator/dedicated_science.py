@@ -572,6 +572,17 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
     bridge = getattr(session, "bridge", None)
     district_tiles = _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, SURFACE, FORCE)
     district_tiles.update(reserved_branch_tiles(bridge, SURFACE, FORCE))
+    from orchestrator.session_config import active_session_config
+    config = active_session_config()
+    if config and config.science_avoid_drill_drop_tiles and (sources or row):
+        # ops_science_avoid_drill_drop_tiles: a protected row belt must never be a drill's or a
+        # foreign inserter's drop tile (_OBSERVE refuses it as foreign_item_feed).
+        anchors = [tuple(p[:2]) for p in sources.values()] + ([tuple(row["origin"])] if row else [])
+        margin = 48
+        district_tiles.update(live_base.item_drop_tiles(
+            session.client, SURFACE,
+            (min(x for x, _ in anchors) - margin, min(y for _, y in anchors) - margin),
+            (max(x for x, _ in anchors) + margin, max(y for _, y in anchors) + margin)))
     owned = list(_claimed_actions(record))
     # An earlier row may have a future consumer. Its first two outlet tiles must stay
     # available even while no downstream ghosts occupy them.
