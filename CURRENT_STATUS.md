@@ -1647,3 +1647,13 @@ terminal saves contained production counters totaling 265 red, up from
 263 at the final research samples. No green, blue, purple, consumption
 or research progress. Controller receipt validated. No adoption, successor
 launch, deployment or restart.
+
+## 2026-12-19 04:17 IST — Autonomous C0 Wave 2 running
+
+All four guided jobs in laya-miniship-2126-purple-mp4-w2-4-20261219
+started from verified C0 at 4d8b6f40. Shared power, inlet, lab and
+construction fixes plus a paired research-priority experiment. 168
+focused cases passed including native Factorio 2.1.26, fast gate 939
+passed and one skipped. All 2,376 synthetic routing checks passed.
+No purple yet. Leave frozen jobs running to completion or the 06:40 IST
+deadline. No production action.
