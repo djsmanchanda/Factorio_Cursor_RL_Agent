@@ -2,6 +2,21 @@
 
 # Laya current evidence index
 
+## 2026-12-19 01:44 IST — Autonomous C0 to MP4 in progress
+
+Miniship started all four jobs of `laya-miniship-2126-purple-mp4-w1-4-20261219`
+on Factorio 2.1.26. Frozen revision `83b87f47` pairs guided Laya seeds
+206151 and 206152 on C0 save `347eba65` and mods `4ed2856c`. Both arms
+share the post-Wave 8 repairs. The smelter variant limits upstream plate
+demand to installed furnace capacity to test whether rail can start sooner.
+
+All starts were eligible for MP4 with zero red, green, blue and purple
+counters. All four reported proxy C2 at 01:44 IST. No pack production or
+research progress yet. Check first purple production, lab use (C8) and
+earned MP4 (C9) separately. Each run has 7,200 wall seconds at requested
+speed 6 with no tick cap. Scheduler deadline 04:00 IST on 2026-12-19.
+Leave the frozen runs intact. Discovery only, no adoption.
+
 ## 2026-12-18 11:50 IST — Miniship Waves 5–8 closed
 
 The second drive ran from 04:10 to 11:50 IST. All 48 jobs started and

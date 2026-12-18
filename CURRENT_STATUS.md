@@ -1629,3 +1629,12 @@ Standard order with express belts took 441 seconds and earned MP4 at
 1,439,205 ticks. 52 focused and 939 fast tests passed, one fast skip.
 No autonomous purple claim. Regenerate offline blueprints as needed.
 A new disposable runner is required to measure the variant. No deployment.
+
+## 2026-12-19 01:44 IST — Autonomous C0 purple and MP4 campaign
+
+Miniship started all four jobs in laya-miniship-2126-purple-mp4-w1-4-20261219
+at 83b87f47 on disposable copies of C0 (347eba65). All showed eligible MP4
+starts, proxy C2 and zero science at 01:44 IST. Two matched seeds test
+the furnace intake limit. 111 focused and 939 fast tests passed, one fast
+skip. Leave the frozen runs active through completion or the 04:00 IST
+deadline. No production change.
