@@ -95,6 +95,7 @@ from orchestrator.mall_builder import (
     rebuild_incomplete_mall_cell,
     reset_owned_overflow_cells,
     seed_cell_includes_substation,
+    _clear_stale_side_requests,
 )
 from orchestrator import mall_growth
 from orchestrator.mall_bootstrap import (
@@ -6484,6 +6485,87 @@ def _plan_steel_district(client, surface, force, reference_point, reserved, stee
     return None, first_collision
 
 
+# ops_steel_seed_starvation_refeed: one health read per window of wall time, not per recursion.
+_STEEL_SEED_REFEED_CHECKED_AT = [float("-inf")]
+_STEEL_SEED_REFEED_INTERVAL_SECONDS = 10.0
+
+
+def _steel_seed_refeed_sidecar(ledger: MaterialReservationLedger):
+    return ledger.path.with_suffix(".steel-seed-refeed.json")
+
+
+def _refeed_starved_steel_seed(client, bridge, surface, force, emit) -> None:
+    """ops_steel_seed_starvation_refeed: feed a dead compact seed's steel furnace from the network.
+
+    The seed is the managed steel source for the rest of the run, so nothing re-checks it once
+    built. Live Wave 6 (s206152, s206155, s99615): its one-drill source stopped after 630-984
+    steel, poles and the six-furnace district starved on that same steel, and the network held
+    4,800 iron plates. Called before any steel or steel-consumer production; failures only emit.
+    """
+    config = active_session_config()
+    if not (config and config.steel_seed_starvation_refeed) or not hasattr(client, "command"):
+        return
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return
+    seed_path = ledger.path.with_suffix(".steel-seed.json")
+    district_path = ledger.path.with_suffix(".steel-district.json")
+    if not seed_path.exists() or (
+        district_path.exists() and json.loads(district_path.read_text()).get("seed_retired")
+    ):
+        return
+    now = time.monotonic()
+    if now - _STEEL_SEED_REFEED_CHECKED_AT[0] < _STEEL_SEED_REFEED_INTERVAL_SECONDS:
+        return
+    _STEEL_SEED_REFEED_CHECKED_AT[0] = now
+    from orchestrator.steel_seed_recovery import plan_starved_seed_refeed, save_seed, SteelSeedRecoveryWait
+    sidecar = _steel_seed_refeed_sidecar(ledger)
+    try:
+        record = plan_starved_seed_refeed(client, surface, force, json.loads(seed_path.read_text()), sidecar)
+    except (SteelSeedRecoveryWait, ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+        emit(f"  STEEL SEED STARVATION REFEED WAIT: {error}")
+        return
+    if record is None:
+        return
+    repair = record["plan"]
+    emit(f"  STEEL SEED STARVATION REFEED (ops_steel_seed_starvation_refeed): seed source {record['evidence']} "
+         f"at {record['observed']['crafts']} steel crafts; feeding its steel furnace from a stocked requester")
+    try:
+        _submit(client, bridge, surface, repair, "steel_seed_starvation_refeed", emit,
+                stage_coverage=lambda: _ensure_plan_construction_coverage(
+                    client, bridge, surface, force, repair, emit,
+                    reserved_tiles=planned_footprint_tiles(repair)),
+                reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY, require_funded=True)
+    except (MaterialShortage, ProductionPrerequisiteDeferred, StuckError) as error:
+        emit(f"  STEEL SEED STARVATION REFEED WAIT: {error}")
+        return
+    state = json.loads(sidecar.read_text()) if sidecar.exists() else {}
+    save_seed(sidecar, {**state, **record, "submitted": True})
+
+
+def _steel_seed_furnace_crafts(client, surface: str, force: str) -> int | None:
+    """Lifetime crafts of the recorded compact seed's steel furnace (its last electric furnace)."""
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is None:
+        return None
+    seed_path = ledger.path.with_suffix(".steel-seed.json")
+    try:
+        seed = json.loads(seed_path.read_text()) if seed_path.exists() else None
+        furnaces = [a for p in (seed or {}).get("phases", ()) for a in p["actions"]
+                    if a.get("entity") == "electric-furnace"]
+        if not furnaces:
+            return None
+        health = live_base.plan_entity_health(
+            client, surface, force, {"phases": [{"name": "steel_seed_furnace", "actions": [furnaces[-1]]}]})
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return None
+    row = health["entities"][0]
+    crafts = row.get("lifetime_crafts")
+    if not row["found"] or row.get("reads", {}).get("lifetime_crafts") != "value" or type(crafts) is not int:
+        return None
+    return crafts
+
+
 def _promote_compact_steel(client, bridge, surface, force, reference_point, emit, *, steel_site=None):
     """Build a complete replacement and observe delivery before recovering its seed."""
     from orchestrator.science_feedstocks import _district_reserved_tiles
@@ -6608,6 +6690,8 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
             removal.extend(logistic_refeed_retirement_actions(seed))
         except SteelSeedRecoveryWait as error:
             raise ProductionPrerequisiteDeferred(str(error), code="steel_seed_source_wait", state="supply_wait") from error
+        from orchestrator.steel_seed_recovery import starvation_refeed_retirement_actions
+        removal.extend(starvation_refeed_retirement_actions(_steel_seed_refeed_sidecar(ledger)))
         retire_entities_via_bots(client, bridge, surface, force,
             {"surface":surface,"force":force,"phases":[{"name":"retire_steel_seed","actions":removal}]}, "retire_steel_seed", emit)
         _retire_unused_starter_power_branch(client, bridge, surface, force, poles, "steel-plate", emit)
@@ -8308,6 +8392,7 @@ def _tag_finite_mall_cells(client, bridge, surface, force, item, target, referen
         plan = bootstrap_loan_plan(loan, MallBootstrapStep(item, target, crafts), baseline_finished=finished,
                                    previous_group=previous.group if previous else None)
         plan["surface"], plan["force"] = surface, force
+        _prune_stale_loan_side_groups(client, surface, plan, loan.original_recipe, loan.side)
         _submit(client, bridge, surface, plan, f"finite_mall_cell_{item}", emit)
         _MALL_REFRESH_SIGNATURES.clear()
         tagged = True
@@ -9485,13 +9570,54 @@ def _loan_request_ownership_ok(row: Mapping[str, Any], group: str = "") -> bool:
         sibling_suffix = ":left"
     else:
         return False
+    loan_tags = bool(config.prune_stale_same_side_loan_sections)
     return all(
         isinstance(sec, Mapping)
         and isinstance(sec.get("group"), str)
-        and sec["group"].startswith("mall:")
-        and sec["group"].endswith(sibling_suffix)
+        and (
+            (sec["group"].startswith("mall:") and sec["group"].endswith(sibling_suffix))
+            # ops_prune_stale_same_side_loan_sections: the sibling machine's own live loan tag.
+            or (loan_tags and _loan_tag_side(sec["group"]) == sibling_suffix[1:])
+        )
         for sec in others
     )
+
+
+def _loan_tag_side(group: str) -> str | None:
+    """The side field of a v4 bootstrap loan tag (``mall-bootstrap:v4:orig:target:n:n:<side>:...``)."""
+    parts = group.split(":")
+    return parts[6] if len(parts) > 6 and parts[:2] == ["mall-bootstrap", "v4"] else None
+
+
+def _sibling_delivery_kwargs(row: Mapping[str, Any]) -> dict[str, bool]:
+    """Native delivery guards matching ``_loan_request_ownership_ok`` for a shared requester."""
+    if row.get("exclusive_request"):
+        return {}
+    config = active_session_config()
+    return {"allow_paired_sibling": True,
+            **({"allow_sibling_loan_tag": True}
+               if config and config.prune_stale_same_side_loan_sections else {})}
+
+
+def _prune_stale_loan_side_groups(client, surface: str, plan: dict, recipe: str, side: str) -> None:
+    """ops_prune_stale_same_side_loan_sections: drop other ``mall:*:<side>`` groups on this half's requester.
+
+    Each side of a paired cell is one machine. A permanent conversion entered from a
+    never-configured loan (live s206151: inserter and transport-belt cells promoted to pipe)
+    kept the old recipe's same-side group, so the next borrower shared iron-plate with a dead
+    request and every delivery stopped at request_ownership_unverified. The opposite half's
+    groups are untouched.
+    """
+    config = active_session_config()
+    if not (config and config.prune_stale_same_side_loan_sections) or not hasattr(client, "command"):
+        return
+    for phase in plan.get("phases", ()):
+        for action in phase.get("actions", ()):
+            if action.get("entity") == "requester-chest":
+                try:
+                    _clear_stale_side_requests(client, surface, action, recipe, side)
+                except (OSError, RuntimeError, ValueError):
+                    pass  # An unread chest keeps the planned clear list.
 
 
 def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, missing, emit, *, fill_request=False):
@@ -9522,9 +9648,8 @@ def _deliver_blocked_mall_input(client, surface, force, cell, counter, target, m
                 client, surface, force, cell, counter, ingredient, math.ceil(amount),
                 available, floor, across_networks=True,
                 **({"fill_request": True} if fill_request else {}),
-                **({"allow_paired_sibling": True}
-                   if isinstance(row, dict) and "exclusive_request" in row and not row["exclusive_request"]
-                   else {}),
+                **(_sibling_delivery_kwargs(row)
+                   if isinstance(row, dict) and "exclusive_request" in row else {}),
             )
             if moved:
                 delivered[ingredient] = moved
@@ -9780,7 +9905,7 @@ def _reclaim_blocked_loan_input(client, surface, force, cell, counter, target, i
             moved = live_base.deliver_loan_input(
                 client, surface, force, cell, counter, item, per_craft, sourceable, floor,
                 across_networks=True, donor=donor,
-                **({"allow_paired_sibling": True} if not row.get("exclusive_request") else {}),
+                **_sibling_delivery_kwargs(row),
             )
             if moved:
                 emit(f"  LOAN INPUT RECLAIMED: {moved} {item} for {target} from {loan.target_item} "
@@ -9865,7 +9990,7 @@ def _reconcile_starved_loan(
             try:
                 moved = live_base.deliver_loan_input(
                     client, surface, force, cell, counter, item, per_craft, sourceable, floor,
-                    **({"allow_paired_sibling": True} if not row.get("exclusive_request") else {}),
+                    **_sibling_delivery_kwargs(row),
                 )
             except (OSError, RuntimeError, ValueError):
                 moved = None
@@ -10519,6 +10644,7 @@ def _advance_bootstrap_loan(
                     **packing,
                 )
                 plan["surface"], plan["force"] = surface, force
+                _prune_stale_loan_side_groups(client, surface, plan, loan.target_item, loan.side)
                 _submit(
                     client, bridge, surface, plan,
                     f"promote_bootstrap_loan_{loan.target_item}", emit,
@@ -10589,6 +10715,7 @@ def _advance_bootstrap_loan(
                 **packing,
             )
             plan["surface"], plan["force"] = surface, force
+            _prune_stale_loan_side_groups(client, surface, plan, loan.target_item, loan.side)
             capture = nullcontext()
             if _session_lever("reconcile_superseded_pipe_claim"):
                 from orchestrator.mall_construction import guard_pipe_promotion
@@ -10664,6 +10791,7 @@ def _advance_bootstrap_loan(
                     **packing,
                 )
                 plan["surface"], plan["force"] = surface, force
+                _prune_stale_loan_side_groups(client, surface, plan, loan.target_item, loan.side)
                 _submit(
                     client, bridge, surface, plan,
                     f"promote_bootstrap_loan_{loan.target_item}", emit,
@@ -10759,6 +10887,7 @@ def _advance_bootstrap_loan(
             ),
         )
         plan["surface"], plan["force"] = surface, force
+        _prune_stale_loan_side_groups(client, surface, plan, loan.original_recipe, loan.side)
         if donor_guard is not None:
             _require_loan_executor(client, surface, force, loan)
             actions = plan["phases"][0]["actions"]
@@ -10986,6 +11115,7 @@ def _advance_bootstrap_loan(
                     ),
                 )
                 plan["surface"], plan["force"] = surface, force
+                _prune_stale_loan_side_groups(client, surface, plan, loan.original_recipe, loan.side)
                 _submit(
                     client, bridge, surface, plan,
                     f"bootstrap_loan_{loan.target_item}", emit,
@@ -11119,6 +11249,7 @@ def _recover_disabled_stalled_loan(
                 ),
             )
             plan["surface"], plan["force"] = surface, force
+            _prune_stale_loan_side_groups(client, surface, plan, loan.original_recipe, loan.side)
             actions = plan["phases"][0]["actions"]
             if actions[0]["entity"] == "requester-chest":
                 actions[0], actions[1] = actions[1], actions[0]
@@ -13554,6 +13685,18 @@ def _chemical_capability_started(
                                    basis="steel_seed_stocked", stock=steel_stock,
                                    surface=surface, force=force)
             return True
+        config = active_session_config()
+        if config and config.steel_seed_capability_credit:
+            # ops_steel_seed_capability_credit: an idle seed furnace has no recipe, so find_line
+            # misses it; its craft counter still proves the rung (live s99615: oil-refinery parked
+            # 7x behind steel-plate with a seed that had made 630 plates). Supply is a separate,
+            # typed material question.
+            crafts = _steel_seed_furnace_crafts(client, surface, force)
+            if crafts:
+                operation_facts.record("chemical_capability", item=item, result=True,
+                                       basis="steel_seed_crafted", crafts=crafts,
+                                       surface=surface, force=force)
+                return True
     operation_facts.record("chemical_capability", item=item, result=result,
                            basis="production_started", surface=surface, force=force,
                            query_evidence=capability[0]["query_evidence"] if len(capability) == 1 else {
@@ -13729,6 +13872,47 @@ def _missing_chemical_ladder_predecessor(
     operation_facts.record("chemical_ladder_selection", item=item, selected=None,
                            predecessors=predecessors, surface=surface, force=force)
     return None
+
+
+def _ladder_stock_covered_target(
+    client: RconClient, surface: str, force: str, item: str, target: int,
+) -> int | None:
+    """ops_partial_stocked_ladder_batch: the finite target that stocked unstarted rungs fully cover.
+
+    ``_unfunded_ladder_ingredient`` admits a batch only when stock covers every craft. Live
+    s206159 held 5 advanced circuits against a 6-chest passive-provider-chest target, so the
+    whole batch parked on the AC rung while the AC cell's own bill waited for one of those chests.
+    Returns a target above current stock that every unstarted direct rung covers, or None.
+    """
+    config = active_session_config()
+    if not (config and config.partial_stocked_ladder_batch) or item in CHEMICAL_BOOTSTRAP_LADDER:
+        return None
+    spec = LINE_RECIPES.get(item, {})
+    amounts = dict(zip(spec.get("ingredients", ()), spec.get("amounts", ()), strict=True))
+    per = max(1, spec.get("product_amount", 1))
+    stocked = _transferable_or_available_stock(client, surface, force)
+    have = int(stocked.get(item, 0))
+    crafts = math.ceil(max(0, target - have) / per)
+    oil_half = CHEMICAL_BOOTSTRAP_LADDER[CHEMICAL_BOOTSTRAP_LADDER.index("plastic-bar"):]
+    for rung in oil_half:
+        if rung not in amounts or amounts[rung] <= 0:
+            continue
+        covered = int(stocked.get(rung, 0) // amounts[rung])
+        if covered >= crafts:
+            continue
+        try:
+            if _chemical_capability_started(client, surface, force, rung):
+                continue
+        except Exception:  # noqa: BLE001 -- unknown capability keeps the refusal
+            return None
+        crafts = covered
+    clamped = have + crafts * per
+    if crafts < 1 or clamped >= target:
+        return None
+    # A rung outside the direct bill still parks the batch.
+    if _unfunded_ladder_ingredient(client, surface, force, item, clamped) is not None:
+        return None
+    return clamped
 
 
 def _pending_startup_dependencies(
@@ -14188,6 +14372,8 @@ def ensure_produced(
     if shared_line:
         return _request_shared_intermediate(client, bridge, surface, force, item, reference_point, emit,
                                             minimum_machines)
+    if item == "steel-plate" or "steel-plate" in LINE_RECIPES.get(item, {}).get("ingredients", ()):
+        _refeed_starved_steel_seed(client, bridge, surface, force, emit)
     from orchestrator.mall_construction import resume_for_item, resume_managed_paired_mall
     if resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit) is not None:
         return None
@@ -15295,7 +15481,9 @@ def _rationed_mall_batch(
             )
         else:
             mid_prereq_loan = None
-        if mid_prereq_loan is None:
+        covered = (None if mid_prereq_loan is not None
+                   else _ladder_stock_covered_target(client, surface, force, item, target))
+        if mid_prereq_loan is None and covered is None:
             # The bill's advanced ingredients cannot exist yet; borrowing a cell
             # for it just churns against whoever holds one. Park on the rung
             # like a chemical handoff so the pass stays cheap while oil builds.
@@ -15305,6 +15493,10 @@ def _rationed_mall_batch(
                 state="supply_wait",
                 details={"target": item, "rung": ladder_block},
             )
+        if covered is not None:
+            emit(f"  PARTIAL STOCKED LADDER BATCH (ops_partial_stocked_ladder_batch): {item} target "
+                 f"{target} -> {covered}; stocked {ladder_block} covers those crafts before its rung starts")
+            target = covered
     if active is None:
         active = active_bootstrap_loans(client, surface, force)
     own_loan = next((loan for loan in active if loan.target_item == item), None)

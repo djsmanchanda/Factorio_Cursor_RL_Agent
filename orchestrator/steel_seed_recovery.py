@@ -345,3 +345,79 @@ def observe_seed_refeed(client, surface, force, plan):
         record["built_baseline"] = observed
         operation_facts.record("steel_seed_refeed_built_baseline", observed=record["built_baseline"])
     update_seed_refeed(plan, health)
+
+
+# Wave 7 ops_steel_seed_starvation_refeed. One furnace makes a steel plate every 8-16 s, so two
+# observations this far apart with an unchanged craft counter and a starved furnace prove the
+# seed's own source has stopped (live s206152/s99615: the 1-drill seed's iron furnace sat at 0
+# ore; s206155: steel furnace at 4/5 iron for 500 s) while the network held 4,800 iron plates.
+STARVATION_WINDOW_TICKS = 7200
+_STARVED_STATUSES = frozenset({"no_ingredients", "item_ingredient_shortage"})
+
+
+def plan_starved_seed_refeed(client, surface, force, plan, sidecar):
+    """Return a stocked requester feed for a mined seed whose own source stopped, else None.
+
+    Exhaustion (drill on an empty mining area) is proved by one observation; starvation by
+    the steel furnace's counter standing still for ``STARVATION_WINDOW_TICKS`` while it waits
+    for ingredients. The sample lives in ``sidecar`` so the seed plan's hash never changes.
+    The feed is the same one-inserter, one-requester intake the exhausted-source recovery uses,
+    but it needs no iron belt terminal: the iron comes from the logistic network.
+    """
+    interfaces = mined_seed_interfaces(plan)
+    if interfaces is None or "source_recovery" in plan:
+        return None  # A belt-side seed or an existing source recovery owns this furnace.
+    if plan.get("surface") != surface or plan.get("force") != force:
+        raise SteelSeedRecoveryWait("steel seed plan scope is unknown")
+    state = json.loads(sidecar.read_text()) if sidecar.exists() else {}
+    if state.get("submitted"):
+        return None
+    health = live_base.plan_entity_health(client, surface, force, plan)
+    if not all(row["found"] for row in health["entities"]):
+        return None
+    drill = _row(health, interfaces["drill"])
+    furnace = _row(health, interfaces["furnace"])
+    crafts = furnace.get("lifetime_crafts")
+    if furnace["reads"].get("lifetime_crafts") != "value" or type(crafts) is not int or crafts < 0:
+        raise SteelSeedRecoveryWait("steel seed craft counter is unknown")
+    resources = drill.get("resources_in_mining_area")
+    exhausted = (drill["status"] == "no_minable_resources" and resources in ([], {})
+                 and drill["reads"].get("mining_target") == "absent")
+    sample = state.get("sample")
+    waiting = furnace["status"] in _STARVED_STATUSES
+    starved = (waiting and isinstance(sample, dict) and sample.get("crafts") == crafts
+               and type(sample.get("tick")) is int
+               and health["tick"] - sample["tick"] >= STARVATION_WINDOW_TICKS)
+    if not (exhausted or starved):
+        if not (waiting and isinstance(sample, dict) and sample.get("crafts") == crafts):
+            save_seed(sidecar, {**state, "sample": {"tick": health["tick"], "crafts": crafts}})
+        return None
+    centre = interfaces["furnace"]["position"]
+    nearby = live_base.occupied_tiles(client, surface, (centre["x"] - 5, centre["y"] - 5),
+                                      (centre["x"] + 5, centre["y"] + 5))
+    for endpoint, _, inserter in steel_seed_intakes(plan):
+        repair = _logistic_feed(surface, force, endpoint, inserter)
+        tiles = {tile for action in repair["phases"][0]["actions"] for tile in entity_footprint_tiles(action)}
+        if tiles & nearby or not _stocked_requester(client, surface, force, repair):
+            continue
+        validate_build_plan(repair)
+        validate_no_collisions([("seed", plan), ("refeed", repair)])
+        record = {"version": 1, "evidence": "exhausted" if exhausted else "starved",
+                  "plan": repair, "plan_sha256": _hash(repair),
+                  "observed": {"tick": health["tick"], "crafts": crafts,
+                               "drill_status": drill["status"], "furnace_status": furnace["status"]},
+                  "sample": sample}
+        operation_facts.record("steel_seed_starvation_refeed_plan", **record)
+        return record
+    raise SteelSeedRecoveryWait("starved steel seed has no free furnace intake with a stocked requester chest")
+
+
+def starvation_refeed_retirement_actions(sidecar):
+    """Remove the starvation feed with the seed it served."""
+    if not sidecar.exists():
+        return []
+    record = json.loads(sidecar.read_text())
+    if not record.get("submitted") or record.get("plan_sha256") != _hash(record.get("plan")):
+        return []
+    return [{"action_type": "remove_entity", "entity": a["entity"], "position": a["position"]}
+            for phase in record["plan"]["phases"] for a in phase["actions"]]

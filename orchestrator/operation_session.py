@@ -394,6 +394,10 @@ class DeterministicSession:
     second_collector_own_corridor_enabled = False
     steel_trunk_surplus_rate_enabled = False
     network_aware_construction_funding_enabled = False
+    prune_stale_same_side_loan_sections_enabled = False
+    steel_seed_starvation_refeed_enabled = False
+    steel_seed_capability_credit_enabled = False
+    partial_stocked_ladder_batch_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

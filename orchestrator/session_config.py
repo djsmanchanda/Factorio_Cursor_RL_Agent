@@ -128,6 +128,16 @@ class OperationSessionConfig:
     second_collector_own_corridor: bool = False
     steel_trunk_surplus_rate: bool = False
     network_aware_construction_funding: bool = False
+    # Wave 7. Loan borrow/promotion plans clear stale same-side ``mall:*:<side>`` request sections
+    # left on a shared requester, and delivery treats an opposite-side bootstrap loan tag as the
+    # paired sibling. A compact steel seed whose drill is exhausted or whose steel furnace made no
+    # craft over a starvation window gets a stocked requester feed into that furnace. A steel seed
+    # furnace that has crafted credits the steel-plate ladder rung. A finite rationed batch blocked
+    # by an unstarted chemical rung runs at the target its stocked rung ingredients cover.
+    prune_stale_same_side_loan_sections: bool = False
+    steel_seed_starvation_refeed: bool = False
+    steel_seed_capability_credit: bool = False
+    partial_stocked_ladder_batch: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False
