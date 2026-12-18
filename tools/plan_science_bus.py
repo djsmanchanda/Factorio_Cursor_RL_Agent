@@ -12,7 +12,8 @@ import zlib
 from jsonschema import ValidationError
 
 from core.recipe_dag import validate_recipe_catalog
-from orchestrator.science_bus import science_bus
+from orchestrator.science_bus import BELT, science_bus
+from planners.belt_bridge import UNDERGROUND_REACH
 from planners.assembler_tiers import BaseCapability, line_machine
 from planners.plan_validation import actions
 from planners.recipe_data import (LINE_RECIPES, MACHINE_SPEEDS, RUNTIME_GAME_VERSION,
@@ -33,6 +34,11 @@ def from_catalog(catalog, packs, **settings):
     bus = science_bus(packs, **settings)
     recipes = {r["name"]: r for r in catalog["recipes"]}
     machines = {m["name"]: m for m in catalog["machines"]}
+    belt = settings.get("belt", BELT)
+    if belt != BELT:
+        for part in (belt, belt.replace(BELT, "underground-belt"), belt.replace(BELT, "splitter")):
+            if part in bus.bill and not recipes.get(part, {}).get("enabled"):
+                raise ValueError(f"Missing or locked transport recipe for {part}")
     for item in bus.machines:
         recipe = recipes.get(item)
         spec = LINE_RECIPES[item]
@@ -109,13 +115,18 @@ def main():
     parser.add_argument("--rate", type=float, default=.1, help="nominal sets per game second")
     parser.add_argument("--labs", type=int, default=5)
     parser.add_argument("--packs", nargs="+", choices=tuple(PACK_LANES), default=list(PACK_LANES))
+    parser.add_argument("--belt", choices=tuple(UNDERGROUND_REACH), default=BELT,
+                        help="Transport tier for the bus, production rows and lab feeds")
+    parser.add_argument("--priority-pack", choices=tuple(PACK_LANES),
+                        help="Lay out this pack's upstream rows first so they get earlier splitter taps")
     parser.add_argument("--origin", type=int, nargs=2, default=(0, 0))
     parser.add_argument("--external-smelting", action="store_true", help="accept plates and bricks instead of ore")
     args = parser.parse_args()
     try:
         catalog = json.loads(args.catalog.read_text())
         bus = from_catalog(catalog, dict.fromkeys(args.packs, 1), rate=args.rate, labs=args.labs,
-                           origin=args.origin, smelt=not args.external_smelting)
+                           origin=args.origin, smelt=not args.external_smelting,
+                           priority_pack=args.priority_pack, belt=args.belt)
         blueprint = blueprint_string(bus)
         summary = asdict(bus)
         plan = summary.pop("plan")

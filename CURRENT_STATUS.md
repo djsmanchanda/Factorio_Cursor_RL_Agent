@@ -1618,3 +1618,14 @@ In isolated Factorio 2.1.26 copies, a shorter route delivered red at 91 vs
 four-pack factory separately earned MP4 on 2.1.26. No autonomous success or
 adoption. A new disposable runner with an explicit variant is needed to measure
 these changes. No campaign, deployment or restart pending.
+
+## 2026-12-18 23:21 IST — Purple science startup on design/mod-redesign
+
+Bound the iron request for a single science smelter in an opt-in variant.
+Wave 8 seed 206152 replay admitted the first two rejected rail requests.
+In a separate prepared 2.1.26 factory, purple first with fast belts cut
+first purple from 627 to 390 game seconds but missed MP4 by 1.62M ticks.
+Standard order with express belts took 441 seconds and earned MP4 at
+1,439,205 ticks. 52 focused and 939 fast tests passed, one fast skip.
+No autonomous purple claim. Regenerate offline blueprints as needed.
+A new disposable runner is required to measure the variant. No deployment.

@@ -29,7 +29,7 @@ class ScienceBus:
     bill: dict[str, int]
 
 
-def _requirements(packs, rate, smelt):
+def _requirements(packs, rate, smelt, priority_pack):
     """Propagate every consumer's demand before rounding a shared row to whole machines."""
     demand = Counter()
     rows = {}
@@ -49,7 +49,9 @@ def _requirements(packs, rate, smelt):
             visit(part, volume * quantity / spec.get("product_amount", 1), path | {item})
         rows[item] = None
 
-    for pack in PACK_LANES:
+    # Earlier consumers get the first splitter taps. Keep the other packs in
+    # canonical order and aggregate shared demand before sizing any row.
+    for pack in sorted(PACK_LANES, key=lambda name: name != priority_pack):
         if pack in packs:
             visit(pack, rate * packs[pack], set())
     for item, volume in demand.items():
@@ -105,7 +107,7 @@ def _route(x, start, destinations, rightmost):
             yield _belt(end, y + (1 if facing == "south" else -1), facing)
 
 
-def science_bus(packs, *, rate, labs, origin=(0, 0), smelt=True):
+def science_bus(packs, *, rate, labs, origin=(0, 0), smelt=True, priority_pack=None, belt=BELT):
     """Plan one bank. Each exposed inlet accepts one pure belt from the north."""
     if (type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0
             or not isinstance(packs, Mapping) or not packs or set(packs) - PACK_LANES.keys()
@@ -113,7 +115,11 @@ def science_bus(packs, *, rate, labs, origin=(0, 0), smelt=True):
             or type(smelt) is not bool or not isinstance(origin, (tuple, list)) or len(origin) != 2
             or any(type(n) is not int for n in origin)):
         raise ValueError("Expected positive MP4 pack rates, a boolean smelt flag and two integer coordinates")
-    demand, machines = _requirements(packs, rate, smelt)
+    if belt not in UNDERGROUND_REACH:
+        raise ValueError("Unknown science bus belt tier")
+    if priority_pack is not None and priority_pack not in packs:
+        raise ValueError("The priority pack must be one of the requested science packs")
+    demand, machines = _requirements(packs, rate, smelt, priority_pack)
     ox, oy = origin
     rightmost = ox-9
     phases = []
@@ -170,10 +176,17 @@ def science_bus(packs, *, rate, labs, origin=(0, 0), smelt=True):
         phases.append({"name": "deliver_" + item, "actions": route})
 
     plan = {"phases": phases}
+    # Keep the same throughput limits and geometry. Upgrade transport only,
+    # including the row interiors and lab feeds, never the belt recipe for green.
+    prefix = belt.removesuffix(BELT)
+    if prefix:
+        for action in actions(plan):
+            if action["entity"] in (BELT, "splitter", "underground-belt"):
+                action["entity"] = prefix + action["entity"]
     validate_build_plan(plan)
     tunnels = [UndergroundEndpoint((math.floor(a["position"]["x"]), math.floor(a["position"]["y"])),
                                    a["entity"], a["direction"], a["underground_type"])
                for a in actions(plan) if "underground_type" in a]
-    if 2 * len(resolve_pairs(tunnels, {"underground-belt": UNDERGROUND_REACH[BELT]})) != len(tunnels):
+    if 2 * len(resolve_pairs(tunnels, {prefix + "underground-belt": UNDERGROUND_REACH[belt]})) != len(tunnels):
         raise ValueError("Unpaired science bus underground belt")
     return ScienceBus(plan, inlets, demand, machines, dict(Counter(a["entity"] for a in actions(plan))))
