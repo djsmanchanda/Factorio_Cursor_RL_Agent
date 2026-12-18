@@ -1162,3 +1162,59 @@ science and native MP4 completion under equal budgets, not the option count.
   `managed_extension_infrastructure_conflict` against a substation at (-16, -12) and
   a belt at (-13.5, -16.5) inside the extension footprint, although the terminal
   extension filter withheld the same option 159× in that run.
+- `ops-steel-priority-respects-unchanged-failure`, `ops-steel-trunk-head-pole-clear-or-reserve`,
+  `ops-steel-science-avoid-drill-drop-tiles` and `ops-steel-refinery-cutover-and-provider-guard`
+  against `ops-steel-seed-finite` (plus diagnostic bundle `ops-steel-w8-frontier` =
+  `ops-steel-w7-frontier` + all four): opt-in Wave 8 levers from the `drive2-w7-12`
+  journals. Wave 8 also repairs `ops_steel_seed_starvation_refeed` in place.
+  `ops_steel_seed_starvation_refeed` (repair): five W7 feeds were submitted
+  (`s99615`, `s206151`, `s206152`, `s206153`, `s206159`) and added +0/+18/+0/+14/+0
+  steel. The ghost did carry `iron-plate x100`: the executor configures and verifies it,
+  and destroys a ghost that fails. The mod's `on_robot_built_entity` hook
+  (`factorio_mod/control.lua` → `trash_requesters.revive_with_trash`) then recreates every
+  bot-built player requester with only the trash flag and drops the request. After
+  submission, the lever now checks the feed each pass. It resubmits missing owned ghosts,
+  writes the request to the built chest with `configure_entity`, and stops only once the
+  steel furnace's counter rises after configuration. The old `submitted` flag no longer
+  ends recovery. No mod change is needed.
+  `ops_priority_respects_unchanged_failure`: `mission.ops-construction-queue`
+  `priority_over` floors an option at 4× its best ordinary peer, after
+  `mission.ops-no-blind-retry` applied 0.05×. In `s206152` #571, boiler and
+  stone-furnace carried `raw_input_unchanged` and `unchanged_failure`. Their weight still
+  returned to 40.0 (4 × the 10.0 requester-chest peer), and the raw-stone loan was
+  retried 19 times (#546–#591). W7 chose 254 options marked `unchanged_failure`. The
+  runner now marks such options `priority_floor_suppressed`. The policy never lifts a
+  marked option and never uses one as the peer floor.
+  `ops_trunk_head_pole_clear_or_reserve`: in `s99615` the copper trunk row was saved at
+  +263s, but its coverage wait yielded before any trunk ghost existed. At +281s the coal
+  mine's `entity_power` bridge chained poles south from (133.5, 12.5) through spine tile
+  (133.5, 20.5). That caused 89 `foundation_trunk_site_wait` outcomes at that tile
+  (#111–#907, 606,755 ticks) and no red science. `extend_power` now blocks every saved
+  row's whole spine plus its branch claims. `reserved_branch_tiles` alone never covered
+  the spine. A trunk placement occupied only by own electric poles goes through the
+  shared `relocate_obstructing_poles` path, which keeps wire links and dependents
+  powered or refuses. Any other occupant keeps the site wait.
+  `ops_science_avoid_drill_drop_tiles`: in `s206152` the electronic-circuit row's iron
+  feed (placed +1264s) ran east along y=-13.5. The drills at (36.5..42.5, -15.5/-11.5)
+  did not exist yet. The +1315s iron mine batch ("filling the current reserved
+  corridor") then treated those same-tier, eastbound science belts as reusable
+  collector, because `blocked_collector_belt_tiles` checks only name, heading and force.
+  It placed six drills dropping onto them, which caused 23 `foreign_item_feed`
+  refusals. The +1580s 12→24 batch extended the collector into (30.5, -13.5), which
+  caused 8 `foreign_belt` refusals. Mine collector growth now refuses straight
+  columns, parallel bands and second-collector sites on dedicated-science-owned tiles.
+  Dedicated-science routing also reserves live drill (including ghost drill) and
+  inserter drop tiles. Already contaminated rows are not repaired.
+  `ops_refinery_cutover_and_provider_guard`: in `s206155`, `require_provider_link` read
+  the installed replacement provider (-33.5, -24.5) on network 2. The previous outlet
+  (-45.5, -24.5) had no logistic network: an +809s coverage gap was never closed. The
+  check needs the two networks to be equal, so it could never pass. That caused 8
+  `refinery_provider_coverage_wait` outcomes (#455–#493), the cutover never ran, six new
+  furnaces stayed unfed, network iron stayed 0, and the run stalled at 496 decisions.
+  A covered replacement now satisfies the link when the previous outlet is uncovered.
+  The audit's over-credit premise is false: `capacity_fact` already takes
+  min(connected ore, furnace ore), and `s206152` reported 6 connected drills at
+  3.9 ore/s against 15 ore/s of furnaces. Its 18 idle furnaces were ore-starved
+  because six drills fed the science belt and the 12→24 mine batch lacked 10 drills.
+  Not fixed: the unfunded mine batch, the MEP/exclusive-loan `stock_outside_owner_scope`
+  chain (`s206153`) and the `s206159` AC output route.

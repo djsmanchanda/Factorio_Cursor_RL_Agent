@@ -174,20 +174,28 @@ def ledger(monkeypatch, tmp_path):
     return book
 
 
-def test_refeed_submits_once_and_never_blocks_the_operation(monkeypatch, ledger):
+def test_refeed_submits_once_then_commissions_and_never_blocks_the_operation(monkeypatch, ledger):
     repair = {"surface": "nauvis", "force": "player", "phases": [{"name": "steel_seed_iron_refeed", "actions": []}]}
     record = {"evidence": "exhausted", "plan": repair, "plan_sha256": "x", "observed": {"crafts": 630}}
-    monkeypatch.setattr(recovery, "plan_starved_seed_refeed", lambda *_a: dict(record))
+    planned, commissioned = [], []
+    monkeypatch.setattr(recovery, "plan_starved_seed_refeed", lambda *_a: planned.append(1) or dict(record))
+    monkeypatch.setattr(recovery, "starvation_refeed_commission", lambda *_a: commissioned.append(1))
     submitted, lines = [], []
     monkeypatch.setattr(ab, "_submit", lambda _c, _b, _s, plan, name, _e, **kw: submitted.append(
         (name, kw["require_funded"])))
     ab._refeed_starved_steel_seed(LIVE, None, "nauvis", "player", lines.append)
-    assert submitted == []  # lever off
+    assert submitted == [] and planned == []  # lever off
+    sidecar = ab._steel_seed_refeed_sidecar(ledger)
     with use_session_config(OperationSessionConfig(steel_seed_starvation_refeed=True)):
         ab._refeed_starved_steel_seed(LIVE, None, "nauvis", "player", lines.append)
         assert submitted == [("steel_seed_starvation_refeed", True)]
-        assert json.loads(ab._steel_seed_refeed_sidecar(ledger).read_text())["submitted"] is True
+        assert json.loads(sidecar.read_text())["submitted"] is True
         assert "STEEL SEED STARVATION REFEED (ops_steel_seed_starvation_refeed)" in lines[-1]
+        # Wave 8 repair: a submitted feed is commissioned (tests/test_wave8_frontier_fixes.py), never re-planned.
+        ab._STEEL_SEED_REFEED_CHECKED_AT[0] = float("-inf")
+        ab._refeed_starved_steel_seed(LIVE, None, "nauvis", "player", lines.append)
+        assert planned == [1] and commissioned == [1] and len(submitted) == 1
+        sidecar.unlink()
         ab._STEEL_SEED_REFEED_CHECKED_AT[0] = float("-inf")
 
         def short(*_a, **_k):
@@ -195,6 +203,7 @@ def test_refeed_submits_once_and_never_blocks_the_operation(monkeypatch, ledger)
         monkeypatch.setattr(ab, "_submit", short)
         ab._refeed_starved_steel_seed(LIVE, None, "nauvis", "player", lines.append)
         assert "STEEL SEED STARVATION REFEED WAIT" in lines[-1]
+        assert not sidecar.exists()  # A refused submission leaves the feed unsubmitted.
 
 
 class _Reached(Exception):

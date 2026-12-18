@@ -1872,6 +1872,14 @@ def extend_power(
                 client, surface, corridor_min, corridor_max,
             )
     blocked |= (reserved_tiles or set()) | owned_lab_reservation_tiles(surface, force)
+    config = active_session_config()
+    if config and config.trunk_head_pole_clear_or_reserve:
+        # A saved plate-trunk row owns its whole spine before any trunk ghost exists.
+        from orchestrator.foundation_plate_trunks import reserved_trunk_tiles
+        try:
+            blocked |= reserved_trunk_tiles(bridge, surface, force)
+        except ValueError as error:
+            emit(f"  TRUNK RESERVATION UNREADABLE (ops_trunk_head_pole_clear_or_reserve): {error}")
     district_claims = _district_claims(bridge, surface, force)
     district_tiles = set().union(*district_claims.values())
     hookup_blocked = blocked | district_tiles
