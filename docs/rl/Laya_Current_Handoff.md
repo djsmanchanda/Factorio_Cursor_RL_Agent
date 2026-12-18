@@ -2,6 +2,28 @@
 
 # Laya current evidence index
 
+## 2026-12-19 05:22 IST — Wave 2 closed, no purple or MP4
+
+All four guided C0 jobs stopped as genuine stalls by 04:47 IST and
+released their reservations. The controller verified closeout at 04:51.
+No timeouts or runner exceptions. All four retained saves passed hash
+and ZIP verification. Strict C6 was earned and held by both research
+jobs and control 206152. Strict C7 through C9 failed throughout.
+
+Research seeds 206151 and 206152 selected purple work 25 and 23 times.
+Neither control selected it. No wire reach errors in 2,535 decisions.
+Research 206151 produced 134 red packs by its last decision, 135 at the
+last research sample and 137 at the retained save. Four were observed
+in its lab. The remaining runs produced none. No green, blue or purple,
+no consumption and zero research units in any job.
+
+The dedicated coal source in research 206152 at decision 44 lacked one
+belt and one drill. The 158-belt shortfall was network-wide and that
+source later advanced. At 705, the advanced circuit row still lacked
+one long-handed inserter and two medium poles. On research 206151, the
+coal crossing and mining drills blocked the straight plastic inlet on
+eleven purple attempts. No adoption from these two discovery pairs.
+
 ## 2026-12-19 04:17 IST — Autonomous C0 Wave 2 running
 
 Miniship started `laya-miniship-2126-purple-mp4-w2-4-20261219` at

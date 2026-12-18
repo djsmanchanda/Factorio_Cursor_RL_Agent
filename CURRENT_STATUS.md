@@ -1657,3 +1657,11 @@ focused cases passed including native Factorio 2.1.26, fast gate 939
 passed and one skipped. All 2,376 synthetic routing checks passed.
 No purple yet. Leave frozen jobs running to completion or the 06:40 IST
 deadline. No production action.
+
+## 2026-12-19 05:29 IST — Wave 2 closed on Miniship
+
+All four C0 jobs at 4d8b6f40 stalled and cleaned up by 04:47 IST.
+The retained saves passed SHA-256 and ZIP validation. Research 206151
+delivered four red packs to a lab. No green, blue, purple, consumption or
+earned research in any run. Strict C7 through C9 failed. The controller
+receipt validated. No adoption, deployment or restart.
