@@ -1235,3 +1235,24 @@ Use identical C0 copies, matched elapsed windows and a shared Wave 8 control.
 Keep discovery seed 99615 separate. A historical runner comparison requires
 a separate frozen pre-redesign arm. Track science consumption, MP4 progress,
 earlier services and faults across all planned jobs, including timeouts.
+
+### Purple science rail supply (2026-12-18)
+
+[Science smelter draw](ops-steel-w8-science-smelter-draw.json) adds
+`ops_science_smelter_draw` to [uncommitted steel release](ops-steel-w8-steel-port-uncommitted-release.json).
+The dedicated source builds one electric furnace. Its upstream request is
+the smaller of the consumer's recipe-derived demand and that furnace's
+nominal ingredient rate. The downstream goal stays unchanged. Existing
+larger port bookings stay in place. This does not expand smelting capacity.
+
+Wave 8 seed 206152 made no rail. Decision 514 requested 5 iron/s for one
+steel furnace capable of using 0.625/s. Replaying the observed totals, the
+smaller request passed at decisions 514 and 561. Neither change alone was
+enough for the four refusals matching the terminal booking table (702, 705,
+711, 716). Together they passed all four capacity checks. No claim about
+releasing earlier reservations follows from the terminal table.
+
+For an autonomous comparison, freeze the same starting world and compare
+with uncommitted steel release alone. Track first rail, first purple craft,
+pack consumption, steel service and MP4. The separate offline science bus
+benchmark supplies its own construction stock and cannot establish adoption.

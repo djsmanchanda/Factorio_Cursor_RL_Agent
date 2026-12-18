@@ -218,3 +218,37 @@ def test_blue_purple_planning_variant_jsons():
         "ops_parallel_science_packs": True,
         "ops_propagated_science_demand": True,
     }
+
+
+@pytest.mark.parametrize("bounded,steel_rate,expected", [
+    (False, 1.0, 5.0), (True, 1.0, 0.625), (True, 0.05, 0.25),
+])
+def test_rail_iron_booking_matches_single_feed_furnace(tmp_path, monkeypatch, restored_recipes,
+                                                        bounded, steel_rate, expected):
+    """Wave 8 seed 206152 decision 514. The rail row wants more than one steel furnace can supply."""
+    from orchestrator.work_state import WorkStateSignal
+
+    catalog = json.loads(CATALOG_PATH.read_text())
+    science.install_catalog_line_recipes(catalog)
+    science.install_catalog_machines(catalog)
+    row = {"belt_type": "transport-belt", "consumer_ports": {"other": {"rate": 1.075}}}
+    monkeypatch.setattr(trunks, "capacity_observations", lambda *_: {"iron-plate": {"plate_per_second": 3.9}})
+    monkeypatch.setattr(trunks.live_base, "logistic_request_total", lambda *_: 33)
+
+    class Admitted(Exception):
+        pass
+
+    def endpoint(client, bridge, surface, force, item, consumer, *, rate, emit):
+        assert (item, consumer) == ("iron-plate", "rail/steel-plate")
+        assert rate == pytest.approx(expected)
+        trunks._require_capacity(client, surface, force, None, row, "transport-belt", item, consumer, rate)
+        raise Admitted
+
+    monkeypatch.setattr(trunks, "endpoint", endpoint)
+    with use_session_config(OperationSessionConfig(science_smelter_draw=bounded)):
+        with pytest.raises(Admitted if bounded else WorkStateSignal) as caught:
+            science_feedstocks.ensure_science_feedstock(
+                None, SimpleNamespace(script_output=tmp_path, episode_id="rail-draw"),
+                "nauvis", "player", "steel-plate", (0, 0), source_key="rail", demand_rate=steel_rate)
+    if not bounded:
+        assert caught.value.details["shortfall_rate"] == pytest.approx(2.725)

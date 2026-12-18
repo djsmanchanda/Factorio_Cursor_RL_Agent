@@ -2117,10 +2117,15 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         next_smelter = item if SMELTING.get(item) == ingredient else None
         parent_rate = demand_rate
         if demand_rate is not None and next_smelter:
-            from planners.recipe_data import LINE_RECIPES
+            from planners.recipe_data import LINE_RECIPES, machine_ingredient_rates
 
             spec = LINE_RECIPES[item]
             parent_rate = demand_rate * spec['amounts'][0] / spec.get('product_amount', 1)
+            config = active_session_config()
+            if config and config.science_smelter_draw:
+                # _cell builds one furnace. Reserve its actual intake ceiling even when
+                # a fast downstream assembler requests several furnaces' worth of output.
+                parent_rate = min(parent_rate, machine_ingredient_rates(item)[0])
         parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked,
                        smelting=next_smelter, shared=shared, failure=failure, demand_rate=parent_rate)
         if parent is None:
