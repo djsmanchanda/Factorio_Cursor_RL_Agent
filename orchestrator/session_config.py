@@ -127,6 +127,9 @@ class OperationSessionConfig:
     verify_managed_ac_live: bool = False
     second_collector_own_corridor: bool = False
     steel_trunk_surplus_rate: bool = False
+    # Other iron trunk admissions skip the steel port's draw while no steel district is recorded;
+    # steel reuse then re-admits its full booking first.
+    steel_port_uncommitted_release: bool = False
     network_aware_construction_funding: bool = False
     # Wave 7. Loan borrow/promotion plans clear stale same-side ``mall:*:<side>`` request sections
     # left on a shared requester, and delivery treats an opposite-side bootstrap loan tag as the

@@ -393,6 +393,7 @@ class DeterministicSession:
     verify_managed_ac_live_enabled = False
     second_collector_own_corridor_enabled = False
     steel_trunk_surplus_rate_enabled = False
+    steel_port_uncommitted_release_enabled = False
     network_aware_construction_funding_enabled = False
     prune_stale_same_side_loan_sections_enabled = False
     steel_seed_starvation_refeed_enabled = False
