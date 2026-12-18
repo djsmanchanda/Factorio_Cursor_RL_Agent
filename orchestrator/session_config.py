@@ -146,6 +146,9 @@ class OperationSessionConfig:
     trunk_head_pole_clear_or_reserve: bool = False
     science_avoid_drill_drop_tiles: bool = False
     refinery_cutover_and_provider_guard: bool = False
+    # A power-bridge detour above twice the straight pole count runs a bounded free-tile
+    # search and adopts a legal chain only when it uses fewer poles.
+    costly_bridge_route_search: bool = False
     stalled_loan_recovery: bool = False
     quad_request_continuity: bool = False
     pipe_tail_recovery: bool = False

@@ -1214,36 +1214,73 @@ def _power_bridge_hops(
         collisions = sum((math.floor(x), math.floor(y)) in blocked for x, y in hops)
         length = sum(distance(a, b) for a, b in zip(route, route[1:]))
         candidates.append((collisions, length, tuple(route), hops))
-    if not candidates:
-        return _searched_bridge_hops(
-            start, end, spacing, blocked, orthogonal=orthogonal,
+    if candidates:
+        collisions, _length, _route, hops = min(
+            candidates,
+            key=lambda item: (item[0], len(item[3]), item[1], item[2]),
         )
-    collisions, _length, _route, hops = min(
-        candidates,
-        key=lambda item: (item[0], len(item[3]), item[1], item[2]),
-    )
-    if collisions:
-        # The fixed menu of L-routes and offsets above is fast and deterministic,
-        # and it is enough to dodge buildings. It is not enough to dodge
-        # TERRAIN: a coastline is not a rectangle, so every candidate can clip
-        # water while a perfectly good winding route exists. Fall back to a real
-        # search rather than declaring the gap unroutable.
-        return _searched_bridge_hops(
-            start, end, spacing, blocked, orthogonal=orthogonal,
-        )
+    if not candidates or collisions:
+        # A winding coast or occupied corridor can block every fixed route.
+        hops = _searched_bridge_hops(start, end, spacing, blocked, orthogonal=orthogonal)
+    config = active_session_config()
+    if config and config.costly_bridge_route_search:
+        return _cheaper_bridge_hops(start, end, spacing, blocked, hops, orthogonal=orthogonal)
     return hops
+
+
+def _costly_bridge_hop_limit(start: Point, end: Point, spacing: float) -> int:
+    """Most bridge poles a clean fixed detour may use before a search is worth running.
+
+    A straight chain needs ``ceil(gap / spacing) - 1`` poles; twice that plus two
+    leaves ordinary L-routes and short dodges alone.
+    """
+    return 2 * max(0, math.ceil(distance(start, end) / spacing) - 1) + 2
+
+
+def _cheaper_bridge_hops(
+    start: Point, end: Point, spacing: float, blocked: set[tuple[int, int]],
+    hops: list[Point], *, orthogonal: bool = False,
+) -> list[Point]:
+    """ops_costly_bridge_route_search: replace a needlessly long clean detour.
+
+    Both the fixed routes and the coarse search can miss a clear short
+    crossing. Bound the retry by the cost of the current chain, and keep
+    the original unless every pole and wire of a cheaper route checks out.
+    """
+    if len(hops) <= _costly_bridge_hop_limit(start, end, spacing):
+        return hops
+    try:
+        searched = _searched_bridge_hops(
+            start, end, spacing, blocked, orthogonal=orthogonal,
+            max_length=len(hops) * (spacing + 0.01), aligned_goal=orthogonal,
+        )
+    except ValueError:
+        return hops
+    chain = [start, *searched, end]
+    legal = (
+        len(searched) < len(hops)
+        and not any((math.floor(x), math.floor(y)) in blocked for x, y in searched)
+        and all(distance(left, right) <= spacing for left, right in zip(chain, chain[1:]))
+        and (not orthogonal or all(
+            min(abs(left[0] - right[0]), abs(left[1] - right[1])) <= 0.5
+            for left, right in zip(chain, chain[1:])
+        ))
+    )
+    return searched if legal else hops
 
 
 def _searched_bridge_hops(
     start: Point, end: Point, spacing: float, blocked: set[tuple[int, int]],
-    *, orthogonal: bool = False,
+    *, orthogonal: bool = False, max_length: float | None = None, aligned_goal: bool = False,
 ) -> list[Point]:
     """A* over free tiles for a pole chain from `start` to within reach of `end`.
 
     Hop lengths are capped at `spacing` in every direction -- diagonals use a
     shorter offset so their true distance stays inside wire reach rather than
     overshooting it by root two, which would produce a chain that looks
-    connected and is not.
+    connected and is not.  ``max_length`` prunes any partial chain whose
+    length plus the straight remaining gap exceeds it; ``aligned_goal`` makes
+    the last wire to ``end`` axis-aligned too.  Both default off.
     """
     cardinal = max(2, int(spacing) - 1)
     diagonal = max(1, int((spacing - 1) / 1.415))
@@ -1287,7 +1324,9 @@ def _searched_bridge_hops(
             remaining = distance(point, end)
             if priority > spent[node] + remaining:
                 continue
-            if remaining <= spacing:
+            if remaining <= spacing and (not aligned_goal or min(
+                abs(point[0] - end[0]), abs(point[1] - end[1]),
+            ) <= 0.5):
                 chain: list[Point] = []
                 cursor: tuple[int, int] | None = node
                 while cursor is not None:
@@ -1304,6 +1343,8 @@ def _searched_bridge_hops(
                 if edge > spacing:
                     continue
                 moved = spent[node] + edge + hop_penalty
+                if max_length is not None and moved + distance(next_point, end) > max_length:
+                    continue
                 if moved < spent.get(nxt, math.inf):
                     spent[nxt] = moved
                     came[nxt] = node
@@ -1311,7 +1352,7 @@ def _searched_bridge_hops(
         return None
 
     hops = search(steps, steps)
-    if hops is not None:
+    if hops is not None and (max_length is None or len(hops) <= _costly_bridge_hop_limit(start, end, spacing)):
         return hops
 
     # Equal-length hops sample a lattice and can miss a shorter legal move
@@ -1322,7 +1363,9 @@ def _searched_bridge_hops(
     offsets = [(dx, dy) for dx, dy in candidates if math.hypot(dx, dy) <= spacing]
     first_offsets = [(dx, dy) for dx, dy in candidates
                      if distance(start, position((origin[0] + dx, origin[1] + dy))) <= spacing]
-    hops = search(offsets, first_offsets)
+    refined = search(offsets, first_offsets)
+    if refined is not None and (hops is None or len(refined) < len(hops)):
+        return refined
     if hops is not None:
         return hops
     raise ValueError("no unobstructed power route is available")

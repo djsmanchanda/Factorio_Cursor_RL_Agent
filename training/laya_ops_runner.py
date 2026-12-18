@@ -3044,6 +3044,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.trunk_head_pole_clear_or_reserve_enabled = settings.ops_trunk_head_pole_clear_or_reserve
     session.science_avoid_drill_drop_tiles_enabled = settings.ops_science_avoid_drill_drop_tiles
     session.refinery_cutover_and_provider_guard_enabled = settings.ops_refinery_cutover_and_provider_guard
+    session.costly_bridge_route_search_enabled = settings.ops_costly_bridge_route_search
     session.science_flow_trace_enabled = settings.ops_science_flow_trace
     session.ops_science_feed_capacity = settings.ops_science_feed_capacity
     session.ops_science_feed_reprice = settings.ops_science_feed_reprice
@@ -3175,6 +3176,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_trunk_head_pole_clear_or_reserve", settings.ops_trunk_head_pole_clear_or_reserve),
             ("ops_science_avoid_drill_drop_tiles", settings.ops_science_avoid_drill_drop_tiles),
             ("ops_refinery_cutover_and_provider_guard", settings.ops_refinery_cutover_and_provider_guard),
+            ("ops_costly_bridge_route_search", settings.ops_costly_bridge_route_search),
             ("ops_lab_outlet_recovery", settings.ops_lab_outlet_recovery),
             ("ops_blocked_order_recovery", settings.ops_blocked_order_recovery),
             ("ops_science_flow_trace", settings.ops_science_flow_trace),
