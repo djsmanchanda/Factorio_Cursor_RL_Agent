@@ -214,3 +214,37 @@ def test_provider_capacity_variant_checks_real_mine_probe_before_ordering():
                     client, _bridge(orders), "nauvis", "player",
                     _plan(("passive-provider-chest", -298.5, -0.5)), "test", messages.append)
     assert not orders
+
+
+def test_straight_steel_checks_and_dispatches_the_same_substation_loads(monkeypatch):
+    cell = feed._manifest('steel-plate', 'engine-unit', (0.5, 0.5), 'south', [])
+    footprint = feed._site_placements(cell)
+    tiles = feed._placement_tiles(footprint)
+    reserved = {(x, y) for x in range(-3, 4) for y in range(-5, 2)} - tiles
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_a, **_kw: set())
+    assert not feed.hookup_pole_sites((0.5, -1.5), 1, reserved | tiles, 'medium-electric-pole')
+    assert feed._has_source_power_site(None, footprint, reserved)
+    loads = feed._source_substation_loads('steel-plate', cell, footprint)
+    assert loads == feed._source_power_loads(footprint)
+    assert feed.hookup_pole_sites(*loads[0], reserved | tiles, 'substation', also_supply=loads)
+
+
+def test_chemical_inlet_tunnels_under_occupied_crossing_after_adjacent_sites_fail(monkeypatch):
+    parents = {'coal': {'item': 'coal', 'endpoint': [14.5, -1.5, 'west']},
+               'petroleum-gas': {'item': 'petroleum-gas', 'endpoint': [1.5, -3.5]}}
+    reserved = {(12, y): 'transport-belt' for y in range(-12, 9)}
+    monkeypatch.setattr(feed, '_placeable', lambda *_: True)
+    monkeypatch.setattr(feed, '_has_source_power_site', lambda *_: True)
+    monkeypatch.setattr(feed.live_base, 'occupied_tiles', lambda *_: set())
+    monkeypatch.setattr(feed, '_foreign_ports', lambda *_: set())
+
+    def plan():
+        return feed._choose_manifest(None, 'plastic-bar', 'advanced-circuit', (0, 0), parents, reserved)
+
+    with pytest.raises(feed.StuckError, match='occupied'):
+        plan()
+    with use_session_config(OperationSessionConfig(smelter_belt_extension=True, chemical_source_power=True)):
+        plant = plan()
+    assert plant['inlet_span'] == 2
+    validate_build_plan(plant['plan'])
+    assert not (feed._placement_tiles(feed._site_placements(plant)) & reserved.keys())

@@ -96,6 +96,13 @@ def _plan(actions):
             'phases': [{'name': 'physical_science_feedstock', 'actions': actions}]}
 
 
+def _tunnel_inlet(item):
+    # Only single solid inlets with the standard three-tile intake geometry.
+    return SMELTING.get(item) in SMELTING or (item in CHEMICAL and sum(
+        ingredient not in FLUIDS for ingredient in _inputs(item)
+    ) == 1)
+
+
 def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None):
     """A drill drops onto its terminal belt. A smelter or plant discharges onto its own belt."""
     centre = tuple(centre)
@@ -143,7 +150,7 @@ def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None):
                 _ghost('transport-belt', output, direction=output[2]),
             ])
     if inlet_span is not None:
-        if (SMELTING.get(item) not in SMELTING or type(inlet_span) is not int
+        if (not _tunnel_inlet(item) or type(inlet_span) is not int
                 or not 2 <= inlet_span <= UNDERGROUND_REACH['transport-belt']):
             raise ValueError('Invalid smelter inlet tunnel')
         for role, distance in (('input', -4 - inlet_span), ('output', -4)):
@@ -926,9 +933,7 @@ def _chemical_power_enabled(item):
 
 
 def _source_substation_loads(item, manifest, actions):
-    ore = SMELTING.get(item)
-    sideways = ore in SMELTING and manifest['endpoint'][2] != manifest['direction']
-    if ore in ORES or sideways or manifest.get('inlet_span') or _chemical_power_enabled(item):
+    if item in SMELTING or manifest.get('inlet_span') or _chemical_power_enabled(item):
         return _source_power_loads(actions)
     return ()
 
@@ -1071,15 +1076,14 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
     reason = 'all candidate cells occupied'
     attempts = ((c, d, out, pre, None) for c, d, out, pre in layouts)
     config = active_session_config()
-    if (config and config.smelter_belt_extension and item in SMELTING and solid in SMELTING
-            and not selected_smelter):
+    if config and config.smelter_belt_extension and _tunnel_inlet(item) and not selected_smelter:
         # Keep the original tap. Tunnel under a crossing only after every adjacent layout fails.
         source = parents[solid]['endpoint']
         flow = source[2]
         attempts = chain(attempts, (
             (_shift(source, flow, span + 5), flow, out, [], span)
             for span in range(2, UNDERGROUND_REACH['transport-belt'] + 1)
-            for out in (flow, *_perpendicular(flow))
+            for out in ((flow, *_perpendicular(flow)) if item in SMELTING else (flow,))
         ))
 
     def routed(centre, direction, outlet_direction, span):
@@ -1097,8 +1101,9 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         footprint = _site_placements(m)
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
-        needs_power_check = (span is not None or outlet_direction != direction
-                             or (SMELTING.get(item) in ORES and not selected_smelter))
+        # A selected smelter already has reserved poles. Other smelters
+        # must have the same hookup choices here and at dispatch.
+        needs_power_check = item in SMELTING and not selected_smelter
         if needs_power_check and not _has_source_power_site(client, footprint, reserved):
             reason = 'no ore-safe power hookup for the smelter and inserters'
             power_only.append((centre, direction, outlet_direction, span, footprint))
@@ -1109,7 +1114,8 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
             reason = str(error)
             continue
         # The pipe route or discharge apron can occupy the last legal pole site.
-        if _chemical_power_enabled(item) and not _has_source_power_site(client, _site_placements(m), reserved):
+        if item in CHEMICAL and (span or _chemical_power_enabled(item)) and not _has_source_power_site(
+                client, _site_placements(m), reserved):
             reason = 'no ore-safe power hookup for the chemical source and inserters'
             continue
         if preflight and power_preflight is not None:
@@ -2125,7 +2131,11 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             if config and config.science_smelter_draw:
                 # _cell builds one furnace. Reserve its actual intake ceiling even when
                 # a fast downstream assembler requests several furnaces' worth of output.
-                parent_rate = min(parent_rate, machine_ingredient_rates(item)[0])
+                capacity = machine_ingredient_rates(item)[0]
+                if build and parent_rate > capacity:
+                    emit(f'  SCIENCE SMELTER DRAW: {consumer}/{item} {ingredient} requested={parent_rate:g}/s '
+                         f'bounded={capacity:g}/s before trunk admission')
+                parent_rate = min(parent_rate, capacity)
         parent = _walk(client, bridge, data, k, near, emit, build=build, path=path, checked=checked,
                        smelting=next_smelter, shared=shared, failure=failure, demand_rate=parent_rate)
         if parent is None:

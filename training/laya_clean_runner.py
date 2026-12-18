@@ -155,6 +155,8 @@ class Settings:
     ops_power_bridge_finish: bool = False
     ops_science_workfront: bool = False
     ops_science_project_demand: bool = False
+    ops_project_construction_inputs: bool = False
+    ops_research_commitment: bool = False
     ops_mall_capacity_retry: bool = False
     ops_early_input_capacity: bool = False
     ops_incremental_lab_feeds: bool = False

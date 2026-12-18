@@ -148,3 +148,23 @@ def test_unplaced_science_order_competes_with_a_blocked_mall_handoff():
     loan = dict(making=BELT, step_recipe=BELT, current_recipe=BELT, machine_status="working",
                 production_target=2, step_target=2, step_required_crafts=2, step_completed_crafts=0)
     assert project_menu(True, loans=[loan])[0]["queue_priority"] == "in_progress"
+
+
+def test_empty_unpowered_lab_keeps_its_research_goal_during_plastic_phase():
+    import json
+
+    science = json.loads((ROOT / "tests/fixtures/science_status/science_progressing_start.json").read_text())
+    science["labs"].update(working=0, status_counts={"no_power": 1}, input_inventory={})
+    science["labs"]["entries"][0].update(status="no_power", input_inventory={})
+    from orchestrator.science_diagnosis import diagnose_science_status
+    assert diagnose_science_status(science)["diagnosis"] == "lab_power_limited"
+    obs = {"available": True, "technology": {"science_packs": PARAMS["packs"]},
+           "labs": science["labs"], "owned_labs": {"state": "pending", "target_count": 1}}
+    board = {"needs": [], "targets": {"plastic-bar": 0.5}}
+    for committed in (False, True):
+        menu = add_research_options({"options": []}, board, obs, {}, ResearchObjective(),
+                                    dedicated=True, research_committed=committed)
+        (offer,) = menu["options"]
+        assert offer["option_id"] == "op.research_labs.reconcile"
+        assert offer["features"]["goal_need"] is committed
+        assert offer["features"]["lab_power_missing"]

@@ -21,7 +21,7 @@ def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monk
         parent = {i: cells[i] for i in sources._inputs(item)}
         route = [sources._ghost('pipe', p) for p in pipes]
         m = sources._manifest(item, '', (x, y), direction, route,
-                              inlet_span=inlet_span if item == 'steel-plate' else None)
+                              inlet_span=inlet_span if item in {'steel-plate', 'plastic-bar'} else None)
         sources._validate_links(m, parent, route)
         cells[item] = m
     cell('iron-ore', -29.5, 10.5)
@@ -34,7 +34,7 @@ def test_engine_mines_smelts_and_pipes_and_refuses_broken_sources(tmp_path, monk
     cell('water', -7.5, -10.5, 'south')
     cell('crude-oil', 2.5, 8.5, 'north')
     cell('petroleum-gas', 0.5, 0.5, pipes=[(1.5, 4.5), (1.5, 5.5)])
-    cell('coal', 16.5, -1.5, 'west')
+    cell('coal', 16.5 if inlet_span is None else 17.5 + inlet_span, -1.5, 'west')
     cell('plastic-bar', 10.5, -1.5, 'west', [(x + .5, -3.5) for x in range(2, 9)])
     # Route to a different face of the refinery's gas port, away from the plastic branch.
     gas = [(1.5,-2.5),(1.5,-3.5),(1.5,-4.5),(1.5,-5.5),(2.5,-5.5),(2.5,-6.5)]

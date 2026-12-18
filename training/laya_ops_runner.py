@@ -2099,6 +2099,29 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
         menu["options"].append(option)
 
 
+def project_construction_targets(projects):
+    """Recover open bills even after an unrelated operation supersedes a refusal.
+
+    Held stock is already in the provider census. Count it once, and only
+    reopen products with a balanced, still-missing owner bill.
+    """
+    held, gaps = Counter(), Counter()
+    for project in projects.values():
+        if project.get("active") is not True or project.get("error"):
+            continue
+        reserved = project.get("reserved") or {}
+        held.update({k: n for k, n in reserved.items() if type(n) is int and n > 0})
+        if project.get("state") != "supply_wait":
+            continue
+        for item, missing in (project.get("missing") or {}).items():
+            allocated = reserved.get(item, 0)
+            required = (project.get("required") or {}).get(item)
+            if (type(missing) is int and missing > 0 and type(allocated) is int and allocated >= 0
+                    and type(required) is int and allocated + missing == required):
+                gaps[item] += missing
+    return {item: held[item] + missing for item, missing in gaps.items()}
+
+
 def construction_inputs(targets, recipes, stock, eligible):
     """Price one outstanding network bill through the solid mall recipes.
 
@@ -2259,7 +2282,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
                     *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
                     scale_oil: bool = False, force_extend: bool = False,
-                    construction_projects: Mapping | None = None,
+                    construction_projects: Mapping | None = None, project_inputs: bool = False,
                     refinery_outputs: Mapping | None = None,
                     starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
@@ -2531,6 +2554,16 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     # Rebuild the outstanding bill every decision. Partial installation
     # shrinks it, while an earlier successful craft cannot erase it.
     construction_levels = reserved.copy() if construction_queue else Counter()
+    if construction_queue and project_inputs:
+        for item, target in project_construction_targets(projects).items():
+            have = provider_stock.get(item, 0)
+            if (target <= have or item in PLATES or item in RAW or item not in (recipes or {})
+                    or (enabled_recipes is not None and not enabled_recipes.get(item)) or not billed_craft(item)):
+                continue
+            # Ghosts, projects and transactions can describe the same build.
+            construction_levels[item] = max(construction_levels[item], target)
+            demand = demands.setdefault(item, {"target": 0, "missing": 0, "parents": [], "capability": False})
+            demand.update(target=max(target, demand["target"]), missing=max(target - have, demand["missing"]))
     # A persisted selected bill supplies current demand before another operation has to fail.
     # Every missing bill item is a choice; neither proxy phase nor larger unrelated shortages hide it.
     for tid, transaction in (transactions or {}).items():
@@ -3107,6 +3140,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_power_bridge_finish", settings.ops_power_bridge_finish),
             ("ops_science_workfront", settings.ops_science_workfront),
             ("ops_science_project_demand", settings.ops_science_project_demand),
+            ("ops_project_construction_inputs", settings.ops_project_construction_inputs),
+            ("ops_research_commitment", settings.ops_research_commitment),
             ("ops_mall_capacity_retry", settings.ops_mall_capacity_retry),
             ("ops_early_input_capacity", settings.ops_early_input_capacity),
             ("ops_incremental_lab_feeds", settings.ops_incremental_lab_feeds),
@@ -3551,14 +3586,21 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         science_active = (settings.ops_dedicated_science_lines and objective and support_board
                           and not measurement_only and objective.state.get("available")
                           and research.get("available") and not research["technology"]["target_completed"])
-        route_science = settings.ops_science_supply_graph and phase["phase_id"] in {"S1", "R1"}
+        # Current research can need a second pack long before the rate ladder
+        # reaches S1. Require the same scoped, fresh recipe graph as late play.
+        committed_research = bool(settings.ops_research_commitment and science_active
+                                  and research.get("current") == research["technology"].get("canonical_name")
+                                  and research.get("current") and objective.state.get("initial_eligibility", {}).get("state") == "eligible")
+        route_science = settings.ops_science_supply_graph and (committed_research or phase["phase_id"] in {"S1", "R1"})
         science_rows = (session.science_row_census() if science_active and
                         (route_science or settings.ops_science_rate_frontier or settings.ops_lab_outlet_recovery)
                         else None)
         if science_active and route_science:
             from training.laya_science_frontier import science_only_products, science_supply_graph
             supply_graph = science_supply_graph(support_board, facts, science_rows, objective.state)
-            dedicated_products = science_only_products(supply_graph, economics)
+            # During bootstrap a component may still be needed by a standing mall.
+            if phase["phase_id"] in {"S1", "R1"}:
+                dedicated_products = science_only_products(supply_graph, economics)
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -3569,6 +3611,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
                                               construction_projects=economics.get("projects"),
+                                              project_inputs=settings.ops_project_construction_inputs,
                                               refinery_outputs=refinery_outputs,
                                               starter_retirements=retirements,
                                               research_supply_requests=supply_requests,
@@ -3605,6 +3648,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 menu = add_research_options(menu, board, research, facts, objective, dedicated=True,
                                             crafted_rows=crafted_rows,
                                             lab_receipt=lab_receipt, research_board=support_board,
+                                            research_committed=committed_research,
                                             incremental_lab_history=results if settings.ops_incremental_lab_feeds else None,
                                             funded_lab_packet=getattr(session, "funded_lab_packet", None),
                                             construction_projects=economics.get("projects"))
