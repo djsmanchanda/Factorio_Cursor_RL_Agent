@@ -2,6 +2,27 @@
 
 # Laya current evidence index
 
+## 2026-12-19 04:17 IST — Autonomous C0 Wave 2 running
+
+Miniship started `laya-miniship-2126-purple-mp4-w2-4-20261219` at
+04:16 IST. All four jobs were making guided decisions at 04:17 IST.
+Frozen revision `4d8b6f40` uses C0 save `347eba65`, Factorio 2.1.26
+and mods `4ed2856c`. Both arms use seeds 206151 and 206152. All four
+starts had zero required pack counters and eligible MP4 research.
+
+Both arms validate wire paths before ranking, allow steel substation
+hookups, extend blocked chemical inlets and repair acknowledged installed
+lab power during supply loss. The construction queue prices missing parts
+and their precursors from active reservations. The research arm alone
+adds `ops_research_commitment` to make lab work and the science supply
+graph follow selected research before the late science phase.
+
+Each trial has 7,200 wall seconds at requested speed 6 with no tick cap.
+Campaign deadline 06:40 IST, systemd limit 06:45 IST on 2026-12-19.
+Report first native purple production, lab consumption and strict C8 and C9
+separately. No purple or MP4 at launch verification. These are discovery
+runs. Preserve the frozen copies. No adoption or deployment.
+
 ## 2026-12-19 03:48 IST — Autonomous C0 to MP4 closed
 
 Miniship ran `laya-miniship-2126-purple-mp4-w1-4-20261219` from 01:41
