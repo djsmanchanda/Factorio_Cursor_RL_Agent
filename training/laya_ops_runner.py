@@ -243,7 +243,7 @@ def fault_stock_items(result):
     return sorted(items)
 
 
-def _apply_steel_site_retry(option, previous, observe_site):
+def _apply_steel_site_retry(option, previous, observe_site, *, reselect_unavailable=False):
     """Carry the selected site through waits and withhold a known blocked footprint."""
     if previous is None or previous.get("ok"):
         return False
@@ -253,6 +253,11 @@ def _apply_steel_site_retry(option, previous, observe_site):
     code = previous.get("code")
     if code == "steel_district_site_committed":
         site = details.get("steel_site")
+    elif (reselect_unavailable and site is not None and code == "steel_district_site_unavailable"
+          and details.get("cause") == "selected_site_unavailable" and details.get("steel_site") == site):
+        # ops_steel_unavailable_site_reselect: the planner proved this exact carried site unusable
+        # (W8 s206152 #570-623: 25 identical refusals). Drop it so the next attempt runs the planner's own search.
+        site = None
     elif code == "infrastructure_collision" and details.get("plan") == "steel_district":
         if alternate := details.get("alternate_steel_site"):
             site = alternate
@@ -310,7 +315,7 @@ def _raw_loan_inputs_still_absent(receipt, stock):
 
 
 def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=None, *, mall_slots=None,
-                           raw_input_retry=False):
+                           raw_input_retry=False, steel_site_reselect=False):
     latest, exact, district_streaks, by_option = {}, {}, {}, {}
     last_progress = -1
     for index, result in enumerate(results):
@@ -335,7 +340,8 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
     blocked = set()
     for option in menu["options"]:
         key = _operation_key(option["family"], option.get("params") or {})
-        if _apply_steel_site_retry(option, by_option.get((key, option["option_id"])), observe_site):
+        if _apply_steel_site_retry(option, by_option.get((key, option["option_id"])), observe_site,
+                                   reselect_unavailable=steel_site_reselect):
             blocked.add(option["option_id"])
             continue
         attempts = exact.get(key, ())
@@ -3192,6 +3198,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_finish_science_provider", settings.ops_finish_science_provider),
             ("ops_provider_cap_before_power", settings.ops_provider_cap_before_power),
             ("ops_steel_demand_unlocks_promotion", settings.ops_steel_demand_unlocks_promotion),
+            ("ops_steel_unavailable_site_reselect", settings.ops_steel_unavailable_site_reselect),
             ("ops_expandable_mall_grid", settings.ops_expandable_mall_grid),
             ("ops_release_placed_mall_bill", settings.ops_release_placed_mall_bill),
             ("ops_paid_mall_hardware", settings.ops_paid_mall_hardware),
@@ -3676,7 +3683,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         projects = economics.get("projects") or {}
         apply_site_retry_facts(menu, results, facts["tick"], stock, projects, observe_site,
                                mall_slots=economics.get("slots") if settings.ops_mall_capacity_retry else None,
-                               raw_input_retry=settings.ops_suppress_raw_input_loan_retry)
+                               raw_input_retry=settings.ops_suppress_raw_input_loan_retry,
+                               steel_site_reselect=settings.ops_steel_unavailable_site_reselect)
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
         if settings.ops_science_source_retry and science_active:

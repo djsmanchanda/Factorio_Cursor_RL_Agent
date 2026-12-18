@@ -260,6 +260,8 @@ class Settings:
     ops_finish_science_provider: bool = False
     ops_provider_cap_before_power: bool = False
     ops_steel_demand_unlocks_promotion: bool = False
+    # A steel retry stops carrying a selected site the planner refused as selected_site_unavailable.
+    ops_steel_unavailable_site_reselect: bool = False
     ops_expandable_mall_grid: bool = False
     # Reservation lifecycle levers (docs/rl/laya_variants/README.md), each one factor:
     # ops-release-placed-mall-bill hands a placed paired-mall half's installed hardware back and
