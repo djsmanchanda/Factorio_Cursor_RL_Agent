@@ -23,6 +23,22 @@ class SteelSeedRecoveryWait(RuntimeError):
     """A missing or conflicting fact cannot authorize source recovery."""
 
 
+class SteelSeedRefeedCoverageWait(SteelSeedRecoveryWait):
+    """ops_steel_seed_refeed_logistic_coverage: legal stocked feeds stand outside every logistic network.
+
+    A requester outside every roboport's logistic area is never filled (W8 C0-w8_frontier-s99615:
+    the feed chest at (28.5, 3.5) sat 25.5 tiles from each port, empty). ``positions`` are the
+    requester tiles that need logistic coverage before any such feed is commissioned.
+    """
+
+    code = "steel_seed_refeed_coverage_wait"
+
+    def __init__(self, message, *, positions, candidate):
+        super().__init__(message)
+        self.positions = [list(position) for position in positions]
+        self.candidate = candidate
+
+
 def _hash(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -353,9 +369,17 @@ def observe_seed_refeed(client, surface, force, plan):
 # ore; s206155: steel furnace at 4/5 iron for 500 s) while the network held 4,800 iron plates.
 STARVATION_WINDOW_TICKS = 7200
 _STARVED_STATUSES = frozenset({"no_ingredients", "item_ingredient_shortage"})
+_STEEL_IRON_PER_CRAFT = 5  # steel-plate: 5 iron-plate -> 1 steel-plate
 
 
-def plan_starved_seed_refeed(client, surface, force, plan, sidecar):
+def _logistic_networks(client, surface, force, positions):
+    try:
+        return live_base.logistic_networks_covering(client, surface, force, positions)
+    except live_base.TelemetryError as error:
+        raise SteelSeedRecoveryWait("steel seed feed logistic coverage is unreadable") from error
+
+
+def plan_starved_seed_refeed(client, surface, force, plan, sidecar, *, require_coverage=False):
     """Return a stocked requester feed for a mined seed whose own source stopped, else None.
 
     Exhaustion (drill on an empty mining area) is proved by one observation; starvation by
@@ -363,6 +387,9 @@ def plan_starved_seed_refeed(client, surface, force, plan, sidecar):
     for ingredients. The sample lives in ``sidecar`` so the seed plan's hash never changes.
     The feed is the same one-inserter, one-requester intake the exhausted-source recovery uses,
     but it needs no iron belt terminal: the iron comes from the logistic network.
+    ``require_coverage`` (ops_steel_seed_refeed_logistic_coverage) only accepts an intake whose
+    requester stands in a logistic network; with legal stocked intakes but none covered it raises
+    ``SteelSeedRefeedCoverageWait`` instead of commissioning a feed no bot can fill.
     """
     interfaces = mined_seed_interfaces(plan)
     if interfaces is None or "source_recovery" in plan:
@@ -395,10 +422,20 @@ def plan_starved_seed_refeed(client, surface, force, plan, sidecar):
     centre = interfaces["furnace"]["position"]
     nearby = live_base.occupied_tiles(client, surface, (centre["x"] - 5, centre["y"] - 5),
                                       (centre["x"] + 5, centre["y"] + 5))
-    for endpoint, _, inserter in steel_seed_intakes(plan):
+    intakes = [(endpoint, inserter) for endpoint, _, inserter in steel_seed_intakes(plan)]
+    # One batched read; the requester stands on the intake endpoint (see _logistic_feed).
+    networks = (_logistic_networks(client, surface, force, [endpoint for endpoint, _ in intakes])
+                if require_coverage else (None,) * len(intakes))
+    uncovered = []
+    for (endpoint, inserter), network in zip(intakes, networks, strict=True):
         repair = _logistic_feed(surface, force, endpoint, inserter)
         tiles = {tile for action in repair["phases"][0]["actions"] for tile in entity_footprint_tiles(action)}
-        if tiles & nearby or not _stocked_requester(client, surface, force, repair):
+        if tiles & nearby:
+            continue
+        if require_coverage and network is None:
+            uncovered.append((endpoint, repair))  # Legal, but no bot can fill it; never commission it.
+            continue
+        if not _stocked_requester(client, surface, force, repair):
             continue
         validate_build_plan(repair)
         validate_no_collisions([("seed", plan), ("refeed", repair)])
@@ -407,12 +444,23 @@ def plan_starved_seed_refeed(client, surface, force, plan, sidecar):
                   "observed": {"tick": health["tick"], "crafts": crafts,
                                "drill_status": drill["status"], "furnace_status": furnace["status"]},
                   "sample": sample}
+        if require_coverage:
+            record["logistic_network"] = network
         operation_facts.record("steel_seed_starvation_refeed_plan", **record)
         return record
+    if uncovered and _stocked_requester(client, surface, force, uncovered[0][1]):
+        candidate = uncovered[0][1]
+        validate_build_plan(candidate)
+        validate_no_collisions([("seed", plan), ("refeed", candidate)])
+        positions = [list(endpoint) for endpoint, _ in uncovered]
+        operation_facts.record("steel_seed_starvation_refeed_coverage_wait", positions=positions, submitted=False)
+        raise SteelSeedRefeedCoverageWait(
+            f"starved steel seed's legal stocked furnace intakes {positions} stand outside every logistic network",
+            positions=positions, candidate=candidate)
     raise SteelSeedRecoveryWait("starved steel seed has no free furnace intake with a stocked requester chest")
 
 
-def starvation_refeed_commission(client, surface, force, plan, sidecar):
+def starvation_refeed_commission(client, surface, force, plan, sidecar, *, require_coverage=False):
     """Next step for a submitted starvation feed, or None once its furnace crafted from it.
 
     A ghost's request never survives construction: the mod's ``on_robot_built_entity`` hook
@@ -420,6 +468,11 @@ def starvation_refeed_commission(client, surface, force, plan, sidecar):
     bot-built player requester with only the trash flag. Live Wave 7 built five such feeds that
     requested nothing (+0/+18/+0/+14/+0 steel). The request is therefore written to the built
     chest with ``configure_entity`` and re-checked until the furnace's counter moves.
+
+    ``require_coverage`` (ops_steel_seed_refeed_logistic_coverage): a built requester outside
+    every logistic network is kept as paid hardware and reported as ``uncovered`` instead of
+    being configured, and delivery needs iron observed in the feed plus more crafts than the
+    furnace's own buffered iron and in-progress craft explain at configuration time.
     """
     state = json.loads(sidecar.read_text()) if sidecar.exists() else {}
     if not state.get("submitted") or state.get("delivery_observed"):
@@ -442,8 +495,13 @@ def starvation_refeed_commission(client, surface, force, plan, sidecar):
     states = live_base.construction_entity_states(client, surface, force, targets)
     if "unplaced" in states.values():
         return {**step("unplaced"), "plan": repair}  # Resubmit the same owned ghosts.
-    if states[("requester-chest", position)] != "installed":
+    # An iron-filled chest cannot feed the furnace while the inserter is still a ghost.
+    if states[("requester-chest", position)] != "installed" or (require_coverage and "pending" in states.values()):
         return step("constructing")
+    if require_coverage:
+        [network] = _logistic_networks(client, surface, force, [position])
+        if network is None:
+            return {**step("uncovered", uncovered=list(position)), "plan": repair}
     requested = live_base.requester_request_count(client, surface, force, position, request["name"])
     if requested is None:
         raise SteelSeedRecoveryWait("starvation feed requester request is unreadable")
@@ -452,6 +510,8 @@ def starvation_refeed_commission(client, surface, force, plan, sidecar):
             "surface": surface, "force": force, "phases": [{"name": "steel_seed_starvation_refeed_configure",
                 "actions": [{"action_type": "configure_entity", "entity": "requester-chest",
                              "position": dict(chest["position"]), "logistic_request": dict(request)}]}]}}
+    if require_coverage:
+        return _attributed_delivery(client, surface, force, plan, sidecar, repair, chest, state, step)
     health = live_base.plan_entity_health(client, surface, force, plan)
     furnace = _row(health, mined_seed_interfaces(plan)["furnace"])
     crafts = furnace.get("lifetime_crafts")
@@ -464,6 +524,47 @@ def starvation_refeed_commission(client, surface, force, plan, sidecar):
         return step("delivered", delivery_observed=True,
                     delivered={"tick": health["tick"], "crafts": crafts, "baseline": configured["crafts"]})
     return step("configured")
+
+
+def _attributed_delivery(client, surface, force, plan, sidecar, repair, chest, state, step):
+    """Require feed iron and a subsequent craft beyond the furnace's initial buffer.
+
+    A single survey covers the seed and feed. It cannot identify individual plates
+    if the original drill also resumes, so this is evidence of service, not provenance.
+    """
+    health = live_base.plan_entity_health(client, surface, force,
+                                          {"phases": [*plan["phases"], *repair["phases"]]})
+    furnace = _row(health, mined_seed_interfaces(plan)["furnace"])
+    crafts = furnace.get("lifetime_crafts")
+    if not furnace["found"] or furnace["reads"].get("lifetime_crafts") != "value" or type(crafts) is not int:
+        raise SteelSeedRecoveryWait("steel seed craft counter is unknown")
+    configured = state.get("configured")
+    if (state.get("commission") != "configured" or not isinstance(configured, dict)
+            or type(configured.get("crafts")) is not int or type(configured.get("buffered_crafts")) is not int):
+        state.pop("feed_iron", None)
+        buffered = (_count(furnace, "input", "iron-plate") // _STEEL_IRON_PER_CRAFT
+                    + int(furnace["status"] == "working"))
+        state["configured"] = {"tick": health["tick"], "crafts": crafts, "buffered_crafts": buffered}
+        save_seed(sidecar, state)  # step() saves only on a state change; a legacy baseline may already be "configured".
+        return step("configured")
+    feed_chest = _row(health, chest)
+    inserter = next(a for phase in repair["phases"] for a in phase["actions"] if a["entity"] == "inserter")
+    feed_inserter = _row(health, inserter)
+    if not feed_chest["found"] or not feed_inserter["found"]:
+        raise SteelSeedRecoveryWait("starvation feed requester or inserter is missing")
+    hand = feed_inserter.get("hand") or {}
+    feed_iron = _count(feed_chest, "contents", "iron-plate") + (
+        hand.get("count", 0) if hand.get("name") == "iron-plate" else 0)
+    seen = state.get("feed_iron")
+    if seen is None and feed_iron > 0:
+        seen = state["feed_iron"] = {"tick": health["tick"], "count": feed_iron, "crafts": crafts}
+        save_seed(sidecar, state)
+    threshold = max(configured["crafts"] + configured["buffered_crafts"], seen["crafts"] if seen else crafts)
+    if seen is not None and crafts > threshold:
+        return step("delivered", delivery_observed=True, delivered={
+            "tick": health["tick"], "crafts": crafts, "baseline": configured["crafts"],
+            "buffered_crafts": configured["buffered_crafts"], "feed_iron": seen})
+    return {**step("configured"), "crafts": crafts, "threshold": threshold, "feed_iron": feed_iron}
 
 
 def starvation_refeed_retirement_actions(sidecar):

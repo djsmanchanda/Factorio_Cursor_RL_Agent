@@ -6547,16 +6547,34 @@ def _refeed_starved_steel_seed(client, bridge, surface, force, emit) -> None:
     _STEEL_SEED_REFEED_CHECKED_AT[0] = now
     from orchestrator.steel_seed_recovery import (
         plan_starved_seed_refeed, save_seed, starvation_refeed_commission, SteelSeedRecoveryWait,
+        SteelSeedRefeedCoverageWait,
     )
     sidecar = _steel_seed_refeed_sidecar(ledger)
+    # ops_steel_seed_refeed_logistic_coverage: only a requester inside a logistic network is commissioned.
+    coverage = {"require_coverage": True} if config.steel_seed_refeed_logistic_coverage else {}
     try:
         seed = json.loads(seed_path.read_text())
         submitted = sidecar.exists() and json.loads(sidecar.read_text()).get("submitted")
         # A submitted feed is not done until its built chest requests iron and the furnace crafts.
-        step = starvation_refeed_commission(client, surface, force, seed, sidecar) if submitted else None
-        record = None if submitted else plan_starved_seed_refeed(client, surface, force, seed, sidecar)
+        step = starvation_refeed_commission(client, surface, force, seed, sidecar, **coverage) if submitted else None
+        record = None if submitted else plan_starved_seed_refeed(client, surface, force, seed, sidecar, **coverage)
+    except SteelSeedRefeedCoverageWait as wait:
+        # The last free intake may be outside the network. Cover it first,
+        # then recheck occupancy and stock before committing any feed hardware.
+        _cover_starved_steel_seed_refeed(client, bridge, surface, force, seed,
+                                        wait.positions[0], wait.candidate, emit)
+        emit(f"  STEEL SEED STARVATION REFEED WAIT ({wait.code}, ops_steel_seed_refeed_logistic_coverage): "
+             f"{wait}; no uncovered feed is commissioned")
+        return
     except (SteelSeedRecoveryWait, ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         emit(f"  STEEL SEED STARVATION REFEED WAIT: {error}")
+        return
+    if step is not None and step["state"] == "uncovered":
+        _cover_starved_steel_seed_refeed(client, bridge, surface, force, seed,
+                                        step["uncovered"], step["plan"], emit)
+        if step["changed"]:
+            emit(f"  STEEL SEED STARVATION REFEED WAIT (steel_seed_refeed_coverage_wait): "
+                 f"paid requester at {tuple(step['uncovered'])} outside logistic coverage, not configured")
         return
     if step is not None:
         _commission_starved_steel_seed_refeed(client, bridge, surface, force, step, emit)
@@ -6606,6 +6624,20 @@ def _commission_starved_steel_seed_refeed(client, bridge, surface, force, step, 
              f"{delivered['baseline']} -> {delivered['crafts']} from the configured requester")
     elif step["changed"]:
         emit(f"  STEEL SEED STARVATION REFEED WAIT: starvation feed is {name}")
+
+
+def _cover_starved_steel_seed_refeed(client, bridge, surface, force, seed, endpoint, repair, emit) -> None:
+    """Keep both footprints clear while the existing roboport planner extends coverage."""
+    position = tuple(endpoint)
+    reserved = planned_footprint_tiles(seed) | planned_footprint_tiles(repair)
+    try:
+        acted = ensure_logistic_coverage(client, bridge, surface, force, [position], emit, reserved_tiles=reserved)
+    except (MaterialShortage, ProductionPrerequisiteDeferred, StuckError, WorkStateSignal) as error:
+        emit(f"  STEEL SEED STARVATION REFEED WAIT (steel_seed_refeed_coverage_wait): "
+             f"requester at {position} awaits logistic coverage: {error}")
+        return
+    if acted:
+        emit(f"  STEEL SEED STARVATION REFEED: logistic coverage extension submitted for {position}")
 
 
 def _steel_seed_furnace_crafts(client, surface: str, force: str) -> int | None:

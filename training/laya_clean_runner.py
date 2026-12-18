@@ -239,6 +239,7 @@ class Settings:
     ops_network_aware_construction_funding: bool = False
     ops_prune_stale_same_side_loan_sections: bool = False
     ops_steel_seed_starvation_refeed: bool = False
+    ops_steel_seed_refeed_logistic_coverage: bool = False
     ops_steel_seed_capability_credit: bool = False
     ops_partial_stocked_ladder_batch: bool = False
     # Wave 8 (docs/rl/laya_variants/README.md). The first is a policy lever: ``priority_over`` never

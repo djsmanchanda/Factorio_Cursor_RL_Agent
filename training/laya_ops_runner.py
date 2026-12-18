@@ -3040,6 +3040,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.network_aware_construction_funding_enabled = settings.ops_network_aware_construction_funding
     session.prune_stale_same_side_loan_sections_enabled = settings.ops_prune_stale_same_side_loan_sections
     session.steel_seed_starvation_refeed_enabled = settings.ops_steel_seed_starvation_refeed
+    session.steel_seed_refeed_logistic_coverage_enabled = settings.ops_steel_seed_refeed_logistic_coverage
     session.steel_seed_capability_credit_enabled = settings.ops_steel_seed_capability_credit
     session.partial_stocked_ladder_batch_enabled = settings.ops_partial_stocked_ladder_batch
     session.trunk_head_pole_clear_or_reserve_enabled = settings.ops_trunk_head_pole_clear_or_reserve
@@ -3172,6 +3173,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_network_aware_construction_funding", settings.ops_network_aware_construction_funding),
             ("ops_prune_stale_same_side_loan_sections", settings.ops_prune_stale_same_side_loan_sections),
             ("ops_steel_seed_starvation_refeed", settings.ops_steel_seed_starvation_refeed),
+            ("ops_steel_seed_refeed_logistic_coverage", settings.ops_steel_seed_refeed_logistic_coverage),
             ("ops_steel_seed_capability_credit", settings.ops_steel_seed_capability_credit),
             ("ops_partial_stocked_ladder_batch", settings.ops_partial_stocked_ladder_batch),
             ("ops_priority_respects_unchanged_failure", settings.ops_priority_respects_unchanged_failure),
