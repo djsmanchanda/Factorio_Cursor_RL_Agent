@@ -401,6 +401,7 @@ class DeterministicSession:
     trunk_head_pole_clear_or_reserve_enabled = False
     science_avoid_drill_drop_tiles_enabled = False
     refinery_cutover_and_provider_guard_enabled = False
+    costly_bridge_route_search_enabled = False
     stalled_loan_recovery_enabled = False
     quad_request_continuity_enabled = False
     pipe_tail_recovery_enabled = False

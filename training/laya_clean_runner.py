@@ -246,6 +246,8 @@ class Settings:
     ops_trunk_head_pole_clear_or_reserve: bool = False
     ops_science_avoid_drill_drop_tiles: bool = False
     ops_refinery_cutover_and_provider_guard: bool = False
+    # A needlessly long clean power-bridge detour is replaced by a shorter legal searched chain.
+    ops_costly_bridge_route_search: bool = False
     ops_lab_outlet_recovery: bool = False
     ops_blocked_order_recovery: bool = False
     ops_science_flow_trace: bool = False
