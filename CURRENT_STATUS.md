@@ -1638,3 +1638,12 @@ starts, proxy C2 and zero science at 01:44 IST. Two matched seeds test
 the furnace intake limit. 111 focused and 939 fast tests passed, one fast
 skip. Leave the frozen runs active through completion or the 04:00 IST
 deadline. No production change.
+
+## 2026-12-19 03:48 IST — Autonomous C0 MP4 closeout
+
+All four jobs in laya-miniship-2126-purple-mp4-w1-4-20261219 stalled and
+cleaned up. Strict C6 earned and held 3/4, C8 and C9 0/4. Four verified
+terminal saves contained production counters totaling 265 red, up from
+263 at the final research samples. No green, blue, purple, consumption
+or research progress. Controller receipt validated. No adoption, successor
+launch, deployment or restart.

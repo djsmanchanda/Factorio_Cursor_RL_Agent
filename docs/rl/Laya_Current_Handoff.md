@@ -2,20 +2,39 @@
 
 # Laya current evidence index
 
-## 2026-12-19 01:44 IST — Autonomous C0 to MP4 in progress
+## 2026-12-19 03:48 IST — Autonomous C0 to MP4 closed
 
-Miniship started all four jobs of `laya-miniship-2126-purple-mp4-w1-4-20261219`
-on Factorio 2.1.26. Frozen revision `83b87f47` pairs guided Laya seeds
-206151 and 206152 on C0 save `347eba65` and mods `4ed2856c`. Both arms
-share the post-Wave 8 repairs. The smelter variant limits upstream plate
-demand to installed furnace capacity to test whether rail can start sooner.
+Miniship ran `laya-miniship-2126-purple-mp4-w1-4-20261219` from 01:41
+to 02:14 IST. All four runs stalled and cleaned up before the 7,200-second
+allowance. No timeouts, cancellations or runner exceptions. Guided Laya
+at `83b87f47` used Factorio 2.1.26, C0 save `347eba65`, mods `4ed2856c`,
+requested speed 6 and no tick cap. Two matched discovery seeds tested
+`ops_science_smelter_draw`. Each row ends at its own stop time.
 
-All starts were eligible for MP4 with zero red, green, blue and purple
-counters. All four reported proxy C2 at 01:44 IST. No pack production or
-research progress yet. Check first purple production, lab use (C8) and
-earned MP4 (C9) separately. Each run has 7,200 wall seconds at requested
-speed 6 with no tick cap. Scheduler deadline 04:00 IST on 2026-12-19.
-Leave the frozen runs intact. Discovery only, no adoption.
+| Arm and seed | Last planning phase | Strict C6 earned and held | Red at last research sample | Red at save |
+|---|---|---|---:|---:|
+| Control 206151 | C4 | No | 247 | 249 |
+| Control 206152 | C3 | Yes | 16 | 16 |
+| Smelter 206151 | C2 | Yes | 0 | 0 |
+| Smelter 206152 | C3 | Yes | 0 | 0 |
+
+All four inherited C0 and started eligible for MP4 with zero pack counters.
+No run made green, blue or purple, consumed any of the four packs or
+advanced research. Strict C7, C8 and C9 failed in every run. There is no
+first-purple time. All four retained saves passed SHA-256 and ZIP checks.
+Control 206151 recorded two additional red packs between the last research
+sample at tick 731831 and the retained save at tick 732882.
+
+Control 206151 ended with one unpowered lab. Control 206152 hit the same
+16-tile wire gap on nine-tile poles 78 times, including a purple-line
+attempt at decision 523. Synthetic geometry reproduced the gap. The exact
+decision-time survey remains unverified. Neither smelter run attempted
+rail, so the intended effect on rail admission remains unmeasured.
+
+The existing controller receipt in the main checkout under
+`data/laya-orchestration/purple-mp4-20261219/wave1/closeout/` validated.
+Follow-up remains blocked pending replay evidence and host admission
+and hold checks. No adoption, successor launch or runtime change.
 
 ## 2026-12-18 11:50 IST — Miniship Waves 5–8 closed
 
