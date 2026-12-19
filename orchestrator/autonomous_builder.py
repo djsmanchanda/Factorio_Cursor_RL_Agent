@@ -8757,7 +8757,7 @@ def _post_ac_unfundable_single_step_inputs(
     }
     spendable = (
         ledger.preview_allocatable_stock(net, claimant=claimant)
-        if ledger is not None else net
+        if use_ledger else net
     )
     missing = {
         ingredient: needed

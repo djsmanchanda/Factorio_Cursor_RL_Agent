@@ -425,3 +425,15 @@ def test_ensure_produced_propagates_material_shortage_without_recursion(post_ac_
     assert shortage.value.stage == "finite_batch_assembling-machine-1"
     assert shortage.value.required == {"electronic-circuit": 3}
     assert shortage.value.available == {"electronic-circuit": 0}
+
+
+@pytest.mark.parametrize("field", ["surface", "force"])
+def test_direct_batch_never_consults_another_networks_ledger(post_ac_world, monkeypatch, field):
+    state, ledger = post_ac_world
+    state["transferable"] = {"splitter": 3, "iron-plate": 10, "transport-belt": 8, "electronic-circuit": 10}
+    state["available"] = dict(state["transferable"])
+    monkeypatch.setattr(ledger, field, "other")
+    monkeypatch.setattr(ledger, "preview_allocatable_stock", lambda *_a, **_k: pytest.fail("foreign ledger"))
+    assert ab._post_ac_unfundable_single_step_inputs(
+        object(), "nauvis", "player", "splitter", 5, state["transferable"],
+    ) is None
