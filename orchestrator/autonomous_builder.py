@@ -10774,6 +10774,15 @@ def _advance_bootstrap_loan(
         predecessor = _missing_chemical_ladder_predecessor(
             client, surface, force, step.recipe,
         )
+        if (
+            predecessor is None
+            and loan.proposed
+            and step.recipe != loan.target_item
+            and _funded_direct_ladder_batch_enabled()
+        ):
+            predecessor = _strict_unfunded_ladder_ingredient(
+                client, surface, force, loan.target_item, planning_target,
+            )
         if scoped_step and predecessor is not None:
             if step.recipe == loan.current_recipe:
                 # Its already-admitted request can still make useful output.
@@ -10833,12 +10842,18 @@ def _advance_bootstrap_loan(
             host_count, baseline_needed = _mall_promotion_host_surplus(
                 client, surface, force, loan,
             )
-            if host_count > baseline_needed:
-                promotion_target = max(
-                    1,
-                    loan.production_target,
-                    int(actual.get(loan.target_item, 0)) + 1,
+            promotion_target = max(
+                1,
+                loan.production_target,
+                int(actual.get(loan.target_item, 0)) + 1,
+            )
+            ladder_blocks_promotion = (
+                host_count > baseline_needed
+                and _funded_direct_ladder_blocks_promotion(
+                    client, surface, force, loan.target_item, promotion_target,
                 )
+            )
+            if host_count > baseline_needed and not ladder_blocks_promotion:
                 _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
                 plan = promote_bootstrap_loan_plan(
                     loan,
@@ -10871,12 +10886,17 @@ def _advance_bootstrap_loan(
                 client, bridge, surface, force, loan, emit,
                 reference_point=reference_point,
                 reason=(
+                    f"{loan.target_item} fulfilled its finite {loan.target_count}; "
+                    f"restoring {loan.original_recipe} while chemical ladder capability is unstarted"
+                    if ladder_blocks_promotion else
                     f"{loan.target_item} fulfilled its required {loan.target_count}; "
                     f"preserving {loan.original_recipe} baseline machine quota "
                     f"({host_count}/{baseline_needed})"
                 ),
             )
             return (
+                f"restored borrowed {loan.original_recipe} producer after finite completion"
+                if ladder_blocks_promotion else
                 f"restored borrowed {loan.original_recipe} producer to protect its "
                 f"baseline quota"
             )
@@ -10980,12 +11000,14 @@ def _advance_bootstrap_loan(
             host_count, baseline_needed = _mall_promotion_host_surplus(
                 client, surface, force, loan,
             )
-            if host_count > baseline_needed:
-                promotion_target = max(
-                    1,
-                    loan.production_target,
-                    int(actual.get(loan.target_item, 0)) + 1,
-                )
+            promotion_target = max(
+                1,
+                loan.production_target,
+                int(actual.get(loan.target_item, 0)) + 1,
+            )
+            if host_count > baseline_needed and not _funded_direct_ladder_blocks_promotion(
+                client, surface, force, loan.target_item, promotion_target,
+            ):
                 _require_loan_outlet(client, surface, force, loan, loan.target_item, "promotion")
                 plan = promote_bootstrap_loan_plan(
                     loan,
@@ -14168,25 +14190,104 @@ def _chemical_ladder_predecessors(item: str) -> tuple[str, ...]:
     return CHEMICAL_BOOTSTRAP_LADDER[:stop]
 
 
-def _unfunded_ladder_ingredient(
-    client: RconClient, surface: str, force: str, item: str, target: int = 1,
-) -> str | None:
-    """First unstarted chemical rung in `item`'s recipe closure.
+def _funded_direct_ladder_batch_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "funded_direct_ladder_batch", False))
 
-    Mall batches for items whose advanced chemical ingredients cannot exist
-    yet (no producer, no stock, upstream cell unbuilt) spin borrow/restore
-    cycles forever: every pass serves them, nothing can be made (2026-09-05:
-    bulk-inserter waited 500s on advanced circuits while plastic-bar was not
-    even sited). Only the oil-gated half of the ladder gates: early rungs
-    (pipe through pumpjack) have dedicated establishment flows that the
-    batch path actively drives, so parking on them would just idle. Ladder
-    rungs establish themselves and are never gated; everything else parks
-    until its rung flows. A few held advanced ingredients do not establish
-    their production capability. Unknown telemetry defers admission rather
-    than authorizing a downstream batch blindly.
+
+def _funded_direct_ladder_bill(
+    client: RconClient, surface: str, force: str, item: str, target: int,
+) -> tuple[int, dict[str, int]] | None:
+    """Return ``(crafts, direct_bill)`` when a finite mall batch's complete direct bill is spendable.
+
+    A missing transitive chemical rung (e.g. ``plastic-bar`` behind stocked ``advanced-circuit``)
+    is irrelevant when every direct ingredient for all remaining crafts toward ``target`` is
+    provably spendable from transferable stock after pending ghosts, foreign reservations, and
+    unclaimed dependency budget. Fails closed on fluid/non-assembler recipes, non-positive target
+    or crafts, foreign ledger scope, or uncertain telemetry.
     """
-    if item in CHEMICAL_BOOTSTRAP_LADDER:
+    if item in CHEMICAL_BOOTSTRAP_LADDER or isinstance(target, bool) or not isinstance(target, int) or target < 1:
         return None
+    spec = LINE_RECIPES.get(item)
+    if (
+        not spec
+        or spec.get("machine") not in live_base.ASSEMBLER_TIERS
+        or spec.get("fluid_ingredients")
+        or not spec.get("set_recipe", True)
+    ):
+        return None
+    ingredients = tuple(spec.get("ingredients", ()))
+    amounts = tuple(spec.get("amounts", ()))
+    if not ingredients or len(ingredients) != len(amounts):
+        return None
+    try:
+        parsed_amounts = tuple(float(amount) for amount in amounts)
+        product_amount = max(1, math.floor(float(spec.get("product_amount", 1))))
+    except (TypeError, ValueError):
+        return None
+    if any(not math.isfinite(amount) or amount <= 0 for amount in parsed_amounts):
+        return None
+    try:
+        transferable = live_base.transferable_items(client, surface, force)
+        pending = live_base.pending_construction_items(client, surface, force)
+    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    if not isinstance(transferable, Mapping) or not isinstance(pending, Mapping):
+        return None
+    try:
+        if any(isinstance(value, bool) or int(value) < 0 for value in pending.values()):
+            return None
+        raw_have = transferable.get(item, 0)
+        if isinstance(raw_have, bool):
+            return None
+        have = int(raw_have)
+        if have < 0:
+            return None
+        net: dict[str, int] = {}
+        for name, count in transferable.items():
+            if isinstance(count, bool):
+                return None
+            count_int = int(count)
+            if count_int < 0:
+                return None
+            net[str(name)] = max(0, count_int - int(pending.get(name, 0)))
+    except (TypeError, ValueError):
+        return None
+    remaining = target - have
+    if remaining <= 0:
+        return None
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    if ledger is not None:
+        if getattr(ledger, "surface", surface) != surface or getattr(ledger, "force", force) != force:
+            return None
+        try:
+            spendable = ledger.preview_allocatable_stock(net, claimant=_material_project_id(item))
+        except Exception:  # noqa: BLE001 -- uncertain reservation scope fails closed
+            return None
+    else:
+        spendable = net
+    crafts = math.ceil(remaining / product_amount)
+    bill = {
+        str(ingredient): math.ceil(amount * crafts)
+        for ingredient, amount in zip(ingredients, parsed_amounts, strict=True)
+    }
+    try:
+        for name, needed in bill.items():
+            raw_available = spendable.get(name, 0)
+            if isinstance(raw_available, bool) or int(raw_available) < needed:
+                return None
+    except (TypeError, ValueError):
+        return None
+    return crafts, bill
+
+
+def _inspect_unfunded_ladder_ingredient(
+    client: RconClient, surface: str, force: str, item: str, target: int = 1,
+    *, allow_funded_direct: bool = True,
+) -> tuple[str | None, tuple[str, int, dict[str, int]] | None]:
+    """Return ``(blocking_rung, bypassed_direct_batch)`` in one capability pass."""
+    if item in CHEMICAL_BOOTSTRAP_LADDER:
+        return None, None
     oil_half = CHEMICAL_BOOTSTRAP_LADDER[
         CHEMICAL_BOOTSTRAP_LADDER.index("plastic-bar"):
     ]
@@ -14197,6 +14298,9 @@ def _unfunded_ladder_ingredient(
     spec = LINE_RECIPES.get(item, {})
     amounts = dict(zip(spec.get("ingredients", ()), spec.get("amounts", ()), strict=True))
     stocked = None
+    direct_bill_checked = False
+    direct_bill: tuple[int, dict[str, int]] | None = None
+    bypassed: tuple[str, int, dict[str, int]] | None = None
     for rung in oil_half:
         if rung not in closure:
             continue
@@ -14215,8 +14319,66 @@ def _unfunded_ladder_ingredient(
                 details={"item": item, "prerequisite": rung},
             ) from error
         if not started:
-            return rung
-    return None
+            if (
+                allow_funded_direct
+                and rung not in amounts
+                and _funded_direct_ladder_batch_enabled()
+            ):
+                if not direct_bill_checked:
+                    direct_bill = _funded_direct_ladder_bill(
+                        client, surface, force, item, target,
+                    )
+                    direct_bill_checked = True
+                if direct_bill is not None:
+                    if bypassed is None:
+                        bypassed = (rung, direct_bill[0], direct_bill[1])
+                    continue
+            return rung, None
+    return None, bypassed
+
+
+def _unfunded_ladder_ingredient(
+    client: RconClient, surface: str, force: str, item: str, target: int = 1,
+) -> str | None:
+    """First unstarted chemical rung in `item`'s recipe closure.
+
+    Mall batches for items whose advanced chemical ingredients cannot exist
+    yet (no producer, no stock, upstream cell unbuilt) spin borrow/restore
+    cycles forever: every pass serves them, nothing can be made (2026-09-05:
+    bulk-inserter waited 500s on advanced circuits while plastic-bar was not
+    even sited). Only the oil-gated half of the ladder gates: early rungs
+    (pipe through pumpjack) have dedicated establishment flows that the
+    batch path actively drives, so parking on them would just idle. Ladder
+    rungs establish themselves and are never gated; everything else parks
+    until its rung flows. A few held advanced ingredients do not establish
+    their production capability. Unknown telemetry defers admission rather
+    than authorizing a downstream batch blindly.
+    """
+    rung, _ = _inspect_unfunded_ladder_ingredient(
+        client, surface, force, item, target, allow_funded_direct=True,
+    )
+    return rung
+
+
+def _strict_unfunded_ladder_ingredient(
+    client: RconClient, surface: str, force: str, item: str, target: int = 1,
+) -> str | None:
+    rung, _ = _inspect_unfunded_ladder_ingredient(
+        client, surface, force, item, target, allow_funded_direct=False,
+    )
+    return rung
+
+
+def _funded_direct_ladder_blocks_promotion(
+    client: RconClient, surface: str, force: str, item: str, target: int,
+) -> bool:
+    """Keep a borrowed cell finite instead of promoting while a chemical rung is unstarted."""
+    if not _funded_direct_ladder_batch_enabled():
+        return False
+    try:
+        return _strict_unfunded_ladder_ingredient(client, surface, force, item, target) is not None
+    except Exception:  # noqa: BLE001 -- uncertain capability never promotes a borrowed cell
+        return True
 
 
 def _missing_chemical_ladder_predecessor(
@@ -14272,7 +14434,7 @@ def _ladder_stock_covered_target(
     if crafts < 1 or clamped >= target:
         return None
     # A rung outside the direct bill still parks the batch.
-    if _unfunded_ladder_ingredient(client, surface, force, item, clamped) is not None:
+    if _strict_unfunded_ladder_ingredient(client, surface, force, item, clamped) is not None:
         return None
     return clamped
 
@@ -15877,7 +16039,23 @@ def _rationed_mall_batch(
             return True
     if stock.get(item, 0) >= done_at and not force_temporary:
         return False
-    ladder_block = _unfunded_ladder_ingredient(client, surface, force, item, target)
+    funded_direct_bypass: tuple[str, int, dict[str, int]] | None = None
+    if _funded_direct_ladder_batch_enabled():
+        ladder_block, funded_direct_bypass = _inspect_unfunded_ladder_ingredient(
+            client, surface, force, item, target,
+        )
+    else:
+        ladder_block = _unfunded_ladder_ingredient(client, surface, force, item, target)
+    funded_direct_ladder = funded_direct_bypass is not None
+    if funded_direct_bypass is not None:
+        bypassed_rung, direct_crafts, direct_bill = funded_direct_bypass
+        emit(
+            f"  FUNDED DIRECT LADDER BATCH (ops_funded_direct_ladder_batch): {item} "
+            f"({direct_crafts} craft(s) toward {target}) bypasses transitive rung {bypassed_rung}; "
+            "complete direct bill is spendable ("
+            + ", ".join(f"{name}={count}" for name, count in sorted(direct_bill.items()))
+            + ")"
+        )
     if ladder_block is not None:
         # An existing loan already crafting its own prerequisite (e.g. PPC/RC
         # finishing an AC prerequisite step) must still advance instead of
@@ -15893,11 +16071,19 @@ def _rationed_mall_batch(
                 ),
                 None,
             )
+            owned_direct_loan = (
+                next((loan for loan in active if loan.target_item == item), None)
+                if mid_prereq_loan is None and _funded_direct_ladder_batch_enabled()
+                else None
+            )
         else:
             mid_prereq_loan = None
-        covered = (None if mid_prereq_loan is not None
+            owned_direct_loan = None
+        if owned_direct_loan is not None:
+            funded_direct_ladder = True
+        covered = (None if mid_prereq_loan is not None or owned_direct_loan is not None
                    else _ladder_stock_covered_target(client, surface, force, item, target))
-        if mid_prereq_loan is None and covered is None:
+        if mid_prereq_loan is None and owned_direct_loan is None and covered is None:
             # The bill's advanced ingredients cannot exist yet; borrowing a cell
             # for it just churns against whoever holds one. Park on the rung
             # like a chemical handoff so the pass stays cheap while oil builds.
@@ -16074,12 +16260,15 @@ def _rationed_mall_batch(
             )
             if existing_live is not None and existing_live.machine_count > 0:
                 return False
-        affordable, shortage = _bootstrap_demand_cell_affordable(
-            client, surface, force, item, target, reference_point,
-            strict_unreserved=True, rejected_slot=slot_claim,
-        )
-        if affordable:
-            return False
+        if not funded_direct_ladder:
+            affordable, shortage = _bootstrap_demand_cell_affordable(
+                client, surface, force, item, target, reference_point,
+                strict_unreserved=True, rejected_slot=slot_claim,
+            )
+            if affordable:
+                return False
+        else:
+            shortage = {}
         if _post_ac_spendable_inputs_enabled():
             unfundable = _post_ac_unfundable_single_step_inputs(
                 client, surface, force, item, target, stock,
@@ -16103,10 +16292,10 @@ def _rationed_mall_batch(
                 raise shortage_error
         emit(
             f"  POST-AC FINITE BATCH (ops_post_ac_finite_batch): {item} permanent cell "
-            f"unavailable ({', '.join(sorted(shortage)) if shortage else 'no_free_slot'}); "
+            f"unavailable ({', '.join(sorted(shortage)) if shortage else 'funded_direct_ladder' if funded_direct_ladder else 'no_free_slot'}); "
             f"borrowing a mall half for finite stock {target}"
         )
-    elif not reuse_only and (not active or (
+    elif not reuse_only and not funded_direct_ladder and (not active or (
         not own_loan
         and _metal_starter_transition_complete(client, surface, force)
     )):
@@ -16135,8 +16324,9 @@ def _rationed_mall_batch(
                 "slot without consuming reserved "
                 + ", ".join(sorted(shortage))
             )
-    spare_target = target if post_ac_fallback else _rationed_mall_spare_target(
-        client, surface, force, item, target,
+    spare_target = (
+        target if post_ac_fallback or funded_direct_ladder
+        else _rationed_mall_spare_target(client, surface, force, item, target)
     )
     remedy = _start_bootstrap_loan(
         client, bridge, surface, force, item, target, reference_point, emit,

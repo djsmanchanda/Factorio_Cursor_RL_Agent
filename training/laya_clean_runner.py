@@ -247,6 +247,7 @@ class Settings:
     ops_steel_seed_refeed_logistic_coverage: bool = False
     ops_steel_seed_capability_credit: bool = False
     ops_partial_stocked_ladder_batch: bool = False
+    ops_funded_direct_ladder_batch: bool = False
     # Wave 8 (docs/rl/laya_variants/README.md). The first is a policy lever: ``priority_over`` never
     # lifts an option whose last attempt failed unchanged, nor uses it as the peer floor.
     ops_priority_respects_unchanged_failure: bool = False
