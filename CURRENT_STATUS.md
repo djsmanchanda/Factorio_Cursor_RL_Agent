@@ -1967,3 +1967,11 @@ On private Wave 7 control 206152 copies, two furnaces completed 31 steel
 crafts in 7,200 ticks versus 16 with one. A missing exit failed readback.
 174 related and 939 fast tests passed with one known fast skip. Wave 8
 keeps its frozen code. A fresh campaign is required for autonomous evidence.
+
+## 2026-12-19 10:39 IST — Wave 8 closed and provider buffer verified offline
+
+All four C0 jobs stalled with zero consumption. Neither treatment built
+parallel furnaces. A guarded 24-slot plate provider in a control 206152
+copy restored 78 circuit crafts versus zero over 21,600 ticks. The
+opt-in buffer passed 135 related tests and 939 fast tests with one known
+skip. A fresh disposable campaign is required. No adoption.

@@ -2,6 +2,27 @@
 
 # Laya current evidence index
 
+## 2026-12-19 10:38 IST — Wave 8 closed on Miniship
+
+All four eligible C0 jobs stalled and released at revision `e8e6e5ab`.
+The validated receipt covers 3,195 decisions, 96 purple choices and a
+common window of 492,967 ticks. Counts below are from retained terminal
+saves, in red, green, blue, purple order. Every job inherited C0.
+
+| Job | Proxy | Strict earned | Strict held | Produced | Lab inventory |
+|---|---|---|---|---|---|
+| Control 206151 | C4 | C2 C4 C6a | C0 C2 C4 C5 C6a | 216/0/0/0 | 4/0/0/0 |
+| Control 206152 | C2 | C2 C4 C6a | C0 C2 C4 C6a | 0/0/0/0 | No lab |
+| Bank 206151 | S1 | C3 C4 C6a | C0 C4 C5 C6a | 16/0/0/0 | No lab |
+| Bank 206152 | C4 | C2 C4 C6a C6 | C0 C2 C4 C5 C6a C6 | 192/127/0/0 | 4/4/0/0 |
+
+No first purple, consumption, earned research or strict C7–C9. Neither
+treatment placed a parallel bank. Their steel sources had turned inlets
+or outlets. Both encountered copper cable capacity refusals. Control
+206151 converted its circuit mall cell to pipe before the dedicated
+line delivered circuits to logistics. In control 206152, a fast inserter
+collected the iron supply upstream of the installed circuit feed.
+
 ## 2026-12-19 09:53 IST — Wave 8 launched on Miniship
 
 `laya-miniship-2126-purple-mp4-w8-4-20261219` started at 09:52:03 IST
