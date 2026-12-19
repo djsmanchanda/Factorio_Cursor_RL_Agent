@@ -2075,3 +2075,14 @@ The lab received green by +11,400 ticks. Blue and purple were absent
 and consumption stayed zero. Design passed 98 focused and 939 fast
 (one skip), the isolated Wave 12 site descendant 94 and 938 (two skips).
 Only a new frozen runner will use the change. Wave 12 stays unchanged.
+
+## 2026-12-19 21:10 IST — Protect coal mine belt exits during power hookup
+
+The Wave 12 site 206153 power relay blocked the belt's first turn.
+Reserve that tile during mine service and initial coverage. A private
+terminal-copy projection reproduced the collision. With replacement
+wiring, coverage and stock-funded bot construction, 93 belts completed
+and coal reached the last belt by +11,400 ticks. No fresh C0 credit.
+Design passed 349 focused and 939 fast (one skip), isolated site branch
+283 and 938 (two skips). Only future runners pick up this prevention.
+No installed poles were changed in the campaign.
