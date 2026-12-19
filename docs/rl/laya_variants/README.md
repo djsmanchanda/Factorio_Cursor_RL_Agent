@@ -1116,6 +1116,11 @@ science and native MP4 completion under equal budgets, not the option count.
   westbound `bridge_advanced-circuit_to_productivity-module` belt: it side-loaded
   plate into that belt and gave red science no legal source tile. Only a row's
   first packet converts; the trunk identity and science manifest stay unchanged.
+  When `ops_trunk_head_underground_bypass` is also enabled and the trunk
+  tip was deliberately left empty, the planner can tunnel both the trunk
+  and a new outlet if every ordinary crossing fails. It verifies underground
+  pairs together and reserves the tile beyond the outlet exit. Existing
+  belts stay in place. The full packet still requires funding.
   `ops_suppress_raw_input_loan_retry` sets `unchanged_failure` on an option
   whose last refusal was `loan_raw_input_unavailable` while every named raw
   input is still absent from network stock. In `s206159`, 32 boiler or

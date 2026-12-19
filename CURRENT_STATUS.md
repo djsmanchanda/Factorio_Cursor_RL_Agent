@@ -1897,3 +1897,11 @@ placements. Gas connected, but plastic needed inserter power. A separate
 projection with one substation completed seven crafts in 1,800 ticks.
 125 related tests passed with one optional solver skip. 939 fast tests
 passed with one known recipe skip. Future frozen runners only. No adoption.
+
+## 2026-12-19 08:44 IST — Route a new plate outlet under a crossing belt
+
+A fresh trunk crossing can also tunnel its outlet when both existing
+routing settings are on. In a Wave 6 direct 206152 copy, all seven
+connections verified and iron reached the outlet by tick +300. The
+projection supplied two missing underground belts. 81 focused and 939
+fast tests passed with one known skip. Future frozen runners only.
