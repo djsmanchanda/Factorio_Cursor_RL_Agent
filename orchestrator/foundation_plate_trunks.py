@@ -419,14 +419,7 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
 
     previous = row["consumer_ports"][consumer]
     placements = shared_consumer_placements(row, previous)
-    signatures = live_base.entity_signatures_at(client, surface, force, list(map(_position, placements)))
-    if any(_matches_signature(a, signatures.get(_position(a))) for a in placements):
-        return None
-    journal = getattr(bridge, "operation_invocations", None)
-    if journal is not None and any(
-        phase["name"] == owner for entry in journal.returned_plans(phase_prefixes=(owner,))
-        for phase in entry["plan"]["phases"]
-    ):
+    if not _is_unsubmitted_branch(client, bridge, surface, force, placements, owner):
         return None
 
     belt = row["belt_type"]
@@ -576,6 +569,98 @@ def _bypass_empty_head(client, surface, force, row, terminal, reach, reserved):
 
 
 _BELT_INLETS = ("transport-belt", "underground-belt", "splitter", "loader")
+_NATIVE_DIRECTION = {0: "north", 4: "east", 8: "south", 12: "west"}
+
+
+def _is_unsubmitted_branch(client, bridge, surface, force, placements, owner):
+    """True when none of the branch's placements stand on the map and ``owner`` has no returned plan."""
+    signatures = live_base.entity_signatures_at(client, surface, force, list(map(_position, placements)))
+    if any(_matches_signature(a, signatures.get(_position(a))) for a in placements):
+        return False
+    journal = getattr(bridge, "operation_invocations", None)
+    if journal is not None and any(
+        phase["name"] == owner for entry in journal.returned_plans(phase_prefixes=(owner,))
+        for phase in entry["plan"]["phases"]
+    ):
+        return False
+    return True
+
+
+def _outlet_discharge_target(port, placements):
+    """Center coordinate immediately downstream of the branch outlet, or its outlet tunnel exit."""
+    outlet = placements[-1] if port.get("outlet_tunnel") else placements[3]
+    ox, oy = _position(outlet)
+    dx, dy = DIRECTION_VECTORS[outlet["direction"]]
+    return (ox + dx, oy + dy)
+
+
+def _outlet_feeds_foreign_line(client, surface, force, row, port, placements):
+    """Target position when an outlet (or its tunnel exit) would discharge into an existing foreign belt or ghost."""
+    target = _outlet_discharge_target(port, placements)
+    tx, ty = target
+    tile = (math.floor(tx), math.floor(ty))
+    # 1x1 belts/undergrounds/loaders sit at ``target``; 2x1 splitters covering ``tile`` sit 0.5 tiles away.
+    probes = (target, (tx, ty - 0.5), (tx, ty + 0.5), (tx - 0.5, ty), (tx + 0.5, ty))
+    signatures = live_base.entity_signatures_at(client, surface, force, probes)
+    for probe in probes:
+        found = signatures.get(probe) or {}
+        name = str(found.get("name", ""))
+        if not name.endswith(_BELT_INLETS):
+            continue
+        if probe != target:
+            direction = _NATIVE_DIRECTION.get(found.get("direction"))
+            if not name.endswith("splitter") or direction is None:
+                continue
+            if tile not in entity_footprint_tiles(
+                {"entity": name, "position": {"x": probe[0], "y": probe[1]}, "direction": direction}
+            ):
+                continue
+        if not any(_position(a) == probe and _matches_signature(a, found)
+                   for entry in row["consumer_ports"].values() for a in shared_consumer_placements(row, entry)):
+            return target
+    return None
+
+
+def _fresh_outlet_foreign_discharge(client, bridge, surface, force, row, port, placements, owner):
+    """Discharge target when a fresh unsubmitted branch outlet would feed a foreign belt or ghost, else None."""
+    target = _outlet_feeds_foreign_line(client, surface, force, row, port, placements)
+    if target is None:
+        return None
+    if not _is_unsubmitted_branch(client, bridge, surface, force, placements, owner):
+        return None
+    return target
+
+
+def _outlet_tunnel_for_unbuilt_branch(client, bridge, surface, force, row, consumer, owner):
+    """Reuse validated safe outlet-tunnel logic for a fresh unsubmitted branch when enabled and placeable."""
+    from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
+
+    config = active_session_config()
+    if not (config and config.trunk_outlet_source_interface):
+        return None
+    previous = row["consumer_ports"][consumer]
+    if previous.get("outlet_tunnel"):
+        return None
+    placements = shared_consumer_placements(row, previous)
+    if not _is_unsubmitted_branch(client, bridge, surface, force, placements, owner):
+        return None
+    distance = _outlet_tunnel_reach(client, bridge, surface, force, row, previous)
+    if distance is None:
+        return None
+    candidate = {**previous, "outlet_tunnel": distance}
+    reserved = (_district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+                | _other_trunk_reserved_tiles(bridge, surface, force, row))
+    if reserved & _branch_apron(row, candidate):
+        return None
+    candidate_placements = shared_consumer_placements(row, candidate)
+    omit_head = _extension_feeds_foreign_line(client, surface, force, row, candidate_placements)
+    install_candidate = [a for i, a in enumerate(candidate_placements) if i != 2] if omit_head else candidate_placements
+    signatures = live_base.entity_signatures_at(client, surface, force, list(map(_position, install_candidate)))
+    if any((signatures.get(_position(a)) or {}).get("name") != "NONE" for a in install_candidate):
+        return None
+    if not _placeable(client, install_candidate):
+        return None
+    return candidate
 
 
 def _extension_feeds_foreign_line(client, surface, force, row, placements):
@@ -1019,19 +1104,34 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
         omit_head = next_head_ug or _extension_feeds_foreign_line(client, surface, force, row, placements)
         install_placements = [placements[0], placements[1], placements[3], *placements[4:]] if omit_head else placements
         owner = f"foundation_branch_{item}_{index}"
-        if build and port.get("head_underground"):
-            _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
+        foreign_discharge = build and _fresh_outlet_foreign_discharge(
+            client, bridge, surface, force, row, port, placements, owner,
+        )
         try:
+            if foreign_discharge:
+                raise StuckError(
+                    f"{owner}: plate trunk outlet would discharge into a foreign belt",
+                    code="foundation_trunk_site_wait",
+                    state="planned",
+                    details={"position": list(foreign_discharge), "outlet": list(port["port"][:2])},
+                )
+            if build and port.get("head_underground"):
+                _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
             installed = _install(client, bridge, surface, force, owner, install_placements, emit, build=build)
         except StuckError as error:
             if not build or error.code != "foundation_trunk_site_wait" or index != len(ports) - 1:
                 raise
-            port = _bypass_unbuilt_branch(client, bridge, surface, force, row, key, trunk_head, owner)
-            if port is None:
+            candidate = _bypass_unbuilt_branch(client, bridge, surface, force, row, key, trunk_head, owner)
+            if candidate is None and foreign_discharge:
+                candidate = _outlet_tunnel_for_unbuilt_branch(client, bridge, surface, force, row, key, owner)
+            if candidate is None:
                 raise
-            ports[key] = port
+            candidate_placements = shared_consumer_placements(row, candidate)
+            if _outlet_feeds_foreign_line(client, surface, force, row, candidate, candidate_placements):
+                raise
+            ports[key] = port = candidate
             _save(path, bridge.episode_id, surface, force, rows)
-            placements = shared_consumer_placements(row, port)
+            placements = candidate_placements
             if port.get("head_underground"):
                 _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
             omit_head = _extension_feeds_foreign_line(client, surface, force, row, placements)
