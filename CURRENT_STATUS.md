@@ -2212,3 +2212,15 @@ and neither made a module. Two existing iron outlets fed the original
 route. No science or delivery improvement claimed. Design and isolated
 site copy passed 87 focused tests each, then 939 and 938 fast tests
 with one and two skips. Frozen runs unchanged. For future runners only.
+
+## 2026-12-20 00:33 IST — Prevent side feeds into new chest bridges
+
+Chest-to-chest siting now reserves the discharge tiles of standing
+and ghost belts in one survey. Replaying the two recorded Wave 14
+control 206153 bridge footprints reproduced all 132 actions and both
+iron inlets. With the new routing and the same diagnostic stock gate
+on both private copies, the chest held 321 iron plates after 18,000
+ticks versus 1,316 on the original route. Both received five advanced
+circuits. Previously delivered iron still blocked module production.
+Design passed 97 focused and 939 fast tests with one skip. No adoption,
+deployment or active runner change. Future runners require the new code.
