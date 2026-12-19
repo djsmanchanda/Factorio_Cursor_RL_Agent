@@ -8712,6 +8712,63 @@ def _science_construction_funding_enabled() -> bool:
     return bool(config is not None and getattr(config, "science_construction_funding", False))
 
 
+def _post_ac_spendable_inputs_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "post_ac_spendable_inputs", False))
+
+
+def _post_ac_unfundable_single_step_inputs(
+    client: RconClient, surface: str, force: str,
+    item: str, target: int, stock: Mapping[str, int],
+) -> tuple[int, dict[str, int], dict[str, int]] | None:
+    """Return ``(crafts, missing, spendable_missing)`` for an unfundable POST-AC single-step start.
+
+    ``next_bootstrap_step`` plans on ``available_items``, which includes locked
+    requester/WIP stock. When a fresh POST-AC finite loan resolves directly to
+    ``item`` (single-step retargeting), require transferable, unreserved,
+    non-ghost-owed stock for the true remaining crafts before borrowing a mall
+    half. Multi-step prerequisite loans (``planned_step.recipe != item``) are
+    preserved untouched.
+    """
+    spec = LINE_RECIPES.get(item)
+    if spec is None:
+        return None
+    available = live_base.available_items(client, surface, force)
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    claimant = _material_project_id(item)
+    use_ledger = (
+        ledger is not None
+        and getattr(ledger, "surface", surface) == surface
+        and getattr(ledger, "force", force) == force
+    )
+    usable = (
+        ledger.preview_allocatable_stock(available, claimant=claimant)
+        if use_ledger else dict(available)
+    )
+    planned_step = next_bootstrap_step(
+        item, target, usable, {**available, item: int(stock.get(item, 0))},
+    )
+    if planned_step is None or planned_step.recipe != item:
+        return None
+    pending = live_base.pending_construction_items(client, surface, force)
+    net = {
+        name: max(0, int(count) - int(pending.get(name, 0)))
+        for name, count in stock.items()
+    }
+    spendable = (
+        ledger.preview_allocatable_stock(net, claimant=claimant)
+        if use_ledger else net
+    )
+    missing = {
+        ingredient: needed
+        for ingredient, amount in zip(spec["ingredients"], spec["amounts"], strict=True)
+        if (needed := math.ceil(float(amount) * planned_step.crafts)) > int(spendable.get(ingredient, 0))
+    }
+    if not missing:
+        return None
+    return planned_step.crafts, missing, {name: int(spendable.get(name, 0)) for name in missing}
+
+
 def _rationed_batch_item(item: str) -> bool:
     """Whether ``item`` may be made as a finite borrowed-cell batch."""
     return (
@@ -15949,6 +16006,27 @@ def _rationed_mall_batch(
         )
         if affordable:
             return False
+        if _post_ac_spendable_inputs_enabled():
+            unfundable = _post_ac_unfundable_single_step_inputs(
+                client, surface, force, item, target, stock,
+            )
+            if unfundable is not None:
+                crafts, missing_inputs, spendable_inputs = unfundable
+                emit(
+                    f"  POST-AC SPENDABLE INPUTS (ops_post_ac_spendable_inputs): {item} finite batch "
+                    f"({crafts} craft(s) toward {target}) needs spendable "
+                    + ", ".join(
+                        f"{name}={spendable_inputs[name]}/{count}"
+                        for name, count in sorted(missing_inputs.items())
+                    )
+                    + "; no mall half borrowed"
+                )
+                shortage_error = MaterialShortage(
+                    f"finite_batch_{item}", missing_inputs, spendable_inputs,
+                )
+                if slot_claim:
+                    shortage_error.details["standing_slot_claim"] = dict(slot_claim)
+                raise shortage_error
         emit(
             f"  POST-AC FINITE BATCH (ops_post_ac_finite_batch): {item} permanent cell "
             f"unavailable ({', '.join(sorted(shortage)) if shortage else 'no_free_slot'}); "

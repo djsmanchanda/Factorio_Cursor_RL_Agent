@@ -11,6 +11,23 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### C0 purple science Wave 5 candidate (2026-12-19)
+
+Compare `ops-purple-w3-funding` with `ops-purple-w5-spendable` on
+matched fresh starts. Both use construction funding for this discovery
+test. The sole change is `ops_post_ac_spendable_inputs`, off by default.
+When a permanent cell is unaffordable after advanced circuits unlock,
+a new direct order must have transferable inputs for the remaining
+crafts after construction obligations and other owners' claims. A
+shortfall leaves the existing assembler alone and reports the missing
+inputs. Existing loans and orders that first make a prerequisite keep
+their normal behavior.
+
+Check whether fewer borrowed machines sit at zero crafts and whether
+splitters and assemblers arrive sooner. Watch for delayed pole orders
+while steel arrives gradually. Count every job, first purple, lab
+delivery, native consumption and strict C9. No adoption.
+
 ### C0 purple science Wave 4 (2026-12-19)
 
 Repeat the Wave 3 funding comparison on both seeds with shared routing
