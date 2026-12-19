@@ -2,6 +2,20 @@
 
 # Laya current evidence index
 
+## 2026-12-19 09:53 IST — Wave 8 launched on Miniship
+
+`laya-miniship-2126-purple-mp4-w8-4-20261219` started at 09:52:03 IST
+from `e8e6e5ab`. By 09:53:20 all four jobs were running with eligible
+C0 starts and zero initial pack counters. Seeds 206151 and 206152,
+speed 6, 6,420 seconds per job, no tick cap. Coordinator cutoff 11:49 IST,
+unit deadline 11:54 IST.
+
+Both arms use the Wave 7 control settings, the corrected pump readback
+and finite construction orders for hardware that only a belt row makes.
+Only bank enables `ops_science_smelter_bank`. Check for actual parallel
+furnaces on straight foundation intakes, steel throughput and lab delivery.
+The earlier route focus proposal remains untested. No adoption.
+
 ## 2026-12-19 09:40 IST — Wave 7 closed on Miniship
 
 All four fresh C0 jobs at `3dd01806` stalled and released. The local
