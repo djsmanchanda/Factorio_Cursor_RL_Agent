@@ -1781,3 +1781,11 @@ borrows a separate mall cell and preserves existing holds. This verifies
 order selection only. 86 focused tests passed. The isolated fast gate
 passed 938 with two skips and both Git hygiene checks passed separately.
 Use a newly frozen runner. No deployment.
+
+## 2026-12-19 07:01 IST — Wave 5 from the original C0 save
+
+Wave 4 ended with four stalls. One job made 63 purple and delivered
+four to a lab. All missed blue, pack consumption and strict C7–C9.
+Wave 5 started at 07:00:30 IST on 64b184bc with four eligible starts.
+Only the spendable arm checks available inputs before direct finite
+orders. Leave both frozen arms unchanged. No adoption or deployment.
