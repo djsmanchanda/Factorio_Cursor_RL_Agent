@@ -44,6 +44,7 @@ from planners.fluid_layouts import (
     fluid_network_segments, generate_fluid_machine_row, header_attachment,
 )
 from planners.fluid_layout_search import (
+    FluidLayoutCandidate,
     oriented_compact_paired_fluid_block,
     oriented_fluid_network_segments, oriented_fluid_row_candidates,
     oriented_header_attachment, recover_oriented_fluid_row,
@@ -72,6 +73,7 @@ Point = tuple[float, float]
 ServiceStage = Callable[..., None]
 
 _CHEMICAL_BELT_ROUTE_LIMIT = 400
+_OIL_DISTRICT_SIZE = (64, 44)
 
 
 def oil_processing_recipe(existing_refineries: int) -> str:
@@ -167,7 +169,7 @@ def _find_oil_cell_site(
 ) -> Point | None:
     """Reserve the chemical district around crude oil, not around the base."""
     return live_base.find_clear_area(
-        client, surface, oil_position, 64, 44, max_radius=80.0,
+        client, surface, oil_position, *_OIL_DISTRICT_SIZE, max_radius=80.0,
         avoid_resources=True, resource_clearance=5,
     )
 
@@ -2150,6 +2152,58 @@ def ensure_oil_cell(
     )
 
 
+def _inset_refinery_candidates(
+    client: RconClient, surface: str, recipe: str, district_origin: tuple[int, int],
+    row_tiles: set[tuple[int, int]], row_center: Point,
+    terminals: dict[str, list[Point]], survey_points: Sequence[Point],
+    prior_blocked: set[tuple[int, int]],
+) -> tuple[list[FluidLayoutCandidate], set[tuple[int, int]]]:
+    """Bounded fallback for a corner-anchored row whose eight transforms all collide.
+
+    The opening row is generated at the district's corner, so a rotation about
+    its own centre can spill outside the surveyed clear box.  Clamp that centre
+    (then try the district centre) so the row's largest extent fits inside,
+    survey the whole district, and keep only transforms wholly inside it.
+    """
+    ox, oy = district_origin
+    width, height = _OIL_DISTRICT_SIZE
+    extent = max(
+        max(x for x, _ in row_tiles) - min(x for x, _ in row_tiles) + 1,
+        max(y for _, y in row_tiles) - min(y for _, y in row_tiles) + 1,
+    )
+    half = extent / 2 + 1
+
+    def clamp(value: float, low: float, span: int) -> float:
+        lo, hi = low + half, low + span - half
+        return low + span / 2 if lo > hi else min(max(value, lo), hi)
+
+    centres = [(clamp(row_center[0], ox, width), clamp(row_center[1], oy, height)),
+               (ox + width / 2, oy + height / 2)]
+    try:
+        points = [*survey_points, (ox, oy), (ox + width, oy + height)]
+        live = set(live_base.occupied_tiles(
+            client, surface,
+            (min(x for x, _ in points) - 24, min(y for _, y in points) - 24),
+            (max(x for x, _ in points) + 24, max(y for _, y in points) + 24),
+            include_water=False,
+        ))
+    except Exception:
+        return [], set()  # An unsurveyed district is never treated as clear.
+    blocked = live | prior_blocked
+    for centre in dict.fromkeys(centres):
+        inside = [
+            candidate for candidate in oriented_fluid_row_candidates(
+                recipe, OPENING_REFINERY_COUNT, centre, terminals,
+                blocked_tiles=blocked,
+            )
+            if all(ox <= x < ox + width and oy <= y < oy + height
+                   for x, y in occupied_tile_indices([("inset-refinery", candidate.plan)]))
+        ]
+        if inside:
+            return inside, live
+    return [], live
+
+
 def _plan_opening_oil_cell(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     reference: Point, service_stage: ServiceStage,
@@ -2165,7 +2219,8 @@ def _plan_opening_oil_cell(
     if cell is None:
         raise StuckError("No ore-free 64x44 area found near the crude-oil source")
     ox, oy = round(cell[0]), round(cell[1])
-    cell_centre = (ox + 32.0, oy + 22.0)
+    width, height = _OIL_DISTRICT_SIZE
+    cell_centre = (ox + width / 2, oy + height / 2)
     coal = ensure_coal_mine(
         client, bridge, surface, force, cell_centre, service_stage, emit,
         prefer_nearest_patch=True,
@@ -2244,22 +2299,36 @@ def _plan_opening_oil_cell(
             ),
             include_water=False,
         )
+        layout_surveyed = True
     except Exception:
         live_layout_blocked = set()
-    layout_blocked = set(live_layout_blocked)
-    layout_blocked |= _planned_hard_tiles(plastic)
+        layout_surveyed = False
+    planned_blocked = _planned_hard_tiles(plastic)
     for site in pumpjack_sites:
-        layout_blocked |= footprint_tile_indices(
+        planned_blocked |= footprint_tile_indices(
             tuple(site["position"]), ENTITY_FOOTPRINTS["pumpjack"],
         )
+    layout_blocked = set(live_layout_blocked) | planned_blocked
+    refinery_terminals = {
+        "crude-oil": [oil_site["output"]],
+        "petroleum-gas": [plastic_gas],
+    }
     refinery_candidates = oriented_fluid_row_candidates(
         refinery_recipe, OPENING_REFINERY_COUNT, refinery_center,
-        {
-            "crude-oil": [oil_site["output"]],
-            "petroleum-gas": [plastic_gas],
-        },
-        blocked_tiles=layout_blocked,
+        refinery_terminals, blocked_tiles=layout_blocked,
     )
+    if not refinery_candidates and layout_surveyed:
+        refinery_candidates, inset_blocked = _inset_refinery_candidates(
+            client, surface, refinery_recipe, (ox, oy), normal_tiles,
+            refinery_center, refinery_terminals, layout_points, layout_blocked,
+        )
+        if refinery_candidates:
+            live_layout_blocked = set(live_layout_blocked) | inset_blocked
+            emit(
+                f"  OIL LAYOUT: corner row {refinery_center} collides in all "
+                f"orientations; re-centred inside the clear district at "
+                f"{refinery_candidates[0].origin}"
+            )
     if not refinery_candidates:
         raise StuckError("No legal rotated or mirrored oil-refinery layout")
     refinery_choice = refinery_candidates[0]
