@@ -219,8 +219,14 @@ def _is_excluded_position(position: Point, excluded: tuple[Point, ...]) -> bool:
 def _classify_direct_mines(
     entities: list[ExtractionEntity], near: Point,
     excluded_drill_positions: tuple[Point, ...] = (),
+    protected_tiles: frozenset[tuple[int, int]] = frozenset(),
 ) -> list[ResourceMine]:
-    """Classify legacy terminal chests and continuous-belt side taps."""
+    """Classify legacy terminal chests and continuous-belt side taps.
+
+    ``protected_tiles`` are other owners' belts: a contiguous run along the
+    collector row must not adopt them as its tail, so they are dropped before
+    belt components form. Ownership is never inferred from proximity.
+    """
     by_kind: dict[str, dict[Point, bool]] = {}
     for entity in entities:
         if (
@@ -228,6 +234,10 @@ def _classify_direct_mines(
             and entity.kind == "drill"
             and _is_excluded_position(entity.position, excluded_drill_positions)
         ):
+            continue
+        if protected_tiles and entity.kind == "belt" and (
+            math.floor(entity.position[0]), math.floor(entity.position[1]),
+        ) in protected_tiles:
             continue
         states = by_kind.setdefault(entity.kind, {})
         states[entity.position] = states.get(entity.position, False) or entity.built
@@ -436,6 +446,7 @@ def _resource_mine_entities(
 def find_resource_mines(
     client: RconClient, surface: str, force: str, resource: str, near: Point,
     excluded_drill_positions: tuple[Point, ...] = (),
+    protected_tiles: frozenset[tuple[int, int]] = frozenset(),
 ) -> list[ResourceMine]:
     """Find every planner-managed mine for one resource, nearest-first."""
     entities = [
@@ -450,7 +461,7 @@ def find_resource_mines(
         )
     ]
     return _classify_direct_mines(
-        entities, near, excluded_drill_positions,
+        entities, near, excluded_drill_positions, protected_tiles,
     )
 
 

@@ -686,6 +686,7 @@ def _second_collector(
     belt_type: str, inserter_type: str, belt_stock: int,
     reserved_tiles: frozenset[tuple[int, int]],
     link_route: CollectorLink | None, causes: dict[str, str],
+    protected_tiles: frozenset[tuple[int, int]] = frozenset(),
 ) -> tuple[Point, int, dict, Point, float]:
     """Open a second collector on the owned patch that feeds the owned tail.
 
@@ -754,6 +755,13 @@ def _second_collector(
         round((patch.minimum[1] + patch.maximum[1]) / 2),
     )
     tail = (owned.output[0] - 1, owned.shared_belt_y)
+    # Other owners' belts stay off-limits even where own_band discounts
+    # reservations; a tail on one would inject ore into that hardware.
+    if (math.floor(tail[0]), math.floor(tail[1])) in protected_tiles:
+        raise unbuildable(
+            "link_unroutable", f"the owned tail {tail} is a protected belt",
+            owned_tail=tail,
+        )
     refusals: list[dict[str, object]] = []
     search_blocked = blocked
     if reuse_failure:
@@ -788,6 +796,7 @@ def _second_collector(
         search_blocked = search_blocked | frozenset(_plan_tiles(plan))
         avoid = (
             (frozenset(reserved_tiles) - owned_tiles - own_band)
+            | protected_tiles
             | frozenset(tuple(tile) for tile in plan.get("reserved_tiles", ()))
             | frozenset(_plan_tiles(plan))
         )
@@ -795,6 +804,11 @@ def _second_collector(
         if isinstance(route, str):
             refusals.append({"stage": "link", "site": origin, "link_from": head,
                              "link_to": tail, "reason": route})
+            continue
+        if protected_tiles and any(
+                protected_tiles.intersection(entity_footprint_tiles(a)) for a in route):
+            refusals.append({"stage": "link", "site": origin, "link_from": head,
+                             "link_to": tail, "reason": "link crosses a protected belt"})
             continue
         plan = deepcopy(plan)
         plan["phases"].append({"name": "second_collector_link", "actions": list(route)})
@@ -1269,6 +1283,8 @@ def plan_local_extraction(
         lambda: extraction_state.find_resource_mines(
             client, surface, force, ore, reference_point,
             excluded_drill_positions,
+            # Foreign protected belts on the collector row are not its tail.
+            **({"protected_tiles": protected_tiles} if protected_tiles else {}),
         ),
     )
     # Each collector claims only the corridor this run verified, not ten
@@ -1484,7 +1500,7 @@ def plan_local_extraction(
                         client, surface, ore, parallel_source, found, requested,
                         belt_type=belt_type, inserter_type=inserter_type,
                         belt_stock=belt_stock, reserved_tiles=reserved_tiles | siting_exclusions | protected_tiles,
-                        link_route=link_route, causes=causes,
+                        link_route=link_route, causes=causes, protected_tiles=protected_tiles,
                     ),
                 )
                 (mine_origin, drill_count, build_plan, ore_output,
