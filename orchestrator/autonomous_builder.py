@@ -7614,6 +7614,22 @@ def _mall_gate_positions(bridge, surface, force, positions) -> tuple[Point, ...]
     return tuple(p for p in positions if tuple(p) not in dedicated)
 
 
+def _confirmed_belt_only_row(bridge, item, dedicated_positions) -> bool:
+    """True only when every dedicated ``item`` position is an acknowledged belt-only row placement.
+
+    A mixed row, a pending provider outlet or an unreadable record is not confirmed.
+    """
+    from orchestrator import dedicated_science
+
+    if not dedicated_positions or bridge is None:
+        return False
+    try:
+        belts = dedicated_science.belt_only_machines(bridge, item)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return False
+    return bool(belts) and {tuple(pos) for _, pos in belts} == {tuple(pos) for pos in dedicated_positions}
+
+
 def _configure_owned_mall_gate(client, bridge, surface, force, item, existing, spec, stock_gate_target, emit):
     """Configure the existing producer through the same tier and executor checks.
 
@@ -13045,8 +13061,14 @@ def _reserve_compact_mall_project(
     plan: _LinePlan, stock_gate_target: int | None,
     emit: Callable[[str], None], *, bridge: GameBridge | None = None,
     reference_point: Point | None = None, finite_stock_target: int | None = None,
+    seed_own_hardware: bool = False,
 ) -> MaterialProject | None:
-    """Protect the complete cell and its first craft before recursion starts."""
+    """Protect the complete cell and its first craft before recursion starts.
+
+    ``seed_own_hardware`` is set only when ``item``'s sole producers are a
+    confirmed belt-only dedicated row: a spendable shortfall of the cell's own
+    ``item`` hardware then seeds the finite order instead of waiting on it.
+    """
     ledger = _MATERIAL_RESERVATION_LEDGER
     if ledger is None:
         return
@@ -13229,7 +13251,14 @@ def _reserve_compact_mall_project(
             name: count for name, count in sorted(bill.items())
             if name != item and allocatable.get(name, 0) < count
         }
-        if blocking_loans or unfunded_kit:
+        # The kit excludes ``item`` because a standing producer normally backs it.
+        # A belt-only dedicated row does not, so its own hardware shortfall is real.
+        own_shortage = {item: bill[item]} if (
+            seed_own_hardware and not blocking_loans and not unfunded_kit
+            and item not in _MALL_RECIPE_ANCHORS and _science_construction_funding_enabled()
+            and bill.get(item, 0) > allocatable.get(item, 0)
+        ) else {}
+        if blocking_loans or unfunded_kit or own_shortage:
             remedy = _compact_seed_loan(
                 client, bridge, surface, force, item, finite_stock_target, reference_point, emit, stock=stock,
             )
@@ -13238,11 +13267,16 @@ def _reserve_compact_mall_project(
                     emit(f"  CONSTRUCTION FUNDING (ops_science_construction_funding): {project_id} kit "
                          + ", ".join(f"{name}={count}" for name, count in unfunded_kit.items())
                          + f" is unfundable; seeding {finite_stock_target} {item} from stocked inputs")
+                elif own_shortage:
+                    emit(f"  CONSTRUCTION FUNDING (ops_science_construction_funding): {project_id} needs "
+                         f"{bill[item]} {item} of its own ({allocatable.get(item, 0)} spendable) and only a "
+                         f"belt-only dedicated row makes it; seeding {finite_stock_target} {item} from stocked inputs")
                 raise ProductionPrerequisiteDeferred(
                     remedy, code="temporary_mall_batch", state="supply_wait",
                     details={"item": item, "target": finite_stock_target,
                              **({"bootstrap_cycle": sorted({loan.target_item for loan in blocking_loans})}
-                                if blocking_loans else {"unfunded_cell": unfunded_kit})},
+                                if blocking_loans else {"unfunded_cell": unfunded_kit or own_shortage}),
+                             **({"reason": "belt_only_self_shortage"} if own_shortage else {})},
                 )
             if unfunded_kit:
                 unfunded_batch = finite_stock_target
@@ -15350,12 +15384,15 @@ def ensure_produced(
                 and config.dedicated_mall_batch
                 and config.science_construction_funding
             )
+            finite_order = own_loan_only and existing is None and (not dedicated_positions or dedicated_funding)
             compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
-                **({"finite_stock_target": stock_target}
-                   if own_loan_only and existing is None
-                   and (not dedicated_positions or dedicated_funding) else {}),
+                **({"finite_stock_target": stock_target} if finite_order else {}),
+                # A belt-only row's output never reaches the network: it cannot back this cell's own hardware.
+                **({"seed_own_hardware": True}
+                   if finite_order and dedicated_funding and mall_provider is None
+                   and _confirmed_belt_only_row(bridge, item, dedicated_positions) else {}),
             )
         if machine_cap is not None:
             # A consumer service names its own size. A reserve target elsewhere
