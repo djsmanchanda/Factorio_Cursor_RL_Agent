@@ -1765,10 +1765,42 @@ def _roboport_hookup_site_ok(blocked: set[tuple[int, int]]) -> Callable[[Point],
     return site_ok
 
 
+def _outside_construction_reach_tiles(
+    reach: tuple[Point, float, bool], box_min: Point, box_max: Point, *, other_ports: Sequence[Point] = (),
+) -> set[tuple[int, int]]:
+    """Exclude new poles outside every built port's conservative construction reach.
+
+    Bound the footprint by a one-tile margin. Merge covered intervals by scanline
+    so a long chain of overlapping ports does not require a distance test per
+    tile per port. An unknown radius grants no reach.
+    """
+    port, radius, square = reach
+    x0, y0 = map(math.floor, box_min)
+    x1, y1 = map(math.floor, box_max)
+    intervals = [[] for _ in range(y1 - y0 + 1)]
+    if isinstance(radius, (int, float)) and math.isfinite(radius) and radius > 1:
+        r = radius - 1
+        for rx, ry in (port, *other_ports):
+            if rx + r < x0 + 0.5 or rx - r > x1 + 0.5:
+                continue
+            for y in range(max(y0, math.ceil(ry - r - 0.5)), min(y1, math.floor(ry + r - 0.5)) + 1):
+                dx = r if square else math.sqrt(max(0, r * r - (y + 0.5 - ry) ** 2))
+                intervals[y - y0].append((math.ceil(rx - dx - 0.5), math.floor(rx + dx - 0.5)))
+    outside = set()
+    for y, spans in enumerate(intervals, y0):
+        start = x0
+        for left, right in sorted(spans):
+            outside.update((x, y) for x in range(start, min(left, x1 + 1)))
+            start = max(start, right + 1)
+        outside.update((x, y) for x in range(start, x1 + 1))
+    return outside
+
+
 def extend_power(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     near_position: Point, emit: Callable[[str], None], *,
     reserved_tiles: set[tuple[int, int]] | None = None,
+    construction_reach: tuple[Point, float, bool] | None = None,
     detailed: bool = False,
     avoid_resources: bool = True,
     substation_loads: Sequence[tuple[Point, int]] = (),
@@ -1950,6 +1982,17 @@ def extend_power(
             blocked |= reserved_trunk_tiles(bridge, surface, force)
         except ValueError as error:
             emit(f"  TRUNK RESERVATION UNREADABLE (ops_trunk_head_pole_clear_or_reserve): {error}")
+    if construction_reach is not None:
+        # Bots must be able to build this bridge before the new port can help.
+        # W7 s206152 needed an unrelated port to reach its first relay.
+        blocked |= _outside_construction_reach_tiles(
+            construction_reach,
+            (min(target_position[0], near_position[0]) - margin,
+             min(target_position[1], near_position[1]) - margin),
+            (max(target_position[0], near_position[0]) + margin,
+             max(target_position[1], near_position[1]) + margin),
+            other_ports=live_base.roboport_positions(client, surface, force),
+        )
     district_claims = _district_claims(bridge, surface, force)
     district_tiles = set().union(*district_claims.values())
     hookup_blocked = blocked | district_tiles
@@ -2047,7 +2090,7 @@ def extend_power(
                     client, bridge, surface, force, near_position, emit,
                     reserved_tiles=reserved_tiles, detailed=detailed, avoid_resources=avoid_resources,
                     substation_loads=substation_loads, top_up_generation=top_up_generation,
-                    consumer_footprint=consumer_footprint,
+                    consumer_footprint=consumer_footprint, construction_reach=construction_reach,
                     _retried=_retried, _powered_anchor=alternate,
                 )
         district_details = {"district_reserved_tiles": {
@@ -2212,6 +2255,7 @@ def extend_power(
             powered_anchor=powered_anchor,
             top_up_generation=top_up_generation,
             consumer_footprint=consumer_footprint,
+            construction_reach=construction_reach,
             _retried=True,
         )
     if remaining_bill:
@@ -2275,6 +2319,7 @@ def extend_power(
                 substation_loads=substation_loads,
                 powered_anchor=powered_anchor,
                 top_up_generation=top_up_generation,
+                construction_reach=construction_reach,
                 _retried=True,
             )
         raise StuckError(
@@ -2656,6 +2701,9 @@ def extend_roboport_coverage(
                         client, bridge, surface, force, position, emit,
                         reserved_tiles=power_reserved,
                         consumer_footprint=port_footprint,
+                        construction_reach=(
+                            nearest, *_ROBOPORT_SERVICE_AREAS["construction"],
+                        ),
                     )
                 except StuckError as error:
                     if not funded_wave or position != wave[-1] or not _complete_bridge_is_building(error, position):
