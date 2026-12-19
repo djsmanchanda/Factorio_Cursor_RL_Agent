@@ -1807,3 +1807,11 @@ for that quantity only when the ingredients are spendable. Mismatched
 ledger scope defers the order. The combined checks passed 172 focused
 and 939 fast with one known skip. Physical delivery remains untested.
 Only a future freeze picks this up. Leave Wave 5 unchanged.
+
+## 2026-12-19 07:08 IST — Keep direct batch checks within their network
+
+Corrected a collateral edit in 0a34ef5d. The direct finite batch
+preview again checks both surface and force before consulting a ledger.
+Both new tests failed before the correction. Now 84 focused tests and
+939 fast tests passed with one known skip. Wave 5 already uses the
+original direct batch check. No lifecycle action on the active wave.
