@@ -42,6 +42,7 @@ from planners.belt_bridge import (
     opposite,
     transit_seconds,
 )
+from planners.underground_pairing import endpoints_from_actions
 from planners.recipe_data import BELT_TIERS, LINE_RECIPES, MACHINE_SPEEDS
 from tools.rcon_client import RconClient
 
@@ -797,7 +798,43 @@ def _route_belt_actions(
         exit_direction=exit_direction, entry_direction=entry_direction,
         belt_type=tier, inserter_type=_DEFAULT_INSERTER,
         blocked_tiles=blocked, max_route_tiles=max_belt_route_tiles,
+        detour_check=_chest_detour_check(client, surface, route_source, feed_position),
     )
+
+
+def _chest_detour_check(client, surface, route_source, feed_position):
+    """Live refusal for a chest bridge's typed crossover, run only if one is planned.
+
+    The blocked survey cannot see underground pairing, so tunnels are checked
+    against native same-tier endpoints within twice reach; every action must
+    also stay inside the area the blocked tiles were surveyed from.
+    """
+    margin = _BRIDGE_SURVEY_MARGIN
+    low = (min(route_source[0], feed_position[0]) - margin, min(route_source[1], feed_position[1]) - margin)
+    high = (max(route_source[0], feed_position[0]) + margin, max(route_source[1], feed_position[1]) + margin)
+
+    def check(plan) -> str | None:
+        outside = [
+            a["position"] for a in plan.actions
+            if not (low[0] <= a["position"]["x"] <= high[0] and low[1] <= a["position"]["y"] <= high[1])
+        ]
+        if outside:
+            return f"action outside surveyed area at {outside[0]}"
+        if not plan.underground_spans:
+            return None
+        added, _ = endpoints_from_actions(plan.actions)
+        reach = 2 * plan.underground_reach
+        xs = [e.tile[0] for e in added]
+        ys = [e.tile[1] for e in added]
+        snapshot = live_base.transport_occupancy_snapshot(
+            client, surface, (min(xs) - reach, min(ys) - reach), (max(xs) + reach + 1, max(ys) + reach + 1),
+        ).occupancy
+        conflicts = snapshot.underground_pairing_conflicts(
+            added, dict(plan.underground_spans), reach=plan.underground_reach,
+        )
+        return "; ".join(conflicts[:3]) or None
+
+    return check
 
 
 def _shorter_collector_turn(actions, head, handoff, feed, blocked, flow, entry, destination, tier, limit):

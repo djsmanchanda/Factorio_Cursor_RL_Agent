@@ -2199,3 +2199,16 @@ early obstruction but shorter than Wave 7's 3,621.5 seconds to purple.
 On 2026-12-20 the coordinator deadline is 01:25 IST and systemd begins
 shutdown by 01:30 IST. Retain all eight outcomes including timeouts.
 No adoption or deployment.
+
+## 2026-12-20 00:25 IST — Chest bridge detours verified on a private copy
+
+After a failed L route and surface search, chest bridges can now try a
+bounded detour with legal underground crossings. The stage checks the
+survey boundary and existing pairs. On the released Wave 14 control
+206153 copy, bots installed 130 components from stock. All 127 belt
+links verified with no foreign feed or pairing change. With a temporary
+source gate adjustment both copies received five circuits in the chest
+and neither made a module. Two existing iron outlets fed the original
+route. No science or delivery improvement claimed. Design and isolated
+site copy passed 87 focused tests each, then 939 and 938 fast tests
+with one and two skips. Frozen runs unchanged. For future runners only.
