@@ -1858,3 +1858,13 @@ with the uncovered terminal provider requested coverage and waited
 before teardown. Covered and flag-off cases continued. 154 focused
 tests passed. The isolated fast gate passed 938, with the Git-only
 check passed separately and one known recipe skip. Future freeze only.
+
+## 2026-12-19 07:58 IST — Retry free chest sides after bridge route failures
+
+Alternate chest approaches stay inside the surveyed area and avoid
+clutter along each route. On a retained Wave 5 spendable 206151 copy,
+the revised route matched the powered 60-tick projection with 102 belts
+and 18 undergrounds. Recorded unreserved stock still lacked two fast
+inserters. Control 206152's blocked belt corner remained rejected.
+262 related and 939 fast tests passed, one skip in each run. Queued
+for a future freeze. Wave 6 continues unchanged.
