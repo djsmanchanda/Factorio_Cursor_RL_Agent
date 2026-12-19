@@ -1877,3 +1877,11 @@ guard waited without ordering infrastructure. A connected chest passed.
 Both uncovered Wave 5 iron providers each requested coverage once and
 waited in the replay. 191 related and 939 fast tests passed with one
 known skip. Future freeze only. Wave 6 remains unchanged.
+
+## 2026-12-19 08:09 IST — Test retry priority at a full bootstrap mall
+
+Wave 6 direct 206152 hit 92 inserter slot refusals. Replaying the
+existing capacity retry setting on the recorded history flagged 68
+unchanged refusals and no post-unlock attempts. The matched candidate
+changes only that setting and preserves exploration. 56 related and
+939 fast tests passed with one known skip. No launch or adoption.
