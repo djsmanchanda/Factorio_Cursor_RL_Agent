@@ -149,9 +149,9 @@ def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None, in
                 _ghost('inserter', _shift(centre, direction, 2), direction=opposite(direction)),
                 _ghost('transport-belt', output, direction=output[2]),
             ])
-    # A chemical intake may turn: the tunnel keeps the source heading and the intake belt
-    # beside its exit curves onto the cell heading.
-    if inlet_flow is not None and (inlet_span is None or item not in CHEMICAL
+    # A single-solid intake (chemical plant or processed-plate smelter) may turn: the tunnel
+    # keeps the source heading and the intake belt beside its exit curves onto the cell heading.
+    if inlet_flow is not None and (inlet_span is None or not _tunnel_inlet(item)
                                    or inlet_flow not in _perpendicular(direction)):
         raise ValueError('Invalid turned inlet tunnel')
     if inlet_span is not None:
@@ -1074,8 +1074,114 @@ def _ore_power_fallback(item):
     return bool(config and config.science_steel_power_fallback and SMELTING.get(item) in SMELTING)
 
 
+def _straight_attempts(item, source):
+    """Tunnel along the tap heading and keep the cell on the tunnel line."""
+    flow = source[2]
+    return [
+        (_shift(source, flow, span + 5), flow, out, [], span, None)
+        for span in range(2, UNDERGROUND_REACH['transport-belt'] + 1)
+        for out in ((flow, *_perpendicular(flow)) if item in SMELTING else (flow,))
+    ]
+
+
+def _turned_attempts(item, source):
+    """Tunnel along the tap heading, then turn the intake belt to either side."""
+    flow = source[2]
+    return [
+        (_shift(_shift(source, flow, span + 2), turn, 3), turn, out, [], span, flow)
+        for span in range(2, UNDERGROUND_REACH['transport-belt'] + 1)
+        for turn in _perpendicular(flow)
+        # A smelter inserter may also discharge sideways; a chemical plant keeps its heading.
+        for out in ((turn, *_perpendicular(turn)) if item in SMELTING else (turn,))
+    ]
+
+
+def _tap_attempts(item, source):
+    """Every bounded layout a waiting tap could still choose: adjacent, straight tunnel, turned."""
+    adjacent = [(c, d, out, None, None) for c, d in _solid_cell_candidates(source)
+                for out in ((d, *_perpendicular(d)) if item in SMELTING and SMELTING[item] in SMELTING else (d,))]
+    tunnels = (*_straight_attempts(item, source), *_turned_attempts(item, source))
+    return adjacent + [(c, d, out, span, f) for c, d, out, _, span, f in tunnels]
+
+
+def _tunnels(actions):
+    """Underground pairs as (heading, fixed axis, low, high) along their line."""
+    tunnels = []
+    belts = [a for a in actions if a['entity'] == 'underground-belt']
+    for entry, exit_ in zip(belts[::2], belts[1::2]):
+        (ax, ay), (bx, by) = _tile(_position(entry)), _tile(_position(exit_))
+        vertical = entry['direction'] in ('north', 'south')
+        line, a, b = (ax, ay, by) if vertical else (ay, ax, bx)
+        tunnels.append((entry['direction'], line, min(a, b), max(a, b)))
+    return tunnels
+
+
+_SIBLING_TAPS = 4
+
+
+def _sibling_keeper(client, item, source, sibling_taps, reserved):
+    """Whether a turned layout leaves each nearby waiting tap at least one legal cell.
+
+    Bounded: the nearest few taps, each with its fixed attempt list and cached native checks.
+    Limits: sibling power and pipe routes are not reserved here; they are checked at their own turn.
+    """
+    if not sibling_taps or source is None or len(source) != 3:
+        return lambda _footprint: True
+    reach = 2 * (UNDERGROUND_REACH['transport-belt'] + 6)
+    taps = sorted(
+        (tuple(t) for t in sibling_taps
+         if len(t) == 3 and t[2] in _VECTORS and tuple(t[:2]) != tuple(source[:2])
+         and max(abs(t[0] - source[0]), abs(t[1] - source[1])) <= reach),
+        key=lambda t: (abs(t[0] - source[0]) + abs(t[1] - source[1]), t))[:_SIBLING_TAPS]
+    own_apron = {_tile(_shift(source, source[2], d)) for d in (1, 2)}
+    native = {}
+
+    def options(tap):
+        apron = {_tile(_shift(tap, tap[2], d)) for d in (1, 2)}
+        blocked = {t for t, name in reserved.items() if not (t in apron and name == 'outlet_apron')} | own_apron
+        for centre, direction, out, span, flow in _tap_attempts(item, tap):
+            try:
+                footprint = _site_placements(_manifest(item, '', centre, direction, [], outlet_direction=out,
+                                                       inlet_span=span, inlet_flow=flow))
+            except ValueError:
+                continue
+            tiles = _placement_tiles(footprint)
+            if tiles & blocked:
+                continue
+            key = (tap, centre, direction, out, span, flow)
+            if key not in native:
+                native[key] = _placeable(client, footprint)
+            if native[key]:
+                yield tiles, _tunnels(footprint)
+
+    def crossed(ours, theirs):
+        return any(h == g and line == other and lo <= other_hi and other_lo <= hi
+                   for h, line, lo, hi in ours for g, other, other_lo, other_hi in theirs)
+
+    def keeps(footprint):
+        tiles, tunnels = _placement_tiles(footprint), _tunnels(footprint)
+        return all(any(not (tiles & theirs) and not crossed(tunnels, their_tunnels)
+                       for theirs, their_tunnels in options(tap)) for tap in taps)
+    return keeps
+
+
+def _open_sibling_taps(data, item, consumer, parents):
+    """Endpoints of other taps of this cell's solid feed still waiting for their own cell of this product."""
+    solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
+    if solid is None or solid not in parents or not _tunnel_inlet(item):
+        return ()
+    fed = {d for src in data['sources'].values() for d in src['manifest'].get('dependencies', {}).values()}
+    own = _dependency_key(item, consumer, solid)
+    return tuple(
+        tuple(src['manifest']['endpoint']) for k, src in data['sources'].items()
+        if k not in fed and k != own and not _is_branch(src['manifest'])
+        and src['manifest'].get('item') == solid and len(src['manifest'].get('endpoint', ())) == 3
+        and str(src['manifest'].get('consumer', '')).endswith('/' + item)
+    )
+
+
 def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=None, *,
-                     power_preflight=None, selected_smelter=None):
+                     power_preflight=None, selected_smelter=None, sibling_taps=()):
     solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
     if not parents:
         candidates = [_raw_site(client, item, near, reserved, smelting)]
@@ -1095,24 +1201,15 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         ))
     reason = 'all candidate cells occupied'
     attempts = ((c, d, out, pre, None, None) for c, d, out, pre in layouts)
+    turned = []
     config = active_session_config()
     if config and config.smelter_belt_extension and _tunnel_inlet(item) and not selected_smelter:
         # Keep the original tap. Tunnel under a crossing only after every adjacent layout fails.
         source = parents[solid]['endpoint']
-        flow = source[2]
-        spans = range(2, UNDERGROUND_REACH['transport-belt'] + 1)
-        attempts = chain(attempts, (
-            (_shift(source, flow, span + 5), flow, out, [], span, None)
-            for span in spans
-            for out in ((flow, *_perpendicular(flow)) if item in SMELTING else (flow,))
-        ))
-        if item in CHEMICAL:
-            # Machines beyond the crossing can block every straight span. Turn the intake
-            # belt beside the tunnel exit; the plant then sits to one side of the tunnel line.
-            attempts = chain(attempts, (
-                (_shift(_shift(source, flow, span + 2), turn, 3), turn, turn, [], span, flow)
-                for span in spans for turn in _perpendicular(flow)
-            ))
+        attempts = chain(attempts, _straight_attempts(item, source))
+        # Machines beyond the crossing can block every straight span. Turn the intake
+        # belt beside the tunnel exit; the cell then sits to one side of the tunnel line.
+        turned = _turned_attempts(item, source)
 
     def routed(centre, direction, outlet_direction, span, inlet_flow):
         m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span,
@@ -1124,44 +1221,74 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
         return m
 
-    power_only = []
-    for centre, direction, outlet_direction, preflight, span, inlet_flow in attempts:
-        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span,
-                      inlet_flow=inlet_flow)
-        footprint = _site_placements(m)
-        if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
-            continue
-        # A selected smelter already has reserved poles. Other smelters
-        # must have the same hookup choices here and at dispatch.
-        needs_power_check = item in SMELTING and not selected_smelter
-        if needs_power_check and not _has_source_power_site(client, footprint, reserved):
-            reason = 'no ore-safe power hookup for the smelter and inserters'
-            power_only.append((centre, direction, outlet_direction, span, inlet_flow, footprint))
-            continue
-        try:
-            m = routed(centre, direction, outlet_direction, span, inlet_flow)
-        except ValueError as error:
-            reason = str(error)
-            continue
-        # The pipe route or discharge apron can occupy the last legal pole site.
-        if item in CHEMICAL and (span or _chemical_power_enabled(item)) and not _has_source_power_site(
-                client, _site_placements(m), reserved):
-            reason = 'no ore-safe power hookup for the chemical source and inserters'
-            continue
-        if preflight and power_preflight is not None:
-            power_preflight.update(preflight[0])
-        return m
-    if power_only and _ore_power_fallback(item):
+    def legal(candidates, power_only):
+        """Yield routed ore-safe cells; collect layouts that lack only an ore-safe pole site."""
+        nonlocal reason
+        for centre, direction, outlet_direction, preflight, span, inlet_flow in candidates:
+            m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction,
+                          inlet_span=span, inlet_flow=inlet_flow)
+            footprint = _site_placements(m)
+            if (any(entity_footprint_tiles(a) & reserved.keys() for a in footprint)
+                    or not _placeable(client, footprint)):
+                continue
+            # A selected smelter already has reserved poles. Other smelters
+            # must have the same hookup choices here and at dispatch.
+            needs_power_check = item in SMELTING and not selected_smelter
+            if needs_power_check and not _has_source_power_site(client, footprint, reserved):
+                reason = 'no ore-safe power hookup for the smelter and inserters'
+                power_only.append((centre, direction, outlet_direction, span, inlet_flow, footprint))
+                continue
+            try:
+                m = routed(centre, direction, outlet_direction, span, inlet_flow)
+            except ValueError as error:
+                reason = str(error)
+                continue
+            # The pipe route or discharge apron can occupy the last legal pole site.
+            if item in CHEMICAL and (span or _chemical_power_enabled(item)) and not _has_source_power_site(
+                    client, _site_placements(m), reserved):
+                reason = 'no ore-safe power hookup for the chemical source and inserters'
+                continue
+            yield m, preflight
+
+    def ore_powered(power_only):
         # A steel cell beside an on-ore trunk port has no ore-free pole site in reach. Its own
         # footprint already stands on ore; only after every ore-safe layout failed may the
         # terminal pole join it. Entity collisions and reservations remain blocked.
+        nonlocal reason
+        if not _ore_power_fallback(item):
+            return
         for centre, direction, outlet_direction, span, inlet_flow, footprint in power_only:
             if not _has_source_power_site(client, footprint, reserved, allow_ore=True):
                 continue
             try:
-                return routed(centre, direction, outlet_direction, span, inlet_flow)
+                yield routed(centre, direction, outlet_direction, span, inlet_flow)
             except ValueError as error:
                 reason = str(error)
+
+    power_only = []
+    for m, preflight in legal(attempts, power_only):
+        if preflight and power_preflight is not None:
+            power_preflight.update(preflight[0])
+        return m
+    for m in ore_powered(power_only):
+        return m
+    # Turned intakes come last. Prefer one that leaves each nearby waiting tap of the same
+    # feed at least one legal cell of its own, so first-come order does not starve a sibling.
+    keeps = _sibling_keeper(client, item, (parents.get(solid) or {}).get('endpoint'), sibling_taps, reserved)
+    power_only, spare = [], None
+    for m, _ in legal(turned, power_only):
+        if keeps(_site_placements(m)):
+            return m
+        spare = spare or m
+    kept = [entry for entry in power_only if keeps(entry[5])]
+    for m in ore_powered(kept):
+        return m
+    # Limit: no legal turned cell keeps every waiting sibling placeable. This source still
+    # builds; the starved sibling later refuses with its own site wait.
+    if spare is not None:
+        return spare
+    for m in ore_powered([entry for entry in power_only if entry not in kept]):
+        return m
     raise StuckError(f'No physical {item} source could be placed and routed: {reason}',
                      code='science_source_site_wait', state='planned', classification='intended_difficulty')
 
@@ -2195,7 +2322,8 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         power_preflight = {}
         selected = data['sources'].get(powered_mine, {}).get('power_preflight')
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting,
-                             power_preflight=power_preflight, selected_smelter=selected)
+                             power_preflight=power_preflight, selected_smelter=selected,
+                             sibling_taps=_open_sibling_taps(data, item, consumer, parents))
         record = {'sha256': _source_sha(m, power_preflight), 'manifest': m, 'dispatch_started': False}
         if power_preflight:
             record['power_preflight'] = power_preflight
