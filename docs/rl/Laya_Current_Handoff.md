@@ -2,6 +2,27 @@
 
 # Laya current evidence index
 
+## 2026-12-19 07:01 IST — Wave 4 closed and Wave 5 started
+
+Wave 4 finished at 06:49:32 IST with four cleanly released stalls,
+2,858 decisions and 102 purple selections. Only funding 206151 made
+purple. Its retained save showed 160 red, 414 green, zero blue and
+63 purple. Four purple reached the lab by tick 958963, 2,354.7 seconds
+after launch. Nobody consumed science or earned research. All four
+missed strict C7, C8 and C9. At 313,670 matched ticks the only science
+was 16 red in funding 206151. Sixteen pipe orders hit a provider chest
+shortage while the sulfur source needed 98 more pipes.
+
+Miniship started `laya-miniship-2126-purple-mp4-w5-4-20261219` at
+07:00:30 IST from `64b184bc`. Both arms include funding for finite
+mall orders alongside dedicated belt producers and a check for new
+side feeds before science construction. Only spendable enables
+`ops_post_ac_spendable_inputs`. Both use seeds 206151 and 206152,
+the original C0 save, speed 6 and 7,200 seconds per job without a
+tick cap. The campaign cutoff is 09:17:59 IST and the unit deadline
+is 09:22:59 IST. At 07:01:44 IST all four starts were eligible with
+29 decisions, zero pack deltas and no earned milestones. No adoption.
+
 ## 2026-12-19 06:47 IST — Wave 4 native purple production
 
 On the original C0 save, `C0-funding-s206151` first recorded three
