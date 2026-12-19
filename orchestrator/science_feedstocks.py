@@ -1351,6 +1351,28 @@ def owned_feedstock_power_tiles(bridge, surface, force):
     return _power_reservation_tiles(_load(path, episode))
 
 
+def _unsubmitted_pipe_route_tiles(data):
+    return {
+        tile
+        for src in data['sources'].values()
+        if src.get('dispatch_started') is False
+        for phase in src['manifest']['plan']['phases']
+        for a in phase['actions']
+        if a['entity'] == 'pipe'
+        for tile in entity_footprint_tiles(a)
+    }
+
+
+def owned_unsubmitted_feedstock_pipe_tiles(bridge, surface, force):
+    """Return pipe tiles committed by unsubmitted science feedstock drafts."""
+    if ((surface, force) != ('nauvis', 'player')
+            or getattr(bridge, 'episode_id', None) is None
+            or getattr(bridge, 'script_output', None) is None):
+        return set()
+    episode, path = _identity(bridge, surface, force)
+    return _unsubmitted_pipe_route_tiles(_load(path, episode))
+
+
 def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), include_aprons=True):
     reserved = {
         tile: a['entity']

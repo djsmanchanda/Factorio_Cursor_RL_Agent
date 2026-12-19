@@ -1822,3 +1822,12 @@ The Wave 4 funding 206151 ledger shows sulfur reserved 288 of its
 386 pipes. The revised regression preserves this hold separately from
 the refinery chest order. 35 focused and 939 fast passed with one
 known skip. Test-only change. No deployment or restart.
+
+## 2026-12-19 07:22 IST — Keep science belts off unsubmitted feedstock pipes
+
+Dedicated science routes now respect committed feedstock pipes and
+recheck older drafts before dispatch. On a Wave 4 control 206151 copy,
+the gear feed avoided all three conflicts. Native replay verified both
+belt connections and one connected pipe segment. 128 related and 939
+fast tests passed with one known skip. Queued for a future freeze.
+Wave 5 continues unchanged.
