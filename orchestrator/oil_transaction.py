@@ -20,6 +20,20 @@ def _encoded(value: dict) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _plan_committed_tiles(plan: dict) -> set[tuple[int, int]]:
+    from planners.plan_validation import actions, entity_footprint_tiles
+
+    tiles: set[tuple[int, int]] = {
+        (int(tile[0]), int(tile[1]))
+        for tile in plan.get("reserved_tiles", ())
+        if isinstance(tile, (list, tuple)) and len(tile) == 2
+    }
+    for action in actions(plan):
+        if action.get("action_type") in {"place_entity", "place_ghost"}:
+            tiles.update(entity_footprint_tiles(action))
+    return tiles
+
+
 class OilTransactionStore:
     def __init__(self, script_output: Path, episode_id: str, surface: str, force: str):
         self.identity = {"episode_id": episode_id, "surface": surface, "force": force}
@@ -125,3 +139,44 @@ class OilTransactionStore:
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+
+    def committed_footprint_tiles(self) -> set[tuple[int, int]]:
+        """Committed, incomplete oil packet footprints in this episode/surface/force scope."""
+        tiles: set[tuple[int, int]] = set()
+        transaction = self.load()
+        if transaction is not None and not transaction["complete"]:
+            try:
+                for _name, packet in transaction["intent"]["packets"]:
+                    tiles.update(_plan_committed_tiles(packet))
+            except (KeyError, TypeError, ValueError) as error:
+                raise OilTransactionError(
+                    f"Invalid oil transaction geometry {self.path}: {error}"
+                ) from error
+        if self.scale_path.exists():
+            from orchestrator.stage_chemical import decode_scale_oil_record
+
+            try:
+                record = decode_scale_oil_record(self.scale_path.read_bytes())
+                for row in record["rows"]:
+                    if not row["complete"]:
+                        for _name, packet in row["packets"]:
+                            tiles.update(_plan_committed_tiles(packet))
+                sulfur = record.get("deferred_sulfur")
+                if sulfur is not None and not sulfur["complete"]:
+                    for _name, packet in sulfur["packets"]:
+                        tiles.update(_plan_committed_tiles(packet))
+            except (OSError, KeyError, TypeError, ValueError) as error:
+                raise OilTransactionError(
+                    f"Invalid scale oil record {self.scale_path}: {error}"
+                ) from error
+        return tiles
+
+
+def committed_oil_footprint_tiles(bridge, surface: str, force: str) -> set[tuple[int, int]]:
+    """Read committed, incomplete oil packet footprints for a bridge's runtime scope."""
+    if not isinstance(getattr(bridge, "script_output", None), (str, Path)):
+        return set()
+    store = OilTransactionStore.for_bridge(bridge, surface, force)
+    if store is None:
+        return set()
+    return store.committed_footprint_tiles()

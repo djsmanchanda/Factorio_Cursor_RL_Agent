@@ -1723,6 +1723,23 @@ def _district_claim_tiles(bridge: GameBridge, surface: str, force: str) -> set[t
     return set().union(*_district_claims(bridge, surface, force).values())
 
 
+def _oil_reservation_tiles(bridge: GameBridge, surface: str, force: str) -> set[tuple[int, int]]:
+    """Committed, incomplete oil transaction footprints in this runtime scope.
+
+    Later coverage and power planning must respect oil packets persisted before
+    their ghosts are submitted; an unreadable or tampered transaction fails loud.
+    """
+    from orchestrator.oil_transaction import OilTransactionError, committed_oil_footprint_tiles
+
+    try:
+        return committed_oil_footprint_tiles(bridge, surface, force)
+    except OilTransactionError as error:
+        raise StuckError(
+            f"cannot read oil transaction reservations: {error}",
+            code="oil_transaction_reservations_unreadable",
+        ) from error
+
+
 def _roboport_hookup_site_ok(blocked: set[tuple[int, int]]) -> Callable[[Point], bool]:
     """Pure-geometry siting check (lever ``roboport_hookup_siting``).
 
@@ -1920,7 +1937,11 @@ def extend_power(
             blocked -= resource_patches.resource_tiles(
                 client, surface, corridor_min, corridor_max,
             )
-    blocked |= (reserved_tiles or set()) | owned_lab_reservation_tiles(surface, force)
+    blocked |= (
+        set(reserved_tiles or ())
+        | owned_lab_reservation_tiles(surface, force)
+        | _oil_reservation_tiles(bridge, surface, force)
+    )
     config = active_session_config()
     if config and config.trunk_head_pole_clear_or_reserve:
         # A saved plate-trunk row owns its whole spine before any trunk ghost exists.
@@ -2502,8 +2523,9 @@ def extend_roboport_coverage(
     from orchestrator.research_operations import owned_lab_reservation_tiles
 
     lab_reservation = owned_lab_reservation_tiles(surface, force)
-    if lab_reservation:
-        reserved_tiles = (reserved_tiles or set()) | lab_reservation
+    oil_reservation = _oil_reservation_tiles(bridge, surface, force)
+    if lab_reservation or oil_reservation:
+        reserved_tiles = set(reserved_tiles or ()) | lab_reservation | oil_reservation
     if client is not None:
         repaired = _repair_existing_roboport_power(
             client, bridge, surface, force, emit, reserved_tiles=reserved_tiles,
