@@ -1761,3 +1761,13 @@ tick 899919 after zero at 898886, a wall-time window of 2161.7 to
 The lab held four red and four green then, with no blue production,
 pack consumption or earned research. Both controls and the other
 funding job stalled. Keep the last job running unchanged. No adoption.
+
+## 2026-12-19 06:55 IST — Recheck unsubmitted science feeds
+
+Both Wave 4 controls had 17 circuit feed refusals. With the new check,
+a projected unsubmitted draft proceeds on the original layout and
+releases its bill when a new steel belt would feed its iron lane.
+A fresh route on the projected save uses 98 actions and tunnels past
+the crossing. No live changes. The isolated gate passed 938 with two
+skips, including Git hygiene, which passed separately in the checkout.
+Use a newly frozen runner. No mod or Factorio restart.
