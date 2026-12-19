@@ -2161,3 +2161,16 @@ found another site. Both checkouts passed 84 focused tests. Fast tests
 passed on design (939, one skip) and the isolated port (938, two skips).
 Physical recovery remains unverified. Use a new frozen runner to test.
 No active runner, mod or service changed.
+
+## 2026-12-19 23:29 IST — Cross two obstructions with adjacent underground belts
+
+Wave 13 mall 206151 had 23 iron branch placement waits. Only two tiles
+were free between crossings. The planner now tries adjacent tunnel pairs
+after ordinary relays fail. Native checks distinguish a surface transfer
+from an underground pair. On private copies given the same temporary
+assembler order, bots built all eight pieces and delivered iron by 2,520
+ticks. No iron reached the outlet without the branch. Five invalid links
+failed verification. Design passed 118 focused and 939 fast tests, one
+skip. The isolated port passed 104 and 938, two skips. Autonomous supply
+and downstream science remain untested. Use a new frozen runner to test.
+No mod, controller or active campaign changed.
