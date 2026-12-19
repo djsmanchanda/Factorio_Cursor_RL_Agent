@@ -240,6 +240,7 @@ class Settings:
     ops_steel_port_uncommitted_release: bool = False
     ops_science_smelter_draw: bool = False
     ops_network_aware_construction_funding: bool = False
+    ops_science_construction_funding: bool = False
     ops_prune_stale_same_side_loan_sections: bool = False
     ops_steel_seed_starvation_refeed: bool = False
     ops_steel_seed_refeed_logistic_coverage: bool = False

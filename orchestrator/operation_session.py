@@ -396,6 +396,7 @@ class DeterministicSession:
     steel_port_uncommitted_release_enabled = False
     science_smelter_draw_enabled = False
     network_aware_construction_funding_enabled = False
+    science_construction_funding_enabled = False
     prune_stale_same_side_loan_sections_enabled = False
     steel_seed_starvation_refeed_enabled = False
     steel_seed_refeed_logistic_coverage_enabled = False

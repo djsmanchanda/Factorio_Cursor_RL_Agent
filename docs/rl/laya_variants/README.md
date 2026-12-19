@@ -11,6 +11,27 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### C0 purple science Wave 3 (2026-12-19)
+
+Both arms use the [Wave 2 research settings](ops-purple-w2-research.json)
+and the same new planner revision. After adjacent sites and straight
+tunnels fail, a chemical plant with one solid input can turn the belt
+beside the tunnel exit. The tunnel still faces the verified source.
+New pipe routes avoid neutral clutter because the final placement
+survey checks for a clear path. Both arms check the recorded steel
+outlet before crediting a cached seed. If only its provider is missing,
+request a funded replacement at the original site and wait for bots.
+Check network steel delivery separately from the construction receipt.
+
+[Construction funding](ops-purple-w3-funding.json) alone enables
+`ops_science_construction_funding`. A finite order can use a borrowed
+assembler when its permanent cell lacks construction parts. Verify
+the parts available after existing commitments, then check that the
+blocked order actually receives its parts. Count a temporary batch as
+an attempt. Compare first purple production, lab consumption, strict
+C8 and earned C9 from the same C0 baseline. The two discovery seeds
+cannot establish adoption.
+
 ### Wave 2 progression fixes (2026-12-17)
 
 Each default-off candidate starts from [finite mall batches](ops-steel-seed-finite.json) and adds one opt-in flag targeting a verified `steel-40` failure mechanism:

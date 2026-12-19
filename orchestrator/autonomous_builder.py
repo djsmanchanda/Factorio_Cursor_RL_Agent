@@ -6663,6 +6663,52 @@ def _steel_seed_furnace_crafts(client, surface: str, force: str) -> int | None:
     return crafts
 
 
+def _repair_steel_seed_outlet(client, bridge, surface, force, emit) -> None:
+    """ops_steel_seed_capability_credit: a credited seed whose outlet is gone is not producing.
+
+    The cached seed outlet was returned as producing 24 times while that chest was gone and the
+    full furnace held 100 steel (Wave 2 C0-research-s206152). Before that credit is reused,
+    re-place only the seed's recorded chest as a funded ghost and report a typed construction
+    wait until bots rebuild it. A recorded district owns the seed's retirement, so it is skipped.
+    """
+    config = active_session_config()
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    cached = MANAGED_INTERMEDIATE_SOURCES.get("steel-plate")
+    if not (config and config.steel_seed_capability_credit) or ledger is None or cached is None:
+        return
+    seed_path = ledger.path.with_suffix(".steel-seed.json")
+    if not hasattr(client, "command") or not seed_path.exists() or ledger.path.with_suffix(".steel-district.json").exists():
+        return
+    from orchestrator.steel_seed_recovery import missing_seed_outlet, seed_outlet, SteelSeedRecoveryWait
+    try:
+        plan = json.loads(seed_path.read_text())
+        outlet = seed_outlet(plan)["position"]
+        if tuple(cached) != (outlet["x"], outlet["y"]):
+            return  # The credited source is not this seed.
+        missing = missing_seed_outlet(client, surface, force, plan)
+    except (SteelSeedRecoveryWait, ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+        emit(f"  STEEL SEED OUTLET CHECK UNKNOWN: {error}")
+        return
+    if missing is None:
+        return
+    position = tuple(missing["position"])
+    repair = missing["plan"]
+    if repair is not None:
+        emit(f"  STEEL SEED OUTLET REPAIR (ops_steel_seed_capability_credit): owned outlet at {position} is gone; "
+             "re-placing its recorded chest ghost")
+        # A new owner would queue behind the very chest projects waiting for this steel.
+        _submit(client, bridge, surface, repair, "steel_seed_outlet_repair", emit,
+                reservation_owner="conversion_steel-plate",
+                stage_coverage=lambda: _ensure_plan_construction_coverage(
+                    client, bridge, surface, force, repair, emit, reserved_tiles=planned_footprint_tiles(plan)),
+                reservation_priority=_STEEL_STARTER_RESERVATION_PRIORITY, require_funded=True)
+    raise ProductionPrerequisiteDeferred(
+        f"compact steel seed outlet at {position} waits for construction; the seed is not producing",
+        code="steel_seed_outlet_wait", state="constructing",
+        details={"item": "steel-plate", "outlet": list(position), "construction": missing["construction"],
+                 "repair_submitted": repair is not None})
+
+
 def _promote_compact_steel(client, bridge, surface, force, reference_point, emit, *, steel_site=None):
     """Build a complete replacement and observe delivery before recovering its seed."""
     from orchestrator.science_feedstocks import _district_reserved_tiles
@@ -8659,6 +8705,11 @@ def _quota_aware_loan_borrow_enabled() -> bool:
 def _exhausted_loan_restore_enabled() -> bool:
     config = active_session_config()
     return bool(config is not None and getattr(config, "exhausted_loan_restore", False))
+
+
+def _science_construction_funding_enabled() -> bool:
+    config = active_session_config()
+    return bool(config is not None and getattr(config, "science_construction_funding", False))
 
 
 def _rationed_batch_item(item: str) -> bool:
@@ -12051,6 +12102,54 @@ def _blocked_loan_to_yield(
     return None
 
 
+def _exhausted_step_loan_to_yield(
+    client: RconClient, surface: str, force: str,
+    loans: Sequence[MallBootstrapLoan], waiter: str, stock: Mapping[str, int],
+) -> tuple[MallBootstrapLoan, list[str]] | None:
+    """A lent half that cannot craft its current step from the network (science_construction_funding).
+
+    `_blocked_loan_to_yield` keeps any loan whose missing input has a started
+    producer. A steel seed with a full, unlinked output still counts as
+    started, so two steel-chest loans and a pole loan held three of six halves
+    at zero crafts while a long-handed-inserter batch with every input stocked
+    had none (Wave 2 C0-research-s206152 #705). Only a submitted loan whose
+    identity-scoped readback sits at its exact step baseline, starved and not
+    crafting, with an ingredient absent from the network, its requester, the
+    feeding inserters, the assembler and every incoming delivery qualifies; a
+    refused or changed scope keeps the half. The waiter's own seed check proves
+    its batch can craft now, so the cell cannot ping-pong back. Two loans
+    waiting on the same step hold the same absent input twice, so a duplicate
+    yields first. Returns the loan and its verified-empty ingredients.
+    """
+    steps = {}
+    for loan in loans:
+        steps[loan.current_recipe] = steps.get(loan.current_recipe, 0) + 1
+    candidates = []
+    for loan in loans:
+        recipe = loan.current_recipe
+        ingredients = tuple(str(name) for name in (LINE_RECIPES.get(recipe) or {}).get("ingredients", ()))
+        if (loan.proposed or loan.releasing or loan.target_item == waiter
+                or loan.step_recipe not in (None, recipe) or loan.step_baseline_finished is None
+                or not loan.machine_unit or not loan.requester_unit
+                or not ingredients or waiter in ingredients
+                or all(int(stock.get(name, 0)) > 0 for name in ingredients)):
+            continue
+        try:
+            snapshot = _scoped_loan_inventory(client, surface, force, loan, loan.step_baseline_finished, ingredients)
+        except ProductionPrerequisiteDeferred:
+            continue  # Progress, a changed unit/recipe/section or an unreadable scope keeps the half.
+        if snapshot["status"] != "item_ingredient_shortage" or snapshot["crafting"]:
+            continue
+        empty = sorted(name for name, row in snapshot["items"].items()
+                       if row.get("incoming") == 0 and not any(
+                           row.get(scope) for scope in
+                           ("transferable", "reachable", "requester", "feeding", "assembler_input")))
+        if empty:
+            candidates.append((steps[recipe] < 2, loan, empty))
+    candidates.sort(key=lambda candidate: candidate[0])
+    return (candidates[0][1], candidates[0][2]) if candidates else None
+
+
 def _emit_loan_yield_decision(
     client: RconClient, surface: str, force: str,
     loans: Sequence[MallBootstrapLoan], waiter: str,
@@ -12615,6 +12714,47 @@ def _compact_allocation_options(client, surface, force, demand_slot, quad_mall):
             **({"allow_bank_fallback": True} if _independent_mall_ready(client, surface, force) else {})}
 
 
+def _finite_batch_input_targets(client, surface, force, item, target, stock) -> dict[str, int]:
+    """Absolute stock that makes a blocked finite batch's inputs spendable (science_construction_funding).
+
+    `_compact_seed_loan` spends only unheld stock. Wave 2 #705 had 22 inserters
+    and none spendable for a 4-unit long-handed-inserter seed: other projects,
+    including the unfunded permanent cell, held them. Waiting claims take any new
+    unit first, so each target covers every hold at full funding, pending ghosts
+    and the batch. Nothing is reserved. Only inputs a mall assembler makes
+    without the batch item count; any other short input exposes nothing.
+    """
+    spec = LINE_RECIPES[item]
+    ledger = _MATERIAL_RESERVATION_LEDGER
+    remaining = target - int(stock.get(item, 0))
+    if ledger is None or remaining <= 0:
+        return {}
+    try:
+        pending = live_base.pending_construction_items(client, surface, force)
+    except (OSError, RuntimeError, ValueError):
+        return {}
+    net = {name: max(0, int(count) - pending.get(name, 0)) for name, count in stock.items()}
+    claimant = _material_project_id(item)
+    spendable = ledger.preview_allocatable_stock(net, claimant=claimant)
+    crafts = math.ceil(remaining / spec.get("product_amount", 1))
+    need = {name: math.ceil(amount * crafts)
+            for name, amount in zip(spec["ingredients"], spec["amounts"], strict=True)
+            if spendable.get(name, 0) < math.ceil(amount * crafts)}
+    for name in need:
+        source = LINE_RECIPES.get(name)
+        if (name == item or source is None or source["machine"] not in live_base.ASSEMBLER_TIERS
+                or source.get("fluid_ingredients") or not source.get("set_recipe", True)
+                or item in source["ingredients"]):
+            return {}
+    # Fully cover competing projects and the unclaimed dependency budget in the preview.
+    claims = ledger.stock_targets()
+    probe = {name: claims.get(name, 0) + ledger.dependency_budget.get(name, 0) + count
+             for name, count in need.items()}
+    funded = ledger.preview_allocatable_stock({**net, **probe}, claimant=claimant)
+    targets = {name: pending.get(name, 0) + probe[name] - funded[name] + count for name, count in need.items()}
+    return {name: count for name, count in targets.items() if count > int(stock.get(name, 0))}
+
+
 def _compact_seed_loan(client, bridge, surface, force, item, target, reference_point, emit,
                        *, stock=None, observe=False):
     """Seed a finite bill with spendable inputs and a complete existing half."""
@@ -12657,6 +12797,25 @@ def _compact_seed_loan(client, bridge, surface, force, item, target, reference_p
             excluded_origins=excluded | {_loan_cell_origin(loan) for loan in loans},
             protected_lender_stock=lender_stock,
         )
+    remedy = _start_bootstrap_loan(
+        client, bridge, surface, force, item, target, reference_point, emit,
+        excluded_origins=excluded, seed_only=True, protected_lender_stock=lender_stock,
+    )
+    if remedy is not None or not _science_construction_funding_enabled():
+        return remedy
+    stalled = _exhausted_step_loan_to_yield(
+        client, surface, force, active_bootstrap_loans(client, surface, force), item, stock,
+    )
+    if stalled is None:
+        return None
+    stalled, absent = stalled
+    _restore_bootstrap_loan(
+        client, bridge, surface, force, stalled, emit, reference_point=reference_point,
+        reason=(f"yielding its cell to a stocked {item} batch; its {stalled.current_recipe} step is at "
+                f"baseline {stalled.step_baseline_finished} and no {', '.join(absent)} is in the network, "
+                "the cell or in transit"),
+        require_identity_guard=True,
+    )
     return _start_bootstrap_loan(
         client, bridge, surface, force, item, target, reference_point, emit,
         excluded_origins=excluded, seed_only=True, protected_lender_stock=lender_stock,
@@ -12867,6 +13026,7 @@ def _reserve_compact_mall_project(
                 (x, y), group = claim.allocation
                 project_id = f"{project_id}:{x:g},{y:g}:{group}"
     stock = live_base.transferable_items(client, surface, force)
+    unfunded_batch = None  # A finite batch the unfundable kit fell back to and could not seed.
     if (finite_stock_target is not None and bridge is not None and reference_point is not None
             and pending_dispatch is None):
         allocatable = ledger.preview_allocatable_stock(stock, claimant=project_id)
@@ -12875,16 +13035,32 @@ def _reserve_compact_mall_project(
             if not loan.releasing and bill.get(loan.target_item, 0) > allocatable.get(loan.target_item, 0)
             and item in _loan_blocked_inputs(client, surface, force, loan)
         ]
-        if blocking_loans:
+        # science_construction_funding: placing a half whose hardware kit is unfundable ends in
+        # material_shortage (a long-handed-inserter cell waited 9x on a steel-gated
+        # passive-provider-chest with its own inputs stocked). Seed the finite demand first;
+        # this project keeps its holds and is retried when the kit is fundable.
+        unfunded_kit = {} if (blocking_loans or item in _MALL_RECIPE_ANCHORS
+                              or not _science_construction_funding_enabled()) else {
+            name: count for name, count in sorted(bill.items())
+            if name != item and allocatable.get(name, 0) < count
+        }
+        if blocking_loans or unfunded_kit:
             remedy = _compact_seed_loan(
                 client, bridge, surface, force, item, finite_stock_target, reference_point, emit, stock=stock,
             )
             if remedy is not None:
+                if unfunded_kit:
+                    emit(f"  CONSTRUCTION FUNDING (ops_science_construction_funding): {project_id} kit "
+                         + ", ".join(f"{name}={count}" for name, count in unfunded_kit.items())
+                         + f" is unfundable; seeding {finite_stock_target} {item} from stocked inputs")
                 raise ProductionPrerequisiteDeferred(
                     remedy, code="temporary_mall_batch", state="supply_wait",
                     details={"item": item, "target": finite_stock_target,
-                             "bootstrap_cycle": sorted({loan.target_item for loan in blocking_loans})},
+                             **({"bootstrap_cycle": sorted({loan.target_item for loan in blocking_loans})}
+                                if blocking_loans else {"unfunded_cell": unfunded_kit})},
                 )
+            if unfunded_kit:
+                unfunded_batch = finite_stock_target
     sources, rates = _material_sources_and_rates(
         client, surface, force, bill, stock,
     )
@@ -12991,6 +13167,14 @@ def _reserve_compact_mall_project(
                 "ghost_owed_stock": int(shortage[item]),
             },
         )
+    if unfunded_batch is not None:
+        # The kit wait stays; add what the finite batch needs to become spendable.
+        batch = _finite_batch_input_targets(client, surface, force, item, unfunded_batch, stock)
+        if batch:
+            emit(f"  CONSTRUCTION FUNDING (ops_science_construction_funding): {unfunded_batch} {item} batch "
+                 "needs total stock " + ", ".join(f"{name}={count}" for name, count in batch.items())
+                 + " before its inputs are spendable")
+            shortage = {**shortage, **{name: max(count, int(shortage.get(name, 0))) for name, count in batch.items()}}
     raise MaterialShortage(project_id, shortage, stock)
 
 
@@ -14471,6 +14655,8 @@ def ensure_produced(
                                             minimum_machines)
     if item == "steel-plate" or "steel-plate" in LINE_RECIPES.get(item, {}).get("ingredients", ()):
         _refeed_starved_steel_seed(client, bridge, surface, force, emit)
+    if item == "steel-plate":
+        _repair_steel_seed_outlet(client, bridge, surface, force, emit)  # Before any seed credit below.
     from orchestrator.mall_construction import resume_for_item, resume_managed_paired_mall
     if resume_managed_paired_mall(client, bridge, surface, force, item, reference_point, bring_stage_up, emit) is not None:
         return None
