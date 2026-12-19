@@ -784,9 +784,6 @@ class DeterministicSession:
         if operation in {"extend", "foundation"}:
             getattr(self, "_installed_districts", {}).pop(params.get("recipe"), None)
         self.last_operation_id = record["operation_id"]
-        def retain_fact(fact):
-            record.setdefault("facts", []).append(copy.deepcopy(fact))
-            self.invocations.save(record)
         # The collector's native journal fences the exact orbital destination.
         # The existing layout invocation recorder has a fixed Nauvis scope.
         layout_capture = (nullcontext() if operation == "platform_collector"
@@ -797,8 +794,19 @@ class DeterministicSession:
         def append_route_fact(fact):
             # A refused search needs no additional journal write before the next attempt.
             record.setdefault("facts", []).append(fact)
-        def retain_mechanism_fact(fact):
-            if fact["kind"] in {"science_repair_budget", "science_belt_budget", "mall_outlet_clearance", "mall_displaced_input",
+        focus_recorded = False
+        def retain_fact(fact):
+            nonlocal focus_recorded
+            # A row may try many links. Keep one actual switch independently of the first search limit.
+            if fact["kind"] == "science_route_focus":
+                if focus_recorded:
+                    return
+                focus_recorded = True
+            if capture_facts:
+                record.setdefault("facts", []).append(copy.deepcopy(fact))
+                self.invocations.save(record)
+            elif fact["kind"] in {"science_route_focus", "science_repair_budget", "science_belt_budget",
+                                  "mall_outlet_clearance", "mall_displaced_input",
                                 "funded_compact_seed", "foundation_installation"}:
                 append_route_fact(fact)  # Save with the invocation outcome.
         route_evidence = (
@@ -810,9 +818,9 @@ class DeterministicSession:
                 with (ab.recording_substituted_operations() as substitutions,
                       ab.selecting_steel_site(params.get("steel_site")),
                       route_evidence,
-                      operation_facts.capture(retain_fact) if capture_facts else
-                      operation_facts.capture(retain_mechanism_fact)
-                      if self.science_belt_budget_enabled or self.science_repair_budget_enabled
+                      operation_facts.capture(retain_fact)
+                      if capture_facts or self.science_route_focus_enabled
+                      or self.science_belt_budget_enabled or self.science_repair_budget_enabled
                       or self.mall_outlet_clearance_enabled
                       or self.funded_compact_seed_enabled or operation == "extend" else
                       nullcontext()):

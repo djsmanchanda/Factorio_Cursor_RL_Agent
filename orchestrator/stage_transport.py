@@ -1531,14 +1531,25 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
         occupants.append(Occupant("terrain", frozenset(discharge)))
     reach = live_base.belt_underground_reach(client, "underground-belt")
 
+    focus = {}  # Record only the first switch to weighted A* for this link.
+
     def search(occupancy, parameters, attempt):
-        route = plan_belt_route(source, destination, occupancy=occupancy, **parameters)
+        # The observer stays out of ``parameters`` so search-limit evidence replays unchanged.
+        observer = {}
+        if parameters.get("focus_after_half") and not focus:
+            observer["focus_observer"] = lambda expanded: focus.update(
+                owner=owner, source=source, destination=destination, attempt=attempt,
+                max_search_nodes=parameters["max_search_nodes"], expanded=expanded)
+        route = plan_belt_route(source, destination, occupancy=occupancy, **parameters, **observer)
         if isinstance(route, RouteFailure) and route.reason == "search_limit":
             operation_facts.record_first(
                 belt_route_evidence.SEARCH_LIMIT_FACT,
                 lambda: belt_route_evidence.search_limit_fact(
                     surface, source, destination, attempt, parameters, occupancy, route.detail),
             )
+        if observer and focus:
+            focus["result"] = route.reason if isinstance(route, RouteFailure) else "route"
+            operation_facts.record("science_route_focus", **focus)
         return route
 
     def in_survey(route):

@@ -7,7 +7,7 @@ import heapq
 import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from typing import Sequence
+from typing import Callable, Sequence
 
 from planners.infrastructure_geometry import choose_clear_l_route
 from planners.transport_occupancy import RouteOccupancy
@@ -454,6 +454,7 @@ def plan_belt_route(
     prefer_surface: bool = False,
     focus_after_half: bool = False,
     surface_only: bool = False,
+    focus_observer: Callable[[int], None] | None = None,
 ) -> RoutePlan | RouteFailure:
     """Plan one legal belt route with surface and underground graph edges.
 
@@ -464,6 +465,7 @@ def plan_belt_route(
     reprices only newly constructed pairs, never existing owned tunnels.
     Surface-only searches forbid traversal of tunnels. Focusing trades
     optimality for progress after half of the expansion budget.
+    ``focus_observer`` receives the expanded count when that switch happens.
     """
     if belt_type not in UNDERGROUND_REACH:
         return RouteFailure(
@@ -688,6 +690,8 @@ def plan_belt_route(
             queue = [(weight * (priority + neg_cost) - neg_cost, neg_cost, key)
                      for priority, neg_cost, key in queue]
             heapq.heapify(queue)
+            if focus_observer is not None:
+                focus_observer(expanded)
         _priority, _cost_tie, label_id = heapq.heappop(queue)
         label = labels[label_id]
         if label not in frontier.get((label.tile, label.incoming), ()):
