@@ -132,13 +132,13 @@ def test_prestaged_power_uses_port_footprint_under_hookup_siting(monkeypatch, em
 
 
 def _guard_surplus(counts):
-    return lambda client, surface, force, recipe: (counts.get(recipe, 0), ab.BASELINE_MACHINES.get(recipe, 0))
+    return lambda client, surface, force, recipe, **kw: (counts.get(recipe, 0), ab.BASELINE_MACHINES.get(recipe, 0))
 
 
 def test_pipe_conversion_donors_match_the_quota_guard(monkeypatch):
     calls = []
     counts = {"transport-belt": 1, "electronic-circuit": 1}
-    monkeypatch.setattr(ab, "_host_recipe_surplus", lambda *a: calls.append(a[-1]) or _guard_surplus(counts)(*a))
+    monkeypatch.setattr(ab, "_host_recipe_surplus", lambda *a, **kw: calls.append(a[-1]) or _guard_surplus(counts)(*a))
     assert ab._pipe_conversion_donors(object(), "nauvis", "player") == ab._PIPE_PERMANENT_DONORS
     assert calls == []
     with use_session_config(OperationSessionConfig(quota_aware_loan_borrow=True)):

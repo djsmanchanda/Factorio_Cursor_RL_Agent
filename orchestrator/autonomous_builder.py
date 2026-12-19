@@ -7594,23 +7594,28 @@ def _submit_mall_refresh_once(
     return True
 
 
-def _mall_gate_positions(bridge, surface, force, positions) -> tuple[Point, ...]:
-    """Exclude dedicated science machines from mall configuration for this episode."""
+def _dedicated_mall_exclusions(bridge, surface, force) -> frozenset[Point]:
+    """A science row is neither a mall donor nor a replacement for a donated cell."""
     from orchestrator import dedicated_science
 
-    positions = tuple(positions)
     if (
-        not positions or (surface, force) != (dedicated_science.SURFACE, dedicated_science.FORCE)
+        (surface, force) != (dedicated_science.SURFACE, dedicated_science.FORCE)
         or not getattr(bridge, "script_output", None) or not getattr(bridge, "episode_id", None)
     ):
-        return positions
+        return frozenset()
     try:
-        dedicated = dedicated_science.dedicated_crafting_positions(bridge)
+        return dedicated_science.dedicated_crafting_positions(bridge)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
         raise ProductionPrerequisiteDeferred(
             "Mall gate deferred: dedicated science ownership record unreadable",
             code="mall_gate_dedicated_ownership_unknown", state="planned",
         ) from error
+
+
+def _mall_gate_positions(bridge, surface, force, positions) -> tuple[Point, ...]:
+    """Exclude dedicated science machines from mall configuration for this episode."""
+    positions = tuple(positions)
+    dedicated = _dedicated_mall_exclusions(bridge, surface, force) if positions else ()
     return tuple(p for p in positions if tuple(p) not in dedicated)
 
 
@@ -10471,6 +10476,7 @@ def _loan_yield_verified(client, surface, force, loan, waiter):
 
 def _mall_promotion_host_surplus(
     client: RconClient, surface: str, force: str, loan,
+    *, bridge: GameBridge | None = None,
 ) -> tuple[int, int]:
     """The host recipe's live machine count and its protected baseline quota.
 
@@ -10479,31 +10485,37 @@ def _mall_promotion_host_surplus(
     host recipe must keep its BASELINE_MACHINES quota afterwards. The scoped
     recovery arm requires an observed donor count for this comparison.
     """
-    return _host_recipe_surplus(client, surface, force, loan.original_recipe)
+    return _host_recipe_surplus(client, surface, force, loan.original_recipe, bridge=bridge)
 
 
 def _host_recipe_surplus(
     client: RconClient, surface: str, force: str, original_recipe: str,
+    *, bridge: GameBridge | None = None,
 ) -> tuple[int, int]:
     """``_mall_promotion_host_surplus`` for a host recipe before any loan is proposed."""
-    host_count = 0
+    dedicated = _dedicated_mall_exclusions(bridge, surface, force)
+    scoped = _session_lever("loan_input_recovery")
+    # A failed survey cannot establish a spare producer beside a science row.
+    unknown_count = 0 if scoped or dedicated else 99
+    host_count = unknown_count
     if hasattr(client, "command"):
-        scoped = _session_lever("loan_input_recovery")
         try:
             host_line = live_base.find_line(
                 client, surface, force, original_recipe,
                 LINE_RECIPES.get(original_recipe, {}).get("machine", "assembling-machine-1"),
-                **({"include_ghosts": False} if scoped else {}),
+                **({"include_ghosts": False} if scoped or dedicated else {}),
             )
-            if host_line is not None:
-                host_count = host_line.machine_count
+            if host_line is None:
+                host_count = 0
+            elif scoped or dedicated:
+                excluded = set(dedicated)
                 if scoped:
-                    loaned = {other.machine_position for other in active_bootstrap_loans(client, surface, force)}
-                    host_count = sum(position not in loaned for position in host_line.machine_positions)
+                    excluded.update(tuple(other.machine_position) for other in active_bootstrap_loans(client, surface, force))
+                host_count = sum(tuple(p) not in excluded for p in host_line.machine_positions)
+            else:
+                host_count = host_line.machine_count
         except Exception:
-            host_count = 0 if scoped else 99
-    else:
-        host_count = 99
+            host_count = unknown_count
     baseline_needed = BASELINE_MACHINES.get(original_recipe, 0)
     if (
         original_recipe == "copper-cable"
@@ -10518,7 +10530,10 @@ def _pipe_donor_protected_minimum(original_recipe: str, baseline_needed: int) ->
     return max(baseline_needed, 1 if original_recipe in _NON_VACATABLE_STANDING_CELLS else 0)
 
 
-def _pipe_conversion_donors(client: RconClient, surface: str, force: str) -> frozenset[str]:
+def _pipe_conversion_donors(
+    client: RconClient, surface: str, force: str,
+    *, bridge: GameBridge | None = None,
+) -> frozenset[str]:
     """Donor recipes the permanent-pipe conversion may borrow.
 
     Lever ``quota_aware_loan_borrow`` keeps borrow selection in parity with the
@@ -10535,7 +10550,9 @@ def _pipe_conversion_donors(client: RconClient, surface: str, force: str) -> fro
         if _pipe_donor_protected_minimum(recipe, BASELINE_MACHINES.get(recipe, 0)) == 0 and recipe != "copper-cable":
             convertible.add(recipe)  # The guard never restores it; no survey needed.
             continue
-        host_count, baseline_needed = _host_recipe_surplus(client, surface, force, recipe)
+        host_count, baseline_needed = _host_recipe_surplus(
+            client, surface, force, recipe, bridge=bridge,
+        )
         protected_min = _pipe_donor_protected_minimum(recipe, baseline_needed)
         if protected_min == 0 or host_count > protected_min:  # The guard's exact complement.
             convertible.add(recipe)
@@ -10938,7 +10955,7 @@ def _advance_bootstrap_loan(
             # iron-gear-wheel). Sacrificing a baseline machine permanently
             # starves downstream lines.
             host_count, baseline_needed = _mall_promotion_host_surplus(
-                client, surface, force, loan,
+                client, surface, force, loan, bridge=bridge,
             )
             promotion_target = max(
                 1,
@@ -11004,7 +11021,7 @@ def _advance_bootstrap_loan(
             and not _pipe_is_temporary_batch(client, surface, force)
         ):
             host_count, baseline_needed = _mall_promotion_host_surplus(
-                client, surface, force, loan,
+                client, surface, force, loan, bridge=bridge,
             )
             protected_min = _pipe_donor_protected_minimum(loan.original_recipe, baseline_needed)
             if protected_min > 0 and host_count <= protected_min:
@@ -11096,7 +11113,7 @@ def _advance_bootstrap_loan(
             # its baseline quota.  The guard is the same one the core-mall
             # promotion uses; failure means the ordinary restore below.
             host_count, baseline_needed = _mall_promotion_host_surplus(
-                client, surface, force, loan,
+                client, surface, force, loan, bridge=bridge,
             )
             promotion_target = max(
                 1,
@@ -11835,6 +11852,7 @@ def _borrow_free_mall_cell(
     observations: list[dict] | None = None,
     protected_lender_stock: int | None = None,
     selected_outlet: dict | None = None,
+    bridge: GameBridge | None = None,
 ) -> tuple[str, Point, tuple[int, int], str, str] | None:
     """Find one borrowable cell outside every active loan's own cell.
 
@@ -11846,6 +11864,7 @@ def _borrow_free_mall_cell(
     Keep one loan per origin: paired halves share a requester, and some
     layouts also share a provider. Check each half's actual output separately.
     """
+    dedicated = _dedicated_mall_exclusions(bridge, surface, force)
     stock = live_base.available_items(client, surface, force)
     active_loan_positions: set[tuple[float, float]] = set()
     try:
@@ -11911,7 +11930,6 @@ def _borrow_free_mall_cell(
             if not raw_positions:
                 continue
             machine_positions = raw_positions
-            machine_count = len(raw_positions)
         else:
             # A mall cell may be placed on a capability-aware tier that differs
             # from the catalog's preferred tier (for example electronic-circuit
@@ -11930,8 +11948,12 @@ def _borrow_free_mall_cell(
                     break
             if line is None:
                 continue
-            machine_positions = tuple(line.machine_positions)
-            machine_count = line.machine_count
+            machine_positions = line.machine_positions
+        if dedicated:
+            machine_positions = tuple(p for p in machine_positions if tuple(p) not in dedicated)
+            if not machine_positions:
+                note(original_recipe, 'dedicated_science_producer')
+                continue
         if require_stocked_original and stock.get(original_recipe, 0) < 1:
             note(original_recipe, 'original_stock_missing')
             continue
@@ -11956,9 +11978,7 @@ def _borrow_free_mall_cell(
             pos for pos in machine_positions
             if (float(pos[0]), float(pos[1])) not in active_loan_positions
         )
-        standing_count = (
-            len(standing_positions) if machine_positions else machine_count
-        )
+        standing_count = len(standing_positions)
         if standing_count <= anchor_minimum and not stocked_lender:
             # Gear and cable are the bootstrap mall's feedstock anchors. A
             # recipe loan may use a duplicate, never the last producer.
@@ -11967,7 +11987,10 @@ def _borrow_free_mall_cell(
             # strands the recipe.
             note(original_recipe, 'protected_anchor_or_ingredient_producer')
             continue
-        for machine_position in reversed(standing_positions or machine_positions):
+        if not standing_positions:
+            note(original_recipe, 'active_loan_position')
+            continue
+        for machine_position in reversed(standing_positions):
             located = locate_mall_cell(machine_position, reference_point)
             if located is None:
                 note(original_recipe, 'outside_owned_mall', machine_position)
@@ -12025,7 +12048,7 @@ def _borrow_free_mall_cell(
                 continue
             # Prefer an actually spare duplicate. Non-anchor recipes may still
             # lend a stocked sole producer; anchor recipes were filtered above.
-            spare_rank = 0 if machine_count >= 2 else 1
+            spare_rank = 0 if standing_count >= 2 else 1
             stock_rank = 0 if stock.get(original_recipe, 0) > 0 else 1
             candidates.append((
                 shared_rank, spare_rank, stock_rank, original_recipe,
@@ -12543,6 +12566,7 @@ def _start_bootstrap_loan(
             | _uncommissioned_paired_mall_origins()
         ),
         selected_outlet=selected_outlet,
+        bridge=bridge,
     )
     if borrowed is None:
         if not existing or seed_only:
@@ -12997,6 +13021,7 @@ def _compact_seed_loan(client, bridge, surface, force, item, target, reference_p
             allow_shared_provider=False, require_stocked_original=False,
             excluded_origins=excluded | {_loan_cell_origin(loan) for loan in loans},
             protected_lender_stock=lender_stock,
+            bridge=bridge,
         )
     remedy = _start_bootstrap_loan(
         client, bridge, surface, force, item, target, reference_point, emit,
@@ -13023,7 +13048,7 @@ def _compact_seed_loan(client, bridge, surface, force, item, target, reference_p
     )
 
 
-def compact_mall_retry_available(client, surface, force, reference_point, facts) -> bool:
+def compact_mall_retry_available(client, surface, force, reference_point, facts, *, bridge=None) -> bool:
     """Re-survey a recorded no-site search without declaring a bill or a loan."""
     item, demand_slot = facts["item"], facts["demand_slot"]
     ledger = _MATERIAL_RESERVATION_LEDGER
@@ -13048,11 +13073,11 @@ def compact_mall_retry_available(client, surface, force, reference_point, facts)
         return True
     line = live_base.find_line(client, surface, force, item, machine)
     previous_positions = {tuple(position) for position in facts["existing_positions"]}
-    if line is not None and set(line.machine_positions) - previous_positions:
+    if line is not None and set(_mall_gate_positions(bridge, surface, force, line.machine_positions)) - previous_positions:
         return True
     target = facts.get("finite_stock_target")
     return bool(target and _compact_seed_loan(
-        client, None, surface, force, item, target, reference_point, None, observe=True,
+        client, bridge, surface, force, item, target, reference_point, None, observe=True,
     ))
 
 
@@ -15193,7 +15218,7 @@ def ensure_produced(
         ) is None
     ):
         target = max(stock_target, _CHEMICAL_BATCH_TARGETS["pipe"])
-        pipe_donors = _pipe_conversion_donors(client, surface, force)
+        pipe_donors = _pipe_conversion_donors(client, surface, force, bridge=bridge)
         remedy = _start_bootstrap_loan(
             client, bridge, surface, force, item, target,
             reference_point, emit,

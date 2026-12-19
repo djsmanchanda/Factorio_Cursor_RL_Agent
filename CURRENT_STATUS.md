@@ -1983,3 +1983,12 @@ checks. Only the buffer arm limits foundation provider capacity. The
 first 44 decisions had no pack production or consumption. The frozen
 jobs run until their trial limits with a systemd deadline of 11:54 IST.
 No deployment or adoption.
+
+## 2026-12-19 11:13 IST — Preserve mall suppliers during science construction
+
+Mall loan selection, promotion and previews now exclude acknowledged
+science assemblers from donor capacity. In two Wave 8 reconstructions
+using recorded positions, the sole mall circuit supplier was protected
+from permanent conversion to pipe. The machine count was projected.
+192 related and 939 fast tests passed with one known skip. Wave 9
+remains frozen. A fresh runner is needed for campaign evidence.
