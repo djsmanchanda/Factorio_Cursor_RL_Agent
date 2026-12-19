@@ -11,6 +11,22 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### C0 purple science Wave 9 (2026-12-19)
+
+Compare [parallel smelting](ops-purple-w8-bank.json) with the
+[provider buffer](ops-purple-w9-buffer.json). Both arms include straight
+tunnel support. Only `ops_foundation_provider_buffer` differs. After
+verifying flow to a consumer, the opt-in setting limits storage in the
+owned refinery provider to half its slots, rounded up, or more if current
+reservations and requests require it. It leaves existing stock and
+tighter limits in place. A later increase in demand cannot loosen the bar.
+
+In private copies of Wave 8 control 206152, both layouts made 1,404 iron
+plates over 21,600 ticks. With a 24-slot limit the circuit assembler
+completed 78 crafts, compared with zero without the limit. Check actual
+bar changes, first circuit crafts, material shortages, science production,
+lab delivery and earned research across both seeds. Discovery only.
+
 ### Straight tunnel intake follow-up (2026-12-19)
 
 After the Wave 8 freeze, `ops_science_smelter_bank` also accepts a

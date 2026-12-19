@@ -7,7 +7,7 @@ import json
 import math
 from types import SimpleNamespace
 
-from orchestrator import live_base
+from orchestrator import foundation_provider_buffer, live_base
 from orchestrator.construction_coverage import StuckError, _submit
 from orchestrator.foundation_capacity import BELT_RATES, PLATES, capacity_observations, committed_refinery, output_belts
 from orchestrator.material_reservations import active_material_ledger
@@ -1065,6 +1065,9 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
                                       bridge=bridge)
                     port["rate"] = target
                     _save(path, bridge.episode_id, surface, force, rows)
+                if build and district is not None and foundation_provider_buffer.enabled():
+                    # Opt-in: keep the owned tap provider from draining the verified trunk.
+                    foundation_provider_buffer.apply(client, bridge, surface, force, item, district, state, emit)
                 return tuple(port["port"])
             if build:
                 raise WorkStateSignal(f"{item} plate trunk failed belt-flow readback",

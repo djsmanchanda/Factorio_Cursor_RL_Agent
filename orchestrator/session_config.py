@@ -134,6 +134,8 @@ class OperationSessionConfig:
     science_smelter_draw: bool = False
     # Science smelter bank lever; its behavior lands separately. Default off.
     science_smelter_bank: bool = False
+    # Limit storage at the owned plate provider once an installed trunk can feed consumers.
+    foundation_provider_buffer: bool = False
     network_aware_construction_funding: bool = False
     # An active standing-cell project whose hardware kit is unfundable seeds a bounded finite batch
     # from spendable inputs on an existing half; with every half lent, one zero-progress loan whose

@@ -397,6 +397,7 @@ class DeterministicSession:
     steel_port_uncommitted_release_enabled = False
     science_smelter_draw_enabled = False
     science_smelter_bank_enabled = False
+    foundation_provider_buffer_enabled = False
     network_aware_construction_funding_enabled = False
     science_construction_funding_enabled = False
     post_ac_spendable_inputs_enabled = False
