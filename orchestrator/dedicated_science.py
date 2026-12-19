@@ -549,6 +549,20 @@ def _accepts_incoming_flow(entity, direction, underground_type, incoming_directi
     return False
 
 
+def _surface_discharges(planned):
+    """(tile, heading) pairs where planned belts, splitters or underground exits push surface items."""
+    for action in planned:
+        entity, direction = action["entity"], action.get("direction")
+        if direction not in DIRECTION_VECTORS or not (
+            entity.endswith(("transport-belt", "splitter"))
+            or entity.endswith("underground-belt") and action.get("underground_type") != "input"
+        ):
+            continue
+        dx, dy = DIRECTION_VECTORS[direction]
+        for x, y in entity_footprint_tiles(action):
+            yield (x + dx, y + dy), direction
+
+
 def _legal_incoming_discharges(row, index):
     """Declared upstream sources and earlier owned row hardware that may feed packet index."""
     legal = set()
@@ -556,18 +570,7 @@ def _legal_incoming_discharges(row, index):
         dx, dy = DIRECTION_VECTORS[outlet[2]]
         legal.add(((math.floor(outlet[0]) + dx, math.floor(outlet[1]) + dy), outlet[2]))
     for earlier in row["packets"][:index]:
-        for action in actions(earlier["plan"]):
-            entity = action["entity"]
-            direction = action.get("direction")
-            if direction not in DIRECTION_VECTORS:
-                continue
-            if (
-                entity.endswith(("transport-belt", "splitter"))
-                or entity.endswith("underground-belt") and action.get("underground_type") != "input"
-            ):
-                dx, dy = DIRECTION_VECTORS[direction]
-                for x, y in entity_footprint_tiles(action):
-                    legal.add(((x + dx, y + dy), direction))
+        legal.update(_surface_discharges(actions(earlier["plan"])))
     return legal
 
 
@@ -625,6 +628,28 @@ def _unexpected_incoming_flow(client, row, index, plan, replaced):
             if _accepts_incoming_flow(*spec, incoming):
                 return True
     return False
+
+
+def _foreign_row_discharge(plan, record, item):
+    """First planned discharge into a different saved row's belt that the row did not declare as a feed."""
+    incoming = {}
+    for tile, heading in _surface_discharges(actions(plan)):
+        incoming.setdefault(tile, []).append(heading)
+    for other_item, other_row in record["rows"].items():
+        if other_item == item or not other_row.get("packets"):
+            continue
+        legal = _legal_incoming_discharges(other_row, 0)
+        for action in _row_hardware_actions(other_row):
+            entity = action["entity"]
+            if not entity.endswith(("transport-belt", "underground-belt", "splitter")):
+                continue
+            for tile in entity_footprint_tiles(action):
+                for heading in incoming.get(tile, ()):
+                    if (tile, heading) not in legal and _accepts_incoming_flow(
+                        entity, action.get("direction"), action.get("underground_type"), heading
+                    ):
+                        return other_item, tile
+    return None
 
 
 def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRON_SLICES):
@@ -725,6 +750,12 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         if row is None and reserve_logistic and len(consumers) > 1:
             candidate["logistic_slot"] = len(consumers) - 2
         validate_build_plan(plan)
+        if row is None or packet_origin is not None:
+            # A fresh site must not push items into another row's protected belt (_OBSERVE
+            # refuses that as foreign_belt); raising lets siting try another candidate.
+            foreign = _foreign_row_discharge(plan, record, item)
+            if foreign:
+                raise ValueError(f"Planned belt discharges into dedicated {foreign[0]} row belt at {foreign[1]}")
         _hardware(candidate, item)
         record["rows"][item] = candidate
         _save(session, record)
