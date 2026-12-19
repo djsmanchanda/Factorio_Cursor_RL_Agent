@@ -1931,3 +1931,12 @@ of the same save preserved the next iron splitter and made 31 steel
 in 14,400 ticks. The alternate site costs two extra underground belts.
 168 focused and 939 fast tests passed with one known skip. Future
 frozen runners only. No campaign or mod changes.
+
+## 2026-12-19 09:18 IST — Route power for new roboports within existing construction reach
+
+Wave 7 control 206152 waited for an uncovered relay until a separate
+logistics request extended coverage. Power planning for new ports now
+considers the combined reach of built ports. A different released save
+confirmed all 465 accepted sample points had network coverage. The
+conservative boundary excluded 35 more covered points. 231 focused
+and 939 fast tests passed, one known skip. Future freezes only.
