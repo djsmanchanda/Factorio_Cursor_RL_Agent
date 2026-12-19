@@ -1848,3 +1848,13 @@ copies verified 7,311 iron plates outside coverage in spendable 206152.
 Wave 6 launched from 34540de9 at 07:48:17 IST with four verified C0
 starts. Only direct enables funded finite orders across indirect
 chemical waits. Unit deadline 10:10:47 IST. No adoption or deployment.
+
+## 2026-12-19 07:56 IST — Check replacement coverage before starter retirement
+
+The existing provider guard now covers first output and selected
+retirement retries. Wave 5 spendable 206152 measured a coverage gap at
+d475. No survey established membership at d493 or d505. Replaying d493
+with the uncovered terminal provider requested coverage and waited
+before teardown. Covered and flag-off cases continued. 154 focused
+tests passed. The isolated fast gate passed 938, with the Git-only
+check passed separately and one known recipe skip. Future freeze only.

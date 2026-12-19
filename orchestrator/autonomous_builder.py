@@ -721,6 +721,45 @@ def _submitted_bootstrap_plan(state: BootstrapDistrictState) -> dict:
     }
 
 
+def _require_replacement_provider_coverage(
+    client: RconClient, bridge: GameBridge, surface: str, force: str,
+    recipe: str, provider: Point, emit: Callable[[str], None], *,
+    reserved_plan: dict | None = None,
+) -> None:
+    """Under ``require_provider_logistic_before_retire``, prove the owned
+    replacement provider is a logistic-network member before its starter goes.
+
+    Missing or unreadable membership requests coverage once around the
+    replacement's reserved footprint, re-reads, and otherwise stays a typed wait.
+    """
+    config = active_session_config()
+    if (config is None or not getattr(config, "require_provider_logistic_before_retire", False)
+            or not hasattr(client, "command")):
+        return
+
+    def member() -> bool:
+        try:
+            covered = live_base.logistic_networks_covering(client, surface, force, [provider])
+        except (live_base.TelemetryError, RconError):
+            return False
+        return bool(covered) and covered[0] is not None
+
+    if member():
+        return
+    ensure_logistic_coverage(
+        client, bridge, surface, force, [provider], emit,
+        reserved_tiles=None if reserved_plan is None else planned_footprint_tiles(reserved_plan),
+    )
+    if member():
+        return
+    raise ProductionPrerequisiteDeferred(
+        f"{recipe} replacement provider at {provider} awaits logistic coverage before starter retirement",
+        code="refinery_provider_coverage_wait",
+        state="coverage_wait",
+        details={"recipe": recipe, "provider": list(provider)},
+    )
+
+
 def _ensure_power_anchor_on_generated_network(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     position: Point, label: str, emit: Callable[[str], None], *,
@@ -3307,8 +3346,22 @@ def _retire_standing_bootstrap_cells(
             )
         except Exception:  # survey unavailable (dry harness): legacy path still runs
             pass
+
+    def require_provider_coverage() -> None:
+        # Every path that begins (or a selected op that resumes) a managed
+        # retirement shares one membership proof for the owned provider.
+        if lifecycle.replacement_provider is not None:
+            _require_replacement_provider_coverage(
+                client, bridge, surface, force, recipe, lifecycle.replacement_provider, emit,
+                reserved_plan=_submitted_bootstrap_plan(lifecycle),
+            )
+
     if lifecycle is not None:
         assert ledger is not None
+        if retiring and retirement_selected:
+            # Selected resume: hold the persisted teardown and its release
+            # until the replacement can serve the network it supplies.
+            require_provider_coverage()
         if lifecycle.lifecycle_state == "retiring" and lifecycle.starter_geometry is not None:
             # Resume the persisted teardown: a partly removed stack is no
             # longer recognizable by the live survey.
@@ -3351,6 +3404,7 @@ def _retire_standing_bootstrap_cells(
                     )
                     consume_wait(f"measured_{recipe}_replacement_output")
                     return 0
+                require_provider_coverage()
             retained = retire_direct_smelter_plan(
                 recipe, ore, starter.drill_position, starter.output_direction,
                 pole_side=starter.pole_side,
@@ -3810,36 +3864,9 @@ def _build_initial_plate_smelter(
         variant="basic",
         vertical_mirror=getattr(extraction, "smelter_vertical_mirror", False),
     )
-    config = active_session_config()
-    if (
-        config is not None
-        and getattr(config, "require_provider_logistic_before_retire", False)
-        and hasattr(client, "command")
-    ):
-        try:
-            covered = live_base.logistic_networks_covering(
-                client, surface, force, [provider],
-            )
-        except (live_base.TelemetryError, RconError):
-            covered = (None,)
-        if not covered or covered[0] is None:
-            ensure_logistic_coverage(
-                client, bridge, surface, force, [provider], emit,
-                reserved_tiles=planned_footprint_tiles(plan),
-            )
-            try:
-                covered = live_base.logistic_networks_covering(
-                    client, surface, force, [provider],
-                )
-            except (live_base.TelemetryError, RconError):
-                covered = (None,)
-            if not covered or covered[0] is None:
-                raise ProductionPrerequisiteDeferred(
-                    f"{recipe} replacement provider at {provider} awaits logistic coverage before starter retirement",
-                    code="refinery_provider_coverage_wait",
-                    state="coverage_wait",
-                    details={"recipe": recipe, "provider": list(provider)},
-                )
+    _require_replacement_provider_coverage(
+        client, bridge, surface, force, recipe, provider, emit, reserved_plan=plan,
+    )
     _retire_standing_bootstrap_cells(
         client, bridge, surface, force, recipe, extraction.ore,
         ore_output, emit,

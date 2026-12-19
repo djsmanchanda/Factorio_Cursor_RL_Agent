@@ -143,3 +143,140 @@ def test_wave3_safety_variant_jsons():
         assert data["catalog"] == base["catalog"]
         assert flag not in base["settings"]
         assert data["settings"] == {**base["settings"], flag: True}
+
+
+class _RetireBoundary(Exception):
+    pass
+
+
+def _selected_retirement_world(monkeypatch, *, lifecycle_state="provisioning", networks=((None,),)):
+    """A selected Laya retirement of a delivered iron replacement with scripted provider reads."""
+    from unittest.mock import Mock
+    from orchestrator.bootstrap_district import BootstrapDistrictState, REQUIRED_RESERVATION_ROLES
+
+    provider = (4.5, -52.5)
+    geometry = {"drill_position": [-20.0, -20.0], "output_direction": "east", "pole_side": 1}
+    state = BootstrapDistrictState(
+        episode_id="ep-1", surface="nauvis", force="player", bootstrap_profile="standard",
+        recipe="iron-plate", ore="iron-ore", district_id="d-iron", lifecycle_state=lifecycle_state,
+        pioneer_actions=({"action_type": "place_entity", "entity": "electric-mining-drill",
+                          "position": {"x": -20.0, "y": -20.0}},),
+        reservations={role: ((0, 0),) for role in REQUIRED_RESERVATION_ROLES},
+        replacement_submitted=True,
+        replacement_actions=({"action_type": "place_entity", "entity": "electric-furnace",
+                              "position": {"x": 2.5, "y": 2.5}},),
+        replacement_origin=(0.0, 0.0), replacement_furnaces=6, replacement_provider=provider,
+        transport_source=(-10.5, -10.5),
+        transport_actions=({"action_type": "place_entity", "entity": "transport-belt",
+                            "position": {"x": -10.5, "y": -10.5}, "direction": "east"},),
+        measured_output_count=550,
+        starter_geometry=geometry if lifecycle_state == "retiring" else None,
+    )
+    ledger = Mock()
+    ledger.load.return_value = state
+    ledger.mark_validating.side_effect = _RetireBoundary("retire")
+    ledger.mark_retiring.side_effect = _RetireBoundary("retire")
+    reads, requests, finished = [], [], []
+    scripted = list(networks)
+
+    def read(client, surface, force, positions):
+        assert list(positions) == [provider]
+        reads.append(tuple(positions))
+        return scripted.pop(0) if len(scripted) > 1 else scripted[0]
+
+    def request(client, bridge, surface, force, positions, emit, *, reserved_tiles=None):
+        requests.append((list(positions), reserved_tiles))
+        return True
+
+    monkeypatch.setattr(ab, "_BOOTSTRAP_DISTRICT_LEDGER", ledger)
+    monkeypatch.setattr(ab, "refinery_interfaces", lambda *a, **k: SimpleNamespace(provider=provider, power_anchor=(0.5, 0.5)))
+    monkeypatch.setattr(ab, "_ensure_power_anchor_on_generated_network", lambda *a, **k: None)
+    monkeypatch.setattr(ab, "_measured_bootstrap_replacement_output", lambda *a, **k: 550)
+    monkeypatch.setattr(ab, "retire_direct_smelter_plan", lambda *a, **k: {"retained": []})
+    monkeypatch.setattr(ab, "ensure_logistic_coverage", request)
+    monkeypatch.setattr(ab, "_finish_direct_starter_retirement", lambda *a, **k: finished.append("teardown") or 1)
+    monkeypatch.setattr(ab.live_base, "chest_contents", lambda *a, **k: {"iron-plate": 1})
+    monkeypatch.setattr(ab.live_base, "direct_plate_starter", lambda *a, **k: ab.live_base.DirectPlateStarter((-20.0, -20.0), "east", 1))
+    monkeypatch.setattr(ab.live_base, "logistic_networks_covering", read)
+    monkeypatch.setattr(ab.live_base, "bootstrap_cell_origins", lambda *a, **k: [])
+    client = SimpleNamespace(command=lambda *_: pytest.fail("unexpected RCON command"))
+    bridge = SimpleNamespace(operation_invocations=object())
+    return SimpleNamespace(state=state, ledger=ledger, provider=provider, client=client, bridge=bridge,
+                           reads=reads, requests=requests, finished=finished)
+
+
+@pytest.mark.parametrize("networks, outcome", [
+    (((None,),), "refinery_provider_coverage_wait"),
+    (((None,), ("2",)), "retire"),
+    ((("2",),), "retire"),
+])
+def test_selected_first_output_retirement_requires_provider_membership(monkeypatch, networks, outcome):
+    # Project the uncovered terminal provider onto the W5 spendable 206152 d493
+    # first-output shortcut. Membership was not measured during d493.
+    world = _selected_retirement_world(monkeypatch, networks=networks)
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
+        try:
+            ab._reconcile_submitted_bootstrap_replacement(
+                world.client, world.bridge, "nauvis", "player", world.state, lambda _: None,
+                retirement_selected=True,
+            )
+            result = "returned"
+        except _RetireBoundary as error:
+            result = str(error)
+        except ab.ProductionPrerequisiteDeferred as error:
+            result = error.code
+            assert error.state == "coverage_wait"
+            assert error.details == {"recipe": "iron-plate", "provider": list(world.provider)}
+    assert result == outcome
+    if networks[0] == ("2",):
+        assert world.requests == [] and len(world.reads) == 1
+    else:
+        # One request with the owned replacement footprint reserved, then a fresh read.
+        assert [positions for positions, _ in world.requests] == [[world.provider]]
+        assert (2, 2) in world.requests[0][1] and len(world.reads) == 2
+    if outcome != "retire":
+        assert not world.ledger.mark_validating.called and not world.ledger.mark_retiring.called
+
+
+def test_unselected_operation_does_not_request_retirement_coverage(monkeypatch):
+    world = _selected_retirement_world(monkeypatch)
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
+        assert ab._retire_standing_bootstrap_cells(
+            world.client, world.bridge, "nauvis", "player", "iron-plate", "iron-ore", (-10.5, -10.5),
+            lambda _: None,
+        ) == 0
+    assert world.reads == world.requests == [] and not world.ledger.mark_retiring.called
+
+
+def test_flag_off_retirement_reads_no_provider_membership(monkeypatch):
+    world = _selected_retirement_world(monkeypatch)
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=False)):
+        with pytest.raises(_RetireBoundary):
+            ab._retire_standing_bootstrap_cells(
+                world.client, world.bridge, "nauvis", "player", "iron-plate", "iron-ore", (-10.5, -10.5),
+                lambda _: None, retirement_selected=True,
+            )
+    assert world.reads == world.requests == []
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_selected_resume_holds_retiring_teardown_until_provider_membership(monkeypatch, selected):
+    # Replay the W5 d505 selected resume with an uncovered provider.
+    world = _selected_retirement_world(monkeypatch, lifecycle_state="retiring")
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
+        if selected:
+            with pytest.raises(ab.ProductionPrerequisiteDeferred) as error:
+                ab._retire_standing_bootstrap_cells(
+                    world.client, world.bridge, "nauvis", "player", "iron-plate", "iron-ore", (-10.5, -10.5),
+                    lambda _: None, retirement_selected=True,
+                )
+            assert error.value.code == "refinery_provider_coverage_wait"
+            assert world.finished == [] and len(world.requests) == 1
+        else:
+            # Other operations keep resuming the persisted teardown unchanged.
+            ab._retire_standing_bootstrap_cells(
+                world.client, world.bridge, "nauvis", "player", "iron-plate", "iron-ore", (-10.5, -10.5),
+                lambda _: None,
+            )
+            assert world.finished == ["teardown"] and world.reads == world.requests == []
+    assert not world.ledger.mark_retiring.called and not world.ledger.mark_released.called
