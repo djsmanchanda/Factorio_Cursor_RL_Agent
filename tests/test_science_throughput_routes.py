@@ -26,6 +26,16 @@ def test_each_variant_is_one_factor(lever):
         replace(control, **{key: True}), policy, runtime)
 
 
+def test_purple_focus_only_changes_the_trunk_search_setting():
+    docs = Path("docs/rl/laya_variants")
+    control, policy, runtime = apply(load_variant(docs / "ops-purple-w7-trunk.json"))
+    assert control.ops_science_fluid_trunk and not control.ops_science_route_focus
+    treatment, *rest = apply(load_variant(docs / "ops-purple-w8-focus.json"))
+    assert Path(treatment.catalog).read_bytes() == Path(control.catalog).read_bytes()
+    assert treatment == replace(control, catalog=treatment.catalog, ops_science_route_focus=True)
+    assert rest == [policy, runtime]
+
+
 def test_scale_operation_reopens_exact_first_search(tmp_path, monkeypatch):
     from tests.test_laya_async_invocations import check_route_capture
 
