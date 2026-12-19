@@ -2121,3 +2121,13 @@ The matched mall source trial started at 22:09:50 IST on Miniship.
 Four of eight eligible starts verified so far. The remaining two seed
 pairs are queued under normal admission. Leave the frozen runners alone.
 The unit cutoff is 01:30 IST on 2026-12-20.
+
+## 2026-12-19 22:43 IST — Check both belt approach tiles before refinery siting
+
+Two Wave 13 jobs spent 814 seconds on 165 approaches blocked by one
+substation. On a private terminal copy the original choice failed again.
+The new planner chose a mirrored six-furnace site and routed 82 belt
+actions clear of the mine, block and observed obstacles. No dispatch or
+flow verified. Both trees passed 80 focused tests each. Fast tests passed
+939 on design and 938 on the isolated port, with one and two skips.
+Test in a fresh frozen runner. No restart, mod change or adoption.
