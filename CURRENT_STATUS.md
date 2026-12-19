@@ -2036,3 +2036,13 @@ control (3dd01806) with its isolated pumpjack readback fix (7e7cf7bc).
 The exact candidate tree passed 17 focused tests and the fast gate
 (938 passed, 2 skipped). All four starts had zero pack counters. No
 production deployment or adoption. Monitor the frozen cohort to release.
+
+## 2026-12-19 20:08 IST — Optional second furnace on shared science feeds
+
+Added a default-off extension for an existing verified smelter and branch.
+In an isolated copy of Wave 7 control 206152, bots built nine ghosts and
+the second furnace finished 52 crafts in 24,000 ticks. Both routes stayed
+verified in all 41 samples. Design passed 150 focused and 939 fast tests
+(one skipped). The Wave 7 pump descendant passed 90 focused and 938 fast
+tests (two skipped). This needs a new frozen comparison after Wave 11.
+No active runner or mod changed. No adoption.

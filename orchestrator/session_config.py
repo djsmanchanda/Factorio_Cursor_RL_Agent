@@ -132,6 +132,7 @@ class OperationSessionConfig:
     # steel reuse then re-admits its full booking first.
     steel_port_uncommitted_release: bool = False
     science_smelter_draw: bool = False
+    science_smelter_extension: bool = False
     # Science smelter bank lever; its behavior lands separately. Default off.
     science_smelter_bank: bool = False
     # Limit storage at the owned plate provider once an installed trunk can feed consumers.

@@ -407,7 +407,7 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
     occupied, pipe_tiles, layouts = set(), set(), []
     pending_replacements, power_reservations = [], []
     try:
-        branches = []
+        branches, extensions = [], []
         for key, record in data['sources'].items():
             m = record['manifest']
             if m.get('foundation') is True:
@@ -423,7 +423,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 branches.append((key, record))
                 continue
             item, consumer, point, direction = m['item'], m['consumer'], m['centre'], m['direction']
-            allowed_keys = {'manifest', 'sha256', 'dispatch_started', *({'replacements', 'power_preflight'} if item in ORES else ())}
+            allowed_keys = {'manifest', 'sha256', 'dispatch_started', *({'replacements', 'power_preflight'} if item in ORES else ()),
+                            *({'extension'} if SMELTING.get(item) in SMELTING else ())}
             if (set(record) - allowed_keys
                     or type(record.get('dispatch_started', True)) is not bool
                     or record['sha256'] != _source_sha(m, record.get('power_preflight'))):
@@ -455,6 +456,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             layouts.append((m, pipes, own_pipes))
             if 'power_preflight' in record:
                 power_reservations.append((m, record['power_preflight']))
+            if 'extension' in record:
+                extensions.append((key, record))
             if 'replacements' in record:
                 if record.get('dispatch_started') is False:
                     raise ValueError('Unsubmitted science feedstock cannot hold replacements')
@@ -464,6 +467,9 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 pending_replacements.append((item, m, reps))
         for key, record in branches:
             _validate_branch_record(data['sources'], key, record, occupied)
+        for key, record in extensions:
+            from orchestrator.science_smelter_extension import validate_record
+            validate_record(data['sources'], key, record, occupied)
         for item, m, reps in pending_replacements:
             apron = {_tile(p) for p in _outlet_apron(m)}
             for rep in reps:
@@ -1536,6 +1542,10 @@ def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), incl
             for a in rep['plan']['phases'][0]['actions']:
                 for tile in entity_footprint_tiles(a):
                     reserved[tile] = a['entity']
+        if source_key != exclude_key and 'extension' in src:
+            from orchestrator.science_smelter_extension import tiles as extension_tiles
+            for tile in extension_tiles(src):
+                reserved.setdefault(tile, 'smelter_extension')
         if source_key != exclude_key:
             for tile in _bank_lane_ends(src['manifest']):
                 reserved.setdefault(tile, 'bank_clearance')
@@ -1871,6 +1881,13 @@ for i,a in ipairs(q.cell) do
       local want=lane_edge(lane.input)
       if not want then return end
       if #input~=1 or input[1]~=want then rcon.print('disconnected bank lane') return end
+    elseif q.owned_return and pid(a.position)==pid(q.owned_return.outlet) then
+      --[[Only the recorded extension's own return belt, at its exact tile and heading, may side-load the outlet.]]
+      local ret=at(q.owned_return.pos,'transport-belt')
+      if #input>1 or (#input==1 and (not ret or input[1]~=ret
+          or ret.direction~=defines.direction[q.owned_return.direction])) then
+        rcon.print('foreign belt feed') return
+      end
     elseif #input>0 then rcon.print('foreign belt feed') return end
     if lane and lane.check_output then
       local outs=e.belt_neighbours.outputs
@@ -2086,6 +2103,10 @@ def installed_feedstock_counts(session, high_water):
             if rep.get('dispatch_started') is not False:
                 plans.append((('science_feedstock', source, rep['sha256']),
                               rep['plan']['phases'][0]['actions']))
+        extension = record.get('extension')
+        if extension and extension.get('dispatch_started') is True:
+            plans.append((('science_feedstock', source, extension['sha256']),
+                          extension['manifest']['plan']['phases'][0]['actions']))
     counts = {}
     for key, actions in plans:
         if high_water.get(key, -1) >= len(actions):
@@ -2144,7 +2165,7 @@ def _bank_readback(m):
     return cell, centres, {'lanes': lanes, 'machines': centres, 'outlet': out[0]}
 
 
-def _observe(client, m, parents, *, replacements=(), construction_states=None):
+def _observe(client, m, parents, *, replacements=(), construction_states=None, owned_return=None):
     item, direction, centre = m['item'], m['direction'], m['centre']
     endpoint = m['endpoint']
     bank = _bank_readback(m)
@@ -2195,6 +2216,7 @@ def _observe(client, m, parents, *, replacements=(), construction_states=None):
          'transfers': transfers, 'inputs': {i: p['endpoint'] for i, p in parents.items()},
          'area': area, 'areas': areas,
          **({'replacements': reps_payload} if reps_payload else {}),
+         **({'owned_return': owned_return} if owned_return else {}),
          **({'bank': bank_facts} if bank_facts else {})}
     return _query(client, 'q', q, _OBSERVE)
 
@@ -2302,7 +2324,8 @@ def _plan_branch(client, bridge, data, key, item, consumer, smelting=None):
     return None
 
 
-def _walk_branch(client, bridge, data, key, record, near, emit, *, build, path, checked, shared, failure):
+def _walk_branch(client, bridge, data, key, record, near, emit, *, build, path, checked, shared, failure,
+                 demand_rate=None):
     m = record['manifest']
     item, consumer = m['item'], m['consumer']
     parent = _walk(client, bridge, data, m['branch_of'], near, emit, build=build, path=path,
@@ -2331,8 +2354,22 @@ def _walk_branch(client, bridge, data, key, record, near, emit, *, build, path, 
         owner = f'science_source_{item}_{record["sha256"][:12]}'
         if ledger is not None and ledger.project_is_active(owner):
             ledger.complete(owner)
+        config = active_session_config()
+        if getattr(config, 'science_smelter_extension', False) is True:
+            # Opt-in late growth: both the source and this branch verified on earlier dispatches.
+            from orchestrator.science_smelter_extension import advance
+            advance(client, bridge, data, path, m['branch_of'], key, demand_rate, emit)
     checked[key] = m
     return m
+
+
+def _owned_return(record):
+    # Readback kwargs: empty unless a dispatched smelter extension returns product into this outlet.
+    if record is None or 'extension' not in record:
+        return {}
+    from orchestrator.science_smelter_extension import owned_return
+    fact = owned_return(record)
+    return {'owned_return': fact} if fact else {}
 
 
 def _check_petroleum_tap(client, manifest, parents, actions):
@@ -2645,7 +2682,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             _atomic_write(path, data)
     if record is not None and _is_branch(record['manifest']):
         return _walk_branch(client, bridge, data, key, record, near, emit, build=build, path=path,
-                            checked=checked, shared=shared, failure=failure)
+                            checked=checked, shared=shared, failure=failure, demand_rate=demand_rate)
     parents = {}
     for ingredient in _inputs(item):
         k = _dependency_key(item, consumer, ingredient)
@@ -2740,13 +2777,13 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
     elif dispatched_reps:
         result = _observe(client, m, parents, replacements=dispatched_reps)
     else:
-        result = 'hardware' if unsubmitted else _observe(client, m, parents)
+        result = 'hardware' if unsubmitted else _observe(client, m, parents, **_owned_return(record))
     construction_states = None
     if build and result == 'incomplete pipe route':
         # Bots can finish the route between observation and reconciliation.
         # Use the same fresh survey to verify it and to decide what still needs work.
         construction_states = _states(client, m['plan']['phases'][0]['actions'])
-        result = _observe(client, m, parents, construction_states=construction_states)
+        result = _observe(client, m, parents, construction_states=construction_states, **_owned_return(record))
     if result == 'verified' and poles and not reps:
         if any(state != 'installed' for state in _states(client, poles).values()):
             result = 'hardware'
