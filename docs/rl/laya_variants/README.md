@@ -1066,7 +1066,10 @@ science and native MP4 completion under equal budgets, not the option count.
   intermediates (`inserter`, `electronic-circuit`, `iron-stick`, `pipe`,
   `copper-cable`, `iron-gear-wheel`) and recursively across all plate-trunk
   ports, fixing the 12×–18× over-booking that triggered false `needs_extend`
-  refusals on 6-furnace iron and copper refineries.
+  refusals on 6-furnace iron and copper refineries. Shared belt admission
+  uses the same bounded draw, retaining higher prior bookings, other
+  consumers and the provider allowance. Without a bound, the whole-machine
+  limit still applies.
   `ops_parallel_science_packs` opens green, blue, and purple pack operations in
   parallel once `automation-science-pack` is commissioned, removing the
   sequential pack lockout when green stalls or before phase `S1`.
