@@ -1145,6 +1145,10 @@ def find_clear_areas(
                 if _box_tiles(
                     reserved_box, reserved_box_max, margin=1,
                 ) & reserved_region:
+                    # Strict site searches exclude even small patches in the
+                    # clearance apron, so no per-candidate probe is necessary.
+                    if avoid_all_resources:
+                        continue
                     cache_key = (reserved_box, reserved_box_max)
                     reserved = reservation_cache.get(cache_key)
                     if reserved is None:
