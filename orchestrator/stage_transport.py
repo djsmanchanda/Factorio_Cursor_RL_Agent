@@ -814,13 +814,18 @@ def _route_belt_actions(
             blocked_tiles=blocked, max_route_tiles=max_belt_route_tiles,
             destination_direction=destination_belt_direction,
         )
-    return bridge_chest_to_chest(
+    actions = bridge_chest_to_chest(
         source_position, feed_position,
         exit_direction=exit_direction, entry_direction=entry_direction,
         belt_type=tier, inserter_type=_DEFAULT_INSERTER,
         blocked_tiles=blocked, max_route_tiles=max_belt_route_tiles,
         detour_check=_chest_detour_check(client, surface, route_source, feed_position),
     )
+    # A shared mall source chest holds many items; only the routed ingredient
+    # may be loaded onto this belt. The first action is the loading inserter.
+    if actions and actions[0].get("entity", "").endswith("inserter"):
+        actions[0]["inserter_filter"] = ingredient
+    return actions
 
 
 def _chest_detour_check(client, surface, route_source, feed_position):
