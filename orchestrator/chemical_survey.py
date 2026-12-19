@@ -13,9 +13,10 @@ from tools.rcon_client import RconClient
 def petroleum_pipes(
     client: RconClient, surface: str, force: str,
     refineries: Sequence[Point], headers: Sequence[Point],
-    minimum: Point, maximum: Point,
+    minimum: Point, maximum: Point, *, unmarked_taps: bool = False,
 ) -> tuple[set[tuple[int, int]], set[tuple[int, int]], set[tuple[int, int]]]:
     """Find same-force plain pipes on a header joined to a standing refinery output."""
+    ready = " and not e.to_be_deconstructed()" if unmarked_taps else ""
     lua = (
         f"local s=game.surfaces[{json.dumps(surface)}];local f=game.forces[{json.dumps(force)}];"
         "local out={taps={},network={},gas={}};if not s or not f then rcon.print(helpers.table_to_json(out));return end;"
@@ -48,7 +49,7 @@ def petroleum_pipes(
         "local point={math.floor(e.position.x),math.floor(e.position.y)};"
         "if same or fluid=='petroleum-gas' or filter=='petroleum-gas' then out.gas[#out.gas+1]=point end;"
         "if same then out.network[#out.network+1]=point end;"
-        "if same and e.force==f and e.name=='pipe' and pure(fluid,filter) then out.taps[#out.taps+1]=point end;"
+        f"if same and e.force==f and e.name=='pipe' and pure(fluid,filter){ready} then out.taps[#out.taps+1]=point end;"
         "end;rcon.print(helpers.table_to_json(out))"
     )
     reply = json.loads(_sc(client, lua))

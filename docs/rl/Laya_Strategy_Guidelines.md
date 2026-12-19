@@ -235,6 +235,18 @@ inserter beside the source outlet lifts onto the consumer's own belt, leaving
 the parent's straight outlet to its first consumer. An ore drill keeps one free
 side for depletion repair. With no legal tap, a fresh source is sited as before.
 
+The [shared science gas trunk](laya_variants/ops-purple-w7-trunk.json)
+experiment lets dedicated chemical plants share their episode's physical
+petroleum line. A new line may use up to one routing search margin of
+extra pipes to stay within existing construction coverage. A later plant
+can site near a working branch and draw from a reachable plain pipe.
+The tap must belong to the recorded route and the refinery's current
+unmarked, same-force gas pipes. The planner rechecks segment membership
+and span before submission. The original refinery remains the source
+for physical readback. Each order still needs full funding, coverage,
+power, and a verified first craft. Track pipe bills and uncovered
+placements separately from blue production and research consumption.
+
 ## Mall utilization experiments
 
 The [October 23 candidates](Laya_Mall_Utilization_2026-10-23.md) expose selected

@@ -353,6 +353,7 @@ class DeterministicSession:
     power_bridge_finish_enabled = False
     batch_intermediate_demand_enabled = False
     chemical_source_power_enabled = False
+    science_fluid_trunk_enabled = False
     science_route_focus_enabled = False
     science_repair_budget_enabled = False
     science_belt_budget_enabled = False

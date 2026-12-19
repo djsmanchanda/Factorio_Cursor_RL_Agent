@@ -3045,6 +3045,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.power_bridge_finish_enabled = settings.ops_power_bridge_finish and session.power_bridge_projection_enabled
     session.batch_intermediate_demand_enabled = settings.ops_batch_intermediate_demand
     session.chemical_source_power_enabled = settings.ops_chemical_source_power
+    session.science_fluid_trunk_enabled = settings.ops_science_fluid_trunk
     session.science_route_focus_enabled = settings.ops_science_route_focus
     session.science_repair_budget_enabled = settings.ops_science_repair_budget
     session.science_belt_budget_enabled = settings.ops_science_belt_budget
@@ -3179,6 +3180,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_power_shortfall_unlocks_power_district", settings.ops_power_shortfall_unlocks_power_district),
             ("ops_batch_intermediate_demand", settings.ops_batch_intermediate_demand),
             ("ops_chemical_source_power", settings.ops_chemical_source_power),
+            ("ops_science_fluid_trunk", settings.ops_science_fluid_trunk),
             ("ops_science_route_focus", settings.ops_science_route_focus),
             ("ops_science_repair_budget", settings.ops_science_repair_budget),
             ("ops_science_rate_frontier", settings.ops_science_rate_frontier),
