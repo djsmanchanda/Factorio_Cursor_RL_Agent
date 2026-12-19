@@ -162,15 +162,18 @@ def _verify_row(state, row):
         surface = entry.get("surface_gap", False)
         tunnel = entry.get("outlet_tunnel")
         # A fresh entrance occupies the tip itself. Legacy gaps can include a surface step.
-        span = UNDERGROUND_REACH[row["belt_type"]] + (0 if fresh else 1)
+        reach = UNDERGROUND_REACH[row["belt_type"]]
+        span = reach + (0 if fresh else 1)
         if (not isinstance(consumer, str) or not consumer or
                 type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0 or
                 type(gap) is not int or type(relay) is not int or type(surface) is not bool or
                 (surface and (head_ug or fresh or relay or not 1 <= gap <= _MAX_SURFACE_GAP)) or
                 (not surface and gap != 0 and not relay and not 2 <= gap <= span) or
-                (relay and not (2 <= relay - 1 <= span and 2 <= gap - relay - 1 <= span)) or
+                (relay and fresh and not (2 <= relay - 1 <= span and 2 <= gap - relay - 1 <= span)) or
+                # A standing-head relay enters one tile past the head; both spans stay within true reach.
+                (relay and not head_ug and not (2 <= relay - 1 <= reach and 2 <= gap - relay - 2 <= reach)) or
                 type(head_ug) is not bool or (head_ug and gap == 0) or
-                type(fresh) is not bool or (fresh and not head_ug) or (relay and not fresh) or
+                type(fresh) is not bool or (fresh and not head_ug) or (relay and head_ug != fresh) or
                 (tunnel is not None and (type(tunnel) is not int
                                          or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
                 {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
@@ -487,8 +490,65 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
                     return {**port, "rate": previous["rate"]}
         if head_ready:
             port = _bypass_surface_approach(client, row, head, blocked, occupancy)
+            if port is None and (x, y) not in reserved:
+                port = _bypass_standing_relay(client, surface, force, row, head, reach, reserved)
             if port is not None:
                 return {**port, "rate": previous["rate"]}
+    return None
+
+
+def _bypass_standing_relay(client, surface, force, row, head, reach, reserved):
+    """Last choice: two short tunnels from the tile past the standing head, which stays untouched.
+
+    For consecutive crossings that exceed one tunnel and every surface step (W12 s206151: the last iron
+    branch past a standing head). Spans are ``head_relay - 1`` and ``trunk_gap - head_relay - 2``.
+    """
+    from orchestrator.science_feedstocks import _placeable
+
+    belt = row["belt_type"]
+    span = min(reach, UNDERGROUND_REACH[belt])
+    heading = row["priority_trunk"][2]
+    dx, dy = DIRECTION_VECTORS[heading]
+    x, y = map(math.floor, head)
+    entrance = (x + dx, y + dy)
+    ports = [next_shared_consumer_port(row, trunk_gap=gap, head_relay=relay)
+             for gap in range(7, 2 * span + 4) for relay in range(3, gap - 3)
+             if relay - 1 <= span and 2 <= gap - relay - 2 <= span]
+    aprons = [_branch_apron(row, port) for port in ports]
+    tiles = set().union(*aprons) | {(x, y)}
+    # A neighboring endpoint within reach can have its current peer another full span away.
+    margin = 2 * reach
+    occupancy = live_base.transport_occupancy_snapshot(
+        client, surface, (min(t[0] for t in tiles) - margin, min(t[1] for t in tiles) - margin),
+        (max(t[0] for t in tiles) + margin + 1, max(t[1] for t in tiles) + margin + 1),
+    ).occupancy
+    # Only the standing head may discharge into the first entrance; no packet tile may already hold hardware.
+    occupied = {tile for o in occupancy.occupants for tile in o.tiles}
+    blocked = reserved | occupied
+    blocked.update(tile for tile, way in belt_discharges(occupancy.occupants) if (tile, way) != (entrance, heading))
+    inlets = {tile for o in occupancy.occupants if (o.name or "").endswith(_BELT_INLETS) for tile in o.tiles}
+    for port, apron in zip(ports, aprons, strict=True):
+        placements = shared_consumer_placements(row, port)
+        if tuple(map(math.floor, _position(placements[4]))) != entrance or blocked & apron:
+            continue
+        # Spend two underground pairs only for two real crossings. A blocked
+        # outlet or a reservation alone does not justify tunnelling a clear lane.
+        relay = port["head_relay"]
+        spans = (range(2, relay), range(relay + 3, port["trunk_gap"]))
+        if not all(any((x + i * dx, y + i * dy) in occupied for i in offsets) for offsets in spans):
+            continue
+        own = {tile for a in placements for tile in entity_footprint_tiles(a)}
+        # No surface placement may side-load a foreign line; tunnel entrances discharge underground.
+        outgoing = {(tx + adx, ty + ady) for a in placements if a.get("underground_type") != "input"
+                    for adx, ady in (DIRECTION_VECTORS[a["direction"]],)
+                    for tx, ty in entity_footprint_tiles(a)} - own
+        ends = [UndergroundEndpoint(tuple(map(math.floor, _position(a))), a["entity"], a["direction"],
+                                    a["underground_type"]) for a in placements[4:] if a.get("underground_type")]
+        pairs = {ends[0].tile: ends[1].tile, ends[2].tile: ends[3].tile}
+        if (not outgoing & inlets
+                and not occupancy.underground_pairing_conflicts(tuple(ends), pairs, reach=reach)
+                and _placeable(client, placements)):
+            return port
     return None
 
 

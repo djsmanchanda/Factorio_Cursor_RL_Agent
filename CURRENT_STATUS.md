@@ -2097,3 +2097,13 @@ replaying a past loan on a site 206152 copy led to 11 extra pole crafts
 versus zero over 18,000 ticks. Autonomous funding remains unverified.
 Design passed 873 focused and 939 fast (one skip), the site descendant
 831 and 938 (two skips). Use a new frozen runner. Wave 12 is untouched.
+
+## 2026-12-19 21:50 IST — Standing iron trunk crossings
+
+Wave 12 control 206151 hit a pipe feed while extending its iron belt.
+The planner can now use two short tunnels when both span real obstacles
+and earlier routes fail. On a released copy, bots built all nine pieces
+by +900 ticks and iron arrived by +1,260. Existing belts stayed in place.
+Design passed 102 focused and 939 fast tests (one skip), the isolated
+site port 88 and 938 (two skips). Use a new frozen runner to test this
+in fresh C0. No mod change, deployment or campaign restart.
