@@ -6162,8 +6162,14 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     )
     path = ledger.path.with_suffix(".steel-seed.json")
     science_aprons = owned_outlet_apron_tiles(bridge, surface, force)
-    reserved = (_steel_seed_reserved_tiles(science_aprons, state) if independent_only
-                else set().union(science_aprons, *getattr(state, "reservations", {}).values()))
+    # Bots can clear a pioneer tile before the district confirms retirement.
+    # Reusing it early can block teardown or make a new entity look like the old one.
+    protect_pending_iron = independent_only or lifecycle == "retiring"
+    reserved = (
+        _steel_seed_reserved_tiles(science_aprons, state)
+        if protect_pending_iron
+        else set().union(science_aprons, *(getattr(state, "reservations", None) or {}).values())
+    )
     reused = path.exists()
     if reused:
         plan = json.loads(path.read_text())
@@ -6234,7 +6240,8 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
         if plan is None:
             fallback = {"status": "no_plate_starter_site", "reference_point": list(reference_point)}
             plan = _mined_steel_seed_candidate(
-                client, surface, force, reference_point, fallback=fallback, reserved_tiles=science_aprons,
+                client, surface, force, reference_point, fallback=fallback,
+                reserved_tiles=reserved if protect_pending_iron else science_aprons,
             )
             if plan is None:
                 raise ProductionPrerequisiteDeferred(
@@ -6253,7 +6260,7 @@ def _build_compact_steel_seed(client, bridge, surface, force, provider, referenc
     if reused and belt_allowed:
         _recover_steel_seed_source(client, bridge, surface, force, path, plan, provider, state, emit)
     _record_steel_seed_health(client, surface, force, path, plan, "before_submit", reused=reused)
-    coverage_reserved = planned_footprint_tiles(plan) | (reserved if independent_only else science_aprons)
+    coverage_reserved = planned_footprint_tiles(plan) | (reserved if protect_pending_iron else science_aprons)
     _submit(client, bridge, surface, plan, steel_project, emit,
             stage_coverage=lambda: _ensure_plan_construction_coverage(
                 client, bridge, surface, force, plan, emit,

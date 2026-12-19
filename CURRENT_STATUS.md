@@ -2019,3 +2019,12 @@ the original replacement faced north and disconnected. The fixed one
 faced south with both neighbors connected. A changed heading prevented
 removal. 147 focused tests and 939 fast tests passed with one known skip.
 A fresh runner is needed. No mod change or active campaign restart.
+
+## 2026-12-19 11:54 IST — Wave 10 released and retiring starter tiles protected
+
+All four wall-limited C0 jobs released with zero science or MP4.
+Anchor 206151 had 47 retirement conflicts after steel reused an iron
+starter site. New steel plans protect those tiles until release. The
+recorded 26-tile overlap deferred in replay and became eligible after
+release. 151 related tests and 939 fast tests passed, one known skip.
+Fresh runner needed. No campaign restart, deployment or adoption.
