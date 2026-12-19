@@ -132,6 +132,8 @@ class OperationSessionConfig:
     # steel reuse then re-admits its full booking first.
     steel_port_uncommitted_release: bool = False
     science_smelter_draw: bool = False
+    # Science smelter bank lever; its behavior lands separately. Default off.
+    science_smelter_bank: bool = False
     network_aware_construction_funding: bool = False
     # An active standing-cell project whose hardware kit is unfundable seeds a bounded finite batch
     # from spendable inputs on an existing half; with every half lent, one zero-progress loan whose

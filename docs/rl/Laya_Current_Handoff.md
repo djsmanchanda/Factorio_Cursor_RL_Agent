@@ -2,6 +2,39 @@
 
 # Laya current evidence index
 
+## 2026-12-19 09:40 IST — Wave 7 closed on Miniship
+
+All four fresh C0 jobs at `3dd01806` stalled and released. The local
+receipt reconciled 3,936 decisions and 152 purple choices. Each job
+had one lab. Pack order is red, green, blue, purple.
+
+| Job | Proxy | Strict earned | Strict held | Native production | Lab inventory |
+|---|---|---|---|---|---|
+| Control 206152 | S1 | C1 C2 C3 C4 C6a C6 | C0 C3 C4 C5 C6a C6 | 136/709/22/45 | 4/4/0/4 |
+| Trunk 206152 | S1 | C2 C3 C4 | C0 C2 C3 C4 C5 | 88/16/0/0 | 0/0/0/0 |
+| Trunk 206151 | C3 | C2 C4 C6a C6 | C0 C2 C4 C6a C6 | 83/0/0/0 | 4/0/0/0 |
+| Control 206151 | C3 | C1 C4 C6a C6 | C0 C4 C6a C6 | 74/56/0/0 | 4/4/0/0 |
+
+At 494,865 common elapsed ticks only trunk 206152 had made science
+(83 red and 16 green). Neither trunk job reached a sulfur tap. The
+last blockers were a mall gate on a science assembler in trunk 206152,
+an excessive cable capacity estimate in trunk 206151 and occupied
+steel sites in control 206151.
+
+Control 206152 first showed purple at +1,134,724 ticks (3,621.5 wall
+seconds), then purple at the lab 29 seconds later. Blue appeared at
+4,128.5 seconds. After funding the fourth lane, the last three lab
+attempts refused an empty crude segment. A separate inserter order
+kept counting a belt-only producer toward its own construction bill.
+All consumption, research units and strict C7–C9 remained zero.
+
+On a private copy the engine reported a working pump with an empty
+segment on 2,641 of 3,600 ticks. The corrected check verified the
+active target and extraction progress on each. In a scripted projection
+bots built all 250 missing belts from stock. The lab used six of each
+pack after 18,000 ticks versus zero in the passive copy, and 17 after
+30,000. This establishes feasibility only. No adoption.
+
 ## 2026-12-19 08:29 IST — Wave 6 closed and Wave 7 started
 
 Wave 6 on Miniship ended at 08:25 IST. All four eligible jobs
