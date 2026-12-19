@@ -1959,3 +1959,11 @@ Miniship launched four C0 jobs from e8e6e5ab at 09:52:03 IST. All
 four starts passed eligibility and zero-counter checks. Only the bank
 arm enables parallel science smelting. Leave the freeze unchanged.
 Coordinator cutoff 11:49 IST, unit deadline 11:54 IST. No adoption.
+
+## 2026-12-19 10:22 IST — Parallel smelting behind a straight tunnel
+
+A fresh, opt-in bank can keep the single furnace's straight inlet tunnel.
+On private Wave 7 control 206152 copies, two furnaces completed 31 steel
+crafts in 7,200 ticks versus 16 with one. A missing exit failed readback.
+174 related and 939 fast tests passed with one known fast skip. Wave 8
+keeps its frozen code. A fresh campaign is required for autonomous evidence.
