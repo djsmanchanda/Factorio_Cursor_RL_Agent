@@ -61,7 +61,7 @@ def observe(session, item, stock_target):
         selected = ab._borrow_free_mall_cell(c, 'nauvis', 'player', item, ref,
             allowed_original_recipes=None, allow_shared_provider=False, require_stocked_original=False,
             excluded_origins={ab._loan_cell_origin(loan) for loan in loans},
-            observations=facts['candidates'])
+            observations=facts['candidates'], bridge=getattr(session, 'bridge', None))
         if selected is not None:
             recipe, position, origin, side, machine = selected
             facts['selected'] = {'original_recipe': recipe, 'position': list(position),

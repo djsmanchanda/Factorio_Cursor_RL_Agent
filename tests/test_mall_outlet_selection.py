@@ -96,7 +96,7 @@ def test_promotion_rechecks_all_four_unit_ids_before_mutation(twins, monkeypatch
     monkeypatch.setattr(ab, '_bootstrap_loan_stock', lambda *_: ({'pipe': 307}, {'pipe': 307}))
     monkeypatch.setattr(live_base, 'transferable_items', lambda *_: {'pipe': 307})
     monkeypatch.setattr(ab, '_pipe_is_temporary_batch', lambda *_: False)
-    monkeypatch.setattr(ab, '_mall_promotion_host_surplus', lambda *_: (2, 1))
+    monkeypatch.setattr(ab, '_mall_promotion_host_surplus', lambda *_, **kw: (2, 1))
     monkeypatch.setattr(ab, '_submit', lambda *_: pytest.fail('unverified promotion'))
     original = mall_outlet.observe_outlets
     def changed(c, s, f, requests):

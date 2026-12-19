@@ -901,7 +901,9 @@ class DeterministicSession:
     def compact_mall_retry_available(self, facts):
         """Read the same allocator used by the operation, without reserving a site."""
         try:
-            return ab.compact_mall_retry_available(self.client, SURFACE, FORCE, self.reference_point, facts)
+            return ab.compact_mall_retry_available(
+                self.client, SURFACE, FORCE, self.reference_point, facts, bridge=self.bridge,
+            )
         except (OSError, RuntimeError, ValueError, WorkStateSignal) as error:
             self.emit(f"  COMPACT MALL RETRY SURVEY: {error}")
             return False
