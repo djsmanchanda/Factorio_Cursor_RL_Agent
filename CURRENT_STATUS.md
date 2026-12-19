@@ -1742,3 +1742,13 @@ steel furnace. Native clearance passed. An isolated test of these
 placements delivered five iron plates and kept the steel line clear.
 Related tests passed 212/212. The combined gate passed 939 with one
 known skip. Use a new frozen runner after Wave 4. No deployment.
+
+## 2026-12-19 06:34 IST — Check spendable inputs before borrowing an assembler
+
+Added the default-off Wave 5 option `ops_post_ac_spendable_inputs`.
+Wave 3 funding 206152 had two direct orders that sat at zero crafts
+for 50 and 34 observations. Replaying the recorded bills with locked
+circuits protected both cells. Three and ten spendable circuits
+respectively let the orders proceed. This checks admission only.
+223 related tests and 939 fast tests passed with one known skip.
+Use a fresh runner for the comparison after Wave 4. No deployment.

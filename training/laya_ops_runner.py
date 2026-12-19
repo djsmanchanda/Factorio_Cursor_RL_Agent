@@ -3096,6 +3096,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.science_smelter_draw_enabled = settings.ops_science_smelter_draw
     session.network_aware_construction_funding_enabled = settings.ops_network_aware_construction_funding
     session.science_construction_funding_enabled = settings.ops_science_construction_funding
+    session.post_ac_spendable_inputs_enabled = settings.ops_post_ac_spendable_inputs
     session.prune_stale_same_side_loan_sections_enabled = settings.ops_prune_stale_same_side_loan_sections
     session.steel_seed_starvation_refeed_enabled = settings.ops_steel_seed_starvation_refeed
     session.steel_seed_refeed_logistic_coverage_enabled = settings.ops_steel_seed_refeed_logistic_coverage
@@ -3233,6 +3234,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_smelter_draw", settings.ops_science_smelter_draw),
             ("ops_network_aware_construction_funding", settings.ops_network_aware_construction_funding),
             ("ops_science_construction_funding", settings.ops_science_construction_funding),
+            ("ops_post_ac_spendable_inputs", settings.ops_post_ac_spendable_inputs),
             ("ops_prune_stale_same_side_loan_sections", settings.ops_prune_stale_same_side_loan_sections),
             ("ops_steel_seed_starvation_refeed", settings.ops_steel_seed_starvation_refeed),
             ("ops_steel_seed_refeed_logistic_coverage", settings.ops_steel_seed_refeed_logistic_coverage),
