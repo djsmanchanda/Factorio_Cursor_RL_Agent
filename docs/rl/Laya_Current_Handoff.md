@@ -2,6 +2,22 @@
 
 # Laya current evidence index
 
+## 2026-12-19 22:08 IST — Wave 12 verified and closed on Miniship
+
+All eight eligible fresh C0 jobs stalled, with no timeouts. The matched
+window at 368,289 elapsed ticks had no packs. Five jobs eventually
+delivered four red to a lab. Only control 206154 also delivered four
+green (136 red and 112 green made). Neither arm produced blue or purple,
+consumed packs, earned research or reached strict C7 through C9. Three
+jobs ended at proxy S1. The validated receipt and each earned and held
+checkpoint are under the follow-up drive in wave12.
+
+Three stalls included a false iron-stick supplier for pole requests.
+Site 206151 made 229 red but had 146 cable capacity refusals. The
+retained site drafts show no overlap with registered science rows.
+That check cannot establish how often a reservation prevented overlap.
+No adoption, deployment or restart.
+
 ## 2026-12-19 20:29 IST — Wave 12 running on Miniship
 
 Eight fresh C0 jobs in `laya-miniship-2126-purple-mp4-w12-8-20261219`
