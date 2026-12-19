@@ -2174,3 +2174,15 @@ failed verification. Design passed 118 focused and 939 fast tests, one
 skip. The isolated port passed 104 and 938, two skips. Autonomous supply
 and downstream science remain untested. Use a new frozen runner to test.
 No mod, controller or active campaign changed.
+
+## 2026-12-19 23:47 IST — Wave 13 verified on Miniship
+
+All eight eligible fresh C0 runs stalled, with no timeouts. Control and
+mall each earned strict C6 in two of four runs. Three controls and two
+mall runs delivered four red packs to a lab. No green, blue or purple,
+pack consumption, research units or strict C7 through C9. Across 6,599
+decisions including 242 purple choices, neither arm reproduced the
+Wave 12 pattern of empty stick orders returning a cached provider.
+Two runs lost 813.74 seconds across 165 blocked refinery approach waits.
+The original closeout receipt validated. The terminal saves supply
+the final counts. No adoption or deployment.
