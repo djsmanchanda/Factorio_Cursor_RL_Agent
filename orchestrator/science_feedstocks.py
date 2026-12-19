@@ -9,7 +9,7 @@ from itertools import chain
 from pathlib import Path
 
 from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
-from orchestrator import chemical_survey, live_base
+from orchestrator import chemical_survey, live_base, operation_facts
 from orchestrator.construction_coverage import StuckError, _power_bridge_hops, _submit, extend_power, hookup_pole_sites
 from orchestrator.foundation_capacity import PLATES as FOUNDATION_PLATES
 from orchestrator.mission_state import _atomic_write
@@ -19,7 +19,7 @@ from orchestrator.parts_mall import MaterialShortage
 from orchestrator.session_config import active_session_config
 from planners.belt_bridge import UNDERGROUND_REACH, opposite
 from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
-from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link
+from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link, reachable_pipe_tap
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import footprint_tile_indices
 from planners.plan_validation import ENTITY_FOOTPRINTS, entity_footprint_tiles, validate_build_plan
@@ -859,13 +859,71 @@ rcon.print(helpers.table_to_json(out))
 def _petroleum_segment(client, parent):
     source = _tile(parent['endpoint'])
     low, high = _bounds([source], MAX_PIPELINE_SPAN)
+    config = active_session_config()
     taps, segment, _ = chemical_survey.petroleum_pipes(
         client, 'nauvis', 'player', [parent['centre']], [source], low, high,
+        **({'unmarked_taps': True} if config and config.science_fluid_trunk else {}),
     )
     return taps, segment
 
 
-def _pipe_routes(client, m, parents, reserved=None):
+def _science_gas_trunk(client, parents, reserved):
+    """Intersect the owned surface route with the refinery's current native segment."""
+    config = active_session_config()
+    if not config or not config.science_fluid_trunk or 'petroleum-gas' not in parents:
+        return None
+    parent = parents['petroleum-gas']
+    source = _tile(parent['endpoint'])
+    owned = _connected_pipes(source, {p for p, name in reserved.items() if name == 'pipe'})
+    if len(owned) == 1:
+        return set(), owned
+    taps, segment = _petroleum_segment(client, parent)
+    return (taps & owned) - {source}, owned | segment
+
+
+def _outside_construction(low, high, ports):
+    """Rasterize the same construction discs as the packet coverage check, at pipe centres."""
+    from orchestrator.construction_coverage import _ROBOPORT_SERVICE_AREAS
+
+    radius, square = _ROBOPORT_SERVICE_AREAS['construction']
+    outside = set()
+    for y in range(low[1], high[1] + 1):
+        spans = []
+        for px, py in ports:
+            dy = abs(y + .5 - py)
+            if dy <= radius:
+                dx = radius if square else math.sqrt(radius ** 2 - dy ** 2)
+                spans.append((math.ceil(px - dx - .5), math.floor(px + dx - .5)))
+        x = low[0]
+        for left, right in sorted(spans):
+            outside.update((u, y) for u in range(x, min(left, high[0] + 1)))
+            x = max(x, right + 1)
+        outside.update((u, y) for u in range(x, high[0] + 1))
+    return outside
+
+
+def _covered_gas_route(client, start, target, low, high, connect, blocked, direct):
+    """Avoid another powered roboport chain when a covered path fits the search allowance."""
+    ports = live_base.roboport_positions(client, 'nauvis', 'player')
+    outside = _outside_construction(low, high, ports)
+    missing = outside.intersection(direct[1][0]['tiles']) - {start}
+    if target in outside or not missing:
+        return direct
+    try:
+        covered = connect(blocked | outside)
+    except ValueError:
+        return direct
+    # Limit the extra bill to one search margin. The selected plan still
+    # requires full funding and an independent coverage check before dispatch.
+    extra = len(covered[1][0]['tiles']) - len(direct[1][0]['tiles'])
+    if extra > ROUTE_SEARCH_MARGIN:
+        return direct
+    operation_facts.record('science_gas_corridor', start=list(start), target=list(target),
+                           avoided_uncovered_tiles=len(missing), extra_pipes=extra)
+    return covered
+
+
+def _pipe_routes(client, m, parents, reserved=None, *, trunk=None):
     reserved = reserved or {}
     base = m['plan']['phases'][0]['actions']
     bodies = set().union(*(entity_footprint_tiles(a) for a in base))
@@ -898,27 +956,56 @@ def _pipe_routes(client, m, parents, reserved=None):
                                  for d in _VECTORS)
             if b in blocked_ports:
                 raise ValueError(f'{fluid} port would connect to another pipeline')
-            return plan_shortest_fluid_chain_link(
-                start, [b], fluid, hard_tiles=(obstacles | blocked_ports) - {start, b},
-                existing_tiles=[start, b], clearance=0, foreign=[{'fluid': fluid, 'tiles': sorted(segment)}],
-                prefer_spacing=True, respect_pipeline_span=True)
 
-        try:
-            link, segments = route(a, attached)
-        except ValueError:
-            if fluid != 'petroleum-gas' or len(attached) == 1:
-                raise
-            live_taps, live_segment = _petroleum_segment(client, parents[fluid])
-            candidate_taps = (live_taps & attached) - {a}
-            for tap in sorted(candidate_taps, key=lambda p: (math.dist(p, b), p))[:12]:
+            def connect(hard):
+                return plan_shortest_fluid_chain_link(
+                    start, [b], fluid, hard_tiles=hard - {start, b},
+                    existing_tiles=[start, b], clearance=0, foreign=[{'fluid': fluid, 'tiles': sorted(segment)}],
+                    prefer_spacing=True, respect_pipeline_span=True)
+
+            blocked = obstacles | blocked_ports
+            direct = connect(blocked)
+            if trunk is None or fluid != 'petroleum-gas':
+                return direct
+            return _covered_gas_route(client, start, b, low, high, connect, blocked, direct)
+
+        def branch(candidates, segment):
+            for tap in sorted(candidates, key=lambda p: (math.dist(p, b), p))[:12]:
                 try:
-                    link, segments = route(tap, attached | live_segment)
+                    result = route(tap, segment)
                 except ValueError:
                     continue
                 taps[fluid] = list(_centre(tap))
-                break
-            else:
-                raise
+                return result
+            return None
+
+        shared = trunk if fluid == 'petroleum-gas' else None
+        result = None
+        if shared and shared[0]:
+            # Ports close to the consumer may be on the wrong side of a lake,
+            # factory or continuous belt. Search from all open trunk sides at once.
+            low, high = _bounds([*shared[0], b], ROUTE_SEARCH_MARGIN + 4)
+            occupied = (live_base.occupied_tiles(client, 'nauvis', low, high, include_clutter=True)
+                        | bodies | reserved.keys() | installed) - {b}
+            keepout = _foreign_ports(client, low, high, _centre(a))
+            keepout.update(_shift(p, d, 1) for p in owned_pipes | installed for d in _VECTORS)
+            tap = reachable_pipe_tap(shared[0], b, occupied, keepout, low, high)
+            if tap is not None:
+                result = branch({tap}, shared[1])
+        if result is None:
+            try:
+                result = route(a, shared[1] if shared else attached)
+            except ValueError:
+                if fluid != 'petroleum-gas' or len(attached) == 1:
+                    raise
+                if shared:
+                    result = branch(shared[0], shared[1])
+                else:
+                    live_taps, live_segment = _petroleum_segment(client, parents[fluid])
+                    result = branch((live_taps & attached) - {a}, attached | live_segment)
+                if result is None:
+                    raise
+        link, segments = result
         pipes.extend(link['phases'][0]['actions'])
         installed.update(segments[0]['tiles'])
     return pipes, taps
@@ -1183,6 +1270,7 @@ def _open_sibling_taps(data, item, consumer, parents):
 def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=None, *,
                      power_preflight=None, selected_smelter=None, sibling_taps=()):
     solid = next((i for i in _inputs(item) if i not in FLUIDS), None)
+    trunk = _science_gas_trunk(client, parents, reserved)
     if not parents:
         candidates = [_raw_site(client, item, near, reserved, smelting)]
     elif selected_smelter:
@@ -1191,6 +1279,13 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         candidates = _solid_cell_candidates(parents[solid]['endpoint'])
     else:
         candidates = _fluid_cell_candidates(client, parents)
+        if trunk and trunk[0] and len(parents) > 1:
+            # Site against the nearest installed takeoff to the other inlets.
+            # Keep the original parent for validation, native readback and recovery.
+            other = [p['endpoint'] for name, p in parents.items() if name != 'petroleum-gas']
+            tap = min(trunk[0], key=lambda t: (sum(math.dist(p, _centre(t)) for p in other), t))
+            local = {**parents, 'petroleum-gas': {'endpoint': _centre(tap)}}
+            candidates = chain(_fluid_cell_candidates(client, local), candidates)
     layouts = ((centre, direction, direction, preflight) for centre, direction, *preflight in candidates)
     if item in SMELTING and solid in SMELTING:
         # An inserter can discharge onto a sideways belt without moving the furnace.
@@ -1214,7 +1309,7 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
     def routed(centre, direction, outlet_direction, span, inlet_flow):
         m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span,
                       inlet_flow=inlet_flow)
-        pipes, taps = _pipe_routes(client, m, parents, reserved)
+        pipes, taps = _pipe_routes(client, m, parents, reserved, **({'trunk': trunk} if trunk else {}))
         m = _manifest(item, consumer, centre, direction, pipes, taps,
                       outlet_direction=outlet_direction, inlet_span=span, inlet_flow=inlet_flow)
         validate_build_plan(m['plan'])
@@ -2346,6 +2441,9 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting,
                              power_preflight=power_preflight, selected_smelter=selected,
                              sibling_taps=_open_sibling_taps(data, item, consumer, parents))
+        if 'petroleum-gas' in parents and (config := active_session_config()) and config.science_fluid_trunk:
+            count = sum(a['entity'] == 'pipe' for a in m['plan']['phases'][0]['actions'])
+            emit(f"  SCIENCE FLUID TRUNK: {item} centre={m['centre']} pipes={count} taps={m.get('taps', {})}")
         record = {'sha256': _source_sha(m, power_preflight), 'manifest': m, 'dispatch_started': False}
         if power_preflight:
             record['power_preflight'] = power_preflight

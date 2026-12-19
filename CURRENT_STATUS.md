@@ -1885,3 +1885,15 @@ existing capacity retry setting on the recorded history flagged 68
 unchanged refusals and no post-unlock attempts. The matched candidate
 changes only that setting and preserves exploration. 56 related and
 939 fast tests passed with one known skip. No launch or adoption.
+
+## 2026-12-19 08:23 IST — Share a covered petroleum line across physical science plants
+
+The default-off Wave 7 planner searches from reachable, owned gas
+taps and can route the main line through existing construction coverage.
+Wave 4 funding 206151 replay reduced the sulfur bill from 386 pipes to
+152 and produced four sulfur crafts in 300 ticks on an isolated copy.
+Wave 5 spendable 206152 traded 20 extra pipes for 128 fewer uncovered
+placements. Gas connected, but plastic needed inserter power. A separate
+projection with one substation completed seven crafts in 1,800 ticks.
+125 related tests passed with one optional solver skip. 939 fast tests
+passed with one known recipe skip. Future frozen runners only. No adoption.

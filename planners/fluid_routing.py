@@ -308,6 +308,27 @@ def _bounded_shortest_path(
     raise ValueError(f"No clear fluid route to {goal} inside bounded search area")
 
 
+def reachable_pipe_tap(taps, target, occupied, keepout, low, high):
+    """Find a reachable side of a pipeline in one multi-source search.
+
+    Only the first pipe may enter the trunk's clearance ring. The winning tap
+    still needs a full, source-specific port, span and purity check.
+    """
+    exits = {}
+    for x, y in sorted(taps):
+        for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if low[0] <= p[0] <= high[0] and low[1] <= p[1] <= high[1] and p not in occupied:
+                exits.setdefault(p, (x, y))
+    if not exits:
+        return None
+    try:
+        route = _bounded_shortest_path(set(exits), target, occupied | keepout,
+                                       (low[0], high[0], low[1], high[1]))
+    except ValueError:
+        return None
+    return exits[route[0]]
+
+
 def _pipeline_windows(low: int, high: int, a: int, b: int) -> list[tuple[int, int]]:
     """All maximal in-bounds intervals that contain both endpoints on this axis."""
     distance = MAX_PIPELINE_SPAN - 1  # Both endpoint tiles occupy the pipeline window.
