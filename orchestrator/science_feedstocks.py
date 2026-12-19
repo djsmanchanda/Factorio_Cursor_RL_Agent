@@ -1860,6 +1860,7 @@ if has_reps then
   end
   if not linked then rcon.print('disconnected replacement belt') return end
 end
+local crude_extracting=false
 for _,a in ipairs(q.transfers) do
   local arm=bypos[pid(a.arm)]
   local pick=at(a.pick[2],a.pick[1])
@@ -1890,9 +1891,16 @@ if q.ore then
 elseif q.item=='water' then
   if machine.get_fluid_source_fluid()~='water' then rcon.print('no water') return end
 elseif q.item=='crude-oil' then
-  if not s.find_entities_filtered{type='resource',name='crude-oil',position=machine.position}[1] then
+  local oil=s.find_entities_filtered{type='resource',name='crude-oil',position=machine.position}[1]
+  if not oil then
     rcon.print('no crude oil') return
   end
+  --[[A working pumpjack outputs in pulses that consumers drain between cycles. An empty pipe is still
+  extraction only when the engine shows this pump mining its own, already tapped deposit mid-cycle.]]
+  local target=machine.type=='mining-drill' and machine.mining_target
+  crude_extracting=machine.status==defines.entity_status.working and target and target.valid
+    and target.type=='resource' and target==oil and oil.initial_amount~=nil
+    and oil.amount>0 and oil.amount<oil.initial_amount and machine.mining_progress>0
 else
   if check_recipe(q.recipe_facts)~='ready' then rcon.print('unsupported recipe') return end
   local recipe=machine.get_recipe()
@@ -1907,7 +1915,9 @@ for fluid,p in pairs(q.ports) do
   if (current and current.name~=fluid) or (filter and filter.name~=fluid) or segment==0 then
     rcon.print('mixed or disconnected pipe') return
   end
-  if not current and (q.item=='water' or q.item=='crude-oil') then rcon.print('await extraction') return end
+  if not current and (q.item=='water' or (q.item=='crude-oil' and not crude_extracting)) then
+    rcon.print('await extraction') return
+  end
   local attached=false
   for _,n in pairs(port.get_fluid_box_neighbours(1) or {}) do if n.entity==machine then attached=true end end
   if not attached then rcon.print('disconnected machine fluid port') return end
