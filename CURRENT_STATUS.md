@@ -1868,3 +1868,12 @@ and 18 undergrounds. Recorded unreserved stock still lacked two fast
 inserters. Control 206152's blocked belt corner remained rejected.
 262 related and 939 fast tests passed, one skip in each run. Queued
 for a future freeze. Wave 6 continues unchanged.
+
+## 2026-12-19 08:04 IST — Verify the replacement chest itself
+
+A Wave 4 provider marked for removal held 2,412 bricks at a covered
+position but belonged to no network. On the retained copy, the new
+guard waited without ordering infrastructure. A connected chest passed.
+Both uncovered Wave 5 iron providers each requested coverage once and
+waited in the replay. 191 related and 939 fast tests passed with one
+known skip. Future freeze only. Wave 6 remains unchanged.
