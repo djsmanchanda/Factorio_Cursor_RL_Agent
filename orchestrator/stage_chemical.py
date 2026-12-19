@@ -39,6 +39,7 @@ from orchestrator.stage_transport import (
     _direct_single_belt_feed, _publish_output_chest, _swap_infinity_chests,
     transport_grace_seconds,
 )
+from planners.belt_bridge import DIRECTION_VECTORS
 from planners.fluid_layouts import (
     fluid_network_segments, generate_fluid_machine_row, header_attachment,
 )
@@ -771,39 +772,55 @@ def _mine_overlaps_patch(
     )
 
 
-def _coal_belt_source(
-    client: RconClient, surface: str,
-    mine: extraction_state.ResourceMine,
-) -> Point:
-    """Recover the downstream end of either legacy west- or new east-flow rows."""
-    if not hasattr(client, "command"):
-        return mine.output
-    if (
-        mine.haul_head is not None
-        and live_base.transport_belt_direction_at(
-            client, surface, mine.haul_head,
-        ) == "east"
-    ):
-        return mine.haul_head
-    if live_base.transport_belt_direction_at(client, surface, mine.output) == "west":
-        return mine.output
-    # Chest-terminal legacy mines and incomplete telemetry retain their
-    # established output contract rather than guessing another endpoint.
-    return mine.output
+def _coal_belt_terminal(
+    client: RconClient, surface: str, mine: extraction_state.ResourceMine,
+) -> tuple[Point, str | None]:
+    """Use the same observed belt for the haul origin and its power reservation."""
+    if hasattr(client, "command"):
+        for point, heading in ((mine.haul_head, "east"), (mine.output, "west")):
+            if point is not None and live_base.transport_belt_direction_at(client, surface, point) == heading:
+                return point, heading
+    # Chest-terminal legacy mines and incomplete telemetry retain their output contract.
+    return mine.output, None
+
+
+def _belt_discharge_tiles(terminal: Point, direction: str | None) -> set[tuple[int, int]]:
+    """The first free tile a terminal belt empties onto; empty when its heading is unknown."""
+    step = DIRECTION_VECTORS.get(direction or "")
+    if step is None:
+        return set()
+    return footprint_tile_indices((terminal[0] + step[0], terminal[1] + step[1]), 1)
+
+
+def _planned_discharge_tiles(plan: dict, terminal: Point) -> set[tuple[int, int]]:
+    """Discharge tile of the planned belt at ``terminal`` (read, never mutated)."""
+    for phase in plan["phases"]:
+        for action in phase["actions"]:
+            position = action.get("position")
+            if (
+                position is not None
+                and str(action.get("entity", "")).endswith("transport-belt")
+                and (position["x"], position["y"]) == tuple(terminal)
+            ):
+                return _belt_discharge_tiles(terminal, action.get("direction"))
+    return set()
 
 
 def _service_coal_mine(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     mine: extraction_state.ResourceMine, service_stage: ServiceStage,
-    emit: Callable[[str], None],
+    emit: Callable[[str], None], *, terminal: tuple[Point, str | None],
 ) -> None:
     origin, area, substation, drills = existing_mine_service_geometry(
         mine.output, mine.drill_count, mine.expansion_step,
         shared_belt_y=mine.shared_belt_y, first_column_x=mine.first_column_x,
     )
+    # Keep the mandatory first turn clear while bridging power to the mine.
+    discharge = _belt_discharge_tiles(*terminal)
     service_stage(
         client, bridge, surface, force, "mining stage for coal", origin,
         area, substation, drills, emit, logistic_chest_positions=[],
+        **({"reserved_tiles": discharge} if discharge else {}),
     )
 
 
@@ -860,7 +877,8 @@ def _service_reserved_coal_mine(
         if excluded_coal
         else extraction_state.find_resource_mine(client, surface, force, "coal", source)
     )
-    if mine is None or _coal_belt_source(client, surface, mine) != source:
+    terminal = _coal_belt_terminal(client, surface, mine) if mine is not None else None
+    if terminal is None or terminal[0] != source:
         raise StuckError(f"reserved coal source {source} has no matching owned mine")
     if mine.pending:
         from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
@@ -869,7 +887,7 @@ def _service_reserved_coal_mine(
             f"reserved coal mine at {source} is still constructing",
             code="pending_system_construction",
         )
-    _service_coal_mine(client, bridge, surface, force, mine, service_stage, emit)
+    _service_coal_mine(client, bridge, surface, force, mine, service_stage, emit, terminal=terminal)
 
 
 def ensure_coal_mine(
@@ -1002,7 +1020,8 @@ def ensure_coal_mine(
         if existing is not None and existing.pending:
             existing = None
     if existing is not None:
-        source = _coal_belt_source(client, surface, existing)
+        terminal = _coal_belt_terminal(client, surface, existing)
+        source = terminal[0]
         if prefer_nearest_patch:
             found = resource_patches.nearest_viable_patch(
                 client, surface, "coal", reference,
@@ -1019,7 +1038,7 @@ def ensure_coal_mine(
                     "the nearest viable coal belongs to its existing patch"
                 )
             _service_coal_mine(
-                client, bridge, surface, force, existing, service_stage, emit,
+                client, bridge, surface, force, existing, service_stage, emit, terminal=terminal,
             )
             return source
         emit(
@@ -1059,10 +1078,17 @@ def ensure_coal_mine(
     plan = strip_local_power(plan, remove_substations=False)
     _publish_output_chest(plan)
     plan["surface"], plan["force"] = surface, force
+    # Reserve the planned end belt's discharge tile beside the packet; the
+    # packet itself is not changed, so its saved identity stays stable.
+    discharge = _planned_discharge_tiles(plan, output)
+    coverage_reserve = (
+        {"reserved_tiles": planned_footprint_tiles(plan) | discharge}
+        if discharge else {}
+    )
     _submit(
         client, bridge, surface, plan, "mining_coal", emit,
         stage_coverage=lambda: _ensure_plan_construction_coverage(
-            client, bridge, surface, force, plan, emit,
+            client, bridge, surface, force, plan, emit, **coverage_reserve,
         ),
     )
     service_origin, area, substation, drills = existing_mine_service_geometry(
@@ -1076,6 +1102,7 @@ def ensure_coal_mine(
         client, bridge, surface, force, "mining stage for coal", service_origin,
         area, substation, drills, emit,
         logistic_chest_positions=[],
+        **({"reserved_tiles": discharge} if discharge else {}),
     )
     return None
 
