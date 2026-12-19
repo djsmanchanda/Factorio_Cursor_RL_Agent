@@ -2,6 +2,19 @@
 
 # Laya current evidence index
 
+## 2026-12-19 19:45 IST — Wave 11 running on Miniship
+
+The six-hour Wave 7 follow-up runs until 2026-12-20 01:38:25 IST.
+`laya-miniship-2126-purple-mp4-w11-4-20261219` pairs seeds 206152
+and 206151 on the original Wave 7 control (3dd01806) and the isolated
+pumpjack pulse fix (7e7cf7bc). Both use `ops-purple-w6-direct`.
+All four eligible fresh C0 starts were verified. Each gets up to 7,200
+seconds. The unit deadline is 22:05:18 IST. The test asks whether
+correctly observing a working pumpjack between output pulses lets the
+fourth lab lane connect and all four packs enter research. No adoption.
+See `data/laya-orchestration/purple-w7-followup-20261219/drive-state.json`
+in the original project.
+
 ## 2026-12-19 11:53 IST — Wave 10 closed on Miniship
 
 All four fresh C0 jobs in `laya-miniship-2126-purple-mp4-w10-4-20261219`
