@@ -1771,3 +1771,13 @@ A fresh route on the projected save uses 98 actions and tunnels past
 the crossing. No live changes. The isolated gate passed 938 with two
 skips, including Git hygiene, which passed separately in the checkout.
 Use a newly frozen runner. No mod or Factorio restart.
+
+## 2026-12-19 06:58 IST — Fund finite orders alongside belt production
+
+Wave 4 funding 206151 needed 98 more pipes for the sulfur source.
+Sixteen orders hit the provider chest bill. With dedicated mall batches
+and construction funding enabled, the replayed 576-pipe target now
+borrows a separate mall cell and preserves existing holds. This verifies
+order selection only. 86 focused tests passed. The isolated fast gate
+passed 938 with two skips and both Git hygiene checks passed separately.
+Use a newly frozen runner. No deployment.

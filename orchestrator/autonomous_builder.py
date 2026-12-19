@@ -15072,11 +15072,20 @@ def ensure_produced(
             and not getattr(plan, "promote_to_line", False)
             and getattr(plan, "spec", LINE_RECIPES[item]).get("set_recipe", True)
         ):
+            config = active_session_config()
+            dedicated_funding = (
+                bool(dedicated_positions)
+                and not reuse_standing
+                and config is not None
+                and config.dedicated_mall_batch
+                and config.science_construction_funding
+            )
             compact_project = _reserve_compact_mall_project(
                 client, surface, force, item, plan, stock_gate_target, emit,
                 bridge=bridge, reference_point=reference_point,
                 **({"finite_stock_target": stock_target}
-                   if own_loan_only and not dedicated_positions and existing is None else {}),
+                   if own_loan_only and existing is None
+                   and (not dedicated_positions or dedicated_funding) else {}),
             )
         if machine_cap is not None:
             # A consumer service names its own size. A reserve target elsewhere
