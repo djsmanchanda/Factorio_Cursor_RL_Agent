@@ -2010,3 +2010,12 @@ control 206151 reconstruction delivered iron under an 18-belt circuit
 lane without adding a connection. Both blocked outlets deferred when
 no bypass was available. 90 related tests and 939 fast tests passed
 with one known skip. Requires a fresh runner. Wave 10 remains frozen.
+
+## 2026-12-19 11:40 IST — Keep transport belts facing the right way during ghost recovery
+
+Stale ghost recovery checks and preserves belt headings, leaving unknown
+headings and complex belts alone. In the Wave 9 gear-feed reconstruction
+the original replacement faced north and disconnected. The fixed one
+faced south with both neighbors connected. A changed heading prevented
+removal. 147 focused tests and 939 fast tests passed with one known skip.
+A fresh runner is needed. No mod change or active campaign restart.

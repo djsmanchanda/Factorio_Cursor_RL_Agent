@@ -1378,6 +1378,26 @@ def _apply_remedy(
     return bool(acted)
 
 
+_GHOST_DIRECTIONS = {0: "north", 4: "east", 8: "south", 12: "west"}
+_COMPLEX_BELTS = ("underground-belt", "splitter", "loader", "loader-1x1", "linked-belt")
+
+
+def _stale_ghost_belt_kind(entity: str, ghost_type: object) -> str | None:
+    """Prefer the native prototype type, covering legacy probes by name as well."""
+    def matches(family: str) -> bool:
+        return ghost_type == family or entity == family or entity.endswith("-" + family)
+
+    if any(matches(family) for family in _COMPLEX_BELTS):
+        return "complex"
+    return "standard" if matches("transport-belt") else None
+
+
+def _trusted_cardinal_direction(value: object) -> str | None:
+    if type(value) is int:  # North is zero, but False is not a direction.
+        return _GHOST_DIRECTIONS.get(value)
+    return value if isinstance(value, str) and value in _GHOST_DIRECTIONS.values() else None
+
+
 def _rebuild_stale_ghost(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     area: tuple[Point, Point], emit: Callable[[str], None],
@@ -1388,44 +1408,71 @@ def _rebuild_stale_ghost(
     network, robots, materials and clear ground sat unbuilt for 40+ minutes.
     Removing OUR OWN ghost and re-placing it through the executor re-runs
     placement and its explicit wiring pass -- cheaper than a stage timeout
-    and it either builds or produces a fresh, diagnosable failure."""
+    and it either builds or produces a fresh, diagnosable failure.
+
+    Standard transport belts keep their exact observed heading (including
+    north=0) on both exact removal and replacement, or are skipped before
+    removal if heading is unknown. Complex belts (underground belts,
+    splitters, loaders, linked belts) are skipped before removal because
+    their direction-dependent metadata cannot be faithfully reconstructed
+    here."""
     ghosts = live_base.ghost_blockages(client, surface, force, area)
     if not ghosts:
         return False
     actions: list[dict] = []
     removed = 0
+    resolved_before_removal = False
     for ghost in ghosts:
         position = tuple(ghost["position"])  # type: ignore[arg-type]
         entity = str(ghost.get("entity", ""))
-        removal = live_base.remove_ghost_at(
-            client, surface, force, entity, position,
-        )
+        belt_kind = _stale_ghost_belt_kind(entity, ghost.get("ghost_type"))
+        direction: str | None = None
+        if belt_kind == "complex":
+            emit(
+                f"  STALE GHOST: skipping complex belt {entity}@{position} "
+                "without removal because direction-dependent metadata cannot "
+                "be reconstructed faithfully"
+            )
+            continue
+        if belt_kind == "standard":
+            raw_direction = ghost.get("direction")
+            direction = _trusted_cardinal_direction(raw_direction)
+            if direction is None:
+                emit(
+                    f"  STALE GHOST: skipping {entity}@{position} without "
+                    "removal because exact direction is unknown "
+                    f"({raw_direction!r})"
+                )
+                continue
+        heading = {"direction": direction} if direction is not None else {}
+        removal = live_base.remove_ghost_at(client, surface, force, entity, position, **heading)
         if not removal.cleared:
             raise StuckError(
                 f"exact stale ghost removal did not clear {entity}@{position}",
                 code="stale_ghost_removal_failed", classification="bug",
                 state="failed",
                 details={
-                    "entity": entity,
-                    "position": list(position),
+                    "entity": entity, "position": list(position), **heading,
                     "reason": str(ghost.get("reason", "unknown")),
-                    "found": removal.found,
-                    "cleared": removal.cleared,
+                    "found": removal.found, "cleared": removal.cleared,
                 },
             )
         if not removal.found:
+            resolved_before_removal = True
             continue
         removed += 1
-        actions.append(
-            {"action_type": "place_ghost", "entity": entity,
-             "position": {"x": position[0], "y": position[1]}},
-        )
+        actions.append({
+            "action_type": "place_ghost", "entity": entity, **heading,
+            "position": {"x": position[0], "y": position[1]},
+        })
     if not actions:
-        emit(
-            "  STALE GHOST: target resolved before exact removal; no "
-            "replacement ghost required"
-        )
-        return True
+        if resolved_before_removal:
+            emit(
+                "  STALE GHOST: target resolved before exact removal; no "
+                "replacement ghost required"
+            )
+            return True
+        return False
     plan = {"phases": [{"name": "rebuild_stale_ghost", "actions": actions}]}
     plan["surface"], plan["force"] = surface, force
     report = _submit(
@@ -1543,10 +1590,10 @@ def bring_stage_up(
                 and remaining == 1
                 and issue is None
             ):
-                rebuilt_stale = True
                 if _rebuild_stale_ghost(
                     client, bridge, surface, force, area, emit,
                 ):
+                    rebuilt_stale = True
                     total_rounds += rounds
                     consume_remediation(f"{name}#stale_ghost")
                     continue
