@@ -1752,3 +1752,12 @@ circuits protected both cells. Three and ten spendable circuits
 respectively let the orders proceed. This checks admission only.
 223 related tests and 939 fast tests passed with one known skip.
 Use a fresh runner for the comparison after Wave 4. No deployment.
+
+## 2026-12-19 06:45 IST — First purple packs in the fresh C0 drive
+
+Wave 4 funding 206151 on `88d50f18` produced three purple packs by
+tick 899919 after zero at 898886, a wall-time window of 2161.7 to
+2166.7 seconds from job start. The count reached 30 at tick 924980.
+The lab held four red and four green then, with no blue production,
+pack consumption or earned research. Both controls and the other
+funding job stalled. Keep the last job running unchanged. No adoption.
