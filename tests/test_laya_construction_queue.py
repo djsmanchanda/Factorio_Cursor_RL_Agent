@@ -326,3 +326,39 @@ def test_open_bills_survive_other_choices_and_release_inputs_when_funded():
     assert not targets(stock, project_inputs=True)
     bill.update(missing={"splitter": 2}, active=False)
     assert not targets(stock, project_inputs=True)
+
+
+def test_an_observed_ready_starter_after_a_wait_outcome_lets_its_plate_fund_a_transaction_item():
+    # Wave 3 C0-control-s206151: the stone-brick starter returned
+    # roboport_coverage_construction_wait and bots finished it (2228 bricks). The plastic opening stayed short of
+    # 4 oil refineries, which need stone-brick, yet the menu never offered one: stone-brick was still "none".
+    from training.laya_ops_runner import observed_starters
+    board = {"needs": [{"item": p, "condition": "satisfied", "goal_required_per_s": 0.5}
+                       for p in ("iron-plate", "copper-plate", "stone-brick")]}
+    results = [{"ok": True, "operation": "starter", "params": {"recipe": p}} for p in ("iron-plate", "copper-plate")]
+    results += [{"ok": True, "operation": "mall_slot", "params": {"item": "iron-gear-wheel"}, "code": "ok"},
+                {"ok": False, "operation": "starter", "params": {"recipe": "stone-brick"},
+                 "code": "roboport_coverage_construction_wait"}]
+
+    def ingredients(*names):
+        return {"ingredients": [{"name": n, "amount": 1} for n in names], "product_amount": 1}
+
+    recipes = {"oil-refinery": ingredients("steel-plate", "iron-gear-wheel", "electronic-circuit", "pipe", "stone-brick"),
+               "steel-plate": ingredients("iron-plate"), "iron-gear-wheel": ingredients("iron-plate"),
+               "pipe": ingredients("iron-plate"), "electronic-circuit": ingredients("iron-plate", "copper-plate"),
+               "stone-brick": ingredients("stone")}
+    stock = {"steel-plate": 213, "iron-gear-wheel": 1068, "electronic-circuit": 20, "pipe": 388, "stone-brick": 2234}
+    tx = {"target_item": "plastic-bar", "missing": {"oil-refinery": 4}, "stock_levels": {"oil-refinery": 4}}
+    facts = {"iron": {"blocker": "ready"}, "copper": {"blocker": "ready"}, "stone": {"blocker": "ready"}}
+
+    def refinery(starters, history=results):
+        menu = compile_options(board, history, 1, recipes, stock, enabled_recipes={"oil-refinery": True},
+                               transactions={"opening_oil": tx}, starters=starters)
+        return next((o for o in menu["options"] if o["option_id"] == "op.produce.oil-refinery"), None)
+
+    assert refinery(None) is None
+    option = refinery(observed_starters(facts))
+    assert option["params"]["stock_target"] == 4 and option["features"]["transactions"] == ["opening_oil"]
+    # Not observed ready, or never attempted by this run: the stage stays unproven.
+    assert refinery(observed_starters({**facts, "stone": {"blocker": "not_producing"}})) is None
+    assert refinery(observed_starters(facts), history=results[:-1]) is None

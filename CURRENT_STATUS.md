@@ -1712,3 +1712,13 @@ C8 or C9. All saves verified. Miniship Wave 4 started on `88d50f18`
 with the same C0 seeds and funding comparison. All four eligible jobs
 made decisions with zero starting counters. New routing applies in
 this freeze only. No deployment or adoption. Unit limit 08:30:46 IST.
+
+## 2026-12-19 06:13 IST — Recognize starters completed by construction bots
+
+Wave 3 control 206151 never offered oil refineries after the stone
+starter returned a wait. When this run attempted a starter and native
+observation now shows it ready, Laya can use it to identify suppliers.
+Replaying decision 443 restored the oil refinery and electronic circuit
+options. This verifies the menu only. The construction and runner suites
+passed 75 tests. The fast gate passed 939 with one known skip. Use a
+new freeze after Wave 4. No deployment or active runner changes.
