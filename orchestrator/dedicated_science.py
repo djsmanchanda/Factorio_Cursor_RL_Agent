@@ -23,7 +23,7 @@ from orchestrator.recoverable_retirement import RecoverableRetirementPending, re
 from orchestrator.science_feedstocks import (
     _district_reserved_tiles,
     owned_feedstock_power_tiles,
-    owned_unsubmitted_feedstock_pipe_tiles,
+    owned_unsubmitted_feedstock_source_tiles,
 )
 from orchestrator.stage_chemical import _ensure_plan_construction_coverage
 from orchestrator.stage_transport import _CARDINAL_DIRECTION, belt_discharges, plan_new_belt_link, terminal_provider_limit
@@ -671,7 +671,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
     district_tiles = (
         _district_reserved_tiles(bridge)
         | owned_feedstock_power_tiles(bridge, SURFACE, FORCE)
-        | owned_unsubmitted_feedstock_pipe_tiles(bridge, SURFACE, FORCE)
+        | owned_unsubmitted_feedstock_source_tiles(bridge, SURFACE, FORCE)
     )
     district_tiles.update(reserved_branch_tiles(bridge, SURFACE, FORCE))
     from orchestrator.session_config import active_session_config
@@ -1592,7 +1592,7 @@ def advance_science_input_feed(session, *, item, ingredient, source, intake, app
                                for port in other["ports"].values() for n in (1, 2))
             reserved_tiles = (
                 owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
-                | owned_unsubmitted_feedstock_pipe_tiles(session.bridge, SURFACE, FORCE)
+                | owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
                 | reserved_branch_tiles(session.bridge, SURFACE, FORCE)
             )
             link = plan_new_belt_link(
@@ -1678,7 +1678,7 @@ def _reconcile_branch(session, item, row, record, consumer, branch):
         _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
 
     power_tiles = owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
-    pipe_tiles = owned_unsubmitted_feedstock_pipe_tiles(session.bridge, SURFACE, FORCE)
+    pipe_tiles = owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
     reserved = _footprint(plan) | apron | _exit_tiles(row["ports"]) | _branch_apron_tiles(row) | power_tiles | pipe_tiles
 
     def coverage():
@@ -1759,7 +1759,7 @@ def _consumer_port(session, item, row, record, consumer):
     district = (
         _district_reserved_tiles(session.bridge)
         | owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
-        | owned_unsubmitted_feedstock_pipe_tiles(session.bridge, SURFACE, FORCE)
+        | owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
     )
     for slot in range(row.get("tap_count", 0)):
         logistic = consumer == LOGISTIC_CONSUMER
@@ -1813,7 +1813,7 @@ def _reconcile(session, item, row, record):
         if packet["ack"] is None and not unsubmitted and (journal is not None or matching_occupants):
             _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
         power_tiles = owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
-        pipe_tiles = owned_unsubmitted_feedstock_pipe_tiles(session.bridge, SURFACE, FORCE)
+        pipe_tiles = owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
         branch_apron = _branch_apron_tiles(row)
         reserved = _footprint(plan) | _exit_tiles(row["ports"]) | branch_apron | power_tiles | pipe_tiles | trunk_tiles
         blocked = (
@@ -2016,7 +2016,7 @@ def _provider_tap(session, item, row, record):
     reserved = (
         _district_reserved_tiles(session.bridge)
         | owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
-        | owned_unsubmitted_feedstock_pipe_tiles(session.bridge, SURFACE, FORCE)
+        | owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
     )
     reserved.update(tile for a in _claimed_actions(record) for tile in entity_footprint_tiles(a))
     reserved.update(tile for other in record["rows"].values() for tile in _exit_tiles(other["ports"]))
@@ -2365,7 +2365,7 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                     reserved = _exit_tiles(row["ports"]) | _branch_apron_tiles(row)
                     reserved.update(tile for a in _row_hardware_actions(row) for tile in entity_footprint_tiles(a))
                     reserved.update(owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE))
-                    reserved.update(owned_unsubmitted_feedstock_pipe_tiles(session.bridge, SURFACE, FORCE))
+                    reserved.update(owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE))
                     extend_power(
                         session.client,
                         session.bridge,

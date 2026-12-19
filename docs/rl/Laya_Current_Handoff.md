@@ -2,6 +2,21 @@
 
 # Laya current evidence index
 
+## 2026-12-19 20:26 IST — Wave 11 closed on Miniship
+
+All four jobs stalled with proxy C3 and zero consumption, research units
+or strict C7 through C9. At 496,457 common elapsed ticks, only pulse
+206152 had made any packs (172 red). At release it had made 204 red
+and 16 green. Pulse 206151 made 168 red. Both pulse jobs delivered four
+red to a lab. Control 206152 made 16 red and control 206151 made none.
+No blue or purple was produced, so fourth-lane behavior remains untested.
+The validated receipt is in the follow-up drive under wave11.
+
+The steel belt serving engine units crossed nine planned plastic source
+tiles in pulse 206152. Test full pending site protection first. The
+second furnace lacked a free site in the sole eligible Wave 11 layout.
+No promotion, deployment or change to the frozen cohort.
+
 ## 2026-12-19 19:45 IST — Wave 11 running on Miniship
 
 The six-hour Wave 7 follow-up runs until 2026-12-20 01:38:25 IST.

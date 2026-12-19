@@ -1526,6 +1526,28 @@ def owned_unsubmitted_feedstock_pipe_tiles(bridge, surface, force):
     return _unsubmitted_pipe_route_tiles(_load(path, episode))
 
 
+def _unsubmitted_source_tiles(data):
+    # A funded draft owns every planned tile (plant, inserters, tunnel ends, pipes) and its outlet apron.
+    tiles = set()
+    for src in data['sources'].values():
+        if src.get('dispatch_started') is not False:
+            continue
+        for phase in src['manifest']['plan']['phases']:
+            tiles.update(_placement_tiles(phase['actions']))
+        tiles.update(_tile(p) for p in _outlet_apron(src['manifest']))
+    return tiles
+
+
+def owned_unsubmitted_feedstock_source_tiles(bridge, surface, force):
+    """Return all tiles committed by unsubmitted science feedstock drafts, not only their pipes."""
+    if ((surface, force) != ('nauvis', 'player')
+            or getattr(bridge, 'episode_id', None) is None
+            or getattr(bridge, 'script_output', None) is None):
+        return set()
+    episode, path = _identity(bridge, surface, force)
+    return _unsubmitted_source_tiles(_load(path, episode))
+
+
 def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), include_aprons=True):
     reserved = {
         tile: a['entity']
