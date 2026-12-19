@@ -55,6 +55,8 @@ def _adapter_tail(state, tier=None):
 # Tiers through 36 share one outlet axis. At 42 the template changes rows.
 # Keep the old 24 geometry canonical for saved worlds and cramped sites.
 _CORRIDORS = (36, 30, 24)
+# Bounded straight surface continuation past blocked splitter outlets when underground bypasses fail.
+_MAX_SURFACE_GAP = 16
 
 
 def _new_row(state, belt, source_tier=None, *, corridor=24):
@@ -157,20 +159,23 @@ def _verify_row(state, row):
         head_ug = entry.get("head_underground", False)
         fresh = entry.get("fresh_head", False)
         relay = entry.get("head_relay", 0)
+        surface = entry.get("surface_gap", False)
         tunnel = entry.get("outlet_tunnel")
         # A fresh entrance occupies the tip itself. Legacy gaps can include a surface step.
         span = UNDERGROUND_REACH[row["belt_type"]] + (0 if fresh else 1)
         if (not isinstance(consumer, str) or not consumer or
                 type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0 or
-                type(gap) is not int or type(relay) is not int or
-                (gap != 0 and not relay and not 2 <= gap <= span) or
+                type(gap) is not int or type(relay) is not int or type(surface) is not bool or
+                (surface and (head_ug or fresh or relay or not 1 <= gap <= _MAX_SURFACE_GAP)) or
+                (not surface and gap != 0 and not relay and not 2 <= gap <= span) or
                 (relay and not (2 <= relay - 1 <= span and 2 <= gap - relay - 1 <= span)) or
                 type(head_ug) is not bool or (head_ug and gap == 0) or
                 type(fresh) is not bool or (fresh and not head_ug) or (relay and not fresh) or
                 (tunnel is not None and (type(tunnel) is not int
                                          or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
                 {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
-                    expected, trunk_gap=gap, head_underground=head_ug, fresh_head=fresh, head_relay=relay)):
+                    expected, trunk_gap=gap, head_underground=head_ug, fresh_head=fresh, head_relay=relay,
+                    surface_gap=surface)):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
 
@@ -354,8 +359,60 @@ def _install(client, bridge, surface, force, name, placements, emit, *, build):
                           classification="intended_difficulty", details={"owner": name})
 
 
+def _other_trunk_reserved_tiles(bridge, surface, force, row):
+    """Protect other plate trunks' spines, allocated branches and next aprons during bypass search."""
+    if not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None):
+        return set()
+    tiles = set()
+    for item, other in _load(_path(bridge, surface, force), bridge.episode_id).items():
+        if other["priority_trunk"] == row["priority_trunk"]:
+            continue
+        state = SimpleNamespace(recipe=item, origin=other["origin"], variant=other["variant"],
+                                vertical_mirror=other["vertical_mirror"], furnace_count=other["source_tier"])
+        try:
+            spine = _spine(state, other)
+        except StuckError:
+            spine = ()
+        tiles.update(tile for a in spine for tile in entity_footprint_tiles(a))
+        tiles.update(tile for port in other["consumer_ports"].values()
+                     for a in shared_consumer_placements(other, port) for tile in entity_footprint_tiles(a))
+        tiles.update(_branch_apron(other, next_shared_consumer_port(other)))
+    return tiles
+
+
+def _bypass_surface_approach(client, row, head, blocked, occupancy):
+    """Last-choice bounded straight surface continuation past blocked splitter outlets."""
+    from orchestrator.science_feedstocks import _placeable
+
+    x, y = map(math.floor, head)
+    dx, dy = DIRECTION_VECTORS[row["priority_trunk"][2]]
+    inlets = {tile for o in occupancy.occupants if (o.name or "").endswith(_BELT_INLETS) for tile in o.tiles}
+    for gap in range(1, _MAX_SURFACE_GAP + 1):
+        # Any obstacle or foreign discharge on the straight trunk lane blocks this gap and every longer one.
+        if (x + gap * dx, y + gap * dy) in blocked:
+            break
+        port = next_shared_consumer_port(row, trunk_gap=gap, surface_gap=True)
+        if blocked & _branch_apron(row, port):
+            continue
+        placements = shared_consumer_placements(row, port)
+        if tuple(map(math.floor, _position(placements[4]))) != (x + dx, y + dy):
+            return None
+        own_tiles = {tile for a in placements for tile in entity_footprint_tiles(a)}
+        outgoing = {
+            (tx + adx, ty + ady)
+            for a in placements
+            for adx, ady in (DIRECTION_VECTORS[a["direction"]],)
+            for tx, ty in entity_footprint_tiles(a)
+        } - own_tiles
+        if outgoing & inlets:
+            continue
+        if _placeable(client, placements):
+            return port
+    return None
+
+
 def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, owner):
-    """Find a straight underground approach to the first clear downstream packet."""
+    """Find a straight underground (or last-choice surface) approach to the first clear downstream packet."""
     from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
 
     previous = row["consumer_ports"][consumer]
@@ -373,7 +430,8 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
     belt = row["belt_type"]
     reach = live_base.belt_underground_reach(client, belt.replace("transport-belt", "underground-belt"))
     row = {**row, "consumer_ports": {key: port for key, port in row["consumer_ports"].items() if key != consumer}}
-    reserved = _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+    reserved = (_district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+                | _other_trunk_reserved_tiles(bridge, surface, force, row))
     if (terminal := _deliberately_empty_tip(client, surface, force, row, head)) is not None:
         # A packet entering past the empty tip would leave the trunk cut; only a fresh entrance on it fits.
         config = active_session_config()
@@ -381,14 +439,17 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
             return None
         port = _bypass_empty_head(client, surface, force, row, terminal, reach, reserved)
         return None if port is None else {**port, "rate": previous["rate"]}
+    trunk_heading = row["priority_trunk"][2]
+    dx, dy = DIRECTION_VECTORS[trunk_heading]
     x, y = map(math.floor, head)
     occupancy = live_base.transport_occupancy_snapshot(
-        client, surface, (x - 2 * reach, y - 1), (x + 3 * reach + 5, y + 4),
+        client, surface, (x - 2 * reach, y - 1),
+        (max(x + 3 * reach + 5, x + _MAX_SURFACE_GAP + 5), y + 4),
     ).occupancy
     # Only the standing head may discharge into the first tile of the new branch.
     blocked = reserved | {tile for o in occupancy.occupants for tile in o.tiles}
-    blocked.update(tile for tile, heading in belt_discharges(occupancy.occupants)
-                   if (tile, heading) != ((x + 1, y), "east"))
+    blocked.update(tile for tile, way in belt_discharges(occupancy.occupants)
+                   if (tile, way) != ((x + dx, y + dy), trunk_heading))
     for gap in range(2, min(reach, UNDERGROUND_REACH[belt]) + 2):
         port = next_shared_consumer_port(row, trunk_gap=gap)
         if blocked & _branch_apron(row, port):
@@ -402,14 +463,16 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
                 and _placeable(client, placements)):
             return {**port, "rate": previous["rate"]}
     config = active_session_config()
-    if config and config.trunk_head_underground_bypass and (x, y) not in reserved:
+    if config and config.trunk_head_underground_bypass:
         head_sig = live_base.entity_signatures_at(client, surface, force, [head]).get(head, {})
         foreign_into_head = any(
-            tile == (x, y) and heading != "east"
-            for tile, heading in belt_discharges(occupancy.occupants)
+            tile == (x, y) and way != trunk_heading
+            for tile, way in belt_discharges(occupancy.occupants)
         )
         # entity_signatures_at reports native integer directions (east=4); compare through the template matcher.
-        if _matches_signature({"entity": belt, "direction": "east"}, head_sig) and not foreign_into_head:
+        head_ready = (_matches_signature({"entity": belt, "direction": trunk_heading}, head_sig)
+                      and not foreign_into_head)
+        if head_ready and (x, y) not in reserved:
             blocked_head = blocked - {(x, y)}
             max_gap = min(reach, UNDERGROUND_REACH[belt] + 1)
             for gap in range(2, max_gap + 1):
@@ -427,6 +490,10 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
                 if (not occupancy.underground_pairing_conflicts((entrance, exit_), {entrance.tile: exit_.tile}, reach=reach)
                         and _placeable(client, fresh)):
                     return {**port, "rate": previous["rate"]}
+        if head_ready:
+            port = _bypass_surface_approach(client, row, head, blocked, occupancy)
+            if port is not None:
+                return {**port, "rate": previous["rate"]}
     return None
 
 
