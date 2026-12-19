@@ -1798,3 +1798,12 @@ feed, so it failed the ownership check. With just those outlets absent
 in the benchmark, retry reused both routes and reported five missing
 advanced circuits. The 90 related checks and the combined fast gate
 passed, with one known fast skip. For a future freeze only. No restart.
+
+## 2026-12-19 07:03 IST — Break the power bridge pole dependency
+
+Wave 4 funding 206152 needed poles to power its new pole supplier.
+The enabled fallback now handles a typed bridge shortage and borrows
+for that quantity only when the ingredients are spendable. Mismatched
+ledger scope defers the order. The combined checks passed 172 focused
+and 939 fast with one known skip. Physical delivery remains untested.
+Only a future freeze picks this up. Leave Wave 5 unchanged.
