@@ -2,6 +2,20 @@
 
 # Laya current evidence index
 
+## 2026-12-19 10:42 IST — Wave 9 launched on Miniship
+
+`laya-miniship-2126-purple-mp4-w9-4-20261219` started at 10:40:19 IST
+from `32e0870b`. All four jobs verified fresh, eligible C0 with zero
+pack counters. Seeds 206151 and 206152, speed 6, 3,540 seconds per job,
+no tick cap. Coordinator cutoff 11:49 IST, systemd deadline 11:54 IST.
+
+Both arms use Wave 8 bank settings with straight tunnel support.
+Only buffer enables `ops_foundation_provider_buffer`. Catalogues and
+patches match and the runner logs confirm the setting. Check actual
+bar changes, circuit crafts and delivery to logistics separately.
+At 10:41:48 all four held C0, with no new strict milestones or science.
+No adoption.
+
 ## 2026-12-19 10:38 IST — Wave 8 closed on Miniship
 
 All four eligible C0 jobs stalled and released at revision `e8e6e5ab`.

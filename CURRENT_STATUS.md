@@ -1975,3 +1975,11 @@ parallel furnaces. A guarded 24-slot plate provider in a control 206152
 copy restored 78 circuit crafts versus zero over 21,600 ticks. The
 opt-in buffer passed 135 related tests and 939 fast tests with one known
 skip. A fresh disposable campaign is required. No adoption.
+
+## 2026-12-19 10:42 IST — Wave 9 started on Miniship
+
+All four fresh C0 starts at `32e0870b` passed eligibility and zero-counter
+checks. Only the buffer arm limits foundation provider capacity. The
+first 44 decisions had no pack production or consumption. The frozen
+jobs run until their trial limits with a systemd deadline of 11:54 IST.
+No deployment or adoption.
