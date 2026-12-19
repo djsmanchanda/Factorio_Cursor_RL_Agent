@@ -2141,3 +2141,13 @@ found 436 clear placements and one existing belt. Materials were short,
 including 235 pipes. Construction and flow remain unverified. Design passed
 119 focused and 939 fast tests (one skip), the isolated port 73 and 938
 (two skips). Test with a new frozen runner. No deployment or restart.
+
+## 2026-12-19 23:01 IST — Keep science belts out of mine discovery
+
+Wave 13 mall 206152 linked a second copper mine to an electronic-circuit
+iron feed. A terminal copy confirmed both materials on the same belt.
+Excluding protected belts recovered the real collector in a reconstructed
+survey and routed 51 actions clear of the science line. No build or flow
+test. Both versions passed 134 focused tests and seven ownership checks.
+Design passed 939 fast tests with one skip, the port 938 with two skips.
+Test in a new frozen runner. No mod change or restart.
