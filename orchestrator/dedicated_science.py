@@ -1912,6 +1912,11 @@ def dedicated_machine_positions(session, item):
     return frozenset(pos for _, pos in row.acknowledged) if row else frozenset()
 
 
+def dedicated_crafting_positions(session):
+    """Protect all acknowledged row machines during commissioning, before their first craft."""
+    return frozenset(pos for row in _ownership(session).values() for _, pos in row.acknowledged)
+
+
 def belt_only_machines(session, item):
     """Acknowledged row placements, excluding rows with even a pending provider outlet."""
     row = _ownership(session).get(item)

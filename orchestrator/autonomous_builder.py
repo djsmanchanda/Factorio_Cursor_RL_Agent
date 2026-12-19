@@ -7594,8 +7594,36 @@ def _submit_mall_refresh_once(
     return True
 
 
+def _mall_gate_positions(bridge, surface, force, positions) -> tuple[Point, ...]:
+    """Exclude dedicated science machines from mall configuration for this episode."""
+    from orchestrator import dedicated_science
+
+    positions = tuple(positions)
+    if (
+        not positions or (surface, force) != (dedicated_science.SURFACE, dedicated_science.FORCE)
+        or not getattr(bridge, "script_output", None) or not getattr(bridge, "episode_id", None)
+    ):
+        return positions
+    try:
+        dedicated = dedicated_science.dedicated_crafting_positions(bridge)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+        raise ProductionPrerequisiteDeferred(
+            "Mall gate deferred: dedicated science ownership record unreadable",
+            code="mall_gate_dedicated_ownership_unknown", state="planned",
+        ) from error
+    return tuple(p for p in positions if tuple(p) not in dedicated)
+
+
 def _configure_owned_mall_gate(client, bridge, surface, force, item, existing, spec, stock_gate_target, emit):
-    """Configure the existing producer through the same tier and executor checks."""
+    """Configure the existing producer through the same tier and executor checks.
+
+    Return the gated positions. An entirely dedicated line leaves the mall registry unchanged.
+    """
+    owned = _mall_gate_positions(bridge, surface, force, existing.machine_positions)
+    if not owned:
+        return ()
+    if len(owned) != len(existing.machine_positions):
+        existing = replace(existing, machine_positions=owned)
     gate_key = (surface, force, item)
     prior_target = _MALL_STOCK_GATE_FLOORS.get(gate_key)
     stock_gate_target = max(stock_gate_target, _RAISED_STOCK_GATE_FLOORS.get(gate_key, 0))
@@ -7636,6 +7664,7 @@ def _configure_owned_mall_gate(client, bridge, surface, force, item, existing, s
             f"mall_stock_gate_{item}", emit,
         ),
     )
+    return owned
 
 
 def _refresh_mall_cell(
@@ -8477,6 +8506,9 @@ def refresh_feedstock_chest_caps(
                          f"requester={loan.requester_unit} releasing={loan.releasing} receipt={loan.donor_receipt}")
             positions = tuple(p for p in positions if p not in protected)
         if cap is None or not positions:
+            continue
+        positions = _mall_gate_positions(bridge, surface, force, positions)
+        if not positions:
             continue
         names = live_base.entity_names_at(client, surface, positions)
         built = [position for position in positions if names.get(position) in live_base.ASSEMBLER_TIERS]
@@ -14907,6 +14939,8 @@ def _open_gated_managed_producer(client, bridge, surface, force, item, emit) -> 
     positions = _unborrowed_recipe_positions(client, surface, force, line) if line is not None else ()
     statuses = live_base.entity_statuses(client, surface, positions) if positions else {}
     gated = tuple(p for p in positions if statuses.get(tuple(p)) == "disabled_by_control_behavior")
+    # A dedicated science machine's gate is not this producer's to open.
+    gated = _mall_gate_positions(bridge, surface, force, gated)
     if not gated:
         return  # Starved or missing producers keep the legacy cached answer.
     stock = live_base.network_item_count(client, surface, force, gated[0], item)
@@ -18934,6 +18968,8 @@ def _convert_mall_cell_to_recipe(
     minimum_machines: int, stock_target: int | None = None,
 ) -> bool:
     """Reconfigure one demand-owned half in place to a standing recipe."""
+    if not _mall_gate_positions(bridge, surface, force, (machine_position,)):
+        return False  # A dedicated science machine is not a mall half.
     requester_position = (origin[0] + 4.5, origin[1] + 1.5)
     try:
         machine = live_base.entity_at(client, surface, machine_position)
