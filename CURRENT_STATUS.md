@@ -1683,3 +1683,13 @@ iron-stick feed and 12 subsequent rail refusals. The shortened branch
 passed a projected pre-install check, 172 focused tests and the fast gate
 with 939 passes and one skip. This prevents a new connection. The next
 splitter still needs a route. Successor runners only. Wave 3 is unchanged.
+
+## 2026-12-19 05:58 IST — Plate branches can cross two belt lines
+
+A deliberately empty trunk tip can start a single tunnel or two linked
+tunnels. The allocator checks nearby pairs and never removes a belt to
+open a fresh entrance. On projected Wave 2 geometry the planner selected
+both crossings. An isolated engine test verified flow, five plates at the
+outlet and zero on either crossing. Related tests passed 187/187, fast
+gate 939 passed with one known skip. Use a new frozen runner after Wave 3.
+No mod deployment or change to active runs.

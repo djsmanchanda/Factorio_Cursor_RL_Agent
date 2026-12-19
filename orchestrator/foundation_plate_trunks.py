@@ -155,15 +155,22 @@ def _verify_row(state, row):
         rate = entry["rate"]
         gap = entry.get("trunk_gap", 0)
         head_ug = entry.get("head_underground", False)
+        fresh = entry.get("fresh_head", False)
+        relay = entry.get("head_relay", 0)
         tunnel = entry.get("outlet_tunnel")
+        # A fresh entrance occupies the tip itself. Legacy gaps can include a surface step.
+        span = UNDERGROUND_REACH[row["belt_type"]] + (0 if fresh else 1)
         if (not isinstance(consumer, str) or not consumer or
                 type(rate) not in (float, int) or not math.isfinite(rate) or rate <= 0 or
-                type(gap) is not int or (gap != 0 and not 2 <= gap <= UNDERGROUND_REACH[row["belt_type"]] + 1) or
+                type(gap) is not int or type(relay) is not int or
+                (gap != 0 and not relay and not 2 <= gap <= span) or
+                (relay and not (2 <= relay - 1 <= span and 2 <= gap - relay - 1 <= span)) or
                 type(head_ug) is not bool or (head_ug and gap == 0) or
+                type(fresh) is not bool or (fresh and not head_ug) or (relay and not fresh) or
                 (tunnel is not None and (type(tunnel) is not int
                                          or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
                 {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
-                    expected, trunk_gap=gap, head_underground=head_ug)):
+                    expected, trunk_gap=gap, head_underground=head_ug, fresh_head=fresh, head_relay=relay)):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
 
@@ -367,6 +374,13 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
     reach = live_base.belt_underground_reach(client, belt.replace("transport-belt", "underground-belt"))
     row = {**row, "consumer_ports": {key: port for key, port in row["consumer_ports"].items() if key != consumer}}
     reserved = _district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+    if (terminal := _deliberately_empty_tip(client, surface, force, row, head)) is not None:
+        # A packet entering past the empty tip would leave the trunk cut; only a fresh entrance on it fits.
+        config = active_session_config()
+        if not (config and config.trunk_head_underground_bypass):
+            return None
+        port = _bypass_empty_head(client, surface, force, row, terminal, reach, reserved)
+        return None if port is None else {**port, "rate": previous["rate"]}
     x, y = map(math.floor, head)
     occupancy = live_base.transport_occupancy_snapshot(
         client, surface, (x - 2 * reach, y - 1), (x + 3 * reach + 5, y + 4),
@@ -416,6 +430,70 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
     return None
 
 
+def _deliberately_empty_tip(client, surface, force, row, head):
+    """The last packet's placements when its terminal tile was left empty before a foreign line, else None.
+
+    _extension_feeds_foreign_line omits that tile, so the trunk walk ends one tile short at ``head``.
+    """
+    if not row["consumer_ports"]:
+        return None
+    hx, hy = DIRECTION_VECTORS[row["priority_trunk"][2]]
+    last = max(row["consumer_ports"].values(),
+               key=lambda p: p["trunk_continuation"][0] * hx + p["trunk_continuation"][1] * hy)
+    terminal = shared_consumer_placements(row, last)
+    tip = _position(terminal[2])
+    dx, dy = DIRECTION_VECTORS[terminal[2]["direction"]]
+    if tuple(head) != (tip[0] - dx, tip[1] - dy):
+        return None
+    sigs = live_base.entity_signatures_at(client, surface, force, [head, tip])
+    if (sigs.get(tip) or {}).get("name") != "NONE" or not _matches_signature(terminal[1], sigs.get(head)):
+        return None
+    return terminal if _extension_feeds_foreign_line(client, surface, force, row, terminal) else None
+
+
+def _bypass_empty_head(client, surface, force, row, terminal, reach, reserved):
+    """A fresh head_underground port whose entrance sits on the empty tip, or None when none fits.
+
+    The standing continuation feeds the entrance and nothing is retired. One tunnel is tried first, then
+    two short tunnels joined by one surface belt for consecutive crossing lines (W2 s206151: northbound
+    lines at x29.5 and x33.5 exceed one yellow tunnel).
+    """
+    from orchestrator.science_feedstocks import _placeable
+
+    belt = row["belt_type"]
+    entrance = tuple(map(math.floor, _position(terminal[2])))
+    if entrance in reserved:
+        return None
+    span = min(reach, UNDERGROUND_REACH[belt])
+    candidates = [dict(trunk_gap=gap) for gap in range(2, span + 1)]
+    candidates += [dict(trunk_gap=gap, head_relay=relay) for gap in range(6, 2 * span + 3)
+                   for relay in range(3, gap - 2) if relay - 1 <= span and gap - relay - 1 <= span]
+    ports = [next_shared_consumer_port(row, head_underground=True, fresh_head=True, **c) for c in candidates]
+    aprons = [_branch_apron(row, port) for port in ports]
+    tiles = set().union(*aprons) | {entrance}
+    # A neighboring endpoint within reach can have its current peer another full span away.
+    margin = 2 * reach
+    occupancy = live_base.transport_occupancy_snapshot(
+        client, surface, (min(t[0] for t in tiles) - margin, min(t[1] for t in tiles) - margin),
+        (max(t[0] for t in tiles) + margin + 1, max(t[1] for t in tiles) + margin + 1),
+    ).occupancy
+    heading = terminal[2]["direction"]
+    # Only the standing continuation may discharge into the fresh entrance.
+    blocked = reserved | {tile for o in occupancy.occupants for tile in o.tiles}
+    blocked.update(tile for tile, way in belt_discharges(occupancy.occupants) if (tile, way) != (entrance, heading))
+    for port, apron in zip(ports, aprons, strict=True):
+        placements = shared_consumer_placements(row, port)
+        if tuple(map(math.floor, _position(placements[4]))) != entrance or blocked & apron:
+            continue
+        ends = [UndergroundEndpoint(tuple(map(math.floor, _position(a))), a["entity"], a["direction"],
+                                    a["underground_type"]) for a in placements[4:] if a.get("underground_type")]
+        pairs = {ends[i].tile: ends[i + 1].tile for i in range(0, len(ends), 2)}
+        if (not occupancy.underground_pairing_conflicts(tuple(ends), pairs, reach=reach)
+                and _placeable(client, placements)):
+            return port
+    return None
+
+
 _BELT_INLETS = ("transport-belt", "underground-belt", "splitter", "loader")
 
 
@@ -442,7 +520,8 @@ def _extension_feeds_foreign_line(client, surface, force, row, placements):
 
 def _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit):
     """Remove the owned terminal belt at entrance_pos before installing a head_underground bypass."""
-    if not port.get("head_underground"):
+    # A fresh entrance was allocated on an empty tile; whatever stands there now is not the old head.
+    if not port.get("head_underground") or port.get("fresh_head"):
         return
     entrance_pos = _position(placements[-3] if port.get("outlet_tunnel") else placements[-2])
     heading = port["trunk_continuation"][2]

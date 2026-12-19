@@ -1780,6 +1780,7 @@ def allocate_shared_consumer_port(
 
 def next_shared_consumer_port(
     row: dict, destination: Point | None = None, *, trunk_gap: int = 0, head_underground: bool = False,
+    fresh_head: bool = False, head_relay: int = 0,
 ) -> dict:
     """Allocate geometry beyond the existing trunk head without changing any consumer."""
     trunk_head = row["priority_trunk"]
@@ -1809,6 +1810,8 @@ def next_shared_consumer_port(
         "destination": [float(destination[0]), float(destination[1])] if destination is not None else None,
         **({"trunk_gap": trunk_gap} if trunk_gap else {}),
         **({"head_underground": True} if head_underground else {}),
+        **({"fresh_head": True} if fresh_head else {}),
+        **({"head_relay": head_relay} if head_relay else {}),
     }
 
 
@@ -1834,7 +1837,17 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
 
         # Bypass an obstruction between the old head and the relocated splitter.
         input_offset = gap + 3 if entry.get("head_underground") else gap + 2
-        for offset, role in ((input_offset, "input"), (3, "output")):
+        if relay := entry.get("head_relay"):
+            # Two short tunnels joined by one surface belt `relay` tiles past the entrance.
+            roles = ((input_offset, "input"), (input_offset - relay + 1, "output"), (input_offset - relay, None),
+                     (input_offset - relay - 1, "input"), (3, "output"))
+        else:
+            roles = ((input_offset, "input"), (3, "output"))
+        for offset, role in roles:
+            if role is None:
+                placements.append({"action_type": "place_ghost", "entity": belt,
+                                   "position": {"x": x - offset * dx, "y": y - offset * dy}, "direction": heading})
+                continue
             tile = (math.floor(x - offset * dx), math.floor(y - offset * dy))
             placements.append(_underground_action(tile, belt, heading, role))
     if reach := entry.get("outlet_tunnel"):
