@@ -85,7 +85,7 @@ RECIPES = {
     },
 }
 
-# W4 C0-funding-s206151 d862 stock facts: 288 pipe (reserved by opening_oil),
+# W4 C0-funding-s206151 d862 stock facts: 288 pipe (reserved by the sulfur source),
 # 4800 iron-plate, 0 passive-provider-chest, complete hardware kit otherwise.
 D862_STOCK = {
     "pipe": 288,
@@ -207,11 +207,16 @@ def world(monkeypatch, tmp_path: Path):
     return state, ledger
 
 
+SULFUR = "science_source_sulfur_889e6d244f3a"
+REFINERY = "chemical_refinery_and_plastic_machines"
+
+
 def _declare_d862_projects(ledger: MaterialReservationLedger, stock: dict[str, int], *, alloc=UNRELATED_ALLOC):
-    """Recreate W4 C0-funding-s206151 d862 ledger: opening_oil holds pipe=288 & ppc=1; paired_mall_pipe waits on ppc=1."""
+    """Model the sulfur pipe hold and two of the four outstanding chest orders at d862."""
+    ledger.declare(SULFUR, {"pipe": 386}, stock, target_item="sulfur", priority=100, hold_until_producing=True)
     ledger.declare(
-        "opening_oil",
-        {"pipe": 288, CHEST: 1},
+        REFINERY,
+        {CHEST: 1},
         stock,
         target_item="plastic-bar",
         priority=100,
@@ -279,15 +284,15 @@ def test_repeated_pipe_case_seeds_from_lendable_mall_cell_without_touching_dedic
     assert loan.original_recipe == "copper-cable"
     # Existing ledger holds and projects are completely untouched; no duplicate claim leaked.
     assert ledger.path.read_bytes() == before
-    assert set(ledger.projects) == {"opening_oil", "paired_mall_pipe"}
-    assert ledger.projects["opening_oil"].reserved == {"pipe": 288}
+    assert set(ledger.projects) == {SULFUR, REFINERY, "paired_mall_pipe"}
+    assert ledger.projects[SULFUR].reserved == {"pipe": 288}
     assert not state["built"]
 
 
 def test_first_call_with_dedicated_machine_seeds_without_leaking_own_claim(world):
     """Before paired_mall_<item> exists, an unfundable kit seeds a finite batch and declares no new ledger claim."""
     state, ledger = world
-    ledger.declare("opening_oil", {"pipe": 288, CHEST: 1}, state["stock"], target_item="plastic-bar",
+    ledger.declare(SULFUR, {"pipe": 386}, state["stock"], target_item="sulfur",
                    hold_until_producing=True)
     before = ledger.path.read_bytes()
 
@@ -371,7 +376,7 @@ def test_dedicated_machine_is_never_borrowed_when_no_mall_cell_is_lendable(world
 
 
 def test_fundable_cell_kit_builds_permanent_cell_without_borrowing(world):
-    """Once a free passive-provider chest exists above opening_oil's hold, build the cell without a loan."""
+    """Once a free passive-provider chest exists above the refinery's hold, build the cell without a loan."""
     state, ledger = world
     state["stock"][CHEST] = 2
     _declare_d862_projects(ledger, {**state["stock"], CHEST: 0})

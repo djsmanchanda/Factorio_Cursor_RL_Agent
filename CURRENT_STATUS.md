@@ -1815,3 +1815,10 @@ preview again checks both surface and force before consulting a ledger.
 Both new tests failed before the correction. Now 84 focused tests and
 939 fast tests passed with one known skip. Wave 5 already uses the
 original direct batch check. No lifecycle action on the active wave.
+
+## 2026-12-19 07:11 IST — Correct sulfur reservation replay
+
+The Wave 4 funding 206151 ledger shows sulfur reserved 288 of its
+386 pipes. The revised regression preserves this hold separately from
+the refinery chest order. 35 focused and 939 fast passed with one
+known skip. Test-only change. No deployment or restart.
