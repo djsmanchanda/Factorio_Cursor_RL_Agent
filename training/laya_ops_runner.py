@@ -1991,6 +1991,15 @@ def observed_imported_mall(manifest: Mapping, facts: Mapping, economics: Mapping
                     for cell in economics.get("cells") or ()))
 
 
+STARTER_PLATES = {"iron": "iron-plate", "copper": "copper-plate", "stone": "stone-brick"}
+
+
+def observed_starters(starter_facts: Mapping | None) -> dict[str, bool]:
+    """Plate -> the acceptance sample observes its starter ready (present, healthy and producing)."""
+    return {plate: ((starter_facts or {}).get(name) or {}).get("blocker") == "ready"
+            for name, plate in STARTER_PLATES.items()}
+
+
 def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[dict],
                       stock: Mapping, tick: int | None) -> None:
     """Expose existing power operations from the native consumer and grid sample."""
@@ -2280,7 +2289,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     stock: Mapping[str, int] | None = None, machines: list[Mapping] | None = None,
                     growable: tuple[str, ...] = (), enabled_recipes: Mapping | None = None,
                     transactions: Mapping | None = None, foundations: Mapping | None = None,
-                    *, filter_fluid_shortages: bool = False, steel_promotion: bool = False,
+                    *, starters: Mapping | None = None,
+                    filter_fluid_shortages: bool = False, steel_promotion: bool = False,
                     scale_oil: bool = False, force_extend: bool = False,
                     construction_projects: Mapping | None = None, project_inputs: bool = False,
                     refinery_outputs: Mapping | None = None,
@@ -2294,7 +2304,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     """Operations worth offering now, each tagged with the need it serves and the facts rules weigh.
 
     ``foundations`` (plate -> observed ready) advances a plate past "starter" when the world shows its foundation
-    delivering, even if the foundation operation itself last returned a wait.
+    delivering, even if the foundation operation itself last returned a wait. ``starters`` (plate -> observed
+    ready) does the same for a starter this run attempted.
     """
     conditions = {n["item"]: n["condition"] for n in board["needs"]}
     unmet = {item for item, condition in conditions.items() if condition != "satisfied"}
@@ -2303,6 +2314,12 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     stuck = unchanged_failures(current_materials, stock or {})
     sources: dict[str, set] = {}
     stages, codes, short = plate_stages(results), last_codes(results, tick), shortages(current_materials, sources)
+    # Bots can finish a starter after its operation returned a wait (live s206151: stone-brick's starter waited
+    # on roboport coverage, then produced 2228 bricks while oil-refinery, which needs them, was never offered).
+    attempted = {(r.get("params") or {}).get("recipe") for r in results if r.get("operation") == "starter"}
+    for plate, ready in (starters or {}).items():
+        if ready is True and plate in attempted and stages.get(plate, "none") == "none":
+            stages[plate] = "starter"
     for plate, ready in (foundations or {}).items():
         if ready is True and stages.get(plate) == "starter":
             stages[plate] = "foundation"
@@ -3608,6 +3625,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               enabled_recipes=facts.get("enabled_recipes"),
                                               transactions=(economics or {}).get("transactions"),
                                               foundations=getattr(session, "foundation_facts", None),
+                                              starters=observed_starters(getattr(session, "starter_facts", None)),
                                               filter_fluid_shortages=(settings.ops_solid_fluid_filter or
                                                   getattr(session, "filter_fluid_shortages_enabled", False)),
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
