@@ -2,6 +2,20 @@
 
 # Laya current evidence index
 
+## 2026-12-19 06:47 IST — Wave 4 native purple production
+
+On the original C0 save, `C0-funding-s206151` first recorded three
+production science packs at decision 844, tick 899919, at 06:45:21 IST.
+The preceding sample was zero. That bounds first production to
+660351–661384 elapsed game ticks, observed between 2161.7 and 2166.7
+wall seconds after job start. Decision 864 showed 160 red, 339 green,
+zero blue and 30 purple produced. One lab held four red and four green.
+All consumption counters and MP4 units were zero. At tick 930333 this
+job had earned C2, C5, C6a and C6. C7, C8 and C9 were false. The other
+three jobs stalled. This is one observed success for production among
+four planned jobs, with no claim about the effect of funding.
+The active freeze remains unchanged.
+
 ## 2026-12-19 06:08 IST — Wave 4 launched after Wave 3 closed
 
 Miniship started `laya-miniship-2126-purple-mp4-w4-4-20261219` at
