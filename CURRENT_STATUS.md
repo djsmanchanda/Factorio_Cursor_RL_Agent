@@ -2248,3 +2248,16 @@ and isolated site code passed 208 and 188 focused tests, then 939 and
 938 fast tests with one and two skips. Diagnostic only. Future fresh
 runners require the matching executor and a mod reload. No deployment,
 adoption or frozen campaign change.
+
+## 2026-12-20 01:26 IST — Reserve refinery growth when siting belt consumers
+
+Automatic belt-fed conversion lines now respect their episode's saved
+refinery growth tiles and leave space for an inserter. In a private
+Wave 14 control 206151 replay, the original module row used 30 reserved
+tiles. The new row used none and both rebuilt feeds cleared the iron
+extension. A separate four-pole bridge powered the row. In a further
+funded test, all six new furnaces crafted. The old provider still held
+3,356 plates during bot removal and the row made no modules. Design and
+isolated site code passed 142 and 136 focused tests, then 939 and 938
+fast tests with one and two skips. Diagnostic only. Fresh runners need
+the new Python code. No mod change, deployment or adoption.
