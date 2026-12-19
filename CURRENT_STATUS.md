@@ -2001,3 +2001,12 @@ despite full dedicated outputs. Four fresh matched C0 trials now
 compare donor protection at `890a7a00` against `9fc41d05` for 19 minutes.
 Frozen through trial completion with an 11:54 IST systemd deadline.
 No adoption or deployment.
+
+## 2026-12-19 11:36 IST — Prevent new plate outlets from feeding a neighboring belt
+
+Fresh foundation outlets now avoid occupied discharge tiles, using
+the existing bypass or enabled outlet tunnel when safe. A Wave 9
+control 206151 reconstruction delivered iron under an 18-belt circuit
+lane without adding a connection. Both blocked outlets deferred when
+no bypass was available. 90 related tests and 939 fast tests passed
+with one known skip. Requires a fresh runner. Wave 10 remains frozen.
