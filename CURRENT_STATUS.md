@@ -2114,3 +2114,10 @@ All eight eligible C0 jobs stalled. Retained saves confirmed red delivery
 in five jobs and green in one. Neither arm made blue or purple, consumed
 packs or earned MP4. Strict C7–C9 stayed false. All slots released and
 the matched receipt validated. No deployment or adoption.
+
+## 2026-12-19 22:11 IST — Wave 13 launched
+
+The matched mall source trial started at 22:09:50 IST on Miniship.
+Four of eight eligible starts verified so far. The remaining two seed
+pairs are queued under normal admission. Leave the frozen runners alone.
+The unit cutoff is 01:30 IST on 2026-12-20.
