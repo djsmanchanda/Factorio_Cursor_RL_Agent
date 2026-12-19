@@ -185,9 +185,11 @@ def _ordered_ports(row):
 
 
 def _branch_apron(row, port):
+    """Packet tiles plus the tile its outlet, or its outlet tunnel exit, discharges into."""
     x, y, heading = port["port"]
     dx, dy = DIRECTION_VECTORS[heading]
-    return {(math.floor(x + dx), math.floor(y + dy)),
+    step = (port.get("outlet_tunnel") or 0) + 1
+    return {(math.floor(x + step * dx), math.floor(y + step * dy)),
             *(tile for a in shared_consumer_placements(row, port) for tile in entity_footprint_tiles(a))}
 
 
@@ -523,7 +525,10 @@ def _bypass_empty_head(client, surface, force, row, terminal, reach, reserved):
 
     The standing continuation feeds the entrance and nothing is retired. One tunnel is tried first, then
     two short tunnels joined by one surface belt for consecutive crossing lines (W2 s206151: northbound
-    lines at x29.5 and x33.5 exceed one yellow tunnel).
+    lines at x29.5 and x33.5 exceed one yellow tunnel). With ``ops_trunk_outlet_source_interface``,
+    whose consumer routes start at an outlet tunnel exit, the same crossings are retried last with the
+    outlet tunnelled under a foreign lane on its approach (W6 s206152: a westbound line one tile below
+    every candidate outlet, beside the northbound line at x26.5 that the head crosses).
     """
     from orchestrator.science_feedstocks import _placeable
 
@@ -536,6 +541,9 @@ def _bypass_empty_head(client, surface, force, row, terminal, reach, reserved):
     candidates += [dict(trunk_gap=gap, head_relay=relay) for gap in range(6, 2 * span + 3)
                    for relay in range(3, gap - 2) if relay - 1 <= span and gap - relay - 1 <= span]
     ports = [next_shared_consumer_port(row, head_underground=True, fresh_head=True, **c) for c in candidates]
+    config = active_session_config()
+    if config and config.trunk_outlet_source_interface:
+        ports += [{**port, "outlet_tunnel": distance} for port in ports for distance in range(2, span + 1)]
     aprons = [_branch_apron(row, port) for port in ports]
     tiles = set().union(*aprons) | {entrance}
     # A neighboring endpoint within reach can have its current peer another full span away.
@@ -552,8 +560,14 @@ def _bypass_empty_head(client, surface, force, row, terminal, reach, reserved):
         placements = shared_consumer_placements(row, port)
         if tuple(map(math.floor, _position(placements[4]))) != entrance or blocked & apron:
             continue
+        tunnel = bool(port.get("outlet_tunnel"))
         ends = [UndergroundEndpoint(tuple(map(math.floor, _position(a))), a["entity"], a["direction"],
-                                    a["underground_type"]) for a in placements[4:] if a.get("underground_type")]
+                                    a["underground_type"])
+                for a in (placements[4:-1] if tunnel else placements[4:]) if a.get("underground_type")]
+        if tunnel:
+            # The outlet pair: its entrance replaces the outlet belt and its exit is the last placement.
+            ends += [UndergroundEndpoint(tuple(map(math.floor, _position(a))), a["entity"], a["direction"],
+                                         a["underground_type"]) for a in (placements[3], placements[-1])]
         pairs = {ends[i].tile: ends[i + 1].tile for i in range(0, len(ends), 2)}
         if (not occupancy.underground_pairing_conflicts(tuple(ends), pairs, reach=reach)
                 and _placeable(client, placements)):
