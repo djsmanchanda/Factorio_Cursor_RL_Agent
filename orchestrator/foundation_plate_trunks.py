@@ -161,6 +161,7 @@ def _verify_row(state, row):
         relay = entry.get("head_relay", 0)
         surface = entry.get("surface_gap", False)
         tunnel = entry.get("outlet_tunnel")
+        compact = entry.get("compact_relay", False)
         # A fresh entrance occupies the tip itself. Legacy gaps can include a surface step.
         reach = UNDERGROUND_REACH[row["belt_type"]]
         span = reach + (0 if fresh else 1)
@@ -172,13 +173,16 @@ def _verify_row(state, row):
                 (relay and fresh and not (2 <= relay - 1 <= span and 2 <= gap - relay - 1 <= span)) or
                 # A standing-head relay enters one tile past the head; both spans stay within true reach.
                 (relay and not head_ug and not (2 <= relay - 1 <= reach and 2 <= gap - relay - 2 <= reach)) or
+                # A compact relay extends the first tunnel by one tile, up to the second entrance.
+                type(compact) is not bool or (compact and (not relay or head_ug or fresh or surface
+                                                           or "outlet_tunnel" in entry or relay > reach)) or
                 type(head_ug) is not bool or (head_ug and gap == 0) or
                 type(fresh) is not bool or (fresh and not head_ug) or (relay and head_ug != fresh) or
                 (tunnel is not None and (type(tunnel) is not int
                                          or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
                 {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
                     expected, trunk_gap=gap, head_underground=head_ug, fresh_head=fresh, head_relay=relay,
-                    surface_gap=surface)):
+                    surface_gap=surface, compact_relay=compact)):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
 
@@ -502,6 +506,8 @@ def _bypass_standing_relay(client, surface, force, row, head, reach, reserved):
 
     For consecutive crossings that exceed one tunnel and every surface step (W12 s206151: the last iron
     branch past a standing head). Spans are ``head_relay - 1`` and ``trunk_gap - head_relay - 2``.
+    Only after every such port fails, the same pairs are tried back to back (``compact_relay``, spans
+    ``head_relay`` and ``trunk_gap - head_relay - 2``) when no surface belt fits between the crossings.
     """
     from orchestrator.science_feedstocks import _placeable
 
@@ -511,9 +517,10 @@ def _bypass_standing_relay(client, surface, force, row, head, reach, reserved):
     dx, dy = DIRECTION_VECTORS[heading]
     x, y = map(math.floor, head)
     entrance = (x + dx, y + dy)
-    ports = [next_shared_consumer_port(row, trunk_gap=gap, head_relay=relay)
+    ports = [next_shared_consumer_port(row, trunk_gap=gap, head_relay=relay, compact_relay=compact)
+             for compact in (False, True)
              for gap in range(7, 2 * span + 4) for relay in range(3, gap - 3)
-             if relay - 1 <= span and 2 <= gap - relay - 2 <= span]
+             if relay - (0 if compact else 1) <= span and 2 <= gap - relay - 2 <= span]
     aprons = [_branch_apron(row, port) for port in ports]
     tiles = set().union(*aprons) | {(x, y)}
     # A neighboring endpoint within reach can have its current peer another full span away.
@@ -534,7 +541,8 @@ def _bypass_standing_relay(client, surface, force, row, head, reach, reserved):
         # Spend two underground pairs only for two real crossings. A blocked
         # outlet or a reservation alone does not justify tunnelling a clear lane.
         relay = port["head_relay"]
-        spans = (range(2, relay), range(relay + 3, port["trunk_gap"]))
+        first = relay + 1 if port.get("compact_relay") else relay
+        spans = (range(2, first), range(relay + 3, port["trunk_gap"]))
         if not all(any((x + i * dx, y + i * dy) in occupied for i in offsets) for offsets in spans):
             continue
         own = {tile for a in placements for tile in entity_footprint_tiles(a)}
@@ -887,9 +895,16 @@ end
 for _,edge in ipairs(helpers.json_to_table(EDGES)) do
   local source,destination=at(edge[1]),at(edge[2])
   if not source or not destination then rcon.print('missing') return end
-  local tunnel=source.type=='underground-belt' and destination.type=='underground-belt'
-  local linked=tunnel and source.belt_to_ground_type=='input' and destination.belt_to_ground_type=='output'
+  local under=source.type=='underground-belt' and destination.type=='underground-belt'
+  local tunnel=under and source.belt_to_ground_type=='input'
+  local linked=tunnel and destination.belt_to_ground_type=='output'
     and source.underground_belt_neighbour==destination
+  -- Two undergrounds are either one tunnel (input->paired output) or an adjacent surface
+  -- handoff (output->next input, same direction, native neighbour link); any other role fails.
+  if under and not tunnel and not (source.belt_to_ground_type=='output'
+      and destination.belt_to_ground_type=='input' and source.direction==destination.direction) then
+    rcon.print('disconnected') return
+  end
   for _,e in pairs(destination.belt_neighbours.inputs) do
     if e~=source then rcon.print('foreign_inlet') return end
     if not tunnel then linked=true end

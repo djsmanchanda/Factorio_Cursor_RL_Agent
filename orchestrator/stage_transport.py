@@ -1920,11 +1920,12 @@ def allocate_shared_consumer_port(
 
 def next_shared_consumer_port(
     row: dict, destination: Point | None = None, *, trunk_gap: int = 0, head_underground: bool = False,
-    fresh_head: bool = False, head_relay: int = 0, surface_gap: bool = False,
+    fresh_head: bool = False, head_relay: int = 0, surface_gap: bool = False, compact_relay: bool = False,
 ) -> dict:
     """Allocate geometry beyond the existing trunk head without changing any consumer.
 
     ``surface_gap`` fills the ``trunk_gap`` with ordinary belts instead of an underground pair.
+    ``compact_relay`` joins the two ``head_relay`` tunnels back to back, with no surface belt between.
     """
     trunk_head = row["priority_trunk"]
     dx, dy = DIRECTION_VECTORS[trunk_head[2]]
@@ -1956,6 +1957,7 @@ def next_shared_consumer_port(
         **({"fresh_head": True} if fresh_head else {}),
         **({"head_relay": head_relay} if head_relay else {}),
         **({"surface_gap": True} if surface_gap else {}),
+        **({"compact_relay": True} if compact_relay else {}),
     }
 
 
@@ -1986,7 +1988,11 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
 
         # Bypass an obstruction between the old head and the relocated splitter.
         input_offset = gap + 3 if entry.get("head_underground") else gap + 2
-        if relay := entry.get("head_relay"):
+        if (relay := entry.get("head_relay")) and entry.get("compact_relay"):
+            # Two back-to-back tunnels: the first exit, `relay` tiles past the entrance, feeds the second entrance.
+            roles = ((input_offset, "input"), (input_offset - relay, "output"),
+                     (input_offset - relay - 1, "input"), (3, "output"))
+        elif relay:
             # Two short tunnels joined by one surface belt `relay` tiles past the entrance.
             roles = ((input_offset, "input"), (input_offset - relay + 1, "output"), (input_offset - relay, None),
                      (input_offset - relay - 1, "input"), (3, "output"))
