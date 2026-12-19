@@ -2,6 +2,35 @@
 
 # Laya current evidence index
 
+## 2026-12-20 01:28 IST — Wave 14 verified on Miniship
+
+All eight fresh starts in `laya-miniship-2126-purple-mp4-w14-8-20261219`
+were eligible and released. Six stalled. Entry 206151 and 206153 reached
+the 2,400-second wall limit while active. Both have terminal saves and
+partial strict polls but lack final runner acceptance. The automatic
+receipt validated. The eight independent native checks cover 6,576
+decisions and 195 purple choices.
+
+Control ee8ead88 and entry d8fc55d4 each earned strict C6 in two of
+four runs. At the common 403,531-tick bound, only control 206154 had
+made science (33 red in the preceding sample). Its save had 187 red,
+four in the lab. Entry 206152 made 248 red and 208 green with four
+of each in a lab. The two timeouts made 16 red each and 206151 also
+made nine green. Neither had a lab. No blue, purple, pack consumption,
+research units, earned MP4 or strict C7 through C9. No first purple time.
+
+All 114 acknowledged initial furnace positions had installed, energized
+machines with crafts. None of 172 observed approach surveys stopped
+before planning. There was no observed approach rejection or wait,
+so the trial cannot establish a benefit from the entry change.
+
+Across Waves 11–14, 28 eligible starts produced 26 stalls and two wall
+timeouts. Fourteen delivered red to a lab and two delivered green. None
+reproduced Wave 7's all-pack production. The final wave was shorter
+than the earlier 3,621.5 seconds to purple. No further full matched wave
+fit. No adoption, deployment or restart. For all jobs see the follow-up
+drive's `reconciled.json` and per-wave `checked-terminal.json`.
+
 ## 2026-12-19 23:51 IST — Wave 14 running on Miniship
 
 The eight fresh C0 jobs in `laya-miniship-2126-purple-mp4-w14-8-20261219`

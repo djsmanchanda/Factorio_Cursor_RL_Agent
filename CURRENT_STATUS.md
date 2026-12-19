@@ -2261,3 +2261,12 @@ funded test, all six new furnaces crafted. The old provider still held
 isolated site code passed 142 and 136 focused tests, then 939 and 938
 fast tests with one and two skips. Diagnostic only. Fresh runners need
 the new Python code. No mod change, deployment or adoption.
+
+## 2026-12-20 01:28 IST — Wave 14 closed on Miniship
+
+Eight eligible starts released. Six stalls and two entry wall timeouts.
+Terminal saves showed four red producers and two green. Two runs
+delivered red and one delivered green to a lab. No blue, purple, pack
+consumption, research units or strict C7 through C9. The completed
+automatic receipt validated. No observed approach rejection across
+172 sampled surveys. No adoption, restart, deployment or successor.
