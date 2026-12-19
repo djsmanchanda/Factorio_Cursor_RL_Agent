@@ -1905,3 +1905,10 @@ routing settings are on. In a Wave 6 direct 206152 copy, all seven
 connections verified and iron reached the outlet by tick +300. The
 projection supplied two missing underground belts. 81 focused and 939
 fast tests passed with one known skip. Future frozen runners only.
+
+## 2026-12-19 09:00 IST — Record science belt search exposure
+
+The journal records the first actual switch to weighted search per
+operation alongside the independently replayable search limit. 66 focused
+tests and 938 isolated fast tests passed. The checkout-only check passed
+separately, with one known fluid-chain skip. Future frozen runners only.

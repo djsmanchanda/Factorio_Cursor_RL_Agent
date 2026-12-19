@@ -383,7 +383,9 @@ capture on `scale_production` are common instrumentation.
   acknowledged row. A draft can be reconciled and cannot authorize growth.
 - [Route focus](ops-science-route-focus.json) switches science row and lab
   belt searches to weighted A* (1.5) after half the expansion budget. It can
-  change route cost. Check both the bill and funded dispatch. The label cap,
+  change route cost. The invocation journal records the first actual switch
+  as `science_route_focus`, including the expansion count and search result.
+  A route can still fail validation. Check both the bill and funded dispatch. The label cap,
   live reach, pairing, footprint and construction checks still apply.
 - [Repair budget](ops-science-repair-budget.json) checks fresh replacement
   drills when tunnel ends are short. It considers up to six surveyed centers
