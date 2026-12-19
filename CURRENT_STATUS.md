@@ -1921,3 +1921,13 @@ the same advanced-circuit machine finished zero crafts with its mall gate
 and ten without it over 7,200 ticks. Offline replay rejected all seven
 misdirected writes. 161 focused and 939 fast tests passed, one known skip.
 Applies to future freezes. Existing machines stay unchanged.
+
+## 2026-12-19 09:12 IST — Admit bounded science demand and protect the next plate outlet
+
+Replaying 35 Wave 7 trunk 206151 requests against the final ledger
+cleared the false cable limit at 6.117/s booked on a 7.5/s lane. The
+replay stopped before construction. A separate, unfunded reconstruction
+of the same save preserved the next iron splitter and made 31 steel
+in 14,400 ticks. The alternate site costs two extra underground belts.
+168 focused and 939 fast tests passed with one known skip. Future
+frozen runners only. No campaign or mod changes.
