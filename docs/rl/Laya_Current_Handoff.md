@@ -2,6 +2,18 @@
 
 # Laya current evidence index
 
+## 2026-12-19 23:47 IST — Wave 13 verified on Miniship
+
+All eight eligible fresh C0 runs stalled, with no timeouts. Control and
+mall each earned strict C6 in two of four runs. Three controls and two
+mall runs delivered four red packs to a lab. No green, blue or purple,
+pack consumption, research units or strict C7 through C9. Across 6,599
+decisions including 242 purple choices, neither arm reproduced the
+Wave 12 pattern of empty stick orders returning a cached provider.
+Two runs lost 813.74 seconds across 165 blocked refinery approach waits.
+The original closeout receipt validated. The terminal saves supply
+the final counts. No adoption or deployment.
+
 ## 2026-12-19 22:11 IST — Wave 13 running on Miniship
 
 The eight fresh C0 jobs in `laya-miniship-2126-purple-mp4-w13-8-20261219`
