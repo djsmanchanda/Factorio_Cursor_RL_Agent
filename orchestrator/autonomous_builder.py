@@ -8757,7 +8757,7 @@ def _post_ac_unfundable_single_step_inputs(
     }
     spendable = (
         ledger.preview_allocatable_stock(net, claimant=claimant)
-        if use_ledger else net
+        if ledger is not None else net
     )
     missing = {
         ingredient: needed
@@ -12812,8 +12812,24 @@ def _finite_batch_input_targets(client, surface, force, item, target, stock) -> 
     return {name: count for name, count in targets.items() if count > int(stock.get(name, 0))}
 
 
+def _power_bridge_pole_self_shortage_target(
+    item: str, error: MaterialShortage,
+) -> int | None:
+    """Return the required pole stock when ``error`` is a genuine power-bridge self-shortage."""
+    if item != "medium-electric-pole" or error.stage != "power_bridge":
+        return None
+    required = error.required.get(item)
+    if required is None:
+        return None
+    required_count = int(required)
+    available_count = int(error.available.get(item, 0))
+    if required_count <= 0 or required_count <= available_count:
+        return None
+    return required_count
+
+
 def _compact_seed_loan(client, bridge, surface, force, item, target, reference_point, emit,
-                       *, stock=None, observe=False):
+                       *, stock=None, observe=False, claimant=None):
     """Seed a finite bill with spendable inputs and a complete existing half."""
     spec = LINE_RECIPES[item]
     if (spec["machine"] not in live_base.ASSEMBLER_TIERS or spec.get("fluid_ingredients")
@@ -12829,9 +12845,14 @@ def _compact_seed_loan(client, bridge, surface, force, item, target, reference_p
     except (OSError, RuntimeError, ValueError):
         return None  # An unreadable bill cannot fund a fallback loan.
     ledger = _MATERIAL_RESERVATION_LEDGER
-    spendable = ledger.preview_allocatable_stock(
-        {name: max(0, count - pending.get(name, 0)) for name, count in stock.items()},
-        claimant=_material_project_id(item),
+    net = {name: max(0, int(count) - int(pending.get(name, 0))) for name, count in stock.items()}
+    if ledger is not None and (
+        getattr(ledger, "surface", surface) != surface or getattr(ledger, "force", force) != force
+    ):
+        return None  # A foreign ledger cannot establish which inputs or lenders are free.
+    spendable = (
+        ledger.preview_allocatable_stock(net, claimant=claimant or _material_project_id(item))
+        if ledger is not None else net
     )
     crafts = math.ceil(remaining / spec.get("product_amount", 1))
     if any(spendable.get(name, 0) < math.ceil(amount * crafts)
@@ -12840,10 +12861,13 @@ def _compact_seed_loan(client, bridge, surface, force, item, target, reference_p
 
     # A half shares its requester and sometimes its provider. Fence the
     # entire requester of each outstanding project, including packed hosts.
-    excluded = frozenset(
-        (claim.allocation[0][0] - 4.5, claim.allocation[0][1] - 1.5)
-        if claim.quad or claim.packed_quad else claim.allocation[0]
-        for claim, _, _ in _active_compact_claims(ledger)
+    excluded = (
+        frozenset(
+            (claim.allocation[0][0] - 4.5, claim.allocation[0][1] - 1.5)
+            if claim.quad or claim.packed_quad else claim.allocation[0]
+            for claim, _, _ in _active_compact_claims(ledger)
+        )
+        if ledger is not None else frozenset()
     )
     lender_stock = _SEED_LENDER_STOCK_MULTIPLE * target
     if observe:
@@ -15104,6 +15128,47 @@ def ensure_produced(
                    and compact_project is not None and (config := active_session_config())
                    and config.funded_compact_seed else {}),
             )
+        except MaterialShortage as error:
+            config = active_session_config()
+            # A standing pole cell can deadlock recursively when an unbacked
+            # ingredient (e.g. iron-stick) needs a power_bridge that is itself
+            # short medium-electric-pole. Seed only that bridge shortage from
+            # spendable inputs on a protected existing half; keep standing holds.
+            bridge_target = (
+                _power_bridge_pole_self_shortage_target(item, error)
+                if (
+                    config is not None
+                    and getattr(config, "pole_self_borrow_fallback", False)
+                    and bridge is not None
+                    and not upgrade_bootstrap
+                    and not dedicated_positions
+                    and not getattr(plan, "promote_to_line", False)
+                )
+                else None
+            )
+            if bridge_target is not None:
+                remedy = _compact_seed_loan(
+                    client, bridge, surface, force, item, bridge_target,
+                    reference_point, emit,
+                    claimant=compact_project.project_id if compact_project is not None else None,
+                )
+                if remedy is not None:
+                    emit(
+                        f"  POLE SELF-BORROW FALLBACK (ops_pole_self_borrow_fallback): "
+                        f"borrowed an already-powered mall cell to craft {bridge_target} {item} ({remedy})"
+                    )
+                    raise ProductionPrerequisiteDeferred(
+                        f"{item} is being made via borrowed mall cell to break pole self-shortage ({remedy})",
+                        code="temporary_mall_batch",
+                        state="supply_wait",
+                        details={
+                            "item": item,
+                            "target": bridge_target,
+                            "reason": "pole_self_shortage",
+                            "shortage_stage": error.stage,
+                        },
+                    ) from error
+            raise
         except StuckError as error:
             config = active_session_config()
             if (
