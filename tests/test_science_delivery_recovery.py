@@ -330,7 +330,8 @@ def test_plastic_intake_turns_beside_its_tunnel_when_the_coal_mine_blocks_every_
     with pytest.raises(ValueError, match='cell hardware'):
         decode({k: v for k, v in m.items() if k != 'inlet_flow'})
     with pytest.raises(ValueError, match='turned'):
-        feed._cell('steel-plate', (0.5, 0.5), 'south', inlet_span=2, inlet_flow='east')
+        # An ore-fed primary smelter has no standard single processed feed to tunnel.
+        feed._cell('iron-plate', (0.5, 0.5), 'south', inlet_span=2, inlet_flow='east')
 
     queries = []
     monkeypatch.setattr(feed, '_query', lambda _client, _name, q, _lua: queries.append(q) or 'verified')
@@ -340,6 +341,131 @@ def test_plastic_intake_turns_beside_its_tunnel_when_the_coal_mine_blocks_every_
     assert (q['solid_source'], q['tunnel_exit'], q['intake']) == ([31.5, -48.5], (35.5, -48.5), (36.5, -48.5))
     assert q['transfers'][1] == {'arm': (36.5, -47.5), 'pick': ['transport-belt', (36.5, -48.5)],
                                  'drop': ['chemical-plant', (36.5, -45.5)]}
+
+
+def wave3_steel_site(monkeypatch, *extra):
+    """C0-control-s206151 tick 491542: built belts, poles and tunnels around the rail and engine taps."""
+    def belts(xs, y):
+        return [(x + .5, y) for x in xs]
+    tiles = [
+        *belts(range(168, 191), 20.5), *belts(range(173, 191, 3), 20), *belts(range(173, 191, 3), 21),
+        *belts((174, 177, 180, 183, 186, 189), 21.5),
+        (174.5, 22.5), (177.5, 22.5), (180.5, 22.5), (189.5, 22.5), *belts(range(174, 196), 23.5),
+        (175.5, 24.5), (184.5, 24.5), (193.5, 24.5), (195.5, 24.5), (180.5, 25.5), *belts(range(193, 199), 25.5),
+        *belts(range(168, 181), 26.5), (196.5, 26.5), (197.5, 26.5), (177.5, 27.5), (189.5, 27.5),
+        *belts(range(174, 178), 28.5), (189.5, 28.5), *belts(range(189, 196), 29.5),
+        *belts(range(177, 199), 31.5), *extra]
+    built = {feed._tile(p) for p in tiles}
+    monkeypatch.setattr(feed, '_placeable', lambda _client, actions: not feed._placement_tiles(actions) & built)
+    monkeypatch.setattr(feed, '_has_source_power_site', lambda *_: True)
+    # Sibling taps whose own continuations already tunnel south keep their reserved aprons.
+    reserved = {(x, y): 'outlet_apron' for x in (180, 189) for y in (22, 23)}
+    taps = {'rail': [183.5, 21.5, 'south'], 'engine-unit': [186.5, 21.5, 'south']}
+    parents = {c: dict(foundation=True, item='iron-plate', consumer=f'{c}/steel-plate', endpoint=t, plan=feed._plan([]))
+               for c, t in taps.items()}
+
+    def plan(consumer, reserved=reserved, siblings=True):
+        other = [t for c, t in taps.items() if c != consumer]
+        # As in the record, a waiting sibling's own outlet apron stays reserved for it.
+        aprons = {feed._tile(feed._shift(t, 'south', d)): 'outlet_apron' for t in other for d in (1, 2)}
+        return feed._choose_manifest(None, 'steel-plate', consumer, (0, 0), {'iron-plate': parents[consumer]},
+                                     {**aprons, **reserved}, sibling_taps=other if siblings else ())
+
+    def taken(m):
+        return {**reserved, **{t: 'steel' for t in feed._placement_tiles(feed._site_placements(m))}}
+    return SimpleNamespace(plan=plan, parents=parents, taken=taken)
+
+
+def turned(m):
+    return m['centre'], m['direction'], m['endpoint'][2], m['inlet_span'], m['inlet_flow']
+
+
+RAIL = ([186.5, 25.5], 'east', 'east', 2, 'south')
+ENGINE = ([183.5, 28.5], 'west', 'west', 5, 'south')
+
+
+@pytest.mark.parametrize('first', ['rail', 'engine-unit'])
+def test_wave3_steel_turns_beside_its_tunnel_and_leaves_the_sibling_tap_a_cell(monkeypatch, first):
+    site = wave3_steel_site(monkeypatch)
+    with pytest.raises(feed.StuckError, match='all candidate cells occupied'):
+        site.plan('rail')
+    with use_session_config(OperationSessionConfig(smelter_belt_extension=True)):
+        # Alone, the engine takes the nearest turn east and boxes in the rail tap's only side.
+        assert turned(site.plan('engine-unit', siblings=False)) == ([189.5, 25.5], 'east', 'south', 2, 'south')
+        one = site.plan(first)
+        second = 'engine-unit' if first == 'rail' else 'rail'
+        two = site.plan(second, reserved=site.taken(one), siblings=False)
+    by = {first: one, second: two}
+    assert (turned(by['rail']), turned(by['engine-unit'])) == (RAIL, ENGINE)
+    for m in by.values():
+        validate_build_plan(m['plan'])
+    assert not feed._placement_tiles(feed._site_placements(one)) & feed._placement_tiles(feed._site_placements(two))
+    belts = {feed._position(a): (a['entity'], a['direction'], a.get('underground_type'))
+             for a in by['engine-unit']['plan']['phases'][0]['actions'] if a['entity'].endswith('belt')}
+    assert belts == {(186.5, 22.5): ('underground-belt', 'south', 'input'),
+                     (186.5, 27.5): ('underground-belt', 'south', 'output'),
+                     (186.5, 28.5): ('transport-belt', 'west', None),
+                     (180.5, 28.5): ('transport-belt', 'west', None)}
+
+
+def test_wave3_steel_states_the_limit_when_no_turn_keeps_the_sibling(monkeypatch):
+    # A belt on the engine's span-5 outlet leaves only turns that box in the rail tap.
+    site = wave3_steel_site(monkeypatch, (180.5, 28.5))
+    with use_session_config(OperationSessionConfig(smelter_belt_extension=True)):
+        engine = site.plan('engine-unit')
+        assert turned(engine) == ([189.5, 25.5], 'east', 'south', 2, 'south')
+        with pytest.raises(feed.StuckError, match='occupied'):
+            site.plan('rail', reserved=site.taken(engine), siblings=False)
+
+
+@pytest.mark.parametrize('ore_fallback', [False, True])
+def test_turned_steel_follows_every_existing_choice_including_the_ore_pole(monkeypatch, ore_fallback):
+    source = (12.5, -21.5, 'south')
+    parent = dict(foundation=True, item='iron-plate', consumer='engine-unit/steel-plate',
+                  endpoint=list(source), plan=feed._plan([]))
+    monkeypatch.setattr(feed, '_placeable', lambda *_: True)
+
+    def powered(_client, footprint, _reserved, *, allow_ore=False):
+        # Only cells beside the tunnel line have an ore-free pole site.
+        furnace, = (a for a in footprint if a['entity'] == 'electric-furnace')
+        return allow_ore or feed._position(furnace)[0] != source[0]
+    monkeypatch.setattr(feed, '_has_source_power_site', powered)
+    reserved = {(x, -20): 'transport-belt' for x in range(1, 24)}
+    config = OperationSessionConfig(smelter_belt_extension=True, science_steel_power_fallback=ore_fallback)
+    with use_session_config(config):
+        m = feed._choose_manifest(None, 'steel-plate', 'engine-unit', (0, 0), {'iron-plate': parent}, reserved)
+    assert (m['inlet_span'], m.get('inlet_flow')) == ((2, None) if ore_fallback else (2, 'south'))
+
+
+def test_turned_steel_record_round_trips_and_rejects_malformed_turns(monkeypatch):
+    site = wave3_steel_site(monkeypatch)
+    with use_session_config(OperationSessionConfig(smelter_belt_extension=True)):
+        m = site.plan('engine-unit')
+    parent = site.parents['engine-unit']
+    key = feed._key('steel-plate', 'engine-unit')
+
+    def decode(manifest):
+        sources = {feed._dependency_key('steel-plate', 'engine-unit', 'iron-plate'): parent, key: manifest}
+        data = dict(version=1, episode_id='episode', surface='nauvis', force='player',
+                    sources={k: dict(manifest=v, sha256=feed.plan_sha256(v)) for k, v in sources.items()})
+        return feed.decode_feedstock_record(json.dumps(data).encode(), 'episode')['sources'][key]['manifest']
+    assert decode(m) == m
+    reversed_tunnel = feed._manifest('steel-plate', 'engine-unit', m['centre'], 'west', [],
+                                     outlet_direction='west', inlet_span=5, inlet_flow='north')
+    with pytest.raises(ValueError, match='Misaligned'):
+        decode(reversed_tunnel)
+    with pytest.raises(ValueError, match='turned'):
+        decode(dict(m, inlet_flow='west'))
+    with pytest.raises(ValueError, match='cell hardware'):
+        decode({k: v for k, v in m.items() if k != 'inlet_flow'})
+    with pytest.raises(ValueError, match='turned'):
+        feed._cell('steel-plate', m['centre'], 'west', inlet_flow='south')
+    data = {'sources': {
+        feed._dependency_key('steel-plate', c, 'iron-plate'): {'manifest': p} for c, p in site.parents.items()}}
+    assert feed._open_sibling_taps(data, 'steel-plate', 'rail', {'iron-plate': site.parents['rail']}) == (
+        (186.5, 21.5, 'south'),)
+    data['sources'][key] = {'manifest': m}
+    assert feed._open_sibling_taps(data, 'steel-plate', 'rail', {'iron-plate': site.parents['rail']}) == ()
 
 
 @pytest.mark.lua

@@ -1693,3 +1693,13 @@ both crossings. An isolated engine test verified flow, five plates at the
 outlet and zero on either crossing. Related tests passed 187/187, fast
 gate 939 passed with one known skip. Use a new frozen runner after Wave 3.
 No mod deployment or change to active runs.
+
+## 2026-12-19 06:03 IST — Steel intakes can turn around occupied plate taps
+
+Wave 3 control 206151 had 11 steel site refusals. On the retained layout,
+the planner now finds a compatible pair for rail and engine units in
+either order. Each outlet delivered three steel plates on a separate
+supplied test map. The planner prefers turns that leave nearby taps room,
+with power and pipes checked when each cell is planned. Related tests
+passed 344/344. The fast gate passed 939 with one known skip. Use a new
+frozen runner after Wave 3. No mod deployment or active world changes.
