@@ -2,6 +2,37 @@
 
 # Laya current evidence index
 
+## 2026-12-19 11:28 IST — Wave 9 closed and Wave 10 underway on Miniship
+
+Wave 9 at `32e0870b` stalled and released all four eligible C0 jobs.
+The validated receipt covers 3,506 decisions, 117 purple choices and
+604,528 common ticks. All inherited C0. The table separates strict
+milestones earned during each trial from those held at the end.
+
+| Arm and seed | Decisions | Proxy | Earned | Held | Red made / in lab |
+| --- | ---: | --- | --- | --- | ---: |
+| Control 206152 | 849 | C3 | C2 C4 C6a | C0 C2 C4 C6a | 0 / 0 |
+| Buffer 206152 | 762 | S1 | C2 C3 C4 C5 C6a C6 | C0 C3 C4 C5 C6a C6 | 216 / 4 |
+| Buffer 206151 | 975 | S1 | C3 C4 C6a C6 | C0 C3 C4 C5 C6a C6 | 0 / 0 |
+| Control 206151 | 920 | C4 | C2 C3 C4 C6a | C0 C2 C3 C4 C5 C6a | 136 / 4 |
+
+No green, blue or purple was produced. No first purple latency,
+consumption, research gain or strict C7–C9. Both buffer jobs ended with
+iron and copper provider bars at 25 versus 49 in controls. Both 206152
+jobs ended with full dedicated circuit outputs and zero circuits in
+logistics. Buffer lacked splitters and furnaces for construction. Control
+made 32 rails but lacked a roboport and waited for plastic delivery.
+Engine readback on released 206151 copies found an extra foundation
+feed into the control circuit belt and a reversed gear belt in buffer.
+
+`laya-miniship-2126-purple-mp4-w10-4-20261219` started at 11:24:52 IST
+with four verified fresh C0 starts, the same seeds, speed 6 and identical
+Wave 8 bank settings. Control `9fc41d05` and anchor `890a7a00` differ
+in whether dedicated science assemblers count toward mall donor quotas.
+The 1,140-second window can expose early science construction but may
+miss permanent conversions. Coordinator cutoff 11:49 IST, systemd
+deadline 11:54 IST. No deployment or adoption.
+
 ## 2026-12-19 10:42 IST — Wave 9 launched on Miniship
 
 `laya-miniship-2126-purple-mp4-w9-4-20261219` started at 10:40:19 IST

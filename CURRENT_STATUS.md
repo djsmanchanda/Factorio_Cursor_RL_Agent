@@ -1992,3 +1992,12 @@ using recorded positions, the sole mall circuit supplier was protected
 from permanent conversion to pipe. The machine count was projected.
 192 related and 939 fast tests passed with one known skip. Wave 9
 remains frozen. A fresh runner is needed for campaign evidence.
+
+## 2026-12-19 11:28 IST — Wave 9 closed, Wave 10 testing donor protection
+
+All four Wave 9 jobs stalled and released. Two delivered red to labs,
+none consumed science. Both 206152 jobs lacked logistics circuits
+despite full dedicated outputs. Four fresh matched C0 trials now
+compare donor protection at `890a7a00` against `9fc41d05` for 19 minutes.
+Frozen through trial completion with an 11:54 IST systemd deadline.
+No adoption or deployment.
