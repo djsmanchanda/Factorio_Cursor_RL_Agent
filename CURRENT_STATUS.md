@@ -2046,3 +2046,14 @@ verified in all 41 samples. Design passed 150 focused and 939 fast tests
 (one skipped). The Wave 7 pump descendant passed 90 focused and 938 fast
 tests (two skipped). This needs a new frozen comparison after Wave 11.
 No active runner or mod changed. No adoption.
+
+## 2026-12-19 20:26 IST — Wave 11 closed and pending site conflict fixed
+
+All four fresh C0 jobs stalled. Two delivered red to labs and none made
+blue or purple, consumed science or earned MP4. In pulse 206152, an engine
+belt blocked nine tiles of the pending plastic source. Dedicated science
+now protects the full planned site until dispatch. Both trees passed 61
+focused tests, then 939 fast (one skipped) on design and 938 (two skipped)
+on the isolated Wave 7 pulse descendant. Terminal occupancy replay found
+a clear route only at a higher diagnostic search budget. Compare at the
+unchanged runtime budget in fresh C0 jobs. No deployment or adoption.

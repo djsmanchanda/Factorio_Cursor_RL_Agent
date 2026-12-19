@@ -610,3 +610,62 @@ def test_row_siting_and_output_branch_avoid_unsubmitted_feedstock_pipes(monkeypa
     with pytest.raises(WorkStateSignal) as wait:
         science._reconcile_branch(session, "iron-gear-wheel", branch_row, {"version": 2, "episode_id": "fixture", "rows": {}}, "c2", branch)
     assert wait.value.code == "dedicated_science_site_wait"
+
+
+def test_unsubmitted_source_tiles_cover_full_draft_footprint_and_release_on_dispatch(tmp_path):
+    path, data, plastic, pipe_tiles = _write_plastic_feedstock_record(
+        tmp_path, plastic_dispatched=False, include_extras=True,
+    )
+    bridge = SimpleNamespace(episode_id="fixture", script_output=tmp_path)
+    reserved = feed.owned_unsubmitted_feedstock_source_tiles(bridge, "nauvis", "player")
+
+    plant_and_inserters = {
+        tile for phase in plastic["plan"]["phases"] for a in phase["actions"] if a["entity"] != "pipe"
+        for tile in entity_footprint_tiles(a)
+    }
+    apron = {feed._tile(p) for p in feed._outlet_apron(plastic)}
+    assert (38, -49) in plant_and_inserters and apron
+    assert pipe_tiles | plant_and_inserters | apron <= reserved
+    assert (10, -81) in reserved  # unsubmitted solid drafts are protected too
+    gas_endpoint = feed._tile(data["sources"][feed._key("petroleum-gas", "")]["manifest"]["endpoint"])
+    assert gas_endpoint not in reserved  # dispatched parents are owned by live occupancy
+    # Legacy pipe-only helper keeps its narrower contract.
+    assert feed.owned_unsubmitted_feedstock_pipe_tiles(bridge, "nauvis", "player") == pipe_tiles
+    assert feed.owned_unsubmitted_feedstock_source_tiles(bridge, "other", "player") == set()
+
+    for key in (feed._key("plastic-bar", "advanced-circuit"), feed._key("iron-ore", "iron-gear-wheel/iron-plate")):
+        data["sources"][key]["dispatch_started"] = True
+    path.write_bytes(json.dumps(data).encode())
+    assert feed.owned_unsubmitted_feedstock_source_tiles(bridge, "nauvis", "player") == set()
+
+
+def test_row_siting_skips_origin_overlapping_unsubmitted_plant_or_apron_not_pipes(monkeypatch, tmp_path, graph):
+    _, _, plastic, pipe_tiles = _write_plastic_feedstock_record(tmp_path, plastic_dispatched=False)
+    bridge = SimpleNamespace(episode_id="fixture", script_output=tmp_path)
+    nonpipe = feed.owned_unsubmitted_feedstock_source_tiles(bridge, "nauvis", "player") - pipe_tiles
+    occupants = []
+    session, _journal, sources = _automation_session(monkeypatch, tmp_path, occupants)
+
+    def row_tiles(origin):
+        return science._footprint(science._row_layout("automation-science-pack", origin, 0, 1, set())[0])
+
+    # Find an origin whose row hits only the unsubmitted plant/inserters/apron (the Wave 11 failure shape).
+    blocked_origin = next(
+        (x, y) for y in range(-56, -40) for x in range(28, 48)
+        if row_tiles((x, y)) & nonpipe and row_tiles((x, y)).isdisjoint(pipe_tiles)
+    )
+    clear_origin = (48, -51)
+    template, _, _ = science._row_layout("automation-science-pack", (0, 0), 0, 1, set())
+    left = min(x for x, _ in science._footprint(template)) - 3
+    monkeypatch.setattr(
+        live_base,
+        "find_clear_areas",
+        lambda _c, _s, anchors, *a, **kw: {
+            anchors[0]: (blocked_origin[0] + left, blocked_origin[1] - 3),
+            anchors[1]: (clear_origin[0] + left, clear_origin[1] - 3),
+        },
+    )
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    packet = science._build_packet(session, "automation-science-pack", None, sources, set(), 1, record)
+    assert record["rows"]["automation-science-pack"]["origin"] == list(clear_origin)
+    assert science._footprint(packet["plan"]).isdisjoint(nonpipe | pipe_tiles)
