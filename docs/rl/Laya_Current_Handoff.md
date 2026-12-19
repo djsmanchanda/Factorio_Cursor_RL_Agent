@@ -2,6 +2,42 @@
 
 # Laya current evidence index
 
+## 2026-12-19 11:53 IST — Wave 10 closed on Miniship
+
+All four fresh C0 jobs in `laya-miniship-2126-purple-mp4-w10-4-20261219`
+reached the 1,140-second wall budget and released. The coordinator
+completed. The validated receipt covers 2,021 complete decisions,
+60 purple selections and a common window of 324,704 ticks. The control
+ran `9fc41d05` and anchor ran `890a7a00` with the same catalog and settings.
+
+| Arm and seed | Decisions | Proxy | Strict earned | Held at last poll | Last purple constraint |
+| --- | ---: | --- | --- | --- | --- |
+| Control 206152 | 494 | C3 | None | C0 | Power poles under construction |
+| Anchor 206152 | 503 | C2 | None | C0 | Plastic source short 27 inserters |
+| Anchor 206151 | 517 | C2 | None | C0 | Power bridge short one pole |
+| Control 206151 | 507 | C2 | C4 | C0 C4 | Power poles under construction |
+
+C0 was inherited. C5 was unknown and C7–C9 false at the last strict
+polls. Runner acceptance summaries were absent after timeout. Native
+readback of all four retained saves showed no labs, no production or
+consumption of any pack and unchanged MP4 technology level and progress.
+No first purple latency was observed. Construction was still advancing.
+
+The anchor 206152 mall restored cable producers three times after
+dedicated cable placement. No job permanently converted a circuit
+producer. The intended circuit protection remains inconclusive.
+Anchor 206151 installed a two-furnace rail bank, but only one furnace
+made steel (103 crafts). The other had no power. Steel construction
+also reused a retiring iron starter footprint, causing 47 retirement
+failures. No active campaign, deployment or adoption.
+
+The eight waves launched during the 05:16–12:00 IST drive accounted
+for 32 eligible C0 jobs and 24,563 decisions. Twenty-eight stalled
+and four hit their wall limits. Two jobs delivered purple to labs.
+Wave 7 control 206152 made all four packs, but its lab lacked blue.
+No job consumed science or earned C7, C8, C9 or MP4. Scripted replays
+are excluded.
+
 ## 2026-12-19 11:28 IST — Wave 9 closed and Wave 10 underway on Miniship
 
 Wave 9 at `32e0870b` stalled and released all four eligible C0 jobs.

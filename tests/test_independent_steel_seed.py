@@ -454,3 +454,81 @@ def test_steel_starter_chest_budget_protects_upstream_chest_and_preserves_bottle
     assert result["code"] == "seed_producing"
     assert ledger.dependency_budget == {CHEST: 1}
     assert ledger.dependency_claimants == (PLASTIC,)
+
+
+def test_retiring_iron_pioneer_protected_for_belt_and_preferred_mined_until_released(tmp_path, monkeypatch):
+    pioneer = (
+        {"action_type": "place_entity", "entity": "electric-furnace", "position": {"x": 10.5, "y": 7.5}},
+        {"action_type": "place_entity", "entity": "electric-mining-drill", "position": {"x": 20.5, "y": 4.5}},
+    )
+    sites = (
+        live_base.DirectPlateStarter((20.5, 4.5), "east", 1),
+        live_base.DirectPlateStarter((40.5, 4.5), "east", 1),
+    )
+    monkeypatch.setattr(ab, "_verified_iron_pioneer_output", lambda *a: True)
+    monkeypatch.setattr(live_base, "run_silent_command", lambda *a, **kw: "[[10.5, 10.5]]")
+
+    def run_case(tag: str, lifecycle: str, *, direct_mining: bool = False):
+        ledger, stock = _c0_finite_s206155_ledger(tmp_path / tag)
+        stock[CHEST] = 10
+        state = _iron_state(lifecycle, replacement_submitted=True, pioneer_actions=pioneer)
+        hooks = _patch_steel_runtime(monkeypatch, ledger, stock, state=state, sites=sites)
+        bridge = SimpleNamespace(episode_id=tag, script_output=tmp_path / tag / "script-output")
+        with use_session_config(OperationSessionConfig(steel_seed_direct_mining=direct_mining)):
+            output = ab._build_compact_steel_seed(object(), bridge, *SCOPE, (10.5, 10.5), (10.5, 10.5), lambda _: None)
+        return output, hooks
+
+    belt_out, belt_hooks = run_case("retiring-belt", "retiring")
+    assert belt_out == (16.5, 10.5) and {(10, 7), (20, 4)} <= belt_hooks.coverage_reserved[0]
+
+    mined_out, mined_hooks = run_case("retiring-preferred", "retiring", direct_mining=True)
+    assert mined_seed_interfaces(mined_hooks.submitted[0])["drill"]["position"] == {"x": 40.5, "y": 4.5}
+    assert mined_out == (50.5, 4.5)
+
+    released_out, _ = run_case("released-belt", "released")
+    assert released_out == (10.5, 4.5)
+
+
+def test_non_independent_mined_fallback_preserves_retiring_pioneer_and_reservations(tmp_path, monkeypatch):
+    ledger, stock = _c0_finite_s206155_ledger(tmp_path)
+    stock[CHEST] = 10
+    state = _iron_state(
+        "retiring", replacement_submitted=True,
+        reservations={"mine_growth": frozenset({(20, 4)})},
+        pioneer_actions=({"action_type": "place_entity", "entity": "electric-furnace",
+                          "position": {"x": 30.5, "y": 4.5}},),
+    )
+    sites = (
+        live_base.DirectPlateStarter((20.5, 4.5), "east", 1),
+        live_base.DirectPlateStarter((30.5, 4.5), "east", 1),
+        live_base.DirectPlateStarter((45.5, 4.5), "east", 1),
+    )
+    hooks = _patch_steel_runtime(monkeypatch, ledger, stock, state=state, sites=sites)
+    monkeypatch.setattr(ab, "_verified_iron_pioneer_output", lambda *a: True)
+    monkeypatch.setattr(live_base, "run_silent_command", lambda *a, **kw: "[]")
+    bridge = SimpleNamespace(episode_id="retiring-fallback", script_output=tmp_path / "script-output")
+    with use_session_config(OperationSessionConfig()):
+        output = ab._build_compact_steel_seed(object(), bridge, *SCOPE, (10.5, 10.5), (10.5, 10.5), lambda _: None)
+    assert mined_seed_interfaces(hooks.submitted[0])["drill"]["position"] == {"x": 45.5, "y": 4.5}
+    assert output == (55.5, 4.5) and {(20, 4), (30, 4)} <= hooks.coverage_reserved[0]
+
+
+def test_retiring_iron_preserves_existing_persisted_steel_seed(tmp_path, monkeypatch):
+    ledger, stock = _c0_finite_s206155_ledger(tmp_path)
+    stock[CHEST] = 10
+    saved = dict(steel_seed((10.5, 10.5), "north", pole_side=-1), surface="nauvis", force="player")
+    seed_path = ledger.path.with_suffix(".steel-seed.json")
+    seed_path.write_text(json.dumps(saved, sort_keys=True))
+    before = seed_path.read_bytes()
+    state = _iron_state(
+        "retiring", replacement_submitted=True,
+        pioneer_actions=({"action_type": "place_entity", "entity": "electric-furnace",
+                          "position": {"x": 10.5, "y": 7.5}},),
+    )
+    hooks = _patch_steel_runtime(monkeypatch, ledger, stock, state=state)
+    monkeypatch.setattr(ab, "_verified_iron_pioneer_output", lambda *a: True)
+    monkeypatch.setattr(live_base, "run_silent_command", lambda *a, **kw: pytest.fail("persisted seed must not resurvey"))
+    bridge = SimpleNamespace(episode_id="C0-finite-s206155", script_output=tmp_path / "script-output")
+    with use_session_config(OperationSessionConfig()):
+        output = ab._build_compact_steel_seed(object(), bridge, *SCOPE, (10.5, 10.5), (10.5, 10.5), lambda _: None)
+    assert output == (10.5, 4.5) and hooks.submitted == [saved] and seed_path.read_bytes() == before
