@@ -3102,6 +3102,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steel_seed_refeed_logistic_coverage_enabled = settings.ops_steel_seed_refeed_logistic_coverage
     session.steel_seed_capability_credit_enabled = settings.ops_steel_seed_capability_credit
     session.partial_stocked_ladder_batch_enabled = settings.ops_partial_stocked_ladder_batch
+    session.funded_direct_ladder_batch_enabled = settings.ops_funded_direct_ladder_batch
     session.trunk_head_pole_clear_or_reserve_enabled = settings.ops_trunk_head_pole_clear_or_reserve
     session.science_avoid_drill_drop_tiles_enabled = settings.ops_science_avoid_drill_drop_tiles
     session.refinery_cutover_and_provider_guard_enabled = settings.ops_refinery_cutover_and_provider_guard
@@ -3240,6 +3241,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_seed_refeed_logistic_coverage", settings.ops_steel_seed_refeed_logistic_coverage),
             ("ops_steel_seed_capability_credit", settings.ops_steel_seed_capability_credit),
             ("ops_partial_stocked_ladder_batch", settings.ops_partial_stocked_ladder_batch),
+            ("ops_funded_direct_ladder_batch", settings.ops_funded_direct_ladder_batch),
             ("ops_priority_respects_unchanged_failure", settings.ops_priority_respects_unchanged_failure),
             ("ops_trunk_head_pole_clear_or_reserve", settings.ops_trunk_head_pole_clear_or_reserve),
             ("ops_science_avoid_drill_drop_tiles", settings.ops_science_avoid_drill_drop_tiles),

@@ -1831,3 +1831,12 @@ the gear feed avoided all three conflicts. Native replay verified both
 belt connections and one connected pipe segment. 128 related and 939
 fast tests passed with one known skip. Queued for a future freeze.
 Wave 5 continues unchanged.
+
+## 2026-12-19 07:27 IST — Test finite orders with a complete direct bill
+
+The default-off direct-bill variant can borrow for a finite order when
+all direct inputs are spendable despite an unavailable upstream chemical
+producer. Wave 4 funding 206151 order replay admitted d814 and refused
+d872, pending and reserved inputs, and a partial advanced-circuit bill.
+248 related and 939 fast tests passed with one known skip. The matched
+variant changes one setting. No Wave 5 change or adoption.

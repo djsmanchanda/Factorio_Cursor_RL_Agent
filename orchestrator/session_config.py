@@ -153,6 +153,9 @@ class OperationSessionConfig:
     steel_seed_refeed_logistic_coverage: bool = False
     steel_seed_capability_credit: bool = False
     partial_stocked_ladder_batch: bool = False
+    # A bounded finite mall batch whose missing chemical rung is strictly transitive may proceed
+    # when the complete direct bill for all remaining crafts is provably spendable.
+    funded_direct_ladder_batch: bool = False
     # Wave 8. Power bridges route around every saved plate-trunk spine and branch apron, and a trunk
     # placement occupied only by own electric poles relocates them through the shared pole-obstruction
     # path. Dedicated-science routes avoid live drill and foreign inserter drop tiles, and mine
