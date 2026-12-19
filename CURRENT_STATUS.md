@@ -1703,3 +1703,12 @@ supplied test map. The planner prefers turns that leave nearby taps room,
 with power and pipes checked when each cell is planned. Related tests
 passed 344/344. The fast gate passed 939 with one known skip. Use a new
 frozen runner after Wave 3. No mod deployment or active world changes.
+
+## 2026-12-19 06:09 IST — Wave 3 closed and Wave 4 verified
+
+All four Wave 3 jobs stalled. Funding 206151 produced 84 red by the
+retained save and delivered four to a lab. No consumption, purple,
+C8 or C9. All saves verified. Miniship Wave 4 started on `88d50f18`
+with the same C0 seeds and funding comparison. All four eligible jobs
+made decisions with zero starting counters. New routing applies in
+this freeze only. No deployment or adoption. Unit limit 08:30:46 IST.

@@ -2,6 +2,41 @@
 
 # Laya current evidence index
 
+## 2026-12-19 06:08 IST — Wave 4 launched after Wave 3 closed
+
+Miniship started `laya-miniship-2126-purple-mp4-w4-4-20261219` at
+06:08:17 IST on `88d50f18` from the same original C0 save. Both arms
+have protected plate trunk tips, linked underpasses and turned steel
+intakes. Only funding enables `ops_science_construction_funding`.
+Seeds 206151 and 206152 have a 7,200-second wall cap per job at
+requested speed 6 without a tick cap. The scheduler deadline is
+08:25:46 IST and the unit deadline is 08:30:46 IST. By 06:09 IST all
+four jobs had eligible MP4 starts, zero pack counters and 31 guided
+decisions combined. No adoption.
+
+Wave 3 on `ddabb757` ended at 06:06 IST. All four jobs stalled,
+released their reservations and retained verified saves. No packs
+appeared by the common 251,490 elapsed tick cutoff. Only funding
+206151 produced packs later. First red appeared after 1,633.2 wall
+seconds and four red were in the lab by 1,737.2 seconds. The last
+decision recorded 79 red and the retained save 84. No job consumed
+packs, made purple, advanced MP4 or earned C7, C8 or C9.
+
+| Wave 3 job | Decisions | Proxy phase at end | Newly earned strict | Held at end |
+| --- | ---: | --- | --- | --- |
+| control 206152 | 774 | C4 | C1, C2, C4, C6a | C0, C2, C4, C5, C6a |
+| funding 206152 | 730 | C2 | C2, C4, C6a | C0, C2, C4, C6a |
+| funding 206151 | 726 | C3 | none | C0 |
+| control 206151 | 444 | C2 | none | C0 |
+
+All inherited C0 only. The two funding jobs triggered six finite
+long-handed inserter orders. Control 206151 had 11 steel site refusals
+and a copper foundation waiting on seven inserters and one provider.
+Funding 206151 had 17 blocked trunk placements and 23 rejected ghost
+placements. The control 206152 gear crossing had recovered to one input
+by the retained save. Distinguish placement, delivery and consumption
+when assessing the next cohort.
+
 ## 2026-12-19 05:36 IST — Wave 3 running from the original C0 save
 
 Miniship started `laya-miniship-2126-purple-mp4-w3-4-20261219` at

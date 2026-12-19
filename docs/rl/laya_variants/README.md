@@ -11,6 +11,16 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### C0 purple science Wave 4 (2026-12-19)
+
+Repeat the Wave 3 funding comparison on both seeds with shared routing
+changes. A plate trunk can stop short of a foreign line and continue
+from the empty tip through one or two tunnels. Steel intakes may turn
+after a crossing, preferring space for other waiting taps. Compare
+delivered materials, first purple and actual consumption. Verify that
+the new layout served a consumer before crediting it with recovery.
+The only setting difference remains `ops_science_construction_funding`.
+
 ### C0 purple science Wave 3 (2026-12-19)
 
 Both arms use the [Wave 2 research settings](ops-purple-w2-research.json)
