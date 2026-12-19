@@ -10,7 +10,7 @@ from functools import lru_cache
 from typing import Callable, Sequence
 
 from planners.infrastructure_geometry import choose_clear_l_route
-from planners.transport_occupancy import RouteOccupancy
+from planners.transport_occupancy import Occupant, RouteOccupancy
 from planners.underground_pairing import UndergroundEndpoint, endpoints_from_actions
 
 Point = tuple[float, float]
@@ -1305,8 +1305,13 @@ def bridge_chest_to_chest(
     blocked_tiles: set[tuple[int, int]] | None = None,
     belt_spacing: float = 1.0,
     max_route_tiles: int | None = None,
+    detour_check=None,
 ) -> list[dict]:
     """Real entities moving one item from `source_position` chest to `dest_position` chest.
+
+    `detour_check`, when given, is called only for the typed crossover
+    fallback with its RoutePlan and returns a refusal reason or None; it lets
+    the caller check world state the supplied blocked tiles cannot express.
 
     `exit_direction` is the side of the source chest the belt departs from (an
     inserter sits one tile that way and unloads the chest onto the belt);
@@ -1373,11 +1378,76 @@ def bridge_chest_to_chest(
     route = choose_clear_l_route(belt_start, belt_end, belt_spacing, 1.0, blocked)
     _check_chest_bridge_route_limit(route, max_route_tiles)
     # The inserter picks up from the final belt tile at any arrival heading.
-    belt_actions, built = _route_or_detour(
-        route, belt_type, blocked, source_feed_direction=exit_direction,
-    )
+    try:
+        belt_actions, built = _route_or_detour(
+            route, belt_type, blocked, source_feed_direction=exit_direction,
+        )
+    except ValueError as no_surface_route:
+        # Only when the L route and the surface search both fail: a typed
+        # underground+surface route over the same obstacles, or the old refusal.
+        detour = _typed_chest_detour(
+            belt_start, belt_end, belt_type=belt_type, blocked=blocked,
+            exit_direction=exit_direction, entry_direction=entry_direction,
+            max_route_tiles=max_route_tiles,
+        )
+        if not isinstance(detour, RouteFailure) and detour_check is not None:
+            refusal = detour_check(detour)
+            if refusal:
+                detour = RouteFailure("detour_check", str(refusal))
+        if isinstance(detour, RouteFailure):
+            raise ValueError(
+                f"{no_surface_route}; typed detour: {detour.reason}: {detour.detail}"
+            ) from no_surface_route
+        return actions + list(detour.actions)
     _check_chest_bridge_route_limit(built, max_route_tiles)
     return actions + belt_actions
+
+
+def _typed_chest_detour(
+    belt_start: Point, belt_end: Point, *, belt_type: str, blocked: set[Tile],
+    exit_direction: str, entry_direction: str, max_route_tiles: int | None,
+) -> RoutePlan | RouteFailure:
+    """Bounded legal crossover route between chest-bridge belt endpoints.
+
+    Every supplied obstacle, including both chests and inserters, stays a
+    live entity; the planner checks reach, pairing and the route limit. The
+    result is refused unless the inserter-fed lane survives each tunnel.
+    """
+    occupancy = RouteOccupancy((Occupant("live_entity", frozenset(blocked)),))
+    plan = plan_belt_route(
+        belt_start, belt_end, belt_type=belt_type, occupancy=occupancy,
+        district_id="chest_bridge", source_heading=exit_direction,
+        destination_heading=_OPPOSITE[entry_direction], max_route_tiles=max_route_tiles,
+        allow_source_turn=True, allow_destination_turn=True,
+    )
+    if isinstance(plan, RouteFailure):
+        return plan
+    if max_route_tiles is not None and len(plan.route_tiles) > max_route_tiles:
+        return RouteFailure("route_limit", f"{len(plan.route_tiles)} tiles beyond {max_route_tiles}")
+    if _tile(belt_start) not in plan.route_tiles or _tile(belt_end) not in plan.route_tiles:
+        return RouteFailure("endpoint_mismatch", "typed route skips an inserter belt tile")
+    lane_problem = _fed_lane_problem(plan.actions, exit_direction)
+    if lane_problem:
+        return RouteFailure("loaded_lane_blocked", lane_problem)
+    return plan
+
+
+def _fed_lane_problem(actions: Sequence[dict], feed_direction: str) -> str | None:
+    """Apply _belt_run's inserter-lane rule to an ordered typed route."""
+    if not actions or actions[0].get("underground_type") is not None:
+        return "the inserter drop tile must be a surface belt"
+    loaded_left = _turns_right(feed_direction, actions[0]["direction"])
+    for previous, action in zip(actions, actions[1:]):
+        if action.get("underground_type") != "input":
+            continue
+        incoming, heading = previous["direction"], action["direction"]
+        if incoming == heading:
+            continue
+        accepted_left = _turns_right(incoming, heading)
+        if incoming == _OPPOSITE[heading] or loaded_left != accepted_left:
+            return f"underground entrance at {action['position']} blocks the loaded lane"
+        loaded_left = not accepted_left
+    return None
 
 
 def _route_points(route: Sequence[Point]) -> list[tuple[Point, str, int]]:
