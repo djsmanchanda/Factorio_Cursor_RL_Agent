@@ -2,6 +2,37 @@
 
 # Laya current evidence index
 
+## 2026-12-19 08:29 IST — Wave 6 closed and Wave 7 started
+
+Wave 6 on Miniship ended at 08:25 IST. All four eligible jobs
+stalled and released after 3,242 decisions and 106 purple choices.
+The direct-order lever never fired. At 564,277 matched elapsed ticks
+the last red samples were 147, 0, 56 and 140 in the order below.
+
+| Job | Proxy | Strict earned | Strict held | Red made | Red SPS | Lab red |
+|---|---|---|---|---:|---:|---:|
+| Control 206152 | C6 | C4 C6a | C0 C4 C5 C6a | 202 | 0.020348 | 4 |
+| Direct 206152 | C4 | C2 C3 C4 C6a C6 | C0 C3 C4 C5 C6a C6 | 16 | 0.001472 | 0 |
+| Direct 206151 | C3 | C4 C6a | C0 C4 C6a | 95 | 0.009710 | 4 |
+| Control 206151 | C3 | C1 C2 C4 C6a | C0 C2 C4 C6a | 172 | 0.017689 | 4 |
+
+Rates use load through retained save. All consumption and green,
+blue and purple production were zero. No purple arrival, research
+units or strict C7–C9. The last purple attempts needed splitters in
+control 206152 and iron capacity in both 206151 jobs. Direct 206152
+had a northbound belt across the planned fourth iron splitter.
+
+Miniship launched `laya-miniship-2126-purple-mp4-w7-4-20261219`
+at 08:27:29 IST from `3dd01806`. Both arms use the experimental
+Wave 6 direct settings and the verified replacement chest and belt
+approach changes. Only trunk adds `ops_science_fluid_trunk`.
+A Wave 4 replay reduced sulfur from 386 to 152 pipes. A follow-up
+blue assembly draft still lacked a clear site on that terminal copy.
+Check gas route use, plant output and downstream delivery separately.
+All four original C0 starts were eligible with zero pack counters by
+08:28:47 IST. Same seeds, speed 6, 7,200 seconds per job, no tick cap.
+Cutoff 10:44:58 IST and unit deadline 10:49:58 IST. No adoption.
+
 ## 2026-12-19 07:48 IST — Wave 5 closed and Wave 6 launched
 
 Wave 5 on Miniship ended at 07:45:09 IST. All four jobs stalled
