@@ -2057,3 +2057,10 @@ focused tests, then 939 fast (one skipped) on design and 938 (two skipped)
 on the isolated Wave 7 pulse descendant. Terminal occupancy replay found
 a clear route only at a higher diagnostic search budget. Compare at the
 unchanged runtime budget in fresh C0 jobs. No deployment or adoption.
+
+## 2026-12-19 20:29 IST — Wave 12 launched with eight fresh C0 jobs
+
+Matched Wave 7 pulse control and complete pending site protection.
+Verified four eligible zero-counter starts and four queued jobs.
+Monitor the frozen unit through release and reconcile all eight.
+No deployment or adoption.

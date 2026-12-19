@@ -2,6 +2,17 @@
 
 # Laya current evidence index
 
+## 2026-12-19 20:29 IST — Wave 12 running on Miniship
+
+Eight fresh C0 jobs in `laya-miniship-2126-purple-mp4-w12-8-20261219`
+pair the Wave 7 pulse control (7e7cf7bc) with full pending source site
+protection (ee8ead88). Both run `ops-purple-w6-direct`. Both arms started
+eligible with zero counters on 206152 and 206153. The pairs for 206154
+and 206151 are queued under normal four-slot admission. Each trial has
+7,200 seconds. The coordinator deadline is 00:45:17 IST on 2026-12-20
+and the unit cutoff is 00:50:17. Verify each remaining start and all
+eight native outcomes. No adoption or deployment.
+
 ## 2026-12-19 20:26 IST — Wave 11 closed on Miniship
 
 All four jobs stalled with proxy C3 and zero consumption, research units
