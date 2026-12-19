@@ -2131,3 +2131,13 @@ actions clear of the mine, block and observed obstacles. No dispatch or
 flow verified. Both trees passed 80 focused tests each. Fast tests passed
 939 on design and 938 on the isolated port, with one and two skips.
 Test in a fresh frozen runner. No restart, mod change or adoption.
+
+## 2026-12-19 22:51 IST — Keep a blocked opening oil row inside its district
+
+Wave 13 control 206153 rejected all eight refinery orientations 33 times.
+Using the recorded coal endpoint on a private terminal copy, the fallback
+fit four refineries. All seven packets passed collision checks. Factorio
+found 436 clear placements and one existing belt. Materials were short,
+including 235 pipes. Construction and flow remain unverified. Design passed
+119 focused and 939 fast tests (one skip), the isolated port 73 and 938
+(two skips). Test with a new frozen runner. No deployment or restart.
