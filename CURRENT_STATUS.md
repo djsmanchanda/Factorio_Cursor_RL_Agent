@@ -2151,3 +2151,13 @@ survey and routed 51 actions clear of the science line. No build or flow
 test. Both versions passed 134 focused tests and seven ownership checks.
 Design passed 939 fast tests with one skip, the port 938 with two skips.
 Test in a new frozen runner. No mod change or restart.
+
+## 2026-12-19 23:14 IST — Check dedicated row belt exits during siting
+
+Wave 13 control 206154 had 12 refusals where a new pipe row fed an
+iron-stick belt on the next tile. The siting check rejected just this
+connection across 193 saved plans from 24 jobs. A synthetic routing test
+found another site. Both checkouts passed 84 focused tests. Fast tests
+passed on design (939, one skip) and the isolated port (938, two skips).
+Physical recovery remains unverified. Use a new frozen runner to test.
+No active runner, mod or service changed.
