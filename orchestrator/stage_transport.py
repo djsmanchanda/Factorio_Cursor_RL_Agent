@@ -829,6 +829,107 @@ def _shorter_collector_turn(actions, head, handoff, feed, blocked, flow, entry, 
     return actions
 
 
+_CHEST_TYPES = frozenset({"container", "logistic-container"})
+_CLUTTER_REROUTES = 3  # Route-specific clutter avoidance rounds per side pair and tier.
+
+
+def _is_own_chest(entity: dict | None, force: str) -> bool:
+    """A built chest of `force`, or its ghost awaiting construction."""
+    if not entity or entity.get("force") != force:
+        return False
+    if entity.get("type") in _CHEST_TYPES:
+        return True
+    return entity.get("type") == "entity-ghost" and entity.get("ghost_name", "").endswith("-chest")
+
+
+def _alternate_chest_bridge(
+    client: RconClient, surface: str, ingredient: str,
+    source_position: Point, feed_position: Point, blocked: set[tuple[int, int]],
+    exhausted: tuple[str, str], ordered: list[str], stock: dict[str, int],
+    max_belt_route_tiles: int | None, required_belt_type: str | None,
+    defer_required_tier_affordability: bool,
+) -> tuple[tuple[list[dict], str] | None, list[list[str]]]:
+    """Last choice for a chest-to-chest bridge whose surveyed sides cannot route.
+
+    The survey picks one side per chest by heading; when every tier refuses that
+    pair, the other free sides of the SAME two chests are still legal attach
+    points (Wave 5 d749: east/south hit a loaded lane, east/west routed). Each
+    remaining side pair is tried once per tier, shortest belt span first; caller
+    reservations and the route limit carry through. A native placement check
+    refuses a belt on a rock or tree, so a candidate re-routes around only the
+    clutter tiles it actually crosses, a bounded number of times: blocking ALL
+    clutter up front pushed d749 off its surveyed box (x=-63.5) into tiles no
+    one had checked. A route leaving the surveyed box is refused as unverified.
+    A legal route the base cannot fund surfaces its MaterialShortage.
+    """
+    margin = _BRIDGE_SURVEY_MARGIN
+    low = (min(source_position[0], feed_position[0]) - margin,
+           min(source_position[1], feed_position[1]) - margin)
+    high = (max(source_position[0], feed_position[0]) + margin,
+            max(source_position[1], feed_position[1]) + margin)
+    clutter = live_base.occupied_tiles(client, surface, low, high, include_clutter=True)
+    clutter.discard((math.floor(feed_position[0]), math.floor(feed_position[1])))
+
+    def free_sides(chest: Point) -> list[str]:
+        return [
+            side for side, (vx, vy) in DIRECTION_VECTORS.items()
+            if not {(math.floor(chest[0] + vx * step), math.floor(chest[1] + vy * step))
+                    for step in (1, 2)} & (blocked | clutter)
+        ]
+
+    def route(exit_side: str, entry_side: str, tier: str) -> list[dict]:
+        obstacles = set(blocked)
+        for _ in range(_CLUTTER_REROUTES + 1):
+            actions = _route_belt_actions(
+                client, surface, ingredient, source_position, feed_position,
+                None, source_position, obstacles, entry_side, exit_side, tier,
+                max_belt_route_tiles, False, "east",
+            )
+            tiles = {
+                (math.floor(a["position"]["x"]), math.floor(a["position"]["y"]))
+                for a in actions if "position" in a
+            }
+            if any(not (low[0] <= x + 0.5 <= high[0] and low[1] <= y + 0.5 <= high[1])
+                   for x, y in tiles):
+                raise ValueError("alternate route leaves the surveyed area")
+            if not tiles & clutter:
+                return actions
+            obstacles |= tiles & clutter
+        raise ValueError("alternate route still crosses clutter")
+
+    def span(pair: tuple[str, str]) -> float:
+        (ex, ey), (nx, ny) = DIRECTION_VECTORS[pair[0]], DIRECTION_VECTORS[pair[1]]
+        return (abs(source_position[0] + 2 * ex - feed_position[0] - 2 * nx)
+                + abs(source_position[1] + 2 * ey - feed_position[1] - 2 * ny))
+
+    pairs = sorted(
+        (pair for pair in ((out, into) for out in free_sides(source_position)
+                           for into in free_sides(feed_position)) if pair != exhausted),
+        key=span,
+    )
+    attempted: list[list[str]] = []
+    unfunded: dict[str, int] | None = None
+    for exit_side, entry_side in pairs:
+        attempted.append([exit_side, entry_side])
+        for tier in ordered:
+            try:
+                actions = route(exit_side, entry_side, tier)
+            except ValueError:
+                continue
+            if required_belt_type is None and tier == "transport-belt":
+                actions = _mixed_belt_actions(actions, stock)
+            required = plan_material_bill({"phases": [{"actions": actions}]})
+            if all(stock.get(item, 0) >= count for item, count in required.items()) or (
+                tier == required_belt_type and defer_required_tier_affordability
+            ):
+                return (actions, tier), attempted
+            if unfunded is None:
+                unfunded = required
+    if unfunded is not None:
+        raise MaterialShortage(f"belt bridge for {ingredient}", unfunded, stock)
+    return None, attempted
+
+
 def _plan_belt_transport(
     client: RconClient, surface: str, force: str, ingredient: str, source_position: Point,
     feed_position: Point, *, reuse_existing: bool, max_belt_route_tiles: int | None,
@@ -931,6 +1032,19 @@ def _plan_belt_transport(
             )
         )
     if not shortfalls and route_error is not None:
+        alternates: list[list[str]] = []
+        if (
+            belt_source is None and not destination_is_belt
+            and _is_own_chest(live_base.entity_at(client, surface, source_position), force)
+            and _is_own_chest(live_base.entity_at(client, surface, feed_position), force)
+        ):
+            found, alternates = _alternate_chest_bridge(
+                client, surface, ingredient, source_position, feed_position, blocked,
+                (exit_direction, entry_direction), ordered, stock, max_belt_route_tiles,
+                required_belt_type, defer_required_tier_affordability,
+            )
+            if found is not None:
+                return found[0], found[1], False
         # An occupied continuation does not invalidate the provider itself.
         # Try exporting on a free side, leaving the live tap and belt intact.
         if (
@@ -973,6 +1087,7 @@ def _plan_belt_transport(
                 "belt_source": list(belt_source) if belt_source is not None else None,
                 "max_route_tiles": max_belt_route_tiles,
                 "planner_error": str(route_error),
+                **({"alternate_sides_attempted": alternates} if alternates else {}),
             },
         ) from route_error
     for tier in ordered:
