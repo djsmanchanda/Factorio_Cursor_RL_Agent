@@ -5292,7 +5292,7 @@ def _conversion_origin(
     planner: LocalLayoutPlanner, machine_count: int, reference_point: Point,
     placement_origin: Point | None, belt_type: str,
     inserter_type: str, flow_direction: str, emit: Callable[[str], None],
-    *, layout_options: dict,
+    *, layout_options: dict, served_sources: Sequence[Point] = (),
 ) -> tuple[float, float]:
     """Find clear ground for this line, or take the origin the caller fixed."""
     if placement_origin is None:
@@ -5326,9 +5326,77 @@ def _conversion_origin(
                 f"No clear space found near {reference_point} for the {recipe} stage"
             )
         ox, oy = round(area[0]) + west, round(area[1]) + north
+        if served_sources:
+            # Match the commissioned row. The raw layout has infinity feeders
+            # and the side tap moves its output two tiles past the collector.
+            _side_sample_plate_output(
+                probe, (0, 0), machine_count, belt_type, flow_direction,
+                tap_inserter_type=inserter_type, priority_through=True,
+            )
+            _publish_output_chest(probe)
+            _swap_infinity_chests(probe, {})
+            ox, oy = _served_conversion_origin(
+                client, surface, force, recipe, probe, (ox, oy), reference_point,
+                (west, north, west + east, north + south), served_sources, emit,
+            )
     else:
         ox, oy = round(placement_origin[0]), round(placement_origin[1])
     return ox, oy
+
+
+_SERVED_SITE_RADIUS, _SERVED_SITE_STEP, _SERVED_SITE_LIMIT = 40, 4, 64
+
+
+def _served_conversion_origin(
+    client: RconClient, surface: str, force: str, recipe: str, probe: dict,
+    origin: tuple[int, int], reference_point: Point,
+    box: tuple[int, int, int, int], sources: Sequence[Point],
+    emit: Callable[[str], None],
+) -> tuple[int, int]:
+    """Move an all-logistic line onto clear ground its sources' network covers.
+
+    Bots cannot serve requesters, the output chest or machines outside that
+    network. Keeps ``origin`` when it is already covered or nothing better fits.
+    """
+    machine = LINE_RECIPES[recipe]["machine"]
+    offsets = [
+        (action["position"]["x"], action["position"]["y"])
+        for phase in probe["phases"] for action in phase["actions"]
+        if action.get("entity") == machine or action.get("entity") in _LOGISTIC_CHEST_ENTITIES
+    ]
+    west, north, width, height = box
+    head = live_base.logistic_networks_covering(
+        client, surface, force,
+        [*sources, *((origin[0] + dx, origin[1] + dy) for dx, dy in offsets)],
+    )
+    network = head[0]
+    if network is None or any(value != network for value in head[:len(sources)]):
+        return origin
+    if all(value == network for value in head[len(sources):]):
+        return origin
+    rx, ry = round(reference_point[0]), round(reference_point[1])
+    span = range(-_SERVED_SITE_RADIUS, _SERVED_SITE_RADIUS + 1, _SERVED_SITE_STEP)
+    candidates = sorted(
+        {(rx + dx, ry + dy) for dx in span for dy in span} - {origin},
+        key=lambda c: (math.dist(c, reference_point), c),
+    )
+    anchors = {(cx - west, cy - north): (cx, cy) for cx, cy in candidates}
+    clear = live_base.find_clear_areas(
+        client, surface, list(anchors), width, height, max_radius=0,
+        avoid_resources=True, resource_clearance=5, avoid_all_resources=True,
+    )
+    fits = [anchors[a] for a in anchors if clear.get(a) is not None][:_SERVED_SITE_LIMIT]
+    if not fits:
+        return origin
+    ids = live_base.logistic_networks_covering(
+        client, surface, force,
+        [(cx + dx, cy + dy) for cx, cy in fits for dx, dy in offsets],
+    )
+    for index, site in enumerate(fits):
+        if all(value == network for value in ids[index * len(offsets):(index + 1) * len(offsets)]):
+            emit(f"  SERVED SITE: {recipe} moved {origin} -> {site} inside network {network}")
+            return site
+    return origin
 
 
 def _conversion_feed_plan(
@@ -7253,6 +7321,14 @@ def build_conversion_stage(
         client, surface, force, recipe, planner, machine_count,
         reference_point, placement_origin, belt_type, inserter_type,
         flow_direction, emit, layout_options=layout_options,
+        # Leave belt routes and caller-specified origins unchanged.
+        served_sources=tuple(ingredient_sources.values()) if (
+            placement_origin is None and side_tap_output and not zero_provider
+            and ingredients.issubset(ingredient_sources) and not direct_sideload_ingredients
+            and not force_belt_inputs and recipe != "steel-plate"
+            and all(allow_logistic_inputs or _transport_mode(recipe, item, machine_count) == "logistic"
+                    for item in ingredients)
+        ) else (),
     )
     emit(f"conversion stage for {recipe}: building at ({ox},{oy})")
     plan = planner.generate_line_layout(

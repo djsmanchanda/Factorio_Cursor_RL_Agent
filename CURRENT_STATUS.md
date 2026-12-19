@@ -2224,3 +2224,15 @@ ticks versus 1,316 on the original route. Both received five advanced
 circuits. Previously delivered iron still blocked module production.
 Design passed 97 focused and 939 fast tests with one skip. No adoption,
 deployment or active runner change. Future runners require the new code.
+
+## 2026-12-20 00:47 IST — Keep bot-fed conversion lines within supply range
+
+Fresh promoted lines with all inputs delivered by robots now prefer a
+clear site where the source network covers the final requesters, output
+and assemblers. On private copies of Wave 14 entry 206152, bots rebuilt
+the same 104 components with the same requests and gate. The covered
+row crafted 71 advanced circuits in 27,000 ticks versus zero at the
+original site. Network stock reached 80 versus 21. Neither copy built
+a roboport. Design and isolated site code each passed 96 focused tests,
+then 939 and 938 fast tests with one and two skips. Diagnostic only.
+Future runners need the new code. No active campaign or mod changed.
