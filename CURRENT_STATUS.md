@@ -2186,3 +2186,16 @@ Wave 12 pattern of empty stick orders returning a cached provider.
 Two runs lost 813.74 seconds across 165 blocked refinery approach waits.
 The original closeout receipt validated. The terminal saves supply
 the final counts. No adoption or deployment.
+
+## 2026-12-19 23:51 IST — Wave 14 running on Miniship
+
+The eight fresh C0 jobs in `laya-miniship-2126-purple-mp4-w14-8-20261219`
+compare ee8ead88 with d8fc55d4 on the Wave 7 direct settings. The treatment
+checks both inline belt tiles before choosing a new refinery site. Both
+arms of 206152 and 206153 started eligible with zero counters. Both arms
+of 206154 and 206151 are queued. Four host slots allow two batches with
+eight workers maximum. Each job has 2,400 seconds, enough to test the
+early obstruction but shorter than Wave 7's 3,621.5 seconds to purple.
+On 2026-12-20 the coordinator deadline is 01:25 IST and systemd begins
+shutdown by 01:30 IST. Retain all eight outcomes including timeouts.
+No adoption or deployment.
