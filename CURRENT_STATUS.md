@@ -1722,3 +1722,13 @@ Replaying decision 443 restored the oil refinery and electronic circuit
 options. This verifies the menu only. The construction and runner suites
 passed 75 tests. The fast gate passed 939 with one known skip. Use a
 new freeze after Wave 4. No deployment or active runner changes.
+
+## 2026-12-19 06:28 IST — Keep coverage clear of planned oil pipelines
+
+An incomplete oil transaction now protects its placement and growth
+tiles from later roboport and power routes. Wave 3 funding 206151 had
+four crude pipe tiles under one roboport. The revised planner avoided
+all 713 claimed tiles and its alternative passed native clearance on
+the retained copy. No dispatch. Related tests passed 127/127, fast
+gate 939 passed with one known skip. Use a new runner freeze after
+Wave 4. No deployment or active changes.
