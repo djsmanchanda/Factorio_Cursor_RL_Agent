@@ -320,6 +320,7 @@ def repair_existing_ingredient_transport(
     validate_endpoints()
 
     sources: dict[str, Point] = {}
+    taps: dict[str, Point | None] = {}
     for ingredient in sorted(feeds):
         tap = None
         if modes[ingredient] == "belt":
@@ -333,6 +334,7 @@ def repair_existing_ingredient_transport(
                 f"existing {recipe} feed for {ingredient} resolves to its own source chest"
             )
         sources[ingredient] = source
+        taps[ingredient] = tap
 
     # Upstream ensure may itself dispatch work. It cannot silently change the
     # destination contract between the first observation and transport repair.
@@ -340,8 +342,26 @@ def repair_existing_ingredient_transport(
         raise StuckError(f'existing {recipe} feed contract changed during upstream work',
                          code='stage_feed_contract_changed')
     validate_endpoints()
+    invocations = getattr(bridge, "operation_invocations", None)
+    entries = (
+        list(invocations.returned_plans())
+        if invocations is not None and any(
+            modes[ingredient] == "belt" and prototypes[ingredient] == "steel-chest"
+            and taps[ingredient] is None
+            for ingredient in feeds
+        )
+        else None
+    )
     grace = 0.0
     for ingredient in sorted(feeds):
+        if (entries is not None and modes[ingredient] == "belt"
+                and prototypes[ingredient] == "steel-chest" and taps[ingredient] is None
+                and _existing_chest_belt_connected(
+                    client, surface, force, recipe, ingredient,
+                    sources[ingredient], feeds[ingredient], prototypes[ingredient], entries,
+                )):
+            emit(f"  {recipe}: {ingredient} already connected from {sources[ingredient]} to {feeds[ingredient]}")
+            continue
         grace = max(
             grace,
             ensure_ingredient_transport(
@@ -666,17 +686,55 @@ def _rows(entries):
                 yield recipe, plan, machines, entry
 
 
+_UNSET = object()
+
+
 def _loader_drop(action):
     x, y = _point(action)
     dx, dy = DIRECTION_VECTORS[action["direction"]]
     return x - dx, y - dy
 
 
+def _loader_pickup(action):
+    x, y = _point(action)
+    dx, dy = DIRECTION_VECTORS[action["direction"]]
+    return x + dx, y + dy
+
+
+def _is_chest_to_chest_route(route, source, destination):
+    """Verify one acknowledged route is strictly one chest-to-chest belt corridor."""
+    if not route:
+        return False
+    loaders = 0
+    sources = 0
+    belts = 0
+    for action in route:
+        if action.get("action_type") not in _PLACEMENTS or action.get("direction") not in DIRECTION_VECTORS:
+            return False
+        entity = action.get("entity", "")
+        if entity.endswith("inserter"):
+            if _loader_drop(action) == destination:
+                loaders += 1
+            elif _loader_pickup(action) == source:
+                sources += 1
+            else:
+                return False
+        elif entity.endswith("transport-belt"):
+            belts += 1
+        elif entity.endswith("underground-belt"):
+            if action.get("underground_type") not in {"input", "output"}:
+                return False
+            belts += 1
+        else:
+            return False
+    return loaders == 1 and sources == 1 and belts > 0
+
+
 def _inlet_heading(position, machines):
     return "west" if position[0] > max(point[0] for point in machines) else "east"
 
 
-def _selected_routes(entries, recipe, ingredient, inlet, *, heading=None):
+def _selected_routes(entries, recipe, ingredient, inlet, *, heading=None, surface=None, force=None):
     """Retain any acknowledged route to this exact inlet, including its ghosts."""
     phase_name = f"bridge_{ingredient}_to_{recipe}"
     if heading:
@@ -694,7 +752,11 @@ def _selected_routes(entries, recipe, ingredient, inlet, *, heading=None):
 
     routes = {}
     for entry in entries:
-        for phase in entry["plan"]["phases"]:
+        plan = entry["plan"]
+        if (surface is not None and plan.get("surface") != surface) or (
+                force is not None and plan.get("force") != force):
+            continue
+        for phase in plan["phases"]:
             actions = phase["actions"]
             if phase["name"] != phase_name or not any(map(reaches_inlet, actions)):
                 continue
@@ -707,7 +769,7 @@ def _selected_routes(entries, recipe, ingredient, inlet, *, heading=None):
     return next(iter(routes.values()), [])
 
 
-def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
+def _feed_readback(client, surface, force, ingredient, chest, prototype, route, *, source=None):
     """Read real loader targets, the connected belt corridor, and requester delivery."""
     spec = {
         "chest": chest, "prototype": prototype, "item": ingredient,
@@ -716,6 +778,8 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
                    "direction": _DIRECTION_VALUES.get(a.get("direction")),
                    "underground": a.get("underground_type")} for a in route],
     }
+    if source is not None:
+        spec["source"] = source
     lua = (
         f"local s=game.surfaces[{live_base.lua_string(surface)}];"
         f"local f=game.forces[{live_base.lua_string(force)}];"
@@ -727,6 +791,7 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
         "if not c then return finish() end;"
         "o.loader=false;o.connected=false;o.moving=0;o.unpowered={};"
         "o.local_count=0;"
+        "if a.source then o.source_match=false;o.foreign_feed=false;o.disabled=false end;"
         "if a.direct then "
         "for j=1,2 do o.local_count=o.local_count+c.get_transport_line(j).get_item_count(a.item) end;"
         "o.loader=#c.belt_neighbours.inputs>0;"
@@ -744,41 +809,71 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
         "o.reachable=n.get_item_count(a.item);o.robots=n.all_logistic_robots;"
         "for _,d in pairs(p.targeted_items_deliver or {}) do "
         "if d.name==a.item then o.moving=o.moving+d.count end end;return finish() end;"
-        "for _,i in pairs(s.find_entities_filtered{position=c.position,radius=3,type='inserter',force=f}) do "
-        "if i.drop_target==c then o.loader=true end end;"
-        "local belts={};local expected=0;local loader=nil;local source=nil;local source_required=false;"
+        "local chest_loaders={};"
+        "for _,i in pairs(s.find_entities_filtered{position=c.position,radius=3,type='inserter'}) do "
+        "if i.drop_target==c then if i.force==f then o.loader=true end;"
+        "chest_loaders[#chest_loaders+1]=i end end;"
+        "if a.source and c.to_be_deconstructed() then return finish() end;"
+        "local belts={};local expected=0;local loader=nil;local loaders=0;"
+        "local source=nil;local sources=0;local source_required=false;"
         "for _,t in ipairs(a.route) do local e=at(t.position,t.name);if not e then return finish() end;"
+        "if a.source and e.to_be_deconstructed() then return finish() end;"
         "if type(t.direction)=='number' and e.direction~=t.direction then return finish() end;"
         "if type(t.underground)=='string' and e.belt_to_ground_type~=t.underground then return finish() end;"
         "if e.type=='inserter' then "
-        "if e.status==defines.entity_status.no_power then "
+        "if e.status==defines.entity_status.no_power "
+        "or (defines.entity_status.not_plugged_in_electric_network "
+        "and e.status==defines.entity_status.not_plugged_in_electric_network) then "
         "o.unpowered[#o.unpowered+1]={e.position.x,e.position.y} end;"
-        "if e.drop_target==c then loader=e else source_required=true;"
-        "local p=e.pickup_target;if p and p.force==f and "
-        "(p.type=='container' or p.type=='logistic-container') then source=e end end "
+        "if a.source and (e.active==false "
+        "or (defines.entity_status.disabled_by_control_behavior "
+        "and e.status==defines.entity_status.disabled_by_control_behavior) "
+        "or (defines.entity_status.no_fuel and e.status==defines.entity_status.no_fuel)) then "
+        "o.disabled=true end;"
+        "if e.drop_target==c then loader=e;loaders=loaders+1 else source_required=true;sources=sources+1;"
+        "local p=e.pickup_target;if p and p.force==f and p~=c and "
+        "(p.type=='container' or p.type=='logistic-container') "
+        "and (not a.source or (not p.to_be_deconstructed() "
+        "and math.abs(p.position.x-a.source[1])<=0.01 "
+        "and math.abs(p.position.y-a.source[2])<=0.01)) then source=e end end "
         "elseif e.type=='transport-belt' or e.type=='underground-belt' then "
-        "belts[e.unit_number]=e;expected=expected+1 end end;"
+        "belts[e.unit_number]=e;expected=expected+1 "
+        "elseif a.source then return finish() end end;"
         "if (not a.direct and not loader) or expected==0 then return finish() end;"
+        "if a.source and (a.direct or loaders~=1 or sources~=1 or not source) then return finish() end;"
         "local tail=nil;"
         "if a.direct then "
         "if #c.belt_neighbours.inputs==1 then tail=c.belt_neighbours.inputs[1] end "
         "else tail=s.find_entities_filtered{position=loader.pickup_position,"
         "type={'transport-belt','underground-belt'},force=f,limit=1}[1] end;"
         "if not tail or not belts[tail.unit_number] then return finish() end;"
-        "local open={tail};local seen={[tail.unit_number]=true};local external=false;local next=1;"
+        "if a.source and loader.pickup_target and loader.pickup_target~=tail then return finish() end;"
+        "local open={tail};local seen={[tail.unit_number]=true};local external=false;local foreign=false;local next=1;"
+        "if a.source and (#chest_loaders~=1 or chest_loaders[1]~=loader) then foreign=true end;"
         "while next<=#open do local belt=open[next];next=next+1;"
         "for j=1,2 do o.moving=o.moving+belt.get_transport_line(j).get_item_count(a.item) end;"
-        "for _,p in pairs(belt.belt_neighbours.inputs) do if p.force==f then "
-        "if belts[p.unit_number] then if not seen[p.unit_number] then "
-        "seen[p.unit_number]=true;open[#open+1]=p end else external=true end end end;"
+        "for _,p in pairs(belt.belt_neighbours.inputs) do "
+        "if p.force==f and belts[p.unit_number] then if not seen[p.unit_number] then "
+        "seen[p.unit_number]=true;open[#open+1]=p end else "
+        "if p.force==f then external=true end;foreign=true end end;"
         "if belt.type=='underground-belt' and belt.belt_to_ground_type=='output' then "
-        "local p=belt.underground_belt_neighbour;if p and p.force==f then "
-        "if belts[p.unit_number] then if not seen[p.unit_number] then "
-        "seen[p.unit_number]=true;open[#open+1]=p end else external=true end end end end;"
+        "local p=belt.underground_belt_neighbour;if p then "
+        "if p.force==f and belts[p.unit_number] then if not seen[p.unit_number] then "
+        "seen[p.unit_number]=true;open[#open+1]=p end else "
+        "if p.force==f then external=true end;foreign=true end end end;"
+        "if a.source then for _,i in pairs(s.find_entities_filtered{position=belt.position,radius=3,type='inserter'}) do "
+        "if i~=source then local dp=i.drop_position;"
+        "if dp and math.abs(dp.x-belt.position.x)<0.5 and math.abs(dp.y-belt.position.y)<0.5 then "
+        "foreign=true end end end end end;"
         "local first=source and s.find_entities_filtered{position=source.drop_position,"
         "type={'transport-belt','underground-belt'},force=f,limit=1}[1];"
-        "o.connected=#open==expected and ((first and seen[first.unit_number]) "
-        "or (not source_required and external)) or false;"
+        "if a.source then "
+        "if first and source.drop_target and source.drop_target~=first then first=nil end;"
+        "o.source_match=true;o.foreign_feed=foreign;"
+        "o.connected=(not foreign) and (not o.disabled) and #open==expected "
+        "and first~=nil and belts[first.unit_number]~=nil and seen[first.unit_number]==true or false;"
+        "else o.connected=#open==expected and ((first and seen[first.unit_number]) "
+        "or (not source_required and external)) or false end;"
         "finish()"
     )
     try:
@@ -791,14 +886,20 @@ def _feed_readback(client, surface, force, ingredient, chest, prototype, route):
         any(type(reading.get(k)) is not bool for k in ("loader", "connected"))
         or any(type(reading.get(k)) is not int or reading[k] < 0 for k in ("local_count", "moving"))
         or not isinstance(reading.get("unpowered"), (list, dict))
+        or (source is not None and any(
+            type(reading.get(k)) is not bool for k in ("source_match", "foreign_feed", "disabled")
+        ))
     ):
         raise live_base.TelemetryError("incomplete installed conversion feed readback")
     return reading
 
 
-def _feed_status(client, surface, force, recipe, ingredient, chest, prototype, entries, *, heading=None):
-    route = _selected_routes(entries, recipe, ingredient, chest, heading=heading)
-    reading = _feed_readback(client, surface, force, ingredient, chest, prototype, route or ())
+def _feed_status(client, surface, force, recipe, ingredient, chest, prototype, entries, *,
+                 heading=None, source=None, route=_UNSET):
+    if route is _UNSET:
+        route = _selected_routes(entries, recipe, ingredient, chest, heading=heading,
+                                 surface=surface, force=force)
+    reading = _feed_readback(client, surface, force, ingredient, chest, prototype, route or (), source=source)
     state = {"position": list(chest), "prototype": prototype}
     if heading:
         state["heading"] = heading
@@ -818,17 +919,74 @@ def _feed_status(client, surface, force, recipe, ingredient, chest, prototype, e
         return {**state, "status": "needs_belt"}
     targets = tuple((a["entity"], _point(a)) for a in route)
     construction = live_base.construction_entity_states(client, surface, force, targets)
+    if set(construction) != set(targets) or set(construction.values()) - {"installed", "pending", "unplaced"}:
+        return {**state, "status": "route_readback_unverified"}
     states = tuple(construction.values())
     if "unplaced" in states:
         return {**state, "status": "route_hardware_missing"}
     if "pending" in states:
         return {**state, "status": "constructing", "installed": states.count("installed"),
                 "pending": states.count("pending")}
-    if not reading["connected"]:
+    if (not reading["connected"]
+            or (source is not None and (
+                not reading.get("source_match") or reading.get("foreign_feed") or reading.get("disabled")
+            ))):
         return {**state, "status": "route_disconnected"}
     if reading["unpowered"]:
         return {**state, "status": "loader_needs_power", "targets": reading["unpowered"]}
     return {**state, "status": "delivering" if state["on_site"] or state["incoming"] else "awaiting_delivery"}
+
+
+def _existing_chest_belt_connected(
+    client, surface, force, recipe, ingredient, source, destination, prototype, entries,
+) -> bool:
+    """Return True only when one acknowledged, live, powered chest-to-chest route is proved."""
+    route = _selected_routes(entries, recipe, ingredient, destination, surface=surface, force=force)
+    if route is None:
+        raise WorkStateSignal(
+            f"{recipe} {ingredient} existing transport ownership is unverified",
+            code="existing_line_repair_wait",
+            classification="intended_difficulty",
+            state="supply_wait",
+            details={"item": recipe, "ingredient": ingredient, "surface": surface, "force": force,
+                     "source": source, "feed": destination, "reason": "route_ownership_unknown"},
+        )
+    if not _is_chest_to_chest_route(route, source, destination):
+        return False
+    try:
+        status = _feed_status(
+            client, surface, force, recipe, ingredient, destination, prototype, entries,
+            source=source, route=route,
+        )
+    except live_base.TelemetryError as error:
+        raise WorkStateSignal(
+            f"{recipe} {ingredient} existing transport readback is unverified: {error}",
+            code="existing_line_repair_wait",
+            classification="intended_difficulty",
+            state="supply_wait",
+            details={"item": recipe, "ingredient": ingredient, "surface": surface, "force": force,
+                     "source": source, "feed": destination, "reason": "route_readback_unverified"},
+        ) from error
+    if status["status"] == "constructing":
+        raise WorkStateSignal(
+            f"{recipe} {ingredient} transport ghosts are still under construction",
+            code="existing_line_repair_wait",
+            classification="intended_difficulty",
+            state="constructing",
+            details={"item": recipe, "ingredient": ingredient, "surface": surface, "force": force,
+                     "source": source, "feed": destination, "reason": "constructing",
+                     "installed": status["installed"], "pending": status["pending"]},
+        )
+    if status["status"] == "route_readback_unverified":
+        raise WorkStateSignal(
+            f"{recipe} {ingredient} existing transport construction state is unverified",
+            code="existing_line_repair_wait",
+            classification="intended_difficulty",
+            state="supply_wait",
+            details={"item": recipe, "ingredient": ingredient, "surface": surface, "force": force,
+                     "source": source, "feed": destination, "reason": "route_readback_unverified"},
+        )
+    return status["status"] in {"delivering", "awaiting_delivery"}
 
 
 def _inspect(client, bridge, surface, force, item, plan, machines, entries):
