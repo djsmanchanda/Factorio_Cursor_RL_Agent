@@ -5293,6 +5293,7 @@ def _conversion_origin(
     placement_origin: Point | None, belt_type: str,
     inserter_type: str, flow_direction: str, emit: Callable[[str], None],
     *, layout_options: dict, served_sources: Sequence[Point] = (),
+    refinery_reservation_episode: str | None = None,
 ) -> tuple[float, float]:
     """Find clear ground for this line, or take the origin the caller fixed."""
     if placement_origin is None:
@@ -5317,13 +5318,23 @@ def _conversion_origin(
         east = math.ceil(max(x for x, _ in spots)) + 1
         north = math.ceil(-min(y for _, y in spots)) + 1
         south = math.ceil(max(y for _, y in spots)) + 1
-        area = live_base.find_clear_area(
-            client, surface, reference_point, west + east, north + south,
-            avoid_resources=True, resource_clearance=5,
+        reserved = (
+            _refinery_growth_keepout(surface, force, refinery_reservation_episode)
+            if refinery_reservation_episode else frozenset()
         )
+        if reserved:
+            area = _clear_area_avoiding(
+                client, surface, reference_point, west + east, north + south, reserved,
+            )
+        else:
+            area = live_base.find_clear_area(
+                client, surface, reference_point, west + east, north + south,
+                avoid_resources=True, resource_clearance=5,
+            )
         if area is None:
             raise StuckError(
                 f"No clear space found near {reference_point} for the {recipe} stage"
+                + (" outside reserved refinery growth" if reserved else "")
             )
         ox, oy = round(area[0]) + west, round(area[1]) + north
         if served_sources:
@@ -5342,6 +5353,46 @@ def _conversion_origin(
     else:
         ox, oy = round(placement_origin[0]), round(placement_origin[1])
     return ox, oy
+
+
+# Leave room for an input inserter beside the conversion line. A clear
+# site can otherwise block a later refinery expansion before bots arrive.
+_RESERVED_FALLBACK_RADIUS, _RESERVED_FALLBACK_STEP = 50.0, 5.0
+
+
+def _refinery_growth_keepout(surface: str, force: str, episode: str) -> frozenset[tuple[int, int]]:
+    """Read the current episode's reserved refinery land, including a one-tile margin."""
+    ledger = _BOOTSTRAP_DISTRICT_LEDGER
+    if ledger is None or (ledger.episode_id, ledger.surface, ledger.force) != (episode, surface, force):
+        return frozenset()
+    try:
+        # states() validates tile types and every persisted district's scope.
+        states = ledger.states()
+    except (OSError, BootstrapLifecycleError) as error:
+        raise _bootstrap_lifecycle_stuck("refinery_growth", BootstrapLifecycleError(str(error))) from error
+    return frozenset(
+        (x + dx, y + dy)
+        for state in states for x, y in state.reservations.get("refinery_growth", ())
+        for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+    )
+
+
+def _clear_area_avoiding(
+    client: RconClient, surface: str, near: Point, width: float, height: float,
+    reserved: frozenset[tuple[int, int]],
+) -> Point | None:
+    """Ordinary clear-area search with reserved tiles, then a bounded finer one."""
+    for options in ({}, {
+        "max_radius": _RESERVED_FALLBACK_RADIUS, "step": _RESERVED_FALLBACK_STEP,
+    }):
+        area = live_base.find_clear_areas(
+            client, surface, [near], width, height,
+            avoid_resources=True, resource_clearance=5, reserved_tiles=reserved,
+            **options,
+        ).get(near)
+        if area is not None:
+            return area
+    return None
 
 
 _SERVED_SITE_RADIUS, _SERVED_SITE_STEP, _SERVED_SITE_LIMIT = 40, 4, 64
@@ -7321,6 +7372,7 @@ def build_conversion_stage(
         client, surface, force, recipe, planner, machine_count,
         reference_point, placement_origin, belt_type, inserter_type,
         flow_direction, emit, layout_options=layout_options,
+        refinery_reservation_episode=getattr(bridge, "episode_id", None) if force_belt_inputs else None,
         # Leave belt routes and caller-specified origins unchanged.
         served_sources=tuple(ingredient_sources.values()) if (
             placement_origin is None and side_tap_output and not zero_provider
