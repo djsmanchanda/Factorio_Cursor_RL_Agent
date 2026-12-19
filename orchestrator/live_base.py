@@ -1418,8 +1418,14 @@ def remove_entity_at(client: RconClient, surface: str, position: Point) -> bool:
 
 def remove_ghost_at(
     client: RconClient, surface: str, force: str, entity: str, position: Point,
+    *, direction: str | None = None,
 ) -> GhostRemovalResult:
     """Remove only the named force-owned ghost and verify that it disappeared."""
+    direction_clause = ""
+    if direction is not None:
+        if direction not in _CARDINAL_DIRECTIONS:
+            raise ValueError(f"unsupported ghost direction: {direction!r}")
+        direction_clause = " and g.direction==defines.direction." + direction
     lua = (
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
         "local x,y=" + str(position[0]) + "," + str(position[1]) + ";"
@@ -1427,7 +1433,7 @@ def remove_ghost_at(
         "type='entity-ghost',ghost_name='" + entity + "',force=f,"
         "position={x,y},radius=0.01};"
         "for _,g in pairs(found) do if math.abs(g.position.x-x)<0.001 and "
-        "math.abs(g.position.y-y)<0.001 then return g end end end;"
+        "math.abs(g.position.y-y)<0.001" + direction_clause + " then return g end end end;"
         "local g=target();if not g then rcon.print('MISSING') return end;"
         "g.destroy();if target() then rcon.print('STILL_PRESENT') "
         "else rcon.print('REMOVED') end"
@@ -1805,12 +1811,19 @@ def ghost_blockages(
     )
     lua = (
         "local s=game.surfaces['" + surface + "'];local f=game.forces['" + force + "'];"
+        "local dirs={[defines.direction.north]='north',"
+        "[defines.direction.east]='east',[defines.direction.south]='south',"
+        "[defines.direction.west]='west'};"
         + robot_orders + "local out={};"
         "for _,g in pairs(s.find_entities_filtered{type='entity-ghost',force=f"
         + area_clause + "}) do "
         "local reason='pending';local netid='-';local bots='-';local free='-';"
         "local item_name='-';local need='-';local stock='-';"
         "local can_revive='-';local overlaps='-';"
+        "local dir='-';local dir_ok,d=pcall(function() return g.direction end);"
+        "if dir_ok and d~=nil and dirs[d] then dir=dirs[d] end;"
+        "local gtype='-';local gt_ok,gt=pcall(function() return g.ghost_type end);"
+        "if gt_ok and type(gt)=='string' and gt~='' then gtype=gt end;"
         "local revive_ok,revive=pcall(function() return s.can_place_entity{"
         "name=g.ghost_name,position=g.position,direction=g.direction,force=f,"
         "build_check_type=defines.build_check_type.ghost_revive} end);"
@@ -1851,16 +1864,16 @@ def ghost_blockages(
         "elseif revive_ok and not revive then reason='placement_blocked' "
         "elseif free_bots==0 then reason='no_available_construction_robots' end;"
         + order_evidence + "end;"
-        "out[#out+1]=string.format('%.6f|%.6f|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s',"
+        "out[#out+1]=string.format('%.6f|%.6f|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s',"
         "g.position.x,g.position.y,g.ghost_name,reason,netid,bots,free,item_name,"
-        "need,stock,can_revive,overlaps,covered,assigned,cargo) end;"
+        "need,stock,can_revive,overlaps,covered,assigned,cargo,dir,gtype) end;"
         "rcon.print(table.concat(out,';'))"
     )
     raw = _sc(client, lua)
     records: list[dict[str, object]] = []
     for record in raw.split(";"):
         fields = record.split("|")
-        if len(fields) not in {4, 10, 12, 13, 15}:
+        if len(fields) not in {4, 10, 12, 13, 15, 16, 17}:
             continue
         try:
             position = (float(fields[0]), float(fields[1]))
@@ -1895,10 +1908,14 @@ def ghost_blockages(
                 detail["overlap_entities"] = fields[11].split("~")
         if len(fields) >= 13:
             detail["construction_covered"] = {"0": False, "1": True}.get(fields[12])
-        if len(fields) == 15:
-            for key, value in zip(("assigned_bots", "items_in_transit"), fields[13:], strict=True):
+        if len(fields) >= 15:
+            for key, value in zip(("assigned_bots", "items_in_transit"), fields[13:15], strict=True):
                 if value.isdigit():
                     detail[key] = int(value)
+        if len(fields) >= 16 and fields[15] in _CARDINAL_DIRECTIONS:
+            detail["direction"] = fields[15]
+        if len(fields) >= 17 and fields[16] != "-":
+            detail["ghost_type"] = fields[16]
         if reason.startswith("missing_material:"):
             _, item, required, available = reason.split(":", 3)
             detail.update({
