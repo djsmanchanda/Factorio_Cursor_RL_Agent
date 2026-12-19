@@ -1366,3 +1366,20 @@ For an autonomous comparison, freeze the same starting world and compare
 with uncommitted steel release alone. Track first rail, first purple craft,
 pack consumption, steel service and MP4. The separate offline science bus
 benchmark supplies its own construction stock and cannot establish adoption.
+
+### Late smelter extension
+
+The experimental `ops-purple-late-smelter.json` variant adds only
+`ops_science_smelter_extension` to `ops-purple-w6-direct.json`. The
+default is off. During a build, a verified shared smelter can add one
+furnace beside its existing intake and return product to the same outlet.
+Both consumers must already have a verified route. Combined demand must
+exceed one furnace, with room, materials, power access and plate capacity
+available on the same port. A dropped draft leaves its larger port booking
+in place. A resumed repair requests only the missing pieces.
+
+Compare on the same revision and fresh C0 seeds. Record whether the
+opportunity arose, whether the extra furnace actually crafted, first
+purple production and delivery, native consumption of each science pack
+and earned research. A copied-save construction check cannot establish
+an improvement in autonomous play.

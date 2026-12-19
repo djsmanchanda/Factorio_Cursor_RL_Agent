@@ -240,6 +240,7 @@ class Settings:
     ops_steel_trunk_surplus_rate: bool = False
     ops_steel_port_uncommitted_release: bool = False
     ops_science_smelter_draw: bool = False
+    ops_science_smelter_extension: bool = False
     ops_science_smelter_bank: bool = False
     ops_foundation_provider_buffer: bool = False
     ops_network_aware_construction_funding: bool = False

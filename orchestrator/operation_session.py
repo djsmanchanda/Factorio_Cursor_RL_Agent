@@ -396,6 +396,7 @@ class DeterministicSession:
     steel_trunk_surplus_rate_enabled = False
     steel_port_uncommitted_release_enabled = False
     science_smelter_draw_enabled = False
+    science_smelter_extension_enabled = False
     science_smelter_bank_enabled = False
     foundation_provider_buffer_enabled = False
     network_aware_construction_funding_enabled = False
