@@ -2,6 +2,19 @@
 
 # Laya current evidence index
 
+## 2026-12-19 22:11 IST — Wave 13 running on Miniship
+
+The eight fresh C0 jobs in `laya-miniship-2126-purple-mp4-w13-8-20261219`
+compare the Wave 12 site control (ee8ead88) with mall source ownership
+checks (b4192fee). Both use the Wave 7 direct settings. The treatment
+excludes belt-only science rows from cached and recursive mall supply
+decisions. Both arms of 206152 and 206153 started eligible with zero
+counters. Both arms of 206154 and 206151 are queued. Four host slots,
+eight workers maximum, 5,400 seconds per trial. The coordinator deadline
+is 01:25 IST on 2026-12-20 and systemd starts shutdown by 01:30 IST.
+Verify every start and all eight retained outcomes before closing.
+No adoption or deployment.
+
 ## 2026-12-19 22:08 IST — Wave 12 verified and closed on Miniship
 
 All eight eligible fresh C0 jobs stalled, with no timeouts. The matched
