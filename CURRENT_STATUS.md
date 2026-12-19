@@ -1940,3 +1940,15 @@ considers the combined reach of built ports. A different released save
 confirmed all 465 accepted sample points had network coverage. The
 conservative boundary excluded 35 more covered points. 231 focused
 and 939 fast tests passed, one known skip. Future freezes only.
+
+## 2026-12-19 09:50 IST — Wave 7 closed and parallel smelting verified offline
+
+All four C0 jobs stalled. Control 206152 made 22 blue and 45 purple
+but no lab consumed a pack. In a terminal copy the pump check recovered
+2,641 dry readings from 3,600 working ticks. Bots built the funded blue
+lane in a separate projection and the lab consumed 17 sets. The mall can
+now borrow for its own startup hardware when a belt-only row cannot
+supply it. The released record yielded a separate lender for eight
+inserters. A three-furnace fixture delivered 26 steel plates and rejected
+a broken lane. 230 focused and 939 fast checks passed, one known skip.
+Fresh disposable freeze required for autonomous evidence. No adoption.

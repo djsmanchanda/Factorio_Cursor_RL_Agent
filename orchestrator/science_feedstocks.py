@@ -9,7 +9,7 @@ from itertools import chain
 from pathlib import Path
 
 from core.fluid_systems import MAX_PIPELINE_SPAN, validate_pipeline_span
-from orchestrator import chemical_survey, live_base, operation_facts
+from orchestrator import chemical_survey, live_base, operation_facts, science_smelter_bank
 from orchestrator.construction_coverage import StuckError, _power_bridge_hops, _submit, extend_power, hookup_pole_sites
 from orchestrator.foundation_capacity import PLATES as FOUNDATION_PLATES
 from orchestrator.mission_state import _atomic_write
@@ -17,6 +17,7 @@ from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import _strict_json, acknowledged_layout, plan_sha256
 from orchestrator.parts_mall import MaterialShortage
 from orchestrator.session_config import active_session_config
+from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import UNDERGROUND_REACH, opposite
 from planners.fluid_layouts import FLUID_RECIPES, VERIFIED_PIPE_TILES
 from planners.fluid_routing import ROUTE_SEARCH_MARGIN, plan_shortest_fluid_chain_link, reachable_pipe_tap
@@ -166,6 +167,40 @@ def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None, in
     return actions, output, ports
 
 
+def _layout(item, centre, direction, *, outlet_direction=None, inlet_span=None, inlet_flow=None, bank=None):
+    """The deterministic cell, or its validated parallel bank behind the same intake and endpoint.
+
+    A bank (opt-in) is a processed-plate smelter with a straight inlet and an unturned outlet only.
+    """
+    if bank is None:
+        return _cell(item, centre, direction, outlet_direction=outlet_direction, inlet_span=inlet_span,
+                     inlet_flow=inlet_flow)
+    if (SMELTING.get(item) not in SMELTING or inlet_span is not None or inlet_flow is not None
+            or outlet_direction not in (None, direction)):
+        raise ValueError('Science smelter bank needs a straight, unturned processed-plate cell')
+    shape = science_smelter_bank.validate_metadata(bank, direction, outlet_direction)
+    if shape['count'] < 2:
+        raise ValueError('A science smelter bank record holds at least two cells')
+    actions, output, _ = science_smelter_bank.bank_layout(tuple(centre), direction, shape,
+                                                          outlet_direction=outlet_direction, inlet_heading=direction)
+    return actions, output, {}
+
+
+def _bank_lane_ends(manifest):
+    """Lane-end tiles a bank keeps free of foreign belts; its outlet apron is reserved separately."""
+    if 'bank' not in manifest or _is_branch(manifest):
+        return frozenset()
+    _, _, facts = science_smelter_bank.bank_layout(
+        tuple(manifest['centre']), manifest['direction'], manifest['bank'],
+        outlet_direction=manifest['endpoint'][2], inlet_heading=manifest['direction'])
+    return facts['clearance'] - {_tile(p) for p in _outlet_apron(manifest)}
+
+
+def _clearance_ghosts(manifest):
+    return [_ghost('transport-belt', _centre(t), direction=manifest['direction'])
+            for t in sorted(_bank_lane_ends(manifest))]
+
+
 def _identity(bridge, surface, force):
     from orchestrator.checkpoint_restart_state import validate_episode_id
     if (surface, force) != ('nauvis', 'player'):
@@ -178,15 +213,16 @@ def _identity(bridge, surface, force):
 
 
 def _manifest(item, consumer, centre, direction, pipes, taps=None, *, outlet_direction=None, inlet_span=None,
-              inlet_flow=None):
-    layout, output, ports = _cell(item, centre, direction, outlet_direction=outlet_direction,
-                                  inlet_span=inlet_span, inlet_flow=inlet_flow)
+              inlet_flow=None, bank=None):
+    layout, output, ports = _layout(item, centre, direction, outlet_direction=outlet_direction,
+                                    inlet_span=inlet_span, inlet_flow=inlet_flow, bank=bank)
     return {'item': item, 'consumer': consumer, 'centre': list(centre), 'direction': direction,
             'endpoint': list(output), 'ports': {i: list(p) for i, p in ports.items()},
             'dependencies': {i: _dependency_key(item, consumer, i) for i in _inputs(item)},
             **({'taps': taps} if taps else {}),
             **({'inlet_span': inlet_span} if inlet_span is not None else {}),
             **({'inlet_flow': inlet_flow} if inlet_flow is not None else {}),
+            **({'bank': dict(bank)} if bank is not None else {}),
             'plan': _plan(layout + pipes)}
 
 
@@ -389,8 +425,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 SMELTING.get(item) not in SMELTING or outlet_direction not in _perpendicular(direction)
             ):
                 raise ValueError('Invalid science smelter outlet heading')
-            cells, _, _ = _cell(item, point, direction, outlet_direction=outlet_direction,
-                                inlet_span=m.get('inlet_span'), inlet_flow=m.get('inlet_flow'))
+            cells, _, _ = _layout(item, point, direction, outlet_direction=outlet_direction,
+                                  inlet_span=m.get('inlet_span'), inlet_flow=m.get('inlet_flow'), bank=m.get('bank'))
             actions = m['plan']['phases'][0]['actions']
             pipes = actions[len(cells):]
             if any(a != _ghost('pipe', _position(a)) for a in pipes):
@@ -401,7 +437,7 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             occupied.update(tiles)
             if m != _manifest(item, consumer, point, direction, pipes, m.get('taps'),
                               outlet_direction=outlet_direction, inlet_span=m.get('inlet_span'),
-                              inlet_flow=m.get('inlet_flow')):
+                              inlet_flow=m.get('inlet_flow'), bank=m.get('bank')):
                 raise ValueError('Unexpected science feedstock cell hardware')
             own_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
             pipe_tiles.update(own_pipes)
@@ -424,6 +460,9 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
         future = set()
         for m, preflight in power_reservations:
             _validate_power_preflight(data['sources'], m, preflight, occupied, future)
+        for m, _, _ in layouts:
+            if _bank_lane_ends(m) & occupied:
+                raise ValueError('Science smelter bank lane end is occupied')
         for m, pipes, own_pipes in layouts:
             parents = {i: data['sources'][k]['manifest'] for i, k in m['dependencies'].items()}
             other_pipes = pipe_tiles - own_pipes if m.get('taps') else frozenset()
@@ -492,9 +531,11 @@ def _validate_links(m, parents, pipes, *, legacy_point_extent=False, owned_pipes
                 inlet = _shift(inlet, tunnel, -1 - span)
             if m['direction'] == opposite(source[2]) or _shift(source, source[2], 1) != inlet:
                 raise ValueError('Disconnected solid feedstock input')
+            if 'bank' in m and (parent.get('foundation') is not True or source[2] != m['direction']):
+                raise ValueError('Science smelter bank needs a straight foundation plate inlet')
     route = {_tile(_position(a)) for a in pipes}
-    cells, _, _ = _cell(item, m['centre'], m['direction'], inlet_span=m.get('inlet_span'),
-                        inlet_flow=m.get('inlet_flow'))
+    cells, _, _ = _layout(item, m['centre'], m['direction'], inlet_span=m.get('inlet_span'),
+                          inlet_flow=m.get('inlet_flow'), bank=m.get('bank'))
     occupied = set().union(*(entity_footprint_tiles(a) for a in cells))
     occupied.update(_tile(parent['endpoint']) for parent in parents.values())
     if route & occupied:
@@ -1484,6 +1525,9 @@ def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), incl
             for a in rep['plan']['phases'][0]['actions']:
                 for tile in entity_footprint_tiles(a):
                     reserved[tile] = a['entity']
+        if source_key != exclude_key:
+            for tile in _bank_lane_ends(src['manifest']):
+                reserved.setdefault(tile, 'bank_clearance')
     for tile in _power_reservation_tiles(data, exclude_key=exclude_key):
         reserved.setdefault(tile, 'source_power_preflight')
     for tile in _district_reserved_tiles(bridge):
@@ -1768,6 +1812,15 @@ if has_reps then
   for _,rep in ipairs(q.replacements) do expected_turns[pid(rep.turn)]=true end
 end
 local owned,bypos,protected={},{},{}
+--[[A parallel smelter bank reads back every lane edge exactly; nil for a single cell.]]
+local lanes={}
+if q.bank then for _,l in ipairs(q.bank.lanes) do lanes[pid(l.pos)]=l end end
+local bank_outlet=q.bank and at(q.bank.outlet,'transport-belt')
+local function lane_edge(p)
+  local e=at(p,'transport-belt')
+  if not e then rcon.print('hardware') end
+  return e
+end
 local machine
 for i,a in ipairs(q.cell) do
   local e=at(a.position,a.entity)
@@ -1784,6 +1837,7 @@ for i,a in ipairs(q.cell) do
   if e.type=='transport-belt' or e.type=='underground-belt' then
     local input=e.belt_neighbours.inputs
     local is_intake=q.intake and pid(a.position)==pid(q.intake)
+    local lane=lanes[pid(a.position)]
     if a.underground_type then
       local src=at(q.solid_source,'transport-belt')
       if e.belt_to_ground_type~=a.underground_type then rcon.print('wrong tunnel role') return end
@@ -1801,8 +1855,21 @@ for i,a in ipairs(q.cell) do
           rcon.print('foreign belt feed') return
         end
       end
+    elseif lane and lane.input then
+      if #input>1 then rcon.print('foreign belt feed') return end
+      local want=lane_edge(lane.input)
+      if not want then return end
+      if #input~=1 or input[1]~=want then rcon.print('disconnected bank lane') return end
     elseif #input>0 then rcon.print('foreign belt feed') return end
-    local item=(is_intake or a.underground_type) and q.belt_item or q.item
+    if lane and lane.check_output then
+      local outs=e.belt_neighbours.outputs
+      if lane.output then
+        local want=lane_edge(lane.output)
+        if not want then return end
+        if #outs~=1 or outs[1]~=want then rcon.print('bank lane leak') return end
+      elseif #outs>0 then rcon.print('bank lane leak') return end
+    end
+    local item=(is_intake or a.underground_type or (lane and lane.feed)) and q.belt_item or q.item
     for lane=1,2 do for _,v in pairs(e.get_transport_line(lane).get_contents()) do
       if v.name~=item then rcon.print('mixed belt') return end
     end end
@@ -1876,6 +1943,15 @@ for _,area in ipairs(q.areas or {q.area}) do
     if not owned[e.unit_number] and target and protected[target.unit_number] then
       rcon.print('foreign item feed') return
     end
+    if q.bank and not owned[e.unit_number] then
+      --[[Only the recorded endpoint may be drawn from (consumer taps); nothing else leaves the bank.]]
+      local source
+      if e.type=='inserter' then source=e.pickup_target
+      elseif (e.type=='loader' or e.type=='loader-1x1') and e.loader_type=='output' then source=e.loader_container end
+      if source and protected[source.unit_number] and source~=bank_outlet then
+        rcon.print('foreign item leak') return
+      end
+    end
   end
 end
 if q.ore then
@@ -1906,6 +1982,21 @@ else
   local recipe=machine.get_recipe()
   if not recipe and machine.type=='furnace' and machine.previous_recipe then recipe=machine.previous_recipe.name end
   if not recipe or recipe.name~=q.recipe or machine.products_finished<1 then rcon.print('await craft') return end
+end
+if q.bank then
+  for _,p in ipairs(q.bank.machines) do
+    local f=at(p,'electric-furnace')
+    if not f then rcon.print('hardware') return end
+    local recipe=f.get_recipe()
+    if not recipe and f.previous_recipe then recipe=f.previous_recipe.name end
+    if not recipe or recipe.name~=q.recipe or f.products_finished<1 then rcon.print('await craft') return end
+    for _,v in pairs(f.get_inventory(defines.inventory.crafter_input).get_contents()) do
+      if v.name~=q.belt_item then rcon.print('contaminated furnace') return end
+    end
+    for _,v in pairs(f.get_output_inventory().get_contents()) do
+      if v.name~=q.item then rcon.print('contaminated furnace') return end
+    end
+  end
 end
 for fluid,p in pairs(q.ports) do
   local port=at(p,'pipe')
@@ -1998,11 +2089,59 @@ def installed_feedstock_counts(session, high_water):
     return counts
 
 
+def _bank_readback(m):
+    """(cell actions, cell centres, Lua facts) for a recorded parallel smelter bank, or a refusal.
+
+    Returns None for a record without a bank of two or more cells, so it reads back as the legacy
+    cell. A bank is only a processed plate behind a straight inlet with its outlet on the cell heading.
+    """
+    from orchestrator.science_smelter_bank import bank_layout, validate_metadata
+    if 'bank' not in m:
+        return None
+    item, direction, centre, endpoint = m['item'], m['direction'], tuple(m['centre']), m['endpoint']
+    try:
+        bank = validate_metadata(m['bank'], direction, endpoint[2] if len(endpoint) == 3 else None)
+    except (ValueError, TypeError, KeyError):
+        return 'invalid smelter bank'
+    if bank['count'] < 2:
+        return None
+    if (SMELTING.get(item) not in SMELTING or 'inlet_span' in m or 'inlet_flow' in m
+            or len(endpoint) != 3 or endpoint[2] != direction):
+        return 'invalid smelter bank'
+    try:
+        cell, output, _ = bank_layout(centre, direction, bank, outlet_direction=direction, inlet_heading=direction)
+    except ValueError:
+        return 'invalid smelter bank'
+    if list(output) != list(endpoint):
+        return 'invalid smelter bank'
+    side, span = bank['side'], bank['pitch'] * (bank['count'] - 1)
+    centres = [_shift(centre, side, bank['pitch'] * k) for k in range(bank['count'])]
+    feed = [_shift(_shift(centre, direction, -3), side, k) for k in range(span + 1)]
+    out = [_shift(_shift(centre, direction, 3), side, k) for k in range(span + 1)]
+    # Every lane edge is exact: one owned input (or none at a lane head) and one owned output (or none
+    # at the feed lane end). The intake keeps its upstream check; the endpoint keeps its consumer apron.
+    lanes = []
+    for k, p in enumerate(feed):
+        lanes.append({'pos': p, 'feed': True, 'check_output': True,
+                      **({'input': feed[k - 1]} if k else {}), **({'output': feed[k + 1]} if k < span else {})})
+    for k, p in enumerate(out):
+        lanes.append({'pos': p, 'feed': False, 'check_output': k > 0,
+                      **({'input': out[k + 1]} if k < span else {}), **({'output': out[k - 1]} if k else {})})
+    return cell, centres, {'lanes': lanes, 'machines': centres, 'outlet': out[0]}
+
+
 def _observe(client, m, parents, *, replacements=(), construction_states=None):
     item, direction, centre = m['item'], m['direction'], m['centre']
     endpoint = m['endpoint']
-    cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None,
-                       inlet_span=m.get('inlet_span'), inlet_flow=m.get('inlet_flow'))
+    bank = _bank_readback(m)
+    if isinstance(bank, str):
+        return bank
+    if bank:
+        cell, centres, bank_facts = bank
+    else:
+        cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None,
+                           inlet_span=m.get('inlet_span'), inlet_flow=m.get('inlet_flow'))
+        centres, bank_facts = [centre], None
     # Long routes use the engine's native segment identity for continuity. Every selected
     # individual pipe is also installed before this source may be handed on.
     count = len(cell)
@@ -2019,8 +2158,10 @@ def _observe(client, m, parents, *, replacements=(), construction_states=None):
             offsets.append((-2, 'transport-belt', -3, cell[0]['entity'], 0))
     def pos(d):
         return _shift(centre, direction, d)
-    transfers = [{'arm': pos(arm), 'pick': [p_name, pos(p)], 'drop': [d_name, pos(d)]}
-                 for arm, p_name, p, d_name, d in offsets]
+    # A bank pairs every cell's inserters exactly like the single cell; `centres` is just [centre] otherwise.
+    transfers = [{'arm': _shift(c, direction, arm), 'pick': [p_name, _shift(c, direction, p)],
+                  'drop': [d_name, _shift(c, direction, d)]}
+                 for c in centres for arm, p_name, p, d_name, d in offsets]
     area = _bounds([_position(a) for a in cell], 5)
     areas = [area]
     reps_payload = [
@@ -2039,7 +2180,8 @@ def _observe(client, m, parents, *, replacements=(), construction_states=None):
          'output_fluid': item if item in FLUIDS else None,
          'transfers': transfers, 'inputs': {i: p['endpoint'] for i, p in parents.items()},
          'area': area, 'areas': areas,
-         **({'replacements': reps_payload} if reps_payload else {})}
+         **({'replacements': reps_payload} if reps_payload else {}),
+         **({'bank': bank_facts} if bank_facts else {})}
     return _query(client, 'q', q, _OBSERVE)
 
 
@@ -2349,9 +2491,88 @@ def _submit_plan_step(client, bridge, data, path, item, consumer, record_entry, 
                          code='science_source_power', state='power_wait', classification='intended_difficulty')
 
 
+def _capacity_refusal(error, rate):
+    """Only the foundation's own pre-mutation shortfall for exactly this request."""
+    details = getattr(error, 'details', {})
+    return (error.code == 'needs_extend' and details.get('reason') == 'foundation_plate_capacity'
+            and details.get('required_rate') == rate)
+
+
+def _book_bank(client, bridge, item, m, parents, emit):
+    """Admit the bank's full draw on its parent's same foundation port before dispatch.
+
+    Returns False only on a confirmed capacity refusal, which happens before the foundation
+    record changes. Any other refusal propagates; a moved outlet is a hard stop.
+    """
+    from orchestrator.foundation_plate_trunks import endpoint
+
+    parent = parents[SMELTING[item]]
+    rate = science_smelter_bank.bank_draw(item, m['bank']['count'])
+    try:
+        outlet = endpoint(client, bridge, 'nauvis', 'player', parent['item'], parent['consumer'], rate=rate, emit=emit)
+    except WorkStateSignal as error:
+        if not _capacity_refusal(error, rate):
+            raise
+        return False
+    if outlet is None or list(outlet) != list(parent['endpoint']):
+        raise StuckError(f'Foundation {parent["item"]} port moved while admitting a {item} smelter bank',
+                         code='science_smelter_bank_outlet_changed', state='planned',
+                         details={'item': item, 'expected': list(parent['endpoint']),
+                                  'observed': None if outlet is None else list(outlet)})
+    return True
+
+
+def _bank_manifest(client, bridge, item, consumer, m, parents, reserved, demand_rate, emit):
+    """Widen a newly selected straight processed-plate cell into the largest admitted legal bank.
+
+    The single cell stays the fallback. Each larger shape passes the decoder's rebuild, the
+    same reservation, placement and power checks as the cell, then books its full draw.
+    """
+    solid = SMELTING.get(item)
+    parent = parents.get(solid) or {}
+    source = parent.get('endpoint') or ()
+    if not (science_smelter_bank.enabled(active_session_config()) and solid in SMELTING
+            and parent.get('foundation') is True and len(source) == 3 and source[2] == m['direction']
+            and not {'inlet_span', 'inlet_flow', 'taps', 'bank'} & m.keys()
+            and len(m['endpoint']) == 3 and m['endpoint'][2] == m['direction']):
+        return m
+    draw, output = science_smelter_bank.cell_rates(item)
+    wanted = science_smelter_bank.demand_count(item, demand_rate, demand_rate * draw / output)
+    centre, direction = tuple(m['centre']), m['direction']
+    owned_pipes = {p for p, name in reserved.items() if name == 'pipe'}
+    for count in range(wanted, 1, -1):
+        for pitch in science_smelter_bank.PITCHES:
+            for side in _perpendicular(direction):
+                try:
+                    bank_m = _manifest(item, consumer, centre, direction, [], bank={
+                        'count': count, 'pitch': pitch, 'side': side})
+                    validate_build_plan(bank_m['plan'])
+                    _validate_links(bank_m, parents, [], owned_pipes=owned_pipes)
+                except ValueError:
+                    continue
+                footprint = _site_placements(bank_m)
+                if ((_placement_tiles(footprint) | _bank_lane_ends(bank_m)) & reserved.keys()
+                        or not _placeable(client, footprint + _clearance_ghosts(bank_m))):
+                    continue
+                if not (_has_source_power_site(client, footprint, reserved) or (
+                        _ore_power_fallback(item) and _has_source_power_site(client, footprint, reserved,
+                                                                             allow_ore=True))):
+                    continue
+                if not _book_bank(client, bridge, item, bank_m, parents, emit):
+                    emit(f'  SCIENCE SMELTER BANK: {consumer}/{item} {count} cells refused by foundation capacity')
+                    break
+                emit(f'  SCIENCE SMELTER BANK: {consumer}/{item} cells={count} pitch={pitch} side={side} '
+                     f'draw={science_smelter_bank.bank_draw(item, count):g}/s wanted={wanted}')
+                return bank_m
+            else:
+                continue
+            break
+    return m
+
+
 def _source_dispatch_placements(record):
     manifest = record['manifest']
-    placements = _site_placements(manifest)
+    placements = _site_placements(manifest) + _clearance_ghosts(manifest)
     preflight = record.get('power_preflight')
     if preflight:
         _, smelter = _smelter_reservation(manifest, preflight)
@@ -2446,6 +2667,13 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         if ledger is not None:
             ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
         record = None
+    if (build and record is not None and record.get('dispatch_started') is False and 'bank' in record['manifest']
+            and not _book_bank(client, bridge, item, record['manifest'], parents, emit)):
+        # Capacity fell since the draft; reselect so the bank shrinks or stays a single cell.
+        ledger = active_material_ledger()
+        if ledger is not None:
+            ledger.fail(f'science_source_{item}_{record["sha256"][:12]}')
+        record = None
     if record is None:
         _recipe_ready(client, item)
         parent_keys = set(parents.keys())
@@ -2463,6 +2691,8 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting,
                              power_preflight=power_preflight, selected_smelter=selected,
                              sibling_taps=_open_sibling_taps(data, item, consumer, parents))
+        if demand_rate is not None and not power_preflight:
+            m = _bank_manifest(client, bridge, item, consumer, m, parents, reserved, demand_rate, emit)
         if 'petroleum-gas' in parents and (config := active_session_config()) and config.science_fluid_trunk:
             count = sum(a['entity'] == 'pipe' for a in m['plan']['phases'][0]['actions'])
             emit(f"  SCIENCE FLUID TRUNK: {item} centre={m['centre']} pipes={count} taps={m.get('taps', {})}")
@@ -2547,6 +2777,7 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             _, smelter = _smelter_reservation(m, preflight)
             reserved.update(_placement_tiles(_site_placements(smelter)))
         reserved.update(map(_tile, _outlet_apron(m)))
+        reserved.update(_bank_lane_ends(m))
         if chemical_power:
             reserved.update(_reserved_tiles(data, bridge=bridge, exclude_key=key))
         else:
@@ -2611,10 +2842,11 @@ def owned_outlet_apron_tiles(bridge, surface, force):
             or getattr(bridge, 'script_output', None) is None):
         return set()
     episode, path = _identity(bridge, surface, force)
+    sources = _load(path, episode)['sources'].values()
     return {
-        _tile(point) for record in _load(path, episode)['sources'].values()
+        _tile(point) for record in sources
         for point in _outlet_apron(record['manifest'])
-    }
+    }.union(*(_bank_lane_ends(record['manifest']) for record in sources))
 
 
 def owned_ore_drill_positions(bridge, surface, force, ore) -> tuple[Point, ...]:

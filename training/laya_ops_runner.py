@@ -3095,6 +3095,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.steel_trunk_surplus_rate_enabled = settings.ops_steel_trunk_surplus_rate
     session.steel_port_uncommitted_release_enabled = settings.ops_steel_port_uncommitted_release
     session.science_smelter_draw_enabled = settings.ops_science_smelter_draw
+    session.science_smelter_bank_enabled = settings.ops_science_smelter_bank
     session.network_aware_construction_funding_enabled = settings.ops_network_aware_construction_funding
     session.science_construction_funding_enabled = settings.ops_science_construction_funding
     session.post_ac_spendable_inputs_enabled = settings.ops_post_ac_spendable_inputs
@@ -3235,6 +3236,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_trunk_surplus_rate", settings.ops_steel_trunk_surplus_rate),
             ("ops_steel_port_uncommitted_release", settings.ops_steel_port_uncommitted_release),
             ("ops_science_smelter_draw", settings.ops_science_smelter_draw),
+            ("ops_science_smelter_bank", settings.ops_science_smelter_bank),
             ("ops_network_aware_construction_funding", settings.ops_network_aware_construction_funding),
             ("ops_science_construction_funding", settings.ops_science_construction_funding),
             ("ops_post_ac_spendable_inputs", settings.ops_post_ac_spendable_inputs),

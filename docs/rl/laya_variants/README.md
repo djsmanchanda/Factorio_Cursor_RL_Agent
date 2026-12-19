@@ -11,6 +11,24 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### C0 purple science Wave 8 (2026-12-19)
+
+Compare [Wave 7 control settings](ops-purple-w6-direct.json) with
+[parallel science smelting](ops-purple-w8-bank.json). Only
+`ops_science_smelter_bank` differs. A fresh, straight processed-plate
+source can feed parallel electric furnaces from the same foundation
+outlet. The planner checks room, power sites and full plate admission
+before dispatch. It tries smaller groups when necessary. Turned or
+tunnelled intakes and existing single cells keep their original layout.
+
+In Wave 7 control 206152, rails and electric furnaces shared one
+steel furnace. At 0.1375 steel/s including productivity and 25 steel
+per three purple packs, that supply supports 0.0165 purple/s after
+buffers drain. That particular intake was tunnelled. Measure actual
+eligible placements, admitted draw, crafts, power, downstream delivery
+and any cost to other consumers. Compare first purple, lab consumption
+and earned MP4 across both matched seeds. Discovery only.
+
 ### C0 purple science Wave 5 candidate (2026-12-19)
 
 Compare `ops-purple-w3-funding` with `ops-purple-w5-spendable` on
