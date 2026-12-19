@@ -11,6 +11,24 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Straight tunnel intake follow-up (2026-12-19)
+
+After the Wave 8 freeze, `ops_science_smelter_bank` also accepts a
+straight underground inlet on a fresh foundation-fed smelter. The
+entrance, exit and discharge tile stay fixed. The planner checks the
+full layout and the plate supply before reserving additional throughput.
+A turned inlet or outlet still uses one furnace. Existing placements
+are unchanged.
+
+On a private copy of Wave 7 control 206152, a placement survey with
+the original cell and its outlet approach cleared selected two furnaces
+and booked 1.25 iron plates/s on a copy of the original port ledger.
+In a separate 7,200-tick comparison, the original layout completed
+16 steel crafts. Adding the second furnace and its belts and inserters
+by script gave 31 combined crafts. Removing the tunnel exit broke
+verification in both copies. This measures local throughput only.
+Autonomous construction and research still need a fresh C0 trial.
+
 ### C0 purple science Wave 8 (2026-12-19)
 
 Compare [Wave 7 control settings](ops-purple-w6-direct.json) with

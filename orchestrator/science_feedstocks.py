@@ -170,19 +170,30 @@ def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None, in
 def _layout(item, centre, direction, *, outlet_direction=None, inlet_span=None, inlet_flow=None, bank=None):
     """The deterministic cell, or its validated parallel bank behind the same intake and endpoint.
 
-    A bank (opt-in) is a processed-plate smelter with a straight inlet and an unturned outlet only.
+    A bank (opt-in) is a processed-plate smelter with a straight inlet, adjacent or through the
+    single cell's own straight tunnel, and an unturned outlet only.
     """
     if bank is None:
         return _cell(item, centre, direction, outlet_direction=outlet_direction, inlet_span=inlet_span,
                      inlet_flow=inlet_flow)
-    if (SMELTING.get(item) not in SMELTING or inlet_span is not None or inlet_flow is not None
+    if (SMELTING.get(item) not in SMELTING or inlet_flow is not None
             or outlet_direction not in (None, direction)):
         raise ValueError('Science smelter bank needs a straight, unturned processed-plate cell')
     shape = science_smelter_bank.validate_metadata(bank, direction, outlet_direction)
     if shape['count'] < 2:
         raise ValueError('A science smelter bank record holds at least two cells')
-    actions, output, _ = science_smelter_bank.bank_layout(tuple(centre), direction, shape,
-                                                          outlet_direction=outlet_direction, inlet_heading=direction)
+    actions, output, facts = science_smelter_bank.bank_layout(tuple(centre), direction, shape,
+                                                              outlet_direction=outlet_direction,
+                                                              inlet_heading=direction)
+    if inlet_span is not None:
+        # The tunnel pair is exactly the single cell's, appended last as _cell does; its exit
+        # still feeds the original intake tile, which now turns onto the bank's input lane.
+        cell, _, _ = _cell(item, centre, direction, inlet_span=inlet_span)
+        tunnel = cell[-2:]
+        if {t for a in tunnel for t in entity_footprint_tiles(a)} & (facts['tiles'] | facts['clearance']):
+            raise ValueError('Science smelter bank tunnel overlaps its cells or lane ends')
+        actions = actions + tunnel
+        validate_build_plan(_plan(actions))
     return actions, output, {}
 
 
@@ -2093,9 +2104,10 @@ def _bank_readback(m):
     """(cell actions, cell centres, Lua facts) for a recorded parallel smelter bank, or a refusal.
 
     Returns None for a record without a bank of two or more cells, so it reads back as the legacy
-    cell. A bank is only a processed plate behind a straight inlet with its outlet on the cell heading.
+    cell. A bank is only a processed plate behind a straight inlet (adjacent or a straight tunnel)
+    with its outlet on the cell heading.
     """
-    from orchestrator.science_smelter_bank import bank_layout, validate_metadata
+    from orchestrator.science_smelter_bank import validate_metadata
     if 'bank' not in m:
         return None
     item, direction, centre, endpoint = m['item'], m['direction'], tuple(m['centre']), m['endpoint']
@@ -2105,14 +2117,16 @@ def _bank_readback(m):
         return 'invalid smelter bank'
     if bank['count'] < 2:
         return None
-    if (SMELTING.get(item) not in SMELTING or 'inlet_span' in m or 'inlet_flow' in m
+    if (SMELTING.get(item) not in SMELTING or 'inlet_flow' in m
             or len(endpoint) != 3 or endpoint[2] != direction):
         return 'invalid smelter bank'
     try:
-        cell, output, _ = bank_layout(centre, direction, bank, outlet_direction=direction, inlet_heading=direction)
-    except ValueError:
+        # The rebuilt cell ends with any straight tunnel pair, so the native tunnel checks run unchanged.
+        cell, output, _ = _layout(item, centre, direction, outlet_direction=direction,
+                                  inlet_span=m.get('inlet_span'), bank=bank)
+    except (ValueError, TypeError):
         return 'invalid smelter bank'
-    if list(output) != list(endpoint):
+    if list(output) != list(endpoint) or m['plan']['phases'][0]['actions'][:len(cell)] != cell:
         return 'invalid smelter bank'
     side, span = bank['side'], bank['pitch'] * (bank['count'] - 1)
     centres = [_shift(centre, side, bank['pitch'] * k) for k in range(bank['count'])]
@@ -2533,7 +2547,7 @@ def _bank_manifest(client, bridge, item, consumer, m, parents, reserved, demand_
     source = parent.get('endpoint') or ()
     if not (science_smelter_bank.enabled(active_session_config()) and solid in SMELTING
             and parent.get('foundation') is True and len(source) == 3 and source[2] == m['direction']
-            and not {'inlet_span', 'inlet_flow', 'taps', 'bank'} & m.keys()
+            and not {'inlet_flow', 'taps', 'bank'} & m.keys()
             and len(m['endpoint']) == 3 and m['endpoint'][2] == m['direction']):
         return m
     draw, output = science_smelter_bank.cell_rates(item)
@@ -2544,8 +2558,8 @@ def _bank_manifest(client, bridge, item, consumer, m, parents, reserved, demand_
         for pitch in science_smelter_bank.PITCHES:
             for side in _perpendicular(direction):
                 try:
-                    bank_m = _manifest(item, consumer, centre, direction, [], bank={
-                        'count': count, 'pitch': pitch, 'side': side})
+                    bank_m = _manifest(item, consumer, centre, direction, [], inlet_span=m.get('inlet_span'),
+                                       bank={'count': count, 'pitch': pitch, 'side': side})
                     validate_build_plan(bank_m['plan'])
                     _validate_links(bank_m, parents, [], owned_pipes=owned_pipes)
                 except ValueError:
