@@ -2028,3 +2028,11 @@ starter site. New steel plans protect those tiles until release. The
 recorded 26-tile overlap deferred in replay and became eligible after
 release. 151 related tests and 939 fast tests passed, one known skip.
 Fresh runner needed. No campaign restart, deployment or adoption.
+
+## 2026-12-19 19:45 IST — Wave 7 follow-up started on Miniship
+
+Wave 11 started four eligible C0 jobs comparing the Wave 7 all-pack
+control (3dd01806) with its isolated pumpjack readback fix (7e7cf7bc).
+The exact candidate tree passed 17 focused tests and the fast gate
+(938 passed, 2 skipped). All four starts had zero pack counters. No
+production deployment or adoption. Monitor the frozen cohort to release.
