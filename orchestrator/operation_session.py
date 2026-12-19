@@ -810,7 +810,7 @@ class DeterministicSession:
                 self.invocations.save(record)
             elif fact["kind"] in {"science_route_focus", "science_repair_budget", "science_belt_budget",
                                   "mall_outlet_clearance", "mall_displaced_input",
-                                "funded_compact_seed", "foundation_installation"}:
+                                "funded_compact_seed", "foundation_installation", "lab_link_resurvey"}:
                 append_route_fact(fact)  # Save with the invocation outcome.
         route_evidence = (
             operation_facts.capture_first(belt_route_evidence.SEARCH_LIMIT_FACT, append_route_fact)

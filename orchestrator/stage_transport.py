@@ -1492,43 +1492,14 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     from planners.plan_validation import actions, entity_footprint_tiles
     from planners.transport_occupancy import Occupant, RouteOccupancy
 
-    # The planner may detour. Keep its whole search within surveyed terrain.
-    margin = 18
-    west = math.floor(min(source[0], destination[0])) - margin
-    north = math.floor(min(source[1], destination[1])) - margin
-    east = math.ceil(max(source[0], destination[0])) + margin
-    south = math.ceil(max(source[1], destination[1])) + margin
-    occupants = list(
-        live_base.transport_occupancy_snapshot(
-            client,
-            surface,
-            (west, north),
-            (east + 1, south + 1),
-        ).occupancy.occupants
-    )
-    for a in actions(reserved_plan):
-        occupants.append(
-            Occupant(
-                "pending_plan",
-                entity_footprint_tiles(a),
-                name=a["entity"],
-                direction=a.get("direction"),
-                underground_type=a.get("underground_type"),
-            )
-        )
-    if reserved_tiles:
-        occupants.append(Occupant("terrain", frozenset(reserved_tiles)))
-    perimeter = {(x, y) for x in range(west, east + 1) for y in (north, south)}
-    perimeter.update((x, y) for y in range(north, south + 1) for x in (west, east))
-    occupants.append(Occupant("terrain", frozenset(perimeter)))
-    # Unclaimed belt ends must not side-load another product onto this route.
-    # Only the explicitly continued belt may deliver to its new first tile.
-    first_tile = (math.floor(source[0]), math.floor(source[1]))
-    discharge = {
-        tile for tile, direction in belt_discharges(occupants) if tile != first_tile or direction != source_heading
-    }
-    if discharge:
-        occupants.append(Occupant("terrain", frozenset(discharge)))
+    from planners.research_labs import BELT_LAB_PHASE, LAB_GRID_PHASE
+
+    phases = reserved_plan.get("phases")
+    lab_link = bool(phases) and phases[0].get("name") in {BELT_LAB_PHASE, LAB_GRID_PHASE}
+    # Lab feeds may need a wider detour than the default survey allows. Retry
+    # once with a doubled, freshly surveyed margin after every normal attempt
+    # proves no legal route; every guard below still applies.
+    margins = (18, 36) if lab_link else (18,)
     reach = live_base.belt_underground_reach(client, "underground-belt")
 
     focus = {}  # Record only the first switch to weighted A* for this link.
@@ -1558,51 +1529,94 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
     search_options = {}
     config = session_config.active_session_config()
     if config and config.science_route_focus:
-        from planners.research_labs import BELT_LAB_PHASE, LAB_GRID_PHASE
-        phases = reserved_plan.get("phases")
         if phases and phases[0].get("name") in {"row", BELT_LAB_PHASE, LAB_GRID_PHASE}:
             search_options["focus_after_half"] = True
     if surface_budget is not None:
         search_options.update(surface_only=True, max_actions=surface_budget)
     failure = "no route preserves nearby underground pairs"
-    turn_at_source = False
-    for attempt in range(1, 4 + int(allow_source_turn)):
-        occupancy = RouteOccupancy(tuple(occupants))
-        parameters = dict(belt_type="transport-belt", district_id=owner, source_heading=source_heading,
-                          destination_heading=heading, underground_reach=reach, max_search_nodes=max_search_nodes,
-                          allow_source_turn=turn_at_source, allow_destination_turn=allow_destination_turn,
-                          fresh_route_bounds=(west, north, east, south))
-        parameters.update(search_options)
-        route = search(occupancy, parameters, attempt)
-        if isinstance(route, RouteFailure):
-            failure = route.detail
-            if allow_source_turn and not turn_at_source:
-                turn_at_source = True
+    for margin in margins:
+        if margin != margins[0]:
+            operation_facts.record("lab_link_resurvey", owner=owner, source=source, destination=destination,
+                                   margin=margin)
+        # The planner may detour. Keep its whole search within surveyed terrain.
+        west = math.floor(min(source[0], destination[0])) - margin
+        north = math.floor(min(source[1], destination[1])) - margin
+        east = math.ceil(max(source[0], destination[0])) + margin
+        south = math.ceil(max(source[1], destination[1])) + margin
+        occupants = list(
+            live_base.transport_occupancy_snapshot(
+                client,
+                surface,
+                (west, north),
+                (east + 1, south + 1),
+            ).occupancy.occupants
+        )
+        for a in actions(reserved_plan):
+            occupants.append(
+                Occupant(
+                    "pending_plan",
+                    entity_footprint_tiles(a),
+                    name=a["entity"],
+                    direction=a.get("direction"),
+                    underground_type=a.get("underground_type"),
+                )
+            )
+        if reserved_tiles:
+            occupants.append(Occupant("terrain", frozenset(reserved_tiles)))
+        perimeter = {(x, y) for x in range(west, east + 1) for y in (north, south)}
+        perimeter.update((x, y) for y in range(north, south + 1) for x in (west, east))
+        occupants.append(Occupant("terrain", frozenset(perimeter)))
+        # Unclaimed belt ends must not side-load another product onto this route.
+        # Only the explicitly continued belt may deliver to its new first tile.
+        first_tile = (math.floor(source[0]), math.floor(source[1]))
+        discharge = {
+            tile for tile, direction in belt_discharges(occupants)
+            if tile != first_tile or direction != source_heading
+        }
+        if discharge:
+            occupants.append(Occupant("terrain", frozenset(discharge)))
+        turn_at_source = False
+        reason = None
+        for attempt in range(1, 4 + int(allow_source_turn)):
+            occupancy = RouteOccupancy(tuple(occupants))
+            parameters = dict(belt_type="transport-belt", district_id=owner, source_heading=source_heading,
+                              destination_heading=heading, underground_reach=reach, max_search_nodes=max_search_nodes,
+                              allow_source_turn=turn_at_source, allow_destination_turn=allow_destination_turn,
+                              fresh_route_bounds=(west, north, east, south))
+            parameters.update(search_options)
+            route = search(occupancy, parameters, attempt)
+            if isinstance(route, RouteFailure):
+                failure, reason = route.detail, route.reason
+                if allow_source_turn and not turn_at_source:
+                    turn_at_source = True
+                    continue
+                break
+            if not in_survey(route):
+                failure, reason = "route leaves surveyed area", None
+                break
+            conflicts = _underground_conflicts(route.underground_spans, occupants, reach)
+            if conflicts:
+                reason = None  # A previous source-heading failure no longer describes this attempt.
+                occupants.append(Occupant("terrain", frozenset(conflicts)))
                 continue
+            limits = _science_belt_alternative_limits(client, surface, owner, reserved_plan, route)
+            if limits is not None:
+                # One bounded alternative, retaining the validated route on any miss.
+                reranked = {**parameters, "prefer_surface": True, "max_actions": sum(limits.values())}
+                alternative = search(occupancy, reranked, attempt + 1)
+                bill = None
+                if (not isinstance(alternative, RouteFailure) and in_survey(alternative)
+                        and not _underground_conflicts(alternative.underground_spans, occupants, reach)):
+                    bill = plan_material_bill({"phases": [{"actions": alternative.actions}]})
+                selected = bool(bill) and all(count <= limits.get(item, 0) for item, count in bill.items())
+                operation_facts.record("science_belt_budget", owner=owner, source=source, destination=destination,
+                                       preferred=plan_material_bill({"phases": [{"actions": route.actions}]}),
+                                       limits=limits, alternative=bill, selected=selected)
+                if selected:
+                    return list(alternative.actions)
+            return list(route.actions)
+        if reason != "no_legal_route":
             break
-        if not in_survey(route):
-            failure = "route leaves surveyed area"
-            break
-        conflicts = _underground_conflicts(route.underground_spans, occupants, reach)
-        if conflicts:
-            occupants.append(Occupant("terrain", frozenset(conflicts)))
-            continue
-        limits = _science_belt_alternative_limits(client, surface, owner, reserved_plan, route)
-        if limits is not None:
-            # One bounded alternative, retaining the validated route on any miss.
-            reranked = {**parameters, "prefer_surface": True, "max_actions": sum(limits.values())}
-            alternative = search(occupancy, reranked, attempt + 1)
-            bill = None
-            if (not isinstance(alternative, RouteFailure) and in_survey(alternative)
-                    and not _underground_conflicts(alternative.underground_spans, occupants, reach)):
-                bill = plan_material_bill({"phases": [{"actions": alternative.actions}]})
-            selected = bool(bill) and all(count <= limits.get(item, 0) for item, count in bill.items())
-            operation_facts.record("science_belt_budget", owner=owner, source=source, destination=destination,
-                                   preferred=plan_material_bill({"phases": [{"actions": route.actions}]}),
-                                   limits=limits, alternative=bill, selected=selected)
-            if selected:
-                return list(alternative.actions)
-        return list(route.actions)
     raise StuckError(
         f"{owner}: {failure}",
         code="dedicated_belt_route_wait",

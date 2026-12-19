@@ -2064,3 +2064,14 @@ Matched Wave 7 pulse control and complete pending site protection.
 Verified four eligible zero-counter starts and four queued jobs.
 Monitor the frozen unit through release and reconcile all eight.
 No deployment or adoption.
+
+## 2026-12-19 20:56 IST — Wider survey for blocked lab feeds
+
+A lab belt with no legal route gets one fresh survey with a 36-tile
+margin. The normal margin is 18. Both keep the same search budget,
+reservations and belt guards. On a private Wave 11 pulse 206152 copy
+both revisions reproduced the plan that bots built from existing stock.
+The lab received green by +11,400 ticks. Blue and purple were absent
+and consumption stayed zero. Design passed 98 focused and 939 fast
+(one skip), the isolated Wave 12 site descendant 94 and 938 (two skips).
+Only a new frozen runner will use the change. Wave 12 stays unchanged.
