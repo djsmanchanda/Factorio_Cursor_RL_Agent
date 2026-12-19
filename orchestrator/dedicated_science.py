@@ -529,6 +529,100 @@ def _transport_conflict(client, apron):
     return any(apron & o.tiles for o in occupants) or any(p in apron for p, _ in belt_discharges(occupants))
 
 
+_INCOMING_SURVEY_MAX_AREA = 512
+
+
+def _accepts_incoming_flow(entity, direction, underground_type, incoming_direction):
+    """Whether a planned belt-network entity accepts surface flow from incoming_direction."""
+    if direction not in DIRECTION_VECTORS or incoming_direction not in DIRECTION_VECTORS:
+        return False
+    if entity.endswith("splitter"):
+        return incoming_direction == direction
+    if entity.endswith("underground-belt") and underground_type == "output":
+        return _perpendicular(direction, incoming_direction)
+    if entity.endswith(("transport-belt", "underground-belt")):
+        return incoming_direction != opposite(direction)
+    return False
+
+
+def _legal_incoming_discharges(row, index):
+    """Declared upstream sources and earlier owned row hardware that may feed packet index."""
+    legal = set()
+    for outlet in row.get("sources", {}).values():
+        dx, dy = DIRECTION_VECTORS[outlet[2]]
+        legal.add(((math.floor(outlet[0]) + dx, math.floor(outlet[1]) + dy), outlet[2]))
+    for earlier in row["packets"][:index]:
+        for action in actions(earlier["plan"]):
+            entity = action["entity"]
+            direction = action.get("direction")
+            if direction not in DIRECTION_VECTORS:
+                continue
+            if (
+                entity.endswith(("transport-belt", "splitter"))
+                or entity.endswith("underground-belt") and action.get("underground_type") != "input"
+            ):
+                dx, dy = DIRECTION_VECTORS[direction]
+                for x, y in entity_footprint_tiles(action):
+                    legal.add(((x + dx, y + dy), direction))
+    return legal
+
+
+def _receiver_chunks(plan, replaced):
+    """Group drafted belt-network tiles into bounded survey boxes per phase."""
+    chunks = []
+    for phase in plan["phases"]:
+        chunk = {}
+        min_x = min_y = max_x = max_y = None
+        for action in phase["actions"]:
+            entity = action["entity"]
+            if (
+                _position(action) in replaced
+                or not entity.endswith(("transport-belt", "underground-belt", "splitter"))
+                or action.get("direction") not in DIRECTION_VECTORS
+            ):
+                continue
+            spec = (entity, action["direction"], action.get("underground_type"))
+            tiles = entity_footprint_tiles(action)
+            tx0 = min(x for x, _ in tiles)
+            ty0 = min(y for _, y in tiles)
+            tx1 = max(x for x, _ in tiles)
+            ty1 = max(y for _, y in tiles)
+            if chunk:
+                nx0, ny0 = min(min_x, tx0), min(min_y, ty0)
+                nx1, ny1 = max(max_x, tx1), max(max_y, ty1)
+                if (nx1 - nx0 + 5) * (ny1 - ny0 + 5) > _INCOMING_SURVEY_MAX_AREA:
+                    chunks.append(((min_x - 2, min_y - 2), (max_x + 3, max_y + 3), chunk))
+                    chunk = {}
+                    min_x = min_y = max_x = max_y = None
+            if not chunk:
+                min_x, min_y, max_x, max_y = tx0, ty0, tx1, ty1
+            else:
+                min_x, min_y = min(min_x, tx0), min(min_y, ty0)
+                max_x, max_y = max(max_x, tx1), max(max_y, ty1)
+            for tile in tiles:
+                chunk[tile] = spec
+        if chunk:
+            chunks.append(((min_x - 2, min_y - 2), (max_x + 3, max_y + 3), chunk))
+    return chunks
+
+
+def _unexpected_incoming_flow(client, row, index, plan, replaced):
+    """Detect live or ghost transport discharging unexpectedly into an unbuilt draft."""
+    chunks = _receiver_chunks(plan, replaced)
+    if not chunks:
+        return False
+    legal = _legal_incoming_discharges(row, index)
+    for low, high, receivers in chunks:
+        occupants = live_base.transport_occupancy_snapshot(client, SURFACE, low, high).occupancy.occupants
+        for tile, incoming in belt_discharges(occupants):
+            spec = receivers.get(tile)
+            if spec is None or (tile, incoming) in legal:
+                continue
+            if _accepts_incoming_flow(*spec, incoming):
+                return True
+    return False
+
+
 def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRON_SLICES):
     """Reserve eastward growth slices for active dedicated rows so later routes avoid boxing them in."""
     reserved = []
@@ -1717,7 +1811,13 @@ def _reconcile(session, item, row, record):
             not blocked and index == 0 and packet["ack"] is None
             and (_exit_conflict(session.client, row["ports"]) or _transport_conflict(session.client, branch_apron))
         )
-        if blocked or closed_exit:
+        foreign_incoming = (
+            not blocked and not closed_exit
+            and packet["ack"] is None and unsubmitted and not matching_occupants
+            and index == len(row["packets"]) - 1
+            and _unexpected_incoming_flow(session.client, row, index, plan, replaced)
+        )
+        if blocked or closed_exit or foreign_incoming:
             if packet["ack"] is None:
                 if not unsubmitted:
                     _wait("dedicated_science_readback_required", item, "constructing", owner=owner)
