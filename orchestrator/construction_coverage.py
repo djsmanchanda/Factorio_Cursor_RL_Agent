@@ -852,6 +852,12 @@ def _submit(
                     code="mall_loan_baseline_unsupported",
                     details={"plan": name, "surface": surface},
                 )
+            if action.get("inserter_filter") and not supports_guarded_configuration(client, "inserter_filter"):
+                raise StuckError(
+                    f"{name}: executor must support inserter filters",
+                    code="inserter_filter_unsupported",
+                    details={"plan": name, "surface": surface, "entity": action.get("entity")},
+                )
             if action.get("entity") in forbidden and action.get("action_type") in {"place_entity", "place_ghost"}:
                 raise StuckError(
                     f"{name}: sandbox supply entity cannot be constructed in the deterministic runtime",

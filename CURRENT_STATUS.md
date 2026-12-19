@@ -2236,3 +2236,15 @@ original site. Network stock reached 80 versus 21. Neither copy built
 a roboport. Design and isolated site code each passed 96 focused tests,
 then 939 and 938 fast tests with one and two skips. Diagnostic only.
 Future runners need the new code. No active campaign or mod changed.
+
+## 2026-12-20 01:07 IST — Keep shared mall output off unrelated belts
+
+New chest bridges filter the loading inserter to the declared ingredient.
+In private 28,800-tick replays of Wave 14 entry 206154, both cases
+delivered 105 circuits. The filter prevented 85 misplaced poles and bots
+installed eight pending poles versus zero. Only a separate two-pole
+extension powered the target, which still completed no crafts. Design
+and isolated site code passed 208 and 188 focused tests, then 939 and
+938 fast tests with one and two skips. Diagnostic only. Future fresh
+runners require the matching executor and a mod reload. No deployment,
+adoption or frozen campaign change.

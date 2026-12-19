@@ -414,7 +414,27 @@ local function splitter_priority_error(entity, action)
   return nil
 end
 
+local function inserter_filter_error(entity, action)
+  if action.inserter_filter == nil then return nil end
+  local ok, matches = pcall(function()
+    -- Filter slots can remain populated while filtering is switched off.
+    if not entity.use_filters or entity.inserter_filter_mode ~= "whitelist" then return false end
+    local filter = entity.get_filter(1)
+    if not filter or filter.name ~= action.inserter_filter
+        or filter.quality ~= "normal" or filter.comparator ~= "=" then return false end
+    for slot = 2, entity.filter_slot_count do
+      if entity.get_filter(slot) then return false end
+    end
+    return true
+  end)
+  if not ok then return "inserter_filter_unreadable" end
+  if not matches then return "inserter_filter_mismatch" end
+  return nil
+end
+
 local function configuration_error(entity, action, direction)
+  local filter_error = inserter_filter_error(entity, action)
+  if filter_error then return filter_error end
   if action.release_cell then
     local reason=cell_release.verify(entity, action.release_cell)
     if reason then return reason end
@@ -1060,7 +1080,7 @@ local function repair_existing_inserter_direction(entity, action, direction, mis
   -- Mall cells are idempotent: an older deployment may have created the
   -- inserter facing the drop side. Inserters are the only existing entities we
   -- retarget in place; chests and machines must never be silently replaced.
-  if mismatch ~= "direction_mismatch" or direction == nil
+  if action.inserter_filter ~= nil or mismatch ~= "direction_mismatch" or direction == nil
     or string.find(action.entity or "", "inserter", 1, true) == nil then
     return mismatch
   end
@@ -1180,6 +1200,19 @@ local function place_entity_or_ghost(surface, force, action, position, direction
   local created = surface.create_entity(params)
   if not created or not created.valid then
     return nil, "create_entity_returned_nil"
+  end
+  if action.inserter_filter ~= nil then
+    -- Only a newly created entity/ghost is filtered; existing hardware is
+    -- verified by configuration_error and never mutated here.
+    local ok = pcall(function()
+      created.inserter_filter_mode = "whitelist"
+      created.set_filter(1, action.inserter_filter)
+      created.use_filters = true
+    end)
+    if not ok then
+      created.destroy()
+      return nil, "inserter_filter_not_applied"
+    end
   end
   local failure = configure_created_entity(created, action) or configuration_error(created, action, direction)
   return "placed", failure, created
@@ -1478,7 +1511,7 @@ local function execute_build_plan(authorization, build_plan)
   return counts
 end
 commands.add_command("layout_executor_capabilities", "Read executor protocol capabilities.", function()
-  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1,"loan_craft_baseline":1,"roboport_transfer":1}')
+  rcon.print('{"configuration_preconditions":1,"unconfigured_recipe_preconditions":1,"loan_input_recovery":1,"container_configuration_preconditions":1,"loan_craft_baseline":1,"roboport_transfer":1,"inserter_filter":1}')
 end)
 
 commands.add_command("build_layout_plan", "Execute an authorized BuildPlan with explicit positions on planner-sandbox.", function(command)

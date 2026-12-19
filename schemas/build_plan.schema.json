@@ -198,6 +198,11 @@
           "minLength": 1
          }
         },
+        "inserter_filter": {
+         "type": "string",
+         "minLength": 1,
+         "description": "Whitelist item for the first filter slot of a new inserter; existing inserters must already match exactly."
+        },
         "inventory_limit": {
          "type": "object",
          "description": "Exact item-count reserve converted into a chest slot bar using the live item stack size, or an explicit request to fill the chest.",
@@ -518,6 +523,30 @@
         }
        },
        "allOf": [
+        {
+         "if": {
+          "required": [
+           "inserter_filter"
+          ]
+         },
+         "then": {
+          "required": [
+           "entity"
+          ],
+          "properties": {
+           "action_type": {
+            "enum": [
+             "place_ghost",
+             "place_entity",
+             "configure_entity"
+            ]
+           },
+           "entity": {
+            "pattern": "inserter$"
+           }
+          }
+         }
+        },
         {
          "if": {
           "required": [
