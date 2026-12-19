@@ -1491,6 +1491,16 @@ def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), incl
     return reserved
 
 
+def _foundation_branch_reservations(bridge, parents):
+    """Keep new cells clear of existing branch hardware and the next splitter and outlet."""
+    if not any(p.get('foundation') is True for p in parents.values()):
+        return {}
+    from orchestrator.foundation_plate_trunks import reserved_branch_tiles
+
+    # The intake starts after the parent's outlet. Claims there can belong to a different branch.
+    return dict.fromkeys(reserved_branch_tiles(bridge, 'nauvis', 'player'), 'foundation_branch')
+
+
 def _clear_ore_entry_sides(client, endpoint, reserved):
     ox, oy, flow = endpoint
     sides = [d for d in dict.fromkeys((opposite(flow), *_VECTORS)) if d != flow]
@@ -2436,6 +2446,8 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
             data, bridge=bridge, exclude_key=key, parent_keys=dep_keys,
             include_aprons=smelter_ore in SMELTING or chemical_power,
         )
+        for tile, name in _foundation_branch_reservations(bridge, parents).items():
+            reserved.setdefault(tile, name)
         power_preflight = {}
         selected = data['sources'].get(powered_mine, {}).get('power_preflight')
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting,
