@@ -663,14 +663,17 @@ def _survey_belt_route(
     # 2026-08-24 14:12).
     source_entity = live_base.entity_at(client, surface, route_source)
     through_belt_stands = _entity_or_ghost_is(source_entity, "transport-belt")
-    blocked = live_base.occupied_tiles(
-        client, surface,
-        (min(route_source[0], feed_position[0]) - _BRIDGE_SURVEY_MARGIN,
-         min(route_source[1], feed_position[1]) - _BRIDGE_SURVEY_MARGIN),
-        (max(route_source[0], feed_position[0]) + _BRIDGE_SURVEY_MARGIN,
-         max(route_source[1], feed_position[1]) + _BRIDGE_SURVEY_MARGIN),
-    )
+    low = (min(route_source[0], feed_position[0]) - _BRIDGE_SURVEY_MARGIN,
+           min(route_source[1], feed_position[1]) - _BRIDGE_SURVEY_MARGIN)
+    high = (max(route_source[0], feed_position[0]) + _BRIDGE_SURVEY_MARGIN,
+            max(route_source[1], feed_position[1]) + _BRIDGE_SURVEY_MARGIN)
+    blocked = live_base.occupied_tiles(client, surface, low, high)
     blocked |= additional_blocked or set()
+    # Chest-to-chest only: belt continuations and destination belts keep
+    # their own inflow rules. The reservation reaches side choice and the
+    # alternate sides through `blocked`.
+    if belt_source is None and not destination_is_belt and hasattr(client, "command"):
+        blocked |= _foreign_belt_inlets(client, surface, low, high)
     # A belt endpoint owns its tile, so a continuing bridge may connect on it.
     # A CHEST source attaches beside itself (+1 inserter, +2 belt) and its tile
     # must stay an obstacle: releasing it let a route thread belts straight
@@ -754,6 +757,24 @@ def _survey_belt_route(
             "side of it is already occupied."
         )
     return belt_source, route_source, blocked, entry_direction, exit_direction
+
+
+def _foreign_belt_inlets(
+    client: RconClient, surface: str, low: Point, high: Point,
+) -> set[tuple[int, int]]:
+    """Surface tiles a standing or ghost belt end already discharges onto.
+
+    A chest-to-chest bridge continues no belt, so every such tile is a foreign
+    inlet: a new belt there carries that belt's items to the destination. W14
+    control 153 ran a westbound bridge under two southbound iron endpoints and
+    filled an advanced-circuit chest with iron. As obstacles the solver can
+    detour or tunnel past them. One snapshot, one tile wider than the blocked
+    survey so an edge belt pointing inward is seen.
+    """
+    occupants = live_base.transport_occupancy_snapshot(
+        client, surface, (low[0] - 1, low[1] - 1), (high[0] + 1, high[1] + 1),
+    ).occupancy.occupants
+    return {tile for tile, _heading in belt_discharges(occupants)}
 
 
 def _route_belt_actions(
