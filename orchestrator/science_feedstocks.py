@@ -103,7 +103,7 @@ def _tunnel_inlet(item):
     ) == 1)
 
 
-def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None):
+def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None, inlet_flow=None):
     """A drill drops onto its terminal belt. A smelter or plant discharges onto its own belt."""
     centre = tuple(centre)
     ports = {}
@@ -149,13 +149,20 @@ def _cell(item, centre, direction, *, outlet_direction=None, inlet_span=None):
                 _ghost('inserter', _shift(centre, direction, 2), direction=opposite(direction)),
                 _ghost('transport-belt', output, direction=output[2]),
             ])
+    # A chemical intake may turn: the tunnel keeps the source heading and the intake belt
+    # beside its exit curves onto the cell heading.
+    if inlet_flow is not None and (inlet_span is None or item not in CHEMICAL
+                                   or inlet_flow not in _perpendicular(direction)):
+        raise ValueError('Invalid turned inlet tunnel')
     if inlet_span is not None:
         if (not _tunnel_inlet(item) or type(inlet_span) is not int
                 or not 2 <= inlet_span <= UNDERGROUND_REACH['transport-belt']):
             raise ValueError('Invalid smelter inlet tunnel')
-        for role, distance in (('input', -4 - inlet_span), ('output', -4)):
-            actions.append(_ghost('underground-belt', _shift(centre, direction, distance),
-                                  direction=direction, underground_type=role))
+        tunnel = inlet_flow or direction
+        intake = _shift(centre, direction, -3)
+        for role, distance in (('input', -1 - inlet_span), ('output', -1)):
+            actions.append(_ghost('underground-belt', _shift(intake, tunnel, distance),
+                                  direction=tunnel, underground_type=role))
     return actions, output, ports
 
 
@@ -170,13 +177,16 @@ def _identity(bridge, surface, force):
     return episode, path
 
 
-def _manifest(item, consumer, centre, direction, pipes, taps=None, *, outlet_direction=None, inlet_span=None):
-    layout, output, ports = _cell(item, centre, direction, outlet_direction=outlet_direction, inlet_span=inlet_span)
+def _manifest(item, consumer, centre, direction, pipes, taps=None, *, outlet_direction=None, inlet_span=None,
+              inlet_flow=None):
+    layout, output, ports = _cell(item, centre, direction, outlet_direction=outlet_direction,
+                                  inlet_span=inlet_span, inlet_flow=inlet_flow)
     return {'item': item, 'consumer': consumer, 'centre': list(centre), 'direction': direction,
             'endpoint': list(output), 'ports': {i: list(p) for i, p in ports.items()},
             'dependencies': {i: _dependency_key(item, consumer, i) for i in _inputs(item)},
             **({'taps': taps} if taps else {}),
             **({'inlet_span': inlet_span} if inlet_span is not None else {}),
+            **({'inlet_flow': inlet_flow} if inlet_flow is not None else {}),
             'plan': _plan(layout + pipes)}
 
 
@@ -380,7 +390,7 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
             ):
                 raise ValueError('Invalid science smelter outlet heading')
             cells, _, _ = _cell(item, point, direction, outlet_direction=outlet_direction,
-                                inlet_span=m.get('inlet_span'))
+                                inlet_span=m.get('inlet_span'), inlet_flow=m.get('inlet_flow'))
             actions = m['plan']['phases'][0]['actions']
             pipes = actions[len(cells):]
             if any(a != _ghost('pipe', _position(a)) for a in pipes):
@@ -390,7 +400,8 @@ def decode_feedstock_record(raw: bytes, episode_id: str) -> dict:
                 raise ValueError('Overlapping science feedstock reservations')
             occupied.update(tiles)
             if m != _manifest(item, consumer, point, direction, pipes, m.get('taps'),
-                              outlet_direction=outlet_direction, inlet_span=m.get('inlet_span')):
+                              outlet_direction=outlet_direction, inlet_span=m.get('inlet_span'),
+                              inlet_flow=m.get('inlet_flow')):
                 raise ValueError('Unexpected science feedstock cell hardware')
             own_pipes = {_tile(_position(a)) for a in actions if a['entity'] == 'pipe'}
             pipe_tiles.update(own_pipes)
@@ -473,13 +484,17 @@ def _validate_links(m, parents, pipes, *, legacy_point_extent=False, owned_pipes
         if ingredient not in FLUIDS:
             source = parent['endpoint']
             span = m.get('inlet_span')
-            if span is not None and source[2] != m['direction']:
+            tunnel = m.get('inlet_flow') or m['direction']
+            if span is not None and source[2] != tunnel:
                 raise ValueError('Misaligned smelter inlet tunnel')
-            inlet = _shift(m['centre'], m['direction'], -3 if span is None else -4 - span)
+            inlet = _shift(m['centre'], m['direction'], -3)
+            if span is not None:
+                inlet = _shift(inlet, tunnel, -1 - span)
             if m['direction'] == opposite(source[2]) or _shift(source, source[2], 1) != inlet:
                 raise ValueError('Disconnected solid feedstock input')
     route = {_tile(_position(a)) for a in pipes}
-    cells, _, _ = _cell(item, m['centre'], m['direction'], inlet_span=m.get('inlet_span'))
+    cells, _, _ = _cell(item, m['centre'], m['direction'], inlet_span=m.get('inlet_span'),
+                        inlet_flow=m.get('inlet_flow'))
     occupied = set().union(*(entity_footprint_tiles(a) for a in cells))
     occupied.update(_tile(parent['endpoint']) for parent in parents.values())
     if route & occupied:
@@ -551,13 +566,15 @@ end
 def _placeable(client, actions):
     lua = _FRESH_PLACEMENT + """
 local s=game.surfaces.nauvis
-local smelter=false
-for _,a in ipairs(placements) do if a.entity=='electric-furnace' then smelter=true break end end
+local source_cell=false
+for _,a in ipairs(placements) do
+  if a.entity=='electric-furnace' or a.entity=='chemical-plant' then source_cell=true break end
+end
 for _,a in ipairs(placements) do
   if not can_place_fresh(s,a.entity,a.position,a.direction) then
     rcon.print('blocked') return
   end
-  if smelter and a.entity=='underground-belt' then
+  if source_cell and a.entity=='underground-belt' then
     for _,e in pairs(s.find_entities_filtered{position=a.position,radius=prototypes.entity[a.entity].max_underground_distance}) do
       if (e.name==a.entity or (e.type=='entity-ghost' and e.ghost_name==a.entity))
         and e.direction==defines.direction[a.direction] then
@@ -870,7 +887,10 @@ def _pipe_routes(client, m, parents, reserved=None):
 
         def route(start, segment):
             low, high = _bounds([start, b], ROUTE_SEARCH_MARGIN + 4)
-            obstacles = live_base.occupied_tiles(client, 'nauvis', low, high) | bodies | reserved.keys()
+            # Pipe ghosts survive clutter, but source-site validation rejects
+            # it; route around rocks/trees so the funded cell stays placeable.
+            obstacles = (live_base.occupied_tiles(client, 'nauvis', low, high, include_clutter=True)
+                         | bodies | reserved.keys())
             blocked_ports = _foreign_ports(client, low, high, _centre(start))
             other_ports = {_tile(point) for other, point in m['ports'].items() if other != fluid}
             blocked_ports.update(installed | other_ports)
@@ -1074,30 +1094,40 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
             for outlet_direction in _perpendicular(direction)
         ))
     reason = 'all candidate cells occupied'
-    attempts = ((c, d, out, pre, None) for c, d, out, pre in layouts)
+    attempts = ((c, d, out, pre, None, None) for c, d, out, pre in layouts)
     config = active_session_config()
     if config and config.smelter_belt_extension and _tunnel_inlet(item) and not selected_smelter:
         # Keep the original tap. Tunnel under a crossing only after every adjacent layout fails.
         source = parents[solid]['endpoint']
         flow = source[2]
+        spans = range(2, UNDERGROUND_REACH['transport-belt'] + 1)
         attempts = chain(attempts, (
-            (_shift(source, flow, span + 5), flow, out, [], span)
-            for span in range(2, UNDERGROUND_REACH['transport-belt'] + 1)
+            (_shift(source, flow, span + 5), flow, out, [], span, None)
+            for span in spans
             for out in ((flow, *_perpendicular(flow)) if item in SMELTING else (flow,))
         ))
+        if item in CHEMICAL:
+            # Machines beyond the crossing can block every straight span. Turn the intake
+            # belt beside the tunnel exit; the plant then sits to one side of the tunnel line.
+            attempts = chain(attempts, (
+                (_shift(_shift(source, flow, span + 2), turn, 3), turn, turn, [], span, flow)
+                for span in spans for turn in _perpendicular(flow)
+            ))
 
-    def routed(centre, direction, outlet_direction, span):
-        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span)
+    def routed(centre, direction, outlet_direction, span, inlet_flow):
+        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span,
+                      inlet_flow=inlet_flow)
         pipes, taps = _pipe_routes(client, m, parents, reserved)
         m = _manifest(item, consumer, centre, direction, pipes, taps,
-                      outlet_direction=outlet_direction, inlet_span=span)
+                      outlet_direction=outlet_direction, inlet_span=span, inlet_flow=inlet_flow)
         validate_build_plan(m['plan'])
         _validate_links(m, parents, pipes, owned_pipes={p for p, name in reserved.items() if name == 'pipe'})
         return m
 
     power_only = []
-    for centre, direction, outlet_direction, preflight, span in attempts:
-        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span)
+    for centre, direction, outlet_direction, preflight, span, inlet_flow in attempts:
+        m = _manifest(item, consumer, centre, direction, [], outlet_direction=outlet_direction, inlet_span=span,
+                      inlet_flow=inlet_flow)
         footprint = _site_placements(m)
         if any(entity_footprint_tiles(a) & reserved.keys() for a in footprint) or not _placeable(client, footprint):
             continue
@@ -1106,10 +1136,10 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         needs_power_check = item in SMELTING and not selected_smelter
         if needs_power_check and not _has_source_power_site(client, footprint, reserved):
             reason = 'no ore-safe power hookup for the smelter and inserters'
-            power_only.append((centre, direction, outlet_direction, span, footprint))
+            power_only.append((centre, direction, outlet_direction, span, inlet_flow, footprint))
             continue
         try:
-            m = routed(centre, direction, outlet_direction, span)
+            m = routed(centre, direction, outlet_direction, span, inlet_flow)
         except ValueError as error:
             reason = str(error)
             continue
@@ -1125,11 +1155,11 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
         # A steel cell beside an on-ore trunk port has no ore-free pole site in reach. Its own
         # footprint already stands on ore; only after every ore-safe layout failed may the
         # terminal pole join it. Entity collisions and reservations remain blocked.
-        for centre, direction, outlet_direction, span, footprint in power_only:
+        for centre, direction, outlet_direction, span, inlet_flow, footprint in power_only:
             if not _has_source_power_site(client, footprint, reserved, allow_ore=True):
                 continue
             try:
-                return routed(centre, direction, outlet_direction, span)
+                return routed(centre, direction, outlet_direction, span, inlet_flow)
             except ValueError as error:
                 reason = str(error)
     raise StuckError(f'No physical {item} source could be placed and routed: {reason}',
@@ -1708,7 +1738,7 @@ def _observe(client, m, parents, *, replacements=(), construction_states=None):
     item, direction, centre = m['item'], m['direction'], m['centre']
     endpoint = m['endpoint']
     cell, _, _ = _cell(item, centre, direction, outlet_direction=endpoint[2] if len(endpoint) == 3 else None,
-                       inlet_span=m.get('inlet_span'))
+                       inlet_span=m.get('inlet_span'), inlet_flow=m.get('inlet_flow'))
     # Long routes use the engine's native segment identity for continuity. Every selected
     # individual pipe is also installed before this source may be handed on.
     count = len(cell)
@@ -1741,7 +1771,7 @@ def _observe(client, m, parents, *, replacements=(), construction_states=None):
          'raw_belt': pos(2), 'belt_item': solid or item,
          'solid_source': parents[solid]['endpoint'][:2] if solid else None,
          'intake': pos(-3) if solid else None,
-         'tunnel_exit': pos(-4) if m.get('inlet_span') else None,
+         'tunnel_exit': _shift(pos(-3), m.get('inlet_flow') or direction, -1) if m.get('inlet_span') else None,
          'output_fluid': item if item in FLUIDS else None,
          'transfers': transfers, 'inputs': {i: p['endpoint'] for i, p in parents.items()},
          'area': area, 'areas': areas,

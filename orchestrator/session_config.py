@@ -132,6 +132,10 @@ class OperationSessionConfig:
     steel_port_uncommitted_release: bool = False
     science_smelter_draw: bool = False
     network_aware_construction_funding: bool = False
+    # An active standing-cell project whose hardware kit is unfundable seeds a bounded finite batch
+    # from spendable inputs on an existing half; with every half lent, one zero-progress loan whose
+    # step input is absent from the network yields (duplicate steps first).
+    science_construction_funding: bool = False
     # Wave 7. Loan borrow/promotion plans clear stale same-side ``mall:*:<side>`` request sections
     # left on a shared requester, and delivery treats an opposite-side bootstrap loan tag as the
     # paired sibling. A compact steel seed whose drill is exhausted or whose steel furnace made no

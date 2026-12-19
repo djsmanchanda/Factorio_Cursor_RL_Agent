@@ -1,4 +1,4 @@
-# Path: orchestrator/steel_seed_recovery.py | Purpose: Refeed an exhausted owned steel seed without replacing production or emptying providers.
+# Path: orchestrator/steel_seed_recovery.py | Purpose: Refeed an exhausted owned steel seed or restore its missing outlet without replacing production or emptying providers.
 from __future__ import annotations
 
 import hashlib
@@ -565,6 +565,52 @@ def _attributed_delivery(client, surface, force, plan, sidecar, repair, chest, s
             "tick": health["tick"], "crafts": crafts, "baseline": configured["crafts"],
             "buffered_crafts": configured["buffered_crafts"], "feed_iron": seen})
     return {**step("configured"), "crafts": crafts, "threshold": threshold, "feed_iron": feed_iron}
+
+
+def seed_outlet(plan):
+    """The owned seed's single recorded passive-provider outlet action."""
+    outlets = [a for phase in plan["phases"] for a in phase["actions"] if a.get("entity") == "passive-provider-chest"]
+    if len(outlets) != 1 or outlets[0].get("action_type") != "place_ghost":
+        raise SteelSeedRecoveryWait("steel seed outlet ownership is unknown")
+    return outlets[0]
+
+
+def missing_seed_outlet(client, surface, force, plan):
+    """Reconcile a standing owned seed whose recorded outlet chest is gone; None while it is intact.
+
+    Wave 2 C0-research-s206152 tick 681252: the seed's provider at its recorded position was gone,
+    its steel furnace sat full_output with 100 plates and the output inserter held one with no drop
+    target, while every steel request still returned that outlet as producing. Only that one chest
+    is re-placed, as a ghost at its recorded position, and only while every other owned seed entity
+    stands with a native identity and none is marked for deconstruction. An unfinished original
+    build or an ordered teardown keeps its own lifecycle.
+    """
+    if plan.get("surface") != surface or plan.get("force") != force:
+        raise SteelSeedRecoveryWait("steel seed plan scope is unknown")
+    outlet = seed_outlet(plan)
+    health = live_base.plan_entity_health(client, surface, force, plan)
+    row = _row(health, outlet)
+    if row["found"]:
+        return None
+    standing = [r for r in health["entities"] if r is not row]
+    if not all(r["found"] and r.get("deconstructing") is not True for r in standing):
+        return None
+    units = [r.get("unit") for r in standing]
+    if any(type(unit) is not int or unit <= 0 for unit in units) or len(set(units)) != len(units):
+        raise SteelSeedRecoveryWait("steel seed identities are unknown")
+    position = (outlet["position"]["x"], outlet["position"]["y"])
+    target = (outlet["entity"], position)
+    construction = live_base.construction_entity_states(client, surface, force, [target])[target]
+    if construction == "installed":
+        return None  # Rebuilt between the two reads.
+    record = {"tick": health["tick"], "position": list(position), "construction": construction, "units": units,
+              "statuses": [[r["expected"]["name"], r.get("status")] for r in standing], "plan": None}
+    if construction == "unplaced":
+        record["plan"] = {"surface": surface, "force": force, "phases": [
+            {"name": "steel_seed_outlet_repair", "actions": [json.loads(json.dumps(outlet))]}]}
+        validate_build_plan(record["plan"])
+    operation_facts.record("steel_seed_outlet_missing", **record)
+    return record
 
 
 def starvation_refeed_retirement_actions(sidecar):
