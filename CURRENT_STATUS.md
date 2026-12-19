@@ -2086,3 +2086,14 @@ and coal reached the last belt by +11,400 ticks. No fresh C0 credit.
 Design passed 349 focused and 939 fast (one skip), isolated site branch
 283 and 938 (two skips). Only future runners pick up this prevention.
 No installed poles were changed in the campaign.
+
+## 2026-12-19 21:20 IST — Keep belt-only science output separate from mall stock
+
+Three released Wave 12 jobs credited iron-stick production to unrelated
+chests. The finite order and recursive mall request now exclude confirmed
+belt-only machines and clear an unsupported cached source. Both revisions
+rejected all three false handoffs in isolated planning replays. Separately,
+replaying a past loan on a site 206152 copy led to 11 extra pole crafts
+versus zero over 18,000 ticks. Autonomous funding remains unverified.
+Design passed 873 focused and 939 fast (one skip), the site descendant
+831 and 938 (two skips). Use a new frozen runner. Wave 12 is untouched.

@@ -7689,6 +7689,40 @@ def _confirmed_belt_only_row(bridge, item, dedicated_positions) -> bool:
     return bool(belts) and {tuple(pos) for _, pos in belts} == {tuple(pos) for pos in dedicated_positions}
 
 
+def _mall_ingredient_exclusions(client, bridge, surface, force, item):
+    """A science belt cannot replenish a mall requester, even when its assembler is working."""
+    from orchestrator import dedicated_science
+
+    if (not hasattr(client, "command") or (surface, force) != (dedicated_science.SURFACE, dedicated_science.FORCE)
+            or not getattr(bridge, "script_output", None) or not getattr(bridge, "episode_id", None)
+            or LINE_RECIPES.get(item, {}).get("machine") not in live_base.ASSEMBLER_TIERS):
+        return frozenset()
+    try:
+        return frozenset(pos for _, pos in dedicated_science.belt_only_machines(bridge, item))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+        raise ProductionPrerequisiteDeferred(
+            f"{item} mall source unverified: dedicated ownership unavailable",
+            code="managed_source_ownership_unknown", state="planned",
+        ) from error
+
+
+def _check_cached_mall_source(client, surface, force, item, excluded, emit):
+    """Discard a proximity guess only when there is no separate machine or pending build."""
+    if not excluded or item not in MANAGED_INTERMEDIATE_SOURCES:
+        return
+    try:
+        separate = live_base.find_line(client, surface, force, item, LINE_RECIPES[item]["machine"],
+                                       exclude_positions=excluded)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, IndexError) as error:
+        raise ProductionPrerequisiteDeferred(
+            f"{item} cached source unverified: producer survey unavailable",
+            code="managed_source_ownership_unknown", state="planned",
+        ) from error
+    if separate is None:
+        old = MANAGED_INTERMEDIATE_SOURCES.pop(item)
+        emit(f"  MANAGED SOURCE CLEARED: {item} cached at {old} has only a dedicated belt producer")
+
+
 def _configure_owned_mall_gate(client, bridge, surface, force, item, existing, spec, stock_gate_target, emit):
     """Configure the existing producer through the same tier and executor checks.
 
@@ -8423,7 +8457,8 @@ def _effective_mall_stock_gate(
     return startup_cap if requested is None else min(startup_cap, requested)
 
 def _has_producer(
-    client: RconClient, surface: str, force: str, ingredient: str,
+    client: RconClient, surface: str, force: str, ingredient: str, *,
+    exclude_positions: frozenset[Point] = frozenset(),
 ) -> bool:
     """Whether a non-ghost line is live enough to replenish `ingredient`.
 
@@ -8439,6 +8474,7 @@ def _has_producer(
         return True  # mined or externally supplied; not ours to produce
     line = live_base.find_line(
         client, surface, force, ingredient, LINE_RECIPES[ingredient]["machine"],
+        **({"exclude_positions": exclude_positions} if exclude_positions else {}),
     )
     if line is None or line.machine_count <= 0:
         return False
@@ -13619,12 +13655,18 @@ def _ingredient_sources(
             if port is not None:
                 sources[ingredient] = port
                 continue
+        # Carry the same ownership boundary through the recursive bootstrap request.
+        excluded = (_mall_ingredient_exclusions(client, bridge, surface, force, ingredient)
+                    if not upgrade_bootstrap and not promote_to_line else frozenset())
+        _check_cached_mall_source(client, surface, force, ingredient, excluded, emit)
+        mall_options = {"dedicated_positions": excluded, "allow_promotion": False} if excluded else {}
         managed_source = MANAGED_INTERMEDIATE_SOURCES.get(ingredient)
         if managed_source is not None:
             sources[ingredient] = managed_source
             continue
         if not upgrade_bootstrap and stocked.get(ingredient, 0) >= required:
-            backed = _has_producer(client, surface, force, ingredient)
+            backed = _has_producer(client, surface, force, ingredient,
+                                   **({"exclude_positions": excluded} if excluded else {}))
             emit(
                 f"  MALL BOOTSTRAP: using stocked {ingredient} "
                 f"({stocked[ingredient]}/{required}) for {item}"
@@ -13671,7 +13713,7 @@ def _ingredient_sources(
                 )
                 position = ensure_produced(
                     client, bridge, surface, force, ingredient, reference_point,
-                    emit, upgrade_bootstrap=False, stock_target=max(1, required),
+                    emit, upgrade_bootstrap=False, stock_target=max(1, required), **mall_options,
                 )
                 if position is None:
                     return None
@@ -13705,7 +13747,7 @@ def _ingredient_sources(
             raise StuckError(f"{item} needs {ingredient!r}, which has no recipe and isn't mineable")
         position = ensure_produced(
             client, bridge, surface, force, ingredient, reference_point, emit,
-            upgrade_bootstrap=upgrade_bootstrap,
+            upgrade_bootstrap=upgrade_bootstrap, **mall_options,
         )
         if position is None:
             return None  # built something upstream this round; re-survey next loop
@@ -15114,6 +15156,10 @@ def ensure_produced(
             raise ProductionPrerequisiteDeferred(
                 "steel district promotion has no compact seed record to promote",
                 code="steel_promotion_no_seed", state="planned")
+    if dedicated_positions and item in MANAGED_INTERMEDIATE_SOURCES:
+        excluded = _mall_ingredient_exclusions(client, bridge, surface, force, item)
+        if excluded == dedicated_positions:
+            _check_cached_mall_source(client, surface, force, item, excluded, emit)
     if item in MANAGED_INTERMEDIATE_SOURCES:
         config = active_session_config()
         if (config and config.verify_managed_ac_live and item == "advanced-circuit"
