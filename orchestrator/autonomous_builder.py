@@ -721,6 +721,28 @@ def _submitted_bootstrap_plan(state: BootstrapDistrictState) -> dict:
     }
 
 
+def _replacement_provider_reading(
+    client: RconClient, surface: str, force: str, recipe: str, provider: Point,
+) -> dict | None:
+    """Read the actual passive provider at ``provider``: an installed (unmarked)
+    chest of ``force`` and its own logistic network, or None when unreadable.
+
+    Point coverage alone is not entity evidence: W4 s206152 kept a marked
+    provider (2412 stone-brick) inside network 2 with no entity network.
+    """
+    try:
+        row = refinery_provider_link(client, surface, force, recipe, provider, provider)
+    except (live_base.TelemetryError, RconError):
+        operation_facts.record("replacement_provider_membership", recipe=recipe,
+                               provider=list(provider), readable=False)
+        return None
+    # previous_network is only the by-position anchor at the same point.
+    reading = {key: value for key, value in row.items() if key != "previous_network"}
+    operation_facts.record("replacement_provider_membership", recipe=recipe,
+                           provider=list(provider), readable=True, **reading)
+    return reading
+
+
 def _require_replacement_provider_coverage(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     recipe: str, provider: Point, emit: Callable[[str], None], *,
@@ -729,34 +751,38 @@ def _require_replacement_provider_coverage(
     """Under ``require_provider_logistic_before_retire``, prove the owned
     replacement provider is a logistic-network member before its starter goes.
 
-    Missing or unreadable membership requests coverage once around the
+    Membership is read from the installed, unmarked chest itself. A missing,
+    marked or unreadable chest is a typed wait with no infrastructure order;
+    an installed but uncovered chest requests coverage once around the
     replacement's reserved footprint, re-reads, and otherwise stays a typed wait.
     """
     config = active_session_config()
     if (config is None or not getattr(config, "require_provider_logistic_before_retire", False)
             or not hasattr(client, "command")):
         return
-
-    def member() -> bool:
-        try:
-            covered = live_base.logistic_networks_covering(client, surface, force, [provider])
-        except (live_base.TelemetryError, RconError):
-            return False
-        return bool(covered) and covered[0] is not None
-
-    if member():
+    details = {"recipe": recipe, "provider": list(provider)}
+    reading = _replacement_provider_reading(client, surface, force, recipe, provider)
+    if reading is not None and reading["installed"] and reading.get("provider_network"):
         return
-    ensure_logistic_coverage(
-        client, bridge, surface, force, [provider], emit,
-        reserved_tiles=None if reserved_plan is None else planned_footprint_tiles(reserved_plan),
-    )
-    if member():
-        return
+    if reading is not None and reading["installed"]:
+        ensure_logistic_coverage(
+            client, bridge, surface, force, [provider], emit,
+            reserved_tiles=None if reserved_plan is None else planned_footprint_tiles(reserved_plan),
+        )
+        reading = _replacement_provider_reading(client, surface, force, recipe, provider)
+        if reading is not None and reading["installed"] and reading.get("provider_network"):
+            return
+    if reading is None:
+        reason = "has unreadable logistic membership"
+    elif not reading["installed"]:
+        reason = "is not an installed unmarked provider"
+    else:
+        reason = "awaits logistic coverage"
     raise ProductionPrerequisiteDeferred(
-        f"{recipe} replacement provider at {provider} awaits logistic coverage before starter retirement",
+        f"{recipe} replacement provider at {provider} {reason} before starter retirement",
         code="refinery_provider_coverage_wait",
         state="coverage_wait",
-        details={"recipe": recipe, "provider": list(provider)},
+        details=details,
     )
 
 
@@ -2161,13 +2187,10 @@ def _bring_modular_refinery_up(
             return True
         if not hasattr(client, "command"):
             return True
-        try:
-            covered = live_base.logistic_networks_covering(
-                client, surface, force, [interface.provider],
-            )
-        except (live_base.TelemetryError, RconError):
+        reading = _replacement_provider_reading(client, surface, force, recipe, interface.provider)
+        if reading is None:
             return False
-        if not covered or covered[0] is None:
+        if not reading["installed"] or not reading.get("provider_network"):
             emit(
                 f"  RETIREMENT DEFERRED: {recipe} replacement provider at {interface.provider} "
                 "awaits logistic coverage before retiring pioneer starter"

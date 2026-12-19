@@ -107,13 +107,19 @@ def test_require_provider_logistic_before_retire_blocks_uncovered_provider(monke
     plan = {"phases": [{"actions": [{"action_type": "place_entity", "entity": "electric-furnace", "position": {"x": 2.5, "y": 2.5}}]}]}
 
     # Uncovered provider + opt-in on -> retirement is deferred!
-    monkeypatch.setattr(ab.live_base, "logistic_networks_covering", lambda *a, **k: (None,))
+    monkeypatch.setattr(ab, "refinery_provider_link", lambda *a, **k: _link(None, point="2"))
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
+        ab._bring_modular_refinery_up(client, SimpleNamespace(), "nauvis", "player", "iron-plate", plan, 6, (0.0, 0.0), lambda m: None)
+    assert retired == []
+
+    # Marked chest at a covered point -> still deferred.
+    monkeypatch.setattr(ab, "refinery_provider_link", lambda *a, **k: _link(installed=False, point="2"))
     with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
         ab._bring_modular_refinery_up(client, SimpleNamespace(), "nauvis", "player", "iron-plate", plan, 6, (0.0, 0.0), lambda m: None)
     assert retired == []
 
     # Covered provider + opt-in on -> retirement proceeds!
-    monkeypatch.setattr(ab.live_base, "logistic_networks_covering", lambda *a, **k: ("net-1",))
+    monkeypatch.setattr(ab, "refinery_provider_link", lambda *a, **k: _link("net-1"))
     with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
         ab._bring_modular_refinery_up(client, SimpleNamespace(), "nauvis", "player", "iron-plate", plan, 6, (0.0, 0.0), lambda m: None)
     assert retired == ["retired"]
@@ -149,7 +155,22 @@ class _RetireBoundary(Exception):
     pass
 
 
-def _selected_retirement_world(monkeypatch, *, lifecycle_state="provisioning", networks=((None,),)):
+_PROVIDER = (4.5, -52.5)
+
+
+def _link(network=None, *, installed=True, point=None):
+    """A refinery_provider_link row for the chest at the recorded provider point."""
+    row = {"tick": 1, "position": list(_PROVIDER), "installed": installed}
+    if installed:
+        row.update(unit=7, stock=2412, logistic_coverage=network is not None)
+        if network is not None:
+            row["provider_network"] = network
+    if point is not None:
+        row["previous_network"] = point
+    return row
+
+
+def _selected_retirement_world(monkeypatch, *, lifecycle_state="provisioning", networks=(_link(None),)):
     """A selected Laya retirement of a delivered iron replacement with scripted provider reads."""
     from unittest.mock import Mock
     from orchestrator.bootstrap_district import BootstrapDistrictState, REQUIRED_RESERVATION_ROLES
@@ -179,10 +200,13 @@ def _selected_retirement_world(monkeypatch, *, lifecycle_state="provisioning", n
     reads, requests, finished = [], [], []
     scripted = list(networks)
 
-    def read(client, surface, force, positions):
-        assert list(positions) == [provider]
-        reads.append(tuple(positions))
-        return scripted.pop(0) if len(scripted) > 1 else scripted[0]
+    def read(client, surface, force, recipe, previous, replacement):
+        assert (recipe, previous, replacement) == ("iron-plate", provider, provider)
+        reads.append(replacement)
+        row = scripted.pop(0) if len(scripted) > 1 else scripted[0]
+        if isinstance(row, Exception):
+            raise row
+        return row
 
     def request(client, bridge, surface, force, positions, emit, *, reserved_tiles=None):
         requests.append((list(positions), reserved_tiles))
@@ -197,7 +221,10 @@ def _selected_retirement_world(monkeypatch, *, lifecycle_state="provisioning", n
     monkeypatch.setattr(ab, "_finish_direct_starter_retirement", lambda *a, **k: finished.append("teardown") or 1)
     monkeypatch.setattr(ab.live_base, "chest_contents", lambda *a, **k: {"iron-plate": 1})
     monkeypatch.setattr(ab.live_base, "direct_plate_starter", lambda *a, **k: ab.live_base.DirectPlateStarter((-20.0, -20.0), "east", 1))
-    monkeypatch.setattr(ab.live_base, "logistic_networks_covering", read)
+    monkeypatch.setattr(ab, "refinery_provider_link", read)
+    # Point coverage is not entity evidence; the guard must not consult it.
+    monkeypatch.setattr(ab.live_base, "logistic_networks_covering",
+                        lambda *a, **k: pytest.fail("point-only provider coverage read"))
     monkeypatch.setattr(ab.live_base, "bootstrap_cell_origins", lambda *a, **k: [])
     client = SimpleNamespace(command=lambda *_: pytest.fail("unexpected RCON command"))
     bridge = SimpleNamespace(operation_invocations=object())
@@ -206,9 +233,9 @@ def _selected_retirement_world(monkeypatch, *, lifecycle_state="provisioning", n
 
 
 @pytest.mark.parametrize("networks, outcome", [
-    (((None,),), "refinery_provider_coverage_wait"),
-    (((None,), ("2",)), "retire"),
-    ((("2",),), "retire"),
+    ((_link(None),), "refinery_provider_coverage_wait"),
+    ((_link(None, point="2"), _link("2", point="2")), "retire"),
+    ((_link("2"),), "retire"),
 ])
 def test_selected_first_output_retirement_requires_provider_membership(monkeypatch, networks, outcome):
     # Project the uncovered terminal provider onto the W5 spendable 206152 d493
@@ -228,7 +255,7 @@ def test_selected_first_output_retirement_requires_provider_membership(monkeypat
             assert error.state == "coverage_wait"
             assert error.details == {"recipe": "iron-plate", "provider": list(world.provider)}
     assert result == outcome
-    if networks[0] == ("2",):
+    if networks[0].get("provider_network"):
         assert world.requests == [] and len(world.reads) == 1
     else:
         # One request with the owned replacement footprint reserved, then a fresh read.
@@ -280,3 +307,91 @@ def test_selected_resume_holds_retiring_teardown_until_provider_membership(monke
             )
             assert world.finished == ["teardown"] and world.reads == world.requests == []
     assert not world.ledger.mark_retiring.called and not world.ledger.mark_released.called
+
+
+def _selected_first_output(world):
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
+        try:
+            ab._reconcile_submitted_bootstrap_replacement(
+                world.client, world.bridge, "nauvis", "player", world.state, lambda _: None,
+                retirement_selected=True,
+            )
+        except _RetireBoundary as error:
+            return str(error)
+        except ab.ProductionPrerequisiteDeferred as error:
+            assert error.state == "coverage_wait"
+            return error.code
+    return "returned"
+
+
+@pytest.mark.parametrize("reading", [
+    # W4 s206152: marked provider (2412 stone-brick), point network 2, no entity network.
+    _link(installed=False, point="2"),
+    _link(installed=False),
+    ab.live_base.TelemetryError("unreadable refinery provider networks"),
+], ids=["marked-on-covered-point", "missing", "unreadable"])
+def test_point_coverage_without_installed_provider_waits_without_order(monkeypatch, reading):
+    world = _selected_retirement_world(monkeypatch, networks=(reading,))
+    assert _selected_first_output(world) == "refinery_provider_coverage_wait"
+    assert world.requests == [] and len(world.reads) == 1
+    assert not world.ledger.mark_validating.called and not world.ledger.mark_retiring.called
+
+
+@pytest.mark.parametrize("after_request", [
+    _link(None, point="2"),
+    _link(installed=False, point="2"),
+    ab.live_base.TelemetryError("unreadable refinery provider networks"),
+], ids=["still-uncovered", "marked-after-request", "unreadable-after-request"])
+def test_coverage_request_needs_fresh_entity_membership(monkeypatch, after_request):
+    world = _selected_retirement_world(monkeypatch, networks=(_link(None, point="2"), after_request))
+    assert _selected_first_output(world) == "refinery_provider_coverage_wait"
+    assert [positions for positions, _ in world.requests] == [[world.provider]]
+    assert len(world.reads) == 2 and not world.ledger.mark_validating.called
+
+
+def test_uncovered_provider_recovers_on_a_later_selected_attempt(monkeypatch):
+    from orchestrator import operation_facts
+
+    world = _selected_retirement_world(
+        monkeypatch, networks=(_link(None), _link(None), _link("2"), _link("2")),
+    )
+    facts = []
+    with operation_facts.capture(facts.append):
+        assert _selected_first_output(world) == "refinery_provider_coverage_wait"
+        assert _selected_first_output(world) == "retire"
+    # Each attempt issues at most one coverage order; the covered read retires without another.
+    assert len(world.requests) == 1 and len(world.reads) == 3
+    readings = [fact for fact in facts if fact["kind"] == "replacement_provider_membership"]
+    assert [fact.get("provider_network") for fact in readings] == [None, None, "2"]
+    assert all(fact["readable"] and fact["installed"] and fact["unit"] == 7
+               and "previous_network" not in fact for fact in readings)
+
+
+def test_unreadable_provider_records_typed_telemetry(monkeypatch):
+    from orchestrator import operation_facts
+
+    world = _selected_retirement_world(
+        monkeypatch, networks=(ab.live_base.TelemetryError("unreadable refinery provider networks"),),
+    )
+    facts = []
+    with operation_facts.capture(facts.append):
+        assert _selected_first_output(world) == "refinery_provider_coverage_wait"
+    assert [fact for fact in facts if fact["kind"] == "replacement_provider_membership"] == [
+        {"kind": "replacement_provider_membership", "recipe": "iron-plate",
+         "provider": list(world.provider), "readable": False},
+    ]
+
+
+def test_selected_resume_holds_teardown_for_marked_provider_on_covered_point(monkeypatch):
+    world = _selected_retirement_world(
+        monkeypatch, lifecycle_state="retiring", networks=(_link(installed=False, point="2"),),
+    )
+    with use_session_config(OperationSessionConfig(require_provider_logistic_before_retire=True)):
+        with pytest.raises(ab.ProductionPrerequisiteDeferred) as error:
+            ab._retire_standing_bootstrap_cells(
+                world.client, world.bridge, "nauvis", "player", "iron-plate", "iron-ore", (-10.5, -10.5),
+                lambda _: None, retirement_selected=True,
+            )
+    assert error.value.code == "refinery_provider_coverage_wait"
+    assert world.finished == [] and world.requests == [] and len(world.reads) == 1
+    assert not world.ledger.mark_released.called
