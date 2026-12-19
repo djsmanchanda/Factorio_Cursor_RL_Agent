@@ -2,6 +2,37 @@
 
 # Laya current evidence index
 
+## 2026-12-19 07:48 IST — Wave 5 closed and Wave 6 launched
+
+Wave 5 on Miniship ended at 07:45:09 IST. All four jobs stalled
+and released their slots after 3,131 decisions and 94 purple choices.
+At 407,259 matched elapsed ticks no job had made science. Native
+terminal saves showed only red packs. Each control made 16, spendable
+206151 made 212 and spendable 206152 made none. Only spendable 206151
+delivered science to a lab, four red by 1,861.7 seconds. No consumption,
+research units, purple latency or strict C7–C9. The spendable guard
+deferred 36 orders. No adoption.
+
+Spendable 206152 left 7,311 iron plates in two uncovered providers.
+A 7,200-tick replay produced zero new steel. Adding one powered
+roboport on a separate copy allowed 14 new steel. A replay of the
+retirement path with terminal network membership reached teardown
+without requesting coverage. Network membership at the original
+decision remains unverified. This correction is pending.
+
+Miniship launched `laya-miniship-2126-purple-mp4-w6-4-20261219` at
+07:48:17 IST from `34540de9`. Both arms protect draft pipe routes,
+reuse verified chest bridges and allow borrowing for funded pole
+shortages. Only direct enables `ops_funded_direct_ladder_batch`.
+The experiment tests fully stocked finite orders despite an upstream
+chemical wait. Unreserved inputs covered 13 of 17 provider orders in
+Wave 4 funding 206151 and none of 31 in Wave 5. Check exposure before
+drawing conclusions. Both arms start from original C0 with seeds
+206152 and 206151, speed 6 and 7,200 seconds per job without a tick
+cap. Campaign cutoff 10:05:47 IST, unit deadline 10:10:47 IST.
+At 07:49:42 IST all four jobs had eligible C0 starts, 38 decisions,
+zero science deltas and only inherited C0 held.
+
 ## 2026-12-19 07:01 IST — Wave 4 closed and Wave 5 started
 
 Wave 4 finished at 06:49:32 IST with four cleanly released stalls,
