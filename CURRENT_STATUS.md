@@ -1674,3 +1674,12 @@ Only funding enables finite batches for construction shortages. Verified
 149 focused tests, 939 fast passes and one skip. The two matched pairs
 run on frozen disposable worlds through at most 07:58 IST. No mod
 deployment, production change or adoption.
+
+## 2026-12-19 05:45 IST — Protect existing science belts during trunk growth
+
+A new plate branch stops one belt short when its tip would feed an
+unrelated belt. Wave 2 research 206151 had two native inputs to the
+iron-stick feed and 12 subsequent rail refusals. The shortened branch
+passed a projected pre-install check, 172 focused tests and the fast gate
+with 939 passes and one skip. This prevents a new connection. The next
+splitter still needs a route. Successor runners only. Wave 3 is unchanged.

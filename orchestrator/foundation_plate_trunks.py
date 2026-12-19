@@ -416,6 +416,30 @@ def _bypass_unbuilt_branch(client, bridge, surface, force, row, consumer, head, 
     return None
 
 
+_BELT_INLETS = ("transport-belt", "underground-belt", "splitter", "loader")
+
+
+def _extension_feeds_foreign_line(client, surface, force, row, placements):
+    """True while an unbuilt trunk extension would discharge into a belt line this row does not own.
+
+    The packet then stops at its continuation belt so the consumer outlet still works and
+    no plate side-loads onto the foreign line. A built extension stays as found.
+    Native W2 s206151: iron-plate branch 3's terminal (28.5,-22.5) east fed a northbound
+    iron-stick belt that predated it (12 foreign_belt failures).
+    """
+    extension = placements[2]
+    ex, ey = _position(extension)
+    dx, dy = DIRECTION_VECTORS[extension["direction"]]
+    target = (ex + dx, ey + dy)
+    signatures = live_base.entity_signatures_at(client, surface, force, [(ex, ey), target])
+    found = signatures.get(target) or {}
+    if (signatures.get((ex, ey)) or {}).get("name") != "NONE" or not str(found.get("name", "")).endswith(_BELT_INLETS):
+        return False
+    owned = [a for port in row["consumer_ports"].values() for a in shared_consumer_placements(row, port)
+             if _position(a) == target]
+    return not any(_matches_signature(a, found) for a in owned)
+
+
 def _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit):
     """Remove the owned terminal belt at entrance_pos before installing a head_underground bypass."""
     if not port.get("head_underground"):
@@ -832,7 +856,8 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
         port = ports[key]
         placements = shared_consumer_placements(row, port)
         next_head_ug = bool(index + 1 < len(consumers) and ports.get(consumers[index + 1], {}).get("head_underground"))
-        install_placements = [placements[0], placements[1], placements[3], *placements[4:]] if next_head_ug else placements
+        omit_head = next_head_ug or _extension_feeds_foreign_line(client, surface, force, row, placements)
+        install_placements = [placements[0], placements[1], placements[3], *placements[4:]] if omit_head else placements
         owner = f"foundation_branch_{item}_{index}"
         if build and port.get("head_underground"):
             _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
@@ -849,7 +874,10 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
             placements = shared_consumer_placements(row, port)
             if port.get("head_underground"):
                 _retire_head_belt_if_present(client, bridge, surface, force, row, port, placements, owner, emit)
-            installed = _install(client, bridge, surface, force, owner, placements, emit, build=build)
+            omit_head = _extension_feeds_foreign_line(client, surface, force, row, placements)
+            installed = _install(client, bridge, surface, force, owner,
+                                 [a for i, a in enumerate(placements) if i != 2] if omit_head else placements,
+                                 emit, build=build)
         if not installed:
             return None
         tunnel_exit = _position(placements[-1]) if port.get("outlet_tunnel") else None
@@ -857,7 +885,7 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
         splitter, continuation, next_head, outlet, *approach = map(_position, body)
         if tunnel_exit is not None:
             edges.append((outlet, tunnel_exit))
-        if next_head_ug:
+        if omit_head:
             branch_path = [trunk_head, *approach, splitter, continuation]
             edges.extend(zip(branch_path, branch_path[1:]))
             edges.append((splitter, outlet))
