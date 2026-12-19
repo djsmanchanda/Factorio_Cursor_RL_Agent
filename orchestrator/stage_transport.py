@@ -1780,9 +1780,12 @@ def allocate_shared_consumer_port(
 
 def next_shared_consumer_port(
     row: dict, destination: Point | None = None, *, trunk_gap: int = 0, head_underground: bool = False,
-    fresh_head: bool = False, head_relay: int = 0,
+    fresh_head: bool = False, head_relay: int = 0, surface_gap: bool = False,
 ) -> dict:
-    """Allocate geometry beyond the existing trunk head without changing any consumer."""
+    """Allocate geometry beyond the existing trunk head without changing any consumer.
+
+    ``surface_gap`` fills the ``trunk_gap`` with ordinary belts instead of an underground pair.
+    """
     trunk_head = row["priority_trunk"]
     dx, dy = DIRECTION_VECTORS[trunk_head[2]]
     continuations = [p["trunk_continuation"] for p in row["consumer_ports"].values()
@@ -1812,6 +1815,7 @@ def next_shared_consumer_port(
         **({"head_underground": True} if head_underground else {}),
         **({"fresh_head": True} if fresh_head else {}),
         **({"head_relay": head_relay} if head_relay else {}),
+        **({"surface_gap": True} if surface_gap else {}),
     }
 
 
@@ -1832,7 +1836,12 @@ def shared_consumer_placements(row: dict, entry: dict) -> list[dict]:
         {"action_type": "place_ghost", "entity": belt,
          "position": {"x": px, "y": py}, "direction": direction},
     ]
-    if gap := entry.get("trunk_gap"):
+    if (gap := entry.get("trunk_gap")) and entry.get("surface_gap"):
+        # Straight surface belts from the standing head to the relocated splitter, in flow order.
+        placements.extend({"action_type": "place_ghost", "entity": belt,
+                           "position": {"x": x - offset * dx, "y": y - offset * dy}, "direction": heading}
+                          for offset in range(gap + 2, 2, -1))
+    elif gap:
         from planners.belt_bridge import _underground_action
 
         # Bypass an obstruction between the old head and the relocated splitter.

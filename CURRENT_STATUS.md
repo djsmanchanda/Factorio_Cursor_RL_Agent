@@ -1732,3 +1732,13 @@ all 713 claimed tiles and its alternative passed native clearance on
 the retained copy. No dispatch. Related tests passed 127/127, fast
 gate 939 passed with one known skip. Use a new runner freeze after
 Wave 4. No deployment or active changes.
+
+## 2026-12-19 06:29 IST — Extend clear plate lanes past blocked outlets
+
+When the existing underground routes cannot reach a clear outlet, an
+installed trunk can continue up to 16 tiles on the surface. In the
+Wave 3 funding 206151 replay the planner chose seven belts past the
+steel furnace. Native clearance passed. An isolated test of these
+placements delivered five iron plates and kept the steel line clear.
+Related tests passed 212/212. The combined gate passed 939 with one
+known skip. Use a new frozen runner after Wave 4. No deployment.
