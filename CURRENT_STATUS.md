@@ -1665,3 +1665,12 @@ The retained saves passed SHA-256 and ZIP validation. Research 206151
 delivered four red packs to a lab. No green, blue, purple, consumption or
 earned research in any run. Strict C7 through C9 failed. The controller
 receipt validated. No adoption, deployment or restart.
+
+## 2026-12-19 05:36 IST — Wave 3 launched from C0 on Miniship
+
+All four jobs at ddabb757 started eligible for MP4 with zero science
+counters. Both arms repair chemical routing and a missing steel outlet.
+Only funding enables finite batches for construction shortages. Verified
+149 focused tests, 939 fast passes and one skip. The two matched pairs
+run on frozen disposable worlds through at most 07:58 IST. No mod
+deployment, production change or adoption.

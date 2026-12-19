@@ -2,6 +2,26 @@
 
 # Laya current evidence index
 
+## 2026-12-19 05:36 IST — Wave 3 running from the original C0 save
+
+Miniship started `laya-miniship-2126-purple-mp4-w3-4-20261219` at
+05:35 IST on `ddabb757`. All four worlds made guided decisions by
+05:36 IST. Each began eligible for mining-productivity-4 with zero
+production and consumption of the four packs. No strict C8 or C9
+result at launch. The same two seeds, 206152 and 206151, run on both
+arms at requested speed 6 with a 7,200-second wall limit per job and
+no tick limit. Scheduler deadline 07:53 IST, unit limit 07:58 IST.
+
+Both arms use early research, turning solid intakes, pipe routing around
+clutter and repair of a missing owned steel provider. Only funding enables
+`ops_science_construction_funding`. The copied Wave 2 save passed all
+378 chemical placement checks. The steel repair passed the allocation
+preview only after using the original project as the reservation owner.
+A separate ghost fixture delivered steel after 5,268 ticks. These are
+offline checks. Verify actual delivery and first purple from the native
+samples. Count earned MP4 only with four-pack production and consumption
+deltas and strict C9. No automatic adoption.
+
 ## 2026-12-19 05:22 IST — Wave 2 closed, no purple or MP4
 
 All four guided C0 jobs stopped as genuine stalls by 04:47 IST and
