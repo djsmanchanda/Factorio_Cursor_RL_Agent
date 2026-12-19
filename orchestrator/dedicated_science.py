@@ -1949,12 +1949,27 @@ def _shared_demand(item, row, record, consumer, rate, mall):
     return rates, sum(rates.values()) + (feeder_rate("inserter") if mall else 0)
 
 
-def _shared_input_machine_limit(product, part, record):
+def _shared_input_machine_limit(product, part, record, demand_bound=None):
+    """Machines of product the shared part row can feed beside its other draws and provider allowance.
+
+    Without a bounded product rate each machine draws its full nominal input. With propagated
+    demand the product draws max(booked, min(nominal, bound)) of part, exactly what the recursion
+    books, so None means this input does not cap the machine count.
+    """
     source = record["rows"].get(part)
     rates, demand = _shared_demand(part, source, record, None, None, (source or {}).get("logistic_target"))
-    other_draw = demand - rates.get(product, 0)
+    booked = rates.get(product, 0)
+    other_draw = demand - booked
     per_machine = _recipe_rate(product, 1, part)
-    return math.floor((ROW_BELT_CAPACITY - other_draw + 1e-9) / per_machine)
+    whole = math.floor((ROW_BELT_CAPACITY - other_draw + 1e-9) / per_machine)
+    if demand_bound is None:
+        return whole
+    spec = LINE_RECIPES[product]
+    bound = demand_bound * spec["amounts"][list(spec["ingredients"]).index(part)] / spec.get("product_amount", 1)
+    if other_draw + max(booked, bound) <= ROW_BELT_CAPACITY + 1e-9:
+        return None
+    # Past the bound only nominal machines up to the remaining capacity fit, and none if prior bookings exceed it.
+    return whole if other_draw + booked <= ROW_BELT_CAPACITY + 1e-9 else 0
 
 
 def _perpendicular(heading, side):
@@ -2256,15 +2271,32 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             elif propagate and product not in MINING_PRODUCTIVITY_PACKS and consumer is not None and demand_rate is not None:
                 rates = dict((row or {}).get("science_rates", {}))
                 rates[consumer] = max(rates.get(consumer, 0), demand_rate)
+            # Bounded effective product rate under propagated demand; None keeps whole-machine nominal draws.
+            demand_bound = None
+            if propagate:
+                if product in SHARED_INTERMEDIATES:
+                    if required is not None and required > 0:
+                        demand_bound = required
+                    elif demand_rate is not None:
+                        demand_bound = demand_rate
+                elif product not in MINING_PRODUCTIVITY_PACKS:
+                    if rates:
+                        demand_bound = sum(rates.values())
+                    elif demand_rate is not None:
+                        demand_bound = demand_rate
             if use_trunks:
                 for part in spec["ingredients"]:
                     if part not in SHARED_INTERMEDIATES:
                         continue
-                    limit = _shared_input_machine_limit(product, part, record)
+                    limit = _shared_input_machine_limit(product, part, record, demand_bound)
+                    if limit is None:
+                        continue
                     if limit < minimum:
                         upstream = record["rows"].get(part)
-                        _, demand = _shared_demand(part, upstream, record, product,
-                                                   _recipe_rate(product, minimum, part),
+                        draw = _recipe_rate(product, minimum, part)
+                        if demand_bound is not None:
+                            draw = min(draw, _recipe_rate(product, 1, part) / _recipe_rate(product, 1) * demand_bound)
+                        _, demand = _shared_demand(part, upstream, record, product, draw,
                                                    (upstream or {}).get("logistic_target"))
                         _wait("dedicated_science_capacity", part, "supply_wait", required_per_second=demand)
                     requested = min(requested, limit)
@@ -2273,22 +2305,7 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             effective_output = None
             if propagate:
                 nominal = _recipe_rate(product, supplied_machines)
-                if product in SHARED_INTERMEDIATES:
-                    if required is not None and required > 0:
-                        effective_output = min(nominal, required)
-                    elif demand_rate is not None:
-                        effective_output = min(nominal, demand_rate)
-                    else:
-                        effective_output = nominal
-                elif product not in MINING_PRODUCTIVITY_PACKS:
-                    if rates:
-                        effective_output = min(nominal, sum(rates.values()))
-                    elif demand_rate is not None:
-                        effective_output = min(nominal, demand_rate)
-                    else:
-                        effective_output = nominal
-                else:
-                    effective_output = nominal
+                effective_output = nominal if demand_bound is None else min(nominal, demand_bound)
 
             def _part_demand(part):
                 if not use_trunks:
