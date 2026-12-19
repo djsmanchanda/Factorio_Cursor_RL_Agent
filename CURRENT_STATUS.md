@@ -1912,3 +1912,12 @@ The journal records the first actual switch to weighted search per
 operation alongside the independently replayable search limit. 66 focused
 tests and 938 isolated fast tests passed. The checkout-only check passed
 separately, with one known fluid-chain skip. Future frozen runners only.
+
+## 2026-12-19 09:02 IST — Keep mall limits off dedicated science rows
+
+The mall now excludes every acknowledged science assembler before setting
+limits or converting cells. In two private copies of Wave 7 trunk 206152,
+the same advanced-circuit machine finished zero crafts with its mall gate
+and ten without it over 7,200 ticks. Offline replay rejected all seven
+misdirected writes. 161 focused and 939 fast tests passed, one known skip.
+Applies to future freezes. Existing machines stay unchanged.
