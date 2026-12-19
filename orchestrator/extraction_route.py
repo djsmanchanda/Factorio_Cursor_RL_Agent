@@ -8,6 +8,7 @@ from orchestrator.stage_extraction import (
     LocalExtractionRouteAssessment, LocalExtractionRouteBudget,
     route_assessment_from_actions, route_budget_failure,
 )
+from orchestrator.stage_transport import _direct_belt_approach_tiles
 from planners.belt_bridge import plan_belt_route, RouteFailure
 from planners.transport_occupancy import Occupant, OccupantIdentity
 
@@ -52,6 +53,20 @@ def live_route_preflight(
                 district_id=f"siting-reserved:{surface}:{force}", entity_id="reserved-tiles",
             )),)} if claimed else {}),
         )
+        # The final bridge taps the eastbound bus inline and refuses unless both
+        # upstream tiles are free. The planner may turn or tunnel across them,
+        # so judge them here against the same surveyed standers, ghosts and
+        # reservations, letting siting choose another candidate.
+        obstructed = sorted(
+            tile for tile in _direct_belt_approach_tiles(destination, "east")
+            if snapshot.occupancy.at(tile)
+        )
+        if obstructed:
+            result = LocalExtractionRouteAssessment(
+                False, reason=f"direct belt approach to {destination} is occupied at {obstructed}",
+            )
+            cache[key] = result
+            return result
         reach = live_base.belt_underground_reach(client, belt_type)
         route = plan_belt_route(
             start, destination, belt_type=belt_type, occupancy=snapshot.occupancy,
