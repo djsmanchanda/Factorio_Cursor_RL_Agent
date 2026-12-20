@@ -199,6 +199,7 @@ from orchestrator.stage_services import (
 )
 from orchestrator.stage_transport import (
     _BELT_TIERS_CHEAPEST_FIRST,
+    _CARDINAL_DIRECTION,
     _publish_output_chest,
     _direct_single_belt_feed,
     _swap_infinity_chests,
@@ -226,7 +227,7 @@ from planners.mall_layout import (
     request_multiplier as standard_mall_request_multiplier,
 )
 from planners.stock_gating import chest_gate
-from planners.plan_validation import ENTITY_FOOTPRINTS, actions as plan_actions
+from planners.plan_validation import ENTITY_FOOTPRINTS, actions as plan_actions, entity_footprint_tiles
 from planners.infrastructure import POLE_SPECS
 from planners.recipe_data import (
     BELT_TIERS,
@@ -5360,10 +5361,12 @@ def _conversion_origin(
 _RESERVED_FALLBACK_RADIUS, _RESERVED_FALLBACK_STEP = 50.0, 5.0
 
 
-def _refinery_growth_keepout(surface: str, force: str, episode: str) -> frozenset[tuple[int, int]]:
-    """Read the current episode's reserved refinery land, including a one-tile margin."""
+def _refinery_growth_tiles(
+    surface: str, force: str, episode: str | None,
+) -> frozenset[tuple[int, int]]:
+    """Read the current episode's exact saved refinery_growth tiles."""
     ledger = _BOOTSTRAP_DISTRICT_LEDGER
-    if ledger is None or (ledger.episode_id, ledger.surface, ledger.force) != (episode, surface, force):
+    if not episode or ledger is None or (ledger.episode_id, ledger.surface, ledger.force) != (episode, surface, force):
         return frozenset()
     try:
         # states() validates tile types and every persisted district's scope.
@@ -5371,10 +5374,53 @@ def _refinery_growth_keepout(surface: str, force: str, episode: str) -> frozense
     except (OSError, BootstrapLifecycleError) as error:
         raise _bootstrap_lifecycle_stuck("refinery_growth", BootstrapLifecycleError(str(error))) from error
     return frozenset(
+        tile
+        for state in states
+        for tile in state.reservations.get("refinery_growth", ())
+    )
+
+
+def _refinery_growth_keepout(surface: str, force: str, episode: str) -> frozenset[tuple[int, int]]:
+    """Read the current episode's reserved refinery land, including a one-tile margin."""
+    return frozenset(
         (x + dx, y + dy)
-        for state in states for x, y in state.reservations.get("refinery_growth", ())
+        for x, y in _refinery_growth_tiles(surface, force, episode)
         for dx in (-1, 0, 1) for dy in (-1, 0, 1)
     )
+
+
+def _assert_route_clears_refinery_growth(
+    client: RconClient, surface: str, force: str, recipe: str, ingredient: str,
+    actions: Sequence[dict], reserved_growth: frozenset[tuple[int, int]],
+) -> None:
+    """The router opens its endpoints. Only an unchanged supply belt can reuse reserved land."""
+    if not reserved_growth:
+        return
+    first_belt = True
+    for action in actions:
+        if action.get("action_type") not in {"place_entity", "place_ghost"}:
+            continue
+        name = action["entity"]
+        anchor = first_belt and name in BELT_TIERS and not action.get("underground_type")
+        if name in BELT_TIERS or name.endswith("underground-belt"):
+            first_belt = False
+        overlap = entity_footprint_tiles(action) & reserved_growth
+        if not overlap:
+            continue
+        if anchor:
+            point = (action["position"]["x"], action["position"]["y"])
+            # The native signature query filters by force and exact position,
+            # and returns the intended belt name for pending ghosts.
+            existing = live_base.entity_signatures_at(client, surface, force, [point]).get(point, {})
+            heading = _CARDINAL_DIRECTION.get(existing.get("direction"))
+            if existing.get("name") == name and heading and heading == action.get("direction"):
+                continue
+        raise StuckError(
+            f"{ingredient} feeder for {recipe} overlaps reserved refinery_growth at {sorted(overlap)}",
+            code="refinery_growth_route_conflict", state="planned", classification="intended_difficulty",
+            details={"recipe": recipe, "ingredient": ingredient, "entity": name,
+                     "collision_tiles": [list(tile) for tile in sorted(overlap)]},
+        )
 
 
 def _clear_area_avoiding(
@@ -5511,8 +5557,15 @@ def _conversion_feed_plan(
             f"{recipe} feeds on {unresolved}, which have no producing stage to supply them"
         )
     preflighted: dict[str, tuple[list[dict], str]] = {}
-    if max_belt_route_tiles is not None:
-        planned_blocked = planned_footprint_tiles(plan)
+    reserved_growth = (
+        _refinery_growth_tiles(surface, force, getattr(bridge, "episode_id", None))
+        if force_belt_inputs else frozenset()
+    )
+    if max_belt_route_tiles is not None or reserved_growth:
+        # Block only the exact saved refinery_growth tiles, not _conversion_origin's
+        # one-tile keepout margin, so feeders can still attach along the boundary.
+        planned_blocked = planned_footprint_tiles(plan) | reserved_growth
+        staged_phases: list[dict] = []
         for ingredient, feed_position in sorted(feed_positions.items()):
             route = preflight_ingredient_transport(
                 client, surface, force, recipe, ingredient,
@@ -5529,11 +5582,26 @@ def _conversion_feed_plan(
                 defer_required_tier_affordability=required_route_belt_type is not None,
             )
             if route is not None:
+                _assert_route_clears_refinery_growth(
+                    client, surface, force, recipe, ingredient, route[0], reserved_growth,
+                )
                 preflighted[ingredient] = route
-                plan["phases"].append({
+                staged_phases.append({
                     "name": f"bridge_{ingredient}_to_{recipe}",
                     "actions": route[0],
                 })
+                if reserved_growth:
+                    planned_blocked.update(planned_footprint_tiles({"phases": [staged_phases[-1]]}))
+        if reserved_growth and staged_phases:
+            from planners.plan_validation import validate_no_collisions
+
+            try:
+                validate_no_collisions([(recipe, plan), ("feeders", {"phases": staged_phases})])
+            except ValueError as error:
+                raise StuckError(str(error), code="conversion_feed_collision",
+                                 state="planned", classification="intended_difficulty",
+                                 details={"recipe": recipe}) from error
+        plan["phases"].extend(staged_phases)
     return modes, feed_positions, preflighted, direct_belt_input
 
 
