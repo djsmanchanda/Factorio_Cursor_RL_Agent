@@ -2304,3 +2304,11 @@ pack counters on ecfb9730. The 18 validation jobs count toward the
 requested 40 control and 40 modular runs. The remaining 62 require
 validation clearance. Existing host admission and closeout stay in place.
 No results or adoption yet.
+
+## 2026-12-21 05:02 IST — Miniship automatic throughput tuning
+
+Miniship now holds at 42 normalized p95 UPS and requires 44 for growth.
+The p98 floor and safety limits are unchanged. Six replay samples held
+12 slots. At 05:02:40 IST the live scheduler and gate both reported 12
+with 3,476 actual total UPS. At 95.2°C the scheduler held further growth.
+This was a live host configuration change. No restart or deployment.

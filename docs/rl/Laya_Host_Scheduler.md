@@ -5,12 +5,25 @@
 `tools/laya_host_scheduler.py` owns the host ceiling; the fixed pool in
 `tools/run_laya_batch.py` admits worlds against its fresh gate. Performance starts
 at 24 and permits at most 30 worlds; balanced permits 26 and cool permits 20.
-`powerprofilesctl get` selects the mode automatically. Miniship's configured limits
-(`data/laya-host/config.json`, 2026-10-22) are 95 C (97 C hard) for
-performance/balanced, 85 C for cool, and UPS floors of 100 (p95) / 90 (p98). A trial
-keeps its extra world whenever aggregate UPS does not fall (`min_total_ups_gain` 0,
-set 2026-10-22 so the count grows while there is headroom). These
-are configured ceilings, not measured sustainable capacities.
+In auto mode the scheduler follows the system power profile. Explicit
+modes override it. Check the live host config and target before tuning.
+
+### Miniship throughput settings — 2026-12-21 05:02 IST
+
+Miniship uses a p95 hold floor of 42 normalized UPS and a growth margin
+of 2. Its p98 floor remains 41.5. At 6× these correspond to 252 UPS
+to hold, 264 to try another slot and 249 at the slower tail. These are
+fixed thresholds based on an observed four-world mean of 301 actual UPS.
+They allow roughly 16% slowdown at p95 relative to that baseline. Other
+workloads may have a different baseline.
+
+A one-slot trial must improve aggregate normalized UPS after a full
+180-second measurement window. For worlds at the same speed the gain
+ratio is identical in measured UPS. Use `metrics.measured_total_ups` for
+actual throughput and check sample coverage before interpreting it.
+In performance mode, growth also requires a temperature below 95°C.
+The soft limit is 96°C and the hard limit is 97°C. The automatic search
+resumed from 12 slots. The scheduler can still reduce or increase slots.
 
 The scheduler reads decision-log UPS, temperature, memory and runner liveness.
 Growth compares aggregate UPS after the increased population has a complete
