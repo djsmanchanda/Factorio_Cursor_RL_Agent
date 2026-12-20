@@ -2312,3 +2312,10 @@ The p98 floor and safety limits are unchanged. Six replay samples held
 12 slots. At 05:02:40 IST the live scheduler and gate both reported 12
 with 3,476 actual total UPS. At 95.2°C the scheduler held further growth.
 This was a live host configuration change. No restart or deployment.
+
+## 2026-12-21 05:12 IST — Miniship thermal headroom
+
+The live scheduler now allows growth below 95.5°C in balanced and
+performance modes. The 96°C soft and 97°C hard limits remain in place.
+Seven recorded 12-world readings qualified for a trial on replay.
+The live gate dropped to 15 on low UPS with 16 running. No restart.
