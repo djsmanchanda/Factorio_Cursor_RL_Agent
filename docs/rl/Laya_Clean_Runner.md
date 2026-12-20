@@ -142,6 +142,13 @@ frozen variants. Footprint protection is now part of power routing legality.
 If a source pole inside those claims cannot reach a legal bridge route,
 routing tries a source outside the claims on the same generating network.
 
+When the episode reserves refinery growth, forced belt conversion rows
+preflight all ingredient routes before submitting the row. Each feeder
+respects the exact growth tiles and earlier planned feeds. The extra tile
+used to site a row stays available for attaching its inserters. A standing
+source on reserved land requires an exact force, belt and heading match.
+A route conflict leaves the unsubmitted plan intact.
+
 [Stock-gate raises](Laya_Stock_Gate_Control.md) are explicit, bill-backed
 configuration alternatives on observed owned standing cells. They require the
 deployed executor's configuration-precondition capability, reject stale entity

@@ -2279,3 +2279,11 @@ control 206152 copy, a scripted dispatch of the recovered 250 ghosts led
 to 17 sets consumed in 30,000 ticks versus zero passive. No autonomous
 choice or fresh C0 credit. Focused and fast suites passed. Use a fresh
 runner for evaluation. No deployment or campaign changes.
+
+## 2026-12-20 16:09 IST — Check conversion feeders before building the row
+
+Belt-fed conversions with refinery reservations plan and validate both the
+row and its feeders together. A reconstruction from Wave 14 control 206151
+cleared the reserved footprint with 20 row and 160 bridge actions. This is
+a planner check only. The combined focused suites passed 313 tests and the
+fast gate passed with one skip. A fresh runner is required. No mod change.

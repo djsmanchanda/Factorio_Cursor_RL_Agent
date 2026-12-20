@@ -37,7 +37,7 @@ def planned_entity_count(plan: dict, entity: str) -> int:
 def preflight_ingredient_transport(
     client: RconClient, surface: str, force: str, recipe: str, ingredient: str,
     source_position: Point, feed_position: Point, machine_count: int, *,
-    max_belt_route_tiles: int,
+    max_belt_route_tiles: int | None,
     additional_blocked: set[tuple[int, int]] | None = None,
     mode: str | None = None,
     destination_is_belt: bool = False,
