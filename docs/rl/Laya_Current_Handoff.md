@@ -2,6 +2,22 @@
 
 # Laya current evidence index
 
+## 2026-12-20 22:11 IST — Modular science validation launched on Miniship
+
+The user selected 80 fresh C0 starts, 40 per arm. Both arms use ecfb9730,
+Factorio 2.1.26, the Wave 7 source save and the same private mod snapshot.
+Only `ops_modular_science` changes from the Wave 7 direct control settings.
+Each trial has 7,200 wall seconds with no tick cap. Host admission applies.
+
+`laya-miniship-2126-modular-science-val-18-20261220` covers seeds
+206151–206159. After validation and release, the conditional
+`laya-miniship-2126-modular-science-cont-62-20261220` covers 206160–206190.
+The original project records both in
+`data/laya-orchestration/modular-cohort-20261220/validation/plan.json`.
+Count every job and distinguish proposals, selections, completed builds,
+crafts, pack delivery and consumption, earned research and strict C9.
+This entry records launch only. No adoption or deployment.
+
 ## 2026-12-20 01:28 IST — Wave 14 verified on Miniship
 
 All eight fresh starts in `laya-miniship-2126-purple-mp4-w14-8-20261219`

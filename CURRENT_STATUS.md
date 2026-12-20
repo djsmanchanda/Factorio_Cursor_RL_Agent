@@ -2296,3 +2296,11 @@ and added two engine-unit choices. Construction and research gains remain
 unverified. Focused tests passed 263/263. The fast gate passed 939 with
 one skip. Evaluation requires a fresh runner with the variant enabled.
 No deployment or campaign change.
+
+## 2026-12-20 22:12 IST — Modular science campaign running on Miniship
+
+Both arms of seed 206152 started eligible from the same C0 with zero
+pack counters on ecfb9730. The 18 validation jobs count toward the
+requested 40 control and 40 modular runs. The remaining 62 require
+validation clearance. Existing host admission and closeout stay in place.
+No results or adoption yet.
