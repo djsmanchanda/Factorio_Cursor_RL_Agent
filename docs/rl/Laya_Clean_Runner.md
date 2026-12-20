@@ -174,6 +174,34 @@ bill into decisions and before/after evidence. These changes do not establish th
 complete fulfillment or finite-cell release contract. See the
 [reset integration record](Laya_Reset_Integration_Decision_2026-10-17.md) for tested scope.
 
+## Modular science starts
+
+With `ops_modular_science` enabled, the dedicated science rate frontier
+uses the scoped supply graph and propagated demand to size a first block
+of 2–12 assemblers alongside a one-machine option. Only new intermediate
+rows qualify. Installed rows, pack lines and subsequent expansions retain
+their existing choices. A selected draft keeps its inlet rate on retry.
+With the setting off the runner skips the solver and extra plate queries.
+
+The planner solves the combined pack targets using exact arithmetic for
+enabled, deterministic, single-output solid assembler recipes. It scales
+all targets together to fit the input and output lanes and the surveyed
+iron and copper outlets. Each outlet reserves the mall draw plus the
+larger of the counted booking and proposed draw for each consumer. Other
+bookings remain charged. Missing requester counts reserve the full feeder
+allowance. The furnace census must match the decision tick, episode and
+district. Incomplete or expanding supplies cannot justify a larger start.
+
+When sizing runs, `observation_digest.research.modular_science` records
+the target rates, outlet budgets, limiting constraint and achievable share
+under those ceilings, or the reason sizing was unavailable. Added options
+carry `features.modular_start`, `block_limit` and `block_target_share`.
+The ceilings describe design capacity. Sustained throughput, external
+feedstocks such as steel, stone, plastic and sulfur, funding and delivery
+still need physical verification. Selection dispatches the existing
+`scale_production` operation with `machines` and `demand_rate`. The
+ordinary construction, routing and funding checks remain authoritative.
+
 ## Decision facts and rules
 
 During foundation construction the ops runner exposes missing parts from

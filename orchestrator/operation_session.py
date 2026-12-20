@@ -325,6 +325,7 @@ class DeterministicSession:
     consumer_choices_enabled = False
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
+    modular_science_enabled = False
     capture_capability_facts = False  # Optional diagnostic I/O; never an operation eligibility fact.
     # Default-off deterministic levers (2026-11-18); the runner sets each from
     # Settings.ops_<name> (the training layer may not import the builder).  ``config``
@@ -879,6 +880,11 @@ class DeterministicSession:
 
         return science_row_census(self)
 
+    def science_plate_supplies(self, outputs, tick, requester_draws):
+        from orchestrator.foundation_plate_trunks import science_plate_supplies
+
+        return science_plate_supplies(self.bridge, outputs, tick, requester_draws)
+
     def acknowledged_science_machines(self):
         from orchestrator.dedicated_science import acknowledged_science_machines
 
@@ -1089,6 +1095,9 @@ class DeterministicSession:
         from orchestrator.mall_bootstrap import bootstrap_loan_rows_lua
 
         placements_json = json.dumps(list(oil_placements), separators=(",", ":"), allow_nan=False)
+        if self.modular_science_enabled:
+            from orchestrator.foundation_capacity import PLATES
+            draw_items = sorted(PLATES.union(draw_items))
         draws_json = json.dumps(list(draw_items), separators=(",", ":"), allow_nan=False)
         lua = (
             f"local s=game.surfaces[{lua_string(SURFACE)}];local f=game.forces[{lua_string(FORCE)}];"
@@ -1521,6 +1530,7 @@ class DeterministicSession:
             "version": 1, "projects": projects, "loans": loans, "slots": slots, "cells": cells,
             "guarded_configuration": guarded_configuration, "transactions": transactions,
             "requester_draws": requester_draws, "pending_mall_cells": pending_mall_cells,
+            **({"plate_draws": (bundle or {}).get("requester_draws")} if self.modular_science_enabled else {}),
             "owned_mall_resume_guarded": owned_mall_resume_guarded,
         }
 
