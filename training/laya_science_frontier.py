@@ -249,3 +249,72 @@ def add_rate_frontier(menu, board, facts, prior, rows, state, *, supply_graph=No
                                 "summary": f"{kind} dedicated {item} toward {required:.4g}/s for science",
                                 "features": features})
         menu["needs"].append({"need_id": key, "condition": "available", "options": [option_id]})
+
+
+def add_modular_starts(menu, board, facts, rows, graph, results, session, outputs, requester_draws):
+    """Offer a sized first block using the ordinary funded operation and its retry identity."""
+    from orchestrator.foundation_capacity import PLATES
+    from planners.modular_science import plan_science_blocks
+
+    if not graph or rows is None:
+        return
+    latest = {r.get("need_id"): r for r in results if r.get("operation") == "scale_production"}
+    candidates = []
+    for option in menu["options"]:
+        item = option.get("product")
+        features = option.get("features", {})
+        if (item not in graph or item in SCIENCE_PACKS or not features.get("dedicated_science_line")
+                or option["family"] != "scale_production"):
+            continue
+        if item in rows:
+            # The recorded draft owns its size. Restore the precise inlet
+            # rate of a selected block, even if the next survey is unavailable.
+            prior = latest.get(option["need_id"], {})
+            params = prior.get("params") or {}
+            if (features.get("rate_action") == "reconcile" and prior.get("ok") is False
+                    and prior.get("option_id") == option["option_id"] and params.get("item") == item
+                    and params.get("machines") == rows[item]["planned"] > 1 and "demand_rate" in params):
+                option["params"]["demand_rate"] = params["demand_rate"]
+            continue
+        if features.get("rate_action") == "commission" and option["params"]["machines"] == 1:
+            candidates.append(option)
+    if not candidates:
+        return
+    recipes = {item: spec for item, spec in _assemblers(facts) if item in graph}
+    if recipes.keys() != graph.keys():
+        return
+    supplies = session.science_plate_supplies(outputs, facts["tick"], requester_draws)
+    if supplies.keys() != PLATES:
+        return {"status": "unavailable", "reason": "incomplete plate survey"}
+    try:
+        rates, share, limit = plan_science_blocks(board["targets"], recipes, supplies, lane_rate=ROW_BELT_CAPACITY)
+    except ValueError as error:
+        return {"status": "unavailable", "reason": str(error)}
+    needs = {n["need_id"]: n for n in menu["needs"]}
+    existing = {o["option_id"] for o in menu["options"]}
+    for option in candidates:
+        item = option["product"]
+        recipe = recipes[item]
+        tier = next((t for t in TIERS if recipe["machine_speeds"].get(t, 0) > 0), None)
+        speed = machine_rate(tier, item, recipe) if tier else None
+        if not speed or not math.isfinite(speed) or speed <= 0:
+            continue
+        rate = min(float(rates[item] * share), speed * DEDICATED_PACKET_MAX)
+        count = math.ceil(rate / speed - 1e-9)
+        key = f"op.scale_production.dedicated.{item}.{count}"
+        if count < 2 or key in existing:
+            continue
+        menu["options"].append({
+            **option, "option_id": key,
+            "params": {**option["params"], "machines": count, "demand_rate": rate},
+            "summary": f"commission {count} dedicated {item} machines for {rate:.4g}/s",
+            "features": {**option["features"], "modular_start": True, "design_required_per_s": rate,
+                         "design_capacity_per_s": count * speed, "block_limit": limit,
+                         "block_target_share": float(share)},
+        })
+        needs[option["need_id"]]["options"].append(key)
+        existing.add(key)
+    return {"status": "sized" if share else "no_spare_capacity", "limit": limit, "share": float(share),
+            "target_rates": {name: float(rate) for name, rate in rates.items()},
+            "outlets": {name: {"capacity": supply.capacity, "mall": supply.mall, "bookings": supply.bookings}
+                        for name, supply in supplies.items() if supply is not None}}

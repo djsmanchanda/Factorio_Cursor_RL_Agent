@@ -2287,3 +2287,12 @@ row and its feeders together. A reconstruction from Wave 14 control 206151
 cleared the reserved footprint with 20 row and 160 bridge actions. This is
 a planner check only. The combined focused suites passed 313 tests and the
 fast gate passed with one skip. A fresh runner is required. No mod change.
+
+## 2026-12-20 17:42 IST — Modular science starts
+
+The opt-in Wave 7 variant sizes new intermediate rows against shared
+plate capacity. Five reconstructed menus kept all 19 original options
+and added two engine-unit choices. Construction and research gains remain
+unverified. Focused tests passed 263/263. The fast gate passed 939 with
+one skip. Evaluation requires a fresh runner with the variant enabled.
+No deployment or campaign change.

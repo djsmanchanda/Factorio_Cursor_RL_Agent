@@ -966,7 +966,7 @@ def _recursive_row_demand(science, key, record, seen):
     return total
 
 
-def _counted_port_rates(bridge, item, ports, *, all_rows=False):
+def _counted_port_rates(bridge, item, ports, *, all_rows=False, record=None):
     """Count dedicated rows at most at the plate their downstream science and mall tap draw.
 
     Bookings stay as stored. Any other port, or an unreadable science record, counts at its booking.
@@ -974,10 +974,11 @@ def _counted_port_rates(bridge, item, ports, *, all_rows=False):
     from orchestrator import dedicated_science as science  # lazy: dedicated_science imports this module
 
     counted = {key: port["rate"] for key, port in ports.items()}
-    try:
-        record = science._load(SimpleNamespace(script_output=bridge.script_output, episode_id=bridge.episode_id))
-    except (AttributeError, OSError, ValueError, KeyError, TypeError):
-        return counted
+    if record is None:
+        try:
+            record = science._load(SimpleNamespace(script_output=bridge.script_output, episode_id=bridge.episode_id))
+        except (AttributeError, OSError, ValueError, KeyError, TypeError):
+            return counted
     for key, port in ports.items():
         if not all_rows and key not in science.SHARED_INTERMEDIATES:
             continue
@@ -1054,6 +1055,51 @@ def _uncommitted_steel_draw(bridge, item, ports):
     except (AttributeError, OSError, ValueError, KeyError, TypeError):
         return 0.0
     return float(rate) if type(rate) in (int, float) and math.isfinite(rate) and rate > 0 else 0.0
+
+
+def science_plate_supplies(bridge, outputs, tick, requester_draws):
+    """Join this decision's district survey to one booking ledger per physical plate source."""
+    from orchestrator import dedicated_science as science
+    from planners.modular_science import PlateSupply
+
+    supplies = dict.fromkeys(sorted(PLATES))
+    try:
+        trunks = _load(_path(bridge, "nauvis", "player"), bridge.episode_id)
+        record = science._load(bridge) if trunks else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return supplies
+    for item in supplies:
+        observed = outputs.get(item, {})
+        scope = observed.get("scope", {})
+        capacity = observed.get("capacity", {})
+        origin = scope.get("origin")
+        if (observed.get("source_tick") != tick or observed.get("source") != "saved_world_machine_survey"
+                or (scope.get("episode_id"), scope.get("surface"), scope.get("force")) !=
+                   (bridge.episode_id, "nauvis", "player")
+                or not origin or observed.get("refinery_growth_target")
+                or observed.get("installation", {}).get("complete") is False
+                or not observed.get("expected_furnaces")
+                or observed.get("expected_furnaces") != observed.get("known_statuses")
+                or capacity.get("installed_furnaces") != observed["expected_furnaces"]
+                or "plate_per_second" not in capacity):
+            continue
+        row = trunks.get(item)
+        if row and row["origin"] != origin:
+            continue
+        # No extra live survey. If the normal economics read lacks this
+        # item, protect the entire provider inserter allowance.
+        requests = (requester_draws or {}).get(item)
+        mall = feeder_rate("fast-inserter")
+        if type(requests) is int and requests >= 0:
+            mall = min(mall, requests / 60)
+        plate_rate = capacity["plate_per_second"]
+        if type(plate_rate) not in (float, int) or not math.isfinite(plate_rate) or plate_rate < 0:
+            continue
+        belt = row["belt_type"] if row else "transport-belt"
+        bookings = _counted_port_rates(bridge, item, row["consumer_ports"], all_rows=True,
+                                       record=record) if row else {}
+        supplies[item] = PlateSupply(min(plate_rate, BELT_RATES[belt]), mall, bookings)
+    return supplies
 
 
 def _require_capacity(client, surface, force, state, row, belt, item, consumer, rate, *, bridge=None):

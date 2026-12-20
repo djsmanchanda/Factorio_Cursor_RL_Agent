@@ -3016,6 +3016,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         return query_operations() if query_operations is not None else adapter.query()
 
     session.chain_economics_enabled = settings.ops_chain_economics
+    session.modular_science_enabled = settings.ops_modular_science
     session.stock_networks = lambda: query().get("networks")
     # Default-off deterministic levers (Settings.ops_*); the session pushes them
     # into the deterministic runtime on every operation (its module owns that
@@ -3189,6 +3190,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_rate_frontier", settings.ops_science_rate_frontier),
             ("ops_science_supply_graph", settings.ops_science_supply_graph),
             ("ops_science_balanced_start", settings.ops_science_balanced_start),
+            ("ops_modular_science", settings.ops_modular_science),
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
             ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
@@ -3613,6 +3615,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         pending_foundation = any(row.get("installation", {}).get("pending")
                                  for row in (refinery_outputs or {}).values())
         supply_graph = {}
+        block_sizing = None
         dedicated_products = set()
         science_active = (settings.ops_dedicated_science_lines and objective and support_board
                           and not measurement_only and objective.state.get("available")
@@ -3752,7 +3755,13 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 add_rate_frontier(menu, support_board, facts, prior_facts, science_rows,
                                   objective.state, supply_graph=supply_graph,
                                   propagate_demand=settings.ops_propagated_science_demand)
-                if settings.ops_science_balanced_start and supply_graph:
+                if settings.ops_modular_science and settings.ops_propagated_science_demand and supply_graph:
+                    from training.laya_science_frontier import add_modular_starts
+                    block_sizing = add_modular_starts(
+                        menu, support_board, facts, science_rows, supply_graph, results,
+                        session, refinery_outputs or {}, economics.get("plate_draws"),
+                    )
+                elif settings.ops_science_balanced_start and supply_graph:
                     from training.laya_science_frontier import add_balanced_starts
                     add_balanced_starts(menu, support_board, facts, science_rows, supply_graph, results)
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
@@ -3881,6 +3890,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                         "condition", "required_per_s", "measured_per_s", "capacity_per_s", "short_inputs")}
                     for need in support_board["needs"] if need["item"] in support_board["targets"]
                 }
+            if block_sizing is not None:
+                state["observation_digest"]["research"]["modular_science"] = block_sizing
             if supply_report is not None:
                 state["observation_digest"]["research"]["supply_deficit"] = link_research_supply_options(supply_report, menu)
         if settings.decision_wait_schedule != "off":

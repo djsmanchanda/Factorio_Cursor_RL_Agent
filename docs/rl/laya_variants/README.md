@@ -11,6 +11,22 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Modular science starts (2026-12-20)
+
+[Modular science](ops-modular-science.json) enables only
+`ops_modular_science` relative to the [Wave 7 control](ops-purple-w6-direct.json).
+It offers larger first builds for intermediate products when the shared
+iron and copper outlets have room. The original one-machine choice stays
+available. The policy weights and the deterministic construction checks
+stay the same. The setting defaults to off.
+
+For a matched fresh C0 comparison, record each offer, selection, funded
+build, bot completion and first craft. Compare pack production, first
+purple delivery, actual lab intake, consumption, earned research and strict
+C9 across every planned job. The [runner contract](../Laya_Clean_Runner.md#modular-science-starts)
+describes which supplies constrain the proposal. No adoption decision has
+been made.
+
 ### C0 purple science Wave 9 (2026-12-19)
 
 Compare [parallel smelting](ops-purple-w8-bank.json) with the
