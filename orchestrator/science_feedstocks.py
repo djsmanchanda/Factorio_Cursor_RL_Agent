@@ -2986,10 +2986,15 @@ def ensure_science_feedstock(client, bridge, surface, force, item, reference_poi
     return tuple(m['endpoint'])
 
 
-def science_feedstock_endpoint(client, bridge, surface, force, item, *, source_key=None, failure=None) -> Endpoint | None:
-    """Return a certified (x, y, heading) solid belt or (x, y) fluid pipe, without mutation."""
+def science_feedstock_endpoint(client, bridge, surface, force, item, *, source_key=None, failure=None,
+                               _survey=None) -> Endpoint | None:
+    """Return a certified outlet. Only one simultaneous lab survey shares verified dependencies."""
     episode, path = _identity(bridge, surface, force)
-    data = _load(path, episode)
+    if _survey is None:
+        _survey = {}
+    if path not in _survey:
+        _survey[path] = _load(path, episode), {}
+    data, checked = _survey[path]
     key = _key(item, '' if source_key is None else source_key)
-    m = _walk(client, bridge, data, key, None, None, build=False, path=path, checked={}, failure=failure)
+    m = _walk(client, bridge, data, key, None, None, build=False, path=path, checked=checked, failure=failure)
     return tuple(m['endpoint']) if m else None

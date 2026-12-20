@@ -530,3 +530,130 @@ def test_unbuilt_science_lanes_reserve_their_approach_predecessors():
     entrances = grid_pack_entrances(grid)
     for x, y, heading in entrances.values():
         assert tuple(map(math.floor, step((x, y), heading, -1))) in reserved
+
+
+@pytest.mark.parametrize("labs", [0, 1])
+def test_pending_grid_funding_survives_new_scale_orders_and_source_wait(tmp_path, monkeypatch, labs):
+    """The final lane uses the existing lab and may outlive the refusal that funded it."""
+    ledger = MaterialReservationLedger(tmp_path / "script-output", episode_id="resume", surface="nauvis", force="player")
+    monkeypatch.setattr(ab, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    grid = lab_grid_site((0, 0))
+    packet = plan_packet(grid, 1, SCIENCE_PACKS)
+    packet.pop("complete")
+    path = ledger.path.with_suffix(".belt-research-labs.json")
+    path.parent.mkdir(parents=True)
+    record = {"grid": grid, "baseline_labs": 0, "packets": [packet]}
+    path.write_text(json.dumps(record))
+    original = path.read_bytes()
+    packs = dict.fromkeys(SCIENCE_PACKS, 1)
+    blue = "chemical-science-pack"
+    owner = packet["id"]
+    session = SimpleNamespace(client=object())
+    remaining = {"transport-belt": 236, "underground-belt": 14}
+    stock = remaining.copy()
+    sources = copy.deepcopy(packet["sources"])
+    monkeypatch.setattr(live_base, "plan_construction_status", lambda *_: {"remaining": remaining})
+    monkeypatch.setattr(construction_coverage, "_owner_construction_stock",
+                        lambda *args: stock if args[-1] == owner else None)
+    monkeypatch.setattr(dedicated_science, "physical_science_output", lambda _, p, **kw: sources.get(p))
+    history = [
+        {"operation": "scale_production", "need_id": f"science-line:{blue}", "params": {"item": blue},
+         "ok": False, "code": "material_shortage"},
+        {"operation": "research_labs", "code": "research_lab_source_wait", "details": {"item": blue},
+         "params": {"count": 1, "packs": packs}, "ok": False},
+    ]
+    project = {"state": "ready", "active": True, "missing": {}, "required": remaining, "reserved": remaining}
+    calls = []
+
+    def preview(**kwargs):
+        calls.append(kwargs)
+        return ops.funded_belt_lab_packet(session, **kwargs)
+
+    def option(**override):
+        observed = {"available": True, "technology": {"science_packs": packs}, "queue": [],
+                    "labs": {"total": labs, "working": 0}, "owned_labs": ops.observe_owned_belt_labs(session, packs)}
+        menu = add_research_options(
+            {"options": []}, {"targets": packs, "needs": []}, observed, {}, ResearchObjective(), dedicated=True,
+            incremental_lab_history=history, lab_receipt=history[-1], funded_lab_packet=preview,
+            construction_projects={owner: {**project, **override}},
+        )
+        result, = menu["options"]
+        return result
+
+    for change in ({"active": False}, {"state": "supply_wait"}, {"missing": {"underground-belt": 1}}):
+        assert not option(**change)["features"].get("funded_ready")
+    assert not calls
+    stock["underground-belt"] -= 1
+    assert not option()["features"].get("funded_ready")
+    stock.update(remaining)
+    sources[blue][0] += 1
+    assert not option()["features"].get("funded_ready")
+    sources[blue][0] -= 1
+    recovered = option()
+    assert recovered["option_id"] == ("op.research_labs.reconcile" if labs else "op.research_labs.1")
+    assert recovered["bill_owner"] == owner and recovered["row_bill"] == remaining
+    assert recovered["params"] == {"count": 1, "packs": packs}
+    assert recovered["features"]["verified_science_sources"] == sources
+    assert recovered["features"]["funded_ready"] is True
+    assert path.read_bytes() == original
+    packet["construction_ack"] = plan_sha256(packet["plan"])
+    path.write_text(json.dumps(record))
+    calls.clear()
+    assert not option()["features"].get("funded_ready")
+    assert not calls
+
+
+def test_grid_verifies_shared_producer_once_but_checks_both_ports_and_resurveys(monkeypatch):
+    red, green = SCIENCE_PACKS[:2]
+    gear = "iron-gear-wheel"
+    sources = {red: [0.5, 3.5, "east"], green: [12.5, 4.5, "west"]}
+    ports = {red: [1.5, 3.5, "east"], green: [11.5, 4.5, "west"]}
+    rows = {p: {"packets": [{"ack": "ok"}], "sources": {gear: ports[p]}, "ports": {p: sources[p]}}
+            for p in sources}
+    rows[gear] = {"packets": [{"ack": "ok"}], "sources": {}, "ports": ports}
+    seen = []
+    monkeypatch.setattr(dedicated_science, "_load", lambda _: {"rows": rows})
+
+    def verify(session, view, item):
+        seen.append(item)
+        return {"reason": "verified"}
+
+    monkeypatch.setattr(dedicated_science, "_observe", verify)
+    assert ops._physical_pack_sources(None, sources, sources) == sources
+    assert seen == [gear, red, green]
+    rows[green]["sources"][gear] = ports[red]
+    with pytest.raises(WorkStateSignal) as error:
+        ops._physical_pack_sources(None, sources, sources)
+    assert error.value.details["source_failure"]["reason"] == "source_changed"
+    assert seen == [gear, red, green, gear, red]
+
+
+def test_affordable_but_blocked_lane_links_the_correct_repair_and_clears_stale_failure():
+    """A failed crude survey belongs to the chemical pack, not to a new oil operation."""
+    blue = "chemical-science-pack"
+    packs = dict.fromkeys(SCIENCE_PACKS, 1)
+    failure = {"item": blue, "source_failure": {"product": "crude-oil", "reason": "await extraction"}}
+    history = [{"operation": "scale_production", "params": {"item": p}, "need_id": f"science-line:{p}",
+                "ok": True, "code": "producing", "details": {"machines": 1}} for p in packs]
+    observed = {"available": True, "technology": {"science_packs": packs}}
+
+    def compile_options(features, receipts, disabled=()):
+        lab = {"option_id": "op.research_labs.reconcile", "need_id": "research:labs", "family": "research_labs",
+               "features": features}
+        return dedicated_science_options(
+            {"options": [lab], "needs": [{"need_id": "research:labs", "options": [lab["option_id"]]}]},
+            {"targets": packs}, {"enabled_recipes": {p: p not in disabled for p in packs}}, receipts,
+            observed, incremental_lab_feeds=True, sequential_packs=True, measurement_only=False,
+        )["options"]
+
+    lab, repair = compile_options({"lab_source_wait": failure}, history)
+    assert repair["params"]["item"] == blue
+    assert lab["features"]["awaiting_supply_options"] == [repair["option_id"]]
+    assert repair["features"]["lab_source_repair"] == failure["source_failure"]
+    assert "funded_ready" not in lab["features"]
+    disabled, = compile_options({"lab_source_wait": failure}, history, [blue])
+    assert "awaiting_supply_options" not in disabled["features"]
+    history.append({"operation": "research_labs", "code": "research_lab_source_wait", "details": failure})
+    assert len(compile_options({}, history)) == 2
+    lab, = compile_options({"verified_science_sources": {blue: [1.5, 0.5, "west"]}}, history)
+    assert lab["family"] == "research_labs"

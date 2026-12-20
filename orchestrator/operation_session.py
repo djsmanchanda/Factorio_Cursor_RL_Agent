@@ -977,6 +977,7 @@ class DeterministicSession:
                 option["operation_preview"] = preview
         return menu
 
+    @_scoped
     def funded_lab_packet(self, **params) -> dict | None:
         from orchestrator.research_operations import funded_belt_lab_packet
 

@@ -280,9 +280,11 @@ def _physical_pack_sources(session, packs, expected):
     from planners.research_labs import valid_pack_outlet
 
     sources = {}
+    # Never reuse a source proof across calls, especially between preview and dispatch.
+    survey = {}
     for pack in sorted(packs):
         failure = {}
-        outlet = physical_science_output(session, pack, failure=failure)
+        outlet = physical_science_output(session, pack, failure=failure, _survey=survey)
         if not valid_pack_outlet(outlet) or (pack in expected and list(outlet) != expected[pack]):
             raise WorkStateSignal(
                 f"Dedicated lab lane needs its verified {pack} output",
@@ -958,7 +960,7 @@ def _read_belt_lab_record(path):
 
 
 def funded_belt_lab_packet(session, *, count, packs, owner):
-    """Preview the selected shortage packet against exact stock and pack sources."""
+    """Return verified funding or the specific outlet blocking an affordable packet."""
     from orchestrator import autonomous_builder as ab
     from orchestrator.construction_coverage import _owner_construction_stock
     from tools.rcon_client import RconError
@@ -984,7 +986,11 @@ def funded_belt_lab_packet(session, *, count, packs, owner):
             return None
         sources = _physical_pack_sources(session, packet["sources"], packet["sources"])
         return {"remaining": remaining, "verified_sources": sources}
-    except (WorkStateSignal, OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
+    except WorkStateSignal as error:
+        if error.code == "research_lab_source_wait":
+            return {"source_wait": error.details}
+        return None
+    except (OSError, ValueError, KeyError, TypeError, RconError, live_base.TelemetryError):
         return None
 
 
@@ -1026,6 +1032,10 @@ def observe_owned_belt_labs(session, packs):
     committed = sum(packet["count"] for packet in packets)
     facts = {"committed": committed, "target_count": min(256, record["baseline_labs"] + committed), **grid_facts}
     if any(not p.get("complete") or p.get("coverage_target") for p in packets):
+        # A grid has exactly one validated cumulative packet. Its expansion
+        # can add a lane without changing the number of labs.
+        if grid and not packets[0].get("construction_ack") and not packets[0].get("complete"):
+            facts["pending_owner"] = packets[0]["id"]
         return {**facts, "state": "pending", "reason": "construction"}
     missing_lanes = any(packs.keys() - p["sources"].keys() for p in packets)
     if missing_lanes and not grid:

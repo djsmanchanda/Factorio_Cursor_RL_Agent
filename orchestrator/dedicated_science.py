@@ -2154,14 +2154,19 @@ def _same_endpoint_tile(value, expected):
     return _point(point) and tuple(map(math.floor, point)) == tuple(map(math.floor, expected))
 
 
-def physical_science_output(session, item, *, failure=None):
+def physical_science_output(session, item, *, failure=None, _survey=None):
     """Read a pack's physical output, verifying every upstream line and feedstock without mutation."""
     from orchestrator.science_feedstocks import FEEDSTOCKS, science_feedstock_endpoint
 
     if item not in PACKS:
         return None
-    record = _load(session)
-    checked = set()
+    # Multiple lab lanes may share an intermediate. Verify its hardware
+    # once per read, but always compare the specific consumer's port below.
+    if _survey is None:
+        _survey = {}
+    if "rows" not in _survey:
+        _survey["rows"] = _load(session), set()
+    record, checked = _survey["rows"]
 
     def fail(product, consumer, reason, **details):
         if failure is not None and not failure:
@@ -2171,7 +2176,8 @@ def physical_science_output(session, item, *, failure=None):
     def inspect(product, consumer, active):
         if product in FEEDSTOCKS:
             outlet = science_feedstock_endpoint(
-                session.client, session.bridge, SURFACE, FORCE, product, source_key=consumer, failure=failure
+                session.client, session.bridge, SURFACE, FORCE, product, source_key=consumer, failure=failure,
+                _survey=_survey.setdefault("feedstocks", {}),
             )
             return outlet or fail(product, consumer, "feedstock_unverified")
         row = record["rows"].get(product)
