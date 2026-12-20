@@ -21,9 +21,14 @@ A one-slot trial must improve aggregate normalized UPS after a full
 180-second measurement window. For worlds at the same speed the gain
 ratio is identical in measured UPS. Use `metrics.measured_total_ups` for
 actual throughput and check sample coverage before interpreting it.
-In performance mode, growth also requires a temperature below 95°C.
-The soft limit is 96°C and the hard limit is 97°C. The automatic search
-resumed from 12 slots. The scheduler can still reduce or increase slots.
+
+At 05:12 IST the host recovery margin changed from 1°C to 0.5°C.
+Performance and balanced modes can try another slot below 95.5°C
+when UPS and other checks pass. Cool mode shares the margin, so its
+growth cutoff is 84.5°C. Soft reductions still start after three hot
+samples at or above 96°C (85°C in cool mode) outside settling.
+At 97°C the scheduler immediately caps admission at two fewer than
+the active count, subject to the slot floor. Running worlds finish normally.
 
 The scheduler reads decision-log UPS, temperature, memory and runner liveness.
 Growth compares aggregate UPS after the increased population has a complete
