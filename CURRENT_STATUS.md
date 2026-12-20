@@ -2270,3 +2270,12 @@ delivered red and one delivered green to a lab. No blue, purple, pack
 consumption, research units or strict C7 through C9. The completed
 automatic receipt validated. No observed approach rejection across
 172 sampled surveys. No adoption, restart, deployment or successor.
+
+## 2026-12-20 16:09 IST — Recover funded lanes on an existing lab grid
+
+The incremental menu now preserves the owned lane order, verifies funding
+and exposes the upstream repair when a source fails. On a private Wave 7
+control 206152 copy, a scripted dispatch of the recovered 250 ghosts led
+to 17 sets consumed in 30,000 ticks versus zero passive. No autonomous
+choice or fresh C0 credit. Focused and fast suites passed. Use a fresh
+runner for evaluation. No deployment or campaign changes.

@@ -507,6 +507,15 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
             wanted = scale.get(item, {}).get("params", {}).get("machines", 1)
             if wanted > installed:
                 candidates.append(item)
+    # A fresh preview supersedes a historical outlet failure. Keep the root
+    # pack as the operation target even if a nested supplier failed the read.
+    lab = next((o for o in kept if o["family"] == "research_labs"), None)
+    lab_features = (lab or {}).get("features", {})
+    source_wait = lab_features.get("lab_source_wait")
+    if source_wait:
+        lab_block = (len(results), source_wait["item"])
+    elif lab_block and lab_block[1] in lab_features.get("verified_science_sources", {}):
+        lab_block = None
     repair = None
     if lab_block:
         index, item = lab_block
@@ -540,6 +549,9 @@ def dedicated_science_options(menu, board, facts, results, observation, *, measu
                                   "dedicated_science_line": True},
                      **({"operation_preview": {"blocked_row": details.get("item"), "flow": flow}}
                         if flow else {})})
+        if item == repair and source_wait:
+            lab_features["awaiting_supply_options"] = [name]
+            kept[-1]["features"]["lab_source_repair"] = source_wait["source_failure"]
         ids_needed.add(key)
     ids = {o["option_id"] for o in kept}
     needs = []
@@ -658,6 +670,27 @@ def add_dedicated_input_capacity(menu, research_board, facts, previous, acknowle
         menu["needs"].append({"need_id": need_id, "condition": "available", "options": [option_id]})
 
 
+def _bind_lab_reservation(option, owner, projects, preview, *, from_grid):
+    """The ledger identifies the work. The current survey establishes readiness."""
+    if not owner:
+        return
+    project = (projects or {}).get(owner) or {}
+    if from_grid:
+        option["bill_owner"] = owner
+        if project.get("active") is not True or project.get("missing"):
+            return
+    if project.get("state") != "ready" or preview is None:
+        return
+    proof = preview(owner=owner, **option["params"])
+    if proof is None:
+        return
+    if "source_wait" in proof:
+        option["features"]["lab_source_wait"] = proof["source_wait"]
+        return
+    option["row_bill"] = proof["remaining"]
+    option["features"].update(funded_ready=True, verified_science_sources=proof["verified_sources"])
+
+
 def add_research_options(menu, board, observation, facts, objective, *, dedicated=False, lab_receipt=None,
                          research_board=None, incremental_lab_history=None, funded_lab_packet=None,
                          construction_projects=None, crafted_rows=(), research_committed=False):
@@ -686,9 +719,6 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     count = None
     owned = (observation.get("owned_labs") or {}) if dedicated else {}
     grid = owned.get("grid")
-    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= (
-        SCIENCE_GRID_PACKS if grid else set(SCIENCE_PACKS)
-    )
     owned_state = owned.get("state", "unknown")
     legacy_unowned = lab_receipt is None or lab_receipt.get("code") == "research_lab_unowned"
     first_owned_lab = dedicated and (owned_state == "unowned" or (owned_state == "unknown" and legacy_unowned))
@@ -698,6 +728,16 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
     elif owned_state == "unknown" and lab_receipt and not lab_receipt.get("ok"):
         pending = (lab_receipt.get("params") or {}).get("count")
     pending_addition = dedicated and type(pending) is int and pending > labs
+    # A later scale order can replace the producing receipt for a pack.
+    # Resume the persisted grid packet, never a union with those newer orders.
+    pending_owner = None
+    if (grid and owned_state == "pending" and incremental_lab_history is not None
+            and owned.get("packs") and set(owned["packs"]) <= packs.keys() & SCIENCE_GRID_PACKS):
+        lab_packs = {pack: packs[pack] for pack in owned["packs"]}
+        pending_owner = owned.get("pending_owner")
+    lab_supported = not dedicated or bool(lab_packs) and set(lab_packs) <= (
+        SCIENCE_GRID_PACKS if grid else set(SCIENCE_PACKS)
+    )
     packet_base = labs
     if dedicated:
         # Existing labs in a compatible world import establish the baseline.
@@ -730,6 +770,7 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
             count = min(wanted, labs + LAB_PACKET_MAX)
     elif labs < wanted or not working:
         count = max(labs + 1, min(labs + LAB_PACKET_MAX, wanted))
+
     if lab_supported and count is not None and labs < 256:
         count = min(256, count)
         packet_count = max(1, min(LAB_PACKET_MAX, count - packet_base))
@@ -744,23 +785,20 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
         features = {"goal_need": current_goal, "lab_capacity_needed": wanted}
         if first_owned_lab and crafted_rows and lab_packs.keys() & crafted_rows:
             features["first_lab_crafted_packs"] = sorted(lab_packs.keys() & crafted_rows)
-        receipt = lab_receipt or {}
-        owner = (receipt.get("details") or {}).get("stage")
-        project = (construction_projects or {}).get(owner) or {}
-        if (dedicated and pending_addition and funded_lab_packet is not None
-                and receipt.get("code") == "material_shortage"
-                and (receipt.get("params") or {}).get("count") == count
-                and project.get("state") == "ready"):
-            funded = funded_lab_packet(count=count, packs=lab_packs, owner=owner)
-            if funded is not None:
-                bill = funded["remaining"]
-                features.update(funded_ready=True, verified_science_sources=funded["verified_sources"])
         options.append({"option_id": f"op.research_labs.{count}", "family": "research_labs",
                         "need_id": "research:labs", "product": "lab",
                         "summary": f"fund and supply owned labs through {count} (currently {labs})",
                         "params": {"count": count, "packs": lab_packs},
                         ("row_bill" if dedicated else "bill"): bill,
                         "features": features})
+        if pending_addition:
+            receipt = lab_receipt or {}
+            owner = pending_owner
+            if (not owner and receipt.get("code") == "material_shortage"
+                    and (receipt.get("params") or {}).get("count") == count):
+                owner = (receipt.get("details") or {}).get("stage")
+            _bind_lab_reservation(options[-1], owner, construction_projects, funded_lab_packet,
+                                  from_grid=bool(pending_owner))
     # Repair/reconfigure existing owned packets without inventing a fresh site.
     reconcile_count = labs if owned_state == "unknown" else 0
     if owned_state in {"repair", "pending"}:
@@ -785,6 +823,8 @@ def add_research_options(menu, board, observation, facts, objective, *, dedicate
             )
             option["row_bill"] = {item: n - installed.get(item, 0) for item, n in proposed.items()
                                   if n > installed.get(item, 0)}
+        if pending_owner:
+            _bind_lab_reservation(option, pending_owner, construction_projects, funded_lab_packet, from_grid=True)
         options.append(option)
     for candidate in observation.get("selection_candidates", []):
         target = candidate["technology"]

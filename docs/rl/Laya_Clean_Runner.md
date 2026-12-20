@@ -724,6 +724,17 @@ after an unfunded order. This grants no credit for connectivity or delivery.
 The menu offers reconciliation for unfinished packets or known damage and keeps
 the operation available when ownership or telemetry is unreadable. A complete,
 verified packet does not require another reconciliation decision.
+
+With incremental feeds enabled, an unfinished grid keeps its saved pack list
+when a later production order replaces a successful receipt. An unacknowledged
+grid can have a ready reservation even if the lab count stays unchanged.
+The menu checks the remaining bill against transferable stock after other
+claims, then verifies each saved outlet. A verified packet receives the
+existing funded-work preference. A failed outlet links to the corresponding
+pack repair when eligible, with the upstream failure attached. Verification
+shares upstream observations within one survey. Each dispatch rechecks the
+world. Only native readback can establish installation, delivery or use.
+
 When the latest attempt with the same lab count and packs reports a remaining
 power or construction coverage bridge bill, the dedicated reconcile option
 shows it with the attempt tick. The network restock target can be higher when
