@@ -181,7 +181,6 @@ from orchestrator.stage_services import (
     _DEFAULT_INSERTER,
     _LOGISTIC_CHEST_ENTITIES,
     _ROBOPORT_LINK_DISTANCE,
-    _ROBOPORT_SERVICE_AREAS,
     _STAGE_CHEST_REACH,
     _diagnose_machines,
     _logistic_chest_positions,
@@ -194,7 +193,6 @@ from orchestrator.stage_services import (
     extend_power,
     extend_roboport_coverage,
     reset_coverage_progress,
-    service_distance,
     validate_builder_target,
 )
 from orchestrator.stage_transport import (
@@ -5711,17 +5709,11 @@ def _ensure_plan_construction_coverage(
     })
     if not positions:
         return
-    radius, square = _ROBOPORT_SERVICE_AREAS["construction"]
-    ports = live_base.roboport_positions(client, surface, force)
+    from orchestrator.construction_coverage import uncovered_construction_positions
 
     def uncovered(targets: list[Point]) -> list[Point]:
-        return [
-            target for target in targets
-            if all(
-                service_distance(port, target, square=square) > radius
-                for port in ports
-            )
-        ]
+        ports = live_base.roboport_positions(client, surface, force)
+        return uncovered_construction_positions(client, surface, force, ports, targets, emit)
 
     pending = uncovered(positions)
     for _ in range(64):
@@ -5730,9 +5722,8 @@ def _ensure_plan_construction_coverage(
         target = pending[0]
         acted = extend_roboport_coverage(
             client, bridge, surface, force, target, emit,
-            reserved_tiles=reserved_tiles,
+            pending_positions=pending, reserved_tiles=reserved_tiles,
         )
-        ports = live_base.roboport_positions(client, surface, force)
         pending = uncovered(pending)
         if pending and pending[0] == target and not acted:
             raise StuckError(

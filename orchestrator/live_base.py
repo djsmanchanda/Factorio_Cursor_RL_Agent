@@ -2307,6 +2307,31 @@ def roboport_positions(client: RconClient, surface: str, force: str) -> list[Poi
     return [tuple(float(v) for v in record.split()) for record in raw.split(";")]
 
 
+def confirmed_construction_positions(
+    client: RconClient, surface: str, force: str, positions: Sequence[Point],
+) -> set[Point]:
+    """Require native construction coverage by a network with a powered, built port in range."""
+    confirmed = set()
+    for start in range(0, len(positions), 96):
+        batch = positions[start:start + 96]
+        literal = ",".join(f"{{{float(x)},{float(y)}}}" for x, y in batch)
+        reply = _sc(client, (
+            f"local s=game.surfaces[{lua_string(surface)}];local f=game.forces[{lua_string(force)}];"
+            "local ports=s.find_entities_filtered{name='roboport',force=f};local out={};"
+            "for i,p in ipairs({" + literal + "}) do local ids={};out[i]='0';"
+            "for _,n in pairs(s.find_logistic_networks_by_construction_area(p,f) or {}) do "
+            "ids[n.network_id]=true end;"
+            "for _,e in pairs(ports) do local n=e.logistic_network;local r=e.prototype.construction_radius;"
+            "if n and ids[n.network_id] and e.energy>0 and math.abs(p[1]-e.position.x)<=r "
+            "and math.abs(p[2]-e.position.y)<=r then out[i]='1' break end end end;"
+            "rcon.print(table.concat(out))"
+        ))
+        if len(reply) != len(batch) or set(reply) - {"0", "1"}:
+            raise TelemetryError("incomplete native construction coverage")
+        confirmed.update(p for p, bit in zip(batch, reply, strict=True) if bit == "1")
+    return confirmed
+
+
 def roboport_ghost_positions(
     client: RconClient, surface: str, force: str,
 ) -> list[Point]:

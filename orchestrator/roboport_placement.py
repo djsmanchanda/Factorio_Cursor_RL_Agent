@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Sequence
 
 from orchestrator import live_base
 from planners.infrastructure_geometry import footprint_tile_indices
@@ -201,3 +202,87 @@ def clear_chain_positions(
             raise ValueError(
                 f"{local_error}; alternate corridor failed: {alternate_error}"
             ) from alternate_error
+
+
+def _new_area(point: Point, ports: Sequence[Point], radius: float) -> float:
+    """Area of the new service square outside the union of the built squares."""
+    x, y = point
+    clipped = [
+        (max(x, px) - radius, min(x, px) + radius, max(y, py) - radius, min(y, py) + radius)
+        for px, py in ports if abs(px - x) < 2 * radius and abs(py - y) < 2 * radius
+    ]
+    edges = sorted({edge for rect in clipped for edge in rect[:2]})
+    area = (2 * radius) ** 2
+    for left, right in zip(edges, edges[1:]):
+        bottom = y - radius
+        for low, high in sorted((lo, hi) for a, b, lo, hi in clipped if a <= left < b):
+            area -= (right - left) * max(0, high - max(bottom, low))
+            bottom = max(bottom, high)
+    return area
+
+
+def improve_first_hop(
+    client: RconClient, surface: str, source: Point, target: Point, chain: list[Point], *,
+    ports: Sequence[Point], pending: Sequence[Point], service_radius: float, service_square: bool,
+    link_distance: float, reserved_tiles: set[tuple[int, int]],
+    site_ok: Callable[[Point], bool] | None = None,
+) -> list[Point]:
+    """Rank connected integer centres for the single port submitted on this pass."""
+    first = chain[0]
+    targets = set(pending) | {target}
+    limit = int(link_distance)
+    nearby = [q for q in ports if _service_distance(q, source, True) < 2 * service_radius + link_distance]
+
+    def rank(p, served):
+        # New work and non-overlapping area are preferences. The original target
+        # must still pass the conservative distance check or retain a connected tail.
+        finishes = _service_distance(p, target, service_square) <= service_radius
+        return (not finishes, -served, -_new_area(p, nearby, service_radius), math.dist(p, target),
+                math.dist(p, first), p)
+
+    baseline = rank(first, sum(_service_distance(first, q, True) <= service_radius for q in targets))
+    reserved = reserved_tiles.union(*(footprint_tile_indices(q, 4) for q in chain[1:]))
+    choices = []
+    for dx in range(-limit, limit + 1):
+        # Count pending sites inside each candidate square by column, avoiding
+        # a full rescan of a long pipe or belt plan for every possible centre.
+        x = source[0] + dx
+        ys = sorted(y for px, y in targets if abs(px - x) <= service_radius)
+        height = math.floor(math.sqrt(link_distance ** 2 - dx ** 2))
+        for dy in range(-height, height + 1):
+            y = source[1] + dy
+            p = (x, y)
+            if p == first or p == target:
+                continue
+            if _service_distance(p, target, service_square) > service_radius and (
+                len(chain) == 1 or math.dist(p, chain[1]) > link_distance
+                or math.dist(p, target) > math.dist(first, target)
+            ):
+                continue
+            served = bisect_right(ys, y + service_radius) - bisect_left(ys, y - service_radius)
+            if len(chain) == 1 and served < -baseline[1]:
+                continue
+            if not footprint_tile_indices(p, 4).isdisjoint(reserved):
+                continue
+            score = rank(p, served)
+            if score < baseline:
+                choices.append(score)
+    if not choices:
+        return chain
+    # One terrain survey, then recheck the exact box before replacing the known legal site.
+    x, y = source
+    extent = limit + 3
+    blocked = live_base.occupied_tiles(client, surface, (x - extent, y - extent), (x + extent, y + extent),
+                                       include_clutter=True, include_resources=True)
+    probes = 0
+    for score in sorted(choices):
+        point = score[-1]
+        if footprint_tile_indices(point, 4) & blocked or (site_ok and not site_ok(point)):
+            continue
+        x, y = point
+        if live_base.area_clear(client, surface, (x - 2, y - 2), (x + 2, y + 2), avoid_resources=True):
+            return [point, *chain[1:]] if score[0] else [point]
+        probes += 1
+        if probes >= 8:
+            break
+    return chain

@@ -223,6 +223,7 @@ class Settings:
     ops_require_provider_logistic_before_retire: bool = False
     ops_lab_relocate_only: bool = False
     ops_roboport_hookup_siting: bool = False
+    ops_roboport_area_planning: bool = False
     ops_quota_aware_loan_borrow: bool = False
     ops_exhausted_loan_restore: bool = False
     ops_pole_self_borrow_fallback: bool = False

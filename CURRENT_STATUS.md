@@ -2343,3 +2343,11 @@ refreshed private controls after release. The opt-in draft booking preserved
 1/12 circuit per second on a reconstructed 206156 retry. Focused tests
 passed 52/52, fast 939 passed and one skipped. Test in new frozen runners
 only. No mod change or adoption.
+
+## 2026-12-21 12:24 IST — Reuse and place scarce roboports
+
+26/80 released modular jobs ended with one roboport outstanding. Added
+opt-in native coverage checks and first-hop area planning. Across 35 offline
+layouts the first port covered 2,046 pending positions versus 1,861, with
+32.8% more modeled new area. Focused 178 passed, fast 939 passed and one
+skipped. Use fresh frozen runners for comparison. No mod or live changes.

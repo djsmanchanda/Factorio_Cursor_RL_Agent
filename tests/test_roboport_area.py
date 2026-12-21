@@ -1,0 +1,175 @@
+# Path: tests/test_roboport_area.py | Purpose: Verify scarce port reuse, square overlap and reachable first-hop placement.
+from dataclasses import replace
+import math
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from orchestrator import construction_coverage as coverage, live_base, roboport_placement as placement, stage_chemical
+from orchestrator.session_config import OperationSessionConfig, use_session_config
+from planners.infrastructure_geometry import footprint_tile_indices
+from training.laya_clean_runner import ROOT
+from training.laya_variants import apply, load_variant
+
+pytestmark = pytest.mark.deterministic
+AREA = OperationSessionConfig(roboport_area_planning=True)
+PORT = (-152, -91)
+CORNER = (-105.5, -61.5)  # Modular 206164, advanced-circuit plastic feed at decision 674.
+
+
+def test_area_variant_is_one_factor():
+    variants = ROOT / "docs/rl/laya_variants"
+    base, rules, runtime = apply(load_variant(variants / "ops-purple-w6-direct.json"))
+    test, policy, clock = apply(load_variant(variants / "ops-roboport-area.json"))
+    assert not base.ops_roboport_area_planning
+    assert (test, policy, clock) == (replace(base, ops_roboport_area_planning=True, catalog=test.catalog), rules, runtime)
+    assert (ROOT / base.catalog).read_bytes() == (ROOT / test.catalog).read_bytes()
+
+
+def test_overlap_counts_a_shared_strip_once():
+    assert placement._new_area((0, 0), [(25, 0), (0, 25)], 25) == 625
+    assert placement._new_area((0, 0), [(25, 0), (25, 0)], 25) == 1250
+    assert placement._new_area((0, 0), [(110, 0)], 55) == 12100
+    assert placement._new_area((0, 0), [(0, 0)], 55) == 0
+
+
+@pytest.mark.parametrize("enabled,reply,extend", [(True, "1", False), (False, "1", True), (True, "0", True)])
+def test_native_corner_before_funding_bridge(monkeypatch, enabled, reply, extend):
+    ports = [PORT]
+    probes, requests = [], []
+    client = SimpleNamespace(command=lambda text: probes.append(text) or reply)
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *a: ports)
+
+    def add_port(c, b, s, f, target, emit, **kw):
+        requests.append((target, kw["pending_positions"]))
+        ports.append((-120, -71))
+        return True
+
+    monkeypatch.setattr(stage_chemical, "extend_roboport_coverage", add_port)
+    actions = [dict(position=dict(x=x, y=y)) for x, y in [PORT, CORNER, CORNER]]
+    with use_session_config(OperationSessionConfig(roboport_area_planning=enabled)):
+        added = stage_chemical._ensure_plan_construction_coverage(
+            client, None, "nauvis", "player", {"phases": [{"actions": actions}]},
+            lambda _: None, reserved_tiles={(1, 1)})
+    assert added == extend
+    assert requests == ([(CORNER, [CORNER])] if extend else [])
+    assert len(probes) == int(enabled)
+
+
+def test_incomplete_survey_cannot_clear_a_batch():
+    client = SimpleNamespace(command=lambda _: "1")
+    with pytest.raises(live_base.TelemetryError):
+        live_base.confirmed_construction_positions(client, "nauvis", "player", [PORT, CORNER])
+
+
+@pytest.mark.skipif(not shutil.which("lua"), reason="Lua unavailable")
+def test_actual_probe_requires_native_service_and_matching_powered_port():
+    def command(text):
+        lua = """
+local network={network_id=9}
+local port={position={x=-152,y=-91},energy=5,logistic_network=network,prototype={construction_radius=55}}
+local surface={
+  find_entities_filtered=function(q) assert(q.name=='roboport' and q.force==42) return {port} end,
+  find_logistic_networks_by_construction_area=function(p,f)
+    assert(f==42)
+    port.energy=p[1]==-104 and 0 or 5
+    if p[1]==-103 then return {} end
+    if p[1]==-102 then return {{network_id=8}} end
+    return {network}
+  end
+}
+game={surfaces={nauvis=surface},forces={player=42}}
+rcon={print=print}
+"""
+        return subprocess.check_output(["lua", "-"], text=True, input=lua + text.removeprefix("/sc "))
+
+    points = [CORNER, (-104, -61), (-103, -61), (-102, -61), (-96, -61)]
+    assert live_base.confirmed_construction_positions(SimpleNamespace(command=command), "nauvis", "player",
+                                                       points * 22) == {CORNER}
+
+
+@pytest.fixture
+def empty(monkeypatch):
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *a, **kw: set())
+    monkeypatch.setattr(live_base, "area_clear", lambda *a, **kw: True)
+
+
+def choose(first, target, pending, *, ports=((0, 0),), reserve=(), allowed=None, logistic=False):
+    return placement.improve_first_hop(
+        None, "nauvis", (0, 0), target, first, pending=pending, ports=ports,
+        service_radius=25 if logistic else 55, service_square=logistic, link_distance=46,
+        reserved_tiles=set(reserve), site_ok=allowed,
+    )
+
+
+def test_serve_whole_plan_before_optimizing_area(empty):
+    target = (60, 0)
+    other = (35, 78)
+    p, = choose([(42, 0)], target, [target, other])
+    assert math.dist(p, (0, 0)) <= 46 and math.dist(p, target) <= 55
+    assert max(abs(p[i] - other[i]) for i in (0, 1)) <= 55
+    assert p != (42, 0)
+
+
+def test_logistic_area_avoids_existing_neighbour_and_reservations(empty):
+    ports = [(0, 0), (40, 35)]
+    p, = choose([(41, 0)], (43, 0), [], ports=ports, logistic=True)
+    assert placement._new_area(p, ports, 25) > placement._new_area((41, 0), ports, 25)
+    assert max(abs(p[0] - 43), abs(p[1])) <= 25 and math.hypot(*p) <= 46
+    reserve = footprint_tile_indices(p, 4)
+    q, = choose([(41, 0)], (43, 0), [], ports=ports, logistic=True, reserve=reserve)
+    assert not footprint_tile_indices(q, 4) & reserve
+
+
+def test_retain_legal_chain_when_candidates_fail_and_keep_next_link(empty, monkeypatch):
+    chain = [(42, 0), (84, 0)]
+    target = (130, 0)
+    p, q = choose(chain, target, [(35, 70)])
+    assert q == chain[1] and math.dist(p, q) <= 46 and math.hypot(*p) <= 46
+    assert choose(chain, target, [], allowed=lambda _: False) == chain
+    checks = []
+    monkeypatch.setattr(live_base, "area_clear", lambda *a, **kw: checks.append(kw) or False)
+    assert choose([(42, 0)], (60, 0), []) == [(42, 0)]
+    assert len(checks) == 8 and all(k["avoid_resources"] for k in checks)
+
+
+def test_one_hop_replaces_two_when_an_edge_site_covers_the_target(empty):
+    target = (100, 0)
+    before = coverage.roboport_chain((0, 0), target, 55)
+    assert len(before) == 2
+    p, = choose(before, target, [target])
+    assert math.dist((0, 0), p) <= 46 and math.dist(p, target) <= 55
+
+
+def test_area_selection_reaches_funding_gate_without_bypassing_reservations(monkeypatch, empty):
+    from orchestrator import research_operations
+
+    target, other = (60, 0), (35, 78)
+    client = SimpleNamespace(command=lambda _: pytest.fail("unexpected probe"))
+    bridge = SimpleNamespace(operation_invocations=SimpleNamespace(capturing_submissions=True))
+    monkeypatch.setattr(research_operations, "owned_lab_reservation_tiles", lambda *_: set())
+    monkeypatch.setattr(coverage, "_oil_reservation_tiles", lambda *_: set())
+    monkeypatch.setattr(coverage, "_repair_existing_roboport_power", lambda *a, **kw: ())
+    monkeypatch.setattr(coverage, "_observe_coverage_frontier", lambda *_: None)
+    monkeypatch.setattr(live_base, "nearest_roboport", lambda *_: (0, 0))
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [])
+    monkeypatch.setattr(live_base, "entity_status_name", lambda *_: "working")
+    blocked = {(32, 32), (33, 33)}
+    captured = []
+
+    def funding(c, s, f, plan, owner, emit):
+        assert owner == "roboport_bridge"
+        action, = plan["phases"][0]["actions"]
+        captured.append((action["position"]["x"], action["position"]["y"]))
+        raise coverage.MaterialShortage(owner, {"roboport": 1}, {})
+
+    monkeypatch.setattr(coverage, "assert_affordable", funding)
+    with use_session_config(AREA), pytest.raises(coverage.MaterialShortage):
+        coverage.extend_roboport_coverage(client, bridge, "nauvis", "player", target, lambda _: None,
+                                           pending_positions=[target, other], reserved_tiles=blocked)
+    point, = captured
+    assert not footprint_tile_indices(point, 4) & blocked
+    assert all(coverage.service_distance(point, q, square=True) <= 55 for q in (target, other))

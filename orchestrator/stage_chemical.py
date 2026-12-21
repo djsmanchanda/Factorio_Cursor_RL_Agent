@@ -29,11 +29,11 @@ from orchestrator.stage_extraction import (
     existing_mine_service_geometry,
 )
 from orchestrator.stage_services import (
-    StuckError, _ROBOPORT_SERVICE_AREAS, _diagnose_machines,
+    StuckError, _diagnose_machines,
     _ghost_materials, _logistic_chest_positions, _submit, assert_affordable,
     _wait_for_ghosts, construction_supply_chain_is_scheduled,
     ensure_logistic_coverage, extend_power,
-    extend_roboport_coverage, service_distance,
+    extend_roboport_coverage,
 )
 from orchestrator.stage_transport import (
     _direct_single_belt_feed, _publish_output_chest, _swap_infinity_chests,
@@ -232,17 +232,11 @@ def _ensure_plan_construction_coverage(
     if not positions:
         return False
     reserved = reserved_tiles or planned_footprint_tiles(plan)
-    radius, square = _ROBOPORT_SERVICE_AREAS["construction"]
-    ports = live_base.roboport_positions(client, surface, force)
+    from orchestrator.construction_coverage import uncovered_construction_positions
 
     def uncovered(targets: list[Point]) -> list[Point]:
-        return [
-            target for target in targets
-            if all(
-                service_distance(port, target, square=square) > radius
-                for port in ports
-            )
-        ]
+        ports = live_base.roboport_positions(client, surface, force)
+        return uncovered_construction_positions(client, surface, force, ports, targets, emit)
 
     pending = uncovered(positions)
     added = False
@@ -252,10 +246,9 @@ def _ensure_plan_construction_coverage(
         target = pending[0]
         acted = extend_roboport_coverage(
             client, bridge, surface, force, target, emit,
-            reserved_tiles=reserved,
+            pending_positions=pending, reserved_tiles=reserved,
         )
         added |= acted
-        ports = live_base.roboport_positions(client, surface, force)
         pending = uncovered(pending)
         if pending and pending[0] == target and not acted:
             raise StuckError(
