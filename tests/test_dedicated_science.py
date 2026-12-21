@@ -1320,7 +1320,12 @@ def test_compact_row_funds_real_power_link_and_keeps_demand_sized_sites(monkeypa
     monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *_: ((18.5, -16.5), "medium-electric-pole"))
     monkeypatch.setattr(science_feedstocks, "_placeable", lambda *_: True)
     monkeypatch.setattr(science, "_owner_construction_stock", lambda *_: dict.fromkeys(science.ROW_ENTITIES, 200))
+    from orchestrator import mall_builder
+    session.reference_point = (0, 0)
+    monkeypatch.setattr(mall_builder, "shared_substation_sites", lambda _: [((58, 97), ())])
+
     def sites(*args, **kwargs):
+        assert {(57, 96), (58, 96), (57, 97), (58, 97)} <= kwargs["reserved_tiles"]
         assert kwargs["footprint"] and kwargs["step"] < 10
         return {i: (x-6, -3) for i, x in enumerate((45, 32, 28, 18))}
     monkeypatch.setattr(live_base, "find_clear_areas", sites)
@@ -1405,3 +1410,64 @@ def test_no_straight_plastic_run_keeps_the_original_feed():
     original = copy.deepcopy(link)
     assert science_overflow.draft(link, set(), lambda _: False) is None
     assert link == original and science_overflow.decode(link) is None
+
+
+def test_saved_growth_space_diverts_foreign_lab_belts_and_power_but_allows_inline_growth(tmp_path, monkeypatch, graph):
+    from orchestrator import construction_coverage, research_operations
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    # Control 206158. A later lab belt at x=70 crossed the second red assembler.
+    item = "automation-science-pack"
+    origin = [66, 37]
+    bridge = SimpleNamespace(script_output=tmp_path, episode_id="fixture")
+    session = SimpleNamespace(bridge=bridge, client=None, reference_point=(-200, -200),
+                              script_output=tmp_path, episode_id="fixture")
+    plan, ports, feeds = science._row_layout(item, origin, 0, 1, set())
+    sources = {}
+    for name, (point, heading) in feeds.items():
+        sources[name] = [*science._after((*point, heading), -1), heading]
+        plan["phases"].append({"name": "feed_" + name, "actions": [science._ghost("transport-belt", point, heading)]})
+    row = dict(origin=origin, ports=ports, sources=sources, growth_slots=7,
+               packets=[dict(count=1, plan=plan, ack=science.plan_sha256(plan))])
+    science._save(session, dict(version=2, episode_id="fixture", rows={item: row}))
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_a, **_k: set())
+    monkeypatch.setattr(live_base, "pole_network_id", lambda *_: 3)
+    monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *_a, **_k: ((70.5, 22.5), "medium-electric-pole"))
+    monkeypatch.setattr(live_base, "entity_at", lambda *_: {"name": "medium-electric-pole"})
+    body = {(x, y) for x in range(69, 72) for y in range(39, 42)}
+    assert not body & research_operations._grid_external_reservations(session)
+
+    def route():
+        blocked = research_operations._grid_external_reservations(session)
+        link = science.plan_new_belt_link(None, "nauvis", source=(70.5, 32.5), source_heading="south",
+                                          destination=(70.5, 48.5), heading="south", owner="belt_research_labs_0",
+                                          reserved_plan=science._plan([]), reserved_tiles=blocked)
+        return {tile for a in link for tile in science.entity_footprint_tiles(a)}
+
+    assert body & route()
+    with use_session_config(OperationSessionConfig(compact_science_rows=True)):
+        reserved = science.reserved_science_growth(bridge, "nauvis", "player")
+        assert body <= reserved and (85, 40) in reserved
+        assert not science.reserved_science_growth(bridge, "nauvis", "enemy")
+        assert not reserved & science._exit_tiles(ports)
+        assert not reserved & route()
+
+        def capture(*args, **kwargs):
+            assert reserved <= args[3]
+            raise RuntimeError("bridge checked")
+        monkeypatch.setattr(construction_coverage, "_power_bridge_hops", capture)
+        with pytest.raises(RuntimeError, match="bridge checked"):
+            construction_coverage.extend_power(object(), bridge, "nauvis", "player", (70.5, 57.5), lambda _: None)
+
+        def coverage(*args, reserved_tiles):
+            assert reserved <= reserved_tiles
+            raise RuntimeError("coverage checked")
+        monkeypatch.setattr(construction_coverage, "_repair_existing_roboport_power", coverage)
+        with pytest.raises(RuntimeError, match="coverage checked"):
+            construction_coverage.extend_roboport_coverage(object(), bridge, "nauvis", "player", (70.5, 57.5), print)
+
+        saved = science._load(session)
+        packet = science._build_packet(session, item, saved["rows"][item], sources, set(), 2, saved)
+        assert "origin" not in packet and body <= science._footprint(packet["plan"])
+        assert not body & science.reserved_science_growth(bridge, "nauvis", "player")

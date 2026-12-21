@@ -42,12 +42,9 @@ The separate termination review identified the watched run as forecast
    steel stock. A 100-plate requester restores input at the expense of
    the main iron network. Only 23 confirmations were observed. No steel
    district record was found in that snapshot. Steel shortages affected
-   106 loan events in 22/40 jobs. In 36 jobs, 71 promotion refusals
-   priced at most 24 steel against the seed's theoretical 37.5 per
-   300 seconds. There were also 19 site collisions and 19 insufficient
-   iron-surplus deferrals, each in ten jobs. The one sited attempt
-   (206169) lacked two splitters. Copper expansion alone cannot
-   establish a preference for copper.
+   106 loan events in 22/40 jobs. The sole sited attempt in the
+   earlier snapshot (206169) lacked two splitters. The full promotion
+   breakdown below separates demand checks from actual selections.
 3. **Layout, power and routing.** 222 of 294 submitted rows were single
    machines. Forecast rejected 56 closer routed alternatives. Keep input
    runs short within a larger footprint. Protect a straight growth strip,
@@ -83,6 +80,58 @@ game windows on matched disposable seeds. Record installed working machines,
 first delivery, belts and tunnels per working machine, time without power,
 drill status and output, mall shortage duration and delivered science.
 Preserve a failed or stalled job in the denominator.
+
+## Follow-up evidence from all 40 jobs
+
+The owner reported all 40 jobs stalled and cleaned up, with zero science
+consumption and no earned MP4. Control 206175 made three purple packs.
+The owner’s report and receipt are under
+`data/laya-orchestration/science-preflight-40-20261221/diagnosis/`
+in the original checkout. All changes below postdate the frozen code.
+
+- **Plate interception.** In control 206170 all five gear-inlet probes
+  were empty. Estimated plate capacity rose from 4.375 to 8.125/s and
+  network stock reached 5,816, yet the new row never crafted. In forecast
+  206170 gear output recovered as stock reached 9,600. Both had a fast
+  inserter upstream of the branch. Network stock cannot identify one
+  chest. The balanced outlet tests a split before pickup. Giving the
+  entire trunk priority over the chest is a distinct, untested alternative.
+- **Growth corridors.** Across 38 jobs with layouts, later reservations
+  intersected the next three machine positions of 29/239 single-machine
+  rows. Fifteen overlapped an actual assembler body. Power bridges hit
+  15 rows and lab feeds hit ten, with possible overlap. Control 206158
+  showed a failed expansion after the lab belt crossed the next red
+  assembler. The compact variant now derives future tiles from the
+  episode's saved rows for lab routing, poles and roboport siting. It also
+  avoids fixed mall cells and shared substation sites when choosing a
+  row. A changed draft updates the claim without leaving a permanent
+  entry in the construction log. The offline regression reproduces the
+  crossing on the observed geometry and tests inline expansion after
+  rerouting. The other overlaps do not by themselves prove a failed build.
+- **Steel versus copper.** Steel consumption was 57–58% of output versus
+  38–39% for copper, although copper consumption was higher in absolute
+  units. Copper could qualify for expansion from excess connected ore
+  despite a satisfied need. Only 9/40 jobs offered steel promotion.
+  Of 18 explicit selections, 13 priced 1–24 steel within the seed's
+  37.5 per 300 seconds and five hit collisions. All 71 logged demand
+  evaluations across 36 jobs fit the seed. None of the explicit promotion
+  outcomes named iron as the blocker. Broader site and surplus checks
+  have different denominators. Investigate ownership evidence for steel
+  seeds built via a generic produce action, as in forecast 206165.
+- **Recurring iron demand.** Of 31 repairs, 28 configured and 23 delivered.
+  The delivered furnaces recorded 2,101 further crafts. After allowing for
+  starting buffers, the inferred input was about 10,180 iron plates.
+  Aggregate requester telemetry was absent. In ±20,000-tick windows
+  severe iron shortages rose from 4/584 to 10/528 decisions while all
+  iron bottlenecks fell from 182/584 to 94/528. Forecast 206167 already
+  held only three plates at 1.558/s against a 3/s target. The requester
+  competes for supply, but these windows cannot isolate its causal effect.
+
+**Audit gap.** During diagnosis of forecast 206157, an agent accidentally
+removed two detailed layout reports at ticks 1,028,270 and 1,028,361.
+Operation `2f4b905a91d84fd188af149cb74b6fb7` retains both submitted plans
+and compact acknowledgements with zero placement and recipe failures.
+These establish acknowledgement only. The full reports remain missing.
 
 ## What ended forecast 206155
 
