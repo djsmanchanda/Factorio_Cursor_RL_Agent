@@ -42,6 +42,30 @@ Cooling requires the persistent recovery service and timer to be installed, enab
 
 The timer checks the persistent state every minute and retries failures, including after user-manager restart or reboot. At expiry the helper restores the previous Linux profile and scheduler mode only while its token still owns them. Older records without a profile restore balanced. An explicit standing mode supersedes the timer, which cannot reset the new choice. Repeating renews the deadline. Explicit scheduler `mode` commands clear ownership. A failed power-saver request attempts immediate rollback; interrupted applications and failed rollback remain recorded for recovery. This is not a BIOS setting. Before uninstalling, cancel cooling, confirm the state is clear, then `systemctl --user disable --now laya-cohort-cool-recovery.timer` and remove the two installed units when authorized. Keep the script and paths available while recovery is pending.
 
+### Miniship throughput settings
+
+Prefer a higher combined tick rate when individual runs slow modestly. Automatic
+trials compare the total UPS at the old and new populations after a full
+measurement window. With `min_total_ups_gain=0`, a tie or loss returns to the
+previous population. A dashboard bump resets that comparison and leaves the
+search automatic. It does not establish that the new population is faster.
+
+The scheduler checks the slowest runs before making that comparison. On
+2026-12-21 at 23:07 IST the Miniship settings were calibrated against eight
+sampled 6× runs. Their 5th and 2nd percentiles were 42.92 and 42.62 normalized
+UPS. Allowing roughly 15% below those values gives these host-wide settings
+for the installed scheduler's `configure` command.
+
+```text
+--min-ups-p95 36.5 --min-ups-p98 36 --growth-margin-ups 1
+```
+
+These are fixed thresholds. At 6× they allow 219 and 216 actual UPS at the
+slow end, with 225 required at the 5th percentile to try another slot.
+Temperature, memory, runner health and the operator's ceiling still apply.
+Compare fully sampled windows at the same game speed when recalibrating.
+During startup the total estimates all active runs from the sampled mean.
+
 ## Evidence and limitations
 
 - Cohort status and planned counts come from registry `job-status.json`, `freeze.json`, `planned-jobs.json`, and the loop queue. A missing job is unaccounted, not a success or failure. Curated source reports are served from the reviewed source allowlist; arbitrary files are not exposed. Dataset snapshots and historical index are descriptive; no final ranking is inferred from partial cohorts.
