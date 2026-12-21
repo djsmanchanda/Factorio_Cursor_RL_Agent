@@ -2,6 +2,27 @@
 
 # Laya current evidence index
 
+## 2026-12-21 08:37 IST — Shared science draft validation started on Miniship
+
+The 80-job comparison uses c17858a9 in both arms. Only the draft arm enables
+`ops_science_draft_demand` relative to the Wave 7 direct control. Both use
+the prior 2.1.26 source, mods and 40 seeds, fresh C0, 6× requested speed,
+7,200 wall seconds and no tick cap. Host admission controls concurrency.
+At 08:38 IST five starts across both arms had eligible first decisions.
+
+- `laya-miniship-2126-modular-recovery-val-18-20261221` covers 206151–206159.
+  Admission closes on 2026-12-21 at 20:36:30 IST.
+- `laya-miniship-2126-modular-recovery-cont-62-20261221` covers 206160–206190
+  only after validation and release. Admission closes on 2026-12-23 at
+  08:36:30 IST. Each stage has ten minutes for cleanup.
+
+The original project pins the helpers and plan in
+`data/laya-orchestration/modular-recovery-20261221/validation/`.
+The screen requires valid evidence, draft exposure and no deficit of six
+or more jobs at C2, C4 or C6. Count all 80 identities. Compare saved draws,
+capacity refusals, actual crafts, lab deliveries, native consumption and
+earned MP4 with strict C9. No automatic adoption or additional launch.
+
 ## 2026-12-21 08:34 IST — Modular comparison released on Miniship
 
 Both ecfb9730 stages below closed with 80 eligible starts and 80 stall stops.
