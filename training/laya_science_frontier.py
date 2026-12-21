@@ -360,3 +360,58 @@ def add_modular_starts(menu, board, facts, rows, graph, results, session, output
             "target_rates": {name: float(rate) for name, rate in rates.items()},
             "outlets": {name: {"capacity": supply.capacity, "mall": supply.mall, "bookings": supply.bookings}
                         for name, supply in supplies.items() if supply is not None}}
+
+
+def size_dedicated_rows(menu, board, facts, rows, headroom_percent):
+    """Size new rows and permitted expansions. Keep repair and draft ownership intact."""
+    from planners.modular_science import size_science_rows
+
+    if rows is None:
+        return {}
+    recipes = dict(_assemblers(facts))
+    # Stop at physical feedstocks and sum shared consumers before rounding.
+    demands = {item: need["required_per_s"] for item, need in goal_demand(board["targets"], recipes).items()}
+    machines = {}
+    for item in sorted(recipes.keys() & demands.keys()):
+        recipe = recipes[item]
+        tier = next((t for t in TIERS if recipe["machine_speeds"].get(t, 0) > 0), None)
+        if tier:
+            machines[item] = tier, machine_rate(tier, item, recipe)
+    plans = size_science_rows(demands, recipes, machines, lane_rate=ROW_BELT_CAPACITY,
+                              headroom_percent=headroom_percent)
+    capped = set()
+    renamed = {}
+    for option in menu["options"]:
+        item = option.get("product")
+        features = option.get("features", {})
+        if (item not in plans or option["family"] != "scale_production"
+                or not features.get("dedicated_science_line") or "lab_source_repair" in features):
+            continue
+        plan = plans[item]
+        params = option["params"]
+        owned = rows.get(item, {}).get("planned", 0)
+        # A reconcile operation can never authorize new hardware. Preserve
+        # installation counts even when the science target has fallen.
+        expand = features.get("rate_action") == "expand" or features.get("starved_consumers")
+        if expand and owned >= plan["row_machines"]:
+            capped.add(option["option_id"])
+            continue
+        count = plan["row_machines"] if not owned or expand else owned
+        params.update(machines=count, demand_rate=plan["row_demand_per_s"])
+        new_id = f"op.scale_production.dedicated.{item}.{count}"
+        renamed[option["option_id"]] = new_id
+        option["option_id"] = new_id
+        features["design_required_per_s"] = plan["required_per_s"]
+        features["design_capacity_per_s"] = min(count * plan["per_machine_per_s"], plan["row_limit_per_s"])
+    menu["options"] = [o for o in menu["options"] if o["option_id"] not in capped]
+    for need in menu["needs"]:
+        need["options"] = [renamed.get(k, k) for k in need["options"] if k not in capped]
+    if capped:
+        menu["needs"] = [n for n in menu["needs"] if n["options"]]
+    for option in menu["options"]:
+        features = option.get("features", {})
+        if features.get("awaiting_supply_options"):
+            features["awaiting_supply_options"] = [
+                renamed.get(k, k) for k in features["awaiting_supply_options"] if k not in capped
+            ]
+    return plans

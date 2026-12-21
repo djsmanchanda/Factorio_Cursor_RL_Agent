@@ -52,6 +52,8 @@ def load_variant(path: Path | str | None) -> dict:
     if set(variant.get("settings", {})) - fields:
         raise VariantError(f"unknown settings {sorted(set(variant['settings']) - fields)}")
     for name, value in variant.get("settings", {}).items():
+        if name == "science_row_headroom_percent" and (type(value) is not int or not 0 <= value <= 100):
+            raise VariantError(f"{name} must be an integer from 0 to 100")
         if name.startswith("ops_") and type(value) is not bool:
             raise VariantError(f"{name} must be a boolean")
     if "main_behavior_overrides" in variant.get("settings", {}):

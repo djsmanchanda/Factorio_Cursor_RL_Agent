@@ -128,3 +128,50 @@ def test_no_bounded_demand_keeps_whole_machine_cap(catalog_recipes):
                    // science._recipe_rate("electronic-circuit", 1, "copper-cable"))
     assert science._shared_input_machine_limit("electronic-circuit", "copper-cable", record) == expected
     assert science._shared_input_machine_limit("electronic-circuit", "copper-cable", record, None) == expected
+
+
+def test_sized_recursive_chains_share_cable_without_compounding_spare(tmp_path, monkeypatch, catalog_recipes):
+    from training.laya_science_frontier import SCIENCE_PACKS, size_dedicated_rows
+
+    catalog = json.loads(CATALOG_PATH.read_text())
+    _, inputs, _ = science._graph(catalog, science_feedstocks.FEEDSTOCKS)
+    facts = {"recipe_observations": {
+        r["name"]: {**r, "machine_speeds": {"assembling-machine-1": .5},
+                    "products": [dict(product, probability=1) for product in r["products"]]}
+        for r in catalog["recipes"] if r["name"] in inputs}}
+    plans = size_dedicated_rows({"options": [], "needs": []}, {"targets": dict.fromkeys(SCIENCE_PACKS, .25)},
+                                facts, {}, 25)
+    assert plans["copper-cable"]["required_per_s"] == pytest.approx(14 + 1 / 12)
+    assert plans["copper-cable"]["row_demand_per_s"] == pytest.approx(7.5)
+    record = {"rows": {}}
+    monkeypatch.setattr(science, "_load", lambda _: record)
+    monkeypatch.setattr(science, "_save", lambda *_: None)
+    monkeypatch.setattr(science, "_reconcile", lambda *_: None)
+    monkeypatch.setattr(science, "_observe",
+                        lambda *_: {"reason": "verified", "crafts": 1, "working": 1, "crafted_machines": 1})
+    monkeypatch.setattr(science, "_consumer_port", lambda *_: PLATE)
+    monkeypatch.setattr(science, "outlet_route_source", lambda *a, **kw: PLATE)
+    feeds = {}
+    monkeypatch.setattr(science_feedstocks, "ensure_science_feedstock",
+                        lambda *a, source_key, demand_rate, **kw: feeds.update({(source_key, a[4]): demand_rate})
+                        or PLATE)
+
+    def build(session, item, row, sources, consumers, requested, record, **kwargs):
+        assert row is None and requested == plans[item]["row_machines"]
+        record["rows"][item] = {"packets": [{"count": requested}], "ports": {}, "sources": sources}
+
+    monkeypatch.setattr(science, "_build_packet", build)
+    session = SimpleNamespace(
+        script_output=tmp_path, episode_id="fixture", client=object(), emit=lambda _: None, reference_point=(0, 0),
+        bridge=SimpleNamespace(export_recipe_catalog=lambda **_: CATALOG_PATH), science_row_plans=plans,
+        foundation_plate_trunks_enabled=True, propagated_science_demand_enabled=True)
+    for item in SCIENCE_PACKS:
+        plan = plans[item]
+        result = science.advance_science_line(session, item=item, machines=plan["row_machines"],
+                                              demand_rate=plan["row_demand_per_s"])
+        assert result["ok"]
+    rates = record["rows"]["copper-cable"]["science_rates"]
+    assert set(rates) == {"electronic-circuit", "advanced-circuit"}
+    assert sum(rates.values()) == pytest.approx(7.5)
+    assert feeds["copper-cable", "copper-plate"] == pytest.approx(3.75)
+    assert feeds["rail", "steel-plate"] == pytest.approx(plans["rail"]["row_demand_per_s"] / 2)

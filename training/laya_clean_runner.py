@@ -219,6 +219,7 @@ class Settings:
     ops_steel_demand_horizon: bool = False
     ops_balanced_plate_outlet: bool = False
     ops_compact_science_rows: bool = False
+    science_row_headroom_percent: int | None = None  # None keeps incremental sizing. Zero sizes to demand.
     ops_science_mall_overflow: bool = False
     ops_trunk_science_draw: bool = False
     ops_power_bridge_tail_restock: bool = False
