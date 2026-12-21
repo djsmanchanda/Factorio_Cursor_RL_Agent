@@ -54,7 +54,13 @@ def validate(contract, spec, *, action_path='deterministic'):
     if window != {'game_ticks': spec['max_game_ticks'], 'wall_seconds': spec['trial_wall_seconds']}:
         raise ValueError('experiment window contradicts specification')
     if 'assignment' in contract:
-        laya_experiment_assignment.validate(contract['assignment'])
+        assignment = contract['assignment']
+        laya_experiment_assignment.validate(assignment)
+        if assignment['method'] == laya_experiment_assignment.SUBSET:
+            if (assignment['control'] != control or len(treatment) != 1 or spec.get('checkpoints')
+                    or not spec.get('include_full', True) or spec.get('design') == 'mixed-start-v1'
+                    or not set(assignment['control_seeds']) < set(spec['seeds'])):
+                raise ValueError('control subset requires two fresh C0 arms and a proper subset of seeds')
     canonical(contract)
 
 
@@ -123,6 +129,9 @@ def verify(root, spec, freeze, status=None, *, action_path='deterministic'):
         if canonical(binding['planned_jobs']) != canonical(plan) or len(plan) != freeze['planned_jobs']:
             raise ValueError('experiment planned job binding mismatch')
         if 'assignment' in binding['contract']:
+            if (binding['contract']['assignment']['method'] == laya_experiment_assignment.SUBSET
+                    and {j['seed'] for j in plan} != set(spec['seeds'])):
+                raise ValueError('control subset missing planned seeds')
             assigned = laya_experiment_assignment.assign(plan, spec['arms'], binding['contract']['assignment'],
                                                          mixed=spec.get('design') == 'mixed-start-v1')
             if canonical(assigned) != canonical(plan):

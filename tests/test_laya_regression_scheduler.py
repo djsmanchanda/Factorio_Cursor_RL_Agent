@@ -1154,3 +1154,36 @@ def test_a_wound_up_predecessor_releases_its_successor(tmp_path, monkeypatch):
     # A started job still needs its cleanup receipt and its world checked.
     atomic_json(old/'job-status.json', {'jobs': [done, {**skipped, 'world': str(world)}]})
     assert not scheduler.predecessors_done(registry, ['old'])
+
+
+def test_declared_control_subset_keeps_all_treatment_seeds_and_balances_pairs(tmp_path, monkeypatch):
+    from tools.laya_experiment_assignment import assign
+
+    contract = declared_contract()
+    assignment = contract['assignment'] = dict(method='sha256-control-subset-v1', seed=41,
+                                               control='reference', control_seeds=list(range(0, 30, 3)))
+    root, registry = frozen_suite(tmp_path, contract=contract, spec_updates={'seeds': list(range(30))})
+    jobs = scheduler.read(root/'planned-jobs.json')['jobs']
+    assert len(jobs) == 40 and report(root)['planned'] == 40
+    assert sorted(j['seed'] for j in jobs if j['arm'] == 'candidate') == list(range(30))
+    pairs = [j for j in jobs if j['seed'] % 3 == 0]
+    assert len(pairs) == 20 and sum(j['arm'] == 'reference' for j in pairs[::2]) == 5
+    assert all(a['seed'] == b['seed'] and a['arm'] != b['arm'] for a, b in zip(pairs[::2], pairs[1::2]))
+    contract_arms = ['candidate', 'reference']
+    assert assign(jobs[::-1], contract_arms, assignment, mixed=False) == jobs
+    with pytest.raises(ValueError, match='complete matched'):
+        assign([j for j in jobs if j != pairs[0]], contract_arms, assignment, mixed=False)
+    atomic_json(registry/'predecessor/job-status.json', {'jobs': [{'status': 'completed'}]})
+    monkeypatch.setattr(scheduler, 'may_admit', lambda *a, **kw: True)
+    monkeypatch.setattr(scheduler, 'ports_free', lambda *a: True)
+    assert scheduler._reserve_job(root)[2]['id'] == jobs[0]['id']
+
+
+@pytest.mark.parametrize('control,seeds', [('reference', []), ('reference', [True]), ('reference', [1, 1]),
+                                           ('reference', [3]), ('reference', [1, 2]), ('candidate', [1])])
+def test_control_subset_rejects_ambiguous_or_unmatched_declarations(tmp_path, control, seeds):
+    contract = declared_contract()
+    contract['assignment'] = dict(method='sha256-control-subset-v1', seed=41, control=control, control_seeds=seeds)
+    with pytest.raises(ValueError, match='control subset'):
+        frozen_suite(tmp_path, contract=contract)
+    assert not (tmp_path/'registry').exists()
