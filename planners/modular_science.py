@@ -37,6 +37,31 @@ def _outlet_share(supply, draws):
     return min(Fraction(1), spare / slope)
 
 
+def plate_shortfalls(targets, recipes, supplies, machine_rates):
+    """Preview one machine per direct consumer, keeping other live trunk bookings intact."""
+    rates = solve_block_rates(targets, recipes)
+    deficits = {}
+    for plate, supply in supplies.items():
+        if supply is None:
+            continue
+        booked = {name: _rate(rate) for name, rate in supply.bookings.items()}
+        extra = {}
+        for product in sorted(recipes.keys() & rates.keys()):
+            spec = recipes[product]
+            amount = sum(_rate(p["amount"]) for p in spec["ingredients"] if p["name"] == plate)
+            if not amount or product not in machine_rates:
+                continue
+            output = _rate(spec["product_amount"]) * (1 + _rate(spec.get("productivity_bonus", 0)))
+            draw = min(rates[product], _rate(machine_rates[product])) * amount / output
+            if draw > booked.get(product, 0):
+                extra[product] = draw - booked.get(product, 0)
+        need = sum(booked.values()) + _rate(supply.mall) + sum(extra.values())
+        if extra and need > _rate(supply.capacity) + Fraction(1, 10**9):
+            deficits[plate] = dict(capacity=supply.capacity, projected=float(need),
+                                   added_draw={k: float(v) for k, v in extra.items()})
+    return deficits
+
+
 def plan_science_blocks(targets, recipes, supplies, *, lane_rate):
     """Balance all active pack paths once. Non-plate feedstocks stay external requirements."""
     rates = solve_block_rates(targets, recipes)

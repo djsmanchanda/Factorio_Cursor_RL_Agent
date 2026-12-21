@@ -19,8 +19,25 @@ Compare it against area on matched fresh C0 seeds. The frozen 30/10 area
 comparison excludes this change. Check time from first draft to live output,
 construction shortages, wasted expansion room, ports built, planning time,
 pack delivery and consumption, and strict earned and held checkpoints.
-The `SCIENCE FORECAST` line gives the evaluated ranks and selected bill.
-It provides a stock estimate only. Normal funding and service checks apply.
+The treatment now tests the full forecast as one package. Individual
+component effects require separate comparisons. Normal funding, placement,
+service and progress checks apply.
+
+* Over the last 128 decisions, two different stages short of the same
+  common construction part can enlarge an outstanding finite mall batch.
+  The `forecast_buffer` is capped by the smaller bill, one stack and the
+  current target. It creates no separate order, reservation or stall credit.
+* `science_plate_forecast` uses the current recipe graph to price up to
+  one machine per direct plate consumer. Compare fresh ore-limited supply
+  with mall demand plus the larger of each booking and its projected draw.
+  A deficit offers normal extension earlier. Missing surveys, saturated
+  output belts and unfinished installations do not justify new expansion.
+* Site search includes unbuilt claims and preserves other source exits.
+  Each new solid feed must route before saving its row. Row searches can
+  switch to focused routing halfway through their existing budget. Smelters
+  prefer sites that leave another waiting tap a viable footprint. A later
+  power and construction check still applies to that tap. The
+  `SCIENCE FORECAST` line gives the evaluated ranks and selected bill.
 
 ### Roboport area planning (2026-12-21)
 

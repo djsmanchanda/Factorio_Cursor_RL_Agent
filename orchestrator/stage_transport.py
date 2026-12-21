@@ -1591,8 +1591,11 @@ def plan_new_belt_link(client, surface, *, source, source_heading, destination, 
 
     search_options = {}
     config = session_config.active_session_config()
-    if config and config.science_route_focus:
-        if phases and phases[0].get("name") in {"row", BELT_LAB_PHASE, LAB_GRID_PHASE}:
+    if config and phases:
+        phase = phases[0].get("name")
+        if ((config.science_route_focus and phase in {"row", BELT_LAB_PHASE, LAB_GRID_PHASE})
+                or (phase == "row" and getattr(config, "science_packet_forecast", False)
+                    and config.roboport_area_planning)):
             search_options["focus_after_half"] = True
     if surface_budget is not None:
         search_options.update(surface_only=True, max_actions=surface_budget)

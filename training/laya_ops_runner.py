@@ -2294,6 +2294,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     scale_oil: bool = False, force_extend: bool = False,
                     construction_projects: Mapping | None = None, project_inputs: bool = False,
                     refinery_outputs: Mapping | None = None,
+                    plate_forecast: Mapping | None = None, mall_forecast: Mapping | None = None,
                     starter_retirements: Mapping | None = None,
                     research_supply_requests: Mapping | None = None,
                     dedicated_products: frozenset[str] | set[str] = frozenset(),
@@ -2398,6 +2399,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
     projects = construction_projects or {}
     for plate, ore in PLATES.items():
         output = (refinery_outputs or {}).get(plate)
+        preview = (plate_forecast or {}).get(plate) if output and output.get("source_tick") == tick else None
         growth_target = None
         if output and output.get("source_tick") == tick:
             growth_target = output.get("refinery_growth_target") or output.get("capacity", {}).get("smelter_only_target")
@@ -2427,7 +2429,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             # typed needs_extend names stays too: its consumer's demand is not on the board.
             legal = tuple(operation for operation in legal
                           if operation == "retire_starter" or (operation, plate) in remedies
-                          or (operation == "extend" and (reserved_growth_ready or growth_target)))
+                          or (operation == "extend" and (reserved_growth_ready or growth_target or preview)))
         for operation in legal:
             features = {"plate_stage": stages.get(plate, "none"), "last_code": codes.get((operation, plate), "new"),
                         "goal_need": plate in goal or bool(sources.get(plate, set()) & goal),
@@ -2436,6 +2438,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                         "unchanged_failure": (operation, plate) in stuck}
             if operation == "extend" and plate in conditions:
                 features["plate_condition"] = conditions[plate]
+            if operation == "extend" and preview:
+                features.update(goal_need=True, science_plate_forecast=preview)
             if operation == "extend" and reserved_growth_ready:
                 features["reserved_growth_ready"] = True
             if operation == "extend" and growth_target is not None:
@@ -2659,6 +2663,13 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
         # bare shortage gated a drill cell at 4 while the network held 6 and the starter needed 8.
         have = int((stock or {}).get(item, 0))
         target, missing = demand["target"], demand["missing"]
+        # Only enlarge an already necessary finite batch. The forecast neither
+        # opens a speculative loan nor becomes a construction/progress claim.
+        buffer = 0
+        if (target > have and not demand["capability"] and not demand.get("transactions")
+                and not demand.get("parents") and not demand.get("construction_input_for")):
+            buffer = min(target, (mall_forecast or {}).get(item, 0))
+            target += buffer
         if have >= target and not demand["capability"] and not demand.get("transactions"):
             if research_supply_requests and item in research_supply_requests:
                 research_refusals[item] = {"state": "network_stock_gate_satisfied",
@@ -2670,6 +2681,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             "params": {"item": item, "stock_target": target, **({"finite": False} if demand["capability"] else {})},
             # Items a goal plate's operation is blocked on serve that goal.
             "features": {"last_code": codes.get(("produce", item), "new"), "shortage": missing,
+                         **({"forecast_buffer": buffer} if buffer else {}),
                          "prerequisite_for": sorted(demand["parents"]),
                          "transactions": sorted(demand.get("transactions", [])),
                          "waiting": in_progress(codes.get(("produce", item))),
@@ -3641,6 +3653,16 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             # During bootstrap a component may still be needed by a standing mall.
             if phase["phase_id"] in {"S1", "R1"}:
                 dedicated_products = science_only_products(supply_graph, economics)
+        plate_forecast, mall_forecast = {}, {}
+        if settings.ops_science_packet_forecast and settings.ops_roboport_area_planning and science_active:
+            from orchestrator.packet_forecast import recurring_hardware
+            from training.laya_science_frontier import forecast_plate_shortfalls
+
+            mall_forecast = recurring_hardware(
+                bill for result in reversed(results[-128:]) for bill in _demand_bills(result, include_standing=True)
+            )
+            plate_forecast = forecast_plate_shortfalls(
+                support_board, facts, supply_graph, session, refinery_outputs, economics.get("plate_draws"))
         menu = with_economics(compile_options(board, results, facts["tick"], facts.get("recipes"), stock,
                                               facts.get("machines"), getattr(session, "growable", ()),
                                               enabled_recipes=facts.get("enabled_recipes"),
@@ -3654,6 +3676,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               construction_projects=economics.get("projects"),
                                               project_inputs=settings.ops_project_construction_inputs,
                                               refinery_outputs=refinery_outputs,
+                                              plate_forecast=plate_forecast, mall_forecast=mall_forecast,
                                               starter_retirements=retirements,
                                               research_supply_requests=supply_requests,
                                               dedicated_products=dedicated_products,

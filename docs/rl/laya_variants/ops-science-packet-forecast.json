@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-science-packet-forecast",
-  "description": "Compare routed science sites by available construction stock, expansion room and upstream material cost before committing a new row.",
+  "description": "Forecast recurring mall hardware and plate outlet demand, preserve pending feed corridors and compare fully routed science sites before committing a new row.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,

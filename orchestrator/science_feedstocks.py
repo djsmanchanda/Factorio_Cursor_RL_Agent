@@ -1433,17 +1433,28 @@ def _choose_manifest(client, item, consumer, near, parents, reserved, smelting=N
             except ValueError as error:
                 reason = str(error)
 
+    # An adjacent or straight cell can box in a second waiting tap just as
+    # easily as a turned intake. Prefer a layout preserving both during preflight.
+    keeps = _sibling_keeper(client, item, (parents.get(solid) or {}).get('endpoint'), sibling_taps, reserved)
+    protect = bool(config and config.roboport_area_planning and config.science_packet_forecast
+                   and sibling_taps and item in SMELTING)
+    fallback = None
     power_only = []
     for m, preflight in legal(attempts, power_only):
+        if protect and not keeps(_site_placements(m)):
+            fallback = fallback or m
+            continue
         if preflight and power_preflight is not None:
             power_preflight.update(preflight[0])
         return m
     for m in ore_powered(power_only):
+        if protect and not keeps(_site_placements(m)):
+            fallback = fallback or m
+            continue
         return m
     # Turned intakes come last. Prefer one that leaves each nearby waiting tap of the same
     # feed at least one legal cell of its own, so first-come order does not starve a sibling.
-    keeps = _sibling_keeper(client, item, (parents.get(solid) or {}).get('endpoint'), sibling_taps, reserved)
-    power_only, spare = [], None
+    power_only, spare = [], fallback
     for m, _ in legal(turned, power_only):
         if keeps(_site_placements(m)):
             return m
@@ -2774,6 +2785,11 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         )
         for tile, name in _foundation_branch_reservations(bridge, parents).items():
             reserved.setdefault(tile, name)
+        config = active_session_config()
+        if config and config.roboport_area_planning and config.science_packet_forecast:
+            from orchestrator.dedicated_science import owned_science_layout_tiles
+            for tile in owned_science_layout_tiles(bridge):
+                reserved.setdefault(tile, 'science_row')
         power_preflight = {}
         selected = data['sources'].get(powered_mine, {}).get('power_preflight')
         m = _choose_manifest(client, item, consumer, near, parents, reserved, smelting,

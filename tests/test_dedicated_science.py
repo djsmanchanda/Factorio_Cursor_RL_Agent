@@ -1266,6 +1266,30 @@ def test_compare_complete_feeds_before_saving_one_site(monkeypatch, tmp_path, gr
         assert not events
 
 
+def test_forecast_surveys_past_future_claims_and_keeps_the_selected_feed_open(monkeypatch, tmp_path, graph):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, emit=lambda _: None)
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    monkeypatch.setattr(science, "_owner_construction_stock", lambda *_: {})
+    monkeypatch.setattr(science, "_district_reserved_tiles", lambda *_: {(20, 3)})
+    monkeypatch.setattr(science, "owned_outlet_apron_tiles", lambda *_: {(1, -7), (2, -7), (9, -7)})
+
+    def sites(*args, reserved_tiles, **kwargs):
+        assert {(20, 3), (9, -7), (1, -7), (2, -7)} <= reserved_tiles
+        return {0: (24, -3)}
+
+    monkeypatch.setattr(live_base, "find_clear_areas", sites)
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    with use_session_config(OperationSessionConfig(roboport_area_planning=True, science_packet_forecast=True)):
+        packet = science._build_packet(session, "iron-gear-wheel", None, {"iron-plate": [.5, -6.5, "east"]},
+                                       {"automation-science-pack"}, 1, record)
+    tiles = science._footprint(packet["plan"])
+    assert (1, -7) in tiles and not tiles & {(20, 3), (9, -7)}
+
+
 def test_packet_forecast_nets_shared_stock_before_rounding(graph):
     from orchestrator.packet_forecast import construction_forecast
     stock = {"transport-belt": 2, "iron-gear-wheel": 1, "iron-plate": 4}

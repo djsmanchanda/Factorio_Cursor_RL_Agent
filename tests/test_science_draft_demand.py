@@ -89,7 +89,7 @@ def test_cable_limit_preserves_mall_and_larger_bookings(catalog):
     assert limit("advanced-circuit", "copper-cable", record, .01) == 0
 
 
-def test_packet_forecast_changes_only_siting_on_area_variant():
+def test_packet_forecast_changes_one_setting_on_area_variant():
     variants = ROOT / "docs/rl/laya_variants"
     base, policy, runtime = apply(load_variant(variants / "ops-roboport-area.json"))
     test, rules, clock = apply(load_variant(variants / "ops-science-packet-forecast.json"))
