@@ -758,6 +758,17 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   directly. For these entity types, direct placement remains only as an
   upstream synchronous intent that the submit boundary converts, or in
   non-production sandbox fixtures.
+- With `roboport_area_planning`, check diagonal construction gaps against
+  Factorio's native construction networks before spending another port.
+  Reuse requires a matching powered, built port within its prototype square.
+  Construction and logistic coverage remain distinct. For each new hop,
+  search integer centres within the existing 46-tile link limit. Prefer
+  finishing the connection, then serving more outstanding positions of the
+  current plan, then adding more area outside the union of existing service
+  squares. A connected continuation must keep its next link. Survey terrain,
+  recheck up to eight clear alternatives, and keep the original legal chain
+  if none qualifies. Apply ordinary funding, reach and power checks before
+  dispatch. Square area is a siting estimate, never proof of current service.
 - Construction coverage advances one reachable roboport at a time. The current
   network first builds a funded pole branch beside the planned port, then the
   port ghost lands powered in the same controller pass. A reachable in-flight

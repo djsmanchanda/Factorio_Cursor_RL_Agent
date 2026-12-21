@@ -11,6 +11,17 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Roboport area planning (2026-12-21)
+
+[Roboport area](ops-roboport-area.json) enables only
+`ops_roboport_area_planning` on the [direct control](ops-purple-w6-direct.json).
+The default is off. Confirm existing service before extending near a
+corner and rank connected sites by work covered and additional service area.
+Track `ROBOPORT AREA` observations separately from built ports. Compare
+ports and poles spent, unbuilt science requests, powered machines, actual
+delivery, consumption and strict research outcomes on matched starts.
+The offline placement replay does not establish a live saving.
+
 ### Shared science demand during construction (2026-12-21)
 
 [Draft demand](ops-science-draft-demand.json) enables only

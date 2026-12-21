@@ -23,7 +23,7 @@ from orchestrator.parts_mall import MaterialShortage
 from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
 from orchestrator.power_district import append_plan_reservation
-from orchestrator.roboport_placement import clear_chain_positions
+from orchestrator.roboport_placement import clear_chain_positions, improve_first_hop
 from orchestrator.session_config import (
     active_session_config,
     scaled_poll_seconds,
@@ -2560,10 +2560,27 @@ def _await_roboport_charge(
     )
 
 
+def uncovered_construction_positions(client, surface, force, ports, targets, emit):
+    """Keep the conservative circle unless Factorio confirms service near a square corner."""
+    radius, square = _ROBOPORT_SERVICE_AREAS["construction"]
+    pending = [p for p in targets if all(service_distance(q, p, square=square) > radius for q in ports)]
+    config = active_session_config()
+    if not (config and config.roboport_area_planning):
+        return pending
+    corners = [p for p in pending if any(service_distance(q, p, square=True) <= radius for q in ports)]
+    if not corners:
+        return pending
+    confirmed = live_base.confirmed_construction_positions(client, surface, force, corners)
+    if confirmed:
+        emit(f"  ROBOPORT AREA: native construction coverage confirmed for {len(confirmed)}/{len(corners)} corners")
+    return [p for p in pending if p not in confirmed]
+
+
 def extend_roboport_coverage(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     target_position: Point, emit: Callable[[str], None], *,
     purpose: str = "construction",
+    pending_positions: Sequence[Point] = (),
     reserved_tiles: set[tuple[int, int]] | None = None,
 ) -> bool:
     """If `target_position` is beyond every existing roboport's service area
@@ -2627,11 +2644,21 @@ def extend_roboport_coverage(
     gap = service_distance(nearest, target_position, square=square)
     if gap <= radius:
         return False
+    config = active_session_config()
+    optimize = bool(config and config.roboport_area_planning and hasattr(client, "command"))
+    if optimize:
+        ports = live_base.roboport_positions(client, surface, force)
+        # The Euclidean nearest port need not be the one serving a square corner.
+        if purpose == "logistic" and any(service_distance(p, target_position, square=True) <= radius for p in ports):
+            if live_base.logistic_networks_covering(client, surface, force, [target_position])[0] is not None:
+                return False
+        if purpose == "construction" and not pending_positions and not uncovered_construction_positions(
+                client, surface, force, ports, [target_position], emit):
+            return False
     emit(f"  roboport {purpose} coverage gap: nearest roboport {nearest} is "
          f"{gap:.0f} tiles from {target_position} "
          f"({purpose} radius is {radius:.0f}) -- chaining roboports out")
     ideals = roboport_chain(nearest, target_position, radius)
-    config = active_session_config()
     hookup_siting = bool(config and getattr(config, "roboport_hookup_siting", False))
     placed = None
     if hookup_siting:
@@ -2666,6 +2693,19 @@ def extend_roboport_coverage(
             f"{target_position} is outside {purpose} coverage of the roboport at "
             f"{nearest} but no chain position could be derived; investigate directly"
         )
+    if optimize:
+        blocked = set(reserved_tiles or ()) | _district_claim_tiles(bridge, surface, force)
+        work = pending_positions
+        if purpose == "logistic":
+            work = [p for p in work if all(service_distance(q, p, square=True) > radius for q in ports)]
+        better = improve_first_hop(
+            client, surface, nearest, target_position, placed, ports=ports, pending=work,
+            service_radius=radius, service_square=square, link_distance=_ROBOPORT_LINK_DISTANCE,
+            reserved_tiles=blocked, site_ok=_roboport_hookup_site_ok(blocked),
+        )
+        if better != placed:
+            emit(f"  ROBOPORT AREA: {purpose} first hop {placed[0]} -> {better[0]} for {len(work)} pending sites")
+            placed = better
     wave_starts = (
         range(0, len(placed), _ROBOPORT_WAVE)
         if client is None else range(0, _ROBOPORT_WAVE, _ROBOPORT_WAVE)
@@ -2864,6 +2904,6 @@ def ensure_logistic_coverage(
     for position in sorted({tuple(p) for p in chest_positions}):
         added |= extend_roboport_coverage(
             client, bridge, surface, force, position, emit, purpose="logistic",
-            reserved_tiles=reserved_tiles,
+            reserved_tiles=reserved_tiles, pending_positions=chest_positions,
         )
     return added

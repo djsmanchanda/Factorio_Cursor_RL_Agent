@@ -381,6 +381,7 @@ class DeterministicSession:
     require_provider_logistic_before_retire_enabled = False
     lab_relocate_only_enabled = False
     roboport_hookup_siting_enabled = False
+    roboport_area_planning_enabled = False
     quota_aware_loan_borrow_enabled = False
     exhausted_loan_restore_enabled = False
     pole_self_borrow_fallback_enabled = False
