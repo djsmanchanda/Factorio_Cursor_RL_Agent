@@ -2360,3 +2360,12 @@ offline construction cases, shared area fell from 72.3% to 60.8% against
 the original sites. The first port covered 1,772 pending positions versus
 1,861. Focused 181 passed, fast 939 passed and one skipped. Verify total
 ports spent in fresh frozen runners. No deployment or mod change.
+
+## 2026-12-21 12:50 IST — Widen connected roboport spacing
+
+The opt-in planner uses the 50-tile link limit on each axis and allows
+additional funded medium poles. In an isolated Factorio 2.1.26 benchmark,
+bots powered and joined a diagonal port with ten relays and built a remote
+chest. Overlap fell in 35/35 offline cases, from 60.8% to 44.8% overall.
+Estimated medium poles rose from 173 to 287. Focused 209 passed, fast 939
+passed and one skipped. Use fresh frozen runners only. No mod changes.

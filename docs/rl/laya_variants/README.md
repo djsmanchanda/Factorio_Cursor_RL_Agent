@@ -16,8 +16,10 @@ helpers, cover the same selected seed in every variation and in control.
 [Roboport area](ops-roboport-area.json) enables only
 `ops_roboport_area_planning` on the [direct control](ops-purple-w6-direct.json).
 The default is off. Confirm existing service before extending near a
-corner. Never increase overlap with built roboports over the original
-first hop. Prefer a one-port connection when possible, then minimize
+corner. Allow up to 50 tiles per axis between connected port centres,
+including diagonal links, and budget extra medium poles inside existing
+construction reach. Never increase overlap with built roboports over the
+original first hop. Prefer a one-port connection when possible, then minimize
 overlap before considering additional work. Track `ROBOPORT AREA` estimates
 separately from built ports. Compare actual duplicated area by service,
 ports and poles spent, unbuilt science requests, powered machines, actual
