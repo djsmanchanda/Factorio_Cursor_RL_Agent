@@ -383,7 +383,9 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
                 and (r.get("details") or {}).get("target_furnaces") == prev_target
                 for i, r in attempts[-3:-1]
             )
-            if short_unchanged or (prev_ghosts and prior_same and age < WAIT_EXPIRY):
+            # A bot can install the last missing part without any increase in
+            # provider stock. The old construction receipt then expires too.
+            if (short_unchanged or (prev_ghosts and prior_same)) and age < WAIT_EXPIRY:
                 features.update(extension_retry_wait=True, unchanged_failure=True)
             continue
         if (
@@ -417,7 +419,7 @@ def apply_site_retry_facts(menu, results, tick, stock, projects, observe_site=No
                     attempts, option["option_id"], previous, deferral, last_progress, stock, projects, observe_site):
                 features.update(last_code=previous["code"], unchanged_failure=True, repeat_without_output=True)
             continue
-        if cause == "no_second_site" and features.get("smelter_only"):
+        if cause == "no_second_site" and (features.get("smelter_only") or features.get("refinery_cutover_pending")):
             features.pop("unbuildable_cause", None)
             features.pop("terminal_extension_block", None)
             continue
@@ -1937,7 +1939,7 @@ STEEL_PROMOTION_TERMINAL = frozenset({"steel_promotion_within_seed", "steel_prom
 
 def steel_promotion_option(results: list[dict], last_code: str, stock: Mapping[str, int] | None,
                            short: Mapping[str, int], levels: Mapping[str, int], transactions: Mapping | None,
-                           prerequisites: Mapping[str, dict]) -> dict | None:
+                           prerequisites: Mapping[str, dict], *, forecast_rate=0.0) -> dict | None:
     """ops_steel_demand_unlocks_promotion: once the seed stands, offer its promotion to the six-furnace district.
 
     Offered for real unmet steel demand (a bill's shortfall, a selected transaction's missing steel, a named
@@ -1962,6 +1964,11 @@ def steel_promotion_option(results: list[dict], last_code: str, stock: Mapping[s
     if named and int(named["target"]) > have:
         missing = max(missing, int(named["target"]) - have)
         target = max(target, int(named["target"]))
+    # Price the next horizon once. Do not add a second claim for the same bill.
+    projected = math.ceil(forecast_rate * 300)
+    if projected > have:
+        target = max(target, projected)
+        missing = max(missing, projected - have)
     last = steel[-1]
     attempt = last.get("params") or {}
     resuming = bool(attempt.get("promote")) and not last.get("ok") and last.get("code") not in STEEL_PROMOTION_TERMINAL
@@ -1974,7 +1981,8 @@ def steel_promotion_option(results: list[dict], last_code: str, stock: Mapping[s
             "summary": f"promote the steel seed to the six-furnace district for {target} steel",
             "params": {"stock_target": max(1, target), "promote": True},
             "features": {"goal_need": missing > 0, "last_code": last_code, "waiting": in_progress(last_code),
-                         "steel_missing": missing, "resuming": resuming}}
+                         "steel_missing": missing, "resuming": resuming,
+                         **({"steel_forecast_per_s": forecast_rate} if forecast_rate else {})}}
 
 
 def observed_imported_mall(manifest: Mapping, facts: Mapping, economics: Mapping) -> bool:
@@ -2299,6 +2307,7 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                     research_supply_requests: Mapping | None = None,
                     dedicated_products: frozenset[str] | set[str] = frozenset(),
                     construction_networks: Mapping | None = None, construction_queue: bool = False,
+                    current_construction_batch: bool = False, steel_forecast_rate: float = 0.0,
                     imported_mall_observed: bool = False,
                     compact_mall_retry_available: Callable[[Mapping], bool] | None = None,
                     local: Mapping | None = None, science_source_retry: bool = False) -> dict:
@@ -2443,7 +2452,12 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
             if operation == "extend" and reserved_growth_ready:
                 features["reserved_growth_ready"] = True
             if operation == "extend" and growth_target is not None:
-                features["smelter_only"] = True
+                # A paid cutover survives a drop in ore. It does not prove
+                # fresh smelting capacity would increase plate throughput.
+                if output.get("refinery_growth_target"):
+                    features["refinery_cutover_pending"] = True
+                if output.get("capacity", {}).get("smelter_only_target") == growth_target:
+                    features["smelter_only"] = True
                 features["refinery_growth_target"] = growth_target
             if (operation, plate) in remedies:
                 features["needs_extend_for"] = remedies[(operation, plate)]
@@ -2480,7 +2494,8 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                                      "waiting": in_progress(codes.get(("steel", None)))}})
     if steel_promotion:
         promotion = steel_promotion_option(results, codes.get(("steel", None), "new"), stock, short,
-                                           shortage_levels(current_materials), transactions, prerequisites)
+                                           shortage_levels(current_materials), transactions, prerequisites,
+                                           forecast_rate=steel_forecast_rate)
         if promotion is not None:
             options.append(promotion)
     if scale_oil:
@@ -2670,6 +2685,12 @@ def compile_options(board: Mapping, results: list[dict], tick: int | None = None
                 and not demand.get("parents") and not demand.get("construction_input_for")):
             buffer = min(target, (mall_forecast or {}).get(item, 0))
             target += buffer
+        # An old refusal or a forecast can ask for more than today's actual build.
+        # Keep the gross level (including held stock) and reprice after delivery.
+        current = construction_levels.get(item, 0)
+        if (current_construction_batch and have < current < target and not demand["capability"]
+                and not demand.get("transactions") and not demand["parents"]):
+            target, missing, buffer = current, current - have, 0
         if have >= target and not demand["capability"] and not demand.get("transactions"):
             if research_supply_requests and item in research_supply_requests:
                 research_refusals[item] = {"state": "network_stock_gate_satisfied",
@@ -2952,6 +2973,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     from orchestrator.work_state import WorkStateSignal
     objective = (ResearchObjective(settings.research_target, progressive=settings.research_progressive,
                                   sustain_ticks=settings.research_sustain_ticks,
+                                  one_per_second=settings.ops_science_one_per_second,
                                   state=recovery.get("research") if recovery else None) if settings.research_target else None)
     effective_mission = {"objective_mode": objective_mode or "legacy_unspecified",
                          "eligibility_version": ELIGIBILITY_VERSION,
@@ -3081,6 +3103,11 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.central_storage_enabled = settings.ops_central_storage
     session.roboport_transfer_enabled = settings.ops_roboport_transfer
     session.refinery_growth_corridor_enabled = settings.ops_refinery_growth_corridor
+    session.released_mall_first_enabled = settings.ops_released_mall_first
+    session.steel_refeed_buffer_enabled = settings.ops_steel_refeed_buffer
+    session.balanced_plate_outlet_enabled = settings.ops_balanced_plate_outlet
+    session.compact_science_rows_enabled = settings.ops_compact_science_rows
+    session.science_mall_overflow_enabled = settings.ops_science_mall_overflow
     session.trunk_science_draw_enabled = settings.ops_trunk_science_draw
     session.power_bridge_tail_restock_enabled = settings.ops_power_bridge_tail_restock
     session.ppc_ladder_reserve_enabled = settings.ops_ppc_ladder_reserve
@@ -3190,6 +3217,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_shared_science_feedstocks", settings.ops_shared_science_feedstocks),
             ("ops_supply_construction_ghosts", settings.ops_supply_construction_ghosts),
             ("ops_construction_queue", settings.ops_construction_queue),
+            ("ops_current_construction_batch", settings.ops_current_construction_batch),
             ("ops_provider_pressure", settings.ops_provider_pressure),
             ("ops_science_order_queue", settings.ops_science_order_queue),
             ("ops_science_source_retry", settings.ops_science_source_retry),
@@ -3203,6 +3231,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_route_focus", settings.ops_science_route_focus),
             ("ops_science_repair_budget", settings.ops_science_repair_budget),
             ("ops_science_rate_frontier", settings.ops_science_rate_frontier),
+            ("ops_science_one_per_second", settings.ops_science_one_per_second),
             ("ops_science_supply_graph", settings.ops_science_supply_graph),
             ("ops_science_balanced_start", settings.ops_science_balanced_start),
             ("ops_modular_science", settings.ops_modular_science),
@@ -3226,6 +3255,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_central_storage", settings.ops_central_storage),
             ("ops_roboport_transfer", settings.ops_roboport_transfer),
             ("ops_refinery_growth_corridor", settings.ops_refinery_growth_corridor),
+            ("ops_released_mall_first", settings.ops_released_mall_first),
+            ("ops_steel_refeed_buffer", settings.ops_steel_refeed_buffer),
+            ("ops_steel_demand_horizon", settings.ops_steel_demand_horizon),
+            ("ops_balanced_plate_outlet", settings.ops_balanced_plate_outlet),
+            ("ops_compact_science_rows", settings.ops_compact_science_rows),
+            ("ops_science_mall_overflow", settings.ops_science_mall_overflow),
             ("ops_trunk_science_draw", settings.ops_trunk_science_draw),
             ("ops_power_bridge_tail_restock", settings.ops_power_bridge_tail_restock),
             ("ops_ppc_ladder_reserve", settings.ops_ppc_ladder_reserve),
@@ -3489,6 +3524,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             clean=not results or results[-1].get("classification") not in {"bug", "safety"})
         summary["effective_mission"]["initial_eligibility"] = eligibility
         summary["research_acceptance"] = evidence
+        if settings.ops_science_one_per_second and support_board and evidence.get("available"):
+            from training.laya_science_frontier import science_capacity_plan
+
+            summary["science_capacity_plan"] = {"tick": facts["tick"], **science_capacity_plan(support_board)}
         rates = evidence.get("science_sps") or {}
         recent = rates.get("recent")
         if recent and recent["end_tick"] - summary.get("last_sps_tick", -3600) >= 3600:
@@ -3653,6 +3692,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             # During bootstrap a component may still be needed by a standing mall.
             if phase["phase_id"] in {"S1", "R1"}:
                 dedicated_products = science_only_products(supply_graph, economics)
+        science_demand = {n["item"]: n.get("goal_required_per_s") or 0
+                          for n in support_board["needs"]} if science_active else {}
+        if settings.ops_compact_science_rows:
+            session.science_layout_demand = science_demand
         plate_forecast, mall_forecast = {}, {}
         if settings.ops_science_packet_forecast and settings.ops_roboport_area_planning and science_active:
             from orchestrator.packet_forecast import recurring_hardware
@@ -3672,6 +3715,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                               filter_fluid_shortages=(settings.ops_solid_fluid_filter or
                                                   getattr(session, "filter_fluid_shortages_enabled", False)),
                                               steel_promotion=settings.ops_steel_demand_unlocks_promotion,
+                                              steel_forecast_rate=(science_demand.get("steel-plate", 0)
+                                                                   if settings.ops_steel_demand_horizon else 0),
                                               scale_oil=settings.ops_scale_oil, force_extend=force_extend is True,
                                               construction_projects=economics.get("projects"),
                                               project_inputs=settings.ops_project_construction_inputs,
@@ -3684,6 +3729,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                                   if settings.ops_supply_construction_ghosts or pending_foundation
                                                   or settings.ops_construction_queue else None),
                                               construction_queue=settings.ops_construction_queue,
+                                              current_construction_batch=settings.ops_current_construction_batch,
                                               compact_mall_retry_available=getattr(
                                                   session, "compact_mall_retry_available", None),
                                               imported_mall_observed=observed_imported_mall(
@@ -3836,7 +3882,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                        remote_power=settings.ops_remote_power_consumers,
                                        bridge_targets=tuple(pending_power), mall_cells=economics.get("cells"),
                                        **({"bridge_arms": tuple(arm_targets.values())} if arm_targets else {}))
-            mall_trace = mall_inputs.diagnose(sample, economics.get("cells"), economics.get("loans"))
+            mall_trace = mall_inputs.diagnose(sample, economics.get("cells"), economics.get("loans"),
+                                              previous=previous_local_production)
             if economics.get("slots") is not None:
                 economics["slots"] = {**economics["slots"], "input_trace": mall_trace}
             local = local_production(sample, previous_local_production)
@@ -3868,7 +3915,12 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                               for key, grid in (local.get("grids") or {}).items()}
         add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
         # The survey's recipe scope includes suppliers named by the completed menu.
-        add_power_options(menu, board, local, results, stock, facts["tick"])
+        # The active science supply chain can extend beyond the current
+        # bootstrap phase. Its disconnected machines serve the same goal.
+        power_board = board
+        if settings.ops_compact_science_rows and science_active:
+            power_board = {"needs": [*board["needs"], *support_board["needs"]]}
+        add_power_options(menu, power_board, local, results, stock, facts["tick"])
         if local:
             apply_measured_delivery(board, local)
             if support_board:

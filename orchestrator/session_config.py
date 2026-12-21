@@ -182,6 +182,11 @@ class OperationSessionConfig:
     central_storage: bool = False
     roboport_transfer: bool = False
     refinery_growth_corridor: bool = False
+    released_mall_first: bool = False
+    steel_refeed_buffer: bool = False
+    balanced_plate_outlet: bool = False
+    compact_science_rows: bool = False
+    science_mall_overflow: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

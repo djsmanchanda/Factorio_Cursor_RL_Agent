@@ -257,20 +257,29 @@ for recipe,r in pairs(req) do
         local ready=d.active and (d.status==defines.entity_status.working or
           d.status==defines.entity_status.waiting_for_space_in_destination)
         local target=d.mining_target
-        if target and target.name==r.ore and (ready or r.observe_outlets) then
+        -- Keep the physical connection visible even if its target vanishes.
+        -- A targetless drill is never evidence of available ore.
+        local matched=target and target.name==r.ore
+        if (matched and ready) or (r.observe_outlets and (matched or not target)) then
           for _,e in pairs(belt_at(d.drop_position)) do
             if seen[e.unit_number] then
-              local speed=d.prototype.mining_speed/target.prototype.mineable_properties.mining_time*bonus
-              if ready then count=count+1; rate=rate+speed end
+              if matched and ready then
+                count=count+1
+                rate=rate+d.prototype.mining_speed/target.prototype.mineable_properties.mining_time*bonus
+              end
               if r.observe_outlets then
                 local key=tostring(e.unit_number)
                 local row=outlets[key]
                 if not row then
-                  row=outlet(e,r.ore); row.drills=0; row.available_drills=0; row.drill_statuses={}
+                  row=outlet(e,r.ore); row.drills=0; row.available_drills=0; row.drill_statuses={}; row.drill_samples={}
                   outlets[key]=row
                 end
                 row.drills=row.drills+1
-                if ready then row.available_drills=row.available_drills+1 end
+                if matched and ready then row.available_drills=row.available_drills+1 end
+                row.drill_samples[#row.drill_samples+1]={
+                  unit=d.unit_number,position=d.position,status=tostring(d.status),
+                  target=target and target.name or false, target_amount=target and target.amount or nil,
+                  available=(matched and ready) or false}
                 local status=tostring(d.status)
                 row.drill_statuses[status]=(row.drill_statuses[status] or 0)+1
               end
@@ -288,6 +297,9 @@ for recipe,r in pairs(req) do
         local statuses={}
         for id,n in pairs(row.drill_statuses) do statuses[names[id] or id]=n end
         row.drill_statuses=statuses
+        for _,sample in ipairs(row.drill_samples) do
+          sample.status=names[sample.status] or sample.status
+        end
       end
       local data={tick=game.tick,ore=r.ore,outlets=outlets}
       if r.providers then

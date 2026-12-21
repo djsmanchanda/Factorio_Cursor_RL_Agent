@@ -96,3 +96,22 @@ def test_packet_forecast_changes_one_setting_on_area_variant():
     assert base.ops_roboport_area_planning and not base.ops_science_packet_forecast
     assert (test, rules, clock) == (replace(base, ops_science_packet_forecast=True, catalog=test.catalog),
                                     policy, runtime)
+
+
+@pytest.mark.parametrize("variant,field", [
+    ("ops-released-mall-first", "ops_released_mall_first"),
+    ("ops-current-construction-batch", "ops_current_construction_batch"),
+    ("ops-forecast-compact-science-rows", "ops_compact_science_rows"),
+    ("ops-forecast-science-smelter-bank", "ops_science_smelter_bank"),
+    ("ops-balanced-plate-outlet", "ops_balanced_plate_outlet"),
+    ("ops-science-mall-overflow", "ops_science_mall_overflow"),
+    ("ops-science-one-per-second", "ops_science_one_per_second"),
+    ("ops-steel-demand-horizon", "ops_steel_demand_horizon"),
+    ("ops-steel-refeed-buffer", "ops_steel_refeed_buffer"),
+])
+def test_expansion_treatments_change_one_forecast_setting(variant, field):
+    variants = ROOT / "docs/rl/laya_variants"
+    base, policy, runtime = apply(load_variant(variants / "ops-science-packet-forecast.json"))
+    test, rules, clock = apply(load_variant(variants / (variant + ".json")))
+    assert not getattr(base, field)
+    assert (test, rules, clock) == (replace(base, **{field: True}, catalog=test.catalog), policy, runtime)

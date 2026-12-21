@@ -112,15 +112,18 @@ def _sample(observation, facts):
 
 
 class ResearchObjective:
-    def __init__(self, requested="mining-productivity-4", *, progressive=True, sustain_ticks=18000, state=None):
+    def __init__(self, requested="mining-productivity-4", *, progressive=True, sustain_ticks=18000, state=None,
+                 one_per_second=False):
         if type(sustain_ticks) is not int or sustain_ticks < 300:
             raise ValueError("research sustain window must be >=300 ticks")
         self.state = copy.deepcopy(state) if state is not None else {
             "version": VERSION, "requested": requested, "progressive": progressive,
-            "sustain_ticks": sustain_ticks, "target": 0.25, "achieved": 0.0,
+            "sustain_ticks": sustain_ticks, "target": 1.0 if one_per_second else 0.25, "achieved": 0.0,
+            **({"one_per_second": True} if one_per_second else {}),
             "initial": None, "previous": None, "window": [], "rungs": [], "earned": False,
             "available": False, "research_units": 0.0}
-        if (self.state.get("version") != VERSION or self.state.get("requested") != requested
+        if (self.state.get("one_per_second", False) != one_per_second
+                or self.state.get("version") != VERSION or self.state.get("requested") != requested
                 or self.state.get("progressive") != progressive or self.state.get("sustain_ticks") != sustain_ticks):
             raise ValueError("incompatible research objective state")
 

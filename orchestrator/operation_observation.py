@@ -150,6 +150,18 @@ def economics_observation(economics: Mapping | None, networks: Mapping | None) -
         "reserved": reserved,
         "unreserved": ({i: max(0, n - reserved.get(i, 0)) for i, n in stock.items()}
                        if stock is not None and reserved is not None else None)}
+    # Jobs and unbuilt ghosts may claim the same items. Expose each view
+    # independently. A surplus in one network cannot fund a ghost in another.
+    if stock is not None and all(isinstance(n.get("reserved"), Mapping) for n in networks.values()):
+        ghosts, free, short = Counter(), Counter(), Counter()
+        for network in networks.values():
+            items = Counter(network["items"])
+            claims = Counter(network["reserved"])
+            ghosts.update(claims)
+            free.update(items - claims)
+            short.update(claims - items)
+        observed["stock"].update(ghost_reserved=dict(ghosts), free_after_ghosts=dict(free),
+                                 ghost_shortfall=dict(short))
     if observed.get("loans") is not None:
         observed["loans"] = [dict(loan, network_stock=None if stock is None else stock.get(loan["making"], 0),
                                    remaining_to_target=None if stock is None else

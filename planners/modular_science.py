@@ -56,7 +56,8 @@ def plate_shortfalls(targets, recipes, supplies, machine_rates):
             if draw > booked.get(product, 0):
                 extra[product] = draw - booked.get(product, 0)
         need = sum(booked.values()) + _rate(supply.mall) + sum(extra.values())
-        if extra and need > _rate(supply.capacity) + Fraction(1, 10**9):
+        # Fully booked consumers can already exceed today's connected ore supply.
+        if (extra or any(booked.values())) and need > _rate(supply.capacity) + Fraction(1, 10**9):
             deficits[plate] = dict(capacity=supply.capacity, projected=float(need),
                                    added_draw={k: float(v) for k, v in extra.items()})
     return deficits

@@ -6675,6 +6675,26 @@ def _steel_district_feeds(client, surface, force, provider, *, trunk_port=None):
     return anchor, split_feeds, other_feeds
 
 
+def _steel_growth_sites(client, surface, anchor, reserved):
+    """Shortlist whole expandable sites in a single survey near the iron outlet."""
+    from planners.plan_validation import occupied_tile_indices
+    from planners.smelter_block import generate_managed_refinery_plan, refinery_interfaces
+
+    tier = _STEEL_DISTRICT_FURNACES
+    intake = refinery_interfaces(tier, origin_x=0, origin_y=0, variant="basic").ore_inputs[0]
+    base = generate_managed_refinery_plan("steel-plate", tier, origin_x=0, origin_y=0, variant="basic")
+    growth = generate_managed_refinery_plan("steel-plate", tier * 2, origin_x=0, origin_y=0, variant="basic")
+    footprint = occupied_tile_indices([("base", base)]) | occupied_tile_indices([("growth", growth)])
+    cx, cy = (round(a - b) for a, b in zip(anchor, intake))
+    sites = [site for radius in (8, 16, 24, 32)
+             for site in _steel_district_ring("iron_intake", (cx, cy), radius, _STEEL_RING)]
+    low = (cx - 32 + min(x for x, _ in footprint), cy - 32 + min(y for _, y in footprint))
+    high = (cx + 33 + max(x for x, _ in footprint), cy + 33 + max(y for _, y in footprint))
+    blocked = live_base.occupied_tiles(client, surface, low, high, include_resources=True) | reserved
+    return [site for site in sites if all((site[2][0] + x, site[2][1] + y) not in blocked
+                                          for x, y in footprint)]
+
+
 def _plan_steel_district(client, surface, force, reference_point, reserved, steel_site, *,
                          exclude_site=None, search=None, trunk_port=None):
     """Find a complete clear district plan without reserving or building it."""
@@ -6709,6 +6729,14 @@ def _plan_steel_district(client, surface, force, reference_point, reserved, stee
     # to avoid surveying distant routes when a closer site already works.
     groups = ((split_feeds, near), *((split_feeds, ring) for ring in wider),
               *(([feed], ring) for feed in other_feeds for ring in (*wider, near)))
+    if getattr(active_session_config(), "compact_science_rows", False) and (split_feeds or other_feeds):
+        sites = _steel_growth_sites(client, surface, anchor, reserved)
+        if steel_site is not None:
+            sites = [site for site in sites if list(site[2]) == steel_site.get("origin")]
+        # A retry can select any previously shortlisted origin. Revalidate it
+        # against today's native survey, including the final routed footprint.
+        if sites:
+            groups = ((split_feeds or other_feeds, sites[:4]), *groups)
     first_collision = None
     initial_collision = None
     tried = set()
@@ -7019,6 +7047,9 @@ def _promote_compact_steel(client, bridge, surface, force, reference_point, emit
     if config and config.steel_trunk_tail_feed and native and (surface, force) == ("nauvis", "player"):
         from orchestrator.foundation_plate_trunks import reserved_branch_tiles
         reserved = reserved | reserved_branch_tiles(bridge, surface, force)
+    if native and not record and getattr(config, "compact_science_rows", False):
+        from orchestrator.dedicated_science import owned_science_layout_tiles
+        reserved |= owned_science_layout_tiles(bridge)
     first_collision = None
     if record and native:
         first_collision = _steel_district_collision(client, surface, force, record["plan"], reserved, resume=True)
@@ -12157,6 +12188,17 @@ def _borrow_free_mall_cell(
         }
     except Exception:
         active_loan_positions = set()
+    # A released half already has the hardware for a finite order. Keep
+    # explicit donor selection and protected standing recipes unchanged.
+    vacancy_checked = (allowed_original_recipes is None and not require_stocked_original
+                       and protected_lender_stock is None and hasattr(client, "command")
+                       and target_item not in _NON_VACATABLE_STANDING_CELLS
+                       and getattr(active_session_config(), "released_mall_first", False))
+    if vacancy_checked:
+        empty = _vacant_mall_half(client, surface, force, target_item, reference_point,
+                                  excluded_origins=excluded_origins, observations=observations)
+        if empty is not None and empty[1] not in dedicated and empty[1] not in active_loan_positions:
+            return empty
     batched_assemblers: dict[str, tuple[Point, ...]] | None = None
     if (
         hasattr(client, "command")
@@ -12339,7 +12381,7 @@ def _borrow_free_mall_cell(
             ))
             note(original_recipe, 'eligible_lender', machine_position)
     if not candidates:
-        if allowed_original_recipes is not None or not hasattr(client, "command"):
+        if vacancy_checked or allowed_original_recipes is not None or not hasattr(client, "command"):
             # A caller naming its lender recipes wants that cell; offline fixtures have no vacancy survey.
             return None
         # Shared-provider halves stay eligible, as they do for configured lenders (ranked, not excluded).

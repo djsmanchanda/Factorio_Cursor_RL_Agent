@@ -669,3 +669,15 @@ def test_partial_ladder_clamp_cannot_bypass_unstarted_indirect_rung(ladder_world
         )
     assert error.value.code == "chemical_capability_handoff"
     assert state["starts"] == []
+
+
+def test_s206170_current_bill_can_use_last_advanced_circuit_without_extras(ladder_world):
+    state, _ = ladder_world
+    for scope in ("transferable", "available"):
+        state[scope] = {"passive-provider-chest": 2, "steel-chest": 1, "advanced-circuit": 1,
+                        "electronic-circuit": 3}
+    with use_session_config(ON):
+        assert ab._rationed_mall_batch(
+            _live_client(), None, *SCOPE, "passive-provider-chest", 3, REF, state["emitted"].append,
+        )
+    assert state["starts"] == [("passive-provider-chest", 3, 3)]

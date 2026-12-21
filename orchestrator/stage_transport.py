@@ -1987,6 +1987,7 @@ def allocate_shared_consumer_port(
 def next_shared_consumer_port(
     row: dict, destination: Point | None = None, *, trunk_gap: int = 0, head_underground: bool = False,
     fresh_head: bool = False, head_relay: int = 0, surface_gap: bool = False, compact_relay: bool = False,
+    north: bool = False,
 ) -> dict:
     """Allocate geometry beyond the existing trunk head without changing any consumer.
 
@@ -2002,10 +2003,11 @@ def next_shared_consumer_port(
     dx, dy = DIRECTION_VECTORS[heading]
     tx, ty = tx + trunk_gap * dx, ty + trunk_gap * dy
     if heading in {"east", "west"}:
-        splitter_pos = [tx + dx, ty + 0.5]
-        priority = "left" if heading == "east" else "right"
+        side = -1 if north else 1
+        splitter_pos = [tx + dx, ty + 0.5 * side]
+        priority = "left" if dx == side else "right"
         cont_2 = [tx + 3 * dx, ty, heading]
-        port = [tx + 2 * dx, ty + 1, "south"]
+        port = [tx + 2 * dx, ty + side, "north" if north else "south"]
     else:
         splitter_pos = [tx + 0.5, ty + dy]
         priority = "left" if heading == "north" else "right"

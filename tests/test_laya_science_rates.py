@@ -98,3 +98,43 @@ def test_human_sps_report_uses_only_matching_research_target(tmp_path, capsys):
         output = capsys.readouterr().out
         assert "seed timeout" in output
         assert ("red=0.5/0.2 sets/s=0.5/0.2" if target == state["requested"] else "SPS unavailable") in output
+
+
+def test_one_set_per_second_uses_technology_coefficients_and_preserves_resume_contract():
+    observed, _ = pair(100)
+    observed["technology"]["science_packs"] = {PACK: 1, "logistic-science-pack": 1,
+                                               "chemical-science-pack": 1, "production-science-pack": 2}
+    objective = ResearchObjective(one_per_second=True)
+    assert objective.targets(observed) == observed["technology"]["science_packs"]
+    assert ResearchObjective().targets(observed)[PACK] == .25
+    state = objective.observe(*pair(100, made=30))
+    with pytest.raises(ValueError, match="incompatible"):
+        ResearchObjective(state=state)
+    resumed = ResearchObjective(one_per_second=True, state=state)
+    assert resumed.observe(*pair(36099, made=629))["science_sps"]["ten_minutes"] is None
+    end = resumed.observe(*pair(36100, made=630))
+    assert end["science_sps"]["ten_minutes"]["produced_sets_per_s"] == 1
+    assert end["science_sps"]["ten_minutes"]["consumed_sets_per_s"] == 0
+    assert not end["earned"] and end["achieved"] == 0
+
+
+def test_parallel_lane_requirements_use_combined_demand_and_exclude_fluids():
+    from training.laya_clean_runner import ROOT
+    from training.laya_factory_status import compile_status
+    from training.laya_science_frontier import science_capacity_plan
+
+    catalog = json.loads((ROOT / "tests/fixtures/player_recipe_catalog.json").read_text())
+    recipes = {r["name"]: dict(r, product_amount=r["products"][0]["amount"])
+               for r in catalog["recipes"] if r["supported"] and len(r["products"]) == 1
+               and r["name"] == r["products"][0]["name"]}
+    targets = {p + "-science-pack": 1 for p in ("automation", "logistic", "chemical")}
+    items = science_capacity_plan(compile_status({"recipes": recipes}, targets))["items"]
+    assert items["iron-plate"]["per_s"] == 19.5
+    assert items["iron-plate"]["machines_by_tier"]["electric-furnace"] == 32
+    assert items["steel-plate"]["machines_by_tier"]["electric-furnace"] == 8
+    assert items["iron-gear-wheel"]["machines_by_tier"]["assembling-machine-1"] == 4
+    assert items["iron-plate"]["yellow_lanes"] == items["copper-cable"]["yellow_lanes"] == 3
+    assert "yellow_lanes" not in items["petroleum-gas"]
+    purple = science_capacity_plan(compile_status({"recipes": recipes}, {**targets, PURPLE: 1}))["items"]
+    assert purple["iron-plate"]["per_s"] == pytest.approx(72)
+    assert purple["rail"]["yellow_lanes"] == 2

@@ -11,6 +11,14 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Science expansion trials (2026-12-22)
+
+[Expansion evidence and capacity plan](../Laya_Science_Expansion.md) lists
+nine independent comparisons against the packet forecast on the same new
+revision. Each changes one setting. The larger layout combines several
+geometry changes, so a result for that option only tests the whole layout.
+None has been adopted.
+
 ### Forecast routed science packets (2026-12-21)
 
 [Science packet forecast](ops-science-packet-forecast.json) adds only
