@@ -86,3 +86,45 @@ def plan_science_blocks(targets, recipes, supplies, *, lane_rate):
             constraints[f"supply:{name}"] = _outlet_share(supplies[name], consumers)
     limit = min(constraints, key=constraints.get)
     return rates, constraints[limit], limit
+
+
+def size_science_rows(demands, recipes, machines, *, lane_rate, headroom_percent):
+    """Return full targets and the common fraction supportable by one row per item."""
+    from math import ceil
+
+    if type(headroom_percent) is not int or not 0 <= headroom_percent <= 100:
+        raise ValueError("Invalid science row headroom")
+    lane = _rate(lane_rate)
+    spare = Fraction(100 + headroom_percent, 100)
+    share = Fraction(1)
+    limits = {}
+    for item, (tier, per_machine) in machines.items():
+        recipe = recipes[item]
+        demand, speed = _rate(demands[item]), _rate(per_machine)
+        output = _rate(recipe["product_amount"]) * (1 + _rate(recipe.get("productivity_bonus", 0)))
+        if min(demand, speed, lane, output) <= 0:
+            raise ValueError("Science row rates must be positive")
+        # Each material has a lane. A recipe consuming 30 rails per three
+        # packs hits its rail limit long before it fills the output belt.
+        limit = min(lane, speed * 256)
+        for part in recipe["ingredients"]:
+            quantity = _rate(part["amount"])
+            if not quantity:
+                raise ValueError("Science row requires positive input quantities")
+            limit = min(limit, lane * output / quantity)
+        limits[item] = tier, demand, speed, limit, output
+        share = min(share, limit / demand)
+
+    def units(rate, speed):
+        # Observations can include a repeating decimal from a previous yield.
+        return max(1, ceil(rate / speed - Fraction(1, 10**9)))
+
+    # If green circuits alone can claim every cable, red circuits never
+    # start. Split the lane in proportion to each consumer's real demand.
+    return {item: {"tier": tier, "units_per_craft": float(output),
+                   "required_per_s": float(demand), "per_machine_per_s": float(speed),
+                   "minimum_machines": units(demand, speed), "design_machines": units(demand * spare, speed),
+                   "headroom_percent": headroom_percent, "row_machines": units(min(demand * share * spare, limit), speed),
+                   "row_demand_per_s": float(demand * share), "row_limit_per_s": float(limit),
+                   "unserved_per_s": float(demand * (1 - share))}
+            for item, (tier, demand, speed, limit, output) in limits.items()}

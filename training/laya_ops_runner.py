@@ -3290,6 +3290,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_steel_demand_horizon", settings.ops_steel_demand_horizon),
             ("ops_balanced_plate_outlet", settings.ops_balanced_plate_outlet),
             ("ops_compact_science_rows", settings.ops_compact_science_rows),
+            (f"science_row_headroom_percent={settings.science_row_headroom_percent}",
+             settings.science_row_headroom_percent is not None),
             ("ops_science_mall_overflow", settings.ops_science_mall_overflow),
             ("ops_trunk_science_draw", settings.ops_trunk_science_draw),
             ("ops_power_bridge_tail_restock", settings.ops_power_bridge_tail_restock),
@@ -3714,7 +3716,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                   and research.get("current") and objective.state.get("initial_eligibility", {}).get("state") == "eligible")
         route_science = settings.ops_science_supply_graph and (committed_research or phase["phase_id"] in {"S1", "R1"})
         science_rows = (session.science_row_census() if science_active and
-                        (route_science or settings.ops_science_rate_frontier or settings.ops_lab_outlet_recovery)
+                        (route_science or settings.ops_science_rate_frontier or settings.ops_lab_outlet_recovery
+                         or settings.science_row_headroom_percent is not None)
                         else None)
         if science_active and route_science:
             from training.laya_science_frontier import science_only_products, science_supply_graph
@@ -3869,6 +3872,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                 elif settings.ops_science_balanced_start and supply_graph:
                     from training.laya_science_frontier import add_balanced_starts
                     add_balanced_starts(menu, support_board, facts, science_rows, supply_graph, results)
+        if settings.science_row_headroom_percent is not None:
+            from training.laya_science_frontier import size_dedicated_rows
+
+            session.science_row_plans = (size_dedicated_rows(
+                menu, support_board, facts, science_rows, settings.science_row_headroom_percent)
+                if science_active and settings.ops_propagated_science_demand else {})
+            if session.science_row_plans:
+                block_sizing = {"status": "demand_sized", "rows": session.science_row_plans}
         if measurement_only:  # The contract offers no mission family (research/labs), whatever a builder adds.
             menu = without_families(menu, FAMILIES)
         observe_site = getattr(session, "blocked_site_revision", None)

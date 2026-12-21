@@ -786,7 +786,10 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         # Protect the demand-sized row before the first feed is routed. Only
         # ghost the current funded packet. Another lane needs its own site.
         rate = getattr(session, "science_layout_demand", {}).get(item, 0)
-        if rate > 0:
+        plan = getattr(session, "science_row_plans", {}).get(item)
+        if plan:
+            growth_slices = max(growth_slices, plan["row_machines"] - count)
+        elif rate > 0:
             machines = math.ceil(min(rate, ROW_BELT_CAPACITY) / _recipe_rate(item, 1) - 1e-9)
             growth_slices = max(growth_slices, min(256, machines) - count)
     if preflight:
@@ -2543,6 +2546,9 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                     "science_reserved_per_second": sum(owned.get("science_rates", {}).values()),
                 }}
         checked = {}
+        # Only a sized science order may change its recursive construction.
+        # A provider refill, lab repair or independent grow has its own bill.
+        plans = getattr(session, "science_row_plans", {}) if demand_rate is not None and not shared_stock else {}
 
         def advance(product, requested, active, consumer=None, demand_rate=None):
             key = product, consumer, demand_rate
@@ -2568,6 +2574,13 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             requested = max(previous_count, requested)
             use_trunks = getattr(session, "foundation_plate_trunks_enabled", False)
             propagate = use_trunks and _propagated_science_demand_enabled(session)
+            plan = plans.get(product) if propagate else None
+            if plan and plan["tier"] != line_machine(product, BaseCapability()):
+                _wait("dedicated_science_tier_changed", product, "planned", expected=plan["tier"])
+            if plan and consumer is not None and row is None:
+                # A nested ingredient has no separate menu selection. Give
+                # its first packet the same aggregate target as a direct start.
+                requested = plan["row_machines"]
             rates = None
             required = None
             minimum = max(previous_count, 1)
@@ -2600,6 +2613,10 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                         demand_bound = sum(rates.values())
                     elif demand_rate is not None:
                         demand_bound = demand_rate
+            if plan:
+                # A spare assembler is capacity, not a second commitment
+                # against each upstream trunk. Preserve existing bookings.
+                demand_bound = max(demand_bound or 0, plan["row_demand_per_s"])
             if use_trunks:
                 for part in spec["ingredients"]:
                     if part not in SHARED_INTERMEDIATES:
@@ -2620,7 +2637,8 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             supplied_machines = min(requested, previous_count + DEDICATED_PACKET_MAX)
             effective_output = None
             if propagate:
-                nominal = _recipe_rate(product, supplied_machines)
+                nominal = (plan["per_machine_per_s"] * supplied_machines if plan
+                           else _recipe_rate(product, supplied_machines))
                 effective_output = nominal if demand_bound is None else min(nominal, demand_bound)
 
             def _part_demand(part):
@@ -2629,7 +2647,8 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                 if not propagate:
                     return _recipe_rate(product, supplied_machines, part)
                 idx = list(spec["ingredients"]).index(part)
-                return effective_output * spec["amounts"][idx] / spec.get("product_amount", 1)
+                output = plan["units_per_craft"] if plan else spec.get("product_amount", 1)
+                return effective_output * spec["amounts"][idx] / output
 
             sources = {}
             for part in spec["ingredients"]:
@@ -2672,7 +2691,7 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
             if count < requested:
                 book_draft = (row is None and propagate and product in SHARED_INTERMEDIATES
                               and consumer is not None and demand_rate is not None
-                              and getattr(session, "science_draft_demand_enabled", False) is True)
+                              and (plan is not None or getattr(session, "science_draft_demand_enabled", False) is True))
                 _build_packet(session, product, row, sources, consumers.get(product, set()), requested, record,
                               consumer=consumer, **({"initial_rate": demand_rate} if book_draft else {}))
                 row = record["rows"][product]

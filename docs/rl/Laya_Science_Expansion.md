@@ -230,3 +230,29 @@ still require validation or further work. In particular, a smaller iron
 buffer cannot supply the steel district. The controller remains the only
 completion sender. No new campaign, deployment or live-world change is
 part of these comparisons.
+
+## Demand-sized commissioning trials
+
+Compare the compact layout with the same layout and
+`science_row_headroom_percent` set to [0](laya_variants/ops-science-sizing-0.json),
+[10](laya_variants/ops-science-sizing-10.json) or [25](laya_variants/ops-science-sizing-25.json).
+Omission keeps the incremental control. Start at the same research rate
+in every arm. A 5/s order with 0.2/s machines needs 25, 28 or 32 machines
+respectively when its inputs fit. Count recipe yield and observed productivity
+once. Sum shared consumers before rounding, then apply spare capacity locally.
+A spare machine creates no extra upstream booking.
+
+The research digest records full minimum and buffered counts, the supported
+row rate, machines for that rate and remaining unmet demand. With one lane
+per material, the tightest input or output sets the feasible fraction of the
+whole science bill. Split that capacity proportionally before reserving
+shared inputs. A new nested assembler row uses the same plan as an independent
+commission. Reconcile drafts first, retain existing hardware and limit
+submissions to the existing funded packets of up to 12 machines. A row
+at its usable capacity should not get another expansion offer.
+
+This comparison does not build parallel lanes or guarantee mine, smelter,
+inserter, power, lab or mall capacity. Inspect those separately, especially
+where reservations and provider draws already occupy part of a lane. Score
+each treatment against its ten matched fresh controls, and compare treatments
+across all twenty shared seeds. Preserve every failure and timeout.

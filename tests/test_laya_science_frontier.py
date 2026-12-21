@@ -338,3 +338,71 @@ def test_first_lab_can_recheck_a_crafted_row_after_an_unfunded_order(factory):
     assert not crafted_pack_rows(factory.rows, facts, dict(observed, force="other"))
     for change in ({"products_finished": 0}, {"unit_number": None}, {"position": {"x": 4.5, "y": 5.5}}):
         assert not crafted_pack_rows(factory.rows, dict(facts, machines=[dict(machine, **change)]), observed)
+
+
+@pytest.mark.parametrize("percent,expected", [(0, 25), (10, 28), (25, 32)])
+def test_sizing_uses_speed_yield_and_spare_without_inflating_demand(factory, percent, expected):
+    from training.laya_science_frontier import size_dedicated_rows
+
+    spec = factory.facts["recipe_observations"][RED]
+    spec.update(productivity_bonus=.25, machine_speeds={"assembling-machine-2": .8})
+    board = {"targets": {RED: 5}}
+    menu = dedicated_science_options({"options": [], "needs": []}, board, factory.facts, [], None,
+                                     measurement_only=False, incremental_lab_feeds=True)
+    plan = size_dedicated_rows(menu, board, factory.facts, {}, percent)[RED]
+    assert plan["minimum_machines"] == 25 and plan["design_machines"] == expected
+    assert plan["tier"] == "assembling-machine-2" and plan["per_machine_per_s"] == pytest.approx(.2)
+    option, = menu["options"]
+    assert option["params"]["machines"] == expected and option["params"]["demand_rate"] == 5
+    assert menu["needs"][0]["options"] == [option["option_id"]] == [f"op.scale_production.dedicated.{RED}.{expected}"]
+
+
+def test_sizing_physical_limit_and_existing_draft(factory):
+    from training.laya_science_frontier import size_dedicated_rows
+
+    board = {"targets": {PURPLE: 1}}
+    menu = dedicated_science_options({"options": [], "needs": []}, board, factory.facts, [], None,
+                                     measurement_only=False, incremental_lab_feeds=True)
+    plans = size_dedicated_rows(menu, board, factory.facts, {PURPLE: {"planned": 4}}, 25)
+    assert plans[PURPLE]["minimum_machines"] == 14
+    assert plans[PURPLE]["row_limit_per_s"] == .75  # 30 rails per three packs
+    assert plans[PURPLE]["unserved_per_s"] >= .25
+    assert plans["rail"]["required_per_s"] == 10
+    assert plans["rail"]["row_demand_per_s"] == pytest.approx(plans[PURPLE]["row_demand_per_s"] * 10)
+    assert menu["options"][0]["params"]["machines"] == 4
+    menu["options"][0]["features"]["lab_source_repair"] = "power"
+    unchanged = deepcopy(menu)
+    size_dedicated_rows(menu, board, factory.facts, {}, 10)
+    assert menu == unchanged
+    assert size_dedicated_rows(menu, board, factory.facts, None, 10) == {}
+
+
+def test_sizing_variants_change_only_headroom_and_reject_invalid_values(tmp_path):
+    import json
+    from training.laya_clean_runner import ROOT
+    from training.laya_variants import VariantError, apply, load_variant
+
+    variants = ROOT / "docs/rl/laya_variants"
+    control, policy, runtime = apply(load_variant(variants / "ops-forecast-compact-science-rows.json"))
+    assert control.science_row_headroom_percent is None
+    for pct in (0, 10, 25):
+        variant = load_variant(variants / f"ops-science-sizing-{pct}.json")
+        test, rules, clock = apply(variant)
+        assert (test, rules, clock) == (replace(control, science_row_headroom_percent=pct, catalog=test.catalog),
+                                         policy, runtime)
+    for value in (True, 0.25, -1, 101, None):
+        variant["settings"]["science_row_headroom_percent"] = value
+        path = tmp_path / "variant.json"
+        path.write_text(json.dumps(variant))
+        with pytest.raises(VariantError, match="headroom"):
+            load_variant(path)
+
+
+def test_no_repeat_expansion_when_the_first_lane_is_full(factory):
+    from training.laya_science_frontier import size_dedicated_rows
+
+    menu = {"options": [options(factory)[AC]], "needs": [{"options": [options(factory)[AC]["option_id"]]}]}
+    board = {"targets": factory.targets}
+    plans = size_dedicated_rows(menu, board, factory.facts, {AC: {"planned": 20}}, 0)
+    assert plans[AC]["row_machines"] < 20
+    assert menu == {"options": [], "needs": []}
