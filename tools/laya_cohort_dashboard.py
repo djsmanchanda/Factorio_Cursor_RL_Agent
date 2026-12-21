@@ -288,7 +288,7 @@ class Dashboard:
         curated = self.cached(self.repo / "docs/rl/laya_cohort_curated_history.json", None)
         if not curated:
             curated = self.cached(self.repo / "docs/rl/laya_helper_runs/terra-review-20261028/cohorts.json", {}) or {}
-        return {"now": time.time(), "curated_status": curated_status(curated), "target": target, "config": config, "history": history["rows"], "history_window": history, "cohorts": self.cohorts(), "curated": curated, "notes": notes, "audit": audit, "cooling": read_json(self.data / "cooling.json", {}) or {}, "controls_enabled": self.enable_controls and compatible, "scheduler_compatibility": compatibility, "viewer_available": bool(self.viewer_bind and self.viewer_address)}
+        return {"now": time.time(), "curated_status": curated_status(curated), "closeout": self.cached(self.data / "closeout.json", {}), "target": target, "config": config, "history": history["rows"], "history_window": history, "cohorts": self.cohorts(), "curated": curated, "notes": notes, "audit": audit, "cooling": read_json(self.data / "cooling.json", {}) or {}, "controls_enabled": self.enable_controls and compatible, "scheduler_compatibility": compatibility, "viewer_available": bool(self.viewer_bind and self.viewer_address)}
 
     def selected_job(self, cohort, run):
         if not isinstance(cohort, str) or Path(cohort).name != cohort or cohort.startswith("_"):

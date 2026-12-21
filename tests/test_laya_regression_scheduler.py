@@ -896,8 +896,11 @@ def test_freeze_records_host_ports_and_the_arm_scaled_size_rule(tmp_path, monkey
     assert scheduler.cohort_size_rule(1, 4)['total_jobs'] is None and scheduler.cohort_size_rule(1, 4)['planned_stage'] == 'no_rule'
     monkeypatch.setattr(scheduler, 'ephemeral_port_range', lambda: (32768, 60999))
     monkeypatch.setattr(scheduler, 'reserved_local_ports', lambda: [(40000, 46999)])
-    root, _ = frozen_suite(tmp_path)
+    monkeypatch.delenv('LAYA_CLOSEOUT_OWNER', raising=False)
+    monkeypatch.setenv('T3CODE_THREAD_ID', 'launch-owner')
+    root, _ = frozen_suite(tmp_path, owner=None)
     freeze = scheduler.read(root/'freeze.json')
+    assert freeze['closeout_owner'] == 't3:launch-owner'
     assert freeze['ephemeral_range_at_freeze'] == [32768, 60999]
     assert freeze['reserved_ports_at_freeze'] == [[40000, 46999]]
     # A 2-arm, 4-job smoke freeze stays legal and is labelled against the 120-job rule.
@@ -1186,4 +1189,12 @@ def test_control_subset_rejects_ambiguous_or_unmatched_declarations(tmp_path, co
     contract['assignment'] = dict(method='sha256-control-subset-v1', seed=41, control=control, control_seeds=seeds)
     with pytest.raises(ValueError, match='control subset'):
         frozen_suite(tmp_path, contract=contract)
+    assert not (tmp_path/'registry').exists()
+
+
+def test_freeze_requires_owner_before_creating_registry(tmp_path, monkeypatch):
+    monkeypatch.delenv('T3CODE_THREAD_ID', raising=False)
+    monkeypatch.delenv('LAYA_CLOSEOUT_OWNER', raising=False)
+    with pytest.raises(ValueError, match='responsible thread'):
+        frozen_suite(tmp_path, owner=None)
     assert not (tmp_path/'registry').exists()

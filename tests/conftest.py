@@ -64,6 +64,12 @@ _FAST_FILES = {
 # Cost and capability markers on individual tests live with their tests. This
 # map classifies mixed modules and retains a few pre-existing tier boundaries.
 _SCHEDULED_BREADTH_NODE_FRAGMENTS = {
+    "test_laya_cohort_closeout.py::test_missing_owner_pending_then_pinned_registration_without_refreeze",
+    "test_laya_cohort_closeout.py::test_provider_requires_verified_t3_inbox",
+    "test_laya_cohort_closeout.py::test_retired_owner_blocked_and_no_ambient_sender_fallback",
+    "test_laya_cohort_closeout.py::test_unavailable_owner_retries_but_ambiguous_send_needs_exact_reconciliation",
+    "test_laya_cohort_closeout.py::test_registration_does_not_transfer_to_replaced_freeze",
+    "test_laya_cohort_closeout.py::test_multiple_cohorts_notify_only_their_initiating_threads",
     "test_laya_cohort_closeout.py::test_closeout_rejects_mixed_plan_and_skips_unstarted_cohort",
 }
 _LUA_NODE_FRAGMENTS = {

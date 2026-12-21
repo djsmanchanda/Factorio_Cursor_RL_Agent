@@ -173,7 +173,7 @@ def _enqueue_cohort(
     if with_contract:
         spec["experiment_contract"] = _declared_contract(arms)
     registry = case_dir / "registry"
-    root = scheduler.enqueue(repo, registry, spec)
+    root = scheduler.enqueue(repo, registry, spec, owner="t3:test")
     atomic_json(registry / "predecessor/job-status.json", {"jobs": [{"status": "completed"}]})
     return root, registry
 

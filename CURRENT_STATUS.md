@@ -2419,3 +2419,10 @@ Strict dependencies and host limits still apply. A copied 40-job queue
 reserved seven slots alongside four existing runs under an eleven-slot cap.
 168 focused tests passed, fast 939 passed and one skipped. Future freezes
 only. No live campaign or service changed.
+
+## 2026-12-21 23:54 IST — Controller notifications for the initiating thread
+
+Enqueue requires a responsible thread and captures it automatically in T3.
+The controller sends a short ping after physical closeout. 128 focused cases
+passed, fast 939 passed and one skipped. Upgrade the single Miniship timer
+and retain its private state. No campaign, Factorio or mod restart.
