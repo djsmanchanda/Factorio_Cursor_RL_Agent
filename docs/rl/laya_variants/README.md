@@ -11,6 +11,17 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Forecast routed science packets (2026-12-21)
+
+[Science packet forecast](ops-science-packet-forecast.json) adds only
+`ops_science_packet_forecast` to [roboport area](ops-roboport-area.json).
+Compare it against area on matched fresh C0 seeds. The frozen 30/10 area
+comparison excludes this change. Check time from first draft to live output,
+construction shortages, wasted expansion room, ports built, planning time,
+pack delivery and consumption, and strict earned and held checkpoints.
+The `SCIENCE FORECAST` line gives the evaluated ranks and selected bill.
+It provides a stock estimate only. Normal funding and service checks apply.
+
 ### Roboport area planning (2026-12-21)
 
 [Roboport area](ops-roboport-area.json) enables only

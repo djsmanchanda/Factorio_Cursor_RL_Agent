@@ -2396,3 +2396,11 @@ all treatment seeds and rotating first position within pairs. Existing
 balanced assignments retain their complete-block checks. Scheduler 105
 passed, fast 939 passed and one skipped. Future freezes only. No host
 scheduler, installed mod or running campaign change.
+
+## 2026-12-21 13:45 IST — Forecast routed science construction
+
+The 30-area/10-direct comparison is queued behind recovery at 4bfbdccd.
+A separate opt-in forecast prices complete feeds before saving a new row,
+credits stock once and protects expansion space. Focused 81 passed, fast
+939 passed and one skipped. Requires a future runner with the forecast
+variant. No in-flight experiment or installed mod changed.

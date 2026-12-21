@@ -2,6 +2,20 @@
 
 # Laya current evidence index
 
+## 2026-12-21 13:36 IST — Roboport area comparison queued on Miniship
+
+`laya-miniship-2126-roboport-area-40-20261221` runs from 4bfbdccd.
+Admission waits on release of the modular recovery continuation. There are
+30 fresh C0 area jobs and 10 fresh direct controls on a preselected subset
+of those seeds. Assignment seed 41 alternates the lead arm within matched
+pairs. Only `ops_roboport_area_planning` differs. Report all 40 outcomes,
+the ten pairs, and the historical direct baselines separately. The latter
+are indexed in `data/laya-orchestration/roboport-area-40-20261221/plan.json`
+in the original project. At 13:37 IST all jobs were queued. The autoscaler
+can admit up to 30 workers subject to host limits. Each job requests 6×
+and 7,200 wall seconds. Cutoff is 2026-12-24 13:36:40 IST plus ten minutes
+for cleanup. No automatic adoption or change to the active predecessor.
+
 ## 2026-12-21 08:37 IST — Shared science draft validation started on Miniship
 
 The 80-job comparison uses c17858a9 in both arms. Only the draft arm enables
