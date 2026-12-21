@@ -874,6 +874,25 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
 - Accumulator production is an explicit chemical chain: sulfur plus iron and
   water make sulfuric acid, then acid plus iron and copper make batteries.
   Fluid-bearing recipes never fall through the solid mall-line planner.
+- Processing units are a **post-MP4** expansion. Keep the preview in
+  `orchestrator/processing_unit_preview.py` offline. Future dispatch requires
+  earned mining-productivity-4 and strict C9, an enabled recipe, powered
+  infrastructure, free inputs after committed draws, and an actual operating
+  acid cell. Reuse or build that cell through `ensure_sulfuric_acid_cell`.
+  Check water, sulfur, iron, acid output, pipe purity and the live header.
+  The preview assumes the standard unrotated single-plant layout. It checks
+  space and square coverage from a supplied network. Recheck each requester
+  and provider against the native logistics network before placement.
+- At speed 0.75, six AM2s can produce 27 processing units/min at 9 green
+  circuits/s, 0.9 red circuits/s and 2.25 acid/s. The incremental acid
+  draw requires 4.5 water/s, 0.225 sulfur/s and 0.045 iron plates/s on
+  average. Three green requesters and one red requester buffer two cycles.
+  Protect both belt approaches on day one. Feed green from the south first
+  onto the south lane of the eastbound fast belt, red from the north onto
+  the other lane. One ordinary lane cannot sustain green demand. After
+  verifying each direct feed under load, clear its requester orders with
+  guarded configuration and verify sustained output after buffers drain.
+  Upstream belts and cutover still require live planning and validation.
 - Plastic selects a coal patch local to the oil district rather than reusing a
   remote base-mall mine. Place its chemical plants near the midpoint between
   that coal source and the refinery, and feed coal by one continuous belt; a
