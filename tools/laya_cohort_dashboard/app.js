@@ -328,8 +328,18 @@ const progressBar = (c, s = tally(c)) => c.status_availability?.state === "unava
 const countChips = (c, s = tally(c)) => c.status_availability?.state === "unavailable" ? chip(`Job status unavailable (${c.status_availability.cause}); ${isNum(c.planned) ? c.planned : "?"} planned`, "warn") : [chip(`${s.completed}/${isNum(s.planned) ? s.planned : '?'} done`, s.completed && s.completed === s.planned ? 'ok' : 'muted'), s.running ? chip(`${s.running} running`, 'info') : '', s.queued ? chip(`${s.queued} queued`) : '', s.problem ? chip(`${s.problem} faulted`, 'bad') : '', s.other ? chip(`${s.other} not run`, 'warn', Object.entries(c.counts).filter(([k]) => bucket(k) === 'other').map(([k, v]) => `${k} ${v}`).join(', ')) : '', isNum(s.unaccounted) && s.unaccounted ? chip(`${s.unaccounted} unaccounted`, 'warn') : ''].join('');
 
 // ---------------------------------------------------------------- overview: live cohorts
+function renderCloseout() {
+ const host = $('closeout-alerts');
+ const alerts = Object.entries(snapshot.closeout?.alerts || {});
+ host.hidden = !alerts.length;
+ setHTML(host, alerts.length ? `<div class="callout" data-tone="warn"><strong>Completion notifications needing attention</strong><ul>${alerts.map(([name, a]) => {
+  const note = a.delivery === 'uncertain' ? 'Check the event in the owner thread before retrying' : a.reason;
+  return `<li><code>${esc(name)}</code> · ${esc(a.delivery)} · ${esc(note)}${a.id ? ' · event ' + esc(a.id.slice(0, 12)) : ''}</li>`;
+ }).join('')}</ul></div>` : '');
+}
 function renderLive() {
  if (!snapshot) return;
+ renderCloseout();
  const all = snapshot.cohorts.filter(isLive).sort(byRecency), live = all.slice(0, liveShown), alloc = snapshot.target?.cohorts || [];
  setHTML($('live-list'), live.length ? live.map(c => {
   const s = tally(c), a = alloc.find(x => x.name === c.name), servers = c.jobs.filter(j => j.status === 'running').length;

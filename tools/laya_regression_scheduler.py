@@ -565,7 +565,7 @@ def _frozen_model_args(root, code, freeze, identity, variant):
     return ['--frozen-model', str(model)]
 
 
-def enqueue(repo, registry, spec):
+def enqueue(repo, registry, spec, *, owner=None):
     """Freeze immutable Git arms and every planned job before any dispatch."""
     if 'experiment_contract' in spec:
         laya_experiment_contract.validate(spec['experiment_contract'], spec, action_path=ACTION_PATH)
@@ -708,11 +708,15 @@ def enqueue(repo, registry, spec):
     checks = {arm: laya_manipulation_check.validate(raw, sum(job['arm'] == arm for job in jobs))
               for arm, raw in laya_manipulation_check.declarations(spec).items()}
     port_facts = validate_port_ranges(spec, len(jobs), registry)
+    from tools.laya_cohort_owner import COHORT_NAME, capture_owner
+    if not COHORT_NAME.fullmatch(name):
+        raise ValueError("Expected a cohort name with letters, digits, dots, underscores or hyphens")
+    owner = capture_owner(owner)
     root = registry / name
     root.mkdir(parents=True, exist_ok=False)
     status = {'name': name, 'updated': time.time(), 'jobs': jobs}
     atomic_json(root/'job-status.json', status)
-    freeze = {'state': 'preparing', 'planned_jobs': len(jobs), 'arms': [],
+    freeze = {'state': 'preparing', 'closeout_owner': owner, 'planned_jobs': len(jobs), 'arms': [],
               'helper_sampled_jobs': helper_jobs,
               'engine': spec.get('factorio_version', '2.1.23'), 'until': spec['until'],
               'kind': 'laya-mixed-start-v1' if mixed else 'laya-source-setup-v1', 'full_run_acceptance_gate': 'not_evaluated',

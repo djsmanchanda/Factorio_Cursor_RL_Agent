@@ -253,6 +253,7 @@ def main(argv=None):
     parser.add_argument('--adaptive-workers', action='store_true',
                         help='use host admission instead of the frozen dispatch-pool cap; records an operational override')
     parser.add_argument('--json', action='store_true', help='print structured output for the sps command')
+    parser.add_argument('--owner', help='closeout T3 link or provider:thread ID for enqueue')
     parser.add_argument('--spec', type=Path)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--registry', type=Path, default=ROOT/'data/laya-experiments')
@@ -262,7 +263,12 @@ def main(argv=None):
     if args.action == 'enqueue':
         if not args.spec:
             parser.error('--spec required')
-        root = enqueue(ROOT, args.registry.resolve(), read(args.spec))
+        from tools.laya_cohort_owner import capture_owner
+        try:
+            owner = capture_owner(args.owner)
+        except ValueError as error:
+            parser.error(str(error))
+        root = enqueue(ROOT, args.registry.resolve(), read(args.spec), owner=owner)
         print(json.dumps({'root': str(root), 'planned': report(root)['planned']}))
         return 0
     if args.action == 'validate':

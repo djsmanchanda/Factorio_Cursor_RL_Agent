@@ -48,7 +48,7 @@ def drive_campaign_polls(monkeypatch, ready):
     return clock
 
 
-def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_updates=None, files=None):
+def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_updates=None, files=None, *, owner='t3:test'):
     repo = tmp_path/'repo'
     repo.mkdir()
     sources = {name: '# fixture source\n' for name in ('training/laya_restart_checkpoint.py','training/laya_restart_state.py',
@@ -75,7 +75,7 @@ def frozen_suite(tmp_path, arms=('candidate', 'reference'), contract=None, spec_
         spec['experiment_contract'] = contract
     spec.update(spec_updates or {})
     registry = tmp_path/'registry'
-    root = scheduler.enqueue(repo,registry,spec)
+    root = scheduler.enqueue(repo,registry,spec,owner=owner)
     return root, registry
 
 def dispatched_run_command(root, registry, monkeypatch):

@@ -1,21 +1,36 @@
-# Path: tools/laya_cohort_closeout.py | Purpose: Wake the owning controller after verified local cohort closeout.
+# Path: tools/laya_cohort_closeout.py | Purpose: Ping the initiating agent after verified local cohort closeout.
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
 
 from tools.checkpoint_catalog import atomic_json
-from tools.laya_regression_scheduler import TERMINAL, lock, predecessors_done, read, sha
+from tools.laya_cohort_owner import COHORT_NAME as NAME, LINK, normalize_owner
 
 
-NAME = re.compile(r"laya-[a-z0-9][a-z0-9-]*\Z")
+# Keep idle timer activations independent of the training runtime.
+@contextmanager
+def lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def closeout(root: Path) -> dict | None:
@@ -37,9 +52,10 @@ def closeout(root: Path) -> dict | None:
     if not (len(planned) == len(expected) == len(jobs) == len(actual) == freeze["planned_jobs"] > 0
             and expected == actual):
         raise ValueError("planned and recorded job identities or arms differ")
+    from tools.laya_regression_scheduler import TERMINAL, predecessors_done, _never_started
     if any(job["status"] not in TERMINAL for job in jobs):
         return None
-    if all(job["status"] == "cancelled_before_start" for job in jobs):
+    if all(_never_started(job) for job in jobs):
         return None
     if not predecessors_done(root.parent, [root.name]):
         return None
@@ -64,97 +80,215 @@ def closeout(root: Path) -> dict | None:
 
 
 def message(event: dict) -> str:
-    skill = Path(__file__).resolve().parents[1] / ".agents/skills/factorio-cohort-closeout/SKILL.md"
     return (
-        f"Laya cohort closeout event {event['id']}\n"
-        f"{json.dumps(event, sort_keys=True)}\n\n"
-        f"Use the factorio-cohort-closeout skill at {skill}. "
-        "Compile and validate the per-arm result from the pinned freeze, job registry and native receipts. "
-        "Separate cancelled-before-start jobs, strict newly earned versus inherited milestones, "
-        "proxy progress, faults and unknown evidence. Identify the first material issue and one testable "
-        "improvement or discriminating replay. Check your standing authority, host admission, freeze, "
-        "dependencies and existing successor before queueing a matched improvement cohort. "
-        "Use Miniship and respect the Starship hold. If already queued or blocked, record the exact "
-        "successor or blocking condition. Link the validated receipt and queue disposition."
+        f"Laya cohort {event['cohort']} finished. All {event['planned']} planned jobs "
+        f"are terminal and cleanup is verified.\nEvent {event['id']}"
     )
 
 
-def t3_send(t3: str, controller: str, event: dict) -> dict:
+def t3_send(t3: str, thread: str, event: dict) -> dict:
+    if normalize_owner("t3:" + thread) != "t3:" + thread:
+        raise ValueError("invalid thread ID")
     result = subprocess.run(
-        [t3, "thread", "send", "--json", controller, "-"],
+        [t3, "thread", "send", "--json", thread, "-"],
         input=message(event), text=True, capture_output=True, check=True, timeout=30,
     )
     reply = json.loads(result.stdout)
-    if not isinstance(reply, dict) or reply.get("error") or reply.get("threadId") != controller:
+    if not isinstance(reply, dict) or reply.get("error") or reply.get("threadId") != thread:
         raise ValueError("T3 delivery acknowledgment did not identify the configured thread")
     return reply
 
 
-def check_controller(t3: str, controller: str) -> None:
+def destination(t3: str, owner: str) -> str:
+    """Only an exact, writable local T3 inbox is routable, even for provider-qualified IDs."""
+    ref = normalize_owner(owner)
+    link = LINK.fullmatch(ref)
+    provider, thread = ("t3", link[1]) if link else ref.split(":", 1)
     result = subprocess.run(
-        [t3, "thread", "show", "--messages", "0", "--json", controller],
+        [t3, "thread", "show", "--messages", "0", "--json", thread],
         text=True, capture_output=True, check=True, timeout=15,
     )
     reply = json.loads(result.stdout)
-    if reply.get("error") or reply.get("thread", {}).get("threadId") != controller:
-        raise ValueError("T3 preflight did not find the configured controller")
+    record = reply.get("thread") if isinstance(reply, dict) else None
+    if not isinstance(record, dict) or reply.get("error") or record.get("threadId") != thread:
+        raise ValueError("owner unavailable")
+    if link and record.get("link") != ref:
+        raise ValueError("environment mismatch")
+    if provider != "t3":
+        expected = {"claude": "claudeAgent", "codex": "codex", "opencode": "opencode"}[provider]
+        if record.get("providerInstanceId") != expected:
+            raise ValueError("provider mismatch")
+    if (record.get("archived") or record.get("readOnly") or record.get("relationshipToParent") == "subagent"
+            or record.get("pendingRequestCount") or record.get("pendingQuestionRequestIds")
+            or record.get("status") == "waiting"):
+        raise ValueError("owner cannot currently receive a notification")
+    return thread
 
 
-def scan(registry: Path, state_path: Path, legacy_ledger: Path, t3: str,
-         controller: str, *, dry_run: bool = False) -> dict:
+def register(registry, state_path, name, owner):
+    """Bind an existing freeze without editing it, including while a cohort is live."""
+    if not NAME.fullmatch(name) or (registry / name).is_symlink():
+        raise ValueError("invalid cohort")
+    owner = normalize_owner(owner)
+    root = registry / name
+    with lock(state_path.with_suffix(".lock")):
+        state = read(state_path)
+        if state["events"].get(name, {}).get("delivery") not in (None, "pending"):
+            raise ValueError("delivery already attempted; reconcile first")
+        freeze = root / "freeze.json"
+        if freeze.is_symlink():
+            raise ValueError("expected a local freeze")
+        frozen = freeze.read_bytes()
+        metadata = json.loads(frozen)
+        if (metadata.get("state") != "ready"
+                or read(root / "regression.json").get("name") != name
+                or metadata.get("spec_sha256") != sha(root / "regression.json")):
+            raise ValueError("expected a ready freeze matching this cohort")
+        state.setdefault("owners", {})[name] = {"owner": owner, "freeze_sha256": hashlib.sha256(frozen).hexdigest()}
+        atomic_json(state_path, state)
+
+
+def reconcile(state_path, name, event_id, disposition):
+    """Operator attests to an exact event lookup before unlocking an ambiguous send."""
+    with lock(state_path.with_suffix(".lock")):
+        state = read(state_path)
+        entry = state["events"][name]
+        if entry["delivery"] != "uncertain" or entry["event"]["id"] != event_id:
+            raise ValueError("expected an uncertain delivery and its exact event ID")
+        entry["reconciled"] = {"at": time.time(), "result": disposition}
+        entry["delivery"] = "sent" if disposition == "accepted" else "pending"
+        atomic_json(state_path, state)
+
+
+def _owner(root, state, digest):
+    override = state.get("owners", {}).get(root.name)
+    if override:
+        if override["freeze_sha256"] != digest:
+            raise ValueError("owner registration belongs to another freeze")
+        return override["owner"]
+    frozen = (root / "freeze.json").read_bytes()
+    if hashlib.sha256(frozen).hexdigest() != digest:
+        raise ValueError("freeze changed during owner lookup")
+    return json.loads(frozen).get("closeout_owner")
+
+
+def _publish(path, state, errors):
+    # The LAN view gets dispositions only. Keep thread identifiers, CLI replies
+    # and evidence paths in the operator's private state.
+    rows = {name: {"delivery": item["delivery"], "id": item["event"]["id"],
+                   "reason": item.get("reason")}
+            for name, item in state["events"].items() if item["delivery"] != "sent"}
+    rows.update({name: {"delivery": "blocked", "reason": "check cohort evidence"} for name in errors})
+    payload = {"alerts": rows}
+    if not path.exists() or read(path) != payload:
+        atomic_json(path, payload)
+
+
+def scan(registry: Path, state_path: Path, legacy_ledger: Path, t3: str, *,
+         dry_run: bool = False, dashboard_status: Path | None = None) -> dict:
     with lock(state_path.with_suffix(".lock")):
         state = read(state_path)
         legacy_names = read(legacy_ledger)["notified"]
         if not isinstance(legacy_names, list) or any(not isinstance(name, str) for name in legacy_names):
             raise ValueError("invalid historical notification ledger")
         notified = set(legacy_names)
-        result = {"ready": [], "sent": [], "uncertain": [], "errors": {}}
-        for status in sorted(registry.glob("laya-*/job-status.json")):
-            root = status.parent
-            if root.name in notified or root.name in state["events"]:
+        result = {"ready": [], "sent": [], "uncertain": [], "pending": {}, "errors": {}}
+        for status in sorted(registry.glob("*/job-status.json")):
+            root, name = status.parent, status.parent.name
+            prior = state["events"].get(name)
+            if name in notified or (prior and prior["delivery"] != "pending"):
+                continue
+            # An ownerless immutable freeze needs registration, not another
+            # potentially multi-megabyte inspection every minute.
+            if prior and not prior.get("owner") and name not in state.get("owners", {}):
+                result["pending"][name] = "owner required"
                 continue
             try:
-                if (root.is_symlink() or status.is_symlink()
+                if (root.is_symlink() or status.is_symlink() or (root / "freeze.json").is_symlink()
                         or status.stat().st_mtime_ns <= state["armed_at_ns"]
                         or not (root / "freeze.json").is_file()):
                     continue
+                # Only opt in non-Laya suite names via explicit frozen ownership.
+                if (not name.startswith("laya-") and name not in state.get("owners", {})
+                        and not read(root / "freeze.json").get("closeout_owner")):
+                    continue
+                # Skip large running projections. A missing or stale heartbeat
+                # never proves completion; closeout still checks physical release.
+                health = root / "coordinator-health.json"
+                if health.is_file():
+                    try:
+                        beat = read(health)
+                        if beat.get("state") == "running" and 0 <= time.time() - beat["wall"] < 90:
+                            continue
+                    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+                        pass  # A broken advisory heartbeat must not mask a verified closeout.
                 event = closeout(root)
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                result["errors"][root.name] = str(error)
+                if event is None:
+                    continue
+                if prior and prior["event"]["id"] != event["id"]:
+                    raise ValueError("freeze changed after closeout")
+                owner = _owner(root, state, event["freeze_sha256"])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                result["errors"][name] = str(error)
                 continue
-            if event is None:
+            result["ready"].append(name)
+            entry = {"event": event, "owner": owner, "delivery": "pending"}
+            try:
+                if not owner:
+                    raise ValueError("missing owner")
+                thread = destination(t3, owner)
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+                entry["reason"] = "owner unavailable or waiting" if owner else "owner required"
+                result["pending"][name] = entry["reason"]
+                if not dry_run and prior != entry:
+                    state["events"][name] = entry
+                    atomic_json(state_path, state)
                 continue
-            result["ready"].append(root.name)
             if dry_run:
                 continue
-            check_controller(t3, controller)
-            entry = {"event": event, "delivery": "uncertain"}
-            state["events"][root.name] = entry
+            # The preflight may take seconds. Never send a stale receipt.
+            try:
+                if closeout(root) != event:
+                    continue
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                result["errors"][name] = str(error)
+                continue
+            entry.update(delivery="uncertain", thread=thread)
+            state["events"][name] = entry
             atomic_json(state_path, state)
             try:
-                entry["acknowledgment"] = t3_send(t3, controller, event)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                # A timeout or crash can follow acceptance. Preserve the stable event for reconciliation.
+                entry["acknowledgment"] = t3_send(t3, thread, event)
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
                 entry["error"] = type(error).__name__
-                result["uncertain"].append(root.name)
+                result["uncertain"].append(name)
             else:
                 entry["delivery"] = "sent"
-                result["sent"].append(root.name)
+                result["sent"].append(name)
             atomic_json(state_path, state)
+        if dashboard_status and not dry_run:
+            _publish(dashboard_status, state, result["errors"])
         return result
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("arm", "scan", "inspect"))
+    parser.add_argument("action", choices=("arm", "scan", "inspect", "register", "reconcile", "check-owner"))
     parser.add_argument("--registry", required=True, type=Path)
     parser.add_argument("--state", type=Path)
     parser.add_argument("--legacy-ledger", type=Path)
-    parser.add_argument("--controller")
+    parser.add_argument("--dashboard-status", type=Path)
+    parser.add_argument("--owner")
+    parser.add_argument("--event-id")
+    parser.add_argument("--disposition", choices=("accepted", "not-sent"))
     parser.add_argument("--t3", default="t3")
     parser.add_argument("--cohort")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if args.dry_run and args.action != "scan":
+        parser.error("--dry-run is only valid for scan")
+    if args.action == "check-owner":
+        print(destination(args.t3, args.owner))
+        return 0
     if args.action == "inspect":
         if not args.cohort or not NAME.fullmatch(args.cohort):
             parser.error("inspect requires a named --cohort")
@@ -163,16 +297,26 @@ def main(argv=None) -> int:
         return 0 if event else 1
     if args.state is None:
         parser.error("--state is required")
+    if args.action == "register":
+        if not args.cohort or not args.owner:
+            parser.error("register requires --cohort and --owner")
+        register(args.registry, args.state, args.cohort, args.owner)
+        return 0
+    if args.action == "reconcile":
+        if not args.cohort or not args.event_id or not args.disposition:
+            parser.error("reconcile requires --cohort, --event-id and --disposition")
+        reconcile(args.state, args.cohort, args.event_id, args.disposition)
+        return 0
     if args.action == "arm":
         with lock(args.state.with_suffix(".lock")):
             if not args.state.exists():
                 atomic_json(args.state, {"armed_at_ns": time.time_ns(), "events": {}})
         return 0
-    if not args.legacy_ledger or not args.controller:
-        parser.error("scan requires --legacy-ledger and --controller")
-    result = scan(args.registry, args.state, args.legacy_ledger, args.t3, args.controller,
-                  dry_run=args.dry_run)
-    if args.dry_run or any(result.values()):
+    if not args.legacy_ledger:
+        parser.error("scan requires --legacy-ledger")
+    result = scan(args.registry, args.state, args.legacy_ledger, args.t3,
+                  dry_run=args.dry_run, dashboard_status=args.dashboard_status)
+    if args.dry_run or result["sent"] or result["uncertain"] or result["errors"]:
         print(json.dumps(result, sort_keys=True))
     return 1 if result["errors"] or result["uncertain"] else 0
 

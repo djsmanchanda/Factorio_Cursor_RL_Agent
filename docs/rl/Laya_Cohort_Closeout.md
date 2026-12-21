@@ -1,56 +1,79 @@
-<!-- Path: docs/rl/Laya_Cohort_Closeout.md | Purpose: Operate the controller closeout hook and validate evidence handoffs. -->
+<!-- Path: docs/rl/Laya_Cohort_Closeout.md | Purpose: Register the initiating thread and deliver one verified completion ping. -->
 
-# Laya cohort closeout
+# Laya cohort completion notifications
 
-The Miniship user timer checks the local frozen regression registry once a minute.
-It wakes the configured T3 controller after all planned job IDs and arms reconcile,
-the coordinator is stopped, and executed jobs have cleaned up and released their
-reservations, processes and sockets. The check reuses the scheduler's existing
-predecessor closeout gate. A cancelled-before-start job stays in the denominator.
-A completely unstarted cohort does not trigger a review. The controller owns
-interpretation, adoption and queueing under its current authority.
+## Starting a cohort
 
-The service sends a queued message through the local `t3 thread send` command.
-It pins the freeze and terminal job-status hashes and records the T3 acknowledgment.
-The legacy notification ledger suppresses previously handled cohorts. A separate
-durable state file suppresses duplicate deliveries across service runs or crashes.
-If the T3 send outcome is ambiguous, find the exact closeout event ID in the
-controller history and reconcile it before retrying. An already accepted event
-must not be sent again. An unavailable T3 preflight retries at the next reconciliation.
+The initiating agent identifies itself when it enqueues a cohort. The controller
+records `closeout_owner` in the immutable freeze. No per-cohort approval,
+watcher, scheduled model turn or open dashboard is required.
 
-## Install or inspect
+- In a local T3 shell, enqueue normally. The launcher reads `T3CODE_THREAD_ID`.
+- When launching through a wrapper, SSH or a service that drops the originating
+  environment, pass `--owner t3:THREAD_ID` to `tools.laya_checkpoint_regression enqueue`
+  or supply `owner=` to the Python `enqueue` function. Prefer a full T3 thread
+  link to preserve the environment. The explicit argument takes precedence
+  over a per-launch `LAYA_CLOSEOUT_OWNER`, then the initiating thread.
+- Missing or malformed ownership stops a new enqueue before any registry
+  files are created. Do not set a host-wide default. A T3 thread can run any
+  provider. A qualified `codex:`, `claude:` or `opencode:` ID must identify
+  a matching local T3 inbox. A native session alone cannot receive a T3 ping.
 
-Use an immutable checkout of the hook and the project's Python environment.
-On Miniship, `LAYA_CLOSEOUT_CHECKOUT` in `~/.config/laya-cohort-closeout.env`
-points to the installed sender and its unit templates. Run cohort inspection
-from that checkout and receipt validation from the project checkout.
-Confirm the local registry and owning T3 thread. Check campaign units and the
-active deadline before changing the delivery path. The hook needs no Factorio
-restart, save change or new network listener.
+The Miniship controller's single user timer checks the frozen registry about
+once per minute. It checks every planned job ID and arm, terminal status,
+coordinator shutdown, reservation release and the scheduler's physical cleanup
+checks. Cancellations before admission count toward the plan. A completely
+unstarted cohort does not trigger delivery.
 
-For a read-only historical check from the hook checkout:
+The controller queues a short completion message with the cohort name,
+planned count and stable event ID directly to the owner. No review, adoption
+or new run is requested. The private state records the freeze and job status
+hashes, per-arm counts and T3 acknowledgment. The dashboard exposes pending
+and uncertain alerts without thread IDs. An unavailable, mismatched or waiting
+thread stays pending. The sender never falls back to another thread.
+
+## Inspecting and reconciling
+
+Run from the installed checkout with the project interpreter. Substitute the
+registry and state paths from the installation. Use `check-owner` for a read-only
+route check, and `register` for an existing cohort whose owner is known.
+Registration pins the exact freeze without changing it.
 
 ```bash
-python -m tools.laya_cohort_closeout inspect --registry PROJECT_ROOT/data/laya-experiments --cohort COHORT
+python -m tools.laya_cohort_closeout check-owner --registry REGISTRY --owner t3:THREAD_ID
+python -m tools.laya_cohort_closeout register --registry REGISTRY --state STATE --cohort COHORT --owner t3:THREAD_ID
+python -m tools.laya_cohort_closeout inspect --registry REGISTRY --cohort COHORT
+python -m tools.laya_cohort_closeout scan --registry REGISTRY --state STATE --legacy-ledger LEDGER --dry-run
 ```
 
-For a new installation, populate `~/.config/laya-cohort-closeout.env` with
-`LAYA_CLOSEOUT_CHECKOUT`, `LAYA_CLOSEOUT_PYTHON`, `LAYA_CLOSEOUT_REGISTRY`,
-`LAYA_CLOSEOUT_LEGACY_LEDGER`, `LAYA_CLOSEOUT_CONTROLLER` and `LAYA_CLOSEOUT_T3`.
-Use the absolute paths to the hook checkout, Python, local registry, historical
-`notified.json` and T3 binary. Set the controller to the current owner's thread ID.
-The Miniship registry and ledger are below `data/laya-experiments` and
-`data/laya-orchestration/laya-loop`. Keep Starship on its existing drain policy.
+A lock, the historical ledger and the private state suppress repeat sends.
+A crash or timeout after delivery begins leaves an uncertain event. Check the
+exact event ID in the destination history. Reconcile with `accepted` if it
+arrived, or `not-sent` only if non-delivery is confirmed. Leave it uncertain
+if the outcome remains unknown.
 
-Run `python -m tools.laya_cohort_closeout arm --registry REGISTRY --state STATE`
-once. `STATE` defaults in the service to
-`${XDG_STATE_HOME:-$HOME/.local/state}/laya-cohort-closeout/state.json`.
-Arming starts the delivery window at the current timestamp and keeps any existing
-state. Use `scan --dry-run` with the same paths and controller to check eligibility.
-Install the example units without their `.example` suffix and enable the timer.
-Use `journalctl --user -u laya-cohort-closeout.service` and the private state file
-to verify the first actual wake. Keep periodic health monitoring and route terminal
-notifications through a single sender. Disable the timer to roll back delivery.
+```bash
+python -m tools.laya_cohort_closeout reconcile --registry REGISTRY --state STATE --cohort COHORT --event-id EVENT_ID --disposition accepted
+```
+
+## Installing the controller once
+
+Use an immutable checkout. In `~/.config/laya-cohort-closeout.env`, set
+`LAYA_CLOSEOUT_CHECKOUT`, `LAYA_CLOSEOUT_PYTHON`, `LAYA_CLOSEOUT_REGISTRY`,
+`LAYA_CLOSEOUT_LEGACY_LEDGER`, `LAYA_CLOSEOUT_DASHBOARD_STATUS` and
+`LAYA_CLOSEOUT_T3` to absolute paths. Remove the former global controller.
+Use the project registry `data/laya-experiments`, the historical ledger
+`data/laya-orchestration/laya-loop/notified.json` and the public status
+`data/laya-cohort-dashboard/closeout.json`. Keep the existing private state
+at `${XDG_STATE_HOME:-$HOME/.local/state}/laya-cohort-closeout/state.json`.
+
+For a fresh controller only, run
+`python -m tools.laya_cohort_closeout arm --registry REGISTRY --state STATE`
+to set the initial cutoff. Verify a dry run, install the example service and
+timer without their `.example` suffixes, reload user units and enable
+`laya-cohort-closeout.timer`. Disable that timer to pause delivery. Preserve
+the ledger and state on upgrades. Never run a second sender. No Factorio
+restart, campaign change or new listener is required.
 
 ## Evidence receipt
 

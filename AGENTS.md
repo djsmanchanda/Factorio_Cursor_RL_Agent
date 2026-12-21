@@ -34,6 +34,7 @@ Read [system invariants](docs/system_invariants.md). The boundaries most often v
 ## Experiments and adoption
 
 - Campaigns run from a frozen code copy under a user systemd unit with a deadline. Commit before freezing, or record the uncommitted diff in `freeze.json`. Never edit, redeploy or restart under an active campaign; queue behind it.
+- Identify the responsible thread at enqueue. The launcher captures `T3CODE_THREAD_ID` automatically. Pass `--owner` or `owner=` when launching outside that thread. The [controller](docs/rl/Laya_Cohort_Closeout.md) sends one completion ping after every planned job is terminal and physical cleanup is verified. No per-cohort approval, agent cron or second sender is needed. Keep unknown legacy owners and unavailable routes pending, never fall back to a retired controller, and reconcile uncertain sends by event ID before retrying. The initiating thread owns interpretation unless reassigned.
 - Change one factor per arm (preferences multiply). Count every planned job; omitted crashes bias results.
 - Adopt only by the rule in `docs/rl/laya_variants/README.md`. Smoke runs check wiring; training means decision volume at real choice points.
 - Separate hard legality validators from soft preferences. Preserve seeded exploration; do not collapse into hand-authored layouts.
