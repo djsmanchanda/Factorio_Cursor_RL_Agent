@@ -312,10 +312,13 @@ def _check_lab_placement_space(client, actions, *, clear_tiles=(), reserved_tile
 
 
 def _physical_lab_plan(session, packet, previous, packs):
+    from orchestrator.dedicated_science import reserved_science_growth
     from orchestrator.science_feedstocks import owned_feedstock_power_tiles
 
     c = session.client
-    power_tiles = owned_feedstock_power_tiles(getattr(session, "bridge", None), "nauvis", "player")
+    bridge = getattr(session, "bridge", None)
+    power_tiles = owned_feedstock_power_tiles(bridge, "nauvis", "player") | reserved_science_growth(
+        bridge, "nauvis", "player")
     old_sources = packet.get("sources", {})
     sources = _physical_pack_sources(session, old_sources.keys() | packs.keys(), old_sources)
     amount = packet["count"]
@@ -513,6 +516,7 @@ def _save_lab_record(path, record):
 
 
 def _grid_external_reservations(session):
+    from orchestrator.dedicated_science import reserved_science_growth
     from orchestrator.mall_builder import mall_grid_reserved_tiles, _reserved_district_tiles
     from orchestrator.power_district import load_reserved_tiles
     from orchestrator.science_feedstocks import owned_feedstock_power_tiles
@@ -524,6 +528,7 @@ def _grid_external_reservations(session):
         | _reserved_district_tiles("nauvis", "player", include_labs=False)
         | (load_reserved_tiles(output) if output is not None else set())
         | owned_feedstock_power_tiles(bridge, "nauvis", "player")
+        | reserved_science_growth(bridge, "nauvis", "player")
     )
 
 

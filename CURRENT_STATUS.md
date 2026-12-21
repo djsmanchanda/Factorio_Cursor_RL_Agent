@@ -2440,3 +2440,10 @@ Forecast 206155 still made blue with no consumption. Terminal summaries
 now separate science flow from credited progress and show repeated
 outcomes and sampled stock. 177 focused cases passed, fast 939 passed
 and one skipped. Timer unchanged. Future runner freezes only.
+
+## 2026-12-22 01:12 IST — Protect science row growth across planners
+
+Compact layout reserves future machine positions for lab, pole and
+roboport routing and avoids shared mall power sites. Offline crossing
+replay and 235 focused tests passed, fast 939 passed with one skip.
+See Laya_Science_Expansion.md for the 206157 evidence gap. New freezes only.

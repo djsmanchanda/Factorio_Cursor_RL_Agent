@@ -1863,6 +1863,7 @@ def extend_power(
 
     Steam commissioning can pin the generating grid to its measured anchor.
     """
+    from orchestrator.dedicated_science import reserved_science_growth
     from orchestrator.research_operations import owned_lab_reservation_tiles
 
     invocations = getattr(bridge, "operation_invocations", None)
@@ -1997,6 +1998,7 @@ def extend_power(
             )
     blocked |= (
         set(reserved_tiles or ())
+        | reserved_science_growth(bridge, surface, force)
         | owned_lab_reservation_tiles(surface, force)
         | _oil_reservation_tiles(bridge, surface, force)
     )
@@ -2609,12 +2611,14 @@ def extend_roboport_coverage(
     roboports out to it (each within link distance of the previous one). Returns
     True if roboports were added (caller should re-check ghost completion),
     False if coverage was already fine."""
+    from orchestrator.dedicated_science import reserved_science_growth
     from orchestrator.research_operations import owned_lab_reservation_tiles
 
     lab_reservation = owned_lab_reservation_tiles(surface, force)
     oil_reservation = _oil_reservation_tiles(bridge, surface, force)
-    if lab_reservation or oil_reservation:
-        reserved_tiles = set(reserved_tiles or ()) | lab_reservation | oil_reservation
+    growth = reserved_science_growth(bridge, surface, force)
+    if lab_reservation or oil_reservation or growth:
+        reserved_tiles = set(reserved_tiles or ()) | lab_reservation | oil_reservation | growth
     if client is not None:
         repaired = _repair_existing_roboport_power(
             client, bridge, surface, force, emit, reserved_tiles=reserved_tiles,

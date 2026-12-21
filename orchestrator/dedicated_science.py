@@ -536,6 +536,24 @@ def _claimed_actions(record, *, skip_input=None):
             yield from actions(row["supplemental_input"]["plan"])
 
 
+@lru_cache(maxsize=1)
+def _growth_tiles(raw, episode_id):
+    # Immutable, scoped to the current ledger contents. Discarded drafts
+    # must release land instead of leaving permanent construction claims.
+    record = decode_science_record(raw, episode_id)
+    return frozenset(tile for a in _expansion_apron_actions(record) for tile in entity_footprint_tiles(a))
+
+
+def reserved_science_growth(bridge, surface, force):
+    """Future machine slices only. Labs must still be able to leave each outlet."""
+    if ((surface, force) != (SURFACE, FORCE)
+            or not getattr(active_session_config(), "compact_science_rows", False)
+            or not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None)):
+        return frozenset()
+    path = _path(bridge)
+    return _growth_tiles(path.read_bytes(), bridge.episode_id) if path.exists() else frozenset()
+
+
 def owned_science_layout_tiles(session):
     """Owned rows and their open consumer exits, including unfunded intentions."""
     rows = _load(session)["rows"]
@@ -799,6 +817,14 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         from orchestrator.construction_coverage import _oil_reservation_tiles
         from orchestrator.foundation_plate_trunks import reserved_trunk_tiles
 
+        if getattr(session, "reference_point", None) is not None:
+            from orchestrator.mall_builder import mall_grid_reserved_tiles, shared_substation_sites
+            from planners.infrastructure_geometry import footprint_tile_indices
+
+            reference = tuple(session.reference_point)
+            district_tiles.update(mall_grid_reserved_tiles(reference))
+            for site, _ in shared_substation_sites(reference):
+                district_tiles.update(footprint_tile_indices(site, 2))
         district_tiles.update(other_apron_tiles)
         district_tiles.update(_oil_reservation_tiles(bridge, SURFACE, FORCE))
         district_tiles.update(reserved_trunk_tiles(bridge, SURFACE, FORCE))
