@@ -2327,3 +2327,10 @@ the reduced target. A 20-sample replay ended at 14 slots versus eight.
 48 scheduler tests passed. Fast gate passed with one skip. Miniship
 returned to 12 active via a one-time bump. Scheduler deployment and
 matching dashboard refresh await an idle campaign boundary.
+
+## 2026-12-21 05:56 IST — Preserve the first UPS reduction
+
+The staged scheduler distinguishes a prior UPS cut from other cooldowns.
+All 49 scheduler and 32 private dashboard tests passed. Fast gate passed
+with one skip. Replay still ended at 14 slots versus eight. Deployment
+awaits release of the active modular cohort.

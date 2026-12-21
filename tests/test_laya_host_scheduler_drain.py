@@ -8,6 +8,14 @@ def _slow(active):
                 power_profile="performance", temp_c=70, available_gb=10, unstable=[])
 
 
+def test_growth_cooldown_allows_first_ups_cut_under_manual_ceiling():
+    config = dict(DEFAULTS, step=1, manual_target=20, unhealthy_samples=1)
+    for prior in ({}, {"settle_reason": "sweet_spot"}, {"settle_reason": "thermal"}):
+        state = dict(target=10, mode="performance", settle_until=9999, **prior)
+        assert choose(config, state, _slow(10), now=100)[:2] == (9, "unhealthy")
+        assert choose(config, state, _slow(9), now=160)[:2] == (9, "settling")
+
+
 def test_low_ups_cannot_stack_cuts_while_the_same_worlds_drain():
     config = dict(DEFAULTS, step=1, unhealthy_samples=2, window_seconds=180, settle_windows=4)
     state = {"target": 16, "mode": "performance"}

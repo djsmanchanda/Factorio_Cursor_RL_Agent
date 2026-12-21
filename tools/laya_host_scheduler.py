@@ -560,6 +560,10 @@ def choose(
         for key in ("trial_base", "trial_total_ups", "trial_started", "trial_ready_since"):
             state[key] = None
 
+    def settle(reason: str) -> None:
+        state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
+        state["settle_reason"] = reason
+
     if state.get("mode") != mode:
         state["mode"] = mode
         clear_trial()
@@ -571,7 +575,7 @@ def choose(
     if target > cap:
         clear_trial()
         if cap_reason == "thermal":
-            state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
+            settle("thermal")
         return done(cap, cap_reason if cap_reason != mode else "mode_cap")
 
     if (int(metrics.get("active_slots") or 0) == 0
@@ -583,9 +587,10 @@ def choose(
         if resume > target:
             return done(resume, "resume_sweet_spot")
 
-    # Admission cuts only take effect as worlds finish. Let the previous cut
-    # settle before counting slow samples, even if the population drops quickly.
-    if now < float(state.get("settle_until") or 0.0):
+    # Only a prior UPS cut delays a new one. A growth cooldown must still
+    # allow the first reduction if the slower worlds fall below the floor.
+    settling = now < float(state.get("settle_until") or 0.0)
+    if settling and state.get("settle_reason") == "ups":
         state["unhealthy_windows"] = 0
         return done(target, "settling")
 
@@ -603,8 +608,12 @@ def choose(
         if state["unhealthy_windows"] < int(config.get("unhealthy_samples", 2)):
             return done(target, "unhealthy_pending")
         state["unhealthy_windows"] = 0
-        state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
+        settle("ups")
         return done(max(min(minimum, target), target - int(config["step"])), "unhealthy")
+
+    if settling:
+        state["unhealthy_windows"] = 0
+        return done(target, "settling")
 
     trial_base = state.get("trial_base")
     trial_total = state.get("trial_total_ups")
@@ -627,7 +636,7 @@ def choose(
         if not improved:
             target = int(trial_base)
             state["sweet_spot"] = target
-            state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
+            settle("sweet_spot")
             clear_trial()
             return done(max(0, min(target, cap)), "sweet_spot")
         state["sweet_spot"] = target
@@ -662,13 +671,13 @@ def choose(
             # collapse to the minimum while the same hot worlds are still active.
             clear_trial()
             if cap_reason == "thermal":
-                state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
+                settle("thermal")
             return done(min(target, cap), cap_reason)
         clear_trial()
         if state["unhealthy_windows"] < int(config.get("unhealthy_samples", 2)):
             return done(target, "unhealthy_pending")
         state["unhealthy_windows"] = 0
-        state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
+        settle("ups")
         target = max(min(minimum, target), target - int(config["step"]))
         return done(min(target, cap), "unhealthy")
 
