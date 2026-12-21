@@ -523,6 +523,7 @@ def enqueue(repo, registry, spec):
             raise ValueError('runtime_mod_set must be a mod set name')
     setup = spec.get('purpose') == 'disposable_source_setup'
     mixed = spec.get('design') == 'mixed-start-v1'
+    assignment = spec.get('experiment_contract', {}).get('assignment')
     full_strict_target = spec.get('full_strict_target')
     if full_strict_target is not None:
         from orchestrator.checkpoint_milestones import MILESTONE_IDS
@@ -630,13 +631,14 @@ def enqueue(repo, registry, spec):
         for bundle, origin, target in inputs:
             for seed in spec['seeds']:
                 for arm in spec['arms']:
+                    if assignment and arm == assignment.get('control') and seed not in assignment['control_seeds']:
+                        continue
                     jobs.append({'id': f'{origin}-{arm}-s{seed}', 'arm': arm, 'seed': seed,
                         'origin': origin, 'checkpoint': origin, 'strict_target': target,
                         'bundle': bundle, 'bundle_sha256': sha(Path(bundle)/'checkpoint.json') if bundle else None,
                         'status': 'queued', 'admission_reserved': False})
         if setup and len(jobs) > 12:
             raise ValueError('Disposable setup cap exceeded')
-    assignment = spec.get('experiment_contract', {}).get('assignment')
     if assignment is not None:
         from tools.laya_experiment_assignment import assign
         jobs = assign(jobs, spec['arms'], assignment, mixed=mixed)

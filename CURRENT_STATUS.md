@@ -2388,3 +2388,11 @@ sites. On a clean Factorio map bots built the proposed port, 10 poles and
 14 local chests. All five requesters received five plates each. Focused
 554 passed, fast 939 passed and one skipped. Opt-in on fresh runners only.
 No deployment, mod change or campaign restart.
+
+## 2026-12-21 13:35 IST — Explicit control subsets for fresh C0 discovery
+
+The scheduler can freeze a declared subset of controls while retaining
+all treatment seeds and rotating first position within pairs. Existing
+balanced assignments retain their complete-block checks. Scheduler 105
+passed, fast 939 passed and one skipped. Future freezes only. No host
+scheduler, installed mod or running campaign change.

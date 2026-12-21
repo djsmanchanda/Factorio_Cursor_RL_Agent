@@ -903,6 +903,18 @@ This scheduling assignment does not establish exposure, effective factors,
 inference eligibility, efficacy or adoption. Effective-factor validation and
 runtime exposure telemetry remain follow-up work; RC11 is incomplete.
 
+### Fresh C0 runs with a control subset
+
+When the user explicitly requests fewer fresh controls than treatments,
+declare `sha256-control-subset-v1` with the assignment seed, the exact
+`control` arm name and distinct `control_seeds` drawn from the policy seeds.
+Only two arms and full C0 starts are eligible. Every seed gets treatment.
+The selected seeds also receive an adjacent control. Use the same hashed
+block order as above and advance the arm rotation only for paired blocks.
+Freeze the subset before dispatch. Report the fresh pairs separately from
+the additional treatment starts and any historical same-seed comparisons.
+Never fill a failed or missing fresh job with a historical observation.
+
 ### Manipulation check
 
 A treatment arm may declare `manipulation_check` in its `arms` entry: the
