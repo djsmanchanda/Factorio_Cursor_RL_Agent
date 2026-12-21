@@ -18,10 +18,12 @@ helpers, cover the same selected seed in every variation and in control.
 The default is off. Confirm existing service before extending near a
 corner. Allow up to 50 tiles per axis between connected port centres,
 including diagonal links, and budget extra medium poles inside existing
-construction reach. Never increase overlap with built roboports over the
-original first hop. Prefer a one-port connection when possible, then minimize
-overlap before considering additional work. Track `ROBOPORT AREA` estimates
-separately from built ports. Compare actual duplicated area by service,
+construction reach. Prefer science sites with existing service and one
+connected port for a group of pending targets. Minimize duplicate 50×50
+logistics area before 110×110 construction overlap. Count additional copies
+of already shared supply tiles separately. Track `ROBOPORT AREA` and
+`ROBOPORT LOGISTICS` proposals separately from installed ports. Compare
+actual duplicated area by service,
 ports and poles spent, unbuilt science requests, powered machines, actual
 delivery, consumption and strict research outcomes on matched starts.
 The offline placement replay does not establish a live saving.

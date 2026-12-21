@@ -16,6 +16,7 @@ from orchestrator.mission_state import _atomic_write
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import _strict_json, acknowledged_layout, plan_sha256
 from orchestrator.parts_mall import MaterialShortage
+from orchestrator.roboport_placement import construction_site_cost
 from orchestrator.session_config import active_session_config
 from orchestrator.work_state import WorkStateSignal
 from planners.belt_bridge import UNDERGROUND_REACH, opposite
@@ -940,10 +941,12 @@ def _science_gas_trunk(client, parents, reserved):
 
 
 def _outside_construction(low, high, ports):
-    """Rasterize the same construction discs as the packet coverage check, at pipe centres."""
+    """Estimate construction coverage at pipe centres before native verification."""
     from orchestrator.construction_coverage import _ROBOPORT_SERVICE_AREAS
 
     radius, square = _ROBOPORT_SERVICE_AREAS['construction']
+    config = active_session_config()
+    square = square or bool(config and config.roboport_area_planning)
     outside = set()
     for y in range(low[1], high[1] + 1):
         spans = []
@@ -1077,12 +1080,24 @@ def _fluid_cell_candidates(client, parents):
     centers = [(midpoint, 12)]
     centers.extend((tuple((mid + 4 * p) / 5 for mid, p in zip(midpoint, point, strict=True)), 16) for point in points)
     seen = set()
+    config = active_session_config()
+    ports = (live_base.roboport_positions(client, 'nauvis', 'player')
+             if config and config.roboport_area_planning else ())
+
+    def site_cost(site):
+        # Check the surveyed 9x9 cell. Pipe candidates still pass their normal routing gates.
+        x, y = site
+        return construction_site_cost(((x + dx, y + dy) for dx in (.5, 8.5) for dy in (.5, 8.5)), ports)
+
     for center, offset in centers:
         x, y = map(math.floor, center)
         anchors = [(x, y), (x - offset, y), (x, y - offset), (x + offset, y), (x, y + offset)]
         areas = live_base.find_clear_areas(client, 'nauvis', anchors, 9, 9, avoid_resources=True)
-        for site in areas.values():
-            if site and site not in seen:
+        sites = [site for site in areas.values() if site]
+        if ports:
+            sites.sort(key=site_cost)
+        for site in sites:
+            if site not in seen:
                 seen.add(site)
                 yield (site[0] + 4.5, site[1] + 4.5), 'east'
 

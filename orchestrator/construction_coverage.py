@@ -23,7 +23,9 @@ from orchestrator.parts_mall import MaterialShortage
 from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
 from orchestrator.power_district import append_plan_reservation
-from orchestrator.roboport_placement import clear_chain_positions, improve_first_hop, overlap_area
+from orchestrator.roboport_placement import (
+    clear_chain_positions, coverage_group, improve_first_hop, logistics_overlap, overlap_area, shared_port_site,
+)
 from orchestrator.session_config import (
     active_session_config,
     scaled_poll_seconds,
@@ -2665,7 +2667,29 @@ def extend_roboport_coverage(
     ideals = roboport_chain(nearest, target_position, radius)
     hookup_siting = bool(config and getattr(config, "roboport_hookup_siting", False))
     placed = None
-    if hookup_siting:
+    shared = None
+    if optimize:
+        blocked = set(reserved_tiles or ()) | _district_claim_tiles(bridge, surface, force)
+        work = pending_positions
+        if purpose == "logistic":
+            work = [p for p in work if all(service_distance(q, p, square=True) > radius for q in ports)]
+        targets = coverage_group(work, target_position, radius)
+        shared = shared_port_site(
+            client, surface, force, nearest, targets, ports=ports, port_ghosts=port_ghosts,
+            service_radius=radius, link_distance=link_limit, reserved_tiles=blocked,
+            site_ok=_roboport_hookup_site_ok(blocked),
+        )
+        if shared:
+            # A pending port may be linked to this alternate anchor rather than the nearest one.
+            point, nearest = shared
+            for ghost in port_ghosts:
+                if (service_distance(ghost, nearest, square=True) <= link_limit
+                        and service_distance(ghost, target_position, square=True) <= radius):
+                    _defer_roboport_coverage_wave(target_position, purpose, [ghost], state="constructing")
+            placed = [point]
+            emit(f"  ROBOPORT AREA: one proposed {purpose} port at {point} covers {len(targets)} pending sites"
+                 f", overlap {overlap_area(point, ports, radius):g} of {(2 * radius) ** 2:g} square tiles")
+    if placed is None and hookup_siting:
         # Site ports where extend_power can hook them up: outside district
         # claims and with a free terminal-pole ring. One fallback below keeps
         # today's placement reachable when no such corridor exists.
@@ -2695,11 +2719,7 @@ def extend_roboport_coverage(
             f"{target_position} is outside {purpose} coverage of the roboport at "
             f"{nearest} but no chain position could be derived; investigate directly"
         )
-    if optimize:
-        blocked = set(reserved_tiles or ()) | _district_claim_tiles(bridge, surface, force)
-        work = pending_positions
-        if purpose == "logistic":
-            work = [p for p in work if all(service_distance(q, p, square=True) > radius for q in ports)]
+    if optimize and not shared:
         better = improve_first_hop(
             client, surface, nearest, target_position, placed, ports=ports, pending=work, port_ghosts=port_ghosts,
             **geometry,
@@ -2711,6 +2731,10 @@ def extend_roboport_coverage(
             emit(f"  ROBOPORT AREA: {purpose} first hop {placed[0]} -> {better[0]} for {len(work)} pending sites"
                  f", overlap {before:g} -> {after:g} of {(2 * radius) ** 2:g} square tiles")
             placed = better
+    if optimize:
+        shared_area, extra = logistics_overlap(placed[0], ports)
+        emit(f"  ROBOPORT LOGISTICS: proposed {placed[0]} shares {shared_area:g} square tiles"
+             f" with existing ports, {extra:g} additional copies")
     wave_starts = (
         range(0, len(placed), _ROBOPORT_WAVE)
         if client is None else range(0, _ROBOPORT_WAVE, _ROBOPORT_WAVE)
