@@ -138,3 +138,24 @@ def test_parallel_lane_requirements_use_combined_demand_and_exclude_fluids():
     purple = science_capacity_plan(compile_status({"recipes": recipes}, {**targets, PURPLE: 1}))["items"]
     assert purple["iron-plate"]["per_s"] == pytest.approx(72)
     assert purple["rail"]["yellow_lanes"] == 2
+
+
+def test_stall_diagnosis_scopes_attempts_to_last_reset_and_rates_to_terminal_tick():
+    from training.laya_ops_runner import stall_diagnosis
+
+    item = "underground-belt"
+    guard = dict(last_reset={"tick": 1040661}, observed_tick=1060616, remaining_shortages={item: 4})
+    results = [dict(tick=t, option_id="op.produce.module", operation="produce", code="material_shortage",
+                    blocker_stock={item: n}) for t, n in [(1040660, 1), (1040661, 3), (1059000, 5)]]
+    interval = dict(end_tick=1060616, produced={"chemical-science-pack": .046}, consumed={"chemical-science-pack": 0})
+    state = dict(available=True, science_sps={"long": interval})
+    info = stall_diagnosis(guard, results, state)
+    assert info["ticks_since_reset"] == 19955 and info["decisions_since_reset"] == 2
+    assert info["unsuccessful_choices"] == [dict(option_id="op.produce.module", code="material_shortage", count=2)]
+    assert info["shortage_stock_samples"][item] == dict(first_tick=1040661, last_tick=1059000, first=3, last=5)
+    assert info["science_flow"] == "production_without_consumption"
+    interval["consumed"]["chemical-science-pack"] = .01
+    assert stall_diagnosis(guard, results, state)["science_flow"] == "consumption_observed"
+    interval["end_tick"] -= 1
+    stale = stall_diagnosis(guard, results, state)
+    assert stale["science_flow"] == "unmeasured" and stale["science_window"] is None
