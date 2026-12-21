@@ -1307,3 +1307,101 @@ def test_forecast_includes_remote_feed_coverage_and_port_ingredients(graph):
     assert result["crafts"]["advanced-circuit"] == 1
     assert result["crafts"]["steel-plate"] == result["crafts"]["iron-gear-wheel"] == 45
     assert packet_forecast(plan, {"transport-belt": 1}, [(50, 0)], preserves_apron=False)["missing"] == {}
+
+
+def test_compact_row_funds_real_power_link_and_keeps_demand_sized_sites(monkeypatch, tmp_path, graph):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, emit=lambda _: None)
+    session.bridge = SimpleNamespace(script_output=tmp_path, episode_id=session.episode_id)
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *a, **kw: set())
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *_: ((18.5, -16.5), "medium-electric-pole"))
+    monkeypatch.setattr(science_feedstocks, "_placeable", lambda *_: True)
+    monkeypatch.setattr(science, "_owner_construction_stock", lambda *_: dict.fromkeys(science.ROW_ENTITIES, 200))
+    def sites(*args, **kwargs):
+        assert kwargs["footprint"] and kwargs["step"] < 10
+        return {i: (x-6, -3) for i, x in enumerate((45, 32, 28, 18))}
+    monkeypatch.setattr(live_base, "find_clear_areas", sites)
+    item = "iron-gear-wheel"
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    session.science_layout_demand = {item: 7 * science._recipe_rate(item, 1)}
+    with use_session_config(OperationSessionConfig(compact_science_rows=True)):
+        packet = science._build_packet(session, item, None, {"iron-plate": [.5, -6.5, "east"]},
+                                       {"automation-science-pack"}, 1, record)
+        row = science._load(session)["rows"][item]
+        assert row["origin"] == [18, 0]
+        assert row["packets"] == [packet]
+        poles = [science._position(a) for a in actions(packet["plan"]) if a["entity"] == "medium-electric-pole"]
+        assert len(poles) >= 3
+        chain = [(18.5, -16.5), *poles[2:], poles[0]]
+        assert all(math.dist(a, b) <= 9 for a, b in zip(chain, chain[1:]))
+        assert row["growth_slots"] == 7
+        future = science._row_layout(item, row["origin"], 1, 6, set(), continuation=True)[0]
+        assert science._footprint(future).isdisjoint(science._footprint(packet["plan"]))
+        assert science._footprint(future) <= science.owned_science_layout_tiles(session)
+        monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *_: None)
+        with pytest.raises(ValueError, match="generating grid"):
+            science._row_power_link(session.client, packet["plan"], set())
+
+
+def test_overflow_keeps_a_verified_science_path_and_skips_unfunded_pickup(tmp_path, graph, monkeypatch):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    item = "advanced-circuit"
+    consumers = {"chemical-science-pack"}
+    template, _, feeds = science._row_layout(item, (0, 0), 0, 1, consumers | {science.LOGISTIC_CONSUMER})
+    sources = {}
+    for ingredient, (point, heading) in feeds.items():
+        dx, dy = DIRECTION_VECTORS[heading]
+        sources[ingredient] = [point[0] - 14 * dx, point[1] - 14 * dy + (6 if heading == "east" else 0), heading]
+    left = min(x for x, _ in science._footprint(template)) - 3
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda *_a, **_k: {0: (left, -3)})
+    bridge = SimpleNamespace(script_output=tmp_path, episode_id="fixture",
+                             operation_invocations=SimpleNamespace(returned_plans=lambda **_: []))
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, bridge=bridge)
+    record = science._load(session)
+    with use_session_config(OperationSessionConfig(science_mall_overflow=True)):
+        packet = science._build_packet(session, item, None, sources, consumers, 1, record)
+        row = science._load(session)["rows"][item]
+        assert row["logistic_slot"] == 0
+        plastic = science._plastic_port(row)
+        assert plastic and science._exit_tiles({"plastic": plastic}) <= science.owned_science_layout_tiles(session)
+        assert not any("chest" in a["entity"] for a in actions(packet["plan"]))
+        monkeypatch.setattr(live_base, "construction_entity_states",
+                            lambda *a: {k: "unplaced" for k in a[-1]})
+        monkeypatch.setattr(science, "_owner_construction_stock", lambda *_: {"inserter": 2})
+        science._commission_mall_overflow(session, item, row, record)
+        assert "logistic_target" not in row and not row["branches"]
+        stock = {"inserter": 1, "passive-provider-chest": 1}
+        monkeypatch.setattr(science, "_owner_construction_stock", lambda *_: stock)
+        assert science._pickup_available(session, "plastic-bar", plastic)
+        _, port, branch, _ = science._branch_geometry(row["origin"], 0, logistic=True)
+        assert not science._pickup_available(session, item, port, branch=branch)
+        stock.update({"splitter": 1, "transport-belt": 1})
+        assert science._pickup_available(session, item, port, branch=branch)
+        monkeypatch.setattr(live_base, "construction_entity_states",
+                            lambda *a: {k: "installed" for k in a[-1]})
+        assert not science._pickup_available(session, "plastic-bar", plastic)
+        receipt = {"plan": science._plan([{"name": "dedicated_science_provider_plastic-bar",
+                                          "actions": science.science_overflow.hardware(plastic)}]),
+                   "report": dict(ok=True, tick=1, failed_placements=0, recipe_failures=0)}
+        bridge.operation_invocations.returned_plans = lambda **_: [receipt]
+        assert science._pickup_available(session, "plastic-bar", plastic)
+        split = next(a for a in actions(packet["plan"]) if "output_priority" in a)
+        guard = science.science_overflow.guard(plastic, split["direction"])
+        assert science.entity_footprint_tiles(guard) <= science.owned_science_layout_tiles(session)
+        split["output_priority"] = "left" if split["output_priority"] == "right" else "right"
+        with pytest.raises(ValueError, match="overflow"):
+            science.decode_science_record(json.dumps(record).encode(), session.episode_id)
+
+
+def test_no_straight_plastic_run_keeps_the_original_feed():
+    from orchestrator import science_overflow
+    link = [science._ghost("transport-belt", (x + .5, .5), "east") for x in range(4)]
+    original = copy.deepcopy(link)
+    assert science_overflow.draft(link, set(), lambda _: False) is None
+    assert link == original and science_overflow.decode(link) is None

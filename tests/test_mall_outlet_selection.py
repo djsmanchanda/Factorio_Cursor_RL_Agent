@@ -141,3 +141,31 @@ def test_finite_cell_not_retagged_behind_foreign_hand(twins, monkeypatch):
     with use_session_config(ON), pytest.raises(ab.ProductionPrerequisiteDeferred) as exc:
         ab._tag_finite_mall_cells(twins.client, object(), 'nauvis', 'player', 'pipe', 366, (0, 0), lambda *_: None)
     assert exc.value.details['phase'] == 'finite_tag'
+
+
+def test_released_half_precedes_retagging_only_for_an_unrestricted_order(twins, monkeypatch):
+    vacant = (0.5, 0.5)
+    origin = (0, -1)
+    requester, provider = (4.5, .5), (4.5, -.5)
+    monkeypatch.setattr(ab, "mall_slot_positions", lambda _: [(origin, "left", vacant)])
+    monkeypatch.setattr(live_base, "unset_assemblers_at",
+                        lambda *a: {vacant: "assembling-machine-1"} if vacant in a[-1] else {})
+    existing = live_base.entity_at
+    def read(client, surface, point):
+        if point in (requester, provider):
+            return {"name": "requester-chest" if point == requester else "passive-provider-chest", "force": "player"}
+        return existing(client, surface, point)
+    monkeypatch.setattr(live_base, "entity_at", read)
+    groups = ["order:right"]
+    monkeypatch.setattr(live_base, "requester_logistic_groups", lambda *_: groups)
+    def choose(excluded=()):
+        return ab._borrow_free_mall_cell(twins.client, "nauvis", "player", "pipe", (0, 0),
+                                         allowed_original_recipes=None, allow_shared_provider=True,
+                                         require_stocked_original=False, excluded_origins=set(excluded))
+    assert choose()[1] == LEFT
+    with use_session_config(OperationSessionConfig(released_mall_first=True)):
+        assert choose()[1] == vacant
+        assert choose([origin])[1] == LEFT
+        assert twins.choose()[1] == LEFT
+        groups.append("unfinished:left")
+        assert choose()[1] == LEFT

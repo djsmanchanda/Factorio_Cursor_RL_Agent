@@ -2426,3 +2426,10 @@ Enqueue requires a responsible thread and captures it automatically in T3.
 The controller sends a short ping after physical closeout. 128 focused cases
 passed, fast 939 passed and one skipped. Upgrade the single Miniship timer
 and retain its private state. No campaign, Factorio or mod restart.
+
+## 2026-12-22 01:03 IST — Expandable science production trials
+
+Nine forecast variants cover mall orders, steel, powered rows, splitters,
+logistics and one science set/s. See docs/rl/Laya_Science_Expansion.md.
+474 focused cases and 939 fast tests passed with one fast skip. Offline
+only. Use a new disposable freeze for comparisons. Nothing deployed.

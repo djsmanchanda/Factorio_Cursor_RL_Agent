@@ -10,6 +10,20 @@ from training.laya_factory_status import goal_demand, machine_rate, observed_rec
 from training.laya_research import SCIENCE_PACKS
 
 
+def science_capacity_plan(board):
+    """Science-only gross flow, before dividing demand among physical routes."""
+    items = {}
+    for need in board["needs"]:
+        rate = need["goal_required_per_s"]
+        if not rate:
+            continue
+        entry = {"per_s": rate, "machines_by_tier": need["machines_needed"]}
+        if need["material_type"] == "item":
+            entry["yellow_lanes"] = max(1, math.ceil(rate / ROW_BELT_CAPACITY - 1e-9))
+        items[need["item"]] = entry
+    return {"targets": board["targets"], "lane_per_s": ROW_BELT_CAPACITY, "items": items}
+
+
 def _assemblers(facts):
     for item, spec in observed_recipes(facts).items():
         parts = spec.get("ingredients") or ()

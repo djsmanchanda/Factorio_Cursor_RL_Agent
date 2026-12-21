@@ -63,6 +63,8 @@ def update_science_rates(state, sample):
     if not history or end["tick"] - history[-1]["tick"] >= 60:
         history.append(end)
     windows = {"recent": 3600, "long": state["sustain_ticks"]}
+    if state.get("one_per_second"):
+        windows["ten_minutes"] = 36000
     earliest = end["tick"] - max(windows.values())
     while len(history) > 1 and history[1]["tick"] <= earliest:
         history.pop(0)

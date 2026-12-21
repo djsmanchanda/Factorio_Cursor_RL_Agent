@@ -131,6 +131,12 @@ def test_refinery_growth_wait_surfaces_short_items_and_withholds_unchanged_repea
     filtered = runner.apply_terminal_extension_filter(menu, enabled=True)
     assert [o["option_id"] for o in filtered["options"]] == ["op.produce.inserter", "wait.300"]
 
+    # An inserter delivered directly to its ghost never increases network stock.
+    ext_opt["features"] = {}
+    runner.apply_site_retry_facts(menu, results, tick=1000 + runner.WAIT_EXPIRY,
+                                  stock={"inserter": 0}, projects={})
+    assert not ext_opt["features"].get("extension_retry_wait")
+
     # Once inserters arrive, extension reopens.
     menu["options"][0]["features"] = {}
     runner.apply_site_retry_facts(menu, results, tick=1300, stock={"inserter": 2}, projects={})

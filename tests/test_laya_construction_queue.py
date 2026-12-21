@@ -24,6 +24,11 @@ def test_current_installation_holds_only_new_growth_and_keeps_bound_cutover():
     assert "op.extend.copper-plate" in ids()
     row["refinery_growth_target"] = 12
     assert "op.extend.iron-plate" in ids()
+    row["capacity"] = {"connected_ore_per_second": 3.25}
+    menu = compile_options({"needs": []}, [], tick=600, refinery_outputs=outputs)
+    facts = next(o["features"] for o in menu["options"] if o["option_id"] == "op.extend.iron-plate")
+    assert facts["refinery_cutover_pending"] and facts["refinery_growth_target"] == 12
+    assert "smelter_only" not in facts
 
 
 def test_paid_ghosts_keep_gross_target_and_shared_precursors_count_reserved_stock_once():
@@ -362,3 +367,44 @@ def test_an_observed_ready_starter_after_a_wait_outcome_lets_its_plate_fund_a_tr
     # Not observed ready, or never attempted by this run: the stage stays unproven.
     assert refinery(observed_starters({**facts, "stone": {"blocker": "not_producing"}})) is None
     assert refinery(observed_starters(facts), history=results[:-1]) is None
+
+
+def test_current_construction_batch_covers_held_stock_before_old_refusal_and_forecast():
+    # s206170 had two held chests, one missing and only one spare advanced circuit.
+    item = "passive-provider-chest"
+    projects = {str(n): {"active": True, "state": "supply_wait", "required": {item: 1},
+                         "reserved": {item: 1} if n < 2 else {}, "missing": {} if n < 2 else {item: 1}}
+                for n in range(3)}
+    results = [{"ok": True, "operation": "mall_slot", "params": {"item": "gear"}},
+               {"ok": False, "operation": "extend", "params": {"recipe": "stone-brick"},
+                "code": "material_shortage", "stock_at": {item: 4}, "details": {"required": {item: 1}}}]
+
+    def offer(enabled, forecast=0):
+        menu = compile_options({"needs": []}, results, recipes={item: {"product_amount": 1}},
+                               stock={item: 2}, construction_projects=projects, project_inputs=True,
+                               construction_queue=True, current_construction_batch=enabled,
+                               mall_forecast={item: forecast})
+        return next(o for o in menu["options"] if o["option_id"] == f"op.produce.{item}")
+
+    assert offer(False)["params"]["stock_target"] == 5
+    for forecast in (0, 3):
+        option = offer(True, forecast)
+        assert option["params"]["stock_target"] == 3
+        assert option["features"]["construction_shortfall"] == 1
+        assert "forecast_buffer" not in option["features"]
+    projects["2"]["active"] = False
+    assert offer(True)["params"]["stock_target"] == 5
+
+
+def test_project_and_ghost_claims_stay_separate_across_networks():
+    from orchestrator.operation_observation import economics_observation
+
+    sample = economics_observation({"projects": {"build": {"reserved": {"belt": 803, "pipe": 252}}}},
+                                  {"main": {"items": {"belt": 803, "pipe": 273}, "reserved": {"pipe": 252}},
+                                   "remote": {"items": {}, "reserved": {"pipe": 2}}})
+    stock = sample["stock"]
+    assert stock["unreserved"] == {"belt": 0, "pipe": 21}
+    assert stock["ghost_reserved"] == {"pipe": 254}
+    assert stock["free_after_ghosts"] == {"belt": 803, "pipe": 21}
+    assert stock["ghost_shortfall"] == {"pipe": 2}
+    assert "ghost_reserved" not in economics_observation({}, {"main": {"items": {}}})["stock"]

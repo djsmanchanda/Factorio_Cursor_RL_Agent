@@ -9,6 +9,7 @@ import os
 from orchestrator import live_base, operation_facts
 from orchestrator.construction_coverage import assert_affordable
 from orchestrator.parts_mall import MaterialShortage
+from orchestrator.session_config import active_session_config
 from orchestrator.stage_services import StuckError, _LOGISTIC_REQUEST
 from orchestrator.stage_transport import _plan_belt_transport, _through_belt_source, _transport_mode
 from orchestrator.work_state import WorkStateSignal
@@ -135,11 +136,11 @@ def _terminal(client, surface, force, provider):
     raise SteelSeedRecoveryWait("steel seed waits for an unused verified iron-output terminal")
 
 
-def _logistic_feed(surface, force, endpoint, inserter):
+def _logistic_feed(surface, force, endpoint, inserter, *, count=_LOGISTIC_REQUEST):
     return {"surface": surface, "force": force, "phases": [{"name": "steel_seed_iron_refeed",
         "actions": [inserter, {"action_type": "place_ghost", "entity": "requester-chest",
             "position": {"x": endpoint[0], "y": endpoint[1]},
-            "logistic_request": {"name": "iron-plate", "count": _LOGISTIC_REQUEST}}]}]}
+            "logistic_request": {"name": "iron-plate", "count": count}}]}]}
 
 
 def _stocked_requester(client, surface, force, repair):
@@ -426,9 +427,13 @@ def plan_starved_seed_refeed(client, surface, force, plan, sidecar, *, require_c
     # One batched read; the requester stands on the intake endpoint (see _logistic_feed).
     networks = (_logistic_networks(client, surface, force, [endpoint for endpoint, _ in intakes])
                 if require_coverage else (None,) * len(intakes))
+    # Four crafts cover 32 seconds on an electric furnace. Persist the
+    # quantity with the ghost so retries always configure the original bill.
+    config = active_session_config()
+    count = 4 * _STEEL_IRON_PER_CRAFT if getattr(config, "steel_refeed_buffer", False) else _LOGISTIC_REQUEST
     uncovered = []
     for (endpoint, inserter), network in zip(intakes, networks, strict=True):
-        repair = _logistic_feed(surface, force, endpoint, inserter)
+        repair = _logistic_feed(surface, force, endpoint, inserter, count=count)
         tiles = {tile for action in repair["phases"][0]["actions"] for tile in entity_footprint_tiles(action)}
         if tiles & nearby:
             continue

@@ -111,7 +111,7 @@ local function trace_slots()
     if not v or (q and (not v.current or v.recipe.name~=q.recipe)) then return end
     local e,r=v.entity,v.recipe
     local row={unit=id,recipe=r.name,status=names[e.status],position=e.position,
-               current=v.current,missing={},outputs={}}
+               current=v.current,crafts=e.products_finished,missing={},outputs={}}
     if row.status=='disabled_by_control_behavior' and e.type=='assembling-machine' then
       local ok,gate=pcall(read_control,e)
       if ok then row.control=gate else issue('control',id) end
@@ -242,7 +242,7 @@ def _delivery(row, part):
     if part.get("room") == 0 and not part.get("chest"):
         return "no requester space for item"
     if part.get("incoming", 0) + local >= short:
-        return "delivery in transit"
+        return "delivery targeted, arrival unverified"
     if part.get("requested") == 0:
         return "no active request"
     if part.get("network_stock", 0) >= short - local:
@@ -343,7 +343,32 @@ def _ingredient_paths(rows, extraction, row, name, part, trail):
             yield f"{step} → {tail}"
 
 
-def diagnose(sample, cells, loans):
+def _requester_progress(row, before, ticks):
+    """Follow a targeted item only across unchanged physical endpoints."""
+    if (not before or not row.get("current") or not before.get("current")
+            or any(row.get(k) is None or row[k] != before.get(k) for k in
+                   ("unit", "recipe", "requester", "arm"))):
+        return {}
+    old = {p["item"]: p for p in before.get("missing") or () if p.get("incoming")}
+    progress = {}
+    for part in row.get("missing") or ():
+        prior = old.get(part["item"])
+        if (not prior or not part.get("network") or prior.get("network") != part["network"]
+                or not part.get("incoming") or prior.get("required") != part.get("required")):
+            continue
+        fields = ("chest", "hand", "have")
+        if (any(type(p.get(k)) is not int for p in (part, prior) for k in fields)
+                or any(type(r.get("crafts")) is not int for r in (row, before))
+                or row["crafts"] < before["crafts"]):
+            continue
+        delta = sum(part[k] - prior[k] for k in fields)
+        crafts = row["crafts"] - before["crafts"]
+        progress[part["item"]] = dict(window_ticks=ticks, craft_delta=crafts, local_stock_delta=delta,
+                                      progress_observed=crafts > 0 or delta > 0)
+    return progress
+
+
+def diagnose(sample, cells, loans, *, previous=None):
     """Retain branch evidence once per unit and compact readable paths per slot."""
     trace = (sample or {}).get("mall") or {}
     rows = trace.get("machines") or {}
@@ -368,6 +393,11 @@ def diagnose(sample, cells, loans):
             paths[8] = "additional paths omitted"
         slots.append({"unit": unit, "recipe": recipe, "order": order, "status": state,
                       "position": cell.get("position"), "paths": paths, "control_note": _control_note(row)})
+        start, end = (previous or {}).get("tick"), (sample or {}).get("tick")
+        if type(start) is int and type(end) is int and end > start:
+            prior = ((previous.get("mall") or {}).get("machines") or {}).get(str(unit))
+            if progress := _requester_progress(row, prior, end - start):
+                slots[-1]["targeted_delivery"] = progress
     unknown = sum(s["status"] == "unknown" for s in slots)
     return {"tick": (sample or {}).get("tick"), "slots": slots, "machines": rows,
             "limited": limited, "extraction": extraction, "unknown": unknown, "starved": sum(bool(s["paths"]) for s in slots),

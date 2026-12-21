@@ -72,6 +72,9 @@ def test_projected_supply_keeps_named_bookings_and_only_opens_verified_extension
     supply[IRON] = PlateSupply(3.5, .5, {'steel-plate':2, 'pipe':.45})
     assert not forecast_plate_shortfalls(board, facts, graph, session, outputs, {IRON:30})
     assert not forecast_plate_shortfalls(board, facts, {}, session, outputs, {})
+    supply[IRON] = PlateSupply(3.25, .5, {"steel-plate": 2, "pipe": .5, "iron-gear-wheel": .5})
+    assert forecast_plate_shortfalls(board, facts, graph, session, outputs, {IRON: 30}) == {
+        IRON: dict(capacity=3.25, projected=3.5, added_draw={})}
     def extensions(preview, tick=99):
         menu = compile_options({'needs': [{'item':IRON,'condition':'satisfied'}]},
                                [dict(operation='foundation', params={'recipe': IRON}, ok=True)],
@@ -114,3 +117,16 @@ def test_steel_prefers_a_sibling_safe_adjacent_site_and_retains_fallback(monkeyp
         validate_build_plan(moved['plan'])
         monkeypatch.setattr(feed,'_sibling_keeper',lambda *_:lambda footprint:False)
         assert select()==original
+
+
+def test_projected_steel_demand_is_net_of_stock_and_merges_existing_bills():
+    from training.laya_ops_runner import steel_promotion_option
+    seed = [{"operation": "steel", "ok": True, "params": {}}]
+    def offer(rate, have, missing=0):
+        return steel_promotion_option(seed, "ok", {"steel-plate": have}, {"steel-plate": missing},
+                                      {}, {}, {}, forecast_rate=rate)
+    assert offer(0, 107) is None and offer(1, 301) is None
+    promotion = offer(1, 107, 20)
+    assert promotion["params"] == {"stock_target": 300, "promote": True}
+    assert promotion["features"]["steel_missing"] == 193
+    assert offer(1, 107, 220)["params"]["stock_target"] == 327

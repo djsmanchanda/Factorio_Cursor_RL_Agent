@@ -59,20 +59,25 @@ _CORRIDORS = (36, 30, 24)
 _MAX_SURFACE_GAP = 16
 
 
-def _new_row(state, belt, source_tier=None, *, corridor=24):
+def _new_row(state, belt, source_tier=None, *, corridor=24, balanced=False):
     tier = source_tier or state.furnace_count
     tail = _adapter_tail(state, tier)
     head = _adapter_tail(state, max(tier, corridor))
+    if balanced and state.variant != "basic":
+        raise ValueError("Only the basic refinery has a free priority outlet")
+    offset = (2 if state.vertical_mirror else -2) if balanced else 0
     return {"origin": list(state.origin), "variant": state.variant, "vertical_mirror": state.vertical_mirror,
             "source_tier": tier, "belt_type": belt,
-            "priority_trunk": [head[0] + 2, tail[1], "east"], "consumer_ports": {}}
+            **({"balanced": True} if balanced else {}),
+            "priority_trunk": [head[0] + 2, tail[1] + offset, "east"], "consumer_ports": {}}
 
 
 def _choose_row(client, bridge, surface, force, state, belt):
     from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
 
-    default = _new_row(state, belt)
     config = active_session_config()
+    balanced = bool(config and getattr(config, "balanced_plate_outlet", False) and state.variant == "basic" and state.owned_actions)
+    default = _new_row(state, belt, balanced=balanced)
     if not config or not config.refinery_growth_corridor or state.furnace_count >= _CORRIDORS[0]:
         return default
     reserved = (_district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
@@ -80,7 +85,7 @@ def _choose_row(client, bridge, surface, force, state, belt):
     for corridor in _CORRIDORS:
         if corridor <= max(24, state.furnace_count):
             break
-        row = _new_row(state, belt, corridor=corridor)
+        row = _new_row(state, belt, corridor=corridor, balanced=balanced)
         port = next_shared_consumer_port(row)
         # The common prefix already crosses this refinery's own expansion reserve.
         extra = [a for a in _spine(state, row) if _position(a)[0] > default["priority_trunk"][0]]
@@ -95,13 +100,24 @@ def _choose_row(client, bridge, surface, force, state, belt):
 def _spine(state, row, tier=None):
     x, y = _adapter_tail(state, tier)
     head_x, head_y, _ = row["priority_trunk"]
-    if y != head_y or x >= head_x:
+    dy = 1 if state.vertical_mirror else -1
+    if y + (2 * dy if row.get("balanced") else 0) != head_y or x >= head_x:
         raise StuckError("The next refinery output requires a new connection to the owned plate trunk",
                          code="refinery_trunk_cutover_unroutable", state="planned",
                          details={"recipe": state.recipe, "furnaces": state.furnace_count,
                                   "target_furnaces": tier or state.furnace_count,
                                   "target_output": [x, y], "trunk_head": [head_x, head_y]})
-    return [_ghost(row["belt_type"], x + i, y) for i in range(1, int(head_x - x) + 1)]
+    belt = row["belt_type"]
+    spine = [_ghost(belt, x + i, head_y) for i in range(1, int(head_x - x) + 1)]
+    if not row.get("balanced"):
+        return spine
+    # The basic End prioritizes its unused outlet. Divide that stream before
+    # pickup, returning the inner output to the existing provider belt.
+    split = _ghost(belt.replace("transport-belt", "splitter"), x - 1, y + 1.5 * dy)
+    turn = _ghost(belt, x, y + dy)
+    return [{**split, "input_priority": "none", "output_priority": "none"},
+            {**turn, "direction": "north" if state.vertical_mirror else "south"},
+            _ghost(belt, x, head_y), *spine]
 
 
 def decode_trunk_record(raw, episode_id):
@@ -144,7 +160,8 @@ def _save(path, episode_id, surface, force, rows):
 
 def _verify_row(state, row):
     for corridor in _CORRIDORS:
-        reference = _new_row(state, row["belt_type"], row["source_tier"], corridor=corridor)
+        reference = _new_row(state, row["belt_type"], row["source_tier"], corridor=corridor,
+                             balanced=row.get("balanced") is True)
         if row["priority_trunk"] == reference["priority_trunk"]:
             break
     else:
@@ -182,7 +199,7 @@ def _verify_row(state, row):
                                          or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
                 {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
                     expected, trunk_gap=gap, head_underground=head_ug, fresh_head=fresh, head_relay=relay,
-                    surface_gap=surface, compact_relay=compact)):
+                    surface_gap=surface, compact_relay=compact, north=entry["port"][2] == "north")):
             raise ValueError("Invalid foundation consumer allocation")
         expected["consumer_ports"][consumer] = entry
 
@@ -210,6 +227,9 @@ def reserved_branch_tiles(bridge, surface, force):
         tiles.update(tile for port in row["consumer_ports"].values()
                      for a in shared_consumer_placements(row, port) for tile in entity_footprint_tiles(a))
         tiles.update(_branch_apron(row, next_shared_consumer_port(row)))
+        config = active_session_config()
+        if config and getattr(config, "compact_science_rows", False):
+            tiles.update(_branch_apron(row, next_shared_consumer_port(row, north=True)))
     return tiles
 
 
@@ -387,6 +407,38 @@ def _other_trunk_reserved_tiles(bridge, surface, force, row):
                      for a in shared_consumer_placements(other, port) for tile in entity_footprint_tiles(a))
         tiles.update(_branch_apron(other, next_shared_consumer_port(other)))
     return tiles
+
+
+def _direct_port(client, bridge, surface, force, row):
+    """Choose the clearer straight outlet before paying for a crossing or a bypass."""
+    from orchestrator.dedicated_science import owned_science_layout_tiles
+    from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
+
+    south = next_shared_consumer_port(row)
+    config = active_session_config()
+    if not config or not getattr(config, "compact_science_rows", False):
+        return south
+    north = next_shared_consumer_port(row, north=True)
+    x, y = map(math.floor, south["trunk_continuation"][:2])
+    survey = live_base.transport_occupancy_snapshot(client, surface, (x - 4, y - 9), (x + 2, y + 10)).occupancy
+    blocked = (_district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
+               | _other_trunk_reserved_tiles(bridge, surface, force, row) | owned_science_layout_tiles(bridge))
+    blocked.update(tile for occ in survey.occupants for tile in occ.tiles)
+    blocked.update(tile for tile, way in belt_discharges(survey.occupants)
+                   if (tile, way) != ((x - 2, y), "east"))
+    used = [port["port"][2] for port in row["consumer_ports"].values()]
+
+    def rank(candidate):
+        px, py, heading = candidate["port"]
+        dy = DIRECTION_VECTORS[heading][1]
+        clear = next((i for i in range(1, 8) if (math.floor(px), math.floor(py) + dy * i) in blocked), 8)
+        return -clear, used.count(heading)
+
+    for candidate in sorted((south, north), key=rank):
+        if blocked.isdisjoint(_branch_apron(row, candidate)) and _placeable(
+                client, shared_consumer_placements(row, candidate)):
+            return candidate
+    return south  # The existing guarded bypass handles blocked heads.
 
 
 def _bypass_surface_approach(client, row, head, blocked, occupancy):
@@ -895,6 +947,8 @@ end
 for _,edge in ipairs(helpers.json_to_table(EDGES)) do
   local source,destination=at(edge[1]),at(edge[2])
   if not source or not destination then rcon.print('missing') return end
+  local second=edge[3] and at(edge[3])
+  local second_linked=false
   local under=source.type=='underground-belt' and destination.type=='underground-belt'
   local tunnel=under and source.belt_to_ground_type=='input'
   local linked=tunnel and destination.belt_to_ground_type=='output'
@@ -906,10 +960,12 @@ for _,edge in ipairs(helpers.json_to_table(EDGES)) do
     rcon.print('disconnected') return
   end
   for _,e in pairs(destination.belt_neighbours.inputs) do
-    if e~=source then rcon.print('foreign_inlet') return end
-    if not tunnel then linked=true end
+    if e==source then
+      if not tunnel then linked=true end
+    elseif e==second then second_linked=true
+    else rcon.print('foreign_inlet') return end
   end
-  if not linked then rcon.print('disconnected') return end
+  if not linked or (edge[3] and not second_linked) then rcon.print('disconnected') return end
   if destination.type=='transport-belt' then
     for i=1,2 do
       for _,stack in pairs(destination.get_transport_line(i).get_contents()) do
@@ -1182,12 +1238,21 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
     tail, belt = source
     row = row or _choose_row(client, bridge, surface, force, state, belt)
     _verify_row(state, row)
+    if row.get("balanced"):
+        end = (tail[0] - 2, tail[1] + (0.5 if state.vertical_mirror else -0.5))
+        signature = live_base.entity_signatures_at(client, surface, force, [end]).get(end)
+        priority = "right" if state.vertical_mirror else "left"
+        if (not signature or signature.get("name") not in {"splitter", "fast-splitter"}
+                or signature.get("direction") != 4 or signature.get("output_priority") != priority):
+            if build:
+                _needs_extend(item, consumer, reason="foundation_output_unverified")
+            return None
     ports = row["consumer_ports"]
     previous = ports.get(consumer)
     if build and (previous is None or rate > previous["rate"]):
         _require_capacity(client, surface, force, state, row, belt, item, consumer, rate, bridge=bridge)
         if previous is not None or not ports:
-            ports[consumer] = {**(previous or next_shared_consumer_port(row)), "rate": rate}
+            ports[consumer] = {**(previous or _direct_port(client, bridge, surface, force, row)), "rate": rate}
             rows[item] = row
             _save(path, bridge.episode_id, surface, force, rows)
     elif build and _uncommitted_steel_draw(bridge, item, {consumer: previous}):
@@ -1211,13 +1276,22 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
     spine_install = spine[:-1] if first_head_ug else spine
     if spine_install and not _install(client, bridge, surface, force, f"foundation_trunk_{item}", spine_install, emit, build=build):
         return None
-    path_points = [tail, *map(_position, spine_install)]
-    edges = list(zip(path_points, path_points[1:]))
+    edges = []
+    if row.get("balanced"):
+        split, turn, *path_points = map(_position, spine_install)
+        x, y = tail
+        adapter = (x - 1, y)
+        # The pickup is the only merge. Both its ordinary and side inputs must be present.
+        edges.extend([(end, split), (split, turn), (end, adapter), (adapter, tail, turn)])
+        path_points.insert(0, split)
+    else:
+        path_points = [tail, *map(_position, spine_install)]
+    edges.extend(zip(path_points, path_points[1:]))
     trunk_head = path_points[-1]
     for index, key in enumerate(consumers):
         if key not in ports:
             # Finish predecessor packets before binding another outlet downstream.
-            ports[key] = {**next_shared_consumer_port(row), "rate": rate}
+            ports[key] = {**_direct_port(client, bridge, surface, force, row), "rate": rate}
             _save(path, bridge.episode_id, surface, force, rows)
         port = ports[key]
         placements = shared_consumer_placements(row, port)
@@ -1319,8 +1393,16 @@ def amend_refinery_delta(bridge, surface, force, state, target, delta):
                          code="refinery_trunk_cutover_unroutable", state="planned",
                          details={"recipe": state.recipe, "furnaces": state.furnace_count,
                                   "target_furnaces": target, "protected_branches": protected})
-    _spine(state, row, target)
-    old_spine = [a for a in _spine(state, row) if entity_footprint_tiles(a) & covered]
+    future = _spine(state, row, target)
+    standing = _spine(state, row)
+    if row.get("balanced"):
+        # Move the split with the End. Its outer input occupies a paid belt
+        # until cutover. Keep the entire downstream suffix and branch ledger.
+        old_spine = [a for a in standing if a not in future]
+        move = [a for a in future if a not in standing]
+        delta = {**delta, "phases": [*delta["phases"], {"name": "move_plate_split", "actions": move}]}
+    else:
+        old_spine = [a for a in standing if entity_footprint_tiles(a) & covered]
     remove = [{**a, "action_type": "remove_entity"} for a in old_spine if a not in additions]
     amended = {**delta, "phases": [*([{"name": "retire_plate_spine_overlap", "actions": remove}] if remove else []),
                                     *delta["phases"]]}

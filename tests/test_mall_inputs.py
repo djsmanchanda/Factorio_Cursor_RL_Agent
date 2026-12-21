@@ -85,7 +85,7 @@ def test_native_trace_reads_all_levels_in_one_sample_and_separates_delivery(surv
     assert result["machines"]["1"]["missing"][0]["requested"] == 10
     assert path in summary(result)
     result = survey("points[1].targeted_items_deliver={{name='electronic-circuit',count=3}}")
-    assert "delivery in transit" in result["slots"][0]["paths"][0]
+    assert "delivery targeted, arrival unverified" in result["slots"][0]["paths"][0]
     assert "copper" not in result["slots"][0]["paths"][0]
     assert result["slots"][1]["paths"]
 
@@ -259,3 +259,22 @@ def test_disabled_supplier_reports_its_own_control_and_coverage(survey):
     trace = survey("machines[2].get_control_behavior=nil")
     assert trace["first_issue"] == {"stage": "control", "unit": 2}
     assert "disabled by control behavior" in trace["slots"][0]["paths"][0]
+
+
+def test_targeted_delivery_records_observed_progress_only_for_the_same_requester():
+    def sample(tick, stock, crafts, requester=101):
+        missing = dict(item="plastic-bar", kind="item", have=0, required=2, incoming=4,
+                       network="2", connected=True, network_stock=4800, chest=stock, hand=0)
+        machine = dict(unit=1, recipe="advanced-circuit", current=True, status="item_ingredient_shortage",
+                       mall=True, requester=requester, arm=50, crafts=crafts, missing=[missing])
+        return {"tick": tick, "mall": {"machines": {"1": machine}}}
+
+    def compare(now):
+        cells = [dict(unit_number=1, recipe="advanced-circuit")]
+        return diagnose(now, cells, [], previous=sample(100, 0, 4))["slots"][0].get("targeted_delivery")
+    assert compare(sample(200, 0, 4))["plastic-bar"] == dict(
+        window_ticks=100, craft_delta=0, local_stock_delta=0, progress_observed=False)
+    assert compare(sample(200, 1, 4))["plastic-bar"]["progress_observed"]
+    assert compare(sample(200, 0, 5))["plastic-bar"]["progress_observed"]
+    assert compare(sample(200, 1, 4, requester=999)) is None
+    assert compare(sample(200, 0, 3)) is None

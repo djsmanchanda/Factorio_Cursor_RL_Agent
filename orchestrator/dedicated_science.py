@@ -11,7 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple
 
-from orchestrator import live_base
+from orchestrator import live_base, science_overflow
 from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
 from orchestrator.construction_coverage import _owner_construction_stock, _submit, assert_affordable, extend_power
 from orchestrator.foundation_capacity import BELT_RATES
@@ -28,11 +28,13 @@ from orchestrator.science_feedstocks import (
     owned_outlet_apron_tiles,
     owned_unsubmitted_feedstock_source_tiles,
 )
+from orchestrator.session_config import active_session_config
 from orchestrator.stage_chemical import _ensure_plan_construction_coverage
 from orchestrator.stage_transport import _CARDINAL_DIRECTION, belt_discharges, plan_new_belt_link, terminal_provider_limit
 from orchestrator.work_state import WorkStateSignal
 from planners.assembler_tiers import BaseCapability, line_machine
 from planners.belt_bridge import DIRECTION_VECTORS, UNDERGROUND_REACH, opposite
+from planners.infrastructure import ROBOPORT_LOGISTIC_RADIUS
 from planners.local_layout_planner import LocalLayoutPlanner
 from planners.plan_validation import actions, entity_footprint_tiles, validate_build_plan
 from planners.recipe_data import (
@@ -54,6 +56,7 @@ EXPANSION_APRON_SLICES = 4
 MAX_OUTPUT_TAPS = 32
 PACKS = (*MINING_PRODUCTIVITY_PACKS, "military-science-pack")
 SHARED_INTERMEDIATES = frozenset({"electronic-circuit", "iron-gear-wheel", "copper-cable"})
+PROVIDER_PRODUCTS = SHARED_INTERMEDIATES | {"advanced-circuit"}
 LOGISTIC_CONSUMER = "logistic-provider"
 ROW_BELT_CAPACITY = BELT_RATES["transport-belt"] / 2
 ROW_ENTITIES = {
@@ -202,7 +205,9 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
             or not {"origin", "sources", "ports", "packets"} <= set(row)
             or set(row) - {"origin", "sources", "ports", "packets", "supplemental_input", "tap_count", "branches",
                            "logistic_slot", "logistic_target", "logistic_side", "logistic_port",
-                           "logistic_delivery_unit", "science_rates"}
+                           "logistic_delivery_unit", "science_rates", "growth_slots"}
+            or ("growth_slots" in row and (type(row["growth_slots"]) is not int
+                                           or not 1 <= row["growth_slots"] <= 256))
             or not _point(row["origin"])
             or not all(type(n) is int for n in row["origin"])
             or not isinstance(row["sources"], dict)
@@ -260,10 +265,18 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
             ):
                 raise ValueError("Invalid dedicated science packet identity")
             machines = []
+            for phase in plan["phases"]:
+                if any(isinstance(a, dict) and "output_priority" in a for a in phase["actions"]):
+                    if index or item != "advanced-circuit" or phase["name"] != "feed_plastic-bar":
+                        raise ValueError("Unexpected dedicated feed priority")
+                    try:
+                        science_overflow.decode(phase["actions"])
+                    except (KeyError, TypeError, AttributeError) as error:
+                        raise ValueError("Malformed ingredient overflow") from error
             for a in actions(plan):
                 if (
                     not isinstance(a, dict)
-                    or set(a) - {"action_type", "entity", "position", "recipe", "direction", "underground_type"}
+                    or set(a) - {"action_type", "entity", "position", "recipe", "direction", "underground_type", "output_priority"}
                     or a.get("action_type") != "place_ghost"
                     or a.get("entity") not in ROW_ENTITIES
                     or not isinstance(a.get("position"), dict)
@@ -316,15 +329,17 @@ def decode_science_record(raw: bytes, episode_id: str) -> dict:
         if (not isinstance(rates, dict) or any(not _name(k) or k == LOGISTIC_CONSUMER
                 or type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for k, v in rates.items())):
             raise ValueError("Invalid dedicated science demand")
-        if "logistic_target" in row and (item not in SHARED_INTERMEDIATES
+        if "logistic_target" in row and (item not in PROVIDER_PRODUCTS
                 or type(row["logistic_target"]) is not int or row["logistic_target"] < 1):
             raise ValueError("Invalid dedicated logistic target")
         if "logistic_delivery_unit" in row and ("logistic_target" not in row
                 or type(row["logistic_delivery_unit"]) is not int or row["logistic_delivery_unit"] <= 0):
             raise ValueError("Invalid dedicated logistic delivery identity")
-        if "logistic_slot" in row and (item not in SHARED_INTERMEDIATES or
+        if "logistic_slot" in row and (item not in PROVIDER_PRODUCTS or
                 type(row["logistic_slot"]) is not int or not 0 <= row["logistic_slot"] < row.get("tap_count", 0)):
             raise ValueError("Invalid dedicated logistic tap slot")
+        if item == "advanced-circuit" and "logistic_target" in row and "logistic_slot" not in row:
+            raise ValueError("Circuit pickup requires a reserved tap")
         if "logistic_side" in row and (item not in SHARED_INTERMEDIATES or "logistic_slot" in row
                 or row["logistic_side"] not in {"north", "south", "east", "west"}
                 or "logistic_target" not in row):
@@ -499,9 +514,18 @@ def _row_hardware_actions(row):
         yield from branch_actions
 
 
+def _plastic_port(row):
+    phases = row["packets"][0]["plan"]["phases"]
+    return next((science_overflow.decode(p["actions"]) for p in phases if p["name"] == "feed_plastic-bar"), None)
+
+
 def _claimed_actions(record, *, skip_input=None):
     for item, row in record["rows"].items():
         yield from _row_hardware_actions(row)
+        if item == "advanced-circuit" and (port := _plastic_port(row)):
+            yield from science_overflow.hardware(port)
+            split = next(a for a in actions(row["packets"][0]["plan"]) if "output_priority" in a)
+            yield science_overflow.guard(port, split["direction"])
         for x, y in _branch_apron_tiles(row):
             yield _ghost("transport-belt", (x + 0.5, y + 0.5))
         if "logistic_side" in row or LOGISTIC_CONSUMER in row["ports"]:
@@ -515,7 +539,10 @@ def _claimed_actions(record, *, skip_input=None):
 def owned_science_layout_tiles(session):
     """Owned rows and their open consumer exits, including unfunded intentions."""
     rows = _load(session)["rows"]
+    config = active_session_config()
+    space = _expansion_apron_actions({"rows": rows}) if config and getattr(config, "compact_science_rows", False) else []
     return ({tile for a in _claimed_actions({"rows": rows}) for tile in entity_footprint_tiles(a)}
+            | {tile for a in space for tile in entity_footprint_tiles(a)}
             | {tile for row in rows.values() for tile in _exit_tiles(row["ports"])})
 
 
@@ -666,9 +693,12 @@ def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRO
             or not other_row.get("packets")
         ):
             continue
-        last_seg = _row_segments(other_row)[-1]
+        segments = _row_segments(other_row)
+        last_seg = segments[-1]
+        remaining = other_row.get("growth_slots", 0) - sum(seg["count"] for seg in segments)
         apron, _, _ = _row_layout(
-            other_item, last_seg["origin"], last_seg["count"], slices, set(), continuation=True
+            other_item, last_seg["origin"], last_seg["count"],
+            max(slices, remaining), set(), continuation=True
         )
         reserved.extend(apron["phases"][0]["actions"])
     return reserved
@@ -688,10 +718,39 @@ def _bridge_specs(item, last_seg, new_origin):
     return specs
 
 
+def _row_power_link(client, plan, blocked):
+    """Include the wire route to the generating grid in the initial funded row."""
+    from orchestrator.construction_coverage import _power_bridge_hops
+    from orchestrator.science_feedstocks import _placeable
+    from planners.infrastructure import POLE_SPECS
+
+    pole = "medium-electric-pole"
+    poles = [_position(a) for a in actions(plan) if a["entity"] == pole]
+    anchor = live_base.nearest_powered_pole(client, SURFACE, FORCE, poles[0])
+    if not anchor or anchor[1] not in POLE_SPECS:
+        raise ValueError("No generating grid available for row")
+    start, name = anchor
+    end = min(poles, key=lambda p: math.dist(start, p))
+    reach = min(POLE_SPECS[name]["wire"], POLE_SPECS[pole]["wire"])
+    if math.dist(start, end) <= reach:
+        return []
+    low = tuple(min(a, b) - 17 for a, b in zip(start, end))
+    high = tuple(max(a, b) + 17 for a, b in zip(start, end))
+    obstacles = live_base.occupied_tiles(client, SURFACE, low, high, include_resources=True)
+    hops = _power_bridge_hops(start, end, reach, blocked | obstacles, orthogonal=True)
+    relays = [_ghost(pole, point) for point in hops]
+    if (any(not (low[0] <= x < high[0] and low[1] <= y < high[1]) for x, y in hops)
+            or not _placeable(client, relays)):
+        raise ValueError("No surveyed power corridor to row")
+    return relays
+
+
 def _build_packet(session, item, row, sources, consumers, needed, record, *, consumer=None, initial_rate=None):
-    reserve_logistic = item in SHARED_INTERMEDIATES and getattr(session, "foundation_plate_trunks_enabled", False)
+    config = active_session_config()
+    overflow = bool(item == "advanced-circuit" and config and getattr(config, "science_mall_overflow", False))
+    reserve_logistic = overflow or (item in SHARED_INTERMEDIATES and getattr(session, "foundation_plate_trunks_enabled", False))
     if reserve_logistic:
-        consumers = consumers | {LOGISTIC_CONSUMER}
+        consumers = (consumers or {item}) | {LOGISTIC_CONSUMER}
     offset = sum(p["count"] for p in row["packets"]) if row else 0
     count = min(DEDICATED_PACKET_MAX, needed - offset)
     owner = f"dedicated_science_{item}_{offset}"
@@ -702,9 +761,16 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         | owned_unsubmitted_feedstock_source_tiles(bridge, SURFACE, FORCE)
     )
     district_tiles.update(reserved_branch_tiles(bridge, SURFACE, FORCE))
-    from orchestrator.session_config import active_session_config
-    config = active_session_config()
-    preflight = bool(config and config.roboport_area_planning and config.science_packet_forecast)
+    compact = bool(config and getattr(config, "compact_science_rows", False))
+    preflight = compact or bool(config and config.roboport_area_planning and config.science_packet_forecast)
+    growth_slices = EXPANSION_APRON_SLICES
+    if compact and not row:
+        # Protect the demand-sized row before the first feed is routed. Only
+        # ghost the current funded packet. Another lane needs its own site.
+        rate = getattr(session, "science_layout_demand", {}).get(item, 0)
+        if rate > 0:
+            machines = math.ceil(min(rate, ROW_BELT_CAPACITY) / _recipe_rate(item, 1) - 1e-9)
+            growth_slices = max(growth_slices, min(256, machines) - count)
     if preflight:
         # Other sources may be waiting on a future row. Only our own inlets
         # need to use their two-tile approach during the initial connection.
@@ -729,19 +795,30 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                 owned.extend(_ghost("transport-belt", _after(port, d)) for d in (1, 2))
     other_aprons = _expansion_apron_actions(record, exclude_item=item)
     other_apron_tiles = {tile for a in other_aprons for tile in entity_footprint_tiles(a)}
+    if compact:
+        from orchestrator.construction_coverage import _oil_reservation_tiles
+        from orchestrator.foundation_plate_trunks import reserved_trunk_tiles
+
+        district_tiles.update(other_apron_tiles)
+        district_tiles.update(_oil_reservation_tiles(bridge, SURFACE, FORCE))
+        district_tiles.update(reserved_trunk_tiles(bridge, SURFACE, FORCE))
     site_bounds = None
     coverage_ports = None
 
     def site_rank(origin):
         nonlocal coverage_ports
-        layout, _, _ = _row_layout(item, origin, 0, count, consumers, continuation=bool(row))
+        layout, _, feeds = _row_layout(item, origin, 0, count, consumers, continuation=bool(row))
         apron_conflict = bool(_footprint(layout) & other_apron_tiles)
-        if not (config and config.roboport_area_planning):
+        if not preflight and not (config and config.roboport_area_planning):
             return (apron_conflict,)
         # Survey once across all candidates. Belts are routed and checked independently.
         if coverage_ports is None:
             coverage_ports = live_base.roboport_positions(session.client, SURFACE, FORCE)
         cost = construction_site_cost((_position(a) for a in actions(layout)), coverage_ports)
+        if compact and not row:
+            distance = sum(abs(pos[0] - sources[part][0]) + abs(pos[1] - sources[part][1])
+                           for part, (pos, _) in feeds.items())
+            return apron_conflict, distance, cost
         return apron_conflict, cost
 
     def _space_clear(tiles):
@@ -769,6 +846,8 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                   "tap_count": max(0, len(consumers) - 1), "branches": {}}
         )
         candidate["packets"] = [*(row["packets"] if row else []), packet]
+        if compact and row is None:
+            candidate["growth_slots"] = count + growth_slices
         if row is None and reserve_logistic and len(consumers) > 1:
             candidate["logistic_slot"] = len(consumers) - 2
         validate_build_plan(plan)
@@ -837,7 +916,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                     trouble = "Owned expansion corridor is occupied"
                     continue
                 specs = _bridge_specs(item, last_seg, origin)
-                for slices, extra_aprons in ((EXPANSION_APRON_SLICES, other_aprons), (1, [])):
+                for slices, extra_aprons in ((growth_slices, other_aprons), (1, [])):
                     plan = {"surface": base_plan["surface"], "force": base_plan["force"], "phases": [dict(base_plan["phases"][0])]}
                     future = _row_layout(item, origin, count, slices, consumers, continuation=True)[0]["phases"][0]["actions"]
                     try:
@@ -872,7 +951,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                         continue
         _wait("dedicated_science_site_wait", item, "planned", reason=trouble, owner=owner, site_bounds=site_bounds)
 
-    template, _, _ = _row_layout(item, (0, 0), 0, count, consumers)
+    template, template_ports, template_feeds = _row_layout(item, (0, 0), 0, count, consumers)
     tiles = _footprint(template)
     left = min(x for x, _ in tiles) - 3
     base_width = max(x for x, _ in tiles) - left + 5
@@ -888,9 +967,24 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         claims = {tile for action in owned for tile in entity_footprint_tiles(action)}
         avoid["reserved_tiles"] = district_tiles | claims | _exit_tiles(sources, (0, 1, 2))
 
+    if compact:
+        # Search by inlet, not the top-left corner of a large empty rectangle.
+        # Leave open ground between parallel rows usable by other routes.
+        growth = _row_layout(item, (0, 0), count, growth_slices, consumers, continuation=True)[0]
+        shape = tiles | _footprint(growth) | _exit_tiles(template_ports) | _branch_apron_tiles(
+            {"origin": (0, 0), "ports": template_ports, "tap_count": max(0, len(consumers) - 1)})
+        avoid.update(footprint={(x - left, y + 3) for x, y in shape}, step=4)
+        centres = [(source[0] - template_feeds[part][0][0], source[1] - template_feeds[part][0][1])
+                   for part, source in sources.items()]
+        cx, cy = (round(sum(axis) / len(axis)) for axis in zip(*centres))
+        anchors = [(cx + left + dx, cy - 3 + dy) for dx, dy in
+                   ((0, 4), (0, -10), (5, 0), (-5, 0), (0, 12), (12, 4), (-12, 4))]
+        anchors.extend((near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (-15, 0), (0, -15)))
+
     def candidate_origins():
         seen = set()
-        for apron_extra in (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0):
+        for apron_extra in ((growth_slices * MACHINE_WIDTH,) if compact
+                            else (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0)):
             sites = live_base.find_clear_areas(
                 session.client, SURFACE, anchors, base_width + apron_extra, 17, avoid_resources=True, **avoid
             )
@@ -928,9 +1022,15 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         # Preserve the two-tile straight exit every future consumer will need at its source.
         outgoing = [_ghost("transport-belt", _after(port, d)) for port in ports.values() for d in (1, 2)]
         outgoing.extend(_ghost("transport-belt", (x + 0.5, y + 0.5)) for x, y in sorted(branch_apron))
-        for slices, extra_aprons in ((EXPANSION_APRON_SLICES, other_aprons), (1, [])):
+        for slices, extra_aprons in ((growth_slices, other_aprons), (1, [])):
+            if compact and slices == 1:
+                break
             plan = {"surface": base_plan["surface"], "force": base_plan["force"], "phases": [dict(base_plan["phases"][0])]}
             future = _row_layout(item, origin, count, slices, consumers, continuation=True)[0]["phases"][0]["actions"]
+            future_tiles = {t for a in future for t in entity_footprint_tiles(a)}
+            if compact and not _space_clear(future_tiles):
+                trouble = "Row has no clear inline expansion space"
+                continue
             try:
                 for ingredient, source in sources.items():
                     # Route ordering cannot consume another ingredient's inlet or source exit.
@@ -962,15 +1062,36 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                         allow_destination_turn=True,
                     )
                     plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
+                if overflow:
+                    plastic = next(p["actions"] for p in plan["phases"] if p["name"] == "feed_plastic-bar")
+                    blocked = district_tiles | future_tiles | _footprint(plan) | tiles | _exit_tiles(sources, (0, 1, 2))
+                    blocked.update(t for a in [*owned, *other_aprons] for t in entity_footprint_tiles(a))
+                    port = science_overflow.draft(plastic, blocked, lambda land: (
+                        _space_clear(land) and not _transport_conflict(session.client, land)))
+                    if port:
+                        tiles.update(_exit_tiles({"plastic": port}))
+                        split = next(a for a in plastic if "output_priority" in a)
+                        tiles.update(entity_footprint_tiles(science_overflow.guard(port, split["direction"])))
+                if compact:
+                    blocked = district_tiles | claims | future_tiles | _footprint(plan) | tiles | _exit_tiles(sources)
+                    relays = _row_power_link(session.client, plan, blocked)
+                    plan["phases"][0]["actions"] = [*plan["phases"][0]["actions"], *relays]
                 candidate = _candidate(plan, candidate_origin=origin, candidate_ports=ports)
                 if stock is None:
                     return _commit(candidate)
-                future_tiles = {t for a in future for t in entity_footprint_tiles(a)}
-                protected = (wide_site and slices == EXPANSION_APRON_SLICES
+                protected = (wide_site and slices == growth_slices
                              and not ((_footprint(plan) | future_tiles) & other_apron_tiles)
                              and not (future_tiles & district_tiles)
                              and not any(future_tiles & entity_footprint_tiles(a) for a in owned))
                 forecast = packet_forecast(plan, stock, coverage_ports, preserves_apron=protected)
+                if compact:
+                    feed_tiles = sum(len(phase["actions"]) for phase in plan["phases"][1:])
+                    forecast.update(feed_tiles=feed_tiles, power_relays=len(relays))
+                    # Include new ports as a cost, without letting one port
+                    # outweigh an arbitrarily long detour.
+                    rank = forecast["rank"]
+                    forecast["rank"] = (rank[0], rank[2], feed_tiles + len(relays) + 2 * ROBOPORT_LOGISTIC_RADIUS * forecast["port_floor"],
+                                        *rank[3:])
                 if not choices:
                     last_attempt = attempt + 2
                 choices.append((candidate, forecast))
@@ -1103,6 +1224,11 @@ def _hardware(row, item):
         or any(not output_points <= reachable(p) for p in machine_points)
     ):
         raise ValueError(f"Disconnected dedicated science graph for {item}")
+    if item == "advanced-circuit" and (port := _plastic_port(row)):
+        source = tuple(row["sources"]["plastic-bar"][:2])
+        if (tuple(port[:2]) not in reachable(source)
+                or _exit_tiles({"plastic": port}) & (by_tile.keys() | source_tiles)):
+            raise ValueError("Disconnected or obstructed plastic overflow")
     if "supplemental_input" in row:
         feed = row["supplemental_input"]
         intake, route = _supplemental_hardware(feed, row, targets, by_tile, reachable)
@@ -1908,6 +2034,9 @@ def _reconcile(session, item, row, record):
         pipe_tiles = owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
         branch_apron = _branch_apron_tiles(row)
         reserved = _footprint(plan) | _exit_tiles(row["ports"]) | branch_apron | power_tiles | pipe_tiles | trunk_tiles
+        config = active_session_config()
+        if config and getattr(config, "compact_science_rows", False):
+            reserved.update(tile for a in _expansion_apron_actions(record) for tile in entity_footprint_tiles(a))
         blocked = (
             (unsubmitted and (
                 matching_occupants
@@ -1982,7 +2111,7 @@ def _reconcile(session, item, row, record):
         ledger = active_material_ledger()
         if ledger is not None:
             ledger.complete(owner)
-        if "origin" in packet:
+        if "origin" in packet or (index == 0 and config and getattr(config, "compact_science_rows", False)):
             # The belt bridges on a detached continuation carry no power.
             # Connect its installed pole grid before commissioning the row.
             anchor = next(_position(a) for a in actions(plan) if a["entity"] == "medium-electric-pole")
@@ -2100,9 +2229,6 @@ def _select_logistic_side(session, item, row, record, reserved):
 
 def _provider_tap(session, item, row, record):
     """Attach one bounded provider to a verified row without moving any consumer endpoint."""
-    from orchestrator.construction_coverage import ensure_logistic_coverage
-    from orchestrator.foundation_plate_trunks import _install
-
     if "logistic_slot" in row:
         _consumer_port(session, item, row, record, LOGISTIC_CONSUMER)
     reserved = (
@@ -2114,6 +2240,13 @@ def _provider_tap(session, item, row, record):
     reserved.update(tile for other in record["rows"].values() for tile in _exit_tiles(other["ports"]))
     if "logistic_slot" not in row and "logistic_side" not in row:
         _select_logistic_side(session, item, row, record, reserved)
+    return _install_provider_pair(session, item, row, record, reserved)
+
+
+def _install_provider_pair(session, item, row, record, reserved):
+    from orchestrator.construction_coverage import ensure_logistic_coverage
+    from orchestrator.foundation_plate_trunks import _install
+
     pickup, arm, chest, direction = _logistic_geometry(row, row.get("logistic_side"))
     owner = f"dedicated_science_provider_{item}"
     target = row["logistic_target"]
@@ -2144,6 +2277,65 @@ def _provider_tap(session, item, row, record):
         _wait("dedicated_science_power", item, "power_wait", owner=owner)
     _configure_provider(session, item, target, limit, owner, chest, provider)
     return chest
+
+
+def _pickup_available(session, item, port, *, branch=None):
+    """Only start a funded, additive pickup. Never adopt a matching foreign chest."""
+    owner = f"dedicated_science_provider_{item}"
+    hardware = science_overflow.hardware(port)
+    keys = [(a["entity"], _position(a)) for a in hardware]
+    journal = getattr(session.bridge, "operation_invocations", None)
+    if not journal:
+        return False
+    states = live_base.construction_entity_states(session.client, SURFACE, FORCE, keys)
+    if any(states.get(k) not in {"installed", "pending", "unplaced"} for k in keys):
+        return False
+    occupied = [a for k, a in zip(keys, hardware) if states[k] != "unplaced"]
+    if occupied:
+        # Match the exact owner's acknowledged actions, including partial repairs.
+        for entry in journal.returned_plans(phase_prefixes=(owner,)):
+            plan = entry["plan"]
+            if (plan["surface"], plan["force"]) != (SURFACE, FORCE) or not acknowledged_layout(entry["report"]):
+                continue
+            for phase in plan["phases"]:
+                if phase["name"] == owner:
+                    occupied = [a for a in occupied if a not in phase["actions"]]
+            if not occupied:
+                break
+        if occupied:
+            return False
+    missing = [key for key in keys if states[key] == "unplaced"]
+    if branch:
+        # Before touching a working belt, budget the entire optional branch.
+        # A committed replacement has its own funding and reconciliation path.
+        missing.extend((a["entity"], _position(a)) for a in actions(branch))
+    if not missing:
+        return True
+    stock = _owner_construction_stock(session.client, SURFACE, FORCE, missing, owner)
+    return bool(stock and all(stock.get(name, 0) > 0 for name, _ in missing))
+
+
+def _commission_mall_overflow(session, item, row, record):
+    """Keep a priority outlet usable while a spare chest is unavailable."""
+    slot = row.get("logistic_slot")
+    if slot is None:
+        return
+    _, port, plan, _ = _branch_geometry(row["origin"], slot, logistic=True)
+    branch = None if LOGISTIC_CONSUMER in row["branches"] else plan
+    if _pickup_available(session, item, port, branch=branch):
+        if "logistic_target" not in row:
+            row["logistic_target"] = 1
+            _save(session, record)
+        _provider_tap(session, item, row, record)
+        _delivering_provider(session, item, row, record, 1)
+    if item == "advanced-circuit" and (plastic := _plastic_port(row)) and _pickup_available(
+            session, "plastic-bar", plastic):
+        reserved = (_district_reserved_tiles(session.bridge)
+                    | owned_feedstock_power_tiles(session.bridge, SURFACE, FORCE)
+                    | owned_unsubmitted_feedstock_source_tiles(session.bridge, SURFACE, FORCE)
+                    | owned_science_layout_tiles(session))
+        pickup = {"ports": {LOGISTIC_CONSUMER: plastic}, "logistic_target": 1}
+        _install_provider_pair(session, "plastic-bar", pickup, record, reserved)
 
 
 def _configure_provider(session, item, target, limit, owner, chest, provider):
@@ -2503,6 +2695,10 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                 if target:
                     row["logistic_target"] = target
                 _save(session, record)
+            config = active_session_config()
+            if (config and getattr(config, "science_mall_overflow", False)
+                    and product in {"advanced-circuit", "iron-gear-wheel"} and logistic_target is None):
+                _commission_mall_overflow(session, product, row, record)
             checked[key] = row, observed
             return checked[key]
 

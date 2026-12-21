@@ -89,3 +89,15 @@ def test_tunnel_keeps_exact_input_output_pairing(monkeypatch):
     # Input 1,0 is paired with 4,0, so claiming it tunnels to 8,0 must fail.
     assert not _run(monkeypatch, _chain(), [[[1, 0], [8, 0]]])
     assert _run(monkeypatch, _chain(), [[[1, 0], [4, 0]]])
+
+
+def test_provider_return_requires_both_owned_inputs_and_no_third_feed(monkeypatch):
+    world = """
+    mk('0,0','transport-belt',nil,4) mk('1,0','transport-belt',nil,4)
+    mk('1,1','transport-belt',nil,0) feeds('0,0','1,0')
+    """
+    edges = [[[0, 0], [1, 0], [1, 1]]]
+    assert not _run(monkeypatch, world, edges)
+    world += " feeds('1,1','1,0')"
+    assert _run(monkeypatch, world, edges)
+    assert not _run(monkeypatch, world + " mk('1,-1','transport-belt',nil,8) feeds('1,-1','1,0')", edges)

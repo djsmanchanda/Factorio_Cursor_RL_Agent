@@ -615,13 +615,17 @@ down.belt_to_ground_type='output'
 down.underground_belt_neighbour=up
 up.belt_to_ground_type='input'
 up.belt_neighbours.inputs={collector}
+collector.get_max_transport_line_index=function() return 0 end
 local function drill(x, status, item)
     return {active=true, status=status, drop_position={x,1}, prototype={mining_speed=0.5},
             mining_target={name=item, prototype={mineable_properties={mining_time=1}}},
             to_be_deconstructed=function() return false end}
 end
 local drills={drill(1,1,'iron-ore'), drill(2,2,'iron-ore'), drill(3,3,'iron-ore'),
-              drill(4,1,'iron-ore'), drill(5,1,'copper-ore')}
+              drill(4,1,'iron-ore'), drill(5,1,'copper-ore'), drill(6,4,'iron-ore')}
+for i,d in ipairs(drills) do d.unit_number=i end
+drills[1].mining_target.amount=1146
+drills[6].mining_target=nil
 local surface={find_entities_filtered=function(q)
     if q.name=='electric-furnace' then return {{to_be_deconstructed=function() return false end}} end
     if q.type=='mining-drill' then return drills end
@@ -629,7 +633,7 @@ local surface={find_entities_filtered=function(q)
     return {q.position[1]==4 and foreign or collector}
 end}
 game={surfaces={nauvis=surface},forces={player=force}}
-defines={entity_status={working=1,waiting_for_space_in_destination=2,no_power=3}}
+defines={entity_status={working=1,waiting_for_space_in_destination=2,no_power=3,no_minable_resources=4}}
 helpers={}
 rcon={}
 """)
@@ -648,6 +652,20 @@ rcon={}
         "iron-plate": {"ore": "iron-ore", "inputs": [(0, 0)], "furnaces": [(1, 0)], "machine": "electric-furnace"},
     })
     assert observed == {"iron-plate": (2, 1.5)}
+    from tests.test_mall_inputs import plain
+    lua.globals().helpers.table_to_json = lambda rows: json.dumps(plain(rows))
+    count, rate, telemetry = capacity.connected_ore(None, SURFACE, FORCE, {
+        "iron-plate": {"ore": "iron-ore", "inputs": [(0, 0)], "furnaces": [(1, 0)],
+                       "machine": "electric-furnace", "observe_outlets": True},
+    })["iron-plate"]
+    outlet = telemetry["outlets"]["4"]
+    assert (count, rate, outlet["drills"], outlet["available_drills"]) == (2, 1.5, 4, 2)
+    samples = {d["unit"]: d for d in outlet["drill_samples"]}
+    assert set(samples) == {1, 2, 3, 6}
+    assert samples[1]["target_amount"] == 1146
+    assert samples[2]["available"] and samples[2]["status"] == "waiting_for_space_in_destination"
+    assert not samples[3]["available"] and samples[3]["status"] == "no_power"
+    assert samples[6] == dict(unit=6, status="no_minable_resources", target=False, available=False)
 
 
 def test_checkpoint_foundation_growth_is_optional_in_old_bundles():
@@ -889,3 +907,82 @@ def test_growth_corridor_shortens_before_occupied_or_reserved_land(world, monkey
         monkeypatch.setattr(science_feedstocks, "_district_reserved_tiles", lambda _: {(5, -23)})
         assert choose() == old
         trunks._verify_row(state, old)
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_balanced_outlet_splits_before_pickup_and_moves_with_end(world, mirror, monkeypatch):
+    from orchestrator.refinery_state import assert_refinery_removals_owned
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+    from planners.plan_validation import entity_footprint_tiles
+
+    item, consumer = "iron-plate", "iron-gear-wheel"
+    world.foundation(item, (0, 0), owned=True, mirror=mirror)
+    verified = []
+    monkeypatch.setattr(trunks, "_verify_flow", lambda *args: verified.append(args[-1]) or True)
+    with use_session_config(OperationSessionConfig(balanced_plate_outlet=True, refinery_growth_corridor=True)):
+        outlet = _ensure(world, item, consumer, 2, shared=False)
+    path = trunks._path(world.bridge, SURFACE, FORCE)
+    original = path.read_bytes()
+    row = trunks._load(path, EPISODE)[item]
+    assert row["balanced"] is True
+    dy = 1 if mirror else -1
+    for tier in range(6, 37, 6):
+        state = capacity.committed_refinery(world.ledger.load(item))
+        x, y = trunks._adapter_tail(state)
+        split, turn, through = (x - 1, y + 1.5 * dy), (x, y + dy), (x, y + 2 * dy)
+        assert world.placed[split]["entity"] == "splitter"
+        assert world.placed[split]["output_priority"] == "none"
+        assert world.placed[turn]["direction"] == ("north" if mirror else "south")
+        assert science_feedstocks.science_feedstock_endpoint(
+            world.client, world.bridge, SURFACE, FORCE, item, source_key=consumer,
+        ) == outlet
+        assert (split, through) in verified[-1] and (split, turn) in verified[-1]
+        assert ((x - 1, y), (x, y), turn) in verified[-1]
+        assert not any(edge[0] == (x, y) for edge in verified[-1])
+        assert path.read_bytes() == original
+        tiles = [tile for a in world.placed.values() for tile in entity_footprint_tiles(a)]
+        assert len(tiles) == len(set(tiles))
+        if tier == 36:
+            break
+        target = tier + 6
+        delta = generate_managed_refinery_extension_plan(item, tier, target, current_variant="basic",
+                                                        vertical_mirror=mirror)
+        owned, amended = trunks.amend_refinery_delta(world.bridge, SURFACE, FORCE, state, target, delta)
+        assert_refinery_removals_owned(world.client, SURFACE, FORCE, owned, amended)
+        growth, cutover = split_managed_refinery_extension_plan(amended, item)
+        world.sync(growth)
+        assert all(world.placed[trunks._position(a)] == a for a in trunks._spine(state, row))
+        world.sync(cutover)
+        plan = generate_managed_refinery_plan(item, target, variant="basic", vertical_mirror=mirror)
+        world.ledger.update_replacement(
+            item, replacement_provider=refinery_interfaces(target, variant="basic", vertical_mirror=mirror).provider,
+            replacement_furnaces=target, replacement_actions=tuple(actions(plan)),
+        )
+    world.placed[split]["output_priority"] = "right"
+    assert science_feedstocks.science_feedstock_endpoint(
+        world.client, world.bridge, SURFACE, FORCE, item, source_key=consumer,
+    ) is None
+    with pytest.raises(ValueError, match="identity"):
+        trunks._verify_row(state, {**row, "balanced": 1})
+
+
+def test_direct_port_uses_both_sides_before_tunnelling_and_resumes(world, monkeypatch):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+    from planners.transport_occupancy import Occupant, RouteOccupancy
+
+    item = "iron-plate"
+    world.foundation(item, (0, 0), owned=True)
+    occupied = [Occupant("live_entity", frozenset({(55, 14)}), name="transport-belt", direction="east")]
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
+                        lambda *_: SimpleNamespace(occupancy=RouteOccupancy(tuple(occupied))))
+    with use_session_config(OperationSessionConfig(compact_science_rows=True)):
+        first = _ensure(world, item, "iron-gear-wheel", 1, shared=False)
+        assert first == (55.5, 11.5, "north")
+        occupied.clear()
+        second = _ensure(world, item, "electronic-circuit", 1, shared=False)
+        assert second == (58.5, 13.5, "south")
+    row = trunks._load(trunks._path(world.bridge, SURFACE, FORCE), EPISODE)[item]
+    assert row["consumer_ports"]["iron-gear-wheel"]["output_priority"] == "right"
+    assert row["consumer_ports"]["electronic-circuit"]["output_priority"] == "left"
+    assert not any("underground" in a["entity"] for _, plan in world.sent for a in actions(plan))
+    assert _ensure(world, item, "iron-gear-wheel", 1, shared=False) == first

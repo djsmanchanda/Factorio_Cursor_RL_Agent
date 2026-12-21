@@ -167,6 +167,7 @@ class Settings:
     ops_shared_science_feedstocks: bool = False
     ops_supply_construction_ghosts: bool = False
     ops_construction_queue: bool = False
+    ops_current_construction_batch: bool = False
     ops_provider_pressure: bool = False
     ops_science_order_queue: bool = False
     ops_science_source_retry: bool = False
@@ -187,6 +188,7 @@ class Settings:
     ops_science_route_focus: bool = False
     ops_science_repair_budget: bool = False
     ops_science_rate_frontier: bool = False
+    ops_science_one_per_second: bool = False
     # Route pack demand to belt-fed assembly while keeping construction stock separate.
     ops_science_supply_graph: bool = False
     ops_science_balanced_start: bool = False
@@ -212,6 +214,12 @@ class Settings:
     ops_central_storage: bool = False
     ops_roboport_transfer: bool = False
     ops_refinery_growth_corridor: bool = False
+    ops_released_mall_first: bool = False
+    ops_steel_refeed_buffer: bool = False
+    ops_steel_demand_horizon: bool = False
+    ops_balanced_plate_outlet: bool = False
+    ops_compact_science_rows: bool = False
+    ops_science_mall_overflow: bool = False
     ops_trunk_science_draw: bool = False
     ops_power_bridge_tail_restock: bool = False
     ops_ppc_ladder_reserve: bool = False

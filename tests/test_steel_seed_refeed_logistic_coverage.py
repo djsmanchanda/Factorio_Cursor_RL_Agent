@@ -246,3 +246,12 @@ def test_lever_off_keeps_the_wave8_selection_configuration_and_delivery(world):
     assert world.state["coverage_reads"] == [] and world.state["covered"] == []
     assert [a["action_type"] for a in recovery.starvation_refeed_retirement_actions(world.sidecar)] == [
         "remove_entity", "remove_entity"]
+
+
+def test_smaller_seed_request_is_persisted_and_legacy_retries_keep_their_count(world):
+    _pass(world, steel_refeed_buffer=True, **COVERAGE)
+    assert _pass(world, **COVERAGE)["commission"] == "configure"
+    assert world.state["requested"] == 20
+    _submitted(world, ALTERNATIVE)
+    assert _pass(world, steel_refeed_buffer=True, **COVERAGE)["commission"] == "configure"
+    assert world.state["requested"] == 100

@@ -2786,7 +2786,8 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         for tile, name in _foundation_branch_reservations(bridge, parents).items():
             reserved.setdefault(tile, name)
         config = active_session_config()
-        if config and config.roboport_area_planning and config.science_packet_forecast:
+        if config and (getattr(config, 'compact_science_rows', False)
+                       or (getattr(config, 'roboport_area_planning', False) and config.science_packet_forecast)):
             from orchestrator.dedicated_science import owned_science_layout_tiles
             for tile in owned_science_layout_tiles(bridge):
                 reserved.setdefault(tile, 'science_row')

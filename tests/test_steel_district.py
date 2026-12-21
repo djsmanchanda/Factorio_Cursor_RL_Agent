@@ -167,3 +167,19 @@ def test_steel_preflights_live_splitters_before_any_reservation(monkeypatch, tmp
     assert events[0] == "survey" and events[-1] == "reservation ok"
     record = json.loads(ledger.path.with_suffix(".steel-district.json").read_text())
     assert record["site"]["split_side"] == 1
+
+
+def test_steel_growth_search_rejects_sites_blocked_only_in_the_next_tier(steel_world):
+    world = steel_world
+    def candidates():
+        return builder._steel_growth_sites(world.client, "nauvis", IRON_PROVIDER, world.reserved)
+    site = candidates()[0]
+    x, y = site[2]
+    def footprint(tier):
+        draft = smelter_block.generate_managed_refinery_plan(
+            "steel-plate", tier, origin_x=x, origin_y=y, variant="basic")
+        return occupied_tile_indices([("steel", draft)])
+    future_only = footprint(12) - footprint(6)
+    world.reserved.add(next(iter(future_only)))
+    assert site not in candidates()
+    assert not world.submitted
