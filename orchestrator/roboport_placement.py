@@ -221,24 +221,32 @@ def _new_area(point: Point, ports: Sequence[Point], radius: float) -> float:
     return area
 
 
+def overlap_area(point: Point, ports: Sequence[Point], radius: float) -> float:
+    """Count each part of the service square already covered by other ports once."""
+    return (2 * radius) ** 2 - _new_area(point, ports, radius)
+
+
 def improve_first_hop(
     client: RconClient, surface: str, source: Point, target: Point, chain: list[Point], *,
     ports: Sequence[Point], pending: Sequence[Point], service_radius: float, service_square: bool,
     link_distance: float, reserved_tiles: set[tuple[int, int]],
-    site_ok: Callable[[Point], bool] | None = None,
+    site_ok: Callable[[Point], bool] | None = None, port_ghosts: Sequence[Point] = (),
 ) -> list[Point]:
-    """Rank connected integer centres for the single port submitted on this pass."""
+    """Minimize overlap with the built network among connected first-hop sites."""
     first = chain[0]
     targets = set(pending) | {target}
     limit = int(link_distance)
     nearby = [q for q in ports if _service_distance(q, source, True) < 2 * service_radius + link_distance]
+    planned = [q for q in port_ghosts if _service_distance(q, source, True) < 2 * service_radius + link_distance]
+
+    projected_ports = nearby + planned
 
     def rank(p, served):
-        # New work and non-overlapping area are preferences. The original target
-        # must still pass the conservative distance check or retain a connected tail.
-        finishes = _service_distance(p, target, service_square) <= service_radius
-        return (not finishes, -served, -_new_area(p, nearby, service_radius), math.dist(p, target),
-                math.dist(p, first), p)
+        # Pending ports only break ties. They cannot prove service or anchor a link.
+        overlap = overlap_area(p, nearby, service_radius)
+        projected = overlap_area(p, projected_ports, service_radius) if planned else overlap
+        needs_tail = _service_distance(p, target, service_square) > service_radius
+        return (needs_tail, overlap, projected, -served, math.dist(p, target), math.dist(p, first), p)
 
     baseline = rank(first, sum(_service_distance(first, q, True) <= service_radius for q in targets))
     reserved = reserved_tiles.union(*(footprint_tile_indices(q, 4) for q in chain[1:]))
@@ -260,12 +268,11 @@ def improve_first_hop(
             ):
                 continue
             served = bisect_right(ys, y + service_radius) - bisect_left(ys, y - service_radius)
-            if len(chain) == 1 and served < -baseline[1]:
-                continue
             if not footprint_tile_indices(p, 4).isdisjoint(reserved):
                 continue
             score = rank(p, served)
-            if score < baseline:
+            # A shortcut saves a port, but it must not increase this hop's overlap.
+            if score[1] <= baseline[1] and score < baseline:
                 choices.append(score)
     if not choices:
         return chain

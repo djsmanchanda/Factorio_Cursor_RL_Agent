@@ -2351,3 +2351,12 @@ opt-in native coverage checks and first-hop area planning. Across 35 offline
 layouts the first port covered 2,046 pending positions versus 1,861, with
 32.8% more modeled new area. Focused 178 passed, fast 939 passed and one
 skipped. Use fresh frozen runners for comparison. No mod or live changes.
+
+## 2026-12-21 12:32 IST — Reduce roboport overlap
+
+The opt-in planner now rejects increases in overlap with built ports and
+uses pending work only to break ties after checking planned ports. In 35
+offline construction cases, shared area fell from 72.3% to 60.8% against
+the original sites. The first port covered 1,772 pending positions versus
+1,861. Focused 181 passed, fast 939 passed and one skipped. Verify total
+ports spent in fresh frozen runners. No deployment or mod change.

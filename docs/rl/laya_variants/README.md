@@ -16,8 +16,10 @@ helpers, cover the same selected seed in every variation and in control.
 [Roboport area](ops-roboport-area.json) enables only
 `ops_roboport_area_planning` on the [direct control](ops-purple-w6-direct.json).
 The default is off. Confirm existing service before extending near a
-corner and rank connected sites by work covered and additional service area.
-Track `ROBOPORT AREA` observations separately from built ports. Compare
+corner. Never increase overlap with built roboports over the original
+first hop. Prefer a one-port connection when possible, then minimize
+overlap before considering additional work. Track `ROBOPORT AREA` estimates
+separately from built ports. Compare actual duplicated area by service,
 ports and poles spent, unbuilt science requests, powered machines, actual
 delivery, consumption and strict research outcomes on matched starts.
 The offline placement replay does not establish a live saving.
