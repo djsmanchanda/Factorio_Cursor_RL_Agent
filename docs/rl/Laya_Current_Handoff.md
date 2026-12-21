@@ -2,6 +2,16 @@
 
 # Laya current evidence index
 
+## 2026-12-21 15:35 IST — Queue independent comparisons for backfill
+
+For future independent Miniship regression cohorts, declare the ongoing
+campaign in [`backfill_after`](Laya_Host_Scheduler.md#backfill-independent-regression-cohorts-2026-12-21).
+Keep validation and result dependencies in `after`. Freeze and launch with
+the updated coordinator. The 40-job roboport comparison below remains on
+its original strict schedule. An offline copy of that queue admitted seven
+reservations at four occupied slots with a host cap of eleven. No additional
+live worlds were started.
+
 ## 2026-12-21 13:36 IST — Roboport area comparison queued on Miniship
 
 `laya-miniship-2126-roboport-area-40-20261221` runs from 4bfbdccd.

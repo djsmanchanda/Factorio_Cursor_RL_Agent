@@ -2411,3 +2411,11 @@ Offline six-AM2 layout uses the standard acid header, checks all new chest
 sites and protects separate direct circuit inlets. Theoretical output is
 27/min. Focused 25 passed and one skipped, fast 939 passed and one skipped.
 No runtime dispatch, mod deployment or restart. Live throughput unverified.
+
+## 2026-12-21 15:35 IST — Backfill independent cohort queues
+
+New regression coordinators can fill vacant slots while earlier runs finish.
+Strict dependencies and host limits still apply. A copied 40-job queue
+reserved seven slots alongside four existing runs under an eleven-slot cap.
+168 focused tests passed, fast 939 passed and one skipped. Future freezes
+only. No live campaign or service changed.

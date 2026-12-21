@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
+from functools import lru_cache
 import copy
 import hashlib
 import json
@@ -377,6 +378,59 @@ def _verified_dynamic_ports(manifest, observed):
             and all(type(port) is int and port == 0 for port in requested))
 
 
+def _handoff_signature(root):
+    return tuple(_file_sig(root / name) for name in
+                 ('freeze.json', 'regression.json', 'planned-jobs.json', 'job-status.json'))
+
+
+@lru_cache(maxsize=16)
+def _handoff_snapshot(root, signature):
+    """Cache only small facts, keyed by the atomic files, never unit liveness."""
+    if None in signature:
+        return None
+    freeze = read(root/'freeze.json')
+    spec = read(root/'regression.json')
+    status = read(root/'job-status.json')
+    if (freeze['state'] != 'ready' or freeze['spec_sha256'] != sha(root/'regression.json')
+            or spec['name'] != root.name or status['name'] != root.name):
+        return None
+    planned = read(root/'planned-jobs.json')['jobs']
+    jobs = status['jobs']
+    if (not jobs or len(jobs) != freeze['planned_jobs'] or len({j['id'] for j in jobs}) != len(jobs)
+            or [(j['id'], j['arm']) for j in jobs] != [(j['id'], j['arm']) for j in planned]):
+        return None
+    laya_experiment_contract.verify(root, spec, freeze, status, action_path=ACTION_PATH)
+    running = 0
+    for job in jobs:
+        if (job['status'] == 'running' and job.get('admission_reserved') is True
+                and job.get('world') and not job.get('cleanup_completed')):
+            running += 1
+        elif (job['status'] not in TERMINAL or job.get('admission_reserved') is not False
+              or not (job.get('cleanup_completed') is True or _never_started(job))):
+            return None
+    return freeze.get('unit', root.name + '.service'), running
+
+
+def backfill_ready(predecessor):
+    """Return the observed file versions and remaining load, or None while blocked."""
+    try:
+        signature = _handoff_signature(predecessor)
+        facts = _handoff_snapshot(predecessor, signature)
+        if facts is None:
+            return None
+        unit, running = facts
+        if running:
+            state = subprocess.check_output(
+                ['systemctl', '--user', 'show', unit, '-p', 'ActiveState', '--value'], text=True, timeout=5)
+            if state.strip() != 'active':
+                return None
+        if _handoff_signature(predecessor) == signature:
+            return signature, running
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def predecessors_done(registry, names):
     for name in names:
         try:
@@ -584,6 +638,13 @@ def enqueue(repo, registry, spec):
         raise ValueError('A future campaign deadline is required')
     if ticks is None and now + spec['trial_wall_seconds'] > cutoff:
         raise ValueError('Campaign deadline must leave a full trial wall window')
+    backfill = spec.get('backfill_after', [])
+    if not isinstance(backfill, list):
+        raise ValueError('backfill_after must list independent cohort names')
+    for predecessor in backfill:
+        validate_cohort_name(predecessor)
+        if predecessor == name or predecessor in spec['after'] or backfill.count(predecessor) != 1:
+            raise ValueError('backfill_after requires distinct cohorts outside strict after dependencies')
     for predecessor in spec['after']:
         if Path(predecessor).name != predecessor or predecessor.startswith('.'):
             raise ValueError('Invalid predecessor')
@@ -1153,7 +1214,10 @@ def collect_result(world, job):
 #: global admission lock for seconds. Refresh the cohort's liveness at this
 #: interval instead, so the host keeps seeing it without the write storm.
 HEARTBEAT_SECONDS = 240
-WAITING_OUTCOMES = frozenset({'waiting_for_host_budget', 'waiting_for_admission_interval', 'ports_unavailable', 'waiting_for_admission_lock'})
+WAITING_OUTCOMES = frozenset({
+    'waiting_for_host_budget', 'waiting_for_admission_interval', 'ports_unavailable',
+    'waiting_for_admission_lock', 'waiting_for_backfill',
+})
 
 
 def _publish(root, mutate, min_interval=0.0):
@@ -1264,6 +1328,9 @@ def _reserve_job(root):
     laya_experiment_contract.verify(root, spec, freeze, action_path=ACTION_PATH)
     if not predecessors_done(root.parent, spec['after']):
         return 'waiting_for_predecessors'
+    # Read large predecessor projections and inspect units outside the host lock.
+    handoffs = {name: backfill_ready(root.parent/name) for name in spec.get('backfill_after', [])}
+
     def reserve(status):
         laya_experiment_contract.verify(root, spec, freeze, status, action_path=ACTION_PATH)
         if any(j.get('legacy_status_missing') for j in status['jobs']):
@@ -1285,6 +1352,11 @@ def _reserve_job(root):
         job = next((j for j in status['jobs'] if j['status'] == 'queued'), None)
         if job is None:
             return 'complete'
+        # Recheck under the same lock as the host-wide occupancy count. A
+        # changed projection needs a fresh eligibility check on the next poll.
+        if any(state is None or _handoff_signature(root.parent/name) != state[0]
+               for name, state in handoffs.items()):
+            return 'waiting_for_backfill'
         if spec.get('dynamic_ports') is True:
             game, rcon = 0, 0
         else:
@@ -1298,6 +1370,8 @@ def _reserve_job(root):
         world = root/'arms'/job['arm']/'code/data/laya-saved-world'/root.name/job['id']
         job.update(status='preparing', world=str(world), game_port=game, rcon_port=rcon,
                    admission_reserved=True, preparation_started=now)
+        if handoffs:
+            job['backfill_running'] = {name: state[1] for name, state in handoffs.items()}
         status['last_admit'] = now
         return dict(job)
     # All admission records, including this suite, use the host's real lock.
