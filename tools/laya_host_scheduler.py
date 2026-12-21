@@ -582,21 +582,29 @@ def choose(
         resume = min(int(state["sweet_spot"]), cap)
         if resume > target:
             return done(resume, "resume_sweet_spot")
+
+    # Admission cuts only take effect as worlds finish. Let the previous cut
+    # settle before counting slow samples, even if the population drops quickly.
+    if now < float(state.get("settle_until") or 0.0):
+        state["unhealthy_windows"] = 0
+        return done(target, "settling")
+
     p95 = metrics.get("ups_p95")
     p98 = metrics.get("ups_p98")
     if p95 is not None and p98 is not None and (p95 < float(config["min_ups_p95"]) or p98 < float(config["min_ups_p98"])):
-        state["unhealthy_windows"] = int(state.get("unhealthy_windows", 0)) + 1
         state["healthy_windows"] = 0
         clear_trial()
+        # A drain can outlast the timer. The larger population tells us
+        # nothing about whether the reduced target also needs a cut.
+        if metrics["active_slots"] > target:
+            state["unhealthy_windows"] = 0
+            return done(target, "draining")
+        state["unhealthy_windows"] = int(state.get("unhealthy_windows", 0)) + 1
         if state["unhealthy_windows"] < int(config.get("unhealthy_samples", 2)):
             return done(target, "unhealthy_pending")
         state["unhealthy_windows"] = 0
         state["settle_until"] = now + float(config["settle_windows"]) * float(config["window_seconds"])
         return done(max(min(minimum, target), target - int(config["step"])), "unhealthy")
-
-    if now < float(state.get("settle_until") or 0.0):
-        target = min(target, cap)
-        return done(target, "settling")
 
     trial_base = state.get("trial_base")
     trial_total = state.get("trial_total_ups")

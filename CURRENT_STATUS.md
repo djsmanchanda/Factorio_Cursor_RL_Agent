@@ -2319,3 +2319,11 @@ The live scheduler now allows growth below 95.5°C in balanced and
 performance modes. The 96°C soft and 97°C hard limits remain in place.
 Seven recorded 12-world readings qualified for a trial on replay.
 The live gate dropped to 15 on low UPS with 16 running. No restart.
+
+## 2026-12-21 05:34 IST — Prevent repeated slot cuts while worlds finish
+
+The scheduler now waits for settling and fresh UPS readings at or below
+the reduced target. A 20-sample replay ended at 14 slots versus eight.
+48 scheduler tests passed. Fast gate passed with one skip. Miniship
+returned to 12 active via a one-time bump. Scheduler deployment and
+matching dashboard refresh await an idle campaign boundary.
