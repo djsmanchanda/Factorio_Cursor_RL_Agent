@@ -2334,3 +2334,12 @@ The staged scheduler distinguishes a prior UPS cut from other cooldowns.
 All 49 scheduler and 32 private dashboard tests passed. Fast gate passed
 with one skip. Replay still ended at 14 slots versus eight. Deployment
 awaits release of the active modular cohort.
+
+## 2026-12-21 08:34 IST — Keep the first science draw across construction waits
+
+Miniship released 80/80 stalled modular trials. Strict C6 was 30/40 control
+and 19/40 modular. No consumption or MP4. Deployed scheduler ade81079 and
+refreshed private controls after release. The opt-in draft booking preserved
+1/12 circuit per second on a reconstructed 206156 retry. Focused tests
+passed 52/52, fast 939 passed and one skipped. Test in new frozen runners
+only. No mod change or adoption.

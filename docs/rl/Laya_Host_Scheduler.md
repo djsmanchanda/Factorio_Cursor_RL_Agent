@@ -45,8 +45,10 @@ The installed Miniship scheduler cut the target from 16 to 10 while
 16 worlds continued to run. Across 20 observations from 05:11 to 05:31
 IST its target reached eight. Replaying those observations with the
 change gave a final target of 14. This tests admission decisions only.
-The live controller still needs deployment at an idle campaign boundary
-with a matching controls dashboard.
+Miniship deployed ade81079 at the idle boundary on 2026-12-21 at 08:24 IST.
+The scheduler heartbeat and gate recovered with unchanged operator settings.
+The temporary private dashboard uses the matching code and original expiry.
+The shared LAN dashboard remains read-only.
 
 The scheduler reads decision-log UPS, temperature, memory and runner liveness.
 Growth compares aggregate UPS after the increased population has a complete

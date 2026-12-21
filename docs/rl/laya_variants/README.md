@@ -11,6 +11,20 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Shared science demand during construction (2026-12-21)
+
+[Draft demand](ops-science-draft-demand.json) enables only
+`ops_science_draft_demand` on the [Wave 7 control](ops-purple-w6-direct.json).
+With plate trunks and propagated demand enabled, a new shared row saves
+the first named consumer's draw with the port. A retry after a materials
+or construction wait can then use the original draw. Existing reservations
+can grow. Older ports without rates still use nominal demand. Funding,
+placement acknowledgment, craft checks and lane limits stay unchanged.
+
+Count `SCIENCE DRAFT DEMAND` events as saved bookings only. Compare retry
+rates, capacity refusals, completed builds and lab consumption across all
+matched starts. This setting defaults to off.
+
 ### Modular science starts (2026-12-20)
 
 [Modular science](ops-modular-science.json) enables only
