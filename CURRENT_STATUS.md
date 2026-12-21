@@ -2369,3 +2369,12 @@ bots powered and joined a diagonal port with ten relays and built a remote
 chest. Overlap fell in 35/35 offline cases, from 60.8% to 44.8% overall.
 Estimated medium poles rose from 173 to 287. Focused 209 passed, fast 939
 passed and one skipped. Use fresh frozen runners only. No mod changes.
+
+## 2026-12-21 13:06 IST — Share ports across plans and minimize logistics overlap
+
+The opt-in planner groups pending positions, checks alternate anchors on
+the same network and prefers covered science sites. Replaying 35 independent
+layouts covered 2,253 positions with 38 new ports versus 50 at 535dd2c6.
+New logistics overlap fell from 1,103 tiles to zero. On a disposable native
+map bots served two distant targets with one shared port. Focused 311 passed,
+fast 939 passed and one skipped. Fresh frozen runners only. No mod change.

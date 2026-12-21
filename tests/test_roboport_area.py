@@ -107,7 +107,7 @@ def choose(first, target, pending, *, ports=((0, 0),), reserve=(), allowed=None,
 def test_pending_work_breaks_equal_overlap_ties(empty):
     target = (60, 0)
     other = (35, 78)
-    p, = choose([(42, 0)], target, [target, other])
+    p, = choose([(42, 0)], target, [target, other], allowed=lambda p: p in {(32, 33), (32, -33)})
     assert math.dist(p, (0, 0)) <= 46 and math.dist(p, target) <= 55
     assert max(abs(p[i] - other[i]) for i in (0, 1)) <= 55
     assert p != (42, 0)
@@ -131,9 +131,9 @@ def test_pending_port_breaks_overlap_tie_without_granting_service(empty):
 
 def test_shortcut_cannot_increase_overlap_with_a_neighbour(empty):
     chain = [(42, -8), (84, 0)]
-    ports = [(0, 0), (0, 46)]
+    ports = [(0, 0), (42, 40)]
     shortcut = (45, 0)
-    assert placement._new_area(shortcut, ports, 55) < placement._new_area(chain[0], ports, 55)
+    assert placement.logistics_overlap(shortcut, ports) > placement.logistics_overlap(chain[0], ports)
     assert choose(chain, (100, 0), [], ports=ports, allowed=lambda p: p == shortcut) == chain
 
 
@@ -261,7 +261,9 @@ def test_diagonal_port_ghost_defers_duplicate_and_unverified_coverage_waits(monk
     monkeypatch.setattr(live_base, "confirmed_construction_positions", lambda *_: set())
     with pytest.raises(ProductionPrerequisiteDeferred):
         _extend_corner()
-    assert wide_map[-1]["position"] == {"x": 50, "y": 50}
+    position = wide_map[-1]["position"]
+    assert 46 <= position["x"] <= 50 and 46 <= position["y"] <= 50
+    assert not footprint_tile_indices((position["x"], position["y"]), 4) & footprint_tile_indices((51, 50), 4)
 
 
 def test_relocation_preserves_even_a_diagonal_neighbour(monkeypatch):
@@ -302,3 +304,82 @@ def test_medium_pole_shortage_blocks_the_new_port(monkeypatch, wide_map):
     monkeypatch.setattr(coverage, "_submit", refuse)
     with pytest.raises(coverage.MaterialShortage):
         _extend_corner()
+
+
+def test_logistic_overlap_counts_triple_coverage_and_beats_construction_area(empty):
+    # Two existing 50x50 squares overlap in a 10x50 strip under the proposed port.
+    assert placement.logistics_overlap((20, 0), [(0, 0), (40, 0)]) == (2500, 500)
+    ports = [(0, 0)]
+    # The diagonal adds more construction area, but duplicates 306 logistics tiles.
+    assert placement._new_area((32, 33), ports, 55) > placement._new_area((50, 0), ports, 55)
+    assert placement.logistics_overlap((50, 0), ports) == (0, 0)
+    p, = placement.improve_first_hop(
+        None, "nauvis", (0, 0), (80, 0), [(32, 33)], ports=ports, pending=[],
+        service_radius=55, service_square=True, link_distance=50, link_square=True,
+        reserved_tiles=set(), site_ok=lambda q: q == (50, 0),
+    )
+    assert p == (50, 0)
+
+
+def test_shared_port_covers_both_ends_without_duplicate_supply(monkeypatch, wide_map):
+    targets = [(101.5, -51.5), (101.5, 51.5)]
+    monkeypatch.setattr(live_base, "confirmed_construction_positions", lambda *args: set(args[-1]))
+    with use_session_config(AREA):
+        assert coverage.extend_roboport_coverage(
+            SimpleNamespace(command=lambda _: pytest.fail("unexpected probe")), SimpleNamespace(),
+            "nauvis", "player", targets[0], lambda _: None, pending_positions=targets,
+        )
+    port, = [a for a in wide_map if a["entity"] == "roboport"]
+    point = (port["position"]["x"], port["position"]["y"])
+    assert all(coverage.service_distance(point, p, square=True) <= 55 for p in targets)
+    assert placement.logistics_overlap(point, [(0, 0)]) == (0, 0)
+
+
+def test_shared_site_can_use_another_anchor_only_on_the_same_network(monkeypatch, empty):
+    ports = [(0, 0), (40, 0)]
+    targets = {(60, 0), (130, 0)}
+
+    def choose_site(network):
+        monkeypatch.setattr(live_base, "logistic_networks_covering", lambda *args: ("1", network))
+        return placement.shared_port_site(
+            None, "nauvis", "player", ports[0], targets, ports=ports, port_ghosts=[],
+            service_radius=55, link_distance=50, reserved_tiles=set(), site_ok=lambda p: True,
+        )
+
+    assert choose_site("2") is None
+    assert choose_site(None) is None
+    point, anchor = choose_site("1")
+    assert anchor == ports[1] and 75 <= point[0] <= 90
+
+
+def test_split_long_routes_on_actual_work_and_preserve_target():
+    points = [(float(x), 0) for x in range(0, 251, 10)]
+    for target in points:
+        group = placement.coverage_group(points, target, 55)
+        assert target in group and group <= set(points)
+        assert max(group)[0] - min(group)[0] <= 110
+
+
+def test_fluid_cell_prefers_an_existing_construction_square(monkeypatch):
+    from orchestrator import science_feedstocks as sources
+
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda *a, **kw: {0: (50, 47), 1: (46, 46)})
+    with use_session_config(AREA):
+        candidate = next(sources._fluid_cell_candidates(None, {"water": {"endpoint": (50, 50)}}))
+    assert candidate == ((50.5, 50.5), "east")
+
+
+def test_shared_port_does_not_duplicate_an_alternate_anchor_ghost(monkeypatch, wide_map):
+    from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0), (0, 50)])
+    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [(50, 60)])
+    monkeypatch.setattr(live_base, "logistic_networks_covering", lambda *args: ("1",) * len(args[-1]))
+    with use_session_config(AREA), pytest.raises(ProductionPrerequisiteDeferred) as wait:
+        coverage.extend_roboport_coverage(
+            SimpleNamespace(command=lambda _: None), SimpleNamespace(), "nauvis", "player",
+            (70, 20), lambda _: None, pending_positions=[(70, 20), (90, 110)],
+        )
+    assert wait.value.details["wave"] == [[50, 60]]
+    assert not wide_map

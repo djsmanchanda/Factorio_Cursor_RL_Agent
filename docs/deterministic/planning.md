@@ -766,18 +766,25 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   2.1.26 a pair separated by (50, 50) joined one network, while (51, 0)
   split it. Power poles cannot extend this limit. Use the same link test
   for pending ports, connected routes and refinery port relocation.
-  Measure overlap against the union of built squares for the requested service,
-  counting each shared tile once. Reject any increase over the original
-  legal first hop, even for a shortcut. Prefer reaching the target with one
-  port when possible, then minimize overlap. Break ties by avoiding planned
-  port squares and then by covering more pending work. Ghosts cannot prove
-  coverage or anchor a link. A continuation must keep its next link and
-  make at least as much progress toward the target. Survey terrain,
-  recheck up to eight clear alternatives, and keep the original legal chain
-  if none qualifies. Allow extra medium poles to power wider hops. Keep
+  Prefer clear science row and fluid cell sites inside existing construction
+  coverage. Rank estimated port demand after protecting expansion aprons.
+  Route and validate the actual belts and pipes before dispatch.
+- With the same option, intersect the squares of legal port centres for all
+  actual targets with the link squares of built ports on the same network.
+  For a group wider than a service square, split the widest axis at its
+  midpoint and serve the group containing the current target. Recompute
+  after each built port. Where a shared site fits, prefer one port for
+  the group. Otherwise retain the connected chain search.
+  Minimize newly duplicated **50×50 logistics area** even on construction
+  jobs. Count each shared tile once, breaking ties against third or further
+  copies, then against planned port overlap, then against **110×110
+  construction area** overlap. A ghost cannot prove service or anchor a
+  link. A continuation must keep its next link and forward progress. Survey
+  terrain and recheck up to eight alternatives per search. Retain funding
+  and power checks. Allow extra medium poles to power wider hops. Keep
   relay footprints inside existing 55-tile construction squares with the
-  usual one-tile margin. Preserve funding, wire and power checks before
-  dispatch. Confirm native coverage after construction. Control runs retain
+  usual one-tile margin and respect wire reach. Confirm native coverage
+  after construction. Control runs retain
   the conservative 46-tile circular link bound.
 - Construction coverage advances one reachable roboport at a time. The current
   network first builds a funded pole branch beside the planned port, then the

@@ -1215,3 +1215,20 @@ def test_ownership_index_rechecks_exact_content_and_episode(tmp_path, monkeypatc
     assert not science.belt_only_machines(session, item)
     path.unlink()
     assert science.science_row_census(session) == {}
+
+
+@pytest.mark.parametrize("enabled,expected", [(False, [60, 0]), (True, [30, 0])])
+def test_fresh_science_row_prefers_existing_construction_coverage(monkeypatch, tmp_path, graph, enabled, expected):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None)
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda *a, **kw: {0: (54, -3), 1: (24, -3)})
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    item = "iron-gear-wheel"
+    with use_session_config(OperationSessionConfig(roboport_area_planning=enabled)):
+        science._build_packet(session, item, None, {"iron-plate": [0.5, -6.5, "east"]},
+                              {"automation-science-pack"}, 1, record)
+    assert record["rows"][item]["origin"] == expected

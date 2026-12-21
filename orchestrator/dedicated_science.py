@@ -19,6 +19,7 @@ from orchestrator.foundation_plate_trunks import outlet_route_source, reserved_b
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
+from orchestrator.roboport_placement import construction_site_cost
 from orchestrator.recoverable_retirement import RecoverableRetirementPending, retire_entities_via_bots
 from orchestrator.science_feedstocks import (
     _district_reserved_tiles,
@@ -721,6 +722,19 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
     other_aprons = _expansion_apron_actions(record, exclude_item=item)
     other_apron_tiles = {tile for a in other_aprons for tile in entity_footprint_tiles(a)}
     site_bounds = None
+    coverage_ports = None
+
+    def site_rank(origin):
+        nonlocal coverage_ports
+        layout, _, _ = _row_layout(item, origin, 0, count, consumers, continuation=bool(row))
+        apron_conflict = bool(_footprint(layout) & other_apron_tiles)
+        if not (config and config.roboport_area_planning):
+            return (apron_conflict,)
+        # Survey once across all candidates. Belts are routed and checked independently.
+        if coverage_ports is None:
+            coverage_ports = live_base.roboport_positions(session.client, SURFACE, FORCE)
+        cost = construction_site_cost((_position(a) for a in actions(layout)), coverage_ports)
+        return apron_conflict, cost
 
     def _space_clear(tiles):
         nonlocal site_bounds
@@ -802,10 +816,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             candidates = list(
                 dict.fromkeys((round(site[0]) + 2, round(site[1]) + 1) for site in sites.values() if site)
             )
-            ordered = sorted(
-                candidates,
-                key=lambda pt: bool(_footprint(_row_layout(item, pt, 0, count, consumers, continuation=True)[0]) & other_apron_tiles),
-            )
+            ordered = sorted(candidates, key=site_rank)
             for origin in ordered:
                 if origin in seen_origins:
                     continue
@@ -868,7 +879,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             origins = list(dict.fromkeys(
                 (round(site[0]) - left, round(site[1]) + 3) for site in sites.values() if site
             ))
-            origins.sort(key=lambda pt: bool(_footprint(_row_layout(item, pt, 0, count, consumers)[0]) & other_apron_tiles))
+            origins.sort(key=site_rank)
             for origin in origins:
                 if origin not in seen:
                     seen.add(origin)
