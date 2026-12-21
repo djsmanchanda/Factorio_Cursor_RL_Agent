@@ -965,6 +965,15 @@ def _cell_body_plans(origin: tuple[int, int]) -> list[dict]:
     ) for side in ("left", "right")]
 
 
+@functools.lru_cache(maxsize=8)
+def planned_mall_chests(reference_point: Point) -> frozenset[Point]:
+    """Potential service points of both halves, independent of recipe choice."""
+    offsets = {(a["position"]["x"], a["position"]["y"])
+               for plan in _cell_body_plans((0, 0)) for a in actions(plan)
+               if a["entity"] in {"requester-chest", "passive-provider-chest"}}
+    return frozenset((x + dx, y + dy) for x, y in _cell_origins(reference_point) for dx, dy in offsets)
+
+
 def _cell_footprint_tiles(origin: tuple[int, int]) -> set[tuple[int, int]]:
     """A paired cell's real footprint: both halves (machines, inserters, chests).
 
@@ -2234,6 +2243,7 @@ def build_compact_mall_stage(
     if seed_guard is not None and managed is None:
         _defer_compact_allocation(recipe, allocation)
     _submit(client, bridge, surface, plan, f"paired_mall_{recipe}", emit,
+            coverage_reserved_tiles=reserved_tiles,
             **({"pre_dispatch": seed_guard} if seed_guard is not None else {}),
             **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}),
             **({"paired_mall": {**managed, "prerequisites": [list(p) for p in ingredient_sources.values()]},
@@ -2357,6 +2367,7 @@ def build_quad_mall_stage(
     if not _mall_footprints_clear(client, surface, force, plan):
         _defer_compact_allocation(recipe, allocation)
     _submit(client, bridge, surface, plan, f"quad_mall_{recipe}_{group}", emit,
+            coverage_reserved_tiles=reserved_tiles,
             **({"reservation_owner": reservation_owner} if reservation_owner is not None else {}))
     machines = [
         (center[0] + QUAD_MALL_MACHINE_OFFSETS[side][0],

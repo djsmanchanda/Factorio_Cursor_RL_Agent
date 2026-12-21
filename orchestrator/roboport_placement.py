@@ -266,7 +266,7 @@ def logistics_overlap(point: Point, ports: Sequence[Point]) -> tuple[float, floa
 def _overlap_rank(point, ports, ghosts, radius):
     supply = logistics_overlap(point, ports)
     planned = logistics_overlap(point, [*ports, *ghosts]) if ghosts else supply
-    return supply, planned, overlap_area(point, ports, radius)
+    return supply, planned, supply[0] if radius == ROBOPORT_LOGISTIC_RADIUS else overlap_area(point, ports, radius)
 
 
 def coverage_group(targets: Iterable[Point], target: Point, radius: float) -> set[Point]:
@@ -286,9 +286,12 @@ def shared_port_site(
     client: RconClient, surface: str, force: str, source: Point, targets: set[Point], *,
     ports: Sequence[Point], port_ghosts: Sequence[Point], service_radius: float, link_distance: float,
     reserved_tiles: set[tuple[int, int]], site_ok: Callable[[Point], bool],
+    construction_targets: Sequence[Point] = (),
+    future_chests: Iterable[Point] = (),
 ) -> tuple[Point, Point] | None:
     """Find one connected port for every target in the group before routing a chain."""
-    if len(targets) < 2:
+    supply = service_radius == ROBOPORT_LOGISTIC_RADIUS
+    if not targets or (not supply and len(targets) < 2):
         return None
     boxes = dict(_shared_boxes(targets, ports, service_radius, link_distance))
     if any(anchor != source for anchor in boxes):
@@ -314,8 +317,39 @@ def shared_port_site(
                 if point not in choices or key < choices[point]:
                     choices[point] = key
 
+    # Chest reach is mandatory. Prefer a single port that also builds the rest
+    # of the packet, then extend the supply area away from the existing grid.
+    uncovered = [p for p in construction_targets
+                 if not any(_service_distance(p, q, True) <= ROBOPORT_CONSTRUCTION_RADIUS for q in ports)]
+    bounds = [(max(axis) - ROBOPORT_CONSTRUCTION_RADIUS, min(axis) + ROBOPORT_CONSTRUCTION_RADIUS)
+              for axis in zip(*uncovered)]
+    centre = tuple((min(axis) + max(axis)) / 2 for axis in zip(*targets))
+
+    # Optional future cells only break ties. Keep the port off their chests
+    # and prefer a margin along the bank so later rows can use either side.
+    future = [p for p in future_chests if not any(_service_distance(p, q, True) <= service_radius for q in ports)]
+
     def rank(point):
-        return _overlap_rank(point, ports, port_ghosts, service_radius), choices[point], point
+        needs_more = any(not low <= point[i] <= high for i, (low, high) in enumerate(bounds))
+        advance = 0
+        if supply:
+            anchor = choices[point][1]
+            # Align the outward edge with the direction of demand. Two squares
+            # can have equal overlap even when one ends well short of that edge.
+            gap = _service_distance(centre, anchor, True)
+            advance = sum(math.copysign(1, centre[i] - anchor[i]) * (point[i] - anchor[i])
+                          for i in range(2) if abs(centre[i] - anchor[i]) == gap)
+        count = 0
+        margin = 0
+        if future:
+            footprint = footprint_tile_indices(point, 4)
+            for x, y in future:
+                dx, dy = abs(x - point[0]), abs(y - point[1])
+                if max(dx, dy) <= service_radius and (math.floor(x), math.floor(y)) not in footprint:
+                    count += 1
+                    margin += 2 * service_radius - dx - dy
+        return (needs_more, _overlap_rank(point, ports, port_ghosts, service_radius),
+                -count, -advance, -margin, choices[point], point)
 
     probes = 0
     for point in sorted(choices, key=rank):

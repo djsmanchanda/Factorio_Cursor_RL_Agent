@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-roboport-area",
-  "description": "Prefer covered science sites, share ports across pending work and minimize 50x50 logistics overlap before construction overlap with native service checks.",
+  "description": "Verify logistics at new chests before placement, share ports across pending work, minimize 50x50 supply overlap and favor future mall chest coverage.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,

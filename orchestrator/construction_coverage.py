@@ -34,10 +34,10 @@ from orchestrator.session_config import (
 from orchestrator.work_state import WorkStateSignal
 from planners.infrastructure import POLE_SPECS
 from planners.infrastructure_geometry import distance, footprint_tile_indices, l_route, native_construction_position
-from planners.plan_validation import ENTITY_FOOTPRINTS
+from planners.plan_validation import ENTITY_FOOTPRINTS, actions as plan_actions, entity_footprint_tiles
 from planners.recipe_data import LINE_RECIPES, MACHINE_SPEEDS
 from planners.sandbox_infrastructure import build_layout_authorization
-from tools.rcon_client import RconClient
+from tools.rcon_client import RconClient, RconError
 
 Point = tuple[float, float]
 POWER_LOW_REMAINING_ORE_THRESHOLD = 1_000_000
@@ -801,6 +801,7 @@ def _submit(
     client: RconClient, bridge: GameBridge, surface: str, plan: dict, name: str,
     emit: Callable[[str], None], *, max_retries: int = 2,
     stage_coverage: Callable[[], None] | None = None,
+    coverage_reserved_tiles: set[tuple[int, int]] | None = None,
     pre_dispatch: Callable[[], None] | None = None,
     allow_unfunded_ghosts: bool = False,
     reservation_priority: int = 50,
@@ -981,6 +982,19 @@ def _submit(
                 "; placing coherent ghosts while scheduled producers catch up"
             )
         )
+    # A stage callback owns the whole district's reservations. Let it site
+    # supply before construction, then independently check the dispatch.
+    config = active_session_config()
+    chests = ()
+    if config and config.roboport_area_planning and hasattr(client, "command"):
+        chests = _new_logistic_chests(plan)
+        if chests and stage_coverage is None:
+            added = _stage_chest_coverage(client, bridge, surface, plan, emit, chests, coverage_reserved_tiles)
+            if added and require_funded:
+                assert_affordable(
+                    client, surface, plan.get("force", "player"), plan, material_owner, emit,
+                    True, (), reservation_priority, after_removals=after_removals, guarded_episode=guarded_episode,
+                )
     if stage_coverage is not None:
         stage_coverage()
     authorization = build_layout_authorization([(name, plan)])
@@ -998,6 +1012,8 @@ def _submit(
     )
     for attempt in range(max_retries + 1):
         consume_plan_submission(f"{name}#retry{attempt}")
+        if chests and (attempt or stage_coverage is not None):
+            _verify_logistic_service(client, surface, plan.get("force", "player"), chests)
         if pre_dispatch is not None:
             pre_dispatch()  # Recheck the selected transaction after staging, before fencing its owner.
         ledger = active_material_ledger()
@@ -2585,6 +2601,7 @@ def extend_roboport_coverage(
     target_position: Point, emit: Callable[[str], None], *,
     purpose: str = "construction",
     pending_positions: Sequence[Point] = (),
+    construction_targets: Sequence[Point] = (),
     reserved_tiles: set[tuple[int, int]] | None = None,
 ) -> bool:
     """If `target_position` is beyond every existing roboport's service area
@@ -2674,10 +2691,19 @@ def extend_roboport_coverage(
         if purpose == "logistic":
             work = [p for p in work if all(service_distance(q, p, square=True) > radius for q in ports)]
         targets = coverage_group(work, target_position, radius)
+        future_chests = ()
+        reference = getattr(bridge, "storage_reference", None)
+        if purpose == "logistic" and reference is not None:
+            from orchestrator.mall_builder import planned_mall_chests
+
+            preview = planned_mall_chests(tuple(reference))
+            if targets.intersection(preview):
+                future_chests = preview
         shared = shared_port_site(
             client, surface, force, nearest, targets, ports=ports, port_ghosts=port_ghosts,
             service_radius=radius, link_distance=link_limit, reserved_tiles=blocked,
-            site_ok=_roboport_hookup_site_ok(blocked),
+            site_ok=_roboport_hookup_site_ok(blocked), construction_targets=construction_targets,
+            future_chests=future_chests,
         )
         if shared:
             # A pending port may be linked to this alternate anchor rather than the nearest one.
@@ -2918,10 +2944,69 @@ def _logistic_chest_positions(plan: dict) -> list[Point]:
     ]
 
 
+def _missing_logistic_service(client, surface, force, positions):
+    try:
+        networks = live_base.logistic_networks_covering(client, surface, force, positions)
+    except (live_base.TelemetryError, RconError, OSError) as error:
+        raise StuckError(
+            "Cannot verify logistics coverage before placement",
+            code="logistic_coverage_unknown", state="coverage_wait", classification="intended_difficulty",
+            details={"positions": positions},
+        ) from error
+    return [p for p, network in zip(positions, networks, strict=True) if network is None]
+
+
+def _verify_logistic_service(client, surface, force, positions):
+    missing = _missing_logistic_service(client, surface, force, positions)
+    if missing:
+        raise StuckError(
+            f"Waiting for native logistics coverage at {missing[0]}",
+            code="logistic_coverage_wait", state="coverage_wait", classification="intended_difficulty",
+            details={"positions": missing},
+        )
+
+
+def _new_logistic_chests(plan: dict) -> list[Point]:
+    """Snap only new chest placements. Configuration and retirement cannot stage ports."""
+    return sorted({
+        (math.floor(a["position"]["x"]) + 0.5, math.floor(a["position"]["y"]) + 0.5)
+        for a in plan_actions(plan)
+        if a.get("action_type") in {"place_entity", "place_ghost"} and a.get("entity") in _LOGISTIC_CHEST_ENTITIES
+    })
+
+
+def stage_plan_logistics(client, bridge, surface, force, plan, emit, reserved_tiles) -> bool:
+    """Use the same sibling reservations for supply and construction staging."""
+    config = active_session_config()
+    if not (config and config.roboport_area_planning):
+        return False
+    chests = _new_logistic_chests(plan)
+    if not chests:
+        return False
+    return _stage_chest_coverage(client, bridge, surface, plan, emit, chests, reserved_tiles, force=force)
+
+
+def _stage_chest_coverage(client, bridge, surface, plan, emit, chests, reserved_tiles=None, *, force=None) -> bool:
+    reserved = set(reserved_tiles or ())
+    reserved.update((math.floor(x), math.floor(y)) for x, y in chests)
+    construction = []
+    for action in plan_actions(plan):
+        if action.get("action_type") not in {"place_entity", "place_ghost"}:
+            continue
+        if action["entity"] not in _LOGISTIC_CHEST_ENTITIES:
+            reserved.update(entity_footprint_tiles(action))
+            construction.append((action["position"]["x"], action["position"]["y"]))
+    return ensure_logistic_coverage(
+        client, bridge, surface, force or plan.get("force", "player"), chests, emit,
+        reserved_tiles=reserved, construction_targets=construction,
+    )
+
+
 def ensure_logistic_coverage(
     client: RconClient, bridge: GameBridge, surface: str, force: str,
     chest_positions: Sequence[Point], emit: Callable[[str], None], *,
     reserved_tiles: set[tuple[int, int]] | None = None,
+    construction_targets: Sequence[Point] = (),
 ) -> bool:
     """Put every one of `chest_positions` inside a roboport's LOGISTIC supply
     area, chaining roboports out where it isn't. Returns True if anything was
@@ -2929,12 +3014,26 @@ def ensure_logistic_coverage(
 
     Construction coverage is not enough and never was: it reaches 55 tiles
     while the supply area reaches 25, so a chest can be built perfectly and
-    still belong to no network. Each chest is handled in turn against a
-    re-queried nearest roboport, so a port placed for one chest is credited to
-    the next instead of being duplicated.
+    still belong to no network. Area planning uses a native batch check and
+    stages at most one extension before checking the whole set again. The
+    baseline re-queries the nearest port for each chest in turn.
     """
+    positions = sorted({tuple(p) for p in chest_positions})
+    config = active_session_config()
+    if positions and config and config.roboport_area_planning and hasattr(client, "command"):
+        missing = _missing_logistic_service(client, surface, force, positions)
+        if not missing:
+            return False
+        # Stage one paid hop, then reobserve all chests. A charging port,
+        # an absent anchor or geometric reach alone cannot clear this gate.
+        acted = extend_roboport_coverage(
+            client, bridge, surface, force, missing[0], emit, purpose="logistic",
+            reserved_tiles=reserved_tiles, pending_positions=missing, construction_targets=construction_targets,
+        )
+        _verify_logistic_service(client, surface, force, positions)
+        return acted
     added = False
-    for position in sorted({tuple(p) for p in chest_positions}):
+    for position in positions:
         added |= extend_roboport_coverage(
             client, bridge, surface, force, position, emit, purpose="logistic",
             reserved_tiles=reserved_tiles, pending_positions=chest_positions,

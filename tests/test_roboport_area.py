@@ -383,3 +383,140 @@ def test_shared_port_does_not_duplicate_an_alternate_anchor_ghost(monkeypatch, w
         )
     assert wait.value.details["wave"] == [[50, 60]]
     assert not wide_map
+
+
+def _chest_action(entity, x, y, kind="place_ghost"):
+    return dict(action_type=kind, entity=entity, position=dict(x=x, y=y))
+
+
+def test_logistic_edges_share_one_port_and_one_power_route(monkeypatch, wide_map):
+    targets = [(74.5, -24.5), (74.5, 24.5)]
+    seen = []
+
+    def survey(client, surface, force, positions):
+        seen.append(list(positions))
+        return tuple("7" if wide_map else None for p in positions)
+
+    monkeypatch.setattr(live_base, "logistic_networks_covering", survey)
+    plan = {"phases": [{"actions": [
+        _chest_action("passive-provider-chest", *targets[0]),
+        _chest_action("requester-chest", *targets[1]),
+        _chest_action("steel-chest", 101.5, 51.5),
+    ]}]}
+    with use_session_config(AREA):
+        assert coverage._stage_chest_coverage(
+            SimpleNamespace(command=None), SimpleNamespace(), "nauvis", plan, print, coverage._new_logistic_chests(plan),
+        )
+    assert seen[0] == seen[-1] == targets
+    *relays, port = wide_map
+    assert relays and all(a["entity"] == "medium-electric-pole" for a in relays)
+    assert port["entity"] == "roboport" and port["position"] == {"x": 50, "y": 0}
+
+
+def test_logistic_edge_advances_toward_demand_and_shares_construction(empty):
+    def site(other):
+        point, _ = placement.shared_port_site(
+            None, "nauvis", "player", (0, 0), {(30.5, 29.5)}, ports=[(0, 0)], port_ghosts=[],
+            service_radius=25, link_distance=50, reserved_tiles=set(), site_ok=lambda p: True,
+            construction_targets=other,
+        )
+        return point
+
+    # Both edges avoid overlap. The east edge follows demand, unless a
+    # different site can also build the distant machine in the same plan.
+    assert site([]) == (50, 5)
+    assert site([(0.5, 104.5)]) == (50, 50)
+
+
+def test_stage_only_new_logistics_chests_with_snapped_positions_and_reservations(monkeypatch):
+    captured = []
+    monkeypatch.setattr(coverage, "ensure_logistic_coverage", lambda *a, **kw: captured.append((a, kw)))
+    actions = [_chest_action(name, x, -1, "place_entity") for x, name in enumerate([
+        "requester-chest", "active-provider-chest", "passive-provider-chest", "buffer-chest", "storage-chest",
+    ])]
+    actions += [_chest_action("requester-chest", 0.5, -0.5), _chest_action("steel-chest", 9.5, 1.5),
+                _chest_action("requester-chest", 20, 20, "configure_entity"),
+                _chest_action("storage-chest", 30, 30, "remove_entity")]
+    plan = {"force": "ally", "phases": [{"actions": actions}]}
+    coverage._stage_chest_coverage(None, None, "test", plan, print, coverage._new_logistic_chests(plan), {(8, 8)})
+    (args, kw), = captured
+    assert args[2:5] == ("test", "ally", [(x + 0.5, -0.5) for x in range(5)])
+    assert kw["construction_targets"] == [(9.5, 1.5)]
+    assert {(x, -1) for x in range(5)} | {(8, 8), (9, 1)} <= kw["reserved_tiles"]
+
+
+@pytest.mark.parametrize("replies,code,staged", [
+    (["[]"], "logistic_coverage_unknown", False),
+    (["[false]", "[false]"], "logistic_coverage_wait", False),
+    (['["7"]', "[false]"], "logistic_coverage_wait", True),
+])
+def test_submit_waits_for_native_chest_service_before_dispatch(monkeypatch, replies, code, staged):
+    for fn in ("clear_plan_clutter", "relocate_obstructing_poles", "assert_affordable"):
+        monkeypatch.setattr(coverage, fn, lambda *args, **kwargs: None)
+    monkeypatch.setattr(coverage, "extend_roboport_coverage", lambda *args, **kwargs: False)
+    plan = {"phases": [{"actions": [_chest_action("requester-chest", 25, 0)]}]}
+    calls = []
+    client = SimpleNamespace(command=lambda _: replies.pop(0))
+    def stage():
+        coverage._stage_chest_coverage(client, None, "nauvis", plan, print, coverage._new_logistic_chests(plan))
+        calls.append("stage")
+
+    with use_session_config(AREA), pytest.raises(coverage.StuckError) as caught:
+        coverage._submit(client, SimpleNamespace(), "nauvis", plan, "test", print,
+                         stage_coverage=stage if staged else None)
+    assert (caught.value.state, caught.value.code) == ("coverage_wait", code)
+    assert caught.value.details["positions"] == [(25.5, 0.5)]
+    assert bool(calls) == staged and not replies
+
+
+def test_mall_extension_uses_future_chest_columns_without_moving_existing_ports(monkeypatch, wide_map):
+    from orchestrator import mall_builder
+
+    reference = (0, 0)
+    anchor = (40, 26)
+    current = (32, 56)
+    plan = mall_builder.paired_mall_cell_plan("inserter", reference, (current, "left"))
+    reserved = mall_builder.compact_cell_reserved_tiles(plan, reference, current)
+    monkeypatch.setattr(live_base, "nearest_roboport", lambda *_: anchor)
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [anchor])
+    monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *a, **kw: ((29.5, 30.5), "medium-electric-pole"))
+    monkeypatch.setattr(live_base, "logistic_networks_covering",
+                        lambda *args: tuple("1" if wide_map else None for p in args[-1]))
+    with use_session_config(AREA):
+        chests = coverage._new_logistic_chests(plan)
+        assert coverage._stage_chest_coverage(
+            SimpleNamespace(command=None), SimpleNamespace(storage_reference=reference),
+            "nauvis", plan, print, chests, reserved,
+        )
+    port, = [a for a in wide_map if a["entity"] == "roboport"]
+    point = (port["position"]["x"], port["position"]["y"])
+    assert point[1] == anchor[1] + 50 and placement.logistics_overlap(point, [anchor]) == (0, 0)
+    assert not footprint_tile_indices(point, 4) & reserved
+    future = mall_builder.planned_mall_chests(reference)
+    assert {(58.5, 51.5), (36.5, 82.5), *chests} <= future
+    assert all(coverage.service_distance(point, p, square=True) <= 25 for p in future if p[1] > 51)
+    assert all((math.floor(x), math.floor(y)) not in footprint_tile_indices(point, 4) for x, y in future)
+
+
+@pytest.mark.parametrize("chemical", [False, True])
+def test_plan_staging_checks_chest_service_inside_construction_and_keeps_sibling_tiles(monkeypatch, chemical):
+    from orchestrator import autonomous_builder
+
+    stage = stage_chemical if chemical else autonomous_builder
+    plan = {"phases": [{"actions": [_chest_action("buffer-chest", 35.5, 2.5)]}]}
+    client = SimpleNamespace(command=None)
+    calls = []
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *a: [(0, 0)])
+    monkeypatch.setattr(live_base, "logistic_networks_covering", lambda *a: ("8" if calls else None,))
+    monkeypatch.setattr(coverage, "extend_roboport_coverage", lambda *a, **kw: calls.append((a, kw)) or True)
+    for enabled in (False, True):
+        with use_session_config(OperationSessionConfig(roboport_area_planning=enabled)):
+            added = stage._ensure_plan_construction_coverage(
+                client, None, "test", "ally", plan, print, reserved_tiles={(43, 5)},
+            )
+        assert len(calls) == int(enabled)
+        if chemical:
+            assert added is enabled
+    (args, kw), = calls
+    assert args[3:5] == ("ally", (35.5, 2.5))
+    assert {(43, 5), (35, 2)} <= kw["reserved_tiles"]

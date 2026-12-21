@@ -232,14 +232,15 @@ def _ensure_plan_construction_coverage(
     if not positions:
         return False
     reserved = reserved_tiles or planned_footprint_tiles(plan)
-    from orchestrator.construction_coverage import uncovered_construction_positions
+    from orchestrator.construction_coverage import stage_plan_logistics, uncovered_construction_positions
+
+    added = stage_plan_logistics(client, bridge, surface, force, plan, emit, reserved)
 
     def uncovered(targets: list[Point]) -> list[Point]:
         ports = live_base.roboport_positions(client, surface, force)
         return uncovered_construction_positions(client, surface, force, ports, targets, emit)
 
     pending = uncovered(positions)
-    added = False
     for _ in range(64):
         if not pending:
             return added

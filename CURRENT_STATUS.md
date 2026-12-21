@@ -2378,3 +2378,13 @@ layouts covered 2,253 positions with 38 new ports versus 50 at 535dd2c6.
 New logistics overlap fell from 1,103 tiles to zero. On a disposable native
 map bots served two distant targets with one shared port. Focused 311 passed,
 fast 939 passed and one skipped. Fresh frozen runners only. No mod change.
+
+## 2026-12-21 13:25 IST — Verify chest coverage and leave room for mall growth
+
+Area planning now checks native logistics before new chest dispatch and
+uses future mall chest locations to break placement ties. In the 206176
+reconstruction one lower port replaced two while retaining all 47 chest
+sites. On a clean Factorio map bots built the proposed port, 10 poles and
+14 local chests. All five requesters received five plates each. Focused
+554 passed, fast 939 passed and one skipped. Opt-in on fresh runners only.
+No deployment, mod change or campaign restart.

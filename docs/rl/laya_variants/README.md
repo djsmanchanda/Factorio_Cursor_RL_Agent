@@ -21,7 +21,10 @@ including diagonal links, and budget extra medium poles inside existing
 construction reach. Prefer science sites with existing service and one
 connected port for a group of pending targets. Minimize duplicate 50×50
 logistics area before 110×110 construction overlap. Count additional copies
-of already shared supply tiles separately. Track `ROBOPORT AREA` and
+of already shared supply tiles separately. Require native logistics coverage
+for every new logistic chest before placement. When overlap ties, favor sites
+serving future paired mall chests farther along the expansion direction.
+A preview alone cannot trigger construction. Track `ROBOPORT AREA` and
 `ROBOPORT LOGISTICS` proposals separately from installed ports. Compare
 actual duplicated area by service,
 ports and poles spent, unbuilt science requests, powered machines, actual
