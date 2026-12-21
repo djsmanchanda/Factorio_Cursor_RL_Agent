@@ -33,7 +33,10 @@ the active count, subject to the slot floor. Running worlds finish normally.
 ### Repeated UPS reductions — repository change, 2026-12-21 05:34 IST
 
 After a low UPS reduction, the scheduler waits for the configured
-settling time before counting slow samples again. If the active count
+settling time before counting slow samples again. Only a prior UPS
+reduction delays the next UPS cut. The first low UPS reduction can
+still happen during a thermal or growth cooldown, including under
+a manual ceiling. If the active count
 still exceeds the target, a low sample reports `draining` and cannot
 trigger another cut. The controller needs fresh low samples at or below
 the target. Hard thermal, memory and runner safety caps take priority.
