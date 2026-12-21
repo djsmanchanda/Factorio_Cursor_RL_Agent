@@ -30,6 +30,21 @@ samples at or above 96°C (85°C in cool mode) outside settling.
 At 97°C the scheduler immediately caps admission at two fewer than
 the active count, subject to the slot floor. Running worlds finish normally.
 
+### Repeated UPS reductions — repository change, 2026-12-21 05:34 IST
+
+After a low UPS reduction, the scheduler waits for the configured
+settling time before counting slow samples again. If the active count
+still exceeds the target, a low sample reports `draining` and cannot
+trigger another cut. The controller needs fresh low samples at or below
+the target. Hard thermal, memory and runner safety caps take priority.
+
+The installed Miniship scheduler cut the target from 16 to 10 while
+16 worlds continued to run. Across 20 observations from 05:11 to 05:31
+IST its target reached eight. Replaying those observations with the
+change gave a final target of 14. This tests admission decisions only.
+The live controller still needs deployment at an idle campaign boundary
+with a matching controls dashboard.
+
 The scheduler reads decision-log UPS, temperature, memory and runner liveness.
 Growth compares aggregate UPS after the increased population has a complete
 measurement window. Incomplete trials do not establish a sweet spot. A safety
