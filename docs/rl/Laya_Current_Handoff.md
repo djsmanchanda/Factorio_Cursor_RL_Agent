@@ -2,6 +2,19 @@
 
 # Laya current evidence index
 
+## 2026-12-21 08:34 IST — Modular comparison released on Miniship
+
+Both ecfb9730 stages below closed with 80 eligible starts and 80 stall stops.
+Across 40 matched pairs, control and modular earned and held strict C6 in
+30 and 19 runs. At 300,000 elapsed ticks C6 had appeared in zero and one.
+Eight of ten matching multi-machine drafts later crafted. Neither arm made
+blue packs or consumed science. Only control 206173 made purple (30 packs).
+No earned MP4, strict C7–C9 or adoption. See the original project's
+`data/laya-orchestration/modular-followup-20261221/` for the per-job review.
+The next comparison isolates shared row demand persistence on the direct
+control. The Miniship scheduler and temporary private dashboard were updated
+after release at 08:24 IST.
+
 ## 2026-12-20 22:11 IST — Modular science validation launched on Miniship
 
 The user selected 80 fresh C0 starts, 40 per arm. Both arms use ecfb9730,

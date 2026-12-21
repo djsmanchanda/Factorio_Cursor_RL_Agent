@@ -191,6 +191,7 @@ class Settings:
     ops_science_supply_graph: bool = False
     ops_science_balanced_start: bool = False
     ops_modular_science: bool = False
+    ops_science_draft_demand: bool = False
     ops_science_belt_budget: bool = False
     ops_mall_outlet_clearance: bool = False
     ops_mall_donor_gate: bool = False

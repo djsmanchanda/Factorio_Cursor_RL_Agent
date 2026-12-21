@@ -685,7 +685,7 @@ def _bridge_specs(item, last_seg, new_origin):
     return specs
 
 
-def _build_packet(session, item, row, sources, consumers, needed, record, *, consumer=None):
+def _build_packet(session, item, row, sources, consumers, needed, record, *, consumer=None, initial_rate=None):
     reserve_logistic = item in SHARED_INTERMEDIATES and getattr(session, "foundation_plate_trunks_enabled", False)
     if reserve_logistic:
         consumers = consumers | {LOGISTIC_CONSUMER}
@@ -757,8 +757,14 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             if foreign:
                 raise ValueError(f"Planned belt discharges into dedicated {foreign[0]} row belt at {foreign[1]}")
         _hardware(candidate, item)
+        # A funding or construction wait can interrupt before the first observation.
+        # Persist the named port and its known draw together so retry cannot infer a full machine.
+        if initial_rate is not None:
+            candidate["science_rates"] = {consumer: initial_rate}
         record["rows"][item] = candidate
         _save(session, record)
+        if initial_rate is not None:
+            session.emit(f"  SCIENCE DRAFT DEMAND: {item} -> {consumer} {initial_rate:.9g}/s")
         return packet
 
     if row:
@@ -2391,8 +2397,11 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                 _reconcile(session, product, row, record)
                 count = sum(p["count"] for p in row["packets"])
             if count < requested:
+                book_draft = (row is None and propagate and product in SHARED_INTERMEDIATES
+                              and consumer is not None and demand_rate is not None
+                              and getattr(session, "science_draft_demand_enabled", False) is True)
                 _build_packet(session, product, row, sources, consumers.get(product, set()), requested, record,
-                              consumer=consumer)
+                              consumer=consumer, **({"initial_rate": demand_rate} if book_draft else {}))
                 row = record["rows"][product]
                 _reconcile(session, product, row, record)
             observed = _observe(session, row, product)

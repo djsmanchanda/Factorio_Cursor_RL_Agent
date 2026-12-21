@@ -326,6 +326,7 @@ class DeterministicSession:
     filter_fluid_shortages_enabled = False
     chain_economics_enabled = False
     modular_science_enabled = False
+    science_draft_demand_enabled = False
     capture_capability_facts = False  # Optional diagnostic I/O; never an operation eligibility fact.
     # Default-off deterministic levers (2026-11-18); the runner sets each from
     # Settings.ops_<name> (the training layer may not import the builder).  ``config``

@@ -3017,6 +3017,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
 
     session.chain_economics_enabled = settings.ops_chain_economics
     session.modular_science_enabled = settings.ops_modular_science
+    session.science_draft_demand_enabled = settings.ops_science_draft_demand
     session.stock_networks = lambda: query().get("networks")
     # Default-off deterministic levers (Settings.ops_*); the session pushes them
     # into the deterministic runtime on every operation (its module owns that
@@ -3191,6 +3192,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_science_supply_graph", settings.ops_science_supply_graph),
             ("ops_science_balanced_start", settings.ops_science_balanced_start),
             ("ops_modular_science", settings.ops_modular_science),
+            ("ops_science_draft_demand", settings.ops_science_draft_demand),
             ("ops_science_belt_budget", settings.ops_science_belt_budget),
             ("ops_mall_outlet_clearance", settings.ops_mall_outlet_clearance),
             ("ops_mall_donor_gate", settings.ops_mall_donor_gate),
