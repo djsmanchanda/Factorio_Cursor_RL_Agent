@@ -25,6 +25,7 @@ from orchestrator.recoverable_retirement import RecoverableRetirementPending, re
 from orchestrator.science_feedstocks import (
     _district_reserved_tiles,
     owned_feedstock_power_tiles,
+    owned_outlet_apron_tiles,
     owned_unsubmitted_feedstock_source_tiles,
 )
 from orchestrator.stage_chemical import _ensure_plan_construction_coverage
@@ -703,6 +704,12 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
     district_tiles.update(reserved_branch_tiles(bridge, SURFACE, FORCE))
     from orchestrator.session_config import active_session_config
     config = active_session_config()
+    preflight = bool(config and config.roboport_area_planning and config.science_packet_forecast)
+    if preflight:
+        # Other sources may be waiting on a future row. Only our own inlets
+        # need to use their two-tile approach during the initial connection.
+        open_exits = owned_outlet_apron_tiles(bridge, SURFACE, FORCE)
+        district_tiles.update(open_exits - (_exit_tiles(sources) if not row else set()))
     if config and config.science_avoid_drill_drop_tiles and (sources or row):
         # ops_science_avoid_drill_drop_tiles: a protected row belt must never be a drill's or a
         # foreign inserter's drop tile (_OBSERVE refuses it as foreign_item_feed).
@@ -874,11 +881,18 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         round(sum(p[1] for p in sources.values()) / len(sources)),
     )
     anchors = [(near[0] + dx, near[1] + dy) for dx, dy in ((0, 0), (15, 0), (-15, 0), (0, 15), (0, -15))]
+    # Terrain alone can repeatedly return the very same reserved site. Let the
+    # batched survey search past unfunded claims before spending a routing attempt.
+    avoid = {}
+    if preflight:
+        claims = {tile for action in owned for tile in entity_footprint_tiles(action)}
+        avoid["reserved_tiles"] = district_tiles | claims | _exit_tiles(sources, (0, 1, 2))
+
     def candidate_origins():
         seen = set()
         for apron_extra in (EXPANSION_APRON_SLICES * MACHINE_WIDTH, 0):
             sites = live_base.find_clear_areas(
-                session.client, SURFACE, anchors, base_width + apron_extra, 17, avoid_resources=True
+                session.client, SURFACE, anchors, base_width + apron_extra, 17, avoid_resources=True, **avoid
             )
             origins = list(dict.fromkeys(
                 (round(site[0]) - left, round(site[1]) + 3) for site in sites.values() if site
@@ -890,7 +904,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                     yield origin, bool(apron_extra)
 
     stock = None
-    if config and config.roboport_area_planning and config.science_packet_forecast:
+    if preflight:
         stock = _owner_construction_stock(session.client, SURFACE, FORCE, (), owner)
     choices = []
     trouble = "No clear row site"

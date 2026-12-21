@@ -1088,6 +1088,11 @@ class DeterministicSession:
             if (row := observed.get(recipe)) is not None and row["source_tick"] >= facts["tick"]
         }
 
+    @property
+    def _observe_plate_draws(self):
+        return self.modular_science_enabled or (self.roboport_area_planning_enabled
+                                                and self.science_packet_forecast_enabled)
+
     def _query_live_bundle(
         self, *, oil_placements: Sequence[dict] = (), draw_items: Sequence[str] = (),
     ) -> dict | None:
@@ -1098,7 +1103,7 @@ class DeterministicSession:
         from orchestrator.mall_bootstrap import bootstrap_loan_rows_lua
 
         placements_json = json.dumps(list(oil_placements), separators=(",", ":"), allow_nan=False)
-        if self.modular_science_enabled:
+        if self._observe_plate_draws:
             from orchestrator.foundation_capacity import PLATES
             draw_items = sorted(PLATES.union(draw_items))
         draws_json = json.dumps(list(draw_items), separators=(",", ":"), allow_nan=False)
@@ -1533,7 +1538,7 @@ class DeterministicSession:
             "version": 1, "projects": projects, "loans": loans, "slots": slots, "cells": cells,
             "guarded_configuration": guarded_configuration, "transactions": transactions,
             "requester_draws": requester_draws, "pending_mall_cells": pending_mall_cells,
-            **({"plate_draws": (bundle or {}).get("requester_draws")} if self.modular_science_enabled else {}),
+            **({"plate_draws": (bundle or {}).get("requester_draws")} if self._observe_plate_draws else {}),
             "owned_mall_resume_guarded": owned_mall_resume_guarded,
         }
 

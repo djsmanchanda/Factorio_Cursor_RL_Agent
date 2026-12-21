@@ -251,6 +251,34 @@ def add_rate_frontier(menu, board, facts, prior, rows, state, *, supply_graph=No
         menu["needs"].append({"need_id": key, "condition": "available", "options": [option_id]})
 
 
+def forecast_plate_shortfalls(board, facts, graph, session, outputs, requester_draws):
+    """Use the same scoped outlet survey and supported recipes as modular starts."""
+    from planners.modular_science import plate_shortfalls
+
+    if not graph or not outputs or not requester_draws:
+        return {}
+    recipes = {item: spec for item, spec in _assemblers(facts) if item in graph}
+    if recipes.keys() != graph.keys():
+        return {}
+    supplies = {
+        plate: supply for plate, supply in session.science_plate_supplies(
+            outputs, facts["tick"], requester_draws).items()
+        if supply is not None and type(requester_draws.get(plate)) is int and requester_draws[plate] >= 0
+        and not outputs.get(plate, {}).get("capacity", {}).get("output_belt_saturated")
+    }
+    if not supplies:
+        return {}
+    speeds = {}
+    for item, recipe in recipes.items():
+        tier = next((t for t in TIERS if recipe["machine_speeds"].get(t, 0) > 0), None)
+        if tier:
+            speeds[item] = machine_rate(tier, item, recipe)
+    try:
+        return plate_shortfalls(board["targets"], recipes, supplies, speeds)
+    except ValueError:
+        return {}
+
+
 def add_modular_starts(menu, board, facts, rows, graph, results, session, outputs, requester_draws):
     """Offer a sized first block using the ordinary funded operation and its retry identity."""
     from orchestrator.foundation_capacity import PLATES

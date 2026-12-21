@@ -9,6 +9,32 @@ from planners.plan_validation import actions
 from planners.recipe_data import LINE_RECIPES
 
 
+def recurring_hardware(bills):
+    """Estimate one more order from the last two independent short bills per part, newest first."""
+    from orchestrator.construction_stock import BULK_CONSTRUCTION_ITEMS, FALLBACK_STACK_SIZE
+    from orchestrator.logistic_chest_budget import FINITE_LOGISTIC_CHESTS
+    from planners.assembler_tiers import TIERS
+    from planners.recipe_data import ITEM_STACK_SIZES
+
+    hardware = BULK_CONSTRUCTION_ITEMS.union(FINITE_LOGISTIC_CHESTS, TIERS)
+    first, forecast, seen = {}, {}, set()
+    for bill in bills:
+        owner = bill.get("stage")
+        if not isinstance(owner, str) or not owner or owner in seen:
+            continue
+        seen.add(owner)
+        available = bill.get("available") or {}
+        for part, count in (bill.get("required") or {}).items():
+            if (part not in hardware or part in forecast
+                    or type(count) is not int or count <= available.get(part, 0)):
+                continue
+            if part in first:
+                forecast[part] = min(first[part], count, ITEM_STACK_SIZES.get(part, FALLBACK_STACK_SIZE))
+            else:
+                first[part] = count
+    return forecast
+
+
 def construction_forecast(bill, stock):
     """Expand the solid bill once per item, including demand shared by different parents."""
     demand = Counter(bill)
