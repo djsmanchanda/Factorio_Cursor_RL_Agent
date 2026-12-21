@@ -35,8 +35,8 @@ def assign(jobs, arms, declaration, *, mixed):
         raise ValueError('assignment requires distinct measurement arms')
     control = declaration.get('control')
     paired = set(declaration.get('control_seeds', ()))
-    if control and (mixed or len(arms) != 2 or control not in arms):
-        raise ValueError('control subset requires two fresh C0 arms')
+    if control and (mixed or control not in arms):
+        raise ValueError('control subset requires fresh C0 arms')
     blocks, ids = {}, set()
     for job in jobs:
         if not isinstance(job, dict) or not isinstance(job.get('id'), str) or not job['id'] or job['id'] in ids:
@@ -76,13 +76,14 @@ def assign(jobs, arms, declaration, *, mixed):
     keys = sorted(blocks, key=lambda key: rank('block', key))
     order = sorted(arms, key=lambda arm: rank('arm', arm))
     result = []
-    index = 0
+    # Rotate complete blocks independently of treatment-only blocks so
+    # controls cannot take the same position on every other seed.
+    rotations = {}
     for key in keys:
         rows = {row['arm']: row for row in blocks[key]}
-        if len(rows) == 1:
-            result.extend(rows.values())
-            continue
-        shift = index % len(arms)
-        index += 1
-        result.extend(rows[arm] for arm in order[shift:] + order[:shift])
+        present = [arm for arm in order if arm in rows]
+        size = len(present)
+        shift = rotations.get(size, 0)
+        rotations[size] = (shift + 1) % size
+        result.extend(rows[arm] for arm in present[shift:] + present[:shift])
     return result

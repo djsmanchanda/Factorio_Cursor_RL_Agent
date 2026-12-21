@@ -1198,3 +1198,29 @@ def test_freeze_requires_owner_before_creating_registry(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='responsible thread'):
         frozen_suite(tmp_path, owner=None)
     assert not (tmp_path/'registry').exists()
+
+
+def test_control_subset_rotates_full_and_treatment_only_blocks_separately(tmp_path):
+    from collections import Counter
+    from itertools import groupby
+    from tools.laya_experiment_assignment import assign
+
+    arms = ['reference', 'a1', 'a2', 'a3']
+    contract = declared_contract()
+    contract['arms']['treatment'] = arms[1:]
+    assignment = contract['assignment'] = dict(method='sha256-control-subset-v1', seed=41,
+                                               control='reference', control_seeds=list(range(0, 20, 2)))
+    root, _ = frozen_suite(tmp_path, arms=arms, contract=contract, spec_updates={'seeds': list(range(20))})
+    jobs = scheduler.read(root/'planned-jobs.json')['jobs']
+    assert report(root)['planned'] == 70
+    assert assign(jobs[::-1], arms, assignment, mixed=False) == jobs
+    blocks = {k: [j['arm'] for j in rows] for k, rows in groupby(jobs, lambda j: j['seed'])}
+    assert set(blocks) == set(range(20))
+    for parity, expected in enumerate([arms, arms[1:]]):
+        subset = [block for seed, block in blocks.items() if seed % 2 == parity]
+        assert all(sorted(block) == sorted(expected) for block in subset)
+        for position in zip(*subset):
+            counts = Counter(position)
+            assert set(counts) == set(expected) and max(counts.values()) - min(counts.values()) <= 1
+    with pytest.raises(ValueError, match='complete matched'):
+        assign([j for j in jobs if not (j['seed'] == 1 and j['arm'] == 'a2')], arms, assignment, mixed=False)

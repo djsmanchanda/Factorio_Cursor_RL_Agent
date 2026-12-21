@@ -944,10 +944,12 @@ runtime exposure telemetry remain follow-up work; RC11 is incomplete.
 When the user explicitly requests fewer fresh controls than treatments,
 declare `sha256-control-subset-v1` with the assignment seed, the exact
 `control` arm name and distinct `control_seeds` drawn from the policy seeds.
-Only two arms and full C0 starts are eligible. Every seed gets treatment.
-The selected seeds also receive an adjacent control. Use the same hashed
-block order as above and advance the arm rotation only for paired blocks.
-Freeze the subset before dispatch. Report the fresh pairs separately from
+Only full C0 starts are eligible. Every seed gets every treatment.
+Selected seeds also receive a control in that seed's contiguous block.
+Use the same hashed block order as above. Rotate the arms independently
+within each block size, preserving the original two-arm order. For a
+10/20/20/20 comparison this yields ten four-arm and ten three-arm blocks.
+Freeze the subset before dispatch. Report fresh control comparisons separately from
 the additional treatment starts and any historical same-seed comparisons.
 Never fill a failed or missing fresh job with a historical observation.
 

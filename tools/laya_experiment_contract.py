@@ -57,10 +57,10 @@ def validate(contract, spec, *, action_path='deterministic'):
         assignment = contract['assignment']
         laya_experiment_assignment.validate(assignment)
         if assignment['method'] == laya_experiment_assignment.SUBSET:
-            if (assignment['control'] != control or len(treatment) != 1 or spec.get('checkpoints')
+            if (assignment['control'] != control or spec.get('checkpoints')
                     or not spec.get('include_full', True) or spec.get('design') == 'mixed-start-v1'
                     or not set(assignment['control_seeds']) < set(spec['seeds'])):
-                raise ValueError('control subset requires two fresh C0 arms and a proper subset of seeds')
+                raise ValueError('control subset requires fresh C0 arms and a proper subset of seeds')
     canonical(contract)
 
 
