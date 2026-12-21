@@ -57,6 +57,39 @@ cap applies even while the population or its measurements are incomplete.
 Different factory phases still confound aggregate UPS: validate campaign jobs
 completed per wall-hour in matched windows before claiming a throughput gain.
 
+## Backfill independent regression cohorts (2026-12-21)
+
+When queuing a new independent experiment behind a busy Miniship campaign,
+use `backfill_after` for queue order. Keep `after` for actual dependencies
+such as a validation verdict, checkpoint, shared port range or required
+cleanup. Both lists can be used together with distinct names. A strict
+dependency must finish before any backfill. Use a coordinator containing
+this implementation when freezing and running the new experiment.
+
+```json
+{
+  "after": [],
+  "backfill_after": ["laya-earlier-independent-cohort"],
+  "dynamic_ports": true
+}
+```
+
+The regression coordinator waits until every previous job is either running
+with a reserved world under an active unit, or terminal with cleanup verified
+or no attempt started. Queued and preparing jobs, retained reservations,
+unknown identities and missing evidence keep the new cohort waiting. Each
+attempt rechecks the predecessor files under the host admission lock.
+A live host gate, available memory, worker and port limits, the full wall
+allowance and ten-second spacing still apply. A backfill dependency cannot
+authorize overlapping fixed port ranges. Use separate ranges or dynamic
+ports. Each admitted job records the count of running predecessors by
+cohort in `backfill_running`. Include this overlap in timing comparisons.
+
+The `handoff-ready` command checks queue eligibility for a fresh successor.
+It never reserves capacity. Old freezes retain their original scheduling
+rules. No host service upgrade is required. Physical closure and experiment
+adoption remain separate checks.
+
 ## Future cohorts
 
 The `metrics.six_x` report counts current, measured 6× runners only.
