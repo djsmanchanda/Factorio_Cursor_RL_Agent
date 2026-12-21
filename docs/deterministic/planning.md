@@ -786,6 +786,16 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   usual one-tile margin and respect wire reach. Confirm native coverage
   after construction. Control runs retain
   the conservative 46-tile circular link bound.
+- With area planning enabled, check the snapped tile centres of new requester,
+  provider, buffer and storage chests against Factorio's logistics networks
+  before dispatch. Missing or unreadable service holds placement. Stage supply
+  first using the same reservations as the rest of the plan, then check all
+  chests again after an extension, a stage callback or a placement retry.
+  A single connected port should serve the current chests and, where possible,
+  reach the rest of the build. Among sites with equal logistics overlap, favor
+  coverage of future paired mall chest positions and extend outward toward the
+  demand. Potential cells never trigger a purchase. Keep ordinary containers
+  under construction reach alone. Configuration and removal do not buy ports.
 - Construction coverage advances one reachable roboport at a time. The current
   network first builds a funded pole branch beside the planned port, then the
   port ghost lands powered in the same controller pass. A reachable in-flight
