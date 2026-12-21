@@ -2404,3 +2404,10 @@ A separate opt-in forecast prices complete feeds before saving a new row,
 credits stock once and protects expansion space. Focused 81 passed, fast
 939 passed and one skipped. Requires a future runner with the forecast
 variant. No in-flight experiment or installed mod changed.
+
+## 2026-12-21 13:48 IST — Post-MP4 processing-unit preview
+
+Offline six-AM2 layout uses the standard acid header, checks all new chest
+sites and protects separate direct circuit inlets. Theoretical output is
+27/min. Focused 25 passed and one skipped, fast 939 passed and one skipped.
+No runtime dispatch, mod deployment or restart. Live throughput unverified.
