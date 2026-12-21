@@ -786,6 +786,18 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   usual one-tile margin and respect wire reach. Confirm native coverage
   after construction. Control runs retain
   the conservative 46-tile circular link bound.
+- With area planning and `science_packet_forecast`, price each new science
+  row with all routed feeds. Compare at most two additional sites after the
+  first legal plan. Prefer an estimated stock fit, fewer missing ports, the
+  four-slice expansion corridor, fewer total new ports, then less upstream
+  crafting work, fewer bulk inputs and fewer placements. Preserve route
+  legality and other owners' reservations. Save only the winner. An absent
+  stock survey leaves first-legal selection intact. Estimated port demand
+  is a geometric lower bound. The recipe calculation uses shared stock
+  once and rounds up per product, stopping at bulk iron and copper plates,
+  fluid-dependent inputs and unknown recipes. Base craft seconds describe
+  recipe work without assembler speeds or parallelism. The estimate never
+  dispatches speculative orders or replaces native coverage and funding.
 - With area planning enabled, check the snapped tile centres of new requester,
   provider, buffer and storage chests against Factorio's logistics networks
   before dispatch. Missing or unreadable service holds placement. Stage supply

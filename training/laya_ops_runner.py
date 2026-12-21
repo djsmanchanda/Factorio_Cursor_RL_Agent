@@ -3081,6 +3081,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.lab_relocate_only_enabled = settings.ops_lab_relocate_only
     session.roboport_hookup_siting_enabled = settings.ops_roboport_hookup_siting
     session.roboport_area_planning_enabled = settings.ops_roboport_area_planning
+    session.science_packet_forecast_enabled = settings.ops_science_packet_forecast
     session.quota_aware_loan_borrow_enabled = settings.ops_quota_aware_loan_borrow
     session.exhausted_loan_restore_enabled = settings.ops_exhausted_loan_restore
     session.pole_self_borrow_fallback_enabled = settings.ops_pole_self_borrow_fallback
@@ -3225,6 +3226,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_lab_relocate_only", settings.ops_lab_relocate_only),
             ("ops_roboport_hookup_siting", settings.ops_roboport_hookup_siting),
             ("ops_roboport_area_planning", settings.ops_roboport_area_planning),
+            ("ops_science_packet_forecast", settings.ops_science_packet_forecast),
             ("ops_quota_aware_loan_borrow", settings.ops_quota_aware_loan_borrow),
             ("ops_exhausted_loan_restore", settings.ops_exhausted_loan_restore),
             ("ops_pole_self_borrow_fallback", settings.ops_pole_self_borrow_fallback),

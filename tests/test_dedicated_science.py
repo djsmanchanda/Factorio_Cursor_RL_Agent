@@ -1232,3 +1232,54 @@ def test_fresh_science_row_prefers_existing_construction_coverage(monkeypatch, t
         science._build_packet(session, item, None, {"iron-plate": [0.5, -6.5, "east"]},
                               {"automation-science-pack"}, 1, record)
     assert record["rows"][item]["origin"] == expected
+
+
+@pytest.mark.parametrize("enabled,available,expected", [(False, 100, 45), (True, None, 45), (True, 33, 18)])
+def test_compare_complete_feeds_before_saving_one_site(monkeypatch, tmp_path, graph, enabled, available, expected):
+    from orchestrator.session_config import OperationSessionConfig, use_session_config
+
+    events, surveys, saves = [], [], []
+    session = SimpleNamespace(script_output=tmp_path, episode_id="fixture", client=None, emit=events.append)
+    fake_survey(monkeypatch, [])
+    monkeypatch.setattr(live_base, "occupied_tiles", lambda *_: set())
+    monkeypatch.setattr(live_base, "find_clear_areas", lambda *a, **kw: {i: (x-6, -3) for i, x in enumerate((45, 32, 18, 12))})
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    def stock(*args):
+        surveys.append(args[-1])
+        if available is not None:
+            return {**dict.fromkeys(science.ROW_ENTITIES, 100), "transport-belt": available}
+    monkeypatch.setattr(science, "_owner_construction_stock", stock)
+    monkeypatch.setattr(science, "_save", lambda s, r: saves.append(copy.deepcopy(r)))
+    record = {"version": 2, "episode_id": "fixture", "rows": {}}
+    item = "iron-gear-wheel"
+    with use_session_config(OperationSessionConfig(roboport_area_planning=True, science_packet_forecast=enabled)):
+        packet = science._build_packet(session, item, None, {"iron-plate": [0.5, -6.5, "east"]},
+                                       {"automation-science-pack"}, 1, record)
+    assert saves == [record] and record["rows"][item]["origin"] == [expected, 0]
+    assert len(surveys) == int(enabled)
+    if expected == 18:
+        data = json.loads(events[0].split(item + " ", 1)[1])
+        assert len(data["compared"]) == 3
+        assert data["compared"][0][1][0] and not data["missing"]
+        assert data["bill"]["transport-belt"] == sum(a["entity"] == "transport-belt" for a in actions(packet["plan"]))
+    else:
+        assert not events
+
+
+def test_packet_forecast_nets_shared_stock_before_rounding(graph):
+    from orchestrator.packet_forecast import construction_forecast
+    stock = {"transport-belt": 2, "iron-gear-wheel": 1, "iron-plate": 4}
+    result = construction_forecast({"underground-belt": 1, "transport-belt": 3}, stock)
+    assert result["crafts"] == {"underground-belt": 1, "transport-belt": 3, "iron-gear-wheel": 2}
+    assert result["inputs"] == {"iron-plate": 13}
+    assert stock == {"transport-belt": 2, "iron-gear-wheel": 1, "iron-plate": 4}
+
+
+def test_forecast_includes_remote_feed_coverage_and_port_ingredients(graph):
+    from orchestrator.packet_forecast import packet_forecast
+    plan = science._plan([{"name": "feed", "actions": [science._ghost("transport-belt", (70.5, 0.5))]}])
+    result = packet_forecast(plan, {"transport-belt": 1, "advanced-circuit": 44}, [(0, 0)], preserves_apron=True)
+    assert result["port_floor"] == 1 and result["missing"] == {"roboport": 1}
+    assert result["crafts"]["advanced-circuit"] == 1
+    assert result["crafts"]["steel-plate"] == result["crafts"]["iron-gear-wheel"] == 45
+    assert packet_forecast(plan, {"transport-belt": 1}, [(50, 0)], preserves_apron=False)["missing"] == {}

@@ -106,6 +106,7 @@ class OperationSessionConfig:
     # returns its donor, and a fresh borrow refuses while a raw input is absent from the network.
     roboport_hookup_siting: bool = False
     roboport_area_planning: bool = False
+    science_packet_forecast: bool = False
     quota_aware_loan_borrow: bool = False
     exhausted_loan_restore: bool = False
     pole_self_borrow_fallback: bool = False

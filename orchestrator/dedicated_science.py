@@ -13,12 +13,13 @@ from typing import NamedTuple
 
 from orchestrator import live_base
 from orchestrator.checkpoint_milestones import MINING_PRODUCTIVITY_PACKS
-from orchestrator.construction_coverage import _submit, assert_affordable, extend_power
+from orchestrator.construction_coverage import _owner_construction_stock, _submit, assert_affordable, extend_power
 from orchestrator.foundation_capacity import BELT_RATES
 from orchestrator.foundation_plate_trunks import outlet_route_source, reserved_branch_tiles
 from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
+from orchestrator.packet_forecast import packet_forecast
 from orchestrator.roboport_placement import construction_site_cost
 from orchestrator.recoverable_retirement import RecoverableRetirementPending, retire_entities_via_bots
 from orchestrator.science_feedstocks import (
@@ -750,7 +751,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             or any(tiles & entity_footprint_tiles(a) for a in owned)
         )
 
-    def _commit(plan, *, candidate_origin=None, candidate_ports=None, packet_origin=None):
+    def _candidate(plan, *, candidate_origin=None, candidate_ports=None, packet_origin=None):
         packet = {"count": count, "plan": plan, "ack": None}
         if packet_origin is not None:
             packet["origin"] = list(packet_origin)
@@ -771,6 +772,9 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             if foreign:
                 raise ValueError(f"Planned belt discharges into dedicated {foreign[0]} row belt at {foreign[1]}")
         _hardware(candidate, item)
+        return candidate
+
+    def _commit(candidate):
         # A funding or construction wait can interrupt before the first observation.
         # Persist the named port and its known draw together so retry cannot infer a full machine.
         if initial_rate is not None:
@@ -779,7 +783,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         _save(session, record)
         if initial_rate is not None:
             session.emit(f"  SCIENCE DRAFT DEMAND: {item} -> {consumer} {initial_rate:.9g}/s")
-        return packet
+        return candidate["packets"][-1]
 
     if row:
         segments = _row_segments(row)
@@ -789,7 +793,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             item, seg_origin, seg_offset, count, consumers, continuation=len(segments) > 1
         )
         if _space_clear(_footprint(inline_plan)):
-            return _commit(inline_plan)
+            return _commit(_candidate(inline_plan))
         # Inline eastward growth is blocked (e.g. an orthogonal cross-belt): open a
         # parallel/offset continuation segment bridged from the previous segment's east end.
         lx, ly = seg_origin
@@ -853,7 +857,7 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                                 allow_destination_turn=phase_name == "bridge_output",
                             )
                             plan["phases"].append({"name": phase_name, "actions": link})
-                        return _commit(plan, packet_origin=origin)
+                        return _commit(_candidate(plan, packet_origin=origin))
                     except (WorkStateSignal, ValueError) as exc:
                         if isinstance(exc, WorkStateSignal) and exc.code != "dedicated_belt_route_wait":
                             raise
@@ -883,10 +887,18 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
             for origin in origins:
                 if origin not in seen:
                     seen.add(origin)
-                    yield origin
+                    yield origin, bool(apron_extra)
 
+    stock = None
+    if config and config.roboport_area_planning and config.science_packet_forecast:
+        stock = _owner_construction_stock(session.client, SURFACE, FORCE, (), owner)
+    choices = []
     trouble = "No clear row site"
-    for origin in candidate_origins():
+    last_attempt = None
+    for attempt, (origin, wide_site) in enumerate(candidate_origins()):
+        # Spend at most two more origin attempts after the first legal route.
+        if last_attempt is not None and attempt > last_attempt:
+            break
         base_plan, ports, feeds = _row_layout(item, origin, 0, count, consumers, consumer=consumer)
         branch_apron = _branch_apron_tiles(
             {"origin": origin, "ports": ports, "tap_count": max(0, len(consumers) - 1)},
@@ -936,7 +948,19 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                         allow_destination_turn=True,
                     )
                     plan["phases"].append({"name": "feed_" + ingredient, "actions": link})
-                return _commit(plan, candidate_origin=origin, candidate_ports=ports)
+                candidate = _candidate(plan, candidate_origin=origin, candidate_ports=ports)
+                if stock is None:
+                    return _commit(candidate)
+                future_tiles = {t for a in future for t in entity_footprint_tiles(a)}
+                protected = (wide_site and slices == EXPANSION_APRON_SLICES
+                             and not ((_footprint(plan) | future_tiles) & other_apron_tiles)
+                             and not (future_tiles & district_tiles)
+                             and not any(future_tiles & entity_footprint_tiles(a) for a in owned))
+                forecast = packet_forecast(plan, stock, coverage_ports, preserves_apron=protected)
+                if not choices:
+                    last_attempt = attempt + 2
+                choices.append((candidate, forecast))
+                break
             except (WorkStateSignal, ValueError) as exc:
                 trouble = str(exc)
                 if isinstance(exc, WorkStateSignal):
@@ -944,6 +968,12 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
                         raise
                     trouble = f"{ingredient} feed at {origin}, {_after(source)} to {destination}: {exc}"
                 continue
+    if choices:
+        best, forecast = min(choices, key=lambda pair: pair[1]["rank"])
+        comparison = [(c["origin"], f["rank"]) for c, f in choices]
+        session.emit(f"  SCIENCE FORECAST {item} " + json.dumps(
+            dict(origin=best["origin"], compared=comparison, **forecast), sort_keys=True))
+        return _commit(best)
     _wait("dedicated_science_site_wait", item, "planned", reason=trouble, owner=owner, site_bounds=site_bounds)
 
 
