@@ -16,8 +16,8 @@ Diagnostic snapshots from `laya-miniship-2126-science-preflight-40-20261221`,
 revision `4f352028`, taken at different times. These are observations across
 jobs, with ten control and thirty forecast starts. Only ten seeds were
 paired. These interim counts do not estimate treatment effects.
-The final screenshots illustrate the
-layout concern but have no verified seed. The original checkout holds
+The separate termination review identified the watched run as forecast
+206155. The original checkout holds
 `data/laya-orchestration/mall-pending-20261221/` and the frozen arm journals.
 
 1. **Mall, construction and time.** Of 37 pending run/item pairs in 20
@@ -83,6 +83,35 @@ game windows on matched disposable seeds. Record installed working machines,
 first delivery, belts and tunnels per working machine, time without power,
 drill status and output, mall shortage duration and delivered science.
 Preserve a failed or stalled job in the denominator.
+
+## What ended forecast 206155
+
+The progress watchdog stopped the planner at tick 1,060,616 after 792
+decisions and zero recorded execution failures. First lab arrivals were
+red at 647,161, green at 760,384 and blue at 1,040,661. That last arrival
+reset the watchdog. The next terminal check was 19,955 ticks later,
+past the 18,000-tick limit. This is elapsed game time. At exactly 6×,
+18,000 ticks take 50 wall seconds.
+
+The final five-minute window had 0.046 blue/s, zero red or green output
+and zero lab consumption. This window differs from the user's earlier
+reading. Iron lacked a legal mining site. A repeated coal proposal was
+63 tiles from a port with a 55-tile construction radius. Copper capacity
+blocked advanced circuits and iron for gears blocked engines. The final
+productivity-module attempt lacked four underground belts. See the
+frozen forecast job's `C0-forecast-s206155/logs/laya-runner.log`
+near line 9500.
+
+At a stop, `progress_guard.diagnosis` now reports elapsed ticks, decisions
+started since the last reset, unsuccessful choices grouped by option and
+outcome, and first and last stock observations for remaining shortages
+when sampled. These observations cannot prove affordability or delivery.
+A fresh science window reports production and consumption separately,
+including its own start and end ticks. Missing or stale readings remain
+unmeasured. The stop rule and milestone criteria are unchanged. Evaluate
+legal mine alternatives, reachable construction areas and prerequisite
+delivery before considering a longer timer. Continuing blue production
+alone cannot establish research progress.
 
 ## Capacity and land budget
 

@@ -2433,3 +2433,10 @@ Nine forecast variants cover mall orders, steel, powered rows, splitters,
 logistics and one science set/s. See docs/rl/Laya_Science_Expansion.md.
 474 focused cases and 939 fast tests passed with one fast skip. Offline
 only. Use a new disposable freeze for comparisons. Nothing deployed.
+
+## 2026-12-22 01:05 IST — Explain progress watchdog stops
+
+Forecast 206155 still made blue with no consumption. Terminal summaries
+now separate science flow from credited progress and show repeated
+outcomes and sampled stock. 177 focused cases passed, fast 939 passed
+and one skipped. Timer unchanged. Future runner freezes only.

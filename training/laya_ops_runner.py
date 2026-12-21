@@ -477,6 +477,36 @@ def _demand_bills(result: Mapping, *, include_standing: bool = False):
             yield standing
 
 
+def stall_diagnosis(guard, results, research):
+    """Explain the terminal observation without granting additional progress credit."""
+    start = guard["last_reset"]["tick"]
+    end = guard["observed_tick"]
+    attempts = [r for r in results if type(r.get("tick")) is int and start <= r["tick"] <= end]
+    outcomes = Counter((r.get("option_id"), r.get("code") or "unknown") for r in attempts
+                       if not r.get("ok") and r.get("operation") != "wait")
+    stocks = {}
+    for row in attempts:
+        for item, amount in (row.get("blocker_stock") or {}).items():
+            if item in guard["remaining_shortages"]:
+                trend = stocks.setdefault(item, {"first_tick": row["tick"], "first": amount})
+                trend.update(last_tick=row["tick"], last=amount)
+    interval = ((research or {}).get("science_sps") or {}).get("long")
+    flow = "unmeasured"
+    if not (research and research.get("available") and interval and interval["end_tick"] == end):
+        interval = None
+    elif any(interval["consumed"].values()):
+        flow = "consumption_observed"
+    elif any(interval["produced"].values()):
+        flow = "production_without_consumption"
+    else:
+        flow = "no_pack_flow"
+    return {"ticks_since_reset": end - start, "decisions_since_reset": len(attempts),
+            "science_flow": flow, "science_window": interval,
+            "shortage_stock_samples": stocks,
+            "unsuccessful_choices": [{"option_id": key, "code": code, "count": count}
+                                     for (key, code), count in outcomes.most_common()]}
+
+
 def batch_advanced(previous: Mapping[tuple, int], current: Mapping[tuple, int]) -> bool:
     """Whether any batch seen last check has crafted since (a first sighting is not progress)."""
     return any(count > previous[key] for key, count in current.items() if key in previous)
@@ -4288,7 +4318,14 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         # Operations decide in seconds of game time, so the stall limit is game time, not a decision count.
         if after["tick"] - stall["tick"] >= STALL_TICKS:
             summary["stop"] = "stalled"
-            emit(f"STALLED: {STALL_TICKS} ticks without a built operation, work in progress or goal progress")
+            guard = summary["progress_guard"]
+            if not guard["last_reset"]:  # Older checkpoints kept just the timer.
+                guard["last_reset"] = {"tick": stall["tick"], "reasons": ["unknown"]}
+            diagnosis = stall_diagnosis(guard, results, summary.get("research_acceptance"))
+            guard["diagnosis"] = diagnosis
+            emit(f"STALLED: {diagnosis['ticks_since_reset']} ticks since {guard['last_reset']['reasons']} "
+                 f"(limit {STALL_TICKS}), science {diagnosis['science_flow']}, "
+                 f"most frequent unsuccessful choices {diagnosis['unsuccessful_choices'][:3]}")
             break
         # Busy is not progress either: the mission must reach a new phase or acceptance within the budget.
         mark = (len(reached), len(summary.get("accepted", [])))

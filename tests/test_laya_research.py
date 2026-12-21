@@ -673,6 +673,10 @@ def test_stall_recheck_counts_first_owned_delivery_but_not_ongoing_output(tmp_pa
                                         ops_incremental_lab_feeds=True, ops_first_lab_arrival=enabled),
                       objective_mode='research_completion')
         assert summary['stop'] == 'stalled' and world.advances == stop
+        diagnosis = summary['progress_guard']['diagnosis']
+        assert diagnosis['science_flow'] == 'production_without_consumption'
+        assert diagnosis['ticks_since_reset'] == 24000
+        assert diagnosis['unsuccessful_choices'] == []
         assert summary['research_acceptance']['research_units'] == 0 and not summary['research_acceptance']['earned']
         if enabled:
             assert summary['progress_guard']['lab_arrivals'] == {PACK: {'tick': 100 + 24000 * arrival, 'unit': 100}}
