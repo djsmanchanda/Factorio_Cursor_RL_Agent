@@ -65,8 +65,7 @@ _INFRASTRUCTURE_BUILD_SECONDS = 300.0
 # missing construction item. Diagnose a flat tail early enough to return that
 # shortage to the mall instead of spending the whole five-minute window.
 _INFRASTRUCTURE_DIAGNOSIS_SECONDS = 10.0
-# Live-verified this session: roboport construction radius 55, link (chain)
-# radius conservatively 46 (hard game limit ~50).
+# Keep the original circular link bound for control runs and for chain ideals.
 _ROBOPORT_CONSTRUCTION_RADIUS = 55.0
 _ROBOPORT_LINK_DISTANCE = 46.0
 # Live-verified on 2.0.77 (prototypes.entity['roboport'].logistic_radius): a
@@ -76,6 +75,9 @@ _ROBOPORT_LINK_DISTANCE = 46.0
 # passive provider supplies nothing, a requester never fills, and the only
 # symptom is a downstream stage stuck at item_ingredient_shortage.
 _ROBOPORT_LOGISTIC_RADIUS = 25.0
+# 2.1.26 joins touching squares even at (50, 50), but splits at (51, 0).
+# Apply this only to actual integer centres, never to a pre-rounding estimate.
+_ROBOPORT_LINK_SPAN = 2 * _ROBOPORT_LOGISTIC_RADIUS
 # (radius, service area is a square) per coverage purpose. The logistic supply
 # area is genuinely square -- live-probed with
 # `roboport.logistic_cell.is_in_logistic_range`: for the roboport at (3,-1),
@@ -2612,6 +2614,9 @@ def extend_roboport_coverage(
     _observe_coverage_frontier(
         surface, force, purpose, target_position, nearest,
     )
+    config = active_session_config()
+    optimize = bool(config and config.roboport_area_planning and hasattr(client, "command"))
+    link_limit = _ROBOPORT_LINK_SPAN if optimize else _ROBOPORT_LINK_DISTANCE
     port_ghosts = []
     if client is not None and hasattr(client, "command"):
         # A ghost is not service yet, but it is already the active coverage
@@ -2623,10 +2628,9 @@ def extend_roboport_coverage(
         port_ghosts = live_base.roboport_ghost_positions(client, surface, force)
         pending = [
             position for position in port_ghosts
-            if math.dist(position, nearest) <= _ROBOPORT_LINK_DISTANCE
-            and math.dist(position, target_position) < math.dist(
-                nearest, target_position,
-            )
+            if service_distance(position, nearest, square=optimize) <= link_limit
+            and (math.dist(position, target_position) < math.dist(nearest, target_position)
+                 or (optimize and service_distance(position, target_position, square=True) <= radius))
         ]
         if pending:
             wave = [min(pending, key=lambda p: math.dist(p, target_position))]
@@ -2643,8 +2647,6 @@ def extend_roboport_coverage(
     gap = service_distance(nearest, target_position, square=square)
     if gap <= radius:
         return False
-    config = active_session_config()
-    optimize = bool(config and config.roboport_area_planning and hasattr(client, "command"))
     if optimize:
         ports = live_base.roboport_positions(client, surface, force)
         # The Euclidean nearest port need not be the one serving a square corner.
@@ -2657,6 +2659,9 @@ def extend_roboport_coverage(
     emit(f"  roboport {purpose} coverage gap: nearest roboport {nearest} is "
          f"{gap:.0f} tiles from {target_position} "
          f"({purpose} radius is {radius:.0f}) -- chaining roboports out")
+    # The full square is a planning boundary. Confirm native service after construction.
+    geometry = dict(service_radius=radius, service_square=square or optimize,
+                    link_distance=link_limit, link_square=optimize)
     ideals = roboport_chain(nearest, target_position, radius)
     hookup_siting = bool(config and getattr(config, "roboport_hookup_siting", False))
     placed = None
@@ -2668,8 +2673,7 @@ def extend_roboport_coverage(
         try:
             placed = clear_chain_positions(
                 client, surface, nearest, target_position, ideals,
-                service_radius=radius, service_square=square,
-                link_distance=_ROBOPORT_LINK_DISTANCE,
+                **geometry,
                 reserved_tiles=siting, site_ok=_roboport_hookup_site_ok(siting),
             )
         except ValueError as error:
@@ -2679,8 +2683,7 @@ def extend_roboport_coverage(
         try:
             placed = clear_chain_positions(
                 client, surface, nearest, target_position, ideals,
-                service_radius=radius, service_square=square,
-                link_distance=_ROBOPORT_LINK_DISTANCE,
+                **geometry,
                 reserved_tiles=reserved_tiles,
             )
         except ValueError as error:
@@ -2699,7 +2702,7 @@ def extend_roboport_coverage(
             work = [p for p in work if all(service_distance(q, p, square=True) > radius for q in ports)]
         better = improve_first_hop(
             client, surface, nearest, target_position, placed, ports=ports, pending=work, port_ghosts=port_ghosts,
-            service_radius=radius, service_square=square, link_distance=_ROBOPORT_LINK_DISTANCE,
+            **geometry,
             reserved_tiles=blocked, site_ok=_roboport_hookup_site_ok(blocked),
         )
         if better != placed:
@@ -2741,7 +2744,7 @@ def extend_roboport_coverage(
                     config = active_session_config()
                     port_footprint = (
                         ENTITY_FOOTPRINTS["roboport"]
-                        if config and (getattr(config, "prestaged_roboport_footprint", False)
+                        if config and (optimize or getattr(config, "prestaged_roboport_footprint", False)
                                        or getattr(config, "roboport_hookup_siting", False))
                         else None
                     )
@@ -2750,7 +2753,7 @@ def extend_roboport_coverage(
                         reserved_tiles=power_reserved,
                         consumer_footprint=port_footprint,
                         construction_reach=(
-                            nearest, *_ROBOPORT_SERVICE_AREAS["construction"],
+                            nearest, _ROBOPORT_CONSTRUCTION_RADIUS, optimize,
                         ),
                     )
                 except StuckError as error:
@@ -2823,12 +2826,16 @@ def extend_roboport_coverage(
         if client is not None or wave_start + _ROBOPORT_WAVE < len(placed):
             _await_roboport_charge(client, surface, force, nearest, wave, emit)
         if client is not None:
-            verified = live_base.nearest_roboport(
-                client, surface, force, target_position,
-            )
-            if verified is not None and service_distance(
-                verified, target_position, square=square,
-            ) <= radius:
+            if optimize and purpose == "construction":
+                served = target_position in live_base.confirmed_construction_positions(
+                    client, surface, force, [target_position],
+                )
+            elif optimize:
+                served = live_base.logistic_networks_covering(client, surface, force, [target_position])[0] is not None
+            else:
+                verified = live_base.nearest_roboport(client, surface, force, target_position)
+                served = verified is not None and service_distance(verified, target_position, square=square) <= radius
+            if served:
                 return True
             _defer_roboport_coverage_wave(
                 target_position, purpose, wave, state="constructing", remaining=remaining,

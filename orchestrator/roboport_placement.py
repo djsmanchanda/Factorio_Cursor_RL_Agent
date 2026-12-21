@@ -37,6 +37,7 @@ def _local_chain_positions(
     service_radius: float,
     service_square: bool,
     link_distance: float,
+    link_square: bool = False,
     search_radius: int = 10,
     reserved_tiles: set[tuple[int, int]] | None = None,
     site_ok: Callable[[Point], bool] | None = None,
@@ -57,8 +58,8 @@ def _local_chain_positions(
         )
         chosen = next((
             point for point in candidates
-            if math.dist(previous, point) <= link_distance
-            and (following is None or math.dist(point, following) <= link_distance)
+            if _service_distance(previous, point, link_square) <= link_distance
+            and (following is None or _service_distance(point, following, link_square) <= link_distance)
             and (
                 following is not None
                 or _service_distance(point, target, service_square) <= service_radius
@@ -91,6 +92,7 @@ def _alternate_chain_positions(
     service_radius: float,
     service_square: bool,
     link_distance: float,
+    link_square: bool = False,
     reserved_tiles: set[tuple[int, int]],
     site_ok: Callable[[Point], bool] | None = None,
 ) -> list[Point]:
@@ -132,7 +134,7 @@ def _alternate_chain_positions(
             next_states: dict[Point, tuple[float, Point, list[Point]]] = {}
             for candidate in candidates(ideal, radius):
                 for score, previous, path in states:
-                    if math.dist(previous, candidate) > link_distance:
+                    if _service_distance(previous, candidate, link_square) > link_distance:
                         continue
                     if index == len(ideals) - 1 and (
                         _service_distance(candidate, target, service_square)
@@ -169,6 +171,7 @@ def clear_chain_positions(
     service_radius: float,
     service_square: bool,
     link_distance: float,
+    link_square: bool = False,
     search_radius: int = 10,
     reserved_tiles: set[tuple[int, int]] | None = None,
     site_ok: Callable[[Point], bool] | None = None,
@@ -188,7 +191,7 @@ def clear_chain_positions(
         return _local_chain_positions(
             client, surface, source, target, ideals,
             service_radius=service_radius, service_square=service_square,
-            link_distance=link_distance, search_radius=search_radius,
+            link_distance=link_distance, link_square=link_square, search_radius=search_radius,
             reserved_tiles=reserved, **extra,
         )
     except ValueError as local_error:
@@ -196,7 +199,7 @@ def clear_chain_positions(
             return _alternate_chain_positions(
                 client, surface, source, target, ideals,
                 service_radius=service_radius, service_square=service_square,
-                link_distance=link_distance, reserved_tiles=reserved, **extra,
+                link_distance=link_distance, link_square=link_square, reserved_tiles=reserved, **extra,
             )
         except ValueError as alternate_error:
             raise ValueError(
@@ -231,6 +234,7 @@ def improve_first_hop(
     ports: Sequence[Point], pending: Sequence[Point], service_radius: float, service_square: bool,
     link_distance: float, reserved_tiles: set[tuple[int, int]],
     site_ok: Callable[[Point], bool] | None = None, port_ghosts: Sequence[Point] = (),
+    link_square: bool = False,
 ) -> list[Point]:
     """Minimize overlap with the built network among connected first-hop sites."""
     first = chain[0]
@@ -256,14 +260,14 @@ def improve_first_hop(
         # a full rescan of a long pipe or belt plan for every possible centre.
         x = source[0] + dx
         ys = sorted(y for px, y in targets if abs(px - x) <= service_radius)
-        height = math.floor(math.sqrt(link_distance ** 2 - dx ** 2))
+        height = limit if link_square else math.floor(math.sqrt(link_distance ** 2 - dx ** 2))
         for dy in range(-height, height + 1):
             y = source[1] + dy
             p = (x, y)
             if p == first or p == target:
                 continue
             if _service_distance(p, target, service_square) > service_radius and (
-                len(chain) == 1 or math.dist(p, chain[1]) > link_distance
+                len(chain) == 1 or _service_distance(p, chain[1], link_square) > link_distance
                 or math.dist(p, target) > math.dist(first, target)
             ):
                 continue

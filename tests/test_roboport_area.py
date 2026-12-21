@@ -167,21 +167,11 @@ def test_one_hop_replaces_two_when_an_edge_site_covers_the_target(empty):
     assert math.dist((0, 0), p) <= 46 and math.dist(p, target) <= 55
 
 
-def test_area_selection_reaches_funding_gate_without_bypassing_reservations(monkeypatch, empty):
-    from orchestrator import research_operations
-
+def test_area_selection_reaches_funding_gate_without_bypassing_reservations(monkeypatch, wide_map):
     target, other = (60, 0), (35, 78)
     client = SimpleNamespace(command=lambda _: pytest.fail("unexpected probe"))
     bridge = SimpleNamespace(operation_invocations=SimpleNamespace(capturing_submissions=True))
-    monkeypatch.setattr(research_operations, "owned_lab_reservation_tiles", lambda *_: set())
-    monkeypatch.setattr(coverage, "_oil_reservation_tiles", lambda *_: set())
-    monkeypatch.setattr(coverage, "_repair_existing_roboport_power", lambda *a, **kw: ())
-    monkeypatch.setattr(coverage, "_observe_coverage_frontier", lambda *_: None)
-    monkeypatch.setattr(live_base, "nearest_roboport", lambda *_: (0, 0))
-    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
-    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [])
-    monkeypatch.setattr(live_base, "entity_status_name", lambda *_: "working")
-    blocked = {(32, 32), (33, 33)}
+    blocked = {(50, 50)}
     captured, messages = [], []
 
     def funding(c, s, f, plan, owner, emit):
@@ -196,7 +186,119 @@ def test_area_selection_reaches_funding_gate_without_bypassing_reservations(monk
                                            pending_positions=[target, other], reserved_tiles=blocked)
     assert any("overlap" in msg and "of 12100 square tiles" in msg for msg in messages)
     point, = captured
-    assert not footprint_tile_indices(point, 4) & blocked
+    assert not wide_map and not footprint_tile_indices(point, 4) & blocked
     assert math.dist(point, target) <= 55
     first, = coverage.roboport_chain((0, 0), target, 55)
     assert placement._new_area(point, [(0, 0)], 55) > placement._new_area(first, [(0, 0)], 55)
+
+
+@pytest.fixture
+def wide_map(monkeypatch, empty):
+    """Powered source at the origin. Capture the real power router's and port planner's orders."""
+    from orchestrator import autonomous_builder, research_operations
+
+    monkeypatch.setattr(research_operations, "owned_lab_reservation_tiles", lambda *_: set())
+    monkeypatch.setattr(coverage, "_oil_reservation_tiles", lambda *_: set())
+    monkeypatch.setattr(coverage, "_district_claim_tiles", lambda *_: set())
+    monkeypatch.setattr(coverage, "_district_claims", lambda *_: {})
+    monkeypatch.setattr(coverage, "_repair_existing_roboport_power", lambda *a, **kw: ())
+    monkeypatch.setattr(coverage, "_observe_coverage_frontier", lambda *_: None)
+    monkeypatch.setattr(coverage, "_PENDING_POWER_BRIDGES", {})
+    monkeypatch.setattr(coverage, "_await_bot_built_infrastructure", lambda *a, **kw: None)
+    monkeypatch.setattr(coverage, "_await_built_status", lambda *a, **kw: "working")
+    monkeypatch.setattr(coverage.resource_patches, "box_has_reserved_patch", lambda *a, **kw: True)
+    monkeypatch.setattr(autonomous_builder, "_top_up_solar_generation", lambda *a, **kw: None)
+    monkeypatch.setattr(live_base, "nearest_roboport", lambda *_: (0, 0))
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0)])
+    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [])
+    monkeypatch.setattr(live_base, "entity_status_name", lambda *_: "working")
+    monkeypatch.setattr(live_base, "entity_at", lambda *_: None)
+    monkeypatch.setattr(live_base, "pole_network_id", lambda *_: None)
+    monkeypatch.setattr(live_base, "nearest_powered_pole", lambda *a, **kw: ((3.5, 0.5), "medium-electric-pole"))
+    monkeypatch.setattr(live_base, "network_generation_kw", lambda *_: 100000)
+    monkeypatch.setattr(live_base, "transferable_items", lambda *_: {"medium-electric-pole": 20})
+    actions = []
+
+    def capture(client, bridge, surface, plan, owner, emit, **kw):
+        if owner == "power_bridge":
+            assert kw["require_funded"]
+        actions.extend(plan["phases"][0]["actions"])
+
+    monkeypatch.setattr(coverage, "_submit", capture)
+    return actions
+
+
+def _extend_corner(target=(101, 101), purpose="construction"):
+    with use_session_config(AREA):
+        return coverage.extend_roboport_coverage(
+            SimpleNamespace(command=lambda _: pytest.fail("unexpected probe")), SimpleNamespace(),
+            "nauvis", "player", target, lambda _: None, purpose=purpose,
+        )
+
+
+def test_wide_hop_stages_medium_relays_before_port_and_verifies_target(monkeypatch, wide_map):
+    monkeypatch.setattr(live_base, "confirmed_construction_positions", lambda *args: set(args[-1]))
+    assert _extend_corner()
+    *poles, port = wide_map
+    assert port["entity"] == "roboport" and port["position"] == {"x": 50, "y": 50}
+    assert all(a["action_type"] == "place_ghost" for a in wide_map)
+    assert all(a["entity"] == "medium-electric-pole" for a in poles)
+    points = [(p["position"]["x"], p["position"]["y"]) for p in poles]
+    assert all(math.dist(a, b) <= 9 for a, b in zip([(3.5, 0.5), *points], points))
+    assert all(max(abs(x), abs(y)) <= 54 for x, y in points)
+    assert max(abs(v - 50) for v in points[-1]) < 5.5
+    assert not any(footprint_tile_indices(p, 1) & footprint_tile_indices((50, 50), 4) for p in points)
+
+
+def test_diagonal_port_ghost_defers_duplicate_and_unverified_coverage_waits(monkeypatch, wide_map):
+    from orchestrator.autonomous_builder import ProductionPrerequisiteDeferred
+
+    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [(50, 50)])
+    with pytest.raises(ProductionPrerequisiteDeferred):
+        _extend_corner()
+    assert not wide_map
+    monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [(51, 50)])
+    monkeypatch.setattr(live_base, "confirmed_construction_positions", lambda *_: set())
+    with pytest.raises(ProductionPrerequisiteDeferred):
+        _extend_corner()
+    assert wide_map[-1]["position"] == {"x": 50, "y": 50}
+
+
+def test_relocation_preserves_even_a_diagonal_neighbour(monkeypatch):
+    from orchestrator import autonomous_builder as builder, research_operations
+
+    monkeypatch.setattr(research_operations, "refinery_lab_reservation_tiles", lambda *_: set())
+    monkeypatch.setattr(live_base, "roboport_positions", lambda *_: [(0, 0), (-10, 0), (50, 50)])
+    monkeypatch.setattr(live_base, "area_clear", lambda *args: True)
+    monkeypatch.setattr(builder, "extend_power", lambda *_: True)
+    plans = []
+    monkeypatch.setattr(builder, "_submit", lambda c, b, s, plan, *_: plans.append(plan))
+    with use_session_config(AREA):
+        builder._relocate_roboport_for_expansion(None, None, "nauvis", "player", (0, 0), set(), print)
+    point = plans[0]["phases"][0]["actions"][0]["position"]
+    assert point["x"] >= 0 and point["y"] >= 0
+
+
+def test_logistic_link_reaches_edge_without_duplicating_supply_area(monkeypatch, wide_map):
+    networks = []
+
+    def survey(c, s, f, positions):
+        networks.extend(positions)
+        return ("7",)
+
+    monkeypatch.setattr(live_base, "logistic_networks_covering", survey)
+    assert _extend_corner((74, 74), purpose="logistic")
+    assert wide_map[-1]["position"] == {"x": 50, "y": 50}
+    assert networks == [(74, 74)]
+
+
+def test_medium_pole_shortage_blocks_the_new_port(monkeypatch, wide_map):
+    def refuse(client, bridge, surface, plan, owner, emit, **kw):
+        assert owner == "power_bridge" and kw["require_funded"]
+        bill = coverage._ghost_materials(plan)
+        assert bill["medium-electric-pole"] > 1
+        raise coverage.MaterialShortage(owner, bill, {})
+
+    monkeypatch.setattr(coverage, "_submit", refuse)
+    with pytest.raises(coverage.MaterialShortage):
+        _extend_corner()

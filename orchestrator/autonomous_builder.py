@@ -44,7 +44,9 @@ from orchestrator.configuration_preconditions import mall_configuration_guard
 from orchestrator.construction_stock import (
     BULK_CONSTRUCTION_ITEMS, FALLBACK_STACK_SIZE, MallReserve, mall_reserve,
 )
-from orchestrator.construction_coverage import extend_owned_refinery_power, funded_stage_delivery_provider
+from orchestrator.construction_coverage import (
+    _ROBOPORT_LINK_SPAN, extend_owned_refinery_power, funded_stage_delivery_provider, service_distance,
+)
 from orchestrator.baseline_production import (
     BASELINE_MACHINES, BASELINE_PLATES, BOOTSTRAP_FURNACE_CAPS,
     BOOTSTRAP_MALL_SLOT_TARGET,
@@ -2054,9 +2056,11 @@ def _relocate_roboport_for_expansion(
     ports = [position for position in live_base.roboport_positions(
         client, surface, force,
     ) if position != old]
+    square_links = bool(config and config.roboport_area_planning)
+    link_limit = _ROBOPORT_LINK_SPAN if square_links else _ROBOPORT_LINK_DISTANCE
     neighbors = [
         position for position in ports
-        if math.dist(position, old) <= _ROBOPORT_LINK_DISTANCE
+        if service_distance(position, old, square=square_links) <= link_limit
     ]
     if not neighbors:
         raise StuckError(
@@ -2073,7 +2077,7 @@ def _relocate_roboport_for_expansion(
     )
     replacement = committed or next((
         point for point in candidates
-        if all(math.dist(point, neighbor) <= _ROBOPORT_LINK_DISTANCE
+        if all(service_distance(point, neighbor, square=square_links) <= link_limit
                for neighbor in neighbors)
         and not (footprint_tile_indices(point, 4) & reserved_tiles)
         and live_base.area_clear(

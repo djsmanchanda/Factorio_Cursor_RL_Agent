@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-roboport-area",
-  "description": "Confirm diagonal construction service and minimize overlap with existing roboports while preserving target reach and connectivity.",
+  "description": "Minimize overlap with existing roboports using verified square links up to 50 tiles per axis, funded power relays and native service checks.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,

@@ -762,8 +762,11 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   Factorio's native construction networks before spending another port.
   Reuse requires a matching powered, built port within its prototype square.
   Construction and logistic coverage remain distinct. For each new hop,
-  search integer centres within the existing 46-tile link limit. Measure
-  overlap against the union of built squares for the requested service,
+  search integer centres up to 50 tiles away on each axis. In Factorio
+  2.1.26 a pair separated by (50, 50) joined one network, while (51, 0)
+  split it. Power poles cannot extend this limit. Use the same link test
+  for pending ports, connected routes and refinery port relocation.
+  Measure overlap against the union of built squares for the requested service,
   counting each shared tile once. Reject any increase over the original
   legal first hop, even for a shortcut. Prefer reaching the target with one
   port when possible, then minimize overlap. Break ties by avoiding planned
@@ -771,8 +774,11 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   coverage or anchor a link. A continuation must keep its next link and
   make at least as much progress toward the target. Survey terrain,
   recheck up to eight clear alternatives, and keep the original legal chain
-  if none qualifies. Apply ordinary funding, reach and power checks before
-  dispatch. Square area is a siting estimate, never proof of current service.
+  if none qualifies. Allow extra medium poles to power wider hops. Keep
+  relay footprints inside existing 55-tile construction squares with the
+  usual one-tile margin. Preserve funding, wire and power checks before
+  dispatch. Confirm native coverage after construction. Control runs retain
+  the conservative 46-tile circular link bound.
 - Construction coverage advances one reachable roboport at a time. The current
   network first builds a funded pole branch beside the planned port, then the
   port ghost lands powered in the same controller pass. A reachable in-flight
