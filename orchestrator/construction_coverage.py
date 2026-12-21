@@ -23,7 +23,7 @@ from orchestrator.parts_mall import MaterialShortage
 from orchestrator.placement_clutter import clear_plan_clutter
 from orchestrator.pole_obstruction import PoleObstruction, relocate_obstructing_poles
 from orchestrator.power_district import append_plan_reservation
-from orchestrator.roboport_placement import clear_chain_positions, improve_first_hop
+from orchestrator.roboport_placement import clear_chain_positions, improve_first_hop, overlap_area
 from orchestrator.session_config import (
     active_session_config,
     scaled_poll_seconds,
@@ -2612,6 +2612,7 @@ def extend_roboport_coverage(
     _observe_coverage_frontier(
         surface, force, purpose, target_position, nearest,
     )
+    port_ghosts = []
     if client is not None and hasattr(client, "command"):
         # A ghost is not service yet, but it is already the active coverage
         # transaction. Credit a reachable in-flight hop and let the next pass
@@ -2619,11 +2620,9 @@ def extend_roboport_coverage(
         # what prevents one logistic request at (39.5,31.5) and a concurrent
         # construction request at (55.5,24.5) from producing ports at
         # (34,27) and (40,26), only six tiles apart.
+        port_ghosts = live_base.roboport_ghost_positions(client, surface, force)
         pending = [
-            position
-            for position in live_base.roboport_ghost_positions(
-                client, surface, force,
-            )
+            position for position in port_ghosts
             if math.dist(position, nearest) <= _ROBOPORT_LINK_DISTANCE
             and math.dist(position, target_position) < math.dist(
                 nearest, target_position,
@@ -2699,12 +2698,15 @@ def extend_roboport_coverage(
         if purpose == "logistic":
             work = [p for p in work if all(service_distance(q, p, square=True) > radius for q in ports)]
         better = improve_first_hop(
-            client, surface, nearest, target_position, placed, ports=ports, pending=work,
+            client, surface, nearest, target_position, placed, ports=ports, pending=work, port_ghosts=port_ghosts,
             service_radius=radius, service_square=square, link_distance=_ROBOPORT_LINK_DISTANCE,
             reserved_tiles=blocked, site_ok=_roboport_hookup_site_ok(blocked),
         )
         if better != placed:
-            emit(f"  ROBOPORT AREA: {purpose} first hop {placed[0]} -> {better[0]} for {len(work)} pending sites")
+            before = overlap_area(placed[0], ports, radius)
+            after = overlap_area(better[0], ports, radius)
+            emit(f"  ROBOPORT AREA: {purpose} first hop {placed[0]} -> {better[0]} for {len(work)} pending sites"
+                 f", overlap {before:g} -> {after:g} of {(2 * radius) ** 2:g} square tiles")
             placed = better
     wave_starts = (
         range(0, len(placed), _ROBOPORT_WAVE)

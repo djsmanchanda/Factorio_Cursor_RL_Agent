@@ -762,10 +762,14 @@ blocked sites and loan-heavy openings can realize fewer than four additions.
   Factorio's native construction networks before spending another port.
   Reuse requires a matching powered, built port within its prototype square.
   Construction and logistic coverage remain distinct. For each new hop,
-  search integer centres within the existing 46-tile link limit. Prefer
-  finishing the connection, then serving more outstanding positions of the
-  current plan, then adding more area outside the union of existing service
-  squares. A connected continuation must keep its next link. Survey terrain,
+  search integer centres within the existing 46-tile link limit. Measure
+  overlap against the union of built squares for the requested service,
+  counting each shared tile once. Reject any increase over the original
+  legal first hop, even for a shortcut. Prefer reaching the target with one
+  port when possible, then minimize overlap. Break ties by avoiding planned
+  port squares and then by covering more pending work. Ghosts cannot prove
+  coverage or anchor a link. A continuation must keep its next link and
+  make at least as much progress toward the target. Survey terrain,
   recheck up to eight clear alternatives, and keep the original legal chain
   if none qualifies. Apply ordinary funding, reach and power checks before
   dispatch. Square area is a siting estimate, never proof of current service.

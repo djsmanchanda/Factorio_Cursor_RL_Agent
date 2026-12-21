@@ -29,7 +29,7 @@ def test_area_variant_is_one_factor():
 
 
 def test_overlap_counts_a_shared_strip_once():
-    assert placement._new_area((0, 0), [(25, 0), (0, 25)], 25) == 625
+    assert placement.overlap_area((0, 0), [(25, 0), (0, 25)], 25) == 1875
     assert placement._new_area((0, 0), [(25, 0), (25, 0)], 25) == 1250
     assert placement._new_area((0, 0), [(110, 0)], 55) == 12100
     assert placement._new_area((0, 0), [(0, 0)], 55) == 0
@@ -96,21 +96,45 @@ def empty(monkeypatch):
     monkeypatch.setattr(live_base, "area_clear", lambda *a, **kw: True)
 
 
-def choose(first, target, pending, *, ports=((0, 0),), reserve=(), allowed=None, logistic=False):
+def choose(first, target, pending, *, ports=((0, 0),), reserve=(), allowed=None, logistic=False, ghosts=()):
     return placement.improve_first_hop(
         None, "nauvis", (0, 0), target, first, pending=pending, ports=ports,
         service_radius=25 if logistic else 55, service_square=logistic, link_distance=46,
-        reserved_tiles=set(reserve), site_ok=allowed,
+        reserved_tiles=set(reserve), site_ok=allowed, port_ghosts=ghosts,
     )
 
 
-def test_serve_whole_plan_before_optimizing_area(empty):
+def test_pending_work_breaks_equal_overlap_ties(empty):
     target = (60, 0)
     other = (35, 78)
     p, = choose([(42, 0)], target, [target, other])
     assert math.dist(p, (0, 0)) <= 46 and math.dist(p, target) <= 55
     assert max(abs(p[i] - other[i]) for i in (0, 1)) <= 55
     assert p != (42, 0)
+
+
+def test_less_overlap_beats_more_pending_work(empty):
+    first, alternative = (42, 0), (32, 33)
+    target, optional = (60, 0), (80, -50)
+    assert math.dist(first, optional) > 55  # Inside the service square near a corner.
+    assert coverage.service_distance(first, optional, square=True) <= 55
+    assert coverage.service_distance(alternative, optional, square=True) > 55
+    assert choose([first], target, [optional], allowed=lambda p: p == alternative) == [alternative]
+
+
+def test_pending_port_breaks_overlap_tie_without_granting_service(empty):
+    sites = {(32, -33), (32, 33)}
+    # The ghost could serve the target once built. Its side also serves extra work.
+    assert choose([(42, 0)], (60, 0), [(35, -78)], allowed=sites.__contains__,
+                  ghosts=[(45, -40)]) == [(32, 33)]
+
+
+def test_shortcut_cannot_increase_overlap_with_a_neighbour(empty):
+    chain = [(42, -8), (84, 0)]
+    ports = [(0, 0), (0, 46)]
+    shortcut = (45, 0)
+    assert placement._new_area(shortcut, ports, 55) < placement._new_area(chain[0], ports, 55)
+    assert choose(chain, (100, 0), [], ports=ports, allowed=lambda p: p == shortcut) == chain
 
 
 def test_logistic_area_avoids_existing_neighbour_and_reservations(empty):
@@ -158,7 +182,7 @@ def test_area_selection_reaches_funding_gate_without_bypassing_reservations(monk
     monkeypatch.setattr(live_base, "roboport_ghost_positions", lambda *_: [])
     monkeypatch.setattr(live_base, "entity_status_name", lambda *_: "working")
     blocked = {(32, 32), (33, 33)}
-    captured = []
+    captured, messages = [], []
 
     def funding(c, s, f, plan, owner, emit):
         assert owner == "roboport_bridge"
@@ -168,8 +192,11 @@ def test_area_selection_reaches_funding_gate_without_bypassing_reservations(monk
 
     monkeypatch.setattr(coverage, "assert_affordable", funding)
     with use_session_config(AREA), pytest.raises(coverage.MaterialShortage):
-        coverage.extend_roboport_coverage(client, bridge, "nauvis", "player", target, lambda _: None,
+        coverage.extend_roboport_coverage(client, bridge, "nauvis", "player", target, messages.append,
                                            pending_positions=[target, other], reserved_tiles=blocked)
+    assert any("overlap" in msg and "of 12100 square tiles" in msg for msg in messages)
     point, = captured
     assert not footprint_tile_indices(point, 4) & blocked
-    assert all(coverage.service_distance(point, q, square=True) <= 55 for q in (target, other))
+    assert math.dist(point, target) <= 55
+    first, = coverage.roboport_chain((0, 0), target, 55)
+    assert placement._new_area(point, [(0, 0)], 55) > placement._new_area(first, [(0, 0)], 55)
