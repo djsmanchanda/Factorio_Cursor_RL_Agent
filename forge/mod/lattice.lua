@@ -12,7 +12,7 @@ L.PX, L.PY = 42, 47
 local N, S = defines.direction.north, defines.direction.south
 local floor = math.floor
 
-local RAW = {iron = "iron-ore", copper = "copper-ore", brick = "stone", steel = "iron-ore", coal = "coal", stone = "stone"}
+local RAW = {iron = "iron-ore", copper = "copper-ore", brick = "stone", steel = "iron-ore", coal = "coal", stone = "stone", ore = "iron-ore"}
 L.RAW = RAW
 
 function L.origin(st, i, j) return st.px + i * L.PX, st.py + j * L.PY end
@@ -36,7 +36,7 @@ function L.mine_cell(st, kind, hx, oy, r, c, side)
   local ore = RAW[kind]
   local x = hx + 3 * c + 1.5
   local e, top, h
-  if kind == "coal" or kind == "stone" then
+  if kind == "coal" or kind == "stone" or kind == "ore" then
     if side == 0 then e = {ent("electric-mining-drill", x, oy + r + 5.5, S)}
     else
       if c == 2 or c == 3 then return nil end
