@@ -82,6 +82,36 @@ def test_queued_duplicates_release_the_chest_growth_and_a_first_producer_need(sc
     assert _holders(ledger, stock) == {PLASTIC, DRILL, GROWTH, CABLE, CIRCUIT}
 
 
+def test_other_work_holds_a_chest_before_a_complete_duplicate_bill(scarce):
+    """A smelter also short of a splitter is not fundable yet, but its chest must still be there."""
+    ledger, stock = scarce
+    ledger.declare(GROWTH, {CHEST: 1, "splitter": 1}, stock)
+    ledger.projects[DRILL] = replace(ledger.projects[DRILL], state="completed", reserved={})
+    stock[CHEST] = 2
+    assert GROWTH not in _holders(ledger, stock)
+    ledger.standing_items = frozenset({"copper-cable", "electronic-circuit"})
+    assert _holders(ledger, stock) == {PLASTIC, GROWTH}
+
+
+def test_second_cells_leave_chests_for_smelters_that_have_not_asked_yet(scarce):
+    """69 of 90 runs had already spent a chest on a second cell when a smelter first ran short."""
+    ledger, stock = scarce
+    for project in (GROWTH, DRILL):
+        ledger.projects[project] = replace(ledger.projects[project], state="completed", reserved={})
+    ledger.standing_items = frozenset({"copper-cable", "electronic-circuit"})
+    stock[CHEST] = 5
+    ledger.outlets_to_come = 4
+    assert ledger.shortage_targets(CABLE, stock) == {CHEST: 3 + 4}
+    assert _holders(ledger, stock) == {PLASTIC}
+    assert ledger.preview_allocatable_stock(stock, claimant=CABLE)[CHEST] == 0
+    # Only second cells are held back, and one is funded as each spare chest appears.
+    assert ledger.preview_allocatable_stock(stock, claimant="modular_iron-plate_refinery")[CHEST] == 4
+    stock[CHEST] = 6
+    assert _holders(ledger, stock) == {PLASTIC, CABLE}
+    ledger.standing_items = frozenset()
+    assert _holders(ledger, stock) == {PLASTIC, CABLE, CIRCUIT}
+
+
 def test_the_order_holds_inside_a_projection_and_is_never_saved(scarce):
     ledger, stock = scarce
     ledger.standing_items = frozenset({"copper-cable", "electronic-circuit"})
@@ -122,9 +152,11 @@ def test_session_reads_standing_cells_and_ignores_loans(scarce, monkeypatch):
     session.queue_duplicate_cells(cells)
     session.queue_duplicate_cells(cells)
     assert ledger.standing_items == {"copper-cable"}
-    assert log == [f"  DUPLICATE CELLS LAST (ops_duplicate_cells_last): {CABLE}"]
+    # Copper growth is already a project here, so four of the five smelter outlets are still to come.
+    assert ledger.outlets_to_come == 4
+    assert log == [f"  DUPLICATE CELLS LAST (ops_duplicate_cells_last): {CABLE}; 4 chest(s) kept for smelters"]
     session.queue_duplicate_cells(None)
-    assert not ledger.standing_items and log[-1].endswith(": none")
+    assert not ledger.standing_items and ": none; 4" in log[-1]
 
 
 # --- 2. One waiting input does not stop the others ----------------------------------------------

@@ -24,12 +24,15 @@ Each adds one lever to the one before. All are off by default, with no result ye
 
 **Duplicates last.** Mall cells reserve parts at priority 100 and smelters at 50.
 In 54 of 90 compact runs an unbuilt second cell, usually circuits, gears or
-cable, held the one provider chest a smelter needed. Now a queued cell
-waits behind every other project when its item already has a standing cell that
-is not on loan. It keeps its bill and is funded from what is left. Dispatched
-cells, first producers, demand slots and required dependencies are unaffected.
-Replaying 14,347 recorded states, smelters became fundable 1,645 times and lost
-funding twice. First producers gained 1,464 times and lost 33.
+cable, held the one provider chest a smelter needed. All 90 runs ran short of
+chests, first at a median of 68,000 ticks, and 69 had already spent one on a
+second cell by then. Now a queued cell waits behind every other project when its
+item already has a standing cell that is not on loan. It also leaves one chest
+for each smelter outlet still to come: three starter replacements, and the first
+iron and copper growth. It keeps its bill and is funded from what is left.
+Dispatched cells, first producers, demand slots and required dependencies are
+unaffected. `replay_ledger.py` beside the cohort's launch files replays the rule
+over 14,347 recorded states.
 
 The same chest gates raw stone. It reaches the network only when the pioneer
 stone drill retires, and that needs the brick refinery. All 23 runs that held

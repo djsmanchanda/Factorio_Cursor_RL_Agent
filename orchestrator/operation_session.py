@@ -66,6 +66,8 @@ from tools.rcon_client import RconClient, RconError
 
 SURFACE, FORCE = "nauvis", "player"
 PROFILE = "reduced-v1"  # no seed stock: every construction item is produced in the world
+_SMELTER_OUTLETS = (*(f"modular_{recipe}_refinery" for recipe in ("iron-plate", "copper-plate", "stone-brick")),
+                    *(f"prepare_{recipe}_refinery_growth" for recipe in ("iron-plate", "copper-plate")))
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _OIL_TX_SCHEMA_PATH = _REPO_ROOT / "schemas" / "oil_transaction.schema.json"
@@ -1449,9 +1451,12 @@ class DeterministicSession:
         # A failed survey proves nothing, so allocation keeps its ordinary order.
         ledger.standing_items = frozenset(
             cell["recipe"] for cell in cells or () if cell.get("standing") and not cell.get("loaned"))
+        # Each smelter needs one more provider chest to replace its starter, and iron and copper one to grow.
+        ledger.outlets_to_come = sum(name not in ledger.projects for name in _SMELTER_OUTLETS)
         queued = tuple(sorted(p.project_id for p in ledger.projects.values() if ledger.is_duplicate_cell(p)))
         if queued != getattr(self, "_queued_duplicates", ()):
-            self.emit("  DUPLICATE CELLS LAST (ops_duplicate_cells_last): " + (", ".join(queued) or "none"))
+            self.emit("  DUPLICATE CELLS LAST (ops_duplicate_cells_last): " + (", ".join(queued) or "none")
+                      + f"; {ledger.outlets_to_come} chest(s) kept for smelters")
             self._queued_duplicates = queued
 
     def _active_projects(self) -> dict | None:
