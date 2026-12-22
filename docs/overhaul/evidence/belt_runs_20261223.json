@@ -1,0 +1,100 @@
+{
+ "note": "Belt factory (forge/belt), fresh from saves/mod_playground.zip on 2.1.28. f0 is the default with no arguments; f1-f4 nudge timing only. Ticks. Earlier search arms with differing build orders are listed separately and are not repeats of one setting.",
+ "default_and_jitter": {
+  "f0": {
+   "cfg": {},
+   "milestones": {
+    "steel": 57930,
+    "plastic": 90750,
+    "advanced": 93450,
+    "purple": 238260,
+    "green": 265080,
+    "red": 265350,
+    "blue": 267660,
+    "research": 270810,
+    "mp4": 496950
+   }
+  },
+  "f1": {
+   "cfg": {
+    "plan_every": 29
+   },
+   "milestones": {
+    "steel": 64641,
+    "plastic": 93902,
+    "advanced": 96628,
+    "purple": 234378,
+    "blue": 267293,
+    "green": 268395,
+    "red": 269091,
+    "research": 274311,
+    "mp4": 492942
+   }
+  },
+  "f2": {
+   "cfg": {
+    "plan_every": 31
+   },
+   "milestones": {
+    "steel": 50902,
+    "plastic": 83421,
+    "advanced": 86831,
+    "purple": 228067,
+    "red": 251658,
+    "green": 252836,
+    "blue": 257331,
+    "research": 263438,
+    "mp4": 489583
+   }
+  },
+  "f3": {
+   "cfg": {
+    "batch_seconds": 9
+   },
+   "milestones": {
+    "steel": 50130,
+    "plastic": 83430,
+    "advanced": 86160,
+    "red": 261990,
+    "green": 263040,
+    "blue": 265650,
+    "purple": 266250,
+    "research": 268770,
+    "mp4": 499590
+   }
+  },
+  "f4": {
+   "cfg": {
+    "batch_seconds": 11
+   },
+   "milestones": {
+    "steel": 49260,
+    "plastic": 83040,
+    "advanced": 97260,
+    "purple": 241230,
+    "red": 263490,
+    "green": 264330,
+    "blue": 269730,
+    "research": 272880,
+    "mp4": 491580
+   }
+  }
+ },
+ "order_search_finished_before_restart": {
+  "x2": 501900,
+  "x4": 496950,
+  "x6": 502950
+ },
+ "robot_version_mp4": 672750,
+ "steady_state_per_second_f0_ticks_468000_496950": {
+  "iron": 68.48,
+  "copper": 27.77,
+  "steel": 9.93,
+  "circuits": 11.07,
+  "advanced": 4.75,
+  "red": 1.2,
+  "green": 1.0,
+  "blue": 0.6,
+  "purple": 0.93
+ }
+}

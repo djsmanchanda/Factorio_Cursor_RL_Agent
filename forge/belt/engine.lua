@@ -1,0 +1,388 @@
+-- Path: forge/belt/engine.lua | Purpose: Occupancy, robot and power coverage, and the queue of blueprint ghosts paid with real items.
+local T = require("terrain")
+local E = {}
+local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
+
+function E.force() return game.forces.player end
+function E.surface() return game.surfaces[storage.world or "nauvis"] end
+function E.log(t)
+  t.tick = game.tick - (storage.F and storage.F.t0 or game.tick)
+  helpers.write_file("forge.jsonl", helpers.table_to_json(t) .. "\n", true)
+end
+
+---------------------------------------------------------------- occupancy
+-- All grid writes go through here, so a failed drawing step can be rolled back.
+function E.set(st, tab, k, v)
+  local j = st.journal
+  if j then j[#j + 1] = {tab, k, st[tab][k]} end
+  st[tab][k] = v
+end
+function E.rollback(st, n)
+  local j = st.journal
+  for i = #j, n + 1, -1 do st[j[i][1]][j[i][2]] = j[i][3]; j[i] = nil end
+end
+local dims = {}
+function E.size(name, dir)
+  local d = dims[name]
+  if not d then local p = prototypes.entity[name]; d = {p.tile_width, p.tile_height}; dims[name] = d end
+  if dir == 4 or dir == 12 then return d[2], d[1] end
+  return d[1], d[2]
+end
+local size = E.size
+local function each_tile(e, f)
+  local w, h = size(e.n, e.d)
+  local x0, y0 = floor(e.x - w / 2 + 0.01), floor(e.y - h / 2 + 0.01)
+  for x = x0, x0 + w - 1 do for y = y0, y0 + h - 1 do if f(x * 4096 + y) then return true end end end
+end
+local FLUID = {pipe = true, ["pipe-to-ground"] = true, pumpjack = true, ["oil-refinery"] = true, ["chemical-plant"] = true, boiler = true,
+  ["steam-engine"] = true, ["offshore-pump"] = true}
+function E.free(st, ents)
+  for _, e in pairs(ents) do if each_tile(e, function(k) return st.occ[k] end) then return false end end
+  return true
+end
+function E.claim(st, ents)
+  for _, e in pairs(ents) do
+    local fluid = FLUID[e.n]
+    each_tile(e, function(k) E.set(st, "occ", k, st.tag or true); if fluid then E.set(st, "fl", k, true) end end)
+  end
+end
+function E.rect_free(st, x, y, w, h)
+  for a = x, x + w - 1 do for b = y, y + h - 1 do if st.occ[a * 4096 + b] then return false end end end
+  return true
+end
+function E.claim_rect(st, x, y, w, h)
+  for a = x, x + w - 1 do for b = y, y + h - 1 do E.set(st, "occ", a * 4096 + b, st.tag or true) end end
+end
+-- Clear ground without ore: ore patches hold drills and their belts, nothing else.
+function E.buildable(x, y, w, h) return T.clear(x, y, w, h) and T.any_ore(x, y, w, h) == 0 end
+
+---------------------------------------------------------------- coverage
+-- Any free spot near (tx, ty) for `name`, optionally within `reach` of (px, py).
+function E.spot(st, tx, ty, name, rad, px, py, reach, ore_ok)
+  local w, h = size(name)
+  local fx, fy = w % 2 == 1 and 0.5 or 0, h % 2 == 1 and 0.5 or 0
+  tx, ty = floor(tx), floor(ty)
+  for r = 0, rad do for dx = -r, r do for dy = -r, r do
+    if max(abs(dx), abs(dy)) == r then
+      local e = {n = name, x = tx + dx + fx, y = ty + dy + fy}
+      local x0, y0 = floor(e.x - w / 2 + 0.01), floor(e.y - h / 2 + 0.01)
+      if (not px or (e.x - px) ^ 2 + (e.y - py) ^ 2 <= reach * reach) and T.clear(x0, y0, w, h)
+        and (ore_ok or T.any_ore(x0, y0, w, h) == 0) and E.free(st, {e}) then return e end
+    end
+  end end end
+end
+
+local WIRE = {["medium-electric-pole"] = 9, ["big-electric-pole"] = 32, substation = 18}
+E.WIRE = WIRE
+local function node(st, e) st.grid[#st.grid + 1] = {x = e.x, y = e.y, r = WIRE[e.n], e = e} end
+-- Shortest chain of medium poles from node c to within reach of (x, y): best-first over free tiles.
+local RING = {}
+for dx = -9, 9 do for dy = -9, 9 do local r = (dx * dx + dy * dy) ^ 0.5; if r >= 2 and r <= 9.5 then RING[#RING + 1] = {dx, dy} end end end
+local function chain(st, c, x, y, r)
+  local open, seen = {{x = c.x, y = c.y, r = c.r, n = 0}}, {}
+  for _ = 1, 150 do
+    local bi, bv
+    for i, q in ipairs(open) do
+      local v = q.n * 8.6 + ((q.x - x) ^ 2 + (q.y - y) ^ 2) ^ 0.5
+      if not bv or v < bv then bi, bv = i, v end
+    end
+    if not bi then return nil end
+    local q = table.remove(open, bi)
+    if ((q.x - x) ^ 2 + (q.y - y) ^ 2) ^ 0.5 <= min(q.r, r) then
+      local out = {}
+      while q.up do table.insert(out, 1, {n = "medium-electric-pole", x = q.x, y = q.y}); q = q.up end
+      return out
+    end
+    -- keep only the dozen free tiles that get closest, or the search drowns in near-identical spots
+    local near = {}
+    for _, o in ipairs(RING) do
+      local tx, ty = floor(q.x) + o[1], floor(q.y) + o[2]
+      local k = tx * 4096 + ty
+      if not seen[k] and not st.occ[k] and (tx + 0.5 - q.x) ^ 2 + (ty + 0.5 - q.y) ^ 2 <= min(q.r, 9) ^ 2 and T.clear(tx, ty, 1, 1) then
+        near[#near + 1] = {(tx + 0.5 - x) ^ 2 + (ty + 0.5 - y) ^ 2, tx, ty, k}
+      end
+    end
+    table.sort(near, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[4] < b[4] end)
+    for i = 1, min(12, #near) do
+      local c2 = near[i]
+      seen[c2[4]] = true
+      open[#open + 1] = {x = c2[2] + 0.5, y = c2[3] + 0.5, r = 9, n = q.n + 1, up = q}
+    end
+  end
+end
+-- Fewest big poles from the grid to within reach of (x, y): breadth-first over free 2x2 spots, for pieces walled in by belts.
+function E.span(st, x, y, r)
+  local spots = {}
+  local x0, y0 = floor(x), floor(y)
+  for a = x0 - 66, x0 + 66, 2 do for b = y0 - 66, y0 + 66, 2 do
+    if T.clear(a - 1, b - 1, 2, 2) and not st.occ[(a - 1) * 4096 + b - 1] and not st.occ[a * 4096 + b - 1] and not st.occ[(a - 1) * 4096 + b] and not st.occ[a * 4096 + b] then
+      spots[#spots + 1] = {x = a, y = b}
+    end
+  end end
+  local reach, q, head = min(r, 32) ^ 2, {}, 1
+  for _, s in ipairs(spots) do if (s.x - x) ^ 2 + (s.y - y) ^ 2 <= reach then s.seen = true; q[#q + 1] = s end end
+  while q[head] do
+    local s = q[head]; head = head + 1
+    for _, g in ipairs(st.grid) do
+      if (g.x - s.x) ^ 2 + (g.y - s.y) ^ 2 <= min(g.r, 32) ^ 2 then
+        local out = {}
+        while s do out[#out + 1] = {n = "big-electric-pole", x = s.x, y = s.y}; s = s.up end
+        return out, g
+      end
+    end
+    for _, n in ipairs(spots) do
+      if not n.seen and (n.x - s.x) ^ 2 + (n.y - s.y) ^ 2 <= 1024 then n.seen = true; n.up = s; q[#q + 1] = n end
+    end
+  end
+end
+-- Poles joining a new pole to the planned grid. Returns the extra entities, already claimed.
+function E.wire(st, x, y, r)
+  local best
+  for _, g in ipairs(st.grid) do
+    local d = ((g.x - x) ^ 2 + (g.y - y) ^ 2) ^ 0.5
+    local v = d - min(g.r, r) + (g.road and 0 or 6)
+    if not best or v < best.v then best = {v = v, g = g, d = d} end
+  end
+  local out = {}
+  if not best then return out end
+  out.dep = best.g.e
+  if best.d <= min(best.g.r, r) then return out end
+  local c = best.g
+  local function add(e) E.claim(st, {e}); node(st, e); out[#out + 1] = e; c = st.grid[#st.grid] end
+  -- long gaps go on big poles, the rest on a chain of medium ones
+  for _ = 1, 12 do
+    local d = ((c.x - x) ^ 2 + (c.y - y) ^ 2) ^ 0.5
+    if d <= 26 then break end
+    local put
+    for _, k in ipairs{min(c.r, 32) - 1, min(c.r, 32) * 0.6} do
+      put = put or E.spot(st, c.x + (x - c.x) * k / d, c.y + (y - c.y) * k / d, "big-electric-pole", 6, c.x, c.y, min(c.r, 32), true)
+      if put and (put.x - x) ^ 2 + (put.y - y) ^ 2 > (d - 1) ^ 2 then put = nil end
+    end
+    if not put then break end
+    add(put)
+  end
+  local last = chain(st, c, x, y, r)
+  if not last then
+    local far
+    last, far = E.span(st, x, y, r)
+    if last then out = {dep = far.e} end   -- start afresh from where the span hangs
+  end
+  if not last then local m = {}
+    for b = floor(y) - 14, floor(y) + 6 do local r = ""; for a = floor(x) - 14, floor(x) + 14 do local o = st.occ[a * 4096 + b]; r = r .. (o and (o == true and "#" or o:sub(1, 1)) or T.clear(a, b, 1, 1) and "." or "~") end m[#m + 1] = r end
+    E.log{event = "wire_gap", x = x, y = y, from = {c.x, c.y}, map = m}; st.fail = (st.fail or 0) + 1; return out end
+  for _, e in ipairs(last) do add(e) end
+  return out
+end
+-- Register the poles of a block and join it to the grid once. The block then waits for the piece that powers it.
+-- `temp`: the block will be taken down again, so nothing may ever hang from it.
+function E.join(st, ents, temp, road)
+  local best
+  for _, e in ipairs(ents) do
+    local r = WIRE[e.n]
+    if r then
+      for _, g in ipairs(st.grid) do
+        local v = ((g.x - e.x) ^ 2 + (g.y - e.y) ^ 2) ^ 0.5 - min(g.r, r) + (g.road and 0 or 6)
+        if not best or v < best.v then best = {v = v, e = e, r = r} end
+      end
+    end
+  end
+  local n0 = #st.grid
+  if best then
+    local w = E.wire(st, best.e.x, best.e.y, best.r)
+    for _, p in ipairs(w) do p.noded = true; ents[#ents + 1] = p end
+    for _, e in ipairs(ents) do e.dep = w.dep end
+  end
+  if temp then for i = #st.grid, n0 + 1, -1 do st.grid[i] = nil end
+  else
+    for _, e in ipairs(ents) do if WIRE[e.n] and not e.noded then e.noded = true; node(st, e) end end
+    if road then for i = n0 + 1, #st.grid do st.grid[i].road = true end end
+  end
+end
+
+-- Roboports in a line towards (x, y) until it lies within `reach` of one. 55 tiles for building, 23 for chests.
+function E.cover(st, x, y, reach)
+  for _ = 1, 24 do
+    local best
+    for _, q in ipairs(st.ports) do
+      local d = max(abs(q.x - x), abs(q.y - y))
+      if not best or d < best.d then best = {d = d, q = q} end
+    end
+    if best.d <= reach then return best.q.k end
+    local q = best.q
+    local f = min(1, 46 / best.d)
+    local port
+    for _, k in ipairs{f, f * 0.85, f * 0.7, f * 0.5} do
+      port = port or E.spot(st, q.x + (x - q.x) * k, q.y + (y - q.y) * k, "roboport", k == f and 9 or 14)
+      if port and (max(abs(port.x - q.x), abs(port.y - q.y)) > 49 or max(abs(port.x - x), abs(port.y - y)) >= best.d - 2) then port = nil end
+    end
+    -- nothing along the straight line: any free spot in reach of both ends
+    if not port then
+      local bv
+      for a = floor(q.x) - 48, floor(q.x) + 48, 2 do for b = floor(q.y) - 48, floor(q.y) + 48, 2 do
+        local v = max(abs(a - x), abs(b - y))
+        if v < best.d - 1 and (not bv or v < bv) and T.clear(a - 2, b - 2, 4, 4) and T.any_ore(a - 2, b - 2, 4, 4) == 0 and E.free(st, {{n = "roboport", x = a, y = b}}) then bv = v; port = {n = "roboport", x = a, y = b} end
+      end end
+    end
+    if not port then E.log{event = "port_gap", x = x, y = y, from = {q.x, q.y}}; st.fail = (st.fail or 0) + 1; return q.k end
+    local ents = {port}
+    E.claim(st, {port})
+    -- a substation both powers the port and joins either pole type
+    local pole = E.spot(st, port.x - 3, port.y, "big-electric-pole", 0) or E.spot(st, port.x + 3, port.y, "big-electric-pole", 0)
+      or E.spot(st, port.x, port.y - 3, "big-electric-pole", 0) or E.spot(st, port.x, port.y + 3, "big-electric-pole", 0)
+      or E.spot(st, port.x - 3, port.y, "medium-electric-pole", 3)
+    if pole then
+      E.claim(st, {pole})
+      ents[#ents + 1] = pole
+      E.join(st, ents, nil, true)
+      local d = E.spot(st, port.x + 2.5, port.y + 2.5, "buffer-chest", 3)
+      if d then E.claim(st, {d}); st.depot_site[#st.depot_site + 1] = {x = port.x, y = port.y, e = d, k = "p" .. #st.ports} end
+    end
+    local key = "p" .. #st.ports
+    st.ports[#st.ports + 1] = {x = port.x, y = port.y, k = key}
+    st.posts[key] = {}
+    E.add(st, {kind = "port", key = key, ents = ents, frame = q.k})
+  end
+end
+local function port_for(st, e, prefer)
+  local best
+  for _, q in ipairs(st.ports) do
+    local d = max(abs(q.x - e.x), abs(q.y - e.y))
+    if d <= 53 then
+      if q.k == prefer then return prefer end
+      if not best or d < best.d then best = {d = d, k = q.k} end
+    end
+  end
+  return best and best.k
+end
+
+---------------------------------------------------------------- units
+-- Average electrical draw per entity, MW.
+local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["assembling-machine-1"] = 0.075, ["assembling-machine-2"] = 0.15,
+  ["chemical-plant"] = 0.21, ["oil-refinery"] = 0.42, lab = 0.06, inserter = 0.008, ["long-handed-inserter"] = 0.008, ["fast-inserter"] = 0.02, pumpjack = 0.09, roboport = 0.1}
+E.MW = MW
+function E.add(st, u)
+  u.id = #st.units + 1
+  u.gives, u.chunk = st.gives, st.chunk
+  u.bom = {}
+  for _, e in pairs(u.ents) do
+    local item = e.item or e.n
+    u.bom[item] = (u.bom[item] or 0) + 1
+  end
+  local w = 0
+  for n, q in pairs(u.bom) do w = w + (MW[n] or 0) * q end
+  u.mw = w
+  st.plan_mw = (st.plan_mw or 1) + w
+  for _, e in pairs(u.ents) do
+    e.unit = u.id
+    if e.dep and e.dep.unit and e.dep.unit ~= u.id then u.deps = u.deps or {}; u.deps[e.dep.unit] = true end
+  end
+  st.units[u.id] = u
+  st.queue[#st.queue + 1] = u.id
+  st.planned[u.kind] = (st.planned[u.kind] or 0) + 1
+  return u
+end
+-- Queue a block: joined to the grid, covered by roboports, cut into pieces one port can build.
+-- `size` caps a piece. Every piece carries the block's tag.
+function E.emit(st, kind, ents, opt)
+  opt = opt or {}
+  E.claim(st, ents)
+  if not opt.nowire then E.join(st, ents) end
+  local part, key, last = {}, nil, nil
+  local function flush()
+    if #part > 0 then
+      local chest = false
+      for _, e in ipairs(part) do if e.n == "passive-provider-chest" then chest = true end end
+      last = E.add(st, {kind = kind, ents = part, frame = key, tag = opt.tag, vital = opt.vital and chest or nil})
+      if last.vital then st.vital_open = (st.vital_open or 0) + 1 end
+      part = {}
+    end
+  end
+  for _, e in ipairs(ents) do
+    local k = port_for(st, e, key)
+    if not k then E.cover(st, e.x, e.y, 50); k = port_for(st, e, key) end
+    if k ~= key or #part >= (opt.size or 24) then flush() end
+    key = k
+    part[#part + 1] = e
+  end
+  flush()
+  return last
+end
+
+function E.place(st, u)
+  local s = E.surface()
+  if u.remove then
+    for _, e in pairs(u.remove) do
+      local x = s.find_entity(e.n, {e.x, e.y})
+      if x then x.order_deconstruction(E.force()) end
+    end
+    u.placed = game.tick; st.active[#st.active + 1] = u.id
+    return
+  end
+  for _, e in pairs(u.ents) do
+    local w, h = size(e.n, e.d)
+    local area = {{e.x - w / 2, e.y - h / 2}, {e.x + w / 2, e.y + h / 2}}
+    for _, o in pairs(s.find_entities_filtered{area = area, type = {"tree", "simple-entity"}}) do o.order_deconstruction(E.force()) end
+    s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = E.force(), type = e.io}
+  end
+  u.placed = game.tick
+  st.active[#st.active + 1] = u.id
+end
+
+function E.track(st, finish)
+  local s = E.surface()
+  local keep = {}
+  st.ghosted = {}
+  for _, id in ipairs(st.active) do
+    local u = st.units[id]
+    local open = 0
+    if u.remove then
+      for _, e in pairs(u.remove) do if s.find_entity(e.n, {e.x, e.y}) then open = open + 1 end end
+    end
+    for _, e in pairs(u.ents) do
+      if not (e.e and e.e.valid) then
+        e.e = s.find_entity(e.n, {e.x, e.y})
+        if not e.e then
+          open = open + 1
+          st.ghosted[e.n] = (st.ghosted[e.n] or 0) + 1
+          -- a blueprint placed before its roboport had power can stay unnoticed: put it down again
+          if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 then
+            for _, g in pairs(s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6}) do g.destroy() end
+          end
+          if (game.tick - u.placed) % 1200 < st.cfg.plan_every and game.tick > u.placed + 600
+            and not s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6, limit = 1}[1] then
+            s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = E.force(), type = e.io}
+          end
+        end
+      end
+    end
+    if open == 0 then
+      u.done = game.tick
+      st.built[u.kind] = (st.built[u.kind] or 0) + 1
+      if u.kind == "port" then st.posts[u.key].active = true end
+      finish(st, u)
+    else keep[#keep + 1] = id end
+  end
+  st.active = keep
+end
+-- Poles stop wiring themselves to a neighbour that already carries five wires, so hub poles leave new pieces dark.
+-- Like a blueprint, wire them explicitly: every pole off the main grid is joined to one that is on it.
+function E.light(st)
+  local s = E.surface()
+  if not (st.anchor and st.anchor.valid) then st.anchor = s.find_entities_filtered{name = "substation", force = "player", limit = 1}[1] end
+  local main, keep = st.anchor.electric_network_id, {}
+  local copper = defines.wire_connector_id.pole_copper
+  for _, e in ipairs(st.dark) do if e.valid then
+    if e.electric_network_id ~= main then
+      local a, done = e.get_wire_connector(copper, true), false
+      for _, o in ipairs(s.find_entities_filtered{type = "electric-pole", force = "player", position = e.position, radius = min(WIRE[e.name] or 9, 32)}) do
+        if not done and o ~= e and o.electric_network_id == main then
+          local b = o.get_wire_connector(copper, true)
+          if a.can_wire_reach(b) and a.connect_to(b) then done = true end
+        end
+      end
+      if not done then keep[#keep + 1] = e end
+    end
+  end end
+  st.dark = keep
+end
+return E

@@ -76,6 +76,7 @@ if __name__ == "__main__":
     ap.add_argument("name"); ap.add_argument("--cfg", default="{}"); ap.add_argument("--ticks", type=int, default=60000)
     ap.add_argument("--every", type=int, default=1)
     ap.add_argument("-q", action="store_true", help="one line per report")
+    ap.add_argument("--mod", default="mod", help="mod directory under forge/")
     a = ap.parse_args()
     cfg = {"max_ticks": a.ticks, **json.loads(a.cfg)}
-    show(run(a.name, cfg), a.every, a.q)
+    show(run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod), a.every, a.q)
