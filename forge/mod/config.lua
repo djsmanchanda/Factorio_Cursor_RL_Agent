@@ -8,7 +8,7 @@ M.defaults = {
   max_ticks = 400000, stop_at = "mp4",
   research = "mining-productivity-3",   -- its fourth completed level is mining productivity 4
   packs = {"automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack"},
-  power_cells = 24,       -- self-fed power cells whose ground is reserved at the start
+  power_cells = 12,       -- self-fed power cells whose ground is reserved at the start
   steam_blocks = 2,       -- belt-fed twelve-boiler blocks reserved for when those run out
   power_radius = 200,     -- how far from the hub coal-fed power may stand
   frame_cost = 40,        -- tiles of detour worth one new roboport frame

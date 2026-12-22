@@ -52,7 +52,7 @@ function B.mine_half(st, kind, hx, oy, r, dir, aisle_next)
   f.put("underground-belt", 7, 7, f.fwd, 1, 1, {io = "input"})
   f.put("underground-belt", 10, 7, f.fwd, 1, 1, {io = "output"})
   local belt = f.take()
-  belt[#belt + 1] = ent("substation", hx + 9, oy + r + 8)
+  if r ~= 15 then belt[#belt + 1] = ent("substation", hx + 9, oy + r + 8) end   -- the middle strip uses the frame's link
   units[1] = {kind = "band", ents = belt}
   for c = 0, 5 do for side = 0, 1 do
     local e = L.mine_cell(st, kind, hx, oy, r, c, side)
