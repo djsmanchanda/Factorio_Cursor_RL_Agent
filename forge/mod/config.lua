@@ -19,7 +19,7 @@ M.defaults = {
   batch_seconds = 10,     -- target length of one mall batch
   buffer_seconds = 40,    -- standing ingredient buffer of dedicated machines
   stuck_ticks = 2400,
-  gates = nil,            -- (true in continuous mode) stop drills by logistic condition once the network holds this much of their product
+  gates = false,          -- off: roughly halves science in long worlds. Would stop drills by logistic condition once the network holds this much of their product
   gate = {["iron-plate"] = 4000, ["copper-plate"] = 4000, ["steel-plate"] = 3000, ["stone-brick"] = 1500, stone = 1000, coal = 2000, ["iron-ore"] = 500},
   min_batch = {["iron-gear-wheel"] = 5, ["copper-cable"] = 6, ["electronic-circuit"] = 5, pipe = 10, ["iron-stick"] = 10, ["advanced-circuit"] = 2},
   cap = {["iron-gear-wheel"] = 60, ["electronic-circuit"] = 60, ["plastic-bar"] = 400, ["advanced-circuit"] = 200, sulfur = 100, ["processing-unit"] = 60, ["electric-engine-unit"] = 20, concrete = 100, ["rocket-fuel"] = 20, ["low-density-structure"] = 20, ["solid-fuel"] = 60, ["engine-unit"] = 20, ["productivity-module"] = 10, ["electric-furnace"] = 10, inserter = 40, pipe = 60, ["iron-stick"] = 60},  -- network stock at which dedicated lines pause
@@ -61,7 +61,6 @@ function M.load(arg, seed)
   if cfg.continuous then
     if cfg.rocket_only then error("continuous and rocket_only are incompatible") end
     cfg.stop_at = "time_only"
-    if cfg.gates == nil then cfg.gates = true end   -- long worlds must not mine ore nobody uses
   end
   return cfg
 end
