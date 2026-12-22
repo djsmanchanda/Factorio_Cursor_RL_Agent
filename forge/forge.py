@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# Path: forge/forge.py | Purpose: Run Forge worlds headless at full speed, one or many at a time, and collect results.
+"""Each run is one Factorio process in --test-save mode: no server, no RCON, no network ports."""
+import argparse, concurrent.futures as cf, json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "Github_Desktop/Factorio_Cursor_RL_Agent/data/forge-lab"))
+MODS = ["base", "elevated-rails", "quality", "recycler", "space-age", "factorio_forge"]
+
+
+def stage(name, mod_dir, save):
+    d = LAB / "runs" / name
+    if d.exists():
+        shutil.rmtree(d)
+    (d / "mods").mkdir(parents=True)
+    shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
+    (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS]}))
+    (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
+    shutil.copy(save, d / "start.zip")
+    return d
+
+
+def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600):
+    d = stage(name, mod_dir, save)
+    t = time.time()
+    cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
+           "--test-save", str(d / "start.zip"), "--test-ticks", str(cfg.get("max_ticks", 400000) + 10), "--test-arg", json.dumps(cfg)]
+    with open(d / "stdout.txt", "w") as out:
+        try:
+            code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=timeout, cwd=d).returncode
+        except subprocess.TimeoutExpired:
+            code = "timeout"
+    log = (d / "stdout.txt").read_text()
+    err = log[log.find("non-recoverable") - 60:][:1500] if "non-recoverable" in log else ""
+    return {"name": name, "code": code, "wall": round(time.time() - t, 1), "dir": str(d), "error": err, "rows": rows(d)}
+
+
+def rows(d):
+    p = Path(d) / "script-output/forge.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def show(r, every=1, quiet=False):
+    print(f"== {r['name']} code={r['code']} wall={r['wall']}s {r['error']}")
+    n = 0
+    for x in r["rows"]:
+        if x["event"] == "inspect":
+            for k, v in sorted(x["e"].items()): print("      ", v, k)
+            continue
+        if x["event"] != "report":
+            print("  ", x["tick"], json.dumps({k: v for k, v in x.items() if k not in ("tick", "cfg")})[:1800]); continue
+        n += 1
+        if n % every: continue
+        m = {k.replace("-plate", "").replace("-circuit", "").replace("-science-pack", ""): v for k, v in x["made"].items() if v}
+        print("  ", x["tick"], "built", x["built"], "| q/act/idle", x["queue"], x["active"], x.get("idle"), "| made", m, "| pw %.2f" % (x.get("power") or 0), "load %.1f/%.1f" % (x.get("load") or 0, x.get("supply") or 0), "bots", x.get("bots"), "res", x.get("research"))
+        if not quiet: print("        stock", x["stock"], "short", x.get("short"), "wait", x.get("waiting"), "stuck", x.get("stuck"), "gh", x.get("ghosted"))
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("name"); ap.add_argument("--cfg", default="{}"); ap.add_argument("--ticks", type=int, default=60000)
+    ap.add_argument("--every", type=int, default=1)
+    ap.add_argument("-q", action="store_true", help="one line per report")
+    a = ap.parse_args()
+    cfg = {"max_ticks": a.ticks, **json.loads(a.cfg)}
+    show(run(a.name, cfg), a.every, a.q)
