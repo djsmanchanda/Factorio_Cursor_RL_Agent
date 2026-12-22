@@ -8,6 +8,7 @@ M.defaults = {
   max_ticks = 400000, stop_at = "mp4",
   research = "mining-productivity-3",   -- its fourth completed level is mining productivity 4
   packs = {"automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack"},
+  power_radius = 140,     -- how far from the hub coal-fed power may stand
   frame_cost = 40,        -- tiles of detour worth one new roboport frame
   robot_mw = 2.5, power_margin = 0.85, power_ceiling = 1.1,  -- robots' allowance; queue steam once planned load passes this share of supply
   -- planning
@@ -32,7 +33,7 @@ M.defaults = {
     {"iron", 3}, {"copper", 1}, {"gear", 1}, {"craft", 3}, {"iron", 6}, {"circuit", 1}, {"copper", 2}, {"iron", 8},
     {"steel", 3}, {"brick", 1}, {"coal", 1}, {"copper", 4}, {"steel", 4},
     {"oil", 1}, {"plastic", 1}, {"advanced", 1},
-    {"iron", 10}, {"plastic", 2}, {"copper", 6}, {"craft", 7}, {"copper", 8}, {"advanced", 3}, {"steel", 8}, {"band", 1}, {"iron", 12}, {"stone", 1},
+    {"iron", 10}, {"plastic", 2}, {"circuit", 3}, {"copper", 6}, {"craft", 7}, {"gear", 2}, {"advanced", 3}, {"steel", 6}, {"band", 1}, {"steel", 8}, {"iron", 12}, {"stone", 1},
   },
 }
 

@@ -133,6 +133,7 @@ local function finish(st, u)
     if e.recipe then e.e.set_recipe(e.recipe) end
     if e.plastic then st.tended[#st.tended + 1] = {req = e.e, fill = {}, slots = {}, item = "plastic-bar", full = 16} end
   end
+  for _, e in pairs(u.ents) do if e.bar then e.e.get_inventory(defines.inventory.chest).set_bar(e.bar) end end
   if u.adv then st.band_adv = (st.band_adv or 0) + u.adv end
 end
 
@@ -293,7 +294,8 @@ local function site_mines(st, kind)
           for _, x in ipairs(single) do cells[#cells + 1] = x end
           if #cells >= 2 then
             local d = max(abs(hx + 9 - hub.x), abs(oy + 22 - hub.y))
-            list[#list + 1] = {i = i, j = j, side = side, cells = cells, score = d - 1.5 * min(#cells, 24), next = 1, layout = layout}
+            local rich = T.amount(L.RAW[kind], hx, oy, 18, 45) / #cells
+            list[#list + 1] = {i = i, j = j, side = side, cells = cells, score = d - 1.5 * min(#cells, 24) - min(rich, 30000) / 1500, next = 1, layout = layout}
           end
         end
       end
@@ -704,7 +706,7 @@ local function site_power(st)
               if c ~= 2 and not (r == 15 and c == 3) and L.power_cell(st, hx, oy, r, c, up) then cols[#cols + 1] = c end
             end
             local d = max(abs(hx + 9 - st.hub.x), abs(oy + r + 7 - st.hub.y))
-            if #cols >= 3 and d < 110 then
+            if #cols >= 3 and d < st.cfg.power_radius then
               list[#list + 1] = {i = i, j = j, side = side, hx = hx, oy = oy, r = r, up = up, cols = cols, score = d - 14 * #cols}
             end
           end end
@@ -854,6 +856,8 @@ local function reserve_band(st)
   claim_rect(st, best.hx, best.oy + best.r, 18, 15)
   half(st, best.i, best.j, best.side).layout = "M"
   st.band_site = {b = b, iron = best}
+  local tap = B.tap(st, b)
+  if tap then claim(st, tap) end
   log_line{event = "band", x = b.halves[3].hx, y = b.oy + b.r, dir = b.dir, copper = b.cells, iron = best}
 end
 
@@ -888,6 +892,21 @@ ADD.band = add_band
 ---------------------------------------------------------------- director
 local STEAM_MW, COAL_PER_STEAM = 1.8, 0.45
 -- Queue generation (and the coal it burns) ahead of the load that will need it.
+-- A drained drill no longer counts, so the director replaces it.
+local MINES = {iron = true, copper = true, steel = true, brick = true, stone = true, coal = true}
+local function retire_mines(st)
+  local empty = defines.entity_status.no_minable_resources
+  for _, u in pairs(st.units) do
+    if u.done and not u.retired and MINES[u.kind] then
+      local d = u.ents[1].e
+      if d and d.valid and d.status == empty then
+        u.retired = true
+        st.planned[u.kind] = st.planned[u.kind] - 1
+        st.retired[u.kind] = (st.retired[u.kind] or 0) + 1
+      end
+    end
+  end
+end
 local function balance_power(st)
   st.load = st.cfg.robot_mw + (st.planned_mw or 0)
   st.supply = 10 + STEAM_MW * (st.planned.steam or 0)
@@ -997,6 +1016,7 @@ local function plan(st)
   local net = network()
   if not net then return end
   milestones(st)
+  if game.tick % 1800 < st.cfg.plan_every then retire_mines(st) end
   track(st)
   MRP.refresh(st)
   MRP.tend(st)
@@ -1078,7 +1098,7 @@ local function report(st)
       flow[side] = t
     end
   end
-  log_line{event = "report", rung = st.rung, flow = flow, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
+  log_line{event = "report", retired = st.retired, rung = st.rung, flow = flow, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
     short = st.short, waiting = st.why, held = st.held, load = st.live_mw, supply = 10 + 1.8 * (st.built.steam or 0), stuck = st.stuck, ghosted = st.ghosted, power = st.eei.valid and st.eei.energy / 5e8,
     bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end
@@ -1137,7 +1157,7 @@ end
 local function start()
   local s = nauvis()
   local st = {cfg = Config.load(script.test_arg or storage.arg), t0 = game.tick, units = {}, queue = {}, active = {}, built = {}, planned = {}, occ = {},
-    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, ugb = {}, ports = {}, base = {}}
+    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, retired = {}, ugb = {}, ports = {}, base = {}}
   storage.F = st
   st.miles = {}
   st.live_mw = st.cfg.robot_mw
@@ -1151,7 +1171,21 @@ local function start()
   st.eei = s.find_entities_filtered{name = "electric-energy-interface", force = "player"}[1]
   T.survey(s)
   st.hub = L.choose_hub(st.cfg)
-  local score = L.choose_phase(st)
+  -- the grid offset must also leave room for the belt band
+  local score = st.cfg.px and 0 or L.choose_phase(st, st.cfg.band_halves > 0 and function(q)
+    local b = B.site(q, q.cfg.band_halves)
+    local v = b and 0.8 + b.cells / 24 - max(0, b.v) / 200 or 0
+    -- and for coal strips that power themselves
+    local cols, used = 0, {}
+    for _, g in ipairs(site_power(q)) do
+      local k = g.i .. "," .. g.j .. "," .. g.side .. "," .. g.r
+      local clash = false
+      if b and g.j == b.j and g.r == b.r then for _, h in ipairs(b.halves) do if h[1] == g.i and h[2] == g.side then clash = true end end end
+      if not used[k] and not clash then used[k] = true; cols = cols + #g.cols end
+    end
+    return v + min(cols, 20) * 0.08
+  end)
+  if st.cfg.px then st.px, st.py = st.cfg.px, st.cfg.py end
   for _, e in pairs(s.find_entities_filtered{force = "player"}) do
     if e.type ~= "character" and prototypes.entity[e.name].tile_width > 0 and not e.name:find("robot") then claim(st, {ent(e.name, e.position.x, e.position.y, e.direction)}) end
   end
@@ -1172,7 +1206,7 @@ script.on_event(defines.events.on_tick, function(e)
   if t % st.cfg.plan_every == 0 then plan(st) end
   if t % st.cfg.report_every == 0 then report(st) end
   if st.cfg.crew_at and t >= st.cfg.crew_at and t <= st.cfg.crew_at + 600 and t % 60 == 0 then local tr, idle = traffic(); log_line{event = "crew", c = crew(st), traffic = tr, idle = idle, frames = st.frames} end
-  if (t >= st.cfg.max_ticks or st.miles[st.cfg.stop_at]) and script.test_arg then report(st); log_line{event = "inspect", e = inspect()}
+  if (t >= st.cfg.max_ticks or st.miles[st.cfg.stop_at]) and script.test_arg then report(st); if not st.cfg.debug then script.finish_test(true); return end log_line{event = "inspect", e = inspect()}
     local shown = 0
     local segs = {}
     for _, e in pairs(nauvis().find_entities_filtered{force = "player", name = {"pipe", "pipe-to-ground", "pumpjack", "oil-refinery", "boiler"}}) do
