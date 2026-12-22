@@ -194,6 +194,10 @@ class OperationSessionConfig:
     # A pack works on its other inputs while one of them only waits, and an installed feed outlet
     # may cross land another row has reserved for growth but not built on.
     pack_input_progress: bool = False
+    # A craft refused for raw stone sends robots to mine nearby map rocks.
+    raw_stone_from_rocks: bool = False
+    # An iron outlet for steel goes where a furnace fits, and keeps that land until the furnace is placed.
+    steel_outlet_room: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

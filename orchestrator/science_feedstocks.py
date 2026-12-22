@@ -1123,6 +1123,13 @@ def _solid_cell_candidates(source):
     return [(_shift(entry, d, 3), d) for d in dict.fromkeys((source[2], *_VECTORS)) if d != opposite(source[2])]
 
 
+def outlet_smelter(port, side):
+    """ops_steel_outlet_room: the straight steel cell at a plate outlet, and one pole spot that powers all of it."""
+    centre, heading = _solid_cell_candidates(tuple(port))[0]
+    pole = _shift(centre, 'east' if side > 0 else 'west', 2)
+    return _site_placements(_manifest('steel-plate', '', centre, heading, [])), pole
+
+
 def _smelting_previews(ore, smelting):
     previews = {}
     for direction in _VECTORS:
@@ -1611,7 +1618,9 @@ def _foundation_branch_reservations(bridge, parents):
     from orchestrator.foundation_plate_trunks import reserved_branch_tiles
 
     # The intake starts after the parent's outlet. Claims there can belong to a different branch.
-    return dict.fromkeys(reserved_branch_tiles(bridge, 'nauvis', 'player'), 'foundation_branch')
+    # The land kept at this source's own outlet is what it is about to build on.
+    own = {p.get('consumer') for p in parents.values() if p.get('foundation') is True}
+    return dict.fromkeys(reserved_branch_tiles(bridge, 'nauvis', 'player', own=own), 'foundation_branch')
 
 
 def _clear_ore_entry_sides(client, endpoint, reserved):
@@ -2786,6 +2795,11 @@ def _walk(client, bridge, data, key, near, emit, *, build, path, checked, smelti
         for tile, name in _foundation_branch_reservations(bridge, parents).items():
             reserved.setdefault(tile, name)
         config = active_session_config()
+        if config and getattr(config, 'steel_outlet_room', False):
+            from orchestrator.foundation_plate_trunks import kept_smelter_tiles
+            own = {p.get('consumer') for p in parents.values() if p.get('foundation') is True}
+            for tile in kept_smelter_tiles(bridge, 'nauvis', 'player', own=own):
+                reserved.setdefault(tile, 'steel_outlet')
         if config and (getattr(config, 'compact_science_rows', False)
                        or (getattr(config, 'roboport_area_planning', False) and config.science_packet_forecast)):
             from orchestrator.dedicated_science import owned_science_layout_tiles

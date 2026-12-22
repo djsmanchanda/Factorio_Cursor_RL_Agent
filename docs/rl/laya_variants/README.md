@@ -11,10 +11,40 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
-### Science supply chain (2026-12-22)
+### Science materials and room (2026-12-22)
+
+Three nested arms over [commissioning](ops-science-commissioning.json), which is
+the control. Each adds one lever to the one before. All are off by default.
+
+| Arm | Adds | How to tell it acted |
+|---|---|---|
+| [Parallel inputs](ops-science-parallel-inputs.json) | `ops_pack_input_progress` | `PACK INPUTS` |
+| [Raw stone](ops-science-raw-stone.json) | `ops_raw_stone_from_rocks` | `RAW STONE FROM ROCKS`, then a boiler or stone furnace batch |
+| [Steel room](ops-science-steel-room.json) | `ops_steel_outlet_room` | `STEEL OUTLET ROOM`, then a steel source beside that outlet |
+
+**Raw stone.** All mined stone goes to brick. In the supply chain cohort 19 runs
+were refused a boiler or stone furnace 116 times for want of five raw stone,
+and no run finished a steam plant. When the loan gate refuses a craft for
+stone, robots now mine the nearest map rocks, about 50 stone in all. On eight
+stalled saves the first five stone reached stock after 722 ticks.
+
+**Steel room.** An iron outlet checked only its own two-tile exit. While the
+branch was being built, a science row took the land the steel furnace needed,
+so 16 of 43 long runs could not place one. The outlet now goes where a furnace
+and its pole fit, on either side and up to 16 belts further on, and keeps that
+land. The strip ahead of the iron trunk also stays clear of rows.
+
+### Science supply chain (2026-12-22, closed)
+
+**Do not reuse the last two arms at `307efdc8`.** Its menu filter hid the second
+choice of a new mall cell. That choice confirms the cell and opens every
+construction item, so 27 of 40 runs stalled before 110,000 ticks. The filter is
+gone. Commissioning held up: red in 17 of 20 runs and C4 in 20 of 20, with no
+proven speed gain over control at equal ticks. The chest rule showed no lasting
+gain and is out of the next cohort.
 
 Three nested arms over the [compact layout](ops-forecast-compact-science-rows.json).
-Each adds one lever to the one before. All are off by default, with no result yet.
+Each adds one lever to the one before. All are off by default.
 
 | Arm | Adds | How to tell it acted |
 |---|---|---|
@@ -30,7 +60,6 @@ a median of 68,000 ticks. By the time the base could make chests, 82 had spent
 kit chests on second cells. Now a second cell waits behind every other project,
 and gets no chest at all until the base has made one. A cell counts as standing
 while it is lent out for a batch, since that is when second cells get ordered.
-Until then the menu does not offer a second cell either.
 Dispatched cells, first producers, demand slots and required dependencies are
 unaffected. `replay_ledger.py` and `replay_purchases.py`, beside the cohort's
 launch files, replay the rule over recorded allocations and purchases.

@@ -224,6 +224,8 @@ class Settings:
     ops_science_commissioning: bool = False
     ops_duplicate_cells_last: bool = False
     ops_pack_input_progress: bool = False
+    ops_raw_stone_from_rocks: bool = False
+    ops_steel_outlet_room: bool = False
     ops_trunk_science_draw: bool = False
     ops_power_bridge_tail_restock: bool = False
     ops_ppc_ladder_reserve: bool = False

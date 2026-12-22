@@ -12873,10 +12873,16 @@ def _start_bootstrap_loan(
             emit(f"  LOAN RAW INPUT GATE (ops_exhausted_loan_restore): {target_item} needs raw "
                  + ", ".join(f"{name}={count}" for name, count in sorted(absent.items()))
                  + " that the logistics network does not hold; no mall cell is borrowed")
+            coming = {}
+            config = active_session_config()
+            if config is not None and getattr(config, "raw_stone_from_rocks", False) and "stone" in absent:
+                from orchestrator.raw_stone import mine_rocks
+                coming["stone"] = mine_rocks(client, surface, force, absent["stone"], reference_point, emit)
             raise ProductionPrerequisiteDeferred(
                 f"{target_item} needs raw {', '.join(sorted(absent))} that the logistics network does not hold",
                 code="loan_raw_input_unavailable", state="supply_wait",
-                details={"target": target_item, "required": target_count, "raw_inputs": dict(sorted(absent.items()))},
+                details={"target": target_item, "required": target_count, "raw_inputs": dict(sorted(absent.items())),
+                         **({"raw_inputs_coming": coming} if coming else {})},
             )
     selected_outlet = {}
     borrowed = _borrow_free_mall_cell(
