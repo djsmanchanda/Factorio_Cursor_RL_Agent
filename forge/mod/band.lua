@@ -61,6 +61,15 @@ function B.mine_half(st, kind, hx, oy, r, dir, aisle_next)
   return units
 end
 
+-- Belt through a boiler strip (its centre row), ducking under the frame's link substation.
+function B.boiler_belt(hx, y)
+  local f = frame(hx, y, 1)
+  for u = 0, 17 do if u < 7 or u > 10 then f.put("transport-belt", u, 0, f.fwd) end end
+  f.put("underground-belt", 7, 0, f.fwd, 1, 1, {io = "input"})
+  f.put("underground-belt", 10, 0, f.fwd, 1, 1, {io = "output"})
+  return f.take()
+end
+
 -- Two circuit machines a side: C>E<C and C>E. Output lanes run on the outer rows.
 function B.circuit_half(hx, oy, r, dir, m)
   local units = {}

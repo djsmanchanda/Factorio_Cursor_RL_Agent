@@ -9,11 +9,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 import forge
 
 KINDS = ["iron", "copper", "steel", "brick", "stone", "craft", "gear", "circuit", "advanced", "plastic", "refinery", "lab", "red", "green", "blue", "purple",
-         "module", "stick", "pipe", "inserter", "furnace", "steam", "band"]
+         "module", "stick", "pipe", "inserter", "furnace", "steam", "jack", "band"]
 SCALARS = {  # name: (low, high, integer)
     "batch_seconds": (4, 40, False), "buffer_seconds": (15, 90, False), "window_units": (8, 60, True), "frame_cost": (5, 90, True),
     "robot_mw": (1.5, 7, False), "power_margin": (0.5, 1.0, False), "power_ceiling": (0.9, 1.4, False), "invest_rung": (0, 0.5, False),
-    "invest_ticks": (60000, 260000, True), "power_radius": (80, 220, True), "band_halves": (0, 3, True), "steel_halves": (0, 3, True), "hold_subs": (4, 24, True), "hold_ports": (4, 14, True), "mods_rung": (0.05, 0.6, False), "px": (0, 41, True), "py": (0, 46, True)}
+    "invest_ticks": (60000, 260000, True), "power_radius": (80, 220, True), "band_halves": (0, 3, True), "steel_halves": (0, 3, True), "power_cells": (8, 40, True), "steam_blocks": (0, 2, True), "crude_per_jack": (12, 50, True),
+    "growth_share": (0, 0.9, False), "grow_until": (100000, 450000, True), "hold_subs": (4, 24, True), "hold_ports": (4, 14, True), "mods_rung": (0.05, 0.6, False), "px": (0, 41, True), "py": (0, 46, True)}
 BASE_ORDER = [["iron", 3], ["copper", 1], ["gear", 1], ["craft", 3], ["iron", 3], ["circuit", 1], ["copper", 1], ["iron", 2], ["steel", 3], ["brick", 1],
               ["coal", 1], ["copper", 2], ["steel", 1], ["oil", 1], ["plastic", 1], ["advanced", 1], ["iron", 2], ["plastic", 1], ["circuit", 2], ["copper", 2],
               ["craft", 4], ["gear", 1], ["advanced", 2], ["steel", 2], ["band", 1], ["steel", 2], ["iron", 2], ["stone", 1], ["band", 1], ["band", 1]]
@@ -36,7 +37,8 @@ def decode(g, ticks):
 
 def fresh(rng):
     g = {"order": copy.deepcopy(BASE_ORDER), "batch_seconds": 10, "buffer_seconds": 40, "window_units": 30, "frame_cost": 40, "robot_mw": 2.5, "power_margin": 0.85,
-         "power_ceiling": 1.1, "invest_rung": round(rng.uniform(0, 0.3), 2), "invest_ticks": rng.randrange(80000, 200000), "hold_subs": 12, "hold_ports": 8, "power_radius": 140, "mods_rung": 0.25, "steel_halves": rng.choice([1, 2, 2, 3]), "band_halves": rng.choice([0, 0, 1, 2, 3]),
+         "power_ceiling": 1.1, "invest_rung": round(rng.uniform(0, 0.3), 2), "invest_ticks": rng.randrange(80000, 200000), "hold_subs": 12, "hold_ports": 8, "power_cells": rng.choice([16, 24, 32]), "steam_blocks": rng.choice([0, 1]), "crude_per_jack": 25,
+         "growth_share": round(rng.uniform(0, 0.6), 2), "grow_until": rng.randrange(150000, 400000), "power_radius": 200, "mods_rung": 0.25, "steel_halves": rng.choice([1, 2, 2, 3]), "band_halves": rng.choice([0, 0, 1, 2, 3]),
          "px": rng.randrange(42), "py": rng.randrange(47), "machine_late": rng.choice(["assembling-machine-1", "assembling-machine-2"]),
          "ladder": [0.08, 0.16, 0.25, 0.35, 0.5], "boost": {"iron": 1.2, "copper": 1.2, "circuit": 1.2, "advanced": 1.2, "gear": 1.5}}
     return g

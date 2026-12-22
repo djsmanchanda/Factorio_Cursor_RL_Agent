@@ -8,7 +8,9 @@ M.defaults = {
   max_ticks = 400000, stop_at = "mp4",
   research = "mining-productivity-3",   -- its fourth completed level is mining productivity 4
   packs = {"automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack"},
-  power_radius = 140,     -- how far from the hub coal-fed power may stand
+  power_cells = 24,       -- self-fed power cells whose ground is reserved at the start
+  steam_blocks = 2,       -- belt-fed twelve-boiler blocks reserved for when those run out
+  power_radius = 200,     -- how far from the hub coal-fed power may stand
   frame_cost = 40,        -- tiles of detour worth one new roboport frame
   robot_mw = 2.5, power_margin = 0.85, power_ceiling = 1.1,  -- robots' allowance; queue steam once planned load passes this share of supply
   -- planning
@@ -20,14 +22,15 @@ M.defaults = {
   cap = {["iron-gear-wheel"] = 60, ["electronic-circuit"] = 60, ["plastic-bar"] = 400, ["advanced-circuit"] = 200, sulfur = 100, ["productivity-module"] = 10, ["electric-furnace"] = 10, inserter = 40, pipe = 60, ["iron-stick"] = 60},  -- network stock at which dedicated lines pause
   -- packs that wait while the factory is still growing towards invest_rung
   defer = {["production-science-pack"] = true, ["chemical-science-pack"] = true, ["productivity-module"] = true, ["automation-science-pack"] = true, ["logistic-science-pack"] = true},
-  invest_rung = 0.25, invest_ticks = 200000,
+  invest_rung = 0.16, invest_ticks = 120000, growth_share = 0.3, grow_until = 250000,
   mods = true, mods_rung = 0.16,   -- productivity modules in labs, packs and circuits once this rung is under way
+  crude_per_jack = 25,    -- sustained yield planned per well; fields deplete
   hold_subs = 12, hold_ports = 8,  -- kit kept back for the road to advanced circuits
   steel_halves = 2,       -- nearest halves of iron ore kept for steel
   band_halves = 3,        -- advanced-circuit halves on the belt band; 0 turns the band off
   -- after the opening: science rate rungs (packs per second of each colour), built upstream first
   ladder = {0.08, 0.16, 0.25, 0.35, 0.5},
-  flow = {"iron", "copper", "steel", "brick", "stone", "coal", "refinery", "sulfur", "plastic", "gear", "pipe", "stick", "circuit", "advanced", "inserter", "furnace", "module",
+  flow = {"iron", "copper", "steel", "brick", "stone", "coal", "jack", "refinery", "sulfur", "plastic", "gear", "pipe", "stick", "circuit", "advanced", "inserter", "furnace", "module",
     "lab", "red", "green", "blue", "purple"},
   boost = {iron = 1.2, copper = 1.2, circuit = 1.2, advanced = 1.2, gear = 1.5},
   machine_late = "assembling-machine-2",

@@ -19,7 +19,7 @@ end
 
 -- A* over (tile, incoming direction). starts: {x, y, d}; goal(x, y, d) -> true when the tile completes the route.
 -- Returns entities from start to goal, or nil. The goal tile itself always gets a plain pipe.
-local function search_pipe(st, starts, gx, gy, ban)
+local function search_pipe(st, starts, gx, gy, ban, open_start)
   local open, n = {}, 0
   local function push(f, node)
     n = n + 1; local i = n
@@ -83,6 +83,7 @@ local function search_pipe(st, starts, gx, gy, ban)
       local axis = DX[c.d] ~= 0 and "x" or "y"
       local reach = st.ug[axis .. k2(c.x, c.y)] and 0 or HOP
       for k = 1, HOP do if k <= reach and st.ug[axis .. k2(c.x + DX[c.d] * k, c.y + DY[c.d] * k)] then reach = k - 1 end end
+      if open_start and not c.from then reach = 0 end   -- the first tile stays a plain pipe, so later wells can join it
       for k = 2, reach do
         local ex, ey = c.x + DX[c.d] * k, c.y + DY[c.d] * k
         if ok(ex, ey) then
@@ -194,7 +195,7 @@ local function settle(search, buried)
     ban[bad] = true
   end
 end
-function F.route(st, starts, gx, gy) return settle(function(ban) return search_pipe(st, starts, gx, gy, ban) end, st.ug) end
+function F.route(st, starts, gx, gy, open_start) return settle(function(ban) return search_pipe(st, starts, gx, gy, ban, open_start) end, st.ug) end
 function F.route_belt(st, sx, sy, sd, gx, gy, gd) return settle(function(ban) return search_belt(st, sx, sy, sd, gx, gy, gd, ban) end, st.ugb) end
 
 -- Oil strip: 23 rows centred on the half (rows 11..33). x is mirrored so crude always enters from the aisle.
