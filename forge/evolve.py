@@ -140,7 +140,7 @@ def main():
     if mod.exists(): shutil.rmtree(mod)
     shutil.copytree(forge.ROOT / "forge/mod", mod)   # freeze the code under test
     log = open(root / "archive.jsonl", "a")
-    pop, start, n, best = [], time.time(), 0, 9e9
+    pop, start, n, best = [], time.monotonic(), 0, 9e9
     queue = []
     for f in a.resume:
         rows = sorted((json.loads(l) for l in open(f)), key=lambda x: x["cost"])
@@ -177,8 +177,8 @@ def main():
                 if x["cost"] < best:
                     best = x["cost"]
                     (root / "best.json").write_text(json.dumps(x, indent=1))
-                    print(f"{(time.time() - start) / 60:6.1f} min  n={n:4d}  best {best / 1000:8.1f}k  res {x['res']}  band {x['g']['band_halves']} phase {x['g']['px']},{x['g']['py']}  {x['miles']}", flush=True)
-                if time.time() - start < a.minutes * 60: spawn()
+                    print(f"{(time.monotonic() - start) / 60:6.1f} min  n={n:4d}  best {best / 1000:8.1f}k  res {x['res']}  band {x['g']['band_halves']} phase {x['g']['px']},{x['g']['py']}  {x['miles']}", flush=True)
+                if time.monotonic() - start < a.minutes * 60: spawn()
     print("done", n, "evaluations")
 
 
