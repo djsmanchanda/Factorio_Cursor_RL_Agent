@@ -1,0 +1,360 @@
+{
+ "run": "r4",
+ "goal": "rocket launch only (science skipped)",
+ "engine": "2.1.28 build 88205",
+ "save_sha256": "347eba65065014f82261330d84d5ca2fa3e3427cad3ab18dcfdf496dd9c442b0",
+ "mod_sha256": "7e80c3fd3c89aacca7bb560ddbfbea36f3ff469d43a3aa08eb554ba9d0131c8e",
+ "wall_seconds": 43.8,
+ "origin": {
+  "event": "origin",
+  "level": 4,
+  "progress": 0,
+  "robots": [
+   50,
+   50
+  ],
+  "kit": {
+   "inserter": 30,
+   "medium-electric-pole": 75,
+   "big-electric-pole": 18,
+   "substation": 50,
+   "passive-provider-chest": 14,
+   "requester-chest": 10,
+   "roboport": 30,
+   "electric-mining-drill": 5,
+   "electric-furnace": 50,
+   "assembling-machine-1": 6
+  },
+  "tick": 0
+ },
+ "cfg": {
+  "plan_every": 30,
+  "report_every": 1800,
+  "max_ticks": 400000,
+  "stop_at": "rocket",
+  "research": "mining-productivity-3",
+  "packs": [
+   "automation-science-pack",
+   "logistic-science-pack",
+   "chemical-science-pack",
+   "production-science-pack"
+  ],
+  "power_cells": 24,
+  "steam_blocks": 2,
+  "power_radius": 200,
+  "frame_cost": 40,
+  "robot_mw": 2.5,
+  "power_margin": 0.85,
+  "power_ceiling": 1.1,
+  "window_units": 30,
+  "batch_seconds": 10,
+  "buffer_seconds": 40,
+  "stuck_ticks": 2400,
+  "min_batch": {
+   "iron-gear-wheel": 5,
+   "copper-cable": 6,
+   "electronic-circuit": 5,
+   "pipe": 10,
+   "iron-stick": 10,
+   "advanced-circuit": 2
+  },
+  "cap": {
+   "iron-gear-wheel": 60,
+   "electronic-circuit": 60,
+   "plastic-bar": 400,
+   "advanced-circuit": 200,
+   "sulfur": 100,
+   "processing-unit": 60,
+   "electric-engine-unit": 20,
+   "concrete": 100,
+   "rocket-fuel": 20,
+   "low-density-structure": 20,
+   "solid-fuel": 60,
+   "engine-unit": 20,
+   "productivity-module": 10,
+   "electric-furnace": 10,
+   "inserter": 40,
+   "pipe": 60,
+   "iron-stick": 60
+  },
+  "defer": {
+   "production-science-pack": true,
+   "chemical-science-pack": true,
+   "productivity-module": true,
+   "automation-science-pack": true,
+   "logistic-science-pack": true
+  },
+  "invest_rung": 0.16,
+  "invest_ticks": 120000,
+  "growth_share": 0.3,
+  "grow_until": 250000,
+  "mods": true,
+  "mods_rung": 0.16,
+  "crude_per_jack": 25,
+  "hold_subs": 12,
+  "hold_ports": 8,
+  "steel_halves": 2,
+  "band_halves": 2,
+  "rocket_order": [
+   [
+    "works",
+    1
+   ],
+   [
+    "ore",
+    1
+   ],
+   [
+    "engine",
+    2
+   ],
+   [
+    "lds",
+    3
+   ],
+   [
+    "circuit",
+    6
+   ],
+   [
+    "sulfur",
+    1
+   ],
+   [
+    "refinery",
+    3
+   ],
+   [
+    "jack",
+    2
+   ],
+   [
+    "plastic",
+    2
+   ],
+   [
+    "steel",
+    14
+   ],
+   [
+    "iron",
+    16
+   ],
+   [
+    "silo",
+    1
+   ]
+  ],
+  "ladder": [
+   0.08,
+   0.16,
+   0.25,
+   0.35,
+   0.5
+  ],
+  "flow": [
+   "iron",
+   "copper",
+   "steel",
+   "brick",
+   "stone",
+   "coal",
+   "jack",
+   "refinery",
+   "sulfur",
+   "plastic",
+   "gear",
+   "pipe",
+   "stick",
+   "circuit",
+   "advanced",
+   "inserter",
+   "furnace",
+   "module",
+   "lab",
+   "red",
+   "green",
+   "blue",
+   "purple"
+  ],
+  "boost": {
+   "iron": 1.2,
+   "copper": 1.2,
+   "circuit": 1.2,
+   "advanced": 1.2,
+   "gear": 1.5
+  },
+  "machine_late": "assembling-machine-2",
+  "order": [
+   [
+    "iron",
+    3
+   ],
+   [
+    "copper",
+    1
+   ],
+   [
+    "gear",
+    1
+   ],
+   [
+    "craft",
+    3
+   ],
+   [
+    "iron",
+    6
+   ],
+   [
+    "circuit",
+    1
+   ],
+   [
+    "copper",
+    2
+   ],
+   [
+    "iron",
+    8
+   ],
+   [
+    "steel",
+    3
+   ],
+   [
+    "brick",
+    1
+   ],
+   [
+    "coal",
+    1
+   ],
+   [
+    "copper",
+    4
+   ],
+   [
+    "steel",
+    4
+   ],
+   [
+    "oil",
+    1
+   ],
+   [
+    "plastic",
+    1
+   ],
+   [
+    "advanced",
+    1
+   ],
+   [
+    "iron",
+    10
+   ],
+   [
+    "plastic",
+    2
+   ],
+   [
+    "circuit",
+    3
+   ],
+   [
+    "copper",
+    6
+   ],
+   [
+    "craft",
+    7
+   ],
+   [
+    "gear",
+    2
+   ],
+   [
+    "advanced",
+    3
+   ],
+   [
+    "steel",
+    6
+   ],
+   [
+    "band",
+    1
+   ],
+   [
+    "steel",
+    8
+   ],
+   [
+    "iron",
+    12
+   ],
+   [
+    "stone",
+    1
+   ],
+   [
+    "band",
+    2
+   ],
+   [
+    "band",
+    3
+   ]
+  ],
+  "px": 17,
+  "py": 16,
+  "rocket_only": true,
+  "debug": true
+ },
+ "milestones": {
+  "steel": 15330,
+  "plastic": 45450,
+  "advanced": 46920,
+  "rocket": 386422
+ },
+ "launch": [
+  {
+   "event": "launch",
+   "accepted": true,
+   "tick": 385260
+  }
+ ],
+ "robots_end": [
+  50,
+  50
+ ],
+ "built": {
+  "frame": 30,
+  "iron": 16,
+  "gear": 2,
+  "craft": 7,
+  "copper": 6,
+  "steel": 14,
+  "brick": 1,
+  "coal": 5,
+  "pipe": 57,
+  "waterpump": 1,
+  "steam": 24,
+  "refinery": 4,
+  "pumpjack": 1,
+  "plastic": 4,
+  "circuit": 6,
+  "advanced": 3,
+  "band": 22,
+  "bandmine": 31,
+  "stone": 1,
+  "works": 65,
+  "sulfur": 1,
+  "engine": 2,
+  "ore": 1,
+  "lds": 3,
+  "jack": 2,
+  "silo": 1
+ }
+}
