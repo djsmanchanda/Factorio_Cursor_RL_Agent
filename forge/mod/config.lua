@@ -19,7 +19,7 @@ M.defaults = {
   buffer_seconds = 40,    -- standing ingredient buffer of dedicated machines
   stuck_ticks = 2400,
   min_batch = {["iron-gear-wheel"] = 5, ["copper-cable"] = 6, ["electronic-circuit"] = 5, pipe = 10, ["iron-stick"] = 10, ["advanced-circuit"] = 2},
-  cap = {["iron-gear-wheel"] = 60, ["electronic-circuit"] = 60, ["plastic-bar"] = 400, ["advanced-circuit"] = 200, sulfur = 100, ["productivity-module"] = 10, ["electric-furnace"] = 10, inserter = 40, pipe = 60, ["iron-stick"] = 60},  -- network stock at which dedicated lines pause
+  cap = {["iron-gear-wheel"] = 60, ["electronic-circuit"] = 60, ["plastic-bar"] = 400, ["advanced-circuit"] = 200, sulfur = 100, ["processing-unit"] = 60, ["electric-engine-unit"] = 20, concrete = 100, ["rocket-fuel"] = 20, ["low-density-structure"] = 20, ["solid-fuel"] = 60, ["engine-unit"] = 20, ["productivity-module"] = 10, ["electric-furnace"] = 10, inserter = 40, pipe = 60, ["iron-stick"] = 60},  -- network stock at which dedicated lines pause
   -- packs that wait while the factory is still growing towards invest_rung
   defer = {["production-science-pack"] = true, ["chemical-science-pack"] = true, ["productivity-module"] = true, ["automation-science-pack"] = true, ["logistic-science-pack"] = true},
   invest_rung = 0.16, invest_ticks = 120000, growth_share = 0.3, grow_until = 250000,
@@ -28,6 +28,8 @@ M.defaults = {
   hold_subs = 12, hold_ports = 8,  -- kit kept back for the road to advanced circuits
   steel_halves = 2,       -- nearest halves of iron ore kept for steel
   band_halves = 3,        -- advanced-circuit halves on the belt band; 0 turns the band off
+  -- after mining productivity 4: parts for one silo and one rocket
+  rocket_order = {{"works", 1}, {"ore", 1}, {"engine", 2}, {"lds", 3}, {"circuit", 6}, {"sulfur", 1}, {"silo", 1}},
   -- after the opening: science rate rungs (packs per second of each colour), built upstream first
   ladder = {0.08, 0.16, 0.25, 0.35, 0.5},
   flow = {"iron", "copper", "steel", "brick", "stone", "coal", "jack", "refinery", "sulfur", "plastic", "gear", "pipe", "stick", "circuit", "advanced", "inserter", "furnace", "module",

@@ -6,6 +6,7 @@ local L = require("lattice")
 local MRP = require("mrp")
 local F = require("fluids")
 local B = require("band")
+local Rocket = require("rocket")
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local ent = L.ent
 
@@ -60,7 +61,7 @@ end
 -- Average electrical draw per entity, MW. Robots and roboports are a flat allowance.
 local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["assembling-machine-1"] = 0.075, ["assembling-machine-2"] = 0.15,
   ["chemical-plant"] = 0.21, ["oil-refinery"] = 0.42, lab = 0.06, inserter = 0.008, pumpjack = 0.09, roboport = 0.1}
-local PRODUCT = {iron = "iron-plate", copper = "copper-plate", steel = "steel-plate", brick = "stone-brick", stone = "stone", coal = "coal"}
+local PRODUCT = {iron = "iron-plate", copper = "copper-plate", steel = "steel-plate", brick = "stone-brick", stone = "stone", coal = "coal", ore = "iron-ore"}
 local function add_unit(st, u)
   u.id = #st.units + 1
   u.vital = st.vital_now
@@ -115,9 +116,10 @@ local function finish(st, u)
       if e.n == "requester-chest" then p.req = e.e elseif e.n == "passive-provider-chest" then p.prov = e.e end
     end
     local m = u.ents[1].e
-    local function fix(slot, machine, item, inputs)
-      machine.set_recipe(item)
-      local r = prototypes.recipe[item]
+    local function fix(slot, machine, recipe, inputs)
+      machine.set_recipe(recipe)
+      local r = prototypes.recipe[recipe]
+      local item = r.products[1].name
       local i = inputs or {}
       if not inputs then for _, g in pairs(r.ingredients) do if g.type == "item" then i[g.name] = g.amount end end end
       p.fixed = p.fixed or {}
@@ -144,6 +146,25 @@ local function finish(st, u)
       p.fixed[2].rate = p.fixed[2].crafts * r.products[1].amount
     elseif u.fixed then fix(u.slot, m, u.fixed)
     else p[u.slot] = {m = m, speed = m.crafting_speed, pair = p, ins = {u.ents[2].e, u.ents[3].e}} end
+  end
+  if u.solo then
+    -- a fluid machine with its own chests: standing orders like any dedicated line
+    local r, i, item = prototypes.recipe[u.solo], {}, prototypes.recipe[u.solo].products[1].name
+    local m = u.ents[1].e
+    m.set_recipe(u.solo)
+    for _, g in pairs(r.ingredients) do if g.type == "item" then i[g.name] = g.amount end end
+    local crafts = m.crafting_speed / r.energy
+    local p = {fixed = {{m = m, item = item, i = i, crafts = crafts, rate = crafts * r.products[1].amount}}}
+    for _, e in pairs(u.ents) do if e.n == "requester-chest" then p.req = e.e elseif e.n == "passive-provider-chest" then p.prov = e.e end end
+    st.npairs = st.npairs + 1
+    st.pairs[st.npairs] = p
+  end
+  if u.kind == "silo" then
+    st.silo = u.ents[1].e
+    st.silo.set_recipe("rocket-part")
+    local want = {{"low-density-structure", 10}, {"rocket-fuel", 10}, {"processing-unit", 10}}
+    st.tended[#st.tended + 1] = {req = u.ents[2].e, fill = {}, slots = {}, item = "low-density-structure", full = 10}
+    MRP.set_requests(u.ents[4].e, {["rocket-fuel"] = 10, ["processing-unit"] = 10}, {})
   end
   if u.kind == "steam" and not u.direct then
     st.built_chest_steam = (st.built_chest_steam or 0) + 1
@@ -653,7 +674,9 @@ local function add_oil(st)
     for _, e in pairs(bridge(st, {ent("substation", w[1].x + 4, w[1].y)})) do first[#first + 1] = e end
     first[#first + 1] = ent("substation", w[1].x + 4.5, w[1].y + 0.5)
     o.jacks = 1
-    o.joints = {}
+    o.joints, o.taps = {}, {}
+    for _, e in ipairs(pipes) do if e.n == "pipe" and abs(e.x - h.hx) < 80 and abs(e.y - h.oy) < 80 then o.taps[#o.taps + 1] = {floor(e.x), floor(e.y)} end end
+    for _, e in ipairs(ents) do if e.n == "pipe" and e.y < h.oy + 12 then o.taps[#o.taps + 1] = {floor(e.x), floor(e.y)} end end
     for _, e in ipairs(pipes) do if e.n == "pipe" and max(abs(e.x - jack.x), abs(e.y - jack.y)) < 30 then o.joints[#o.joints + 1] = {floor(e.x), floor(e.y)} end end
     return add_unit(st, {kind = "pumpjack", ents = first, frame = o.field})
   end
@@ -1002,7 +1025,7 @@ local LINES = {
   gear = {"iron-gear-wheel"}, circuit = {"electronic-circuit", "copper-cable"}, advanced = {"advanced-circuit", "copper-cable"},
   red = {"automation-science-pack", "iron-gear-wheel"}, green = {"logistic-science-pack", "transport-belt"},
   blue = {"chemical-science-pack", "engine-unit"}, purple = {"production-science-pack", "rail"},
-  module = {"productivity-module"}, furnace = {"electric-furnace"}, inserter = {"inserter"}, pipe = {"pipe"}, stick = {"iron-stick"},
+  module = {"productivity-module"}, furnace = {"electric-furnace"}, inserter = {"inserter"}, pipe = {"pipe"}, stick = {"iron-stick"}, lds = {"low-density-structure"}, engine = {"engine-unit"},
 }
 local function line_inputs(line)
   local out, r = {}, prototypes.recipe[line[1]]
@@ -1034,7 +1057,7 @@ ADD.mods = function(st)
   u.bom = {["productivity-module"] = 2}
   return u
 end
-for _, k in pairs{"iron", "copper", "brick", "steel", "coal", "stone"} do ADD[k] = function(st) return add_mine(st, k) end end
+for _, k in pairs{"iron", "copper", "brick", "steel", "coal", "stone", "ore"} do ADD[k] = function(st) return add_mine(st, k) end end
 
 ---------------------------------------------------------------- belt band
 -- Pick the band and its iron strip once, at the start, and keep every other builder off them.
@@ -1106,6 +1129,12 @@ local function add_band(st)
   return queue_stage(st, table.remove(stages, 1), b.j)
 end
 ADD.band = add_band
+
+---------------------------------------------------------------- space
+local K = {half = half, rect_free = rect_free, claim_rect = claim_rect, claim = claim, ensure_frame = ensure_frame, need_link = need_link,
+  add_unit = add_unit, lay_pipes = lay_pipes, add_water = add_water, log = log_line}
+ADD.works = function(st) if st.rocket or not st.oil then return nil end; return Rocket.start(st, K) and st.units[#st.units] or nil end
+ADD.silo = function(st) return not st.silo_planned and Rocket.silo(st, K) or nil end
 
 ---------------------------------------------------------------- director
 local STEAM_MW, COAL_PER_STEAM = 1.8, 0.45
@@ -1181,7 +1210,7 @@ local function per_unit(st)
 end
 
 -- Book one more of `kind`, first booking whatever it cannot work without.
-local NEEDS = {oil = {"brick", "coal", "craft"}, plastic = {"oil", "coal"}, refinery = {"oil"}, jack = {"oil"}, sulfur = {"oil"}, advanced = {"plastic"}, band = {"advanced"},
+local NEEDS = {oil = {"brick", "coal", "craft"}, plastic = {"oil", "coal"}, refinery = {"oil"}, works = {"advanced", "sulfur"}, jack = {"oil"}, sulfur = {"oil"}, advanced = {"plastic"}, band = {"advanced"},
   red = {"lab"}, green = {"lab"}, blue = {"sulfur", "lab"}, purple = {"module", "stick", "lab"}, module = {"advanced"}, furnace = {"advanced", "brick"}}
 local ROAD = {brick = true, coal = true, oil = true, plastic = true, steel = true, iron = true, copper = true, gear = true, craft = true}
 local book
@@ -1248,6 +1277,17 @@ local function direct(st)
     end
     if room <= 0 then return end
   end
+  if st.miles.mp4 or st.cfg.rocket_only then
+    for _, o in ipairs(st.cfg.rocket_order) do
+      while (st.planned[o[1]] or 0) < o[2] and room > 0 and not st.nosite[o[1]] do
+        local before = #st.queue
+        if not book(st, o[1]) then break end
+        room = room - (#st.queue - before)
+      end
+      if room <= 0 then return end
+    end
+    return
+  end
   climb(st, room)
 end
 
@@ -1280,6 +1320,7 @@ local function plan(st)
   local net = network()
   if not net then return end
   milestones(st)
+  Rocket.tick(st, K)
   if game.tick % 1800 < st.cfg.plan_every then retire_mines(st) end
   track(st)
   MRP.refresh(st)
@@ -1582,4 +1623,9 @@ end)
 
 commands.add_command("forge", "Let Forge build this factory. Optional argument: JSON configuration.", function(c)
   storage.arg = c.parameter or "{}"
+end)
+
+script.on_event(defines.events.on_rocket_launched, function(e)
+  local st = storage.F
+  if st and not st.miles.rocket then st.miles.rocket = game.tick - st.t0; log_line{event = "milestone", name = "rocket"} end
 end)

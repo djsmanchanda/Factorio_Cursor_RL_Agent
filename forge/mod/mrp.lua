@@ -163,7 +163,7 @@ function M.refresh(st)
       -- a line at its cap stops asking but keeps its buffer: shipping it out and back would waste robots
       local run = (st.stock_seen and st.stock_seen[c.item] or 0) < (st.cfg.cap[c.item] or 200) + min(600, st.short and st.short[c.item] or 0)
       -- while the factory is still being funded, packs wait: circuits compound faster as machines
-      if st.growing and st.cfg.defer[c.item] then run = false end
+      if (st.growing or st.miles.mp4 or st.cfg.rocket_only) and st.cfg.defer[c.item] then run = false end
       full = full or {}
       paused = paused or {}
       for name, amt in pairs(c.i) do
