@@ -53,6 +53,13 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
   for _, s in pairs(starts) do
     if ok(s[1], s[2]) then push(h(s[1], s[2]), {x = s[1], y = s[2], d = s[3], g = 0, tag = s.tag}) end
   end
+  -- a goal walled in on every side would make the search flood the map; and effort scales with distance
+  local open_side = false
+  for q = 1, 4 do if ok(gx + DX[q], gy + DY[q]) then open_side = true end end
+  local far = 0
+  for _, s in pairs(starts) do far = max(far, abs(s[1] - gx) + abs(s[2] - gy)); if s[1] == gx and s[2] == gy then open_side = true end end
+  if not open_side then F.why = "goal enclosed"; return nil end
+  local limit = 15000 + 250 * far
   local steps, near = 0, nil
   F.why = "no legal start"
   while n > 0 do
@@ -61,7 +68,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
     if not best[key] then
       best[key] = true
       steps = steps + 1
-      if steps > 400000 then F.why = "budget"; return nil end
+      if steps > limit then F.why = "budget"; return nil end
       if not near or h(c.x, c.y) < near then near = h(c.x, c.y); F.why = {steps = steps, x = c.x, y = c.y} end
       if c.x == gx and c.y == gy then
         local out, node = {ent("pipe", gx + 0.5, gy + 0.5)}, c
@@ -130,7 +137,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban)
     if not best[key] then
       best[key] = true
       steps = steps + 1
-      if steps > 300000 then return nil end
+      if steps > 20000 + 300 * (abs(sx - gx) + abs(sy - gy)) then return nil end
       if c.x == gx and c.y == gy and c.d ~= (gd + 1) % 4 + 1 then
         local out, node = {ent("transport-belt", gx + 0.5, gy + 0.5, DIR[gd])}, c
         while node do
