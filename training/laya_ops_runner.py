@@ -3699,7 +3699,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         stock = network_stock(facts)
         economics = economics_observation(economics, facts.get("networks"))
         if settings.ops_duplicate_cells_last:
-            session.queue_duplicate_cells(economics.get("cells"))
+            session.queue_duplicate_cells(economics.get("cells"), economics.get("loans"),
+                                          (facts.get("production") or {}).get("passive-provider-chest"))
         economics["capacity"] = mall_capacity(economics, results)
         from orchestrator.operation_observation import assembler_utilization
         economics["utilization"] = assembler_utilization(facts, economics)

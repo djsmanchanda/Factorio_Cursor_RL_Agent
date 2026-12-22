@@ -93,22 +93,20 @@ def test_other_work_holds_a_chest_before_a_complete_duplicate_bill(scarce):
     assert _holders(ledger, stock) == {PLASTIC, GROWTH}
 
 
-def test_second_cells_leave_chests_for_smelters_that_have_not_asked_yet(scarce):
-    """69 of 90 runs had already spent a chest on a second cell when a smelter first ran short."""
+def test_second_cells_get_no_kit_chest_until_the_base_makes_one(scarce):
+    """82 of 90 runs spent kit chests on second cells, before any smelter had asked for one."""
     ledger, stock = scarce
     for project in (GROWTH, DRILL):
         ledger.projects[project] = replace(ledger.projects[project], state="completed", reserved={})
     ledger.standing_items = frozenset({"copper-cable", "electronic-circuit"})
-    stock[CHEST] = 5
-    ledger.outlets_to_come = 4
-    assert ledger.shortage_targets(CABLE, stock) == {CHEST: 3 + 4}
+    ledger.kit_chests_only = True
+    stock[CHEST] = 9
+    assert ledger.shortage_targets(CABLE, stock) == {CHEST: 10}
     assert _holders(ledger, stock) == {PLASTIC}
     assert ledger.preview_allocatable_stock(stock, claimant=CABLE)[CHEST] == 0
-    # Only second cells are held back, and one is funded as each spare chest appears.
-    assert ledger.preview_allocatable_stock(stock, claimant="modular_iron-plate_refinery")[CHEST] == 4
-    stock[CHEST] = 6
-    assert _holders(ledger, stock) == {PLASTIC, CABLE}
-    ledger.standing_items = frozenset()
+    # Only second cells are held back.
+    assert ledger.preview_allocatable_stock(stock, claimant="modular_iron-plate_refinery")[CHEST] == 8
+    ledger.kit_chests_only = False
     assert _holders(ledger, stock) == {PLASTIC, CABLE, CIRCUIT}
 
 
@@ -140,23 +138,26 @@ def test_only_an_untouched_duplicate_gives_way(scarce, case):
     assert CABLE in _holders(ledger, stock)
 
 
-def test_session_reads_standing_cells_and_ignores_loans(scarce, monkeypatch):
+def test_session_counts_lent_cells_and_waits_for_the_first_made_chest(scarce, monkeypatch):
     ledger, _ = scarce
     monkeypatch.setattr(ab, "_MATERIAL_RESERVATION_LEDGER", ledger)
     log = []
     session = DeterministicSession.__new__(DeterministicSession)
     session.emit = log.append
-    cells = [{"recipe": "copper-cable", "standing": True, "loaned": False},
-             {"recipe": "electronic-circuit", "standing": True, "loaned": True},
-             {"recipe": "electric-mining-drill", "standing": False, "loaned": False}]
-    session.queue_duplicate_cells(cells)
-    session.queue_duplicate_cells(cells)
-    assert ledger.standing_items == {"copper-cable"}
-    # Copper growth is already a project here, so four of the five smelter outlets are still to come.
-    assert ledger.outlets_to_come == 4
-    assert log == [f"  DUPLICATE CELLS LAST (ops_duplicate_cells_last): {CABLE}; 4 chest(s) kept for smelters"]
-    session.queue_duplicate_cells(None)
-    assert not ledger.standing_items and ": none; 4" in log[-1]
+    # Smoke 206211, decision 49: the cable cell runs beside a neighbour lent to make pipes, and the pair
+    # is marked loaned. The circuit cell itself is lent out. The drill order is a first cell.
+    cells = [{"recipe": "copper-cable", "standing": True, "loaned": True},
+             {"recipe": "pipe", "standing": False, "loaned": True}]
+    loans = [{"lender": "electronic-circuit", "making": "pipe"}]
+    for _ in range(2):
+        session.queue_duplicate_cells(cells, loans, 15)
+    assert ledger.standing_items == {"copper-cable", "electronic-circuit"} and ledger.kit_chests_only
+    assert log == [f"  DUPLICATE CELLS LAST (ops_duplicate_cells_last): {CABLE}, {CIRCUIT}; "
+                   "no chests until the base makes one"]
+    session.queue_duplicate_cells(cells, loans, 16)
+    assert not ledger.kit_chests_only and log[-1].endswith("; behind all other work")
+    session.queue_duplicate_cells(None, None, None)
+    assert not ledger.standing_items and ": none" in log[-1]
 
 
 # --- 2. One waiting input does not stop the others ----------------------------------------------
