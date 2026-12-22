@@ -68,8 +68,8 @@ def mutate(g, rng, heat=1.0):
             else: v = g[k] + rng.gauss(0, 0.12) * (hi - lo)
             v = max(lo, min(hi, v)); g[k] = round(v) if integer else round(v, 3)
         elif r < 0.9:
-            k = rng.choice(["iron", "copper", "steel", "circuit", "advanced", "gear", "plastic", "refinery", "lab", "blue", "purple", "module", "stone", "brick"])
-            g["boost"][k] = round(max(0.5, min(2.5, g["boost"].get(k, 1) * rng.choice([0.85, 1.15, 1.3]))), 2)
+            k = rng.choice(["iron", "copper", "steel", "steel", "circuit", "advanced", "gear", "plastic", "refinery", "jack", "lab", "blue", "purple", "module", "stone", "brick", "coal", "furnace"])
+            g["boost"][k] = round(max(0.3, min(3.0, g["boost"].get(k, 1) * rng.choice([0.7, 0.85, 1.15, 1.35]))), 2)
         elif r < 0.96:
             g["ladder"] = sorted(round(max(0.03, min(1.0, x * rng.uniform(0.75, 1.35))), 3) for x in g["ladder"])
         else:
@@ -103,6 +103,19 @@ def cost(r, ticks):
         return min(5.9e6, last["tick"] + (1 - res) / rate)
     n = sum(1 for k in ("steel", "plastic", "advanced", "red", "green", "blue", "purple") if k in m)
     return 9e6 - 4e5 * n - min(3.9e5, last["made"]["advanced-circuit"] * 100)
+
+
+def survivors(pop, size, niche=5):
+    """Best first, no duplicates, and at most `niche` of one site layout, so one local optimum cannot take over."""
+    out, seen, count = [], set(), {}
+    for x in sorted(pop, key=lambda y: y["cost"]):
+        g = x["g"]
+        key, site = (round(x["cost"]), json.dumps(g["order"])), (g["px"], g["py"], g["band_halves"])
+        if key in seen or count.get(site, 0) >= niche: continue
+        seen.add(key); count[site] = count.get(site, 0) + 1
+        out.append(x)
+        if len(out) == size: break
+    return out
 
 
 def evaluate(name, g, ticks, mod_dir):
@@ -160,7 +173,7 @@ def main():
                 try: x = f.result()
                 except Exception as err: print('worker failed:', err, flush=True); spawn(); continue
                 log.write(json.dumps(x) + "\n"); log.flush()
-                pop.append(x); pop.sort(key=lambda y: y["cost"]); del pop[a.pop:]
+                pop = survivors(pop + [x], a.pop)
                 if x["cost"] < best:
                     best = x["cost"]
                     (root / "best.json").write_text(json.dumps(x, indent=1))
