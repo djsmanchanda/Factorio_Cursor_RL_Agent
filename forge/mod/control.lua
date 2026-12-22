@@ -7,6 +7,7 @@ local MRP = require("mrp")
 local F = require("fluids")
 local B = require("band")
 local Rocket = require("rocket")
+local Continuous = require("continuous")
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local ent = L.ent
 
@@ -107,6 +108,7 @@ end
 local MODULE_WORTH = {purple = 8, blue = 7, green = 4, red = 3, advanced = 6, circuit = 5, module = 2}
 local function finish(st, u)
   u.done = game.tick
+  if st.cfg.continuous then st.completed_units = (st.completed_units or 0) + 1 end
   st.built[u.kind] = (st.built[u.kind] or 0) + 1
   if u.kind == "frame" then (st.frames[u.key] or st.posts[u.key]).active = true end
   if u.craft then
@@ -133,7 +135,7 @@ local function finish(st, u)
     end
     if u.lab then
       p.labs = (p.labs or 0) + 1
-      if not force().current_research then force().add_research(st.cfg.research) end
+      if not st.cfg.continuous and not force().current_research then force().add_research(st.cfg.research) end
     elseif u.pairkind then
       -- feeder first, consumer second; inputs are per finished consumer craft
       m.set_recipe(u.feeder)
@@ -1308,7 +1310,9 @@ local function direct(st)
     end
     if room <= 0 then return end
   end
-  if st.miles.mp4 or st.cfg.rocket_only then
+  -- Once labs are working, rocket infrastructure can compete for construction slots.
+  local works_ready = st.cfg.continuous and st.miles.research
+  if works_ready or st.miles.mp4 or st.cfg.rocket_only then
     for _, o in ipairs(st.cfg.rocket_order) do
       while (st.planned[o[1]] or 0) < o[2] and room > 0 and not st.nosite[o[1]] do
         local before = #st.queue
@@ -1317,7 +1321,7 @@ local function direct(st)
       end
       if room <= 0 then return end
     end
-    return
+    if not st.cfg.continuous then return end
   end
   climb(st, room)
 end
@@ -1352,6 +1356,7 @@ local function plan(st)
   if not net then return end
   milestones(st)
   Rocket.tick(st, K)
+  if st.cfg.continuous then Continuous.tick(st, force(), game.tick - st.t0, log_line) end
   if game.tick % 1800 < st.cfg.plan_every then retire_mines(st) end
   track(st)
   MRP.refresh(st)
@@ -1426,7 +1431,7 @@ local function report(st)
   end
   local stock = {}
   for _, n in pairs{"iron-plate", "copper-plate", "steel-plate", "stone-brick", "electronic-circuit", "electric-mining-drill", "inserter", "electric-furnace", "iron-gear-wheel"} do stock[n] = (st.stock_seen or {})[n] end
-  local tech = force().technologies[st.cfg.research]
+  local tech = (st.cfg.continuous and force().current_research) or force().technologies[st.cfg.research]
   -- measured network flow over the last minute, MW
   local flow = {}
   local pole = nauvis().find_entities_filtered{name = "substation", force = "player", limit = 1}[1]
@@ -1441,7 +1446,7 @@ local function report(st)
       flow[side] = t
     end
   end
-  log_line{event = "report", retired = st.retired, rung = st.rung, flow = flow, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
+  log_line{event = "report", retired = st.retired, rung = st.rung, flow = flow, technology = st.cfg.continuous and tech.name or nil, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
     short = st.short, waiting = st.why, held = st.held, load = st.live_mw, supply = generation(st), robots = net and {net.all_construction_robots, net.all_logistic_robots}, stuck = st.stuck, ghosted = st.ghosted, power = st.eei.valid and st.eei.energy / 5e8,
     bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end
@@ -1662,7 +1667,18 @@ commands.add_command("forge", "Let Forge build this factory. Optional argument: 
   storage.arg = c.parameter or "{}"
 end)
 
+script.on_event(defines.events.on_research_finished, function(e)
+  local st = storage.F
+  if st and st.cfg.continuous and e.research.force == force() then
+    log_line{event = "research_finished", name = e.research.name, level = e.research.level - (e.research.researched and 0 or 1)}
+  end
+end)
+
 script.on_event(defines.events.on_rocket_launched, function(e)
   local st = storage.F
+  if st and st.cfg.continuous then
+    st.launches = (st.launches or 0) + 1
+    log_line{event = "rocket_launched", count = st.launches}
+  end
   if st and not st.miles.rocket then st.miles.rocket = game.tick - st.t0; log_line{event = "milestone", name = "rocket"} end
 end)

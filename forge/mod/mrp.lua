@@ -3,6 +3,7 @@
 -- Every pass explodes the bill of all funded units through live stock and work in progress, in queue
 -- order, then hands idle crafters the first item whose ingredients exist. No fixed mall slots: any
 -- machine makes whatever is short, so one missing part can never wait behind an unrelated recipe.
+local Continuous = require("continuous")
 local M = {}
 local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
 
@@ -163,7 +164,9 @@ function M.refresh(st)
       -- a line at its cap stops asking but keeps its buffer: shipping it out and back would waste robots
       local run = (st.short and st.short[c.item] or 0) > 0 or (st.stock_seen and st.stock_seen[c.item] or 0) < (st.cfg.cap[c.item] or 200)
       -- while the factory is still being funded, packs wait: circuits compound faster as machines
-      if (st.growing or st.miles.mp4 or st.cfg.rocket_only) and st.cfg.defer[c.item] then run = false end
+      local defer = st.growing or (st.miles.mp4 and not st.cfg.continuous) or st.cfg.rocket_only
+      if defer and st.cfg.defer[c.item] then run = false end
+      if st.policy and Continuous.pause(st, c.item, game.tick - st.t0) then run = false end
       full = full or {}
       paused = paused or {}
       for name, amt in pairs(c.i) do
