@@ -66,8 +66,6 @@ from tools.rcon_client import RconClient, RconError
 
 SURFACE, FORCE = "nauvis", "player"
 PROFILE = "reduced-v1"  # no seed stock: every construction item is produced in the world
-_SMELTER_OUTLETS = (*(f"modular_{recipe}_refinery" for recipe in ("iron-plate", "copper-plate", "stone-brick")),
-                    *(f"prepare_{recipe}_refinery_growth" for recipe in ("iron-plate", "copper-plate")))
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _OIL_TX_SCHEMA_PATH = _REPO_ROOT / "schemas" / "oil_transaction.schema.json"
@@ -1443,21 +1441,28 @@ class DeterministicSession:
             transactions["opening_oil"] = {"error": f"{type(error).__name__}: {error}"[:200]}
         return transactions
 
-    def queue_duplicate_cells(self, cells: Sequence[Mapping] | None) -> None:
-        """ops_duplicate_cells_last: tell the ledger which items already have a mall cell of their own."""
+    def queue_duplicate_cells(
+        self, cells: Sequence[Mapping] | None, loans: Sequence[Mapping] | None, chests_made: int | None,
+    ) -> None:
+        """ops_duplicate_cells_last: tell the ledger which items have a mall cell, and whether chests are made yet.
+
+        A cell keeps its item while it is lent out for a batch. That is when a second one gets ordered.
+        ``chests_made`` is the lifetime count, which includes the starter kit, so the first reading is the
+        baseline. A failed survey proves nothing and leaves the ordinary order.
+        """
         ledger = ab._MATERIAL_RESERVATION_LEDGER
         if ledger is None:
             return
-        # A failed survey proves nothing, so allocation keeps its ordinary order.
-        ledger.standing_items = frozenset(
-            cell["recipe"] for cell in cells or () if cell.get("standing") and not cell.get("loaned"))
-        # Each smelter needs one more provider chest to replace its starter, and iron and copper one to grow.
-        ledger.outlets_to_come = sum(name not in ledger.projects for name in _SMELTER_OUTLETS)
+        ledger.standing_items = frozenset() if cells is None else frozenset(
+            [cell["recipe"] for cell in cells if cell.get("standing")] + [loan["lender"] for loan in loans or ()])
+        if chests_made is not None:
+            self._kit_chests = getattr(self, "_kit_chests", chests_made)
+            ledger.kit_chests_only = chests_made <= self._kit_chests
         queued = tuple(sorted(p.project_id for p in ledger.projects.values() if ledger.is_duplicate_cell(p)))
-        if queued != getattr(self, "_queued_duplicates", ()):
+        if (queued, ledger.kit_chests_only) != getattr(self, "_queued_duplicates", ((), False)):
             self.emit("  DUPLICATE CELLS LAST (ops_duplicate_cells_last): " + (", ".join(queued) or "none")
-                      + f"; {ledger.outlets_to_come} chest(s) kept for smelters")
-            self._queued_duplicates = queued
+                      + ("; no chests until the base makes one" if ledger.kit_chests_only else "; behind all other work"))
+            self._queued_duplicates = queued, ledger.kit_chests_only
 
     def _active_projects(self) -> dict | None:
         ledger = ab._MATERIAL_RESERVATION_LEDGER
