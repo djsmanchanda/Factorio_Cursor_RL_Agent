@@ -17,6 +17,7 @@ from planners.recipe_data import LINE_RECIPES
 
 _ACTIVE_STATES = frozenset({"planned", "supply_wait", "ready"})
 _VALID_STATES = _ACTIVE_STATES | {"constructing", "completed", "failed"}
+_CHEST = "passive-provider-chest"
 
 
 class MaterialReservationError(RuntimeError):
@@ -319,6 +320,8 @@ class MaterialReservationLedger:
         self.dependency_claimants: tuple[str, ...] = ()
         # Items with a standing mall cell that is not on loan. Observed each decision, never saved.
         self.standing_items: frozenset[str] = frozenset()
+        # Provider chests kept from second cells for smelter outlets that have no project yet.
+        self.outlets_to_come = 0
         self._load()
 
     def _load(self) -> None:
@@ -527,9 +530,6 @@ class MaterialReservationLedger:
             # Committed construction above keeps its scalar order; every waiting claim below
             # funds upstream producers before the projects consuming their output.
             active = dependency_order(active)
-        # ops_duplicate_cells_last: a second cell nobody has started can wait. In 54 of 90 science
-        # runs one held the chest that smelter growth needed, for up to 350,000 ticks.
-        active.sort(key=self.is_duplicate_cell)
         # Fund required claimants and complete producers that can replenish a
         # held item. Other complete bills draw only the unheld finite pool.
         for project in active:
@@ -555,18 +555,30 @@ class MaterialReservationLedger:
                 claimed.update(allocations.get(project.project_id, {}))
         for item, count in self.dependency_budget.items():
             pool[item] = max(0, pool.get(item, 0) - max(0, count - claimed.get(item, 0)))
-        for project in active:
-            if project.project_id not in allocations and all(
-                pool.get(item, 0) >= count for item, count in project.required.items()
-            ):
-                allocations[project.project_id] = self._take(project, pool)
-        for project in active:
-            allocation = allocations.setdefault(project.project_id, {})
-            for item, required in project.required.items():
-                count = min(max(0, required - allocation.get(item, 0)), pool.get(item, 0))
-                if count:
-                    allocation[item] = allocation.get(item, 0) + count
-                    pool[item] -= count
+
+        def fund(projects: Sequence[MaterialProject]) -> None:
+            for project in projects:
+                if project.project_id not in allocations and all(
+                    pool.get(item, 0) >= count for item, count in project.required.items()
+                ):
+                    allocations[project.project_id] = self._take(project, pool)
+            for project in projects:
+                allocation = allocations.setdefault(project.project_id, {})
+                for item, required in project.required.items():
+                    count = min(max(0, required - allocation.get(item, 0)), pool.get(item, 0))
+                    if count:
+                        allocation[item] = allocation.get(item, 0) + count
+                        pool[item] -= count
+
+        # ops_duplicate_cells_last: a second cell nobody has started waits behind all other work. In 90
+        # of 90 science runs smelters ran out of chests. 69 had already spent one on a second cell, and
+        # in 54 an unbuilt second cell held the chest a smelter needed. Empty unless the lever is on.
+        queued = [project for project in active if self.is_duplicate_cell(project)]
+        waiting = {project.project_id for project in queued}
+        fund([project for project in active if project.project_id not in waiting])
+        if queued:
+            pool[_CHEST] = max(0, pool.get(_CHEST, 0) - self.outlets_to_come)
+            fund(queued)
         updated: dict[str, MaterialProject] = {}
         for project in ordered:
             if not self._active(project):
@@ -802,6 +814,8 @@ class MaterialReservationLedger:
                 remainder = max(0, count - declared_by_claimants.get(item, 0))
                 if remainder:
                     undeclared_budget[item] = remainder
+        if self.is_duplicate_cell(project):
+            undeclared_budget[_CHEST] += self.outlets_to_come
         return {
             item: targets[item] + undeclared_budget.get(item, 0)
             for item, required in project.required.items()
@@ -906,6 +920,8 @@ class MaterialReservationLedger:
                     claimed.update(project.reserved)
             for item, count in self.dependency_budget.items():
                 reserved[item] += max(0, count - claimed.get(item, 0))
+        if any(self.is_duplicate_cell(self.projects[key]) for key in allowed if key in self.projects):
+            reserved[_CHEST] += self.outlets_to_come
         return {
             item: max(0, int(count) - reserved.get(item, 0))
             for item, count in stock.items()
