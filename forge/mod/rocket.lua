@@ -174,7 +174,7 @@ local function attempt(st, K, skip_works, skip_plant, sited)
           if not own then clean = false end
         end
       end
-      local p = clean and F.route(st, {{from[1], from[2], heading}}, ends[t][1], ends[t][2])
+      local p = clean and F.route(st, heading and {{from[1], from[2], heading}} or from.starts, ends[t][1], ends[t][2])
       if p then
         K.claim(st, p); routes[#routes + 1] = p
         for _, e in ipairs(p) do if e.n == "pipe" then table.insert(nets[net], e) end end
@@ -213,11 +213,17 @@ local function attempt(st, K, skip_works, skip_plant, sited)
   -- the plastic plants change over to this gas; the basic refineries can then go (see R.changeover)
   nets.plastic = {}
   for _, e in pairs(st.oil.gas) do nets.plastic[#nets.plastic + 1] = e end
-  local linked = join("plastic-gas", "plastic", {px + 15, LINE.gas - 1}, 1) or join("plastic-gas", "plastic", {px - 1, LINE.gas}, 4)
+  -- start beside plain pipes of the new gas line only: an underground end does not connect sideways
+  local from = {px + 7, LINE.gas, starts = {}}
+  for x = 0, 14 do
+    from.starts[#from.starts + 1] = {px + x, LINE.gas - 1, 1}
+  end
+  from.starts[#from.starts + 1] = {px - 1, LINE.gas, 4}
+  local linked = join("plastic-gas", "plastic", from)
   for _, p in ipairs(routes) do K.lay_pipes(st, p, "works") end
   K.claim_rect(st, works.hx, works.oy, 18, 45)
   for _, u in ipairs(units) do K.add_unit(st, u) end
-  st.rocket = {works = works, linked = linked}
+  st.rocket = {works = works, linked = linked, gas_new = {px + 0.5, LINE.gas + 0.5}, gas_old = {st.oil.gas[1].x, st.oil.gas[1].y}}
   return true, works, plant
 end
 
@@ -262,6 +268,12 @@ function R.changeover(st, K)
     end
   end
   if total == 0 or running < total then return end
+  -- proof, not assumption: both gas lines must be one fluid segment before anything is taken away
+  local a, b = game.surfaces.nauvis.find_entity("pipe", r.gas_new), game.surfaces.nauvis.find_entity("pipe", r.gas_old)
+  if not a or not b or a.get_fluid_segment_id(1) ~= b.get_fluid_segment_id(1) then
+    if not r.warned then r.warned = true; K.log{event = "changeover_waiting", reason = "gas lines not joined"} end
+    return
+  end
   -- a basic refinery has a single product, so the few that stay keep gas flowing even when nobody wants heavy or light
   local keep = min(#basic, st.cfg.keep_basic)
   for i = keep + 1, #basic do basic[i].order_deconstruction(basic[i].force) end

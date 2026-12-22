@@ -95,6 +95,18 @@ The director reads the whole network twice a second, so wires earn their place o
 
 Circuits do not lift the science rate. That limit is 50 robots, and only belts take load off them.
 
+### Changeover to advanced oil
+
+Basic refineries make gas only, and their shared pipe cannot carry three products. When the space stage first needs
+light or heavy oil, three advanced refineries are built with a line per product and joined to the plastic plants'
+gas. Robots then remove the basic ones, but only after both gas lines are confirmed to be one fluid segment.
+`keep_basic` (default 1) stay as a backstop: an earlier build that had not really joined the lines killed the world
+that kept none, while the world that kept one carried on.
+
+By tick 1.8 million plastic made was 40,844, 39,702 and 38,674 with 0, 1 and 4 basic refineries kept, one run each:
+no real difference. The first rocket of the default run moves from tick 1,070,842 to 1,092,262, the price of building
+the block.
+
 ### Continuous worlds trade science against rockets
 
 One world per row, to tick 3.3 million. With the gates off, science keeps all 50 robots busy and the silo's concrete
@@ -111,7 +123,7 @@ never arrives. The gated worlds launched because science slowed, not because the
 ## Default policy
 
 [policy.lua](mod/policy.lua) holds the evolved settings for this start save: MP4 at tick 672,750 and a rocket at
-1,070,842 with no arguments. It applies only when the map seed matches. Any other map uses config.lua and chooses
+1,092,262 with no arguments. It applies only when the map seed matches. Any other map uses config.lua and chooses
 its own sites. Runs and arms are in
 [verified_runs_20261222.json](../docs/overhaul/evidence/verified_runs_20261222.json).
 
