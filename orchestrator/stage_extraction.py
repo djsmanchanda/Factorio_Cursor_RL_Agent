@@ -295,6 +295,27 @@ def existing_mine_service_geometry(
     )[0]
     return origin, area, substation, drills
 
+def planned_mine_service_geometry(
+    plan: dict, output: Point,
+) -> tuple[Point, tuple[Point, Point], Point, list[Point]]:
+    """Read a new paired mine's service geometry from the plan that builds it.
+
+    ``existing_mine_service_geometry`` rebuilds positions from a west-side legacy outlet. For a new
+    belt-ended mine that named no real drill, so its power was never checked (supply 206162).
+    """
+    placed: dict[str, list[Point]] = {}
+    for phase in plan["phases"]:
+        for action in phase["actions"]:
+            position = action["position"]
+            placed.setdefault(action["entity"], []).append((position["x"], position["y"]))
+    drills = sorted(placed["electric-mining-drill"])
+    xs, ys = zip(*drills)
+    belt_y = (min(ys) + max(ys)) / 2
+    left, right = min(*xs, output[0]), max(*xs, output[0])
+    return ((min(xs) - 1.5, belt_y - 0.5), ((left - 15, belt_y - 15), (right + 15, belt_y + 15)),
+            min(placed["substation"]), drills)
+
+
 def adjacent_mining_positions(
     output: Point, drill_count: int, expansion_step: int = -1,
     *, first_column_x: float | None = None,

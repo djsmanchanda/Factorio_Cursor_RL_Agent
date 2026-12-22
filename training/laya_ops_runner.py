@@ -46,7 +46,8 @@ from orchestrator.laya_knowledge import load_guideline_context
 from training.laya_clean_runner import (ROOT, Settings, _append, _goal_gap, _status_line, _training_record,
                                         _write_status, rolling_measurement)
 from training.laya_factory_status import (LOCAL_SUPPLY_ITEMS, STATUS_BUCKETS, apply_measured_delivery,
-                                          compact_status, compile_status, grid_pressure, local_production, physical_supply)
+                                          compact_status, compile_status, grid_pressure, local_production, physical_supply,
+                                          steady_deficit)
 from training.laya_bridge_continuation import bridge_arm_targets, bridge_waits, stranded_bridges
 from training.laya_mall_slots import FLUIDS, RAW, craftable, obtainable
 from training.laya_mission import PHASES, current_phase
@@ -2066,7 +2067,11 @@ def add_power_options(menu: dict, board: Mapping, local: Mapping, results: list[
                   and (grid.get("requested_load_w") or 0) > 0
                   and satisfaction is not None and 0 <= satisfaction < 1):
                 if "brownout" in grid and not grid["brownout"].get("sustained"):
-                    continue
+                    if not (grid.get("steady_deficit") or {}).get("sustained"):
+                        continue
+                operation = "bootstrap_steam"
+            elif grid.get("has_generation") is True and (grid.get("steady_deficit") or {}).get("sustained"):
+                # The operation measures a minute of load itself and refuses without a real deficit.
                 operation = "bootstrap_steam"
             else:
                 continue
@@ -3138,6 +3143,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.balanced_plate_outlet_enabled = settings.ops_balanced_plate_outlet
     session.compact_science_rows_enabled = settings.ops_compact_science_rows
     session.science_mall_overflow_enabled = settings.ops_science_mall_overflow
+    session.science_commissioning_enabled = settings.ops_science_commissioning
     session.trunk_science_draw_enabled = settings.ops_trunk_science_draw
     session.power_bridge_tail_restock_enabled = settings.ops_power_bridge_tail_restock
     session.ppc_ladder_reserve_enabled = settings.ops_ppc_ladder_reserve
@@ -3293,6 +3299,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             (f"science_row_headroom_percent={settings.science_row_headroom_percent}",
              settings.science_row_headroom_percent is not None),
             ("ops_science_mall_overflow", settings.ops_science_mall_overflow),
+            ("ops_science_commissioning", settings.ops_science_commissioning),
             ("ops_trunk_science_draw", settings.ops_trunk_science_draw),
             ("ops_power_bridge_tail_restock", settings.ops_power_bridge_tail_restock),
             ("ops_ppc_ladder_reserve", settings.ops_ppc_ladder_reserve),
@@ -3449,6 +3456,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     previous_local_production = None
     previous_districts = {}
     pressure = recovery.get("grid_pressure", {}) if recovery else {}
+    deficit = recovery.get("steady_deficit", {}) if recovery else {}
     shared_demand_samples = []
     index = -1
     elapsed_before = recovery_wall_seconds
@@ -3505,6 +3513,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                       "checkpoint_tick": tick, "extra_recipes": tuple(adapter.extra_recipes)}
         if settings.ops_sustained_grid_deficit:
             controller["grid_pressure"] = pressure
+        if settings.ops_science_commissioning:
+            controller["steady_deficit"] = deficit
         if force_extend is True:
             controller["force_extend"] = True
         if settings.ops_shared_intermediate_lines:
@@ -3922,6 +3932,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             sample = production_survey(read_observation, surface, force, native_items,
                                        remote_power=settings.ops_remote_power_consumers,
                                        bridge_targets=tuple(pending_power), mall_cells=economics.get("cells"),
+                                       **({"steady_power": True} if settings.ops_science_commissioning else {}),
                                        **({"bridge_arms": tuple(arm_targets.values())} if arm_targets else {}))
             mall_trace = mall_inputs.diagnose(sample, economics.get("cells"), economics.get("loans"),
                                               previous=previous_local_production)
@@ -3953,6 +3964,10 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         if settings.ops_sustained_grid_deficit:
             pressure = grid_pressure(local, pressure)
             local["grids"] = {key: {**grid, "brownout": pressure.get(key, {"sustained": False})}
+                              for key, grid in (local.get("grids") or {}).items()}
+        if settings.ops_science_commissioning:
+            deficit = steady_deficit(local, deficit)
+            local["grids"] = {key: {**grid, "steady_deficit": deficit.get(key, {"sustained": False})}
                               for key, grid in (local.get("grids") or {}).items()}
         add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
         # The survey's recipe scope includes suppliers named by the completed menu.

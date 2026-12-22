@@ -11,6 +11,7 @@ import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Callable
 from orchestrator.bootstrap_district import BootstrapDistrictLedger, BootstrapDistrictState, BootstrapLifecycleError
@@ -1548,6 +1549,64 @@ def _corridor_preference(placements: list[tuple[str, Point]]) -> tuple:
     return len(placements), land, placements
 
 
+def _release_cliff_blocked_hops(client, surface, force, pending, emit) -> bool:
+    """ops_science_commissioning: withdraw our own bridge ghosts that sit on a cliff.
+
+    Bots can never revive them, yet the bridge waited on one such pole until four supply runs
+    ended. Only act once nothing else in the plan is still building, both native checks agree,
+    and the next survey will route around the tile. Anything less keeps the ordinary wait.
+    """
+    config = active_session_config()
+    if not (config and getattr(config, "science_commissioning", False)):
+        return False
+    try:
+        blocked = [
+            (record["entity"], tuple(record["position"]))
+            for record in _construction_ghost_diagnostics(client, surface, force, pending)
+            if record.get("reason") == "placement_blocked" and record.get("can_revive") is False
+            and any("cliff" in str(name).partition("@")[0] for name in record.get("overlap_entities") or ())
+        ]
+        if not blocked or set(blocked) != set(pending):
+            return False
+        xs, ys = zip(*(position for _, position in blocked), strict=True)
+        cliffs = live_base.cliff_tiles(
+            client, surface, (min(xs) - 4, min(ys) - 4), (max(xs) + 4, max(ys) + 4))
+        if not all(footprint_tile_indices(position, int(POLE_SPECS[name]["size"])) & cliffs
+                   for name, position in blocked):
+            return False
+        cleared = [live_base.remove_ghost_at(client, surface, force, name, position).cleared
+                   for name, position in blocked]
+    except (RuntimeError, OSError, ValueError, KeyError):
+        return False
+    if not all(cleared):
+        return False
+    emit("  POWER BRIDGE REROUTE (ops_science_commissioning): cliff blocks "
+         + ", ".join(f"{name}@{position}" for name, position in blocked) + "; planning another route")
+    return True
+
+
+_COVERING_BRIDGE_GAP: ContextVar[bool] = ContextVar("covering_bridge_gap", default=False)
+
+
+def _cover_bridge_gap(client, bridge, surface, force, error, emit, reserved_tiles) -> None:
+    """ops_science_commissioning: reach a bridge pole that stands between two ports' service.
+
+    No bot can build it, so the same bridge was refused 27 times (sizing 206167). Ask the normal
+    coverage planner for a port. Its own power hookup must not start another gap.
+    """
+    config = active_session_config()
+    target = error.details.get("target")
+    if (not (config and getattr(config, "science_commissioning", False)) or error.code != "construction_coverage_required"
+            or not target or _COVERING_BRIDGE_GAP.get()):
+        return
+    token = _COVERING_BRIDGE_GAP.set(True)
+    try:
+        emit(f"  POWER BRIDGE GAP (ops_science_commissioning): extending construction service to {tuple(target)}")
+        extend_roboport_coverage(client, bridge, surface, force, tuple(target), emit, reserved_tiles=reserved_tiles)
+    finally:
+        _COVERING_BRIDGE_GAP.reset(token)
+
+
 def _resume_power_bridge(client, invocations, surface, force, target, emit):
     """Read the previous bridge before its own ghosts can affect a new route."""
     plan = invocations.acknowledged_power_bridge_wait(surface, force, target)
@@ -1562,6 +1621,8 @@ def _resume_power_bridge(client, invocations, surface, force, target, emit):
     states = live_base.construction_entity_states(client, surface, force, placements)
     pending = [placement for placement, state in states.items() if state == 'pending']
     if pending:
+        if _release_cliff_blocked_hops(client, surface, force, pending, emit):
+            return False, None
         _await_bot_built_infrastructure(
             client, surface, force, pending, emit, owner='power_bridge',
             submitted_hash=plan_sha256(plan), yield_while_pending=True,
@@ -1875,7 +1936,11 @@ def extend_power(
     if powered_anchor is not None and selected_network is None:
         return _power_extension_result(False, False, detailed=detailed)
     if resumable and _powered_anchor is None and not _retried:
-        ready, frontier = _resume_power_bridge(client, invocations, surface, force, near_position, emit)
+        try:
+            ready, frontier = _resume_power_bridge(client, invocations, surface, force, near_position, emit)
+        except StuckError as error:
+            _cover_bridge_gap(client, bridge, surface, force, error, emit, reserved_tiles)
+            raise
         if selected_network is not None:
             ready = ready and live_base.pole_network_id(client, surface, near_position) == selected_network
             if frontier is not None and live_base.pole_network_id(client, surface, frontier[0]) != selected_network:
@@ -2010,6 +2075,15 @@ def extend_power(
             blocked |= reserved_trunk_tiles(bridge, surface, force)
         except ValueError as error:
             emit(f"  TRUNK RESERVATION UNREADABLE (ops_trunk_head_pole_clear_or_reserve): {error}")
+    if config and getattr(config, "science_commissioning", False) and hasattr(client, "command"):
+        # Occupancy uses bounding boxes, which miss part of a turned cliff.
+        blocked |= live_base.cliff_tiles(
+            client, surface,
+            (min(target_position[0], near_position[0]) - margin,
+             min(target_position[1], near_position[1]) - margin),
+            (max(target_position[0], near_position[0]) + margin,
+             max(target_position[1], near_position[1]) + margin),
+        )
     if construction_reach is not None:
         # Bots must be able to build this bridge before the new port can help.
         # W7 s206152 needed an unrelated port to reach its first relay.

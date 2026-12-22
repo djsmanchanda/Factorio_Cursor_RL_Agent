@@ -7,6 +7,7 @@ import math
 from collections.abc import Sequence
 
 from orchestrator import live_base
+from orchestrator.session_config import active_session_config
 from orchestrator.stage_services import (
     StuckError,
     _DEFAULT_BELT,
@@ -17,6 +18,25 @@ from orchestrator.stage_services import (
 from tools.rcon_client import RconClient
 
 Point = tuple[float, float]
+
+
+def _confirmed_square_service(client: RconClient, surface: str, force: str, origin: Point) -> bool:
+    """Whether a built, powered port natively serves a corner the circle check refuses.
+
+    Coverage planning already accepts these corners, so a circle here asked for coverage
+    that existed and never reached the power step (34 of 140 science runs, 2026-12-22).
+    Unreadable telemetry keeps the conservative circle.
+    """
+    config = active_session_config()
+    if not (config and getattr(config, "science_commissioning", False)):
+        return False
+    try:
+        ports = live_base.roboport_positions(client, surface, force)
+        return (any(service_distance(port, origin, square=True) <= _ROBOPORT_CONSTRUCTION_RADIUS for port in ports)
+                and origin in live_base.confirmed_construction_positions(client, surface, force, [origin]))
+    except live_base.TelemetryError:
+        return False
+
 
 def _side_sample_plate_output(
     plan: dict, origin: Point, machine_count: int,
@@ -151,13 +171,15 @@ def _diagnose_blockage(
     nearest = live_base.nearest_roboport(client, surface, force, origin)
     if nearest is None:
         return ("no roboport on this surface", "none")
-    if math.dist(nearest, origin) > _ROBOPORT_CONSTRUCTION_RADIUS:
+    corner = math.dist(nearest, origin) > _ROBOPORT_CONSTRUCTION_RADIUS
+    if corner and not _confirmed_square_service(client, surface, force, origin):
         return (
             f"site is {math.dist(nearest, origin):.0f} tiles from the nearest roboport "
             f"(construction radius {_ROBOPORT_CONSTRUCTION_RADIUS:.0f})",
             "coverage",
         )
-    if live_base.entity_status_name(client, surface, nearest) == "no_power":
+    # A confirmed corner names a powered port itself, which need not be the nearest one.
+    if not corner and live_base.entity_status_name(client, surface, nearest) == "no_power":
         return (f"covering roboport at {nearest} has no power", "roboport_power")
     if area is not None:
         ghosts = live_base.ghost_blockages(client, surface, force, area)
@@ -241,12 +263,13 @@ def _diagnose_blockage(
                     state="failed", details={"ghost": detail},
                 )
             if reason == "out_of_construction_range":
+                config = active_session_config()
                 covering = [
                     port for port in live_base.roboport_positions(
                         client, surface, force,
                     )
                     if service_distance(
-                        port, tuple(position), square=False,
+                        port, tuple(position), square=bool(config and getattr(config, "science_commissioning", False)),
                     ) <= _ROBOPORT_CONSTRUCTION_RADIUS
                 ]
                 if covering:

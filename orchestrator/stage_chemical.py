@@ -26,7 +26,7 @@ from orchestrator.extraction_transport import (
 from orchestrator.mine_retirement import retire_depleted_mines
 from orchestrator.stage_extraction import (
     candidate_mining_origins, choose_mining_origin, direct_mine_plan,
-    existing_mine_service_geometry,
+    existing_mine_service_geometry, planned_mine_service_geometry,
 )
 from orchestrator.stage_services import (
     StuckError, _diagnose_machines,
@@ -1087,9 +1087,13 @@ def ensure_coal_mine(
             client, bridge, surface, force, plan, emit, **coverage_reserve,
         ),
     )
-    service_origin, area, substation, drills = existing_mine_service_geometry(
-        output, count, shared_belt_y=output[1] + 2,
-    )
+    config = active_session_config()
+    if config and getattr(config, "science_commissioning", False):
+        service_origin, area, substation, drills = planned_mine_service_geometry(plan, output)
+    else:
+        service_origin, area, substation, drills = existing_mine_service_geometry(
+            output, count, shared_belt_y=output[1] + 2,
+        )
     # `direct_mine_plan` emits a continuous belt endpoint, not a chest. Passing
     # that belt tile to the logistic probe makes its nil logistic network look
     # like an orphaned chest and spends every remediation round waiting on a

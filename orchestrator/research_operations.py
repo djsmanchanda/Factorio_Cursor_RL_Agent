@@ -15,6 +15,7 @@ from orchestrator import live_base
 MAX_REPORT_AGE = 300
 OBSERVATION_VERSION = "research-observation-v1"
 LAB_SITE_RECOVERY_MAX_CANDIDATES = 8
+_NEAR_SOURCE_MAX_CANDIDATES = 16
 _LAB_SITE_RECOVERY_MAX_RADIUS = 48.0
 _LAB_SITE_RECOVERY_STEP = 8.0
 
@@ -597,6 +598,36 @@ def owned_lab_reservation_tiles(surface, force):
     return reserved
 
 
+def committed_lab_reservation_tiles(surface, force):
+    """The lab claim once a packet exists. An unbuilt default site can still move out of the way."""
+    from orchestrator import autonomous_builder as ab
+
+    ledger = ab._MATERIAL_RESERVATION_LEDGER
+    if ledger is None or (ledger.surface, ledger.force) != (surface, force):
+        return set()
+    try:
+        record = json.loads(ledger.path.with_suffix(".belt-research-labs.json").read_bytes())
+    except FileNotFoundError:
+        return set()
+    return owned_lab_reservation_tiles(surface, force) if record.get("packets") else set()
+
+
+def _near_source_siting_enabled() -> bool:
+    """ops_science_commissioning: site the first lab beside the packs it will burn."""
+    from orchestrator.session_config import active_session_config
+
+    config = active_session_config()
+    return bool(config and getattr(config, "science_commissioning", False))
+
+
+def _grid_route_distance(grid, sources):
+    from planners.research_labs import grid_pack_entrances
+
+    entrances = grid_pack_entrances(grid)
+    return sum(abs(entrances[pack][0] - port[0]) + abs(entrances[pack][1] - port[1])
+               for pack, port in sources.items())
+
+
 def _lab_site_recovery_enabled(session) -> bool:
     """Opt-in recovery lever read from active session config or session attribute."""
     from orchestrator.session_config import active_session_config
@@ -609,7 +640,7 @@ def _lab_site_recovery_enabled(session) -> bool:
 
 def _lab_grid_relocation_enabled(session) -> bool:
     """Enable uncommitted lab grid relocation without shifting bootstrap iron refinery placement."""
-    if _lab_site_recovery_enabled(session):
+    if _lab_site_recovery_enabled(session) or _near_source_siting_enabled():
         return True
     from orchestrator.session_config import active_session_config
 
@@ -708,11 +739,11 @@ def _grid_footprint_conflict(client, grid, external_reservations, sources):
 
 def _recover_uncommitted_lab_grid(
     session, grid, packet, count, packs, *, sources, external, site_reserved,
-    max_candidates: int = LAB_SITE_RECOVERY_MAX_CANDIDATES,
+    max_candidates: int = LAB_SITE_RECOVERY_MAX_CANDIDATES, closer_than: float | None = None,
 ):
     """Search bounded legal sites using the real planner for an entirely uncommitted lab grid."""
     from orchestrator.dedicated_science import _transport_conflict
-    from planners.research_labs import grid_pack_entrances, lab_grid_reserved_tiles, lab_grid_site
+    from planners.research_labs import lab_grid_reserved_tiles, lab_grid_site
 
     rows, columns = grid["rows"], grid["columns"]
     relative = lab_grid_reserved_tiles(lab_grid_site(rows=rows, columns=columns))
@@ -751,11 +782,7 @@ def _recover_uncommitted_lab_grid(
                 continue
             seen_origins.add(origin)
             candidate = lab_grid_site(origin, rows=rows, columns=columns)
-            entrances = grid_pack_entrances(candidate)
-            route_dist = sum(
-                abs(entrances[pack][0] - port[0]) + abs(entrances[pack][1] - port[1])
-                for pack, port in sources.items()
-            )
+            route_dist = _grid_route_distance(candidate, sources)
             drift = abs(origin[0] - grid["origin"][0]) + abs(origin[1] - grid["origin"][1])
             found.append((route_dist, drift, origin[0], origin[1], candidate))
         found.sort()
@@ -768,6 +795,8 @@ def _recover_uncommitted_lab_grid(
                                      for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)))]
         candidates = collect_candidates(list(dict.fromkeys(ref_anchors)), seen)
 
+    if closer_than is not None:
+        candidates = [c for c in candidates if _grid_route_distance(c, sources) < closer_than]
     for candidate in candidates[:max_candidates]:
         # Rank from the shared clear-area survey before spending per-site
         # occupancy and transport reads. Stop at the first verified route.
@@ -1137,7 +1166,17 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                 site_reserved = _grid_site_external_reservations(session, external)
                 conflict_tile = _grid_footprint_conflict(session.client, grid, site_reserved, sources)
                 primary_error = None
-                if conflict_tile is None:
+                recovered = None
+                near_source = _near_source_siting_enabled()
+                if near_source and conflict_tile is None:
+                    # The default site predates every science row. A legal one costs up to 245
+                    # tiles of belt that fill with packs before a lab sees them.
+                    recovered = _recover_uncommitted_lab_grid(
+                        session, grid, existing, amount, packs,
+                        sources=sources, external=external, site_reserved=site_reserved,
+                        closer_than=_grid_route_distance(grid, sources),
+                    )
+                if recovered is None and conflict_tile is None:
                     try:
                         new_packet = packet = _physical_grid_plan(
                             session, existing, grid, amount, packs,
@@ -1147,17 +1186,19 @@ def build_labs(session, *, count: int, packs: dict[str, float]) -> dict:
                         if error.code not in {"dedicated_belt_route_wait", "research_lab_collision_wait"}:
                             raise
                         primary_error = error
-                else:
+                elif recovered is None:
                     primary_error = WorkStateSignal(
                         "Uncommitted lab grid conflicts with external reservations",
                         code="research_lab_collision_wait", state="planned",
                         classification="intended_difficulty", details={"tile": list(conflict_tile)},
                     )
                 if packet is None:
-                    recovered = _recover_uncommitted_lab_grid(
-                        session, grid, existing, amount, packs,
-                        sources=sources, external=external, site_reserved=site_reserved,
-                    )
+                    if recovered is None:
+                        recovered = _recover_uncommitted_lab_grid(
+                            session, grid, existing, amount, packs,
+                            sources=sources, external=external, site_reserved=site_reserved,
+                            **({"max_candidates": _NEAR_SOURCE_MAX_CANDIDATES} if near_source else {}),
+                        )
                     if recovered is None:
                         raise primary_error
                     recovered_grid, recovered_packet, recovered_verified = recovered

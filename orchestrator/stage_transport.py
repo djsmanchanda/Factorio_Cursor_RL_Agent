@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Callable
 
@@ -628,6 +628,21 @@ def logistic_grace_seconds(
     return _STUCK_GRACE_SECONDS + (flight + fill) * _TRANSIT_SAFETY, flight + fill
 
 
+def _committed_lab_tiles(surface: str, force: str, endpoints: Sequence[Point]) -> set[tuple[int, int]]:
+    """ops_science_commissioning: keep ordinary belts out of a built lab's reserved lanes.
+
+    A steam coal belt laid through them blocked green and blue for good (compact 206185).
+    A route that starts or ends inside the claim is the lab's own business.
+    """
+    config = session_config.active_session_config()
+    if not (config and getattr(config, "science_commissioning", False)):
+        return set()
+    from orchestrator.research_operations import committed_lab_reservation_tiles
+
+    claim = committed_lab_reservation_tiles(surface, force)
+    return set() if any((math.floor(x), math.floor(y)) in claim for x, y in endpoints) else claim
+
+
 def _survey_belt_route(
     client: RconClient, surface: str, force: str, ingredient: str,
     source_position: Point, feed_position: Point, *, reuse_existing: bool,
@@ -669,6 +684,7 @@ def _survey_belt_route(
             max(route_source[1], feed_position[1]) + _BRIDGE_SURVEY_MARGIN)
     blocked = live_base.occupied_tiles(client, surface, low, high)
     blocked |= additional_blocked or set()
+    blocked |= _committed_lab_tiles(surface, force, (source_position, route_source, feed_position))
     # Chest-to-chest only: belt continuations and destination belts keep
     # their own inflow rules. The reservation reaches side choice and the
     # alternate sides through `blocked`.
