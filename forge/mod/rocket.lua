@@ -18,9 +18,9 @@ local CRACK_ABOVE = 20000                              -- of a 25,000 tank
 local ROWS = {
   acid = {y = 1, cells = {{"assembling-machine-2", "processing-unit"}, {"assembling-machine-2", "processing-unit"}, {"assembling-machine-2", "processing-unit"},
     {"assembling-machine-2", "processing-unit"}, {"assembling-machine-2", "processing-unit"}}},
-  lube = {y = 8, cells = {{"assembling-machine-2", "electric-engine-unit"}, {"assembling-machine-2", "electric-engine-unit"},
-    {"assembling-machine-2", "electric-engine-unit"}, {"assembling-machine-2", "electric-engine-unit"}}},
-  light = {y = 15, cells = {{"assembling-machine-2", "rocket-fuel"}, {"assembling-machine-2", "rocket-fuel"}, {"chemical-plant", "solid-fuel-from-light-oil", bar = 2},
+  lube = {y = 8, cells = {{"assembling-machine-2", "electric-engine-unit"}, {"assembling-machine-2", "electric-engine-unit"}, nil,
+    {"assembling-machine-2", "electric-engine-unit"}}},
+  light = {y = 15, cells = {{"assembling-machine-2", "rocket-fuel"}, {"assembling-machine-2", "rocket-fuel"}, {"chemical-plant", "light-oil-cracking", crack = "light-oil", to = "gas"},
     {"storage-tank"}, {"chemical-plant", "light-oil-cracking", crack = "light-oil", to = "gas"}}},
   water = {y = 25, cells = {{"assembling-machine-2", "concrete"}, {"assembling-machine-2", "concrete"}, nil, {"chemical-plant", "sulfuric-acid", out = "acid"}}},
   heavy = {y = 32, cells = {nil, {"storage-tank"}, {"chemical-plant", "heavy-oil-cracking", crack = "heavy-oil", to = "light"}, {"chemical-plant", "lubricant", out = "lube"}}},
@@ -78,9 +78,9 @@ local function attempt(st, K, skip_works, skip_plant, sited)
         tanks[name] = {x + 1.5, y + 2.5}
       elseif cell and cell.crack then
         -- line, pump, machine: oil enters on the right port through the pump, water on the left
-        local e = {ent("chemical-plant", x + 1.5, y + 4.5, N), ent("pump", x + 2.5, y + 2, S), ent("medium-electric-pole", x - 0.5, y + 5.5)}
+        local e = {ent("chemical-plant", x + 1.5, y + 4.5, N), ent("pump", x + 2.5, y + 2, S), ent("medium-electric-pole", x + 1.5, y + 1.5)}
         e[1].recipe = cell[2]
-        units[#units + 1] = {kind = "works", ents = e, frame = fw, valve = {tank = tanks[name], fluid = cell.crack, above = CRACK_ABOVE}}
+        units[#units + 1] = {kind = "works", ents = e, frame = fw, valve = {row = name, fluid = cell.crack, above = CRACK_ABOVE}}
         cracks[#cracks + 1] = {water = {x, y + 2}, out = {x + 2, y + 6}, to = cell.to}
       elseif cell then
         local e = {ent(cell[1], x + 1.5, y + 2.5, N)}
@@ -112,14 +112,33 @@ local function attempt(st, K, skip_works, skip_plant, sited)
     units[#units + 1] = {kind = "works", ents = poles, frame = fw}
   end
 
-  -- advanced refinery: ports face up (heavy, light, gas) and down (water, crude)
-  local rx, ry = plant.hx + 8, plant.oy + 34
-  local ref = ent("oil-refinery", rx + 0.5, ry + 0.5, N); ref.recipe = "advanced-oil-processing"
-  K.claim(st, {ref})
-  local re = {ref}
-  K.need_link(st, plant.i, plant.j, plant.side, re)
-  re[#re + 1] = ent("substation", rx + 5, ry + 1)
-  units[#units + 1] = {kind = "works", ents = re, frame = fp}
+  for _, u in ipairs(units) do if u.valve then u.valve.tank = tanks[u.valve.row] end end
+
+  -- Three advanced refineries side by side. Every port dives and surfaces at its own collector line, so heavy, light
+  -- and gas (above) and crude and water (below) never touch.
+  local px, py = plant.hx, plant.oy + 35
+  local LINE = {heavy = py - 6, light = py - 8, gas = py - 10, crude = py + 6, water = py + 8}
+  for name, y in pairs(LINE) do
+    local line = {}
+    for x = 0, 14 do line[#line + 1] = ent("pipe", px + x + 0.5, y + 0.5) end
+    K.claim(st, line)
+    st.fl[(px + 14) * 4096 + y] = nil
+    units[#units + 1] = {kind = "works", ents = line, frame = fp}
+  end
+  for k = 0, 2 do
+    local c = px + 5 * k + 2
+    local e = {ent("oil-refinery", c + 0.5, py + 0.5, N)}
+    e[1].recipe = "advanced-oil-processing"
+    local function dive(x, from, to, up)
+      e[#e + 1] = ent("pipe-to-ground", x + 0.5, from + 0.5, up and S or N)
+      e[#e + 1] = ent("pipe-to-ground", x + 0.5, to + 0.5, up and N or S)
+    end
+    dive(c - 2, py - 3, LINE.heavy + 1, true); dive(c, py - 3, LINE.light + 1, true); dive(c + 2, py - 3, LINE.gas + 1, true)
+    dive(c + 1, py + 3, LINE.crude - 1, false); dive(c - 1, py + 3, LINE.water - 1, false)
+    e[#e + 1] = ent("medium-electric-pole", c + 1.5, py - 3.5)
+    if k == 0 then K.need_link(st, plant.i, plant.j, plant.side, e) end
+    units[#units + 1] = {kind = "works", ents = e, frame = fp, advanced = true}
+  end
   for _, u in ipairs(units) do K.claim(st, u.ents) end
 
   -- every row's inlet stays off limits to the other nets until its own turn
@@ -136,11 +155,6 @@ local function attempt(st, K, skip_works, skip_plant, sited)
     return true
   end
   local gx = x0 + 15
-  local ok = pipe("lube", outs.lube, 3, gx, y0 + ROWS.lube.y) and pipe("acid", outs.acid, 3, gx, y0 + ROWS.acid.y)
-    and pipe("heavy", {rx - 2, ry - 3}, 1, gx, y0 + ROWS.heavy.y)
-    and pipe("light", {rx, ry - 3}, 1, gx, y0 + ROWS.light.y)
-    and pipe("gas", {rx + 2, ry - 3}, 1, gx, y0 + ROWS.gas.y)
-  if not ok then return false, works, plant end
   -- cracker ports join the nearest open pipe of the right net
   local function join(label, net, from, heading)
     local ends = {}
@@ -171,26 +185,39 @@ local function attempt(st, K, skip_works, skip_plant, sited)
     K.log{event = "rocket_pipe", net = label, pipes = "failed"}
     return false
   end
+  -- cracker water has the least room to manoeuvre, so it goes first
   st.occ[inlets.water] = true
   for _, c in ipairs(cracks) do
-    if not join("crack-water", "water", c.water, 1) or not join("crack-" .. c.to, c.to, c.out, 3) then return false, works, plant end
+    if not join("crack-water", "water", c.water, 1) then return false, works, plant end
+  end
+  local ok = pipe("lube", outs.lube, 3, gx, y0 + ROWS.lube.y) and pipe("acid", outs.acid, 3, gx, y0 + ROWS.acid.y)
+    and pipe("heavy", {px + 15, LINE.heavy}, 2, gx, y0 + ROWS.heavy.y)
+    and pipe("light", {px + 15, LINE.light}, 2, gx, y0 + ROWS.light.y)
+    and pipe("gas", {px + 15, LINE.gas}, 2, gx, y0 + ROWS.gas.y)
+  if not ok then return false, works, plant end
+  for _, c in ipairs(cracks) do
+    if not join("crack-" .. c.to, c.to, c.out, 3) then return false, works, plant end
   end
   -- crude joins the existing network at any plain pipe near the strip
   local best
   for _, j in ipairs(st.oil.taps) do for d = 1, 4 do
     local x, y = j[1] + ({0, 1, 0, -1})[d], j[2] + ({-1, 0, 1, 0})[d]
     if not st.occ[x * 4096 + y] and T.clear(x, y, 1, 1) then
-      local v = abs(x - rx) + abs(y - ry)
+      local v = abs(x - px - 15) + abs(y - LINE.crude)
       if not best or v < best[3] then best = {x, y, v} end
     end
   end end
-  if not best or not pipe("crude", {rx + 1, ry + 3}, 3, best[1], best[2]) then return false, works, plant end
+  if not best or not pipe("crude", {px + 15, LINE.crude}, 2, best[1], best[2]) then return false, works, plant end
   st.occ[inlets.water] = nil
-  if not K.add_water(st, rx - 1, ry + 3, fp) or not K.add_water(st, gx, y0 + ROWS.water.y, fw) then return false, works, plant end
+  if not K.add_water(st, px + 15, LINE.water, fp) or not K.add_water(st, gx, y0 + ROWS.water.y, fw) then return false, works, plant end
+  -- the plastic plants change over to this gas; the basic refineries can then go (see R.changeover)
+  nets.plastic = {}
+  for _, e in pairs(st.oil.gas) do nets.plastic[#nets.plastic + 1] = e end
+  local linked = join("plastic-gas", "plastic", {px + 15, LINE.gas - 1}, 1) or join("plastic-gas", "plastic", {px - 1, LINE.gas}, 4)
   for _, p in ipairs(routes) do K.lay_pipes(st, p, "works") end
   K.claim_rect(st, works.hx, works.oy, 18, 45)
   for _, u in ipairs(units) do K.add_unit(st, u) end
-  st.rocket = {works = works}
+  st.rocket = {works = works, linked = linked}
   return true, works, plant
 end
 
@@ -217,6 +244,29 @@ function R.start(st, K)
   end
   K.log{event = "rocket_no_site", part = "works"}
   return false
+end
+
+-- Basic refineries make gas only. Once advanced ones run and feed the plastic plants, robots take the basic ones away.
+function R.changeover(st, K)
+  local r = st.rocket
+  if not r or r.done or not r.linked or game.tick % 600 >= 30 then return end
+  local running, total, basic = 0, 0, {}
+  for _, u in pairs(st.units) do
+    if u.advanced then
+      total = total + 1
+      local e = u.ents[1].e
+      if e and e.valid and e.products_finished > 5 then running = running + 1 end
+    elseif u.kind == "refinery" then
+      if not u.done then return end                       -- let robots finish what they started
+      for _, e in pairs(u.ents) do if e.n == "oil-refinery" and e.e and e.e.valid then basic[#basic + 1] = e.e end end
+    end
+  end
+  if total == 0 or running < total then return end
+  -- a basic refinery has a single product, so the few that stay keep gas flowing even when nobody wants heavy or light
+  local keep = min(#basic, st.cfg.keep_basic)
+  for i = keep + 1, #basic do basic[i].order_deconstruction(basic[i].force) end
+  r.done = true
+  K.log{event = "changeover", advanced = running, basic_removed = #basic - keep, basic_kept = keep}
 end
 
 -- Silo on clear ground beside a frame, fed by its own requester.
