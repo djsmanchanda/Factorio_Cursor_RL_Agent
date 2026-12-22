@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# Path: forge/evolve.py | Purpose: Evolve the Forge policy (grid offset, build order, economics) on parallel full-speed worlds.
+"""Steady-state evolution. A genome is a plain Forge configuration; its cost is the tick at which the goal is met,
+or an extrapolation from the final research rate when the horizon ends first. Every evaluation is kept in archive.jsonl."""
+import argparse, concurrent.futures as cf, copy, json, os, random, shutil, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import forge
+
+KINDS = ["iron", "copper", "steel", "brick", "stone", "craft", "gear", "circuit", "advanced", "plastic", "refinery", "lab", "red", "green", "blue", "purple",
+         "module", "stick", "pipe", "inserter", "furnace", "steam", "band"]
+SCALARS = {  # name: (low, high, integer)
+    "batch_seconds": (4, 40, False), "buffer_seconds": (15, 90, False), "window_units": (8, 60, True), "frame_cost": (5, 90, True),
+    "robot_mw": (1.5, 7, False), "power_margin": (0.5, 1.0, False), "power_ceiling": (0.9, 1.4, False), "invest_rung": (0, 0.5, False),
+    "invest_ticks": (60000, 260000, True), "power_radius": (80, 220, True), "band_halves": (0, 3, True), "px": (0, 41, True), "py": (0, 46, True)}
+BASE_ORDER = [["iron", 3], ["copper", 1], ["gear", 1], ["craft", 3], ["iron", 3], ["circuit", 1], ["copper", 1], ["iron", 2], ["steel", 3], ["brick", 1],
+              ["coal", 1], ["copper", 2], ["steel", 1], ["oil", 1], ["plastic", 1], ["advanced", 1], ["iron", 2], ["plastic", 1], ["circuit", 2], ["copper", 2],
+              ["craft", 4], ["gear", 1], ["advanced", 2], ["steel", 2], ["band", 1], ["steel", 2], ["iron", 2], ["stone", 1]]
+FIXED = {"oil", "coal"}
+
+
+def decode(g, ticks):
+    cfg = {k: v for k, v in g.items() if k != "order"}
+    if cfg.get("band_halves") == 0:
+        order = [o for o in g["order"] if o[0] != "band"]
+    else:
+        order = g["order"]
+    total, out = {}, []
+    for k, n in order:
+        total[k] = total.get(k, 0) + n
+        out.append([k, total[k]])
+    cfg.update(order=out, max_ticks=ticks, report_every=6000)
+    return cfg
+
+
+def fresh(rng):
+    g = {"order": copy.deepcopy(BASE_ORDER), "batch_seconds": 10, "buffer_seconds": 40, "window_units": 30, "frame_cost": 40, "robot_mw": 2.5, "power_margin": 0.85,
+         "power_ceiling": 1.1, "invest_rung": 0.25, "invest_ticks": 200000, "power_radius": 140, "band_halves": rng.choice([0, 0, 1, 2, 3]),
+         "px": rng.randrange(42), "py": rng.randrange(47), "machine_late": rng.choice(["assembling-machine-1", "assembling-machine-2"]),
+         "ladder": [0.08, 0.16, 0.25, 0.35, 0.5], "boost": {"iron": 1.2, "copper": 1.2, "circuit": 1.2, "advanced": 1.2, "gear": 1.5}}
+    return g
+
+
+def mutate(g, rng, heat=1.0):
+    g = copy.deepcopy(g)
+    for _ in range(1 + int(rng.expovariate(1 / (1.5 * heat)))):
+        r = rng.random()
+        o = g["order"]
+        if r < 0.2:
+            i = rng.randrange(len(o)); x = o.pop(i); o.insert(max(0, min(len(o), i + rng.randint(-6, 6))), x)
+        elif r < 0.38:
+            x = rng.choice(o)
+            if x[0] not in FIXED and x[0] != "band":
+                x[1] += rng.choice([-1, 1, 1, 2])
+                if x[1] <= 0: o.remove(x)
+        elif r < 0.5:
+            k = rng.choice([k for k in KINDS if k != "band"]); o.insert(rng.randrange(3, len(o) + 1), [k, rng.randint(1, 3)])
+        elif r < 0.55 and len(o) > 15:
+            x = rng.choice(o)
+            if x[0] not in FIXED | {"plastic", "band"}: o.remove(x)
+        elif r < 0.8:
+            k = rng.choice(list(SCALARS)); lo, hi, integer = SCALARS[k]
+            if rng.random() < 0.25: v = rng.uniform(lo, hi)
+            else: v = g[k] + rng.gauss(0, 0.12) * (hi - lo)
+            v = max(lo, min(hi, v)); g[k] = round(v) if integer else round(v, 3)
+        elif r < 0.9:
+            k = rng.choice(["iron", "copper", "steel", "circuit", "advanced", "gear", "plastic", "refinery", "lab", "blue", "purple", "module", "stone", "brick"])
+            g["boost"][k] = round(max(0.5, min(2.5, g["boost"].get(k, 1) * rng.choice([0.85, 1.15, 1.3]))), 2)
+        elif r < 0.96:
+            g["ladder"] = sorted(round(max(0.03, min(1.0, x * rng.uniform(0.75, 1.35))), 3) for x in g["ladder"])
+        else:
+            g["machine_late"] = rng.choice(["assembling-machine-1", "assembling-machine-2"])
+    return g
+
+
+def cross(a, b, rng):
+    c = {k: copy.deepcopy((a if rng.random() < 0.5 else b)[k]) for k in a if k not in ("px", "py")}
+    c["px"], c["py"] = (a["px"], a["py"]) if rng.random() < 0.7 else (b["px"], b["py"])
+    return c
+
+
+def cost(r, ticks):
+    reps = [x for x in r["rows"] if x["event"] == "report"]
+    if r["code"] != 0 or not reps:
+        return 9e6
+    m = forge.milestones(r)
+    if "mp4" in m:
+        return m["mp4"]
+    last = reps[-1]
+    res = last["research"][1]
+    back = [x for x in reps if x["tick"] <= last["tick"] - 90000]
+    rate = (res - back[-1]["research"][1]) / (last["tick"] - back[-1]["tick"]) if back else 0
+    if rate <= 0:
+        n = sum(1 for k in ("plastic", "advanced", "red", "green", "blue", "purple") if k in m)
+        return 8e6 - 5e5 * n - last["made"]["advanced-circuit"] * 100
+    return min(4.9e6, last["tick"] + (1 - res) / rate)
+
+
+def evaluate(name, g, ticks, mod_dir):
+    r = forge.run(name, decode(g, ticks), mod_dir=mod_dir, timeout=1200)
+    c = cost(r, ticks)
+    reps = [x for x in r["rows"] if x["event"] == "report"]
+    out = {"cost": c, "g": g, "wall": r["wall"], "miles": forge.milestones(r), "res": reps[-1]["research"] if reps else None, "err": r["error"][:300]}
+    shutil.rmtree(r["dir"], ignore_errors=True)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("run"); ap.add_argument("--workers", type=int, default=14); ap.add_argument("--ticks", type=int, default=450000)
+    ap.add_argument("--minutes", type=float, default=30); ap.add_argument("--init", type=int, default=60); ap.add_argument("--pop", type=int, default=24)
+    ap.add_argument("--seed", type=int, default=1); ap.add_argument("--resume", nargs="*", default=[]); ap.add_argument("--heat", type=float, default=1.0)
+    a = ap.parse_args()
+    rng = random.Random(a.seed)
+    root = forge.LAB / "evolve" / a.run
+    root.mkdir(parents=True, exist_ok=True)
+    mod = root / "mod"
+    if mod.exists(): shutil.rmtree(mod)
+    shutil.copytree(forge.ROOT / "forge/mod", mod)   # freeze the code under test
+    log = open(root / "archive.jsonl", "a")
+    pop, start, n, best = [], time.time(), 0, 9e9
+    queue = []
+    for f in a.resume:
+        rows = sorted((json.loads(l) for l in open(f)), key=lambda x: x["cost"])
+        queue += [x["g"] for x in rows[:a.pop]]
+    queue += [fresh(rng) for _ in range(a.init)]
+    with cf.ThreadPoolExecutor(a.workers) as ex:
+        live = {}
+        def spawn():
+            nonlocal n
+            if queue: g = queue.pop(0)
+            else:
+                def pick(): return min(rng.sample(pop, min(3, len(pop))), key=lambda x: x["cost"])["g"]
+                g = cross(pick(), pick(), rng) if rng.random() < 0.3 else pick()
+                g = mutate(g, rng, a.heat)
+            n += 1
+            live[ex.submit(evaluate, f"ev-{a.run}-{n}", g, a.ticks, mod)] = n
+        for _ in range(a.workers): spawn()
+        while live:
+            done, _ = cf.wait(live, return_when=cf.FIRST_COMPLETED)
+            for f in done:
+                live.pop(f)
+                x = f.result(); log.write(json.dumps(x) + "\n"); log.flush()
+                pop.append(x); pop.sort(key=lambda y: y["cost"]); del pop[a.pop:]
+                if x["cost"] < best:
+                    best = x["cost"]
+                    (root / "best.json").write_text(json.dumps(x, indent=1))
+                    print(f"{(time.time() - start) / 60:6.1f} min  n={n:4d}  best {best / 1000:8.1f}k  res {x['res']}  band {x['g']['band_halves']} phase {x['g']['px']},{x['g']['py']}  {x['miles']}", flush=True)
+                if time.time() - start < a.minutes * 60: spawn()
+    print("done", n, "evaluations")
+
+
+if __name__ == "__main__":
+    main()

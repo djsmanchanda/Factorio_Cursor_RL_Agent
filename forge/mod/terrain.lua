@@ -38,15 +38,16 @@ function T.survey(surface)
       end
     end
   end
-  grids = {blocked = prefix(blocked), ore = {}, any = nil}
+  grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
   local any = {}
   for _, name in pairs(ORES) do
-    local cells = {}
+    local cells, rich = {}, {}
     for _, e in pairs(surface.find_entities_filtered{area = area, name = name}) do
       local k = key(floor(e.position.x), floor(e.position.y))
-      cells[k] = 1; any[k] = 1
+      cells[k] = 1; any[k] = 1; rich[k] = e.amount
     end
     grids.ore[name] = prefix(cells)
+    grids.amount[name] = prefix(rich)
   end
   for _, e in pairs(surface.find_entities_filtered{area = area, name = "crude-oil"}) do
     for dx = -1, 1 do for dy = -1, 1 do any[key(floor(e.position.x) + dx, floor(e.position.y) + dy)] = 1 end end
@@ -64,6 +65,7 @@ end
 function T.ready() return grids ~= nil end
 -- Tiles of `name` in the rectangle, or 0 outside the survey.
 function T.ore(name, x, y, w, h) return sum(grids.ore[name], x, y, w, h) or 0 end
+function T.amount(name, x, y, w, h) return sum(grids.amount[name], x, y, w, h) or 0 end
 function T.any_ore(x, y, w, h) return sum(grids.any, x, y, w, h) or 0 end
 -- True when no water or cliff touches the rectangle.
 function T.clear(x, y, w, h) return sum(grids.blocked, x, y, w, h) == 0 end

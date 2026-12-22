@@ -142,6 +142,16 @@ local function step(i, side, dir)
   return i - 1, 1
 end
 
+-- Side tap: circuits the advanced machines leave on the belt end up in a provider chest for the mall.
+function B.tap(st, b)
+  local h = b.halves[#b.halves]
+  local f = frame(h.hx, b.oy + b.r, b.dir)
+  if not T.clear(math.min(f.x(18), f.x(19)), b.oy + b.r + 6, 2, 1) then return nil end
+  f.put("inserter", 18, 6, f.back)
+  f.put("passive-provider-chest", 19, 6, nil, 1, 1, {bar = 7})
+  return f.take()
+end
+
 -- Every unit of the band in build order, plus the tile where iron must arrive and its heading.
 function B.plan(st, b, m)
   local units = {}
@@ -157,6 +167,8 @@ function B.plan(st, b, m)
     if k == 3 then add(B.circuit_half(h.hx, b.oy, b.r, b.dir, m), h)
     else add(B.advanced_half(h.hx, b.oy, b.r, b.dir, m, k == 4, before, after), h) end
   end
+  local tap = B.tap(st, b)
+  if tap then add({{kind = "band", ents = tap}}, b.halves[#b.halves]) end
   local h = b.halves[3]
   local gx = b.dir == 1 and h.hx - 1 or h.hx + 18
   return units, gx, b.oy + b.r + 6, b.dir == 1 and 2 or 4

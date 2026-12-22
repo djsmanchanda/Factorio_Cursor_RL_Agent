@@ -25,8 +25,10 @@ L.ent = ent
 local function drill_ok(ore, cx, cy)
   local x, y = floor(cx) - 2, floor(cy) - 2
   local n = T.ore(ore, x, y, 5, 5)
-  return n >= 13 and T.any_ore(x, y, 5, 5) == n
+  -- a drill works about 15 tiles of its own; under 200 ore a tile it would run dry within the hour
+  return n >= 13 and T.any_ore(x, y, 5, 5) == n and T.amount(ore, x, y, 5, 5) >= L.min_ore
 end
+L.min_ore = 5000
 
 -- Unit cell for `kind` in strip row r (relative to the half), column c, side 0 top / 1 bottom.
 -- Returns entities or nil. The shared chest is listed as `chest`.
@@ -166,7 +168,7 @@ end
 
 local WANT = {{"iron", 90}, {"copper", 40}, {"coal", 20}, {"brick", 14}}
 -- Slide the lattice so the ore patches hold as many legal cells as possible near the hub.
-function L.choose_phase(st)
+function L.choose_phase(st, bonus)
   local best, bpx, bpy
   local hub = st.hub
   for px = 0, L.PX - 1, 3 do for py = 0, L.PY - 1, 4 do
@@ -195,6 +197,7 @@ function L.choose_phase(st)
     end end
     local v = 0
     for _, w in pairs(WANT) do v = v + math.min(1, got[w[1]] / w[2]) + 0.05 * got[w[1]] / w[2] end
+    if bonus then v = v + bonus(st) end
     if not best or v > best then best, bpx, bpy = v, px, py end
   end end
   st.px, st.py = bpx, bpy
