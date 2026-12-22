@@ -16,7 +16,9 @@ def stage(name, mod_dir, save):
     (d / "mods").mkdir(parents=True)
     shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
     (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS]}))
-    (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n{os.environ.get("FORGE_THREADS", "max-threads=1\\nupdate-runner-threads-count=1").encode().decode("unicode_escape")}\n")
+    # One update thread per world: the default of one per core spends more time waking threads than simulating.
+    (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n"
+                                  "max-threads=1\nupdate-runner-threads-count=1\n")
     shutil.copy(save, d / "start.zip")
     return d
 
