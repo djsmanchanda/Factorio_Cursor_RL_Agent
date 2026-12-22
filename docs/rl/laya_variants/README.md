@@ -36,6 +36,12 @@ growth-calm, and so on), so a surprising pair needs its own follow-up.
 Markers: `PACK INPUTS`, `RAW STONE FROM ROCKS`, `STEEL OUTLET ROOM`,
 `DUPLICATE CELLS LAST`, and the first steam choice.
 
+**Parallel inputs and the oil site.** Starting sulfur early met an old gap:
+feedstock pipes ignored the saved plastic oil plan. In smoke run 206215
+sulfur's pipe took a planned pumpjack tile and the base never made plastic.
+With `ops_pack_input_progress` on, feedstock sources now stay one tile clear of
+that plan, and an unsent draft that overlaps it is dropped and sited again.
+
 **Raw stone.** All mined stone goes to brick. In the supply chain cohort 19 runs
 were refused a boiler or stone furnace 116 times for want of five raw stone,
 and no run finished a steam plant. When the loan gate refuses a craft for
