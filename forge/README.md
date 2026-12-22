@@ -81,6 +81,27 @@ changes in the silo counter. A UCB policy tries each priority and revisits alter
 their mean rewards and sample counts. Learning stays in that world. It cannot invent new objectives,
 recipes or layouts. Inspect `priority` and `rocket_launched` events in `script-output/forge.jsonl`.
 
+## Circuits and logistic conditions
+
+The director reads the whole network twice a second, so wires earn their place only where it has no lever.
+
+| Use | State | Measured |
+|---|---|---|
+| Oil balancer: each tank opens its own pump above 20,000 of 25,000 and the surplus is cracked, heavy to light and light to gas | On | Light oil holds at the threshold. Without it surplus gas stopped the refinery in 1 of 4 runs |
+| Drills pause while the network holds enough of their product (`gates`) | On in continuous mode | MP4 unchanged (675,810 against 672,750). 11% less iron and 20% less copper mined, 9% less power, no mine ran dry |
+| Lower stock cap on science packs | Off | No gain (678,360) |
+| Recipe-setting circuits, robot-count signals, requester conditions | Not used | The director already does these with the same information |
+| Speakers and displays | Not used | They change nothing in a headless run; the report log carries the same facts |
+
+Circuits do not lift the science rate. That limit is 50 robots, and only belts take load off them.
+
+## Default policy
+
+[policy.lua](mod/policy.lua) holds the evolved settings for this start save: MP4 at tick 672,750 and a rocket at
+1,070,842 with no arguments. It applies only when the map seed matches. Any other map uses config.lua and chooses
+its own sites. Runs and arms are in
+[verified_runs_20261222.json](../docs/overhaul/evidence/verified_runs_20261222.json).
+
 ## Policy search
 
 `evolve.py` treats the configuration (grid offset, build order, capacity multipliers, reinvestment) as a genome.
