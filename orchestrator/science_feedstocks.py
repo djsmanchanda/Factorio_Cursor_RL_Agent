@@ -1505,9 +1505,24 @@ def _district_reserved_tiles(bridge):
     return lab_tiles.union(*claims.values())
 
 
+def _oil_plan_tiles(bridge):
+    """ops_pack_input_progress: the saved plastic oil site, and one tile around it so no pipe joins another fluid.
+
+    Parallel inputs start sulfur while the oil site still waits for parts. In 206215 sulfur's pipe took a
+    planned pumpjack tile 130,000 ticks after the oil plan was saved, and plastic never recovered.
+    """
+    config = active_session_config()
+    if not (config and getattr(config, 'pack_input_progress', False)):
+        return set()
+    from orchestrator.construction_coverage import _oil_reservation_tiles
+
+    tiles = _oil_reservation_tiles(bridge, 'nauvis', 'player')
+    return tiles | {(x + dx, y + dy) for x, y in tiles for dx, dy in _VECTORS.values()}
+
+
 def _fresh_source_site(client, bridge, actions, *, power_reserved=None):
     """Unfunded drafts can lose their site to a district reservation before dispatch."""
-    district_tiles = _district_reserved_tiles(bridge)
+    district_tiles = _district_reserved_tiles(bridge) | _oil_plan_tiles(bridge)
     return (
         all(entity_footprint_tiles(action).isdisjoint(district_tiles) for action in actions)
         and _placeable(client, actions)
@@ -1608,6 +1623,8 @@ def _reserved_tiles(data, *, bridge=None, exclude_key=None, parent_keys=(), incl
         reserved.setdefault(tile, 'source_power_preflight')
     for tile in _district_reserved_tiles(bridge):
         reserved.setdefault(tile, 'bootstrap_district')
+    for tile in _oil_plan_tiles(bridge):
+        reserved.setdefault(tile, 'oil_plan')
     return reserved
 
 
