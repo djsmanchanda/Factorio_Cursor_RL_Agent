@@ -128,7 +128,7 @@ def test_full_origin_cohort_runs_a_control_and_several_variants_on_shared_seeds(
     assert len(scheduler.read(root/'freeze.json')['arms']) == 4
     (tmp_path/'too-many').mkdir()
     with pytest.raises(ValueError, match='measurement arms'):
-        frozen_suite(tmp_path/'too-many', arms=tuple(f'arm{i}' for i in range(7)))
+        frozen_suite(tmp_path/'too-many', arms=tuple(f'arm{i}' for i in range(10)))
 
 
 def test_full_origin_plans_c7_strict_stop_when_declared(tmp_path):

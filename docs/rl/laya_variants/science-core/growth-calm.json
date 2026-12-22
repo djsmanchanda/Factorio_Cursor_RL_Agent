@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
-  "variant_id": "ops-science-steel-room",
-  "description": "Raw stone, plus an iron outlet for steel goes where a furnace fits and keeps that land, and the trunk ahead stays open.",
+  "variant_id": "science-core-growth-calm",
+  "description": "Shared core: commissioning, parallel pack inputs, stone from rocks, room for steel. Tweaks: gives plate expansion three times the weight; explores at random on 5% of choices instead of 15%.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,
@@ -132,6 +132,51 @@
           "weight": 4.0
         }
       ]
+    },
+    "mission.ops-extend": {
+      "prefer": [
+        {
+          "when": {
+            "family": "extend",
+            "plate_stage": "foundation"
+          },
+          "weight": 9.0
+        },
+        {
+          "when": {
+            "family": "extend",
+            "plate_stage": [
+              "none",
+              "starter"
+            ]
+          },
+          "weight": 0.05
+        }
+      ]
+    },
+    "mission.ops-foundation": {
+      "prefer": [
+        {
+          "when": {
+            "family": "foundation",
+            "plate_stage": "starter"
+          },
+          "weight": 3.0
+        },
+        {
+          "when": {
+            "family": "foundation",
+            "plate_stage": [
+              "none",
+              "foundation"
+            ]
+          },
+          "weight": 0.1
+        }
+      ]
     }
+  },
+  "policy": {
+    "epsilon": 0.05
   }
 }

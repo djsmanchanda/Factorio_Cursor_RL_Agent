@@ -11,16 +11,30 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
-### Science materials and room (2026-12-22)
+### Science core and tweaks (2026-12-22)
 
-Three nested arms over [commissioning](ops-science-commissioning.json), which is
-the control. Each adds one lever to the one before. All are off by default.
+Cohort shape set by the user: every treated run carries one shared core, and
+the runs differ only by small tweaks. A small control runs
+[commissioning](ops-science-commissioning.json) alone. The core adds
+`ops_pack_input_progress`, `ops_raw_stone_from_rocks` and
+`ops_steel_outlet_room`.
 
-| Arm | Adds | How to tell it acted |
+The eight files in [science-core](science-core) are a balanced half of all
+sixteen mixes of four tweaks. Each tweak is on in four mixes and off in four,
+and every pair is balanced too. Judge a tweak by comparing all runs with it
+against all runs without it, blocked by seed. That uses every treated run for
+every tweak. Pairs of tweaks are mixed up with each other (steam-chest with
+growth-calm, and so on), so a surprising pair needs its own follow-up.
+
+| Tweak | Change | Why |
 |---|---|---|
-| [Parallel inputs](ops-science-parallel-inputs.json) | `ops_pack_input_progress` | `PACK INPUTS` |
-| [Raw stone](ops-science-raw-stone.json) | `ops_raw_stone_from_rocks` | `RAW STONE FROM ROCKS`, then a boiler or stone furnace batch |
-| [Steel room](ops-science-steel-room.json) | `ops_steel_outlet_room` | `STEEL OUTLET ROOM`, then a steel source beside that outlet |
+| Steam | `steady_power_percent` 80 | The steam builder plans a 25% margin and accepts a job at 80% load, but the menu waited for 100%. Median load held above 8 MW from tick 122,000. Steam was first asked for at 391,000 and brownouts began at 428,000 |
+| Chest | `ops_duplicate_cells_last` | The closed cohort's rule without the filter that broke it |
+| Growth | Weight x3 on `ops-extend` and `ops-foundation` | 1,467 choices were refused for plate capacity with an expansion on the menu in 1,454. Replayed, growth goes from 7% to 13% of choices |
+| Calm | `epsilon` 0.05 | 15% of choices were random |
+
+Markers: `PACK INPUTS`, `RAW STONE FROM ROCKS`, `STEEL OUTLET ROOM`,
+`DUPLICATE CELLS LAST`, and the first steam choice.
 
 **Raw stone.** All mined stone goes to brick. In the supply chain cohort 19 runs
 were refused a boiler or stone furnace 116 times for want of five raw stone,

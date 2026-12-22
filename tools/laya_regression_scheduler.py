@@ -42,7 +42,7 @@ from training.laya_operation_outcome import read_records, summarize_records, pla
 MIN_MIXED_JOBS = 120
 MAX_MIXED_JOBS = 150
 MAX_MIXED_WORKERS = 30
-MAX_MEASUREMENT_ARMS = 6
+MAX_MEASUREMENT_ARMS = 9  # A control and a balanced half of four two-way tweaks.
 # cancelled_before_start is written by close-out/refreeze paths; without it a
 # successor's after= gate treats a closed cohort as still running.
 TERMINAL = {"completed", "failed", "timeout", "cancelled", "cancelled_before_start",

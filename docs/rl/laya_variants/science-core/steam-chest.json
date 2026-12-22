@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
-  "variant_id": "ops-science-parallel-inputs",
-  "description": "Commissioning, plus advance every input of a science pack while one waits. Second mall cells keep their ordinary order.",
+  "variant_id": "science-core-steam-chest",
+  "description": "Shared core: commissioning, parallel pack inputs, stone from rocks, room for steel. Tweaks: asks for steam at 80% of steady supply instead of 100%; gives second mall cells no provider chest until the base has made one.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,
@@ -105,7 +105,11 @@
     "ops_science_packet_forecast": true,
     "ops_compact_science_rows": true,
     "ops_science_commissioning": true,
-    "ops_pack_input_progress": true
+    "ops_pack_input_progress": true,
+    "ops_raw_stone_from_rocks": true,
+    "ops_steel_outlet_room": true,
+    "steady_power_percent": 80,
+    "ops_duplicate_cells_last": true
   },
   "catalog_patch": {
     "mission.phase-goals-first": {

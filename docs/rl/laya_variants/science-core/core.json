@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
-  "variant_id": "ops-science-raw-stone",
-  "description": "Parallel inputs, plus robots mine nearby map rocks when a craft is refused for raw stone.",
+  "variant_id": "science-core-core",
+  "description": "Shared core: commissioning, parallel pack inputs, stone from rocks, room for steel. No tweak.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,
@@ -106,7 +106,8 @@
     "ops_compact_science_rows": true,
     "ops_science_commissioning": true,
     "ops_pack_input_progress": true,
-    "ops_raw_stone_from_rocks": true
+    "ops_raw_stone_from_rocks": true,
+    "ops_steel_outlet_room": true
   },
   "catalog_patch": {
     "mission.phase-goals-first": {
