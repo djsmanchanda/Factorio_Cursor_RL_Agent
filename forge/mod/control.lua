@@ -1242,6 +1242,13 @@ local function start()
   for _, e in pairs(s.find_entities_filtered{name = "substation", force = "player"}) do st.grid[#st.grid + 1] = {x = e.position.x, y = e.position.y} end
   reserve_band(st)
   reserve_oil(st)
+  -- steel cells need tall strips on iron ore; plain iron fits anywhere, so steel chooses first
+  st.sites.steel = site_mines(st, "steel")
+  local got = 0
+  for _, g in ipairs(st.sites.steel) do
+    local h = half(st, g.i, g.j, g.side)
+    if got < st.cfg.steel_halves and #g.cells >= 6 and not h.layout then h.layout = "S"; got = got + 1 end
+  end
   local net0 = s.find_logistic_network_by_position(st.base_port, "player")
   local kit = {}
   for _, c in pairs(net0.get_contents()) do kit[c.name] = c.count end

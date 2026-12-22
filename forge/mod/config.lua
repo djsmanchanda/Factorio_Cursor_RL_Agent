@@ -21,6 +21,7 @@ M.defaults = {
   -- packs that wait while the factory is still growing towards invest_rung
   defer = {["production-science-pack"] = true, ["chemical-science-pack"] = true, ["productivity-module"] = true, ["automation-science-pack"] = true, ["logistic-science-pack"] = true},
   invest_rung = 0.25, invest_ticks = 200000,
+  steel_halves = 2,       -- nearest halves of iron ore kept for steel
   band_halves = 3,        -- advanced-circuit halves on the belt band; 0 turns the band off
   -- after the opening: science rate rungs (packs per second of each colour), built upstream first
   ladder = {0.08, 0.16, 0.25, 0.35, 0.5},
