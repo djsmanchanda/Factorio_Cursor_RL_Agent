@@ -63,6 +63,7 @@ local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["ass
 local PRODUCT = {iron = "iron-plate", copper = "copper-plate", steel = "steel-plate", brick = "stone-brick", stone = "stone", coal = "coal"}
 local function add_unit(st, u)
   u.id = #st.units + 1
+  u.vital = st.vital_now
   claim(st, u.ents)
   u.bom = {}
   for _, e in pairs(u.ents) do
@@ -185,8 +186,17 @@ end
 
 ---------------------------------------------------------------- frames: robot + power coverage
 local function fkey(i, j) return i .. "," .. j end
+-- The link substation of one half, once: strips and horizontal neighbours hang off it.
+local function need_link(st, i, j, side, ents)
+  local k = fkey(i, j) .. "," .. side
+  if st.links[k] then return end
+  st.links[k] = true
+  ents[#ents + 1] = L.frame(st, i, j)[side == 0 and 3 or 4]
+end
 local function queue_frame(st, i, j, extra)
-  local ents = L.frame(st, i, j)
+  local all = L.frame(st, i, j)
+  claim(st, all)                      -- both link sites stay reserved until something needs them
+  local ents = {all[1], all[2]}
   if extra then for _, e in pairs(extra) do ents[#ents + 1] = e end end
   st.frames[fkey(i, j)] = {i = i, j = j}
   local ox, oy = L.origin(st, i, j)
@@ -272,7 +282,14 @@ local function ensure_frame(st, i, j)
   end
   for _, p in ipairs(path) do
     local s = seen[fkey(p[1], p[2])]
-    queue_frame(st, p[1], p[2], s.root and bridge(st, L.frame(st, p[1], p[2])) or s.link)
+    local extra = {}
+    for _, e in pairs(s.root and bridge(st, {L.frame(st, p[1], p[2])[1]}) or s.link or {}) do extra[#extra + 1] = e end
+    if s.from and s.from[1] ~= p[1] then
+      local left, right = min(s.from[1], p[1]), max(s.from[1], p[1])
+      need_link(st, left, p[2], 1, extra)
+      need_link(st, right, p[2], 0, extra)
+    end
+    queue_frame(st, p[1], p[2], extra)
   end
   return true
 end
@@ -287,6 +304,7 @@ local function half(st, i, j, side)
 end
 local function sub_for(st, h, layout, r, ents)
   local s = L.strip_sub(h.hx, h.oy, layout, r)
+  need_link(st, h.i, h.j, h.side, ents)
   local rel = s.y - h.oy
   -- the 23-row steel strip is taller than one supply area, so its upper drills get a second substation
   if layout == "S" and r == 11 and not h.subs.top then h.subs.top = true; ents[#ents + 1] = ent("substation", h.hx + 12, h.oy + 22) end
@@ -616,6 +634,7 @@ local function add_oil(st)
     claim(st, pipes)
     log_line{event = "oil", x = h.hx, y = h.oy, well = w[1], pipes = #pipes, side = h.side}
     -- coverage along the pipe, then the pipe in robot-reachable pieces
+    need_link(st, h.i, h.j, h.side, ents)
     add_unit(st, {kind = "refinery", ents = ents, frame = o.frame})
     o.refineries = 1
     o.field = lay_pipes(st, pipes)
@@ -771,6 +790,7 @@ local function add_power_cell(st)
   local from, to = p.reach + dir, g.side == 0 and g.hx + 3 * c + 3 or g.hx + 3 * c - 1
   for x = from, to, dir do e[#e + 1] = ent("pipe", x + 0.5, p.row + 0.5) end
   p.reach = g.side == 0 and g.hx + 3 * c or g.hx + 3 * c + 2
+  if p.n == 1 then need_link(st, g.i, g.j, g.side, e) end
   if p.n == 1 and g.r ~= 15 then e[#e + 1] = ent("substation", g.hx + 8, g.oy + g.r + 8 + (g.up and -1 or 1)) end
   local u = add_unit(st, {kind = "steam", ents = e, frame = fkey(g.i, g.j), direct = true})
   if p.n >= #g.cols then st.power = nil end
@@ -811,6 +831,7 @@ function add_steam(st)
   w.n = w.n + 1
   local e, r = L.steam_cell(w.h.hx, w.h.oy, c, s)
   if s == 0 then e[#e + 1] = r end
+  need_link(st, w.h.i, w.h.j, w.h.side, e)
   -- the outer engines need their own supply area
   if w.n == 1 then e[#e + 1] = ent("substation", w.h.hx + 12, w.h.oy + 22) elseif w.n == 11 then e[#e + 1] = ent("substation", w.h.hx + 6, w.h.oy + 22) end
   st.chest_steam = (st.chest_steam or 0) + 1
@@ -897,6 +918,7 @@ local function queue_stage(st, list, j)
   local last
   for _, u in ipairs(list) do
     ensure_frame(st, u.col, j)
+    if u.side then need_link(st, u.col, j, u.side, u.ents) end
     u.frame = fkey(u.col, j)
     if u.adv then st.planned.advanced = (st.planned.advanced or 0) + u.adv end
     last = add_unit(st, u)
@@ -923,6 +945,7 @@ local function add_band(st)
   claim(st, route)
   st.band = {stages = stages, j = b.j}
   lay_pipes(st, route, "band")
+  need_link(st, ir.i, ir.j, ir.side, iron[1].ents)
   for _, u in ipairs(iron) do u.frame = fkey(ir.i, ir.j); add_unit(st, u) end
   return queue_stage(st, table.remove(stages, 1), b.j)
 end
@@ -1004,6 +1027,7 @@ end
 -- Book one more of `kind`, first booking whatever it cannot work without.
 local NEEDS = {oil = {"brick", "coal", "craft"}, plastic = {"oil", "coal"}, refinery = {"oil"}, sulfur = {"oil"}, advanced = {"plastic"}, band = {"advanced"},
   red = {"lab"}, green = {"lab"}, blue = {"sulfur", "lab"}, purple = {"module", "stick", "lab"}, module = {"advanced"}, furnace = {"advanced", "brick"}}
+local ROAD = {brick = true, coal = true, oil = true, plastic = true, steel = true, iron = true, copper = true, gear = true, craft = true}
 local book
 function book(st, kind)
   for _, k in ipairs(NEEDS[kind] or {}) do
@@ -1011,7 +1035,12 @@ function book(st, kind)
       if not book(st, k) then return false end
     end
   end
-  if not ADD[kind](st) then
+  -- the first of each of these, with every frame and pipe it drags along, is the road to advanced circuits
+  local outer = st.vital_now
+  st.vital_now = outer or (ROAD[kind] and (st.planned[kind] or 0) == 0) or nil
+  local ok = ADD[kind](st)
+  st.vital_now = outer
+  if not ok then
     -- a missing dependency is temporary; an exhausted map is not
     st.nosite[kind] = true
     log_line{event = "no_site", kind = kind}
@@ -1110,16 +1139,15 @@ local function plan(st)
     local function open(kind) return (st.placed[kind] or 0) == 0 end
     hold["passive-provider-chest"] = (open("brick") and 1 or 0) + (open("coal") and 1 or 0) + (open("plastic") and 1 or 0)
     hold["requester-chest"] = open("plastic") and 1 or 0
-    hold.substation = (open("pumpjack") and 5 or 0) + (open("coal") and 1 or 0)
-    hold.roboport = open("pumpjack") and 7 or 0
+    hold.substation = (open("pumpjack") and st.cfg.hold_subs or 2) + (open("coal") and 2 or 0) + (open("brick") and 2 or 0)
+    hold.roboport = open("pumpjack") and st.cfg.hold_ports or 0
   end
-  local VITAL = {brick = true, coal = true, plastic = true, pumpjack = true, frame = true, pipe = true, refinery = true, waterpump = true}
   for _, id in ipairs(st.queue) do
     local u = st.units[id]
     local ready = not u.frame or (st.frames[u.frame] or st.posts[u.frame]).active
     if u.kind == "frame" and not u.frame and st.last_frame and not st.units[st.last_frame].done then ready = false end
     local ok = true
-    local vital = VITAL[u.kind] and (st.placed[u.kind] or 0) == 0 or u.kind == "frame"
+    local vital = u.vital
     for n, q in pairs(u.bom) do if (free_stock[n] or 0) - (vital and 0 or hold[n] or 0) < q then ok = false; break end end
     -- never energise more than the running generators can carry
     local mw = unit_mw(u)
@@ -1145,7 +1173,7 @@ local function plan(st)
   st.queue = keep
   MRP.plan(st, needs, free_stock)
   -- loose rocks supply the first stone, long before a quarry pays off
-  if (st.short.stone or 0) > 0 and (st.built.stone or 0) == 0 and game.tick > (st.rock_t or 0) then
+  if st.short and (st.short.stone or 0) > 0 and (st.built.stone or 0) == 0 and game.tick > (st.rock_t or 0) then
     st.rock_t = game.tick + 900
     local n = 0
     for _, q in ipairs(st.ports) do
@@ -1241,7 +1269,7 @@ end
 local function start()
   local s = nauvis()
   local st = {cfg = Config.load(script.test_arg or storage.arg), t0 = game.tick, units = {}, queue = {}, active = {}, built = {}, planned = {}, occ = {},
-    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, modable = {}, placed = {}, retired = {}, ugb = {}, ports = {}, base = {}}
+    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, links = {}, modable = {}, placed = {}, retired = {}, ugb = {}, ports = {}, base = {}}
   storage.F = st
   st.miles = {}
   st.live_mw = st.cfg.robot_mw

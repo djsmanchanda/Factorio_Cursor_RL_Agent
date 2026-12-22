@@ -22,6 +22,7 @@ M.defaults = {
   defer = {["production-science-pack"] = true, ["chemical-science-pack"] = true, ["productivity-module"] = true, ["automation-science-pack"] = true, ["logistic-science-pack"] = true},
   invest_rung = 0.25, invest_ticks = 200000,
   mods = true, mods_rung = 0.16,   -- productivity modules in labs, packs and circuits once this rung is under way
+  hold_subs = 12, hold_ports = 8,  -- kit kept back for the road to advanced circuits
   steel_halves = 2,       -- nearest halves of iron ore kept for steel
   band_halves = 3,        -- advanced-circuit halves on the belt band; 0 turns the band off
   -- after the opening: science rate rungs (packs per second of each colour), built upstream first
