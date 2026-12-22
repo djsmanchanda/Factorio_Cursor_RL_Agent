@@ -19,7 +19,7 @@ end
 
 -- A* over (tile, incoming direction). starts: {x, y, d}; goal(x, y, d) -> true when the tile completes the route.
 -- Returns entities from start to goal, or nil. The goal tile itself always gets a plain pipe.
-function F.route(st, starts, gx, gy)
+local function search_pipe(st, starts, gx, gy, ban)
   local open, n = {}, 0
   local function push(f, node)
     n = n + 1; local i = n
@@ -42,7 +42,7 @@ function F.route(st, starts, gx, gy)
     return top
   end
   local function h(x, y) return (abs(x - gx) + abs(y - gy)) * 0.35 end
-  local function ok(x, y) return not st.occ[k2(x, y)] and T.clear(x, y, 1, 1) end
+  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and T.clear(x, y, 1, 1) end
   local function lonely(x, y, d)
     for q = 1, 4 do
       if q ~= (d + 1) % 4 + 1 and st.fl[k2(x + DX[q], y + DY[q])] and not (x + DX[q] == gx and y + DY[q] == gy) then return false end
@@ -68,12 +68,7 @@ function F.route(st, starts, gx, gy)
         while node do
           if node.e then
             for _, e in pairs(node.e) do out[#out + 1] = e end
-            if node.e[2] then
-              -- remember the buried span: an end pairs with the nearest one on its axis, so spans must never overlap
-              local a, b = node.e[1], node.e[2]
-              local axis = a.y == b.y and "x" or "y"
-              for x = floor(min(a.x, b.x)), floor(max(a.x, b.x)) do for y = floor(min(a.y, b.y)), floor(max(a.y, b.y)) do st.ug[axis .. k2(x, y)] = true end end
-            end
+            if node.e[2] then out.spans = out.spans or {}; out.spans[#out.spans + 1] = node.e end
           end; if not node.from then return out, node.tag end; node = node.from end
       end
       local function go(x, y, d, g, e)
@@ -101,7 +96,7 @@ end
 
 -- Belt route from tile (sx, sy) entered with heading sd to tile (gx, gy), leaving it with heading gd.
 -- Yellow undergrounds hop up to 5 tiles; buried spans on one axis never overlap.
-function F.route_belt(st, sx, sy, sd, gx, gy, gd)
+local function search_belt(st, sx, sy, sd, gx, gy, gd, ban)
   local heap, n = {}, 0
   local function push(f, node)
     n = n + 1; local i = n
@@ -124,7 +119,7 @@ function F.route_belt(st, sx, sy, sd, gx, gy, gd)
     return top
   end
   local function h(x, y) return abs(x - gx) + abs(y - gy) end
-  local function ok(x, y) return not st.occ[k2(x, y)] and T.clear(x, y, 1, 1) end
+  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and T.clear(x, y, 1, 1) end
   local best, steps = {}, 0
   if not ok(sx, sy) or not ok(gx, gy) then return nil end
   push(h(sx, sy), {x = sx, y = sy, d = sd, g = 0})
@@ -140,11 +135,7 @@ function F.route_belt(st, sx, sy, sd, gx, gy, gd)
         while node do
           if node.e then
             for q = #node.e, 1, -1 do out[#out + 1] = node.e[q] end
-            if node.e[2] then
-              local a, b = node.e[1], node.e[2]
-              local axis = a.y == b.y and "x" or "y"
-              for x = floor(min(a.x, b.x)), floor(max(a.x, b.x)) do for y = floor(min(a.y, b.y)), floor(max(a.y, b.y)) do st.ugb[axis .. k2(x, y)] = true end end
-            end
+            if node.e[2] then out.spans = out.spans or {}; out.spans[#out.spans + 1] = node.e end
           end
           node = node.from
         end
@@ -171,6 +162,40 @@ function F.route_belt(st, sx, sy, sd, gx, gy, gd)
     end
   end
 end
+
+-- A path may cross itself inside one search. Accept only routes whose tiles and buried spans are disjoint;
+-- otherwise forbid the offending tile and search again. `buried` is the span registry for that carrier.
+local function settle(search, buried)
+  local ban = {}
+  for _ = 1, 12 do
+    local out, tag = search(ban)
+    if not out then return nil end
+    local used, span, bad = {}, {}, nil
+    for i, e in ipairs(out) do
+      local k = k2(floor(e.x), floor(e.y))
+      if used[k] then bad = k; break end
+      used[k] = true
+    end
+    for _, s in ipairs(out.spans or {}) do
+      if bad then break end
+      local a, b = s[1], s[2]
+      local axis = a.y == b.y and "x" or "y"
+      for x = floor(min(a.x, b.x)), floor(max(a.x, b.x)) do for y = floor(min(a.y, b.y)), floor(max(a.y, b.y)) do
+        local k = axis .. k2(x, y)
+        if span[k] then bad = k2(floor(a.x), floor(a.y)) end
+        span[k] = true
+      end end
+    end
+    if not bad then
+      for k in pairs(span) do buried[k] = true end
+      out.spans = nil
+      return out, tag
+    end
+    ban[bad] = true
+  end
+end
+function F.route(st, starts, gx, gy) return settle(function(ban) return search_pipe(st, starts, gx, gy, ban) end, st.ug) end
+function F.route_belt(st, sx, sy, sd, gx, gy, gd) return settle(function(ban) return search_belt(st, sx, sy, sd, gx, gy, gd, ban) end, st.ugb) end
 
 -- Oil strip: 23 rows centred on the half (rows 11..33). x is mirrored so crude always enters from the aisle.
 -- part 1: pipe rows + first refinery; parts 2..6: further refineries; plastic cells come from F.chem_cell.
