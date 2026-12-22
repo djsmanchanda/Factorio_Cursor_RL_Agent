@@ -187,6 +187,10 @@ class OperationSessionConfig:
     balanced_plate_outlet: bool = False
     compact_science_rows: bool = False
     science_mall_overflow: bool = False
+    # One treatment over the compact layout: every machine that gets built should join a chain that
+    # reaches a lab. Square coverage checks, blocked bridge hops, lab siting, the plate split and
+    # steady generation. The 2026-12-22 science reviews hold the evidence.
+    science_commissioning: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

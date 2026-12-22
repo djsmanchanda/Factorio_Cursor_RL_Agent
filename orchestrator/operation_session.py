@@ -428,6 +428,7 @@ class DeterministicSession:
     balanced_plate_outlet_enabled = False
     compact_science_rows_enabled = False
     science_mall_overflow_enabled = False
+    science_commissioning_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False

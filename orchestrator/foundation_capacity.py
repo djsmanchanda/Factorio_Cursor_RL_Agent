@@ -367,9 +367,35 @@ def capacity_observations(client, surface, force, states, *, growth_targets=None
     return observations
 
 
+# Solar is left out: a night load has to fit what remains. An unreadable generator leaves its
+# grid without a figure instead of a figure that is too low.
+_STEADY_POWER_SURVEY = """
+local steady,unread={},{}
+for _,g in pairs(s.find_entities_filtered{force=f,
+    type={'electric-energy-interface','generator','burner-generator','fusion-generator'}}) do
+  -- Read the flow identity without adding a grid nobody surveyed.
+  local known,id=pcall(function() return tostring(g.electric_network.id) end)
+  if known and result.grids[id] then
+    local ok,w=false,nil
+    if g.type=='electric-energy-interface' then ok,w=pcall(function() return g.power_production end) end
+    if not (ok and type(w)=='number') then
+      ok,w=pcall(function() return g.prototype.get_max_energy_production() end)
+    end
+    if ok and type(w)=='number' and w==w and w>=0 and w<math.huge then steady[id]=(steady[id] or 0)+60*w
+    else unread[id]=true end
+  end
+end
+for id,w in pairs(steady) do if not unread[id] then result.grids[id].steady_generation_w=w end end
+"""
+
+
 def production_survey(read_observation, surface, force, items, *, remote_power=False, bridge_targets=(),
-                      bridge_arms=(), mall_cells=()):
-    """Read machines, their native inserter targets and network flows at one tick."""
+                      bridge_arms=(), mall_cells=(), steady_power=False):
+    """Read machines, their native inserter targets and network flows at one tick.
+
+    ``steady_power`` adds what each grid's generators can sustain. The flow reading also counts an
+    energy interface's stored buffer: 30 GW for a 10 MW source, until the store ran dry.
+    """
     from orchestrator import mall_inputs
 
     slots = mall_inputs.slot_requests(mall_cells)
@@ -524,7 +550,7 @@ for _,e in pairs(s.find_entities_filtered{type={'assembling-machine','furnace'},
     result.machines[tostring(e.unit_number)]=row
   end
 end
-""" + (mall_inputs.SURVEY if slots else "") + "\nreturn result"
+""" + (_STEADY_POWER_SURVEY if steady_power else "") + (mall_inputs.SURVEY if slots else "") + "\nreturn result"
     try:
         result = read_observation(lua)
         return result.get("value") if result.get("ok") else None

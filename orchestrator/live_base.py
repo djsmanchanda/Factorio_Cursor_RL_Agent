@@ -1713,6 +1713,36 @@ def occupied_tiles(
     return tiles
 
 
+def cliff_tiles(
+    client: RconClient, surface: str, min_point: Point, max_point: Point,
+) -> set[tuple[int, int]]:
+    """Tiles whose interior a cliff really collides with inside the box.
+
+    A cliff turns its collision shape, so its bounding box misses tiles that refuse a pole.
+    Each tile beside a cliff is tested against the engine's own collision search instead.
+    """
+    lua = (
+        "local s=game.surfaces['" + surface + "'];local out,seen={},{};"
+        "local area={{" + str(min_point[0]) + "," + str(min_point[1]) + "},"
+        "{" + str(max_point[0]) + "," + str(max_point[1]) + "}};"
+        "for _,c in pairs(s.find_entities_filtered{type='cliff',area=area}) do local b=c.bounding_box;"
+        "for x=math.floor(b.left_top.x)-2,math.ceil(b.right_bottom.x)+1 do "
+        "for y=math.floor(b.left_top.y)-2,math.ceil(b.right_bottom.y)+1 do "
+        "local key=x..','..y;if not seen[key] then seen[key]=true;"
+        "if s.count_entities_filtered{type='cliff',area={{x+0.1,y+0.1},{x+0.9,y+0.9}},limit=1}>0 "
+        "then out[#out+1]=key end end end end end;"
+        "rcon.print('TILES '..table.concat(out,';'))"
+    )
+    raw = _sc(client, lua)
+    if not raw.startswith("TILES"):
+        raise TelemetryError(f"malformed cliff survey: {raw!r}")
+    tiles: set[tuple[int, int]] = set()
+    for pair in filter(None, raw[5:].strip().split(";")):
+        x, _, y = pair.partition(",")
+        tiles.add((int(x), int(y)))
+    return tiles
+
+
 def entity_tile_indices(
     client: RconClient, surface: str, names: Sequence[str],
     min_point: Point, max_point: Point,

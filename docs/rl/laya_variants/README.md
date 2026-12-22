@@ -11,6 +11,39 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Science commissioning (2026-12-22)
+
+[Science commissioning](ops-science-commissioning.json) adds only
+`ops_science_commissioning` to the [compact layout](ops-forecast-compact-science-rows.json).
+Off by default, with no result yet. It bundles five fixes for faults seen
+across 140 finished science runs, none of which consumed a pack. The aim
+is that every machine built joins a chain that reaches a lab.
+
+| Fix | What the runs showed | How to tell it acted |
+|---|---|---|
+| Square coverage and real mine geometry | 34 plastic coal mines never powered. All 34 runs missed C4 | A coal mine over 55 tiles from its port reaches `stage_power` |
+| Blocked bridge poles | 4 poles on a cliff, 1 between two ports | `POWER BRIDGE REROUTE`, `POWER BRIDGE GAP` |
+| Lab beside its packs, lanes kept clear | 31 of 89 red makers never delivered to a lab | `LAB SITE RECOVERY` on a legal default site |
+| Plates split before the provider chest | 18 powered iron rows never crafted with 1,000+ plates in stock | `balanced` in the plate trunk ledger |
+| Steady generation | 46 brownouts, 4 steam plants | `steady_generation_w`, steam offered at satisfaction 1 |
+
+* A corner outside the 55-tile circle counts only when Factorio confirms
+  that a powered port serves it. Otherwise the stage still asks for coverage.
+* Only our own unbuilt pole ghosts are withdrawn, only on a cliff, and only
+  after everything else in that bridge is built.
+* A lab moves only before anything is saved, funded, submitted or built.
+  Other belts avoid its lanes once a lab packet exists.
+* The split applies to new trunks from owned basic refineries.
+* Steam is offered after load exceeds steady supply for 1,800 ticks over
+  three samples. The operation still measures the deficit itself.
+
+It adds no raw stone supply, so a boiler can still wait for a stone
+furnace. One steam unit adds 1.8 MW. The stall guard, funding, row sizing,
+steel and the mall are unchanged. Compare against the compact layout on
+fresh matched starts at equal elapsed ticks. Packs made mostly fill belts,
+so judge C4, labs placed, first delivery of each colour, starved rows,
+brownouts and consumption. The bundle cannot credit a single fix.
+
 ### Science expansion trials (2026-12-22)
 
 [Expansion evidence and capacity plan](../Laya_Science_Expansion.md) lists
