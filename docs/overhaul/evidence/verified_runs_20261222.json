@@ -1,0 +1,104 @@
+{
+ "note": "All runs start from saves/mod_playground.zip on 2.1.28. One run per arm; runs are deterministic, so small differences are not evidence of an effect.",
+ "default_policy": {
+  "run": "plain2",
+  "milestones": {
+   "steel": 17130,
+   "plastic": 42450,
+   "advanced": 44040,
+   "red": 108660,
+   "green": 108690,
+   "blue": 112020,
+   "purple": 112530,
+   "research": 112830,
+   "mp4": 672750,
+   "rocket": 1070842
+  },
+  "max_robots": 100
+ },
+ "search_winners_before_fixes": {
+  "final0": {
+   "mp4": 672750,
+   "rocket": null
+  },
+  "final1": {
+   "mp4": 672750,
+   "rocket": null
+  },
+  "final2": {
+   "mp4": 675570,
+   "rocket": null
+  },
+  "final3": {
+   "mp4": 678000,
+   "rocket": null
+  },
+  "final4": {
+   "mp4": 677670,
+   "rocket": null
+  },
+  "final5": {
+   "mp4": 676680,
+   "rocket": null
+  }
+ },
+ "after_rocket_fixes_before_balancer": {
+  "fixA": {
+   "mp4": 700800,
+   "rocket": 1030702
+  },
+  "fix1": {
+   "mp4": 672750,
+   "rocket": 1088002
+  },
+  "fix2": {
+   "mp4": 675570,
+   "rocket": 1093642
+  },
+  "fix5": {
+   "mp4": 676680,
+   "rocket": 1082902
+  }
+ },
+ "circuit_arms": {
+  "c0": {
+   "mp4": 672750,
+   "iron_made": 164312,
+   "copper_made": 71306,
+   "mean_mw_after_200k": 24.3,
+   "mines_run_dry": {
+    "iron": 2
+   }
+  },
+  "cM": {
+   "mp4": 675810,
+   "iron_made": 145979,
+   "copper_made": 57027,
+   "mean_mw_after_200k": 22.2,
+   "mines_run_dry": {}
+  },
+  "cM2": {
+   "mp4": 675480,
+   "iron_made": 143508,
+   "copper_made": 54750,
+   "mean_mw_after_200k": 22.2,
+   "mines_run_dry": {}
+  },
+  "cP": {
+   "mp4": 678360,
+   "iron_made": 168645,
+   "copper_made": 74261,
+   "mean_mw_after_200k": 24.8,
+   "mines_run_dry": {
+    "iron": 2
+   }
+  },
+  "cMP": {
+   "mp4": 675570,
+   "iron_made": 144443,
+   "copper_made": 56830,
+   "mean_mw_after_200k": 22.1,
+   "mines_run_dry": {}
+  }
+ }
+}

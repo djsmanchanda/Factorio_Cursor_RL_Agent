@@ -1,4 +1,5 @@
 -- Path: forge/mod/config.lua | Purpose: Tunable policy parameters; every value can be overridden per run by JSON.
+local Policy = require("policy")
 local M = {}
 
 M.defaults = {
@@ -18,6 +19,8 @@ M.defaults = {
   batch_seconds = 10,     -- target length of one mall batch
   buffer_seconds = 40,    -- standing ingredient buffer of dedicated machines
   stuck_ticks = 2400,
+  gates = nil,            -- (true in continuous mode) stop drills by logistic condition once the network holds this much of their product
+  gate = {["iron-plate"] = 4000, ["copper-plate"] = 4000, ["steel-plate"] = 3000, ["stone-brick"] = 1500, stone = 1000, coal = 2000, ["iron-ore"] = 500},
   min_batch = {["iron-gear-wheel"] = 5, ["copper-cable"] = 6, ["electronic-circuit"] = 5, pipe = 10, ["iron-stick"] = 10, ["advanced-circuit"] = 2},
   cap = {["iron-gear-wheel"] = 60, ["electronic-circuit"] = 60, ["plastic-bar"] = 400, ["advanced-circuit"] = 200, sulfur = 100, ["processing-unit"] = 60, ["electric-engine-unit"] = 20, concrete = 100, ["rocket-fuel"] = 20, ["low-density-structure"] = 20, ["solid-fuel"] = 60, ["engine-unit"] = 20, ["productivity-module"] = 10, ["electric-furnace"] = 10, inserter = 40, pipe = 60, ["iron-stick"] = 60},  -- network stock at which dedicated lines pause
   -- packs that wait while the factory is still growing towards invest_rung
@@ -45,9 +48,11 @@ M.defaults = {
   },
 }
 
-function M.load(arg)
+-- Lowest to highest: general defaults, the evolved policy for a known map, the caller's own values.
+function M.load(arg, seed)
   local cfg = {}
   for k, v in pairs(M.defaults) do cfg[k] = v end
+  if seed == Policy.seed then for k, v in pairs(helpers.json_to_table(Policy.values)) do cfg[k] = v end end
   if arg and arg ~= "" then
     local over = helpers.json_to_table(arg)
     if type(over) ~= "table" then error("forge: configuration is not a JSON object") end
@@ -56,6 +61,7 @@ function M.load(arg)
   if cfg.continuous then
     if cfg.rocket_only then error("continuous and rocket_only are incompatible") end
     cfg.stop_at = "time_only"
+    if cfg.gates == nil then cfg.gates = true end   -- long worlds must not mine ore nobody uses
   end
   return cfg
 end

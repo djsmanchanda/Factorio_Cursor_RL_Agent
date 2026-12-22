@@ -161,6 +161,26 @@ local function finish(st, u)
     st.npairs = st.npairs + 1
     st.pairs[st.npairs] = p
   end
+  -- Drills have no ingredients to withhold, so the planner cannot pause them. A logistic condition can: the drill
+  -- stops by itself while the network already holds enough of what this cell makes.
+  local made = st.cfg.gates and PRODUCT[u.kind]
+  if made and st.cfg.gate[made] then
+    local c = u.ents[1].e.get_or_create_control_behavior()
+    c.connect_to_logistic_network = true
+    c.logistic_condition = {comparator = "<", first_signal = {type = "item", name = made}, constant = st.cfg.gate[made]}
+  end
+  if u.valve then
+    -- a red wire from the tank opens the pump only while that tank is nearly full
+    local tank, pump = nauvis().find_entity("storage-tank", u.valve.tank), u.ents[2].e
+    local red = defines.wire_connector_id.circuit_red
+    if tank then
+      tank.get_wire_connector(red, true).connect_to(pump.get_wire_connector(red, true))
+      local c = pump.get_or_create_control_behavior()
+      c.circuit_enable_disable = true
+      c.circuit_condition = {comparator = ">", first_signal = {type = "fluid", name = u.valve.fluid}, constant = u.valve.above}
+      st.valves[#st.valves + 1] = {tank = tank, pump = pump, fluid = u.valve.fluid}
+    end
+  end
   if u.kind == "silo" then
     st.silo = u.ents[1].e
     st.silo.set_recipe("rocket-part")
@@ -1176,6 +1196,29 @@ local STEAM_MW, COAL_PER_STEAM = 1.8, 0.45
 local MINES = {iron = true, copper = true, steel = true, brick = true, stone = true, coal = true}
 local function retire_mines(st)
   local empty = defines.entity_status.no_minable_resources
+  -- Coal drills that feed a boiler or a boiler belt take generation with them when they run dry.
+  local function lose_steam(n)
+    st.planned.steam = st.planned.steam - n
+    st.built.steam = st.built.steam - n
+    st.retired.steam = (st.retired.steam or 0) + n
+    st.nosite.steam = nil
+  end
+  for _, u in pairs(st.units) do
+    if u.done and not u.retired and (u.kind == "coalbelt" or u.kind == "steam" and u.direct) then
+      for _, e in pairs(u.ents) do
+        if e.n == "electric-mining-drill" and e.e and e.e.valid and e.e.status == empty then
+          u.retired = true
+          if u.kind == "steam" then lose_steam(1)
+          else
+            -- one belt drill carries about 1.4 boilers
+            st.belt_loss = (st.belt_loss or 0) + 0.65 / COAL_PER_STEAM
+            while st.belt_loss >= 1 do st.belt_loss = st.belt_loss - 1; lose_steam(1) end
+          end
+          break
+        end
+      end
+    end
+  end
   for _, u in pairs(st.units) do
     if u.done and not u.retired and MINES[u.kind] then
       local d = u.ents[1].e
@@ -1446,7 +1489,11 @@ local function report(st)
       flow[side] = t
     end
   end
-  log_line{event = "report", retired = st.retired, rung = st.rung, flow = flow, technology = st.cfg.continuous and tech.name or nil, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
+  local tanks = {}
+  for _, v in pairs(st.valves) do if v.tank.valid and v.pump.valid then
+    tanks[v.fluid] = {level = floor(v.tank.get_fluid_count(v.fluid)), cracking = not v.pump.get_or_create_control_behavior().disabled}
+  end end
+  log_line{event = "report", tanks = tanks, retired = st.retired, rung = st.rung, flow = flow, technology = st.cfg.continuous and tech.name or nil, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
     short = st.short, waiting = st.why, held = st.held, load = st.live_mw, supply = generation(st), robots = net and {net.all_construction_robots, net.all_logistic_robots}, stuck = st.stuck, ghosted = st.ghosted, power = st.eei.valid and st.eei.energy / 5e8,
     bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end
@@ -1504,8 +1551,8 @@ end
 ---------------------------------------------------------------- lifecycle
 local function start()
   local s = nauvis()
-  local st = {cfg = Config.load(script.test_arg or storage.arg), t0 = game.tick, units = {}, queue = {}, active = {}, built = {}, planned = {}, occ = {},
-    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, links = {}, modable = {}, placed = {}, retired = {}, ugb = {}, ports = {}, base = {}}
+  local st = {cfg = Config.load(script.test_arg or storage.arg, s.map_gen_settings.seed), t0 = game.tick, units = {}, queue = {}, active = {}, built = {}, planned = {}, occ = {},
+    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, valves = {}, links = {}, modable = {}, placed = {}, retired = {}, ugb = {}, ports = {}, base = {}}
   storage.F = st
   st.miles = {}
   st.live_mw = st.cfg.robot_mw
