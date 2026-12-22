@@ -13,7 +13,7 @@ KINDS = ["iron", "copper", "steel", "brick", "stone", "craft", "gear", "circuit"
 SCALARS = {  # name: (low, high, integer)
     "batch_seconds": (4, 40, False), "buffer_seconds": (15, 90, False), "window_units": (8, 60, True), "frame_cost": (5, 90, True),
     "robot_mw": (1.5, 7, False), "power_margin": (0.5, 1.0, False), "power_ceiling": (0.9, 1.4, False), "invest_rung": (0, 0.5, False),
-    "invest_ticks": (60000, 260000, True), "power_radius": (80, 220, True), "band_halves": (0, 3, True), "steel_halves": (0, 3, True), "px": (0, 41, True), "py": (0, 46, True)}
+    "invest_ticks": (60000, 260000, True), "power_radius": (80, 220, True), "band_halves": (0, 3, True), "steel_halves": (0, 3, True), "mods_rung": (0.05, 0.6, False), "px": (0, 41, True), "py": (0, 46, True)}
 BASE_ORDER = [["iron", 3], ["copper", 1], ["gear", 1], ["craft", 3], ["iron", 3], ["circuit", 1], ["copper", 1], ["iron", 2], ["steel", 3], ["brick", 1],
               ["coal", 1], ["copper", 2], ["steel", 1], ["oil", 1], ["plastic", 1], ["advanced", 1], ["iron", 2], ["plastic", 1], ["circuit", 2], ["copper", 2],
               ["craft", 4], ["gear", 1], ["advanced", 2], ["steel", 2], ["band", 1], ["steel", 2], ["iron", 2], ["stone", 1], ["band", 1], ["band", 1]]
@@ -36,7 +36,7 @@ def decode(g, ticks):
 
 def fresh(rng):
     g = {"order": copy.deepcopy(BASE_ORDER), "batch_seconds": 10, "buffer_seconds": 40, "window_units": 30, "frame_cost": 40, "robot_mw": 2.5, "power_margin": 0.85,
-         "power_ceiling": 1.1, "invest_rung": 0.25, "invest_ticks": 200000, "power_radius": 140, "steel_halves": rng.choice([1, 2, 2, 3]), "band_halves": rng.choice([0, 0, 1, 2, 3]),
+         "power_ceiling": 1.1, "invest_rung": 0.25, "invest_ticks": 200000, "power_radius": 140, "mods_rung": 0.25, "steel_halves": rng.choice([1, 2, 2, 3]), "band_halves": rng.choice([0, 0, 1, 2, 3]),
          "px": rng.randrange(42), "py": rng.randrange(47), "machine_late": rng.choice(["assembling-machine-1", "assembling-machine-2"]),
          "ladder": [0.08, 0.16, 0.25, 0.35, 0.5], "boost": {"iron": 1.2, "copper": 1.2, "circuit": 1.2, "advanced": 1.2, "gear": 1.5}}
     return g
@@ -116,7 +116,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run"); ap.add_argument("--workers", type=int, default=14); ap.add_argument("--ticks", type=int, default=450000)
     ap.add_argument("--minutes", type=float, default=30); ap.add_argument("--init", type=int, default=60); ap.add_argument("--pop", type=int, default=24)
-    ap.add_argument("--seed", type=int, default=1); ap.add_argument("--resume", nargs="*", default=[]); ap.add_argument("--heat", type=float, default=1.0)
+    ap.add_argument("--phases", help="JSON list of [px, py] to start fresh genomes from"); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--resume", nargs="*", default=[]); ap.add_argument("--heat", type=float, default=1.0)
     a = ap.parse_args()
     rng = random.Random(a.seed)
     root = forge.LAB / "evolve" / a.run
@@ -130,7 +130,14 @@ def main():
     for f in a.resume:
         rows = sorted((json.loads(l) for l in open(f)), key=lambda x: x["cost"])
         queue += [x["g"] for x in rows[:a.pop]]
-    queue += [fresh(rng) for _ in range(a.init)]
+    phases = json.load(open(a.phases)) if a.phases else None
+    for _ in range(a.init):
+        g = fresh(rng)
+        if phases:
+            g["px"], g["py"] = rng.choice(phases)
+            g["band_halves"] = rng.choice([0, 1, 2, 2, 3])
+            g = mutate(g, rng, 1.5)
+        queue.append(g)
     with cf.ThreadPoolExecutor(a.workers) as ex:
         live = {}
         def spawn():
