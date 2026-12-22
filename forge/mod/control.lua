@@ -80,8 +80,18 @@ local function add_unit(st, u)
   return u
 end
 
+local function module_inventory(m)
+  return m.get_inventory(m.type == "lab" and defines.inventory.lab_modules or defines.inventory.crafter_modules)
+end
 local function place(st, u)
   local s = nauvis()
+  if u.target then
+    -- robots bring the modules through an ordinary item request
+    local slots = {}
+    for i = 1, u.bom["productivity-module"] do slots[i] = {inventory = u.target.type == "lab" and defines.inventory.lab_modules or defines.inventory.crafter_modules, stack = i - 1, count = 1} end
+    s.create_entity{name = "item-request-proxy", position = u.target.position, force = force(), target = u.target,
+      modules = {{id = {name = "productivity-module"}, items = {in_inventory = slots}}}}
+  end
   for _, e in pairs(u.ents) do
     local w, h = size(e.n, e.d)
     local area = {{e.x - w / 2, e.y - h / 2}, {e.x + w / 2, e.y + h / 2}}
@@ -92,6 +102,7 @@ local function place(st, u)
   st.active[#st.active + 1] = u.id
 end
 
+local MODULE_WORTH = {purple = 8, blue = 7, green = 4, red = 3, advanced = 6, circuit = 5, module = 2}
 local function finish(st, u)
   u.done = game.tick
   st.built[u.kind] = (st.built[u.kind] or 0) + 1
@@ -111,6 +122,11 @@ local function finish(st, u)
       p.fixed = p.fixed or {}
       local crafts = machine.crafting_speed / r.energy
       p.fixed[slot] = {m = machine, item = item, i = i, crafts = crafts, rate = crafts * r.products[1].amount}
+    end
+    -- the machine that turns inputs into the final product is worth two modules
+    local worker = u.pairkind and u.ents[2].e or m
+    if u.lab or (MODULE_WORTH[u.kind] and #module_inventory(worker) >= 2) then
+      st.modable[#st.modable + 1] = {e = worker, worth = u.lab and 10 or MODULE_WORTH[u.kind]}
     end
     if u.lab then
       p.labs = (p.labs or 0) + 1
@@ -161,6 +177,7 @@ local function track(st)
         end
       end
     end
+    if u.target and u.target.valid and module_inventory(u.target).get_item_count("productivity-module") < u.bom["productivity-module"] then open = open + 1 end
     if open == 0 then finish(st, u) else keep[#keep + 1] = id end
   end
   st.active = keep
@@ -830,6 +847,16 @@ ADD.lab = function(st)
   local i = {}; for _, k in pairs(st.cfg.packs) do i[k] = 1 end
   return add_craft(st, {kind = "lab", lab = true, inputs = i})
 end
+-- Two productivity modules for the most valuable machine that has none.
+ADD.mods = function(st)
+  local best
+  for i, q in pairs(st.modable) do if q.e.valid and (not best or q.worth > st.modable[best].worth) then best = i end end
+  if not best then return nil end
+  local q = table.remove(st.modable, best)
+  local u = add_unit(st, {kind = "mods", ents = {}, target = q.e})
+  u.bom = {["productivity-module"] = 2}
+  return u
+end
 for _, k in pairs{"iron", "copper", "brick", "steel", "coal", "stone"} do ADD[k] = function(st) return add_mine(st, k) end end
 
 ---------------------------------------------------------------- belt band
@@ -999,6 +1026,13 @@ end
 local function climb(st, room)
   local n = per_unit(st)
   for _, s in ipairs(st.cfg.ladder) do
+    if st.cfg.mods and s >= st.cfg.mods_rung then
+      while room > 0 and #st.modable > 0 and (st.built.module or 0) > 0 do
+        if not ADD.mods(st) then break end
+        st.planned.mods = (st.planned.mods or 0) + 1
+        room = room - 1
+      end
+    end
     for _, kind in ipairs(st.cfg.flow) do
       local target = math.ceil(s * n[kind] * (st.cfg.boost[kind] or 1) - 0.05)
       if kind == "plastic" then st.plastic_coal = s * n.coal * 0.65
@@ -1207,7 +1241,7 @@ end
 local function start()
   local s = nauvis()
   local st = {cfg = Config.load(script.test_arg or storage.arg), t0 = game.tick, units = {}, queue = {}, active = {}, built = {}, planned = {}, occ = {},
-    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, placed = {}, retired = {}, ugb = {}, ports = {}, base = {}}
+    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, modable = {}, placed = {}, retired = {}, ugb = {}, ports = {}, base = {}}
   storage.F = st
   st.miles = {}
   st.live_mw = st.cfg.robot_mw
@@ -1235,6 +1269,23 @@ local function start()
     end
     return v + min(cols, 20) * 0.08
   end)
+  if st.cfg.scan then
+    -- offline aid: what every grid offset offers near the hub
+    for px = 0, L.PX - 1 do for py = 0, L.PY - 1 do
+      st.px, st.py, st.halves = px, py, {}
+      local b = B.site(st, 2)
+      if b then
+        local cols, used = 0, {}
+        for _, g in ipairs(site_power(st)) do local k = g.i .. "," .. g.j .. "," .. g.side .. "," .. g.r; if not used[k] and g.score < 60 then used[k] = true; cols = cols + #g.cols end end
+        local st1, near = site_mines(st, "steel"), 0
+        for q = 1, min(2, #st1) do near = near + #st1[q].cells - st1[q].score / 20 end
+        local iron, ni = site_mines(st, "iron"), 0
+        for q = 1, min(3, #iron) do ni = ni + #iron[q].cells end
+        log_line{event = "scan", px = px, py = py, v = b.v, cells = b.cells, x = b.halves[3].hx, y = b.oy + b.r, dir = b.dir, power = cols, steel = near, iron = ni}
+      end
+    end end
+    script.finish_test(true); return
+  end
   if st.cfg.px then st.px, st.py = st.cfg.px, st.cfg.py end
   for _, e in pairs(s.find_entities_filtered{force = "player"}) do
     if e.type ~= "character" and prototypes.entity[e.name].tile_width > 0 and not e.name:find("robot") then claim(st, {ent(e.name, e.position.x, e.position.y, e.direction)}) end
