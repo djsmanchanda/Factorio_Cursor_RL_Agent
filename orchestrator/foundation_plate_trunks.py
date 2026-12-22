@@ -198,7 +198,9 @@ def _verify_row(state, row):
                 type(fresh) is not bool or (fresh and not head_ug) or (relay and head_ug != fresh) or
                 (tunnel is not None and (type(tunnel) is not int
                                          or not 2 <= tunnel <= UNDERGROUND_REACH[row["belt_type"]])) or
-                {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel")} != next_shared_consumer_port(
+                (entry.get("smelter_side") is not None
+                 and (type(entry["smelter_side"]) is not int or entry["smelter_side"] not in (-1, 1))) or
+                {k: v for k, v in entry.items() if k not in ("rate", "outlet_tunnel", "smelter_side")} != next_shared_consumer_port(
                     expected, trunk_gap=gap, head_underground=head_ug, fresh_head=fresh, head_relay=relay,
                     surface_gap=surface, compact_relay=compact, north=entry["port"][2] == "north")):
             raise ValueError("Invalid foundation consumer allocation")
@@ -218,17 +220,52 @@ def _branch_apron(row, port):
             *(tile for a in shared_consumer_placements(row, port) for tile in entity_footprint_tiles(a))}
 
 
-def reserved_branch_tiles(bridge, surface, force):
+def _smelter_tiles(row, *, own=(), poles=True):
+    """Land each steel outlet keeps for its furnace. A power line may still use the pole spot."""
+    from orchestrator.science_feedstocks import outlet_smelter
+
+    tiles = set()
+    for consumer, port in row["consumer_ports"].items():
+        if port.get("smelter_side") is None or consumer in own:
+            continue
+        cell, pole = outlet_smelter(port["port"], port["smelter_side"])
+        tiles.update(tile for a in cell for tile in entity_footprint_tiles(a))
+        if poles:
+            tiles.add(tuple(map(math.floor, pole)))
+    return tiles
+
+
+def _open_lane(row):
+    """The strip ahead of the trunk head: 206191 and 206207 had a science row planned across it."""
+    x, y, heading = next_shared_consumer_port(row)["trunk_continuation"]
+    dx, dy = map(int, DIRECTION_VECTORS[heading])
+    x, y = math.floor(x), math.floor(y)
+    return {(x + step * dx + side * dy, y + step * dy + side * dx)
+            for step in range(-2, _MAX_SURFACE_GAP + 1) for side in (-1, 0, 1)}
+
+
+def kept_smelter_tiles(bridge, surface, force, *, own=()):
+    """ops_steel_outlet_room: every steel outlet's kept land, except for the sources in ``own``."""
+    if not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None):
+        return set()
+    return set().union(*(_smelter_tiles(row, own=own)
+                         for row in _load(_path(bridge, surface, force), bridge.episode_id).values()))
+
+
+def reserved_branch_tiles(bridge, surface, force, *, own=(), poles=True):
     """Protect allocated packets and the next splitter, continuation and outlet approach."""
     if not getattr(bridge, "episode_id", None) or not getattr(bridge, "script_output", None):
         return set()
     rows = _load(_path(bridge, surface, force), bridge.episode_id)
     tiles = set()
-    for row in rows.values():
+    config = active_session_config()
+    for item, row in rows.items():
         tiles.update(tile for port in row["consumer_ports"].values()
                      for a in shared_consumer_placements(row, port) for tile in entity_footprint_tiles(a))
+        tiles.update(_smelter_tiles(row, own=own, poles=poles))
+        if item == "iron-plate" and config and getattr(config, "steel_outlet_room", False):
+            tiles.update(_open_lane(row))
         tiles.update(_branch_apron(row, next_shared_consumer_port(row)))
-        config = active_session_config()
         if config and getattr(config, "compact_science_rows", False):
             tiles.update(_branch_apron(row, next_shared_consumer_port(row, north=True)))
     return tiles
@@ -254,7 +291,7 @@ def reserved_trunk_tiles(bridge, surface, force):
         except StuckError:
             continue
         tiles.update(tile for a in spine for tile in entity_footprint_tiles(a))
-    return tiles | reserved_branch_tiles(bridge, surface, force)
+    return tiles | reserved_branch_tiles(bridge, surface, force, poles=False)
 
 
 def _clear_owned_trunk_poles(client, bridge, surface, force, name, foreign, signatures, emit):
@@ -423,7 +460,8 @@ def _direct_port(client, bridge, surface, force, row):
     x, y = map(math.floor, south["trunk_continuation"][:2])
     survey = live_base.transport_occupancy_snapshot(client, surface, (x - 4, y - 9), (x + 2, y + 10)).occupancy
     blocked = (_district_reserved_tiles(bridge) | owned_feedstock_power_tiles(bridge, surface, force)
-               | _other_trunk_reserved_tiles(bridge, surface, force, row) | owned_science_layout_tiles(bridge))
+               | _other_trunk_reserved_tiles(bridge, surface, force, row) | owned_science_layout_tiles(bridge)
+               | _smelter_tiles(row))
     blocked.update(tile for occ in survey.occupants for tile in occ.tiles)
     blocked.update(tile for tile, way in belt_discharges(survey.occupants)
                    if (tile, way) != ((x - 2, y), "east"))
@@ -440,6 +478,67 @@ def _direct_port(client, bridge, surface, force, row):
                 client, shared_consumer_placements(row, candidate)):
             return candidate
     return south  # The existing guarded bypass handles blocked heads.
+
+
+def _smelter_port(client, bridge, surface, force, row):
+    """ops_steel_outlet_room: the nearest outlet on this trunk with room for a powered steel furnace.
+
+    An ordinary outlet only checks its own two-tile exit. In 16 of 43 long 2026-12-22 runs a science row
+    then stood on the land the furnace needed, and engines and rails never got steel. The trunk may run on
+    as plain belt, as the surface bypass does, until one side has room.
+    """
+    from orchestrator import science_feedstocks as feed
+    from orchestrator.dedicated_science import owned_science_layout_tiles
+
+    head = next_shared_consumer_port(row)["trunk_continuation"]
+    dx = int(DIRECTION_VECTORS[head[2]][0])
+    if not dx:
+        return None
+    x, y = math.floor(head[0]) - 3 * dx, math.floor(head[1])
+    ends = sorted((x - 2 * dx, x + (_MAX_SURFACE_GAP + 8) * dx))
+    survey = live_base.transport_occupancy_snapshot(client, surface, (ends[0], y - 13), (ends[1], y + 14)).occupancy
+    _, path = feed._identity(bridge, surface, force)
+    blocked = (feed._reserved_tiles(feed._load(path, bridge.episode_id), bridge=bridge).keys()
+               | _other_trunk_reserved_tiles(bridge, surface, force, row) | owned_science_layout_tiles(bridge)
+               | _smelter_tiles(row))
+    blocked.update(tile for occ in survey.occupants for tile in occ.tiles)
+    blocked.update(tile for tile, way in belt_discharges(survey.occupants) if (tile, way) != ((x + dx, y), head[2]))
+    used = [port["port"][2] for port in row["consumer_ports"].values()]
+    sides = sorted(("south", "north"), key=used.count)
+    for gap in range(_MAX_SURFACE_GAP + 1):
+        if gap and (x + gap * dx, y) in blocked:
+            return None
+        for heading in sides:
+            port = next_shared_consumer_port(row, trunk_gap=gap, surface_gap=bool(gap), north=heading == "north")
+            placements = shared_consumer_placements(row, port)
+            if not blocked.isdisjoint(_branch_apron(row, port)) or not feed._placeable(client, placements):
+                continue
+            own = {tile for a in placements for tile in entity_footprint_tiles(a)}
+            for side in (dx, -dx):
+                cell, pole = feed.outlet_smelter(port["port"], side)
+                tiles = {tile for a in cell for tile in entity_footprint_tiles(a)} | {tuple(map(math.floor, pole))}
+                if not blocked.isdisjoint(tiles) or tiles & own:
+                    continue
+                pole = {"action_type": "place_ghost", "entity": "medium-electric-pole",
+                        "position": {"x": pole[0], "y": pole[1]}}
+                if feed._placeable(client, [*cell, pole]) and (
+                        feed._has_source_power_site(client, cell, blocked | own)
+                        or feed._ore_power_fallback("steel-plate")
+                        and feed._has_source_power_site(client, cell, blocked | own, allow_ore=True)):
+                    return {**port, "smelter_side": side}
+    return None
+
+
+def _new_port(client, bridge, surface, force, row, item, consumer, emit):
+    config = active_session_config()
+    if config and getattr(config, "steel_outlet_room", False) and item == "iron-plate" and consumer.endswith("/steel-plate"):
+        port = _smelter_port(client, bridge, surface, force, row)
+        emit(f"  STEEL OUTLET ROOM (ops_steel_outlet_room): {consumer} "
+             + (f"outlet {tuple(port['port'])} has room for its furnace, after {port.get('trunk_gap', 0)} extra belts"
+                if port else "has no outlet with room for a furnace; using the ordinary one"))
+        if port is not None:
+            return port
+    return _direct_port(client, bridge, surface, force, row)
 
 
 def _bypass_surface_approach(client, row, head, blocked, occupancy):
@@ -1253,7 +1352,8 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
     if build and (previous is None or rate > previous["rate"]):
         _require_capacity(client, surface, force, state, row, belt, item, consumer, rate, bridge=bridge)
         if previous is not None or not ports:
-            ports[consumer] = {**(previous or _direct_port(client, bridge, surface, force, row)), "rate": rate}
+            ports[consumer] = {**(previous or _new_port(client, bridge, surface, force, row, item, consumer, emit)),
+                               "rate": rate}
             rows[item] = row
             _save(path, bridge.episode_id, surface, force, rows)
     elif build and _uncommitted_steel_draw(bridge, item, {consumer: previous}):
@@ -1292,7 +1392,7 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
     for index, key in enumerate(consumers):
         if key not in ports:
             # Finish predecessor packets before binding another outlet downstream.
-            ports[key] = {**_direct_port(client, bridge, surface, force, row), "rate": rate}
+            ports[key] = {**_new_port(client, bridge, surface, force, row, item, consumer, emit), "rate": rate}
             _save(path, bridge.episode_id, surface, force, rows)
         port = ports[key]
         placements = shared_consumer_placements(row, port)
@@ -1317,7 +1417,15 @@ def _endpoint(client, bridge, surface, force, item, consumer, path, rate, emit, 
         except StuckError as error:
             if not build or error.code != "foundation_trunk_site_wait" or index != len(ports) - 1:
                 raise
-            candidate = _bypass_unbuilt_branch(client, bridge, surface, force, row, key, trunk_head, owner)
+            candidate = None
+            if port.pop("smelter_side", None) is not None and _is_unsubmitted_branch(
+                    client, bridge, surface, force, placements, owner):
+                # The land changed before the outlet was built. Look again; any other bypass keeps no furnace land.
+                others = {**row, "consumer_ports": {k: p for k, p in ports.items() if k != key}}
+                if (moved := _smelter_port(client, bridge, surface, force, others)) is not None:
+                    candidate = {**moved, "rate": port["rate"]}
+            if candidate is None:
+                candidate = _bypass_unbuilt_branch(client, bridge, surface, force, row, key, trunk_head, owner)
             if candidate is None and foreign_discharge:
                 candidate = _outlet_tunnel_for_unbuilt_branch(client, bridge, surface, force, row, key, owner)
             if candidate is None:
