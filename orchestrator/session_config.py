@@ -188,9 +188,12 @@ class OperationSessionConfig:
     compact_science_rows: bool = False
     science_mall_overflow: bool = False
     # One treatment over the compact layout: every machine that gets built should join a chain that
-    # reaches a lab. Square coverage checks, blocked bridge hops, lab siting, the plate split and
-    # steady generation. The 2026-12-22 science reviews hold the evidence.
+    # reaches a lab. Square coverage checks, blocked bridge hops, lab siting and steady generation.
+    # The 2026-12-22 science reviews hold the evidence.
     science_commissioning: bool = False
+    # A pack works on its other inputs while one of them only waits, and an installed feed outlet
+    # may cross land another row has reserved for growth but not built on.
+    pack_input_progress: bool = False
     science_flow_trace: bool = False
     provider_cap_before_power: bool = False
     # Requested steel above the compact seed's capacity admits district promotion before AC. The

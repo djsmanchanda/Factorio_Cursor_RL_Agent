@@ -20,6 +20,7 @@ from orchestrator.game_bridge import load_json
 from orchestrator.material_reservations import active_material_ledger
 from orchestrator.operation_invocations import acknowledged_layout, plan_sha256
 from orchestrator.packet_forecast import packet_forecast
+from orchestrator.parts_mall import MaterialShortage
 from orchestrator.roboport_placement import construction_site_cost
 from orchestrator.recoverable_retirement import RecoverableRetirementPending, retire_entities_via_bots
 from orchestrator.science_feedstocks import (
@@ -700,8 +701,12 @@ def _foreign_row_discharge(plan, record, item):
     return None
 
 
-def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRON_SLICES):
-    """Reserve eastward growth slices for active dedicated rows so later routes avoid boxing them in."""
+def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRON_SLICES, keep_open=frozenset()):
+    """Reserve eastward growth slices for active dedicated rows so later routes avoid boxing them in.
+
+    ``keep_open`` holds the exit tiles of feeds that are already installed. A row gives up the
+    unbuilt slices from the first one covering such a tile. It can still grow in a parallel segment.
+    """
     reserved = []
     for other_item, other_row in record["rows"].items():
         if (
@@ -714,11 +719,14 @@ def _expansion_apron_actions(record, *, exclude_item=None, slices=EXPANSION_APRO
         segments = _row_segments(other_row)
         last_seg = segments[-1]
         remaining = other_row.get("growth_slots", 0) - sum(seg["count"] for seg in segments)
-        apron, _, _ = _row_layout(
-            other_item, last_seg["origin"], last_seg["count"],
-            max(slices, remaining), set(), continuation=True
-        )
-        reserved.extend(apron["phases"][0]["actions"])
+        for width in range(max(slices, remaining), 0, -1):
+            apron, _, _ = _row_layout(
+                other_item, last_seg["origin"], last_seg["count"], width, set(), continuation=True
+            )
+            claim = apron["phases"][0]["actions"]
+            if not keep_open or keep_open.isdisjoint(t for a in claim for t in entity_footprint_tiles(a)):
+                reserved.extend(claim)
+                break
     return reserved
 
 
@@ -814,7 +822,10 @@ def _build_packet(session, item, row, sources, consumers, needed, record, *, con
         for port in other["ports"].values():
             if tuple(port) not in ports_in_use:
                 owned.extend(_ghost("transport-belt", _after(port, d)) for d in (1, 2))
-    other_aprons = _expansion_apron_actions(record, exclude_item=item)
+    # ops_pack_input_progress: an installed outlet outranks a neighbour's unused growth. In 206170 the
+    # steel port opened onto land kept for four iron-stick machines, and engines never found a site.
+    keep_open = _exit_tiles(sources) if config and getattr(config, "pack_input_progress", False) else frozenset()
+    other_aprons = _expansion_apron_actions(record, exclude_item=item, keep_open=keep_open)
     other_apron_tiles = {tile for a in other_aprons for tile in entity_footprint_tiles(a)}
     if compact:
         from orchestrator.construction_coverage import _oil_reservation_tiles
@@ -2650,8 +2661,7 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                 output = plan["units_per_craft"] if plan else spec.get("product_amount", 1)
                 return effective_output * spec["amounts"][idx] / output
 
-            sources = {}
-            for part in spec["ingredients"]:
+            def _source(part):
                 part_rate = _part_demand(part)
                 if part in FEEDSTOCKS:
                     pos = ensure_science_feedstock(
@@ -2680,7 +2690,36 @@ def advance_science_line(session, *, item, machines=1, stock_target=1, logistic_
                     upstream, _ = advance(part, 1, active | {product}, consumer=product,
                                           demand_rate=part_rate if use_trunks else None)
                     pos = _consumer_port(session, part, upstream, record, product)
-                sources[part] = list(pos)
+                return list(pos)
+
+            sources = {}
+            config = active_session_config()
+            independent = bool(config and getattr(config, "pack_input_progress", False)
+                               and consumer is None and product in MINING_PRODUCTIVITY_PACKS)
+            waiting = None
+            for part in spec["ingredients"]:
+                try:
+                    sources[part] = _source(part)
+                    result = "ready"
+                except WorkStateSignal as signal:
+                    # A shortage stops here: other inputs would compete for the same parts.
+                    # A tooling fault stops here too, so it stays the reported blocker.
+                    if not independent or (waiting is None and (
+                            isinstance(signal, MaterialShortage) or signal.classification == "bug")):
+                        raise
+                    result = signal.code
+                    # Drop whatever the interrupted branch had not saved, as a fresh attempt would.
+                    record.clear()
+                    record.update(_load(session))
+                    checked.clear()
+                    if waiting is None:
+                        waiting = signal
+                        continue
+                if waiting is not None:
+                    session.emit(f"  PACK INPUTS (ops_pack_input_progress): {product} waits on {waiting.code}; "
+                                 f"{part} {result}")
+            if waiting is not None:
+                raise waiting
             row = record["rows"].get(product)
             if row is not None and row["sources"] != sources:
                 _wait("dedicated_science_source_changed", product, "supply_wait")

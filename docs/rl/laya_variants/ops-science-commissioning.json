@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "variant_id": "ops-science-commissioning",
-  "description": "Commission every built machine into a working chain: confirmed square coverage, blocked bridge hops, a lab beside its packs, the plate split and steady generation.",
+  "description": "Commission every built machine into a working chain: confirmed square coverage, blocked bridge hops, a lab beside its packs and steady generation.",
   "catalog": "docs/rl/laya_ops_guidelines.json",
   "settings": {
     "ops_ac_loan_unlocks_slots": true,

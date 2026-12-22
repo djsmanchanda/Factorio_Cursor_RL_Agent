@@ -11,20 +11,63 @@ Reuse that seed's single control result in every variation comparison. Three
 variations on ten seeds therefore require 40 jobs. When the user asks for
 helpers, cover the same selected seed in every variation and in control.
 
+### Science supply chain (2026-12-22)
+
+Three nested arms over the [compact layout](ops-forecast-compact-science-rows.json).
+Each adds one lever to the one before. All are off by default, with no result yet.
+
+| Arm | Adds | How to tell it acted |
+|---|---|---|
+| [Commissioning](ops-science-commissioning.json) | `ops_science_commissioning`, without the plate split | See the next section |
+| [Duplicates last](ops-science-duplicates-last.json) | `ops_duplicate_cells_last` | `DUPLICATE CELLS LAST`, then smelter growth submitted |
+| [Pack inputs](ops-science-pack-inputs.json) | `ops_pack_input_progress` | `PACK INPUTS`, sulfur sourced before engines finish |
+
+**Duplicates last.** Mall cells reserve parts at priority 100 and smelters at 50.
+In 54 of 90 compact runs an unbuilt second cell, usually circuits, gears or
+cable, held the one provider chest a smelter needed. Now a queued cell
+waits behind every other project when its item already has a standing cell that
+is not on loan. It keeps its bill and is funded from what is left. Dispatched
+cells, first producers, demand slots and required dependencies are unaffected.
+Replaying 14,347 recorded states, smelters became fundable 1,645 times and lost
+funding twice. First producers gained 1,464 times and lost 33.
+
+The same chest gates raw stone. It reaches the network only when the pioneer
+stone drill retires, and that needs the brick refinery. All 23 runs that held
+raw stone got it that way, so watch boilers and steam in this arm too.
+
+**Pack inputs.** Blue worked on red circuits, then engines, then sulfur, and
+stopped at the first wait. Every one of the 90 runs tried blue and 12 reached
+sulfur. A pack now takes one step on each input while another only waits. A
+shortage or a tooling fault on the first input still stops the attempt. Rows
+below the pack keep their order. An installed feed outlet also outranks the
+unused growth land of a neighbouring row, which had left 206170 without a
+legal route for its engines.
+
+Compare each arm with the one before it on shared seeds at equal elapsed
+ticks. Judge smelter capacity, first delivery of each colour, blue inputs,
+consumption and brownouts. More smelters also draw more power.
+
 ### Science commissioning (2026-12-22)
 
 [Science commissioning](ops-science-commissioning.json) adds only
 `ops_science_commissioning` to the [compact layout](ops-forecast-compact-science-rows.json).
-Off by default, with no result yet. It bundles five fixes for faults seen
-across 140 finished science runs, none of which consumed a pack. The aim
-is that every machine built joins a chain that reaches a lab.
+Off by default. It bundles four fixes for faults seen across 140 finished
+science runs, none of which consumed a pack. The aim is that every machine
+built joins a chain that reaches a lab.
+
+The first trial, at a57ef7a4, also split plates before the provider chest.
+Plastic was fixed in 30 of 30 runs, against 6 of 10 controls, but none of the 30
+made a science pack. The split line crosses two later furnaces at every growth
+step, and the growth check mistakes its belt for the smelter's. The split has
+been removed. Coal coverage and cliff avoidance worked in that trial. Lab siting
+was never reached. **Do not use [the split variant](ops-balanced-plate-outlet.json)**
+until its line clears every later furnace.
 
 | Fix | What the runs showed | How to tell it acted |
 |---|---|---|
 | Square coverage and real mine geometry | 34 plastic coal mines never powered. All 34 runs missed C4 | A coal mine over 55 tiles from its port reaches `stage_power` |
 | Blocked bridge poles | 4 poles on a cliff, 1 between two ports | `POWER BRIDGE REROUTE`, `POWER BRIDGE GAP` |
 | Lab beside its packs, lanes kept clear | 31 of 89 red makers never delivered to a lab | `LAB SITE RECOVERY` on a legal default site |
-| Plates split before the provider chest | 18 powered iron rows never crafted with 1,000+ plates in stock | `balanced` in the plate trunk ledger |
 | Steady generation | 46 brownouts, 4 steam plants | `steady_generation_w`, steam offered at satisfaction 1 |
 
 * A corner outside the 55-tile circle counts only when Factorio confirms
@@ -33,12 +76,10 @@ is that every machine built joins a chain that reaches a lab.
   after everything else in that bridge is built.
 * A lab moves only before anything is saved, funded, submitted or built.
   Other belts avoid its lanes once a lab packet exists.
-* The split applies to new trunks from owned basic refineries.
 * Steam is offered after load exceeds steady supply for 1,800 ticks over
   three samples. The operation still measures the deficit itself.
 
-It adds no raw stone supply, so a boiler can still wait for a stone
-furnace. One steam unit adds 1.8 MW. The stall guard, funding, row sizing,
+One steam unit adds 1.8 MW. The stall guard, funding, row sizing,
 steel and the mall are unchanged. Compare against the compact layout on
 fresh matched starts at equal elapsed ticks. Packs made mostly fill belts,
 so judge C4, labs placed, first delivery of each colour, starved rows,

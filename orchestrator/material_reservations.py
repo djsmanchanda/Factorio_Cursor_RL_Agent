@@ -317,6 +317,8 @@ class MaterialReservationLedger:
         # reserving the held items before the named dependencies need them.
         self.dependency_budget: dict[str, int] = {}
         self.dependency_claimants: tuple[str, ...] = ()
+        # Items with a standing mall cell that is not on loan. Observed each decision, never saved.
+        self.standing_items: frozenset[str] = frozenset()
         self._load()
 
     def _load(self) -> None:
@@ -484,6 +486,16 @@ class MaterialReservationLedger:
         project = self.projects.get(project_id)
         return project is not None and self._active(project)
 
+    def is_duplicate_cell(self, project: MaterialProject) -> bool:
+        """A queued mall cell whose item already has a standing one, with nothing of its own placed."""
+        cell = project.compact_cell
+        return bool(
+            cell is not None and not cell.dispatch_started and not cell.demand_slot
+            and project.target_item in self.standing_items and not project.released_hardware
+            and project.state != "constructing" and self._active(project)
+            and project.project_id not in self.dependency_claimants
+        )
+
     @staticmethod
     def _take(project: MaterialProject, pool: dict[str, int]) -> dict[str, int]:
         """Reserve as much of the project's bill as the pool holds."""
@@ -515,6 +527,9 @@ class MaterialReservationLedger:
             # Committed construction above keeps its scalar order; every waiting claim below
             # funds upstream producers before the projects consuming their output.
             active = dependency_order(active)
+        # ops_duplicate_cells_last: a second cell nobody has started can wait. In 54 of 90 science
+        # runs one held the chest that smelter growth needed, for up to 350,000 ticks.
+        active.sort(key=self.is_duplicate_cell)
         # Fund required claimants and complete producers that can replenish a
         # held item. Other complete bills draw only the unheld finite pool.
         for project in active:

@@ -3144,6 +3144,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
     session.compact_science_rows_enabled = settings.ops_compact_science_rows
     session.science_mall_overflow_enabled = settings.ops_science_mall_overflow
     session.science_commissioning_enabled = settings.ops_science_commissioning
+    session.pack_input_progress_enabled = settings.ops_pack_input_progress
     session.trunk_science_draw_enabled = settings.ops_trunk_science_draw
     session.power_bridge_tail_restock_enabled = settings.ops_power_bridge_tail_restock
     session.ppc_ladder_reserve_enabled = settings.ops_ppc_ladder_reserve
@@ -3300,6 +3301,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
              settings.science_row_headroom_percent is not None),
             ("ops_science_mall_overflow", settings.ops_science_mall_overflow),
             ("ops_science_commissioning", settings.ops_science_commissioning),
+            ("ops_duplicate_cells_last", settings.ops_duplicate_cells_last),
+            ("ops_pack_input_progress", settings.ops_pack_input_progress),
             ("ops_trunk_science_draw", settings.ops_trunk_science_draw),
             ("ops_power_bridge_tail_restock", settings.ops_power_bridge_tail_restock),
             ("ops_ppc_ladder_reserve", settings.ops_ppc_ladder_reserve),
@@ -3695,6 +3698,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
         menu_started = time.monotonic()
         stock = network_stock(facts)
         economics = economics_observation(economics, facts.get("networks"))
+        if settings.ops_duplicate_cells_last:
+            session.queue_duplicate_cells(economics.get("cells"))
         economics["capacity"] = mall_capacity(economics, results)
         from orchestrator.operation_observation import assembler_utilization
         economics["utilization"] = assembler_utilization(facts, economics)

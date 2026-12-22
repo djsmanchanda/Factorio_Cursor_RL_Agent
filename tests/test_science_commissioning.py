@@ -300,10 +300,38 @@ def test_steam_coal_belt_goes_around_a_built_lab(steam_world, monkeypatch, tmp_p
     assert surface and not surface & lane
 
 
-# --- 4. Plates split before the provider chest --------------------------------------------------
+# --- 4. The plate line keeps clear of later furnaces --------------------------------------------
 
 @pytest.mark.parametrize("mirror", [False, True])
-def test_lever_splits_new_trunks_and_keeps_both_compact_sides(world, mirror, monkeypatch):  # noqa: F811
+def test_commissioned_trunk_stays_off_every_later_furnace_and_belt(world, mirror, monkeypatch):  # noqa: F811
+    """The split line crossed two later furnaces at every step, and 30 of 30 runs made no science."""
+    from orchestrator import foundation_plate_trunks as trunks
+    from planners.plan_validation import actions
+    from planners.smelter_block import generate_managed_refinery_plan
+    from planners.transport_occupancy import RouteOccupancy
+
+    monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
+                        lambda *_: SimpleNamespace(occupancy=RouteOccupancy(())))
+    world.foundation("iron-plate", (0, 0), owned=True, mirror=mirror)
+    with use_session_config(replace(ON, compact_science_rows=True, refinery_growth_corridor=True)):
+        _ensure(world, "iron-plate", "iron-gear-wheel", 1, shared=False)
+    row = trunks._load(trunks._path(world.bridge, SURFACE, FORCE), EPISODE)["iron-plate"]
+    for tier in range(row["source_tier"], 30, 6):
+        state = SimpleNamespace(recipe="iron-plate", origin=tuple(row["origin"]), variant=row["variant"],
+                                vertical_mirror=row["vertical_mirror"], furnace_count=tier)
+        spine = trunks._spine(state, row)
+        line = {t for a in spine for t in entity_footprint_tiles(a)}
+        later = [a for a in actions(generate_managed_refinery_plan(
+            "iron-plate", tier + 6, origin_x=state.origin[0], origin_y=state.origin[1], variant=state.variant,
+            vertical_mirror=state.vertical_mirror)) if a["action_type"] == "place_ghost"]
+        shared = [a for a in later if entity_footprint_tiles(a) & line]
+        assert not any("furnace" in a["entity"] or "inserter" in a["entity"] for a in shared)
+        # A tile both plans use must carry the same belt, or growth is refused as a foreign claim.
+        assert all(a in spine for a in shared if "belt" in a["entity"])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_split_variant_keeps_both_compact_sides(world, mirror, monkeypatch):  # noqa: F811
     from orchestrator import foundation_plate_trunks as trunks
     from planners.transport_occupancy import Occupant, RouteOccupancy
 
@@ -312,7 +340,7 @@ def test_lever_splits_new_trunks_and_keeps_both_compact_sides(world, mirror, mon
     blocker = []
     monkeypatch.setattr(live_base, "transport_occupancy_snapshot",
                         lambda *_: SimpleNamespace(occupancy=RouteOccupancy(tuple(blocker))))
-    with use_session_config(OperationSessionConfig(compact_science_rows=True, science_commissioning=True)):
+    with use_session_config(OperationSessionConfig(compact_science_rows=True, balanced_plate_outlet=True)):
         first = _ensure(world, item, "iron-gear-wheel", 1, shared=False)
         row = trunks._load(trunks._path(world.bridge, SURFACE, FORCE), EPISODE)[item]
         x, y, _ = row["priority_trunk"]
