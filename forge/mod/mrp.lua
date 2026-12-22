@@ -29,19 +29,24 @@ function M.recipes(st)
   return out
 end
 
-local function set_requests(req, want)
+-- want: item -> count to request. hold: item -> count to tolerate without requesting. Anything else is returned.
+-- Slots are stable per item, so reordering can never make one filter overwrite another.
+local function set_requests(req, want, slots, hold)
   local point = req.get_requester_point()
   if not point then return end
   if not point.trash_not_requested then point.trash_not_requested = true end
   local sec = point.sections[1] or point.add_section()
-  local i = 0
-  for name, n in pairs(want) do
-    if n > 0 then
-      i = i + 1
-      sec.set_slot(i, {value = {type = "item", name = name, quality = "normal", comparator = "="}, min = n})
-    end
+  local used = {}
+  for name, i in pairs(slots) do
+    if not want[name] and not (hold and hold[name]) then sec.clear_slot(i); slots[name] = nil else used[i] = true end
   end
-  for k = sec.filters_count, i + 1, -1 do sec.clear_slot(k) end
+  local function put(name, lo, hi)
+    local i = slots[name]
+    if not i then i = 1; while used[i] do i = i + 1 end; used[i] = true; slots[name] = i end
+    sec.set_slot(i, {value = {type = "item", name = name, quality = "normal", comparator = "="}, min = lo, max = hi})
+  end
+  for name, n in pairs(want) do if n > 0 then put(name, n, hold and hold[name] and max(n, hold[name]) or nil) end end
+  if hold then for name, n in pairs(hold) do if not want[name] or want[name] <= 0 then put(name, 0, n) end end end
 end
 
 M.set_requests = set_requests
@@ -58,6 +63,28 @@ local function start(c, job)
   end
   job.f0, job.t, job.seen = c.m.products_finished, game.tick, 0
   c.job = job
+end
+
+-- Standing stock with hysteresis. A robot leaves as soon as one item is missing, so a plain request
+-- moves items one at a time; asking only when stock is low fills every robot (4 items a trip).
+local function standing(req, fill, full, want, paused)
+  local inv = req.get_inventory(defines.inventory.chest)
+  for name, f in pairs(full) do
+    f = 4 * ceil(f / 4)
+    local have = inv.get_item_count(name)
+    if have <= f * 0.4 then fill[name] = true elseif have >= f - 1 then fill[name] = nil end
+    if fill[name] and not (paused and paused[name]) then want[name] = (want[name] or 0) + f end
+  end
+end
+function M.tend(st)
+  for _, b in pairs(st.tended) do
+    if b.req.valid then
+      local want = {}
+      standing(b.req, b.fill, {[b.item] = b.full}, want)
+      local q = want[b.item] or 0
+      if q ~= b.q then b.q = q; set_requests(b.req, want, b.slots, {[b.item] = b.full + 12}) end
+    end
+  end
 end
 
 -- Remaining ingredient need of one running batch, net of what the machine already holds.
@@ -104,16 +131,32 @@ function M.refresh(st)
       end
     end
     -- dedicated machines run from a standing buffer until the network holds their cap
+    local full, paused
     if p.fixed then for _, c in pairs(p.fixed) do
       st.rate[c.item] = (st.rate[c.item] or 0) + c.rate
-      if (st.stock_seen and st.stock_seen[c.item] or 0) < (st.cfg.cap[c.item] or 200) + min(600, st.short and st.short[c.item] or 0) then
-        for name, amt in pairs(c.i) do want[name] = (want[name] or 0) + ceil(amt * max(6, c.rate * 12)) end
+      -- a line at its cap stops asking but keeps its buffer: shipping it out and back would waste robots
+      local run = (st.stock_seen and st.stock_seen[c.item] or 0) < (st.cfg.cap[c.item] or 200) + min(600, st.short and st.short[c.item] or 0)
+      -- while the factory is still being funded, packs wait: circuits compound faster as machines
+      if st.growing and st.cfg.defer[c.item] then run = false end
+      full = full or {}
+      paused = paused or {}
+      for name, amt in pairs(c.i) do
+        full[name] = (full[name] or 0) + max(8, amt * max(2, c.rate * st.cfg.buffer_seconds))
+        if run then paused[name] = false elseif paused[name] == nil then paused[name] = true end
       end
     end end
-    if p.labs then for _, k in pairs(st.cfg.packs) do want[k] = p.labs * 4 end end
+    if p.labs then full = {}; for _, k in pairs(st.cfg.packs) do full[k] = p.labs * 6 end end
+    -- tolerate a small surplus instead of paying a robot to carry it away
+    local hold = {}
+    for n, q in pairs(want) do hold[n] = q + 12 end
+    if full then
+      p.fill = p.fill or {}
+      for n, q in pairs(full) do hold[n] = 4 * ceil(q / 4) + 8 + (want[n] or 0) end
+      standing(p.req, p.fill, full, want, paused)
+    end
     local sig = ""
     for n, q in pairs(want) do sig = sig .. n .. q .. ";" end
-    if sig ~= p.sig then p.sig = sig; set_requests(p.req, want) end
+    if sig ~= p.sig then p.sig = sig; p.slots = p.slots or {}; set_requests(p.req, want, p.slots, hold) end
     if sig ~= "" then
       local inv = p.req.get_inventory(defines.inventory.chest)
       local coming = {}

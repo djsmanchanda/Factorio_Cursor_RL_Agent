@@ -99,6 +99,79 @@ function F.route(st, starts, gx, gy)
   end
 end
 
+-- Belt route from tile (sx, sy) entered with heading sd to tile (gx, gy), leaving it with heading gd.
+-- Yellow undergrounds hop up to 5 tiles; buried spans on one axis never overlap.
+function F.route_belt(st, sx, sy, sd, gx, gy, gd)
+  local heap, n = {}, 0
+  local function push(f, node)
+    n = n + 1; local i = n
+    while i > 1 do local p = floor(i / 2); if heap[p][1] <= f then break end heap[i] = heap[p]; i = p end
+    heap[i] = {f, node}
+  end
+  local function pop()
+    local top, last = heap[1][2], heap[n]; heap[n] = nil; n = n - 1
+    if n > 0 then
+      local i = 1
+      while true do
+        local c = i * 2
+        if c > n then break end
+        if c < n and heap[c + 1][1] < heap[c][1] then c = c + 1 end
+        if heap[c][1] >= last[1] then break end
+        heap[i] = heap[c]; i = c
+      end
+      heap[i] = last
+    end
+    return top
+  end
+  local function h(x, y) return abs(x - gx) + abs(y - gy) end
+  local function ok(x, y) return not st.occ[k2(x, y)] and T.clear(x, y, 1, 1) end
+  local best, steps = {}, 0
+  if not ok(sx, sy) or not ok(gx, gy) then return nil end
+  push(h(sx, sy), {x = sx, y = sy, d = sd, g = 0})
+  while n > 0 do
+    local c = pop()
+    local key = k2(c.x, c.y) * 4 + c.d - 1
+    if not best[key] then
+      best[key] = true
+      steps = steps + 1
+      if steps > 300000 then return nil end
+      if c.x == gx and c.y == gy and c.d ~= (gd + 1) % 4 + 1 then
+        local out, node = {ent("transport-belt", gx + 0.5, gy + 0.5, DIR[gd])}, c
+        while node do
+          if node.e then
+            for q = #node.e, 1, -1 do out[#out + 1] = node.e[q] end
+            if node.e[2] then
+              local a, b = node.e[1], node.e[2]
+              local axis = a.y == b.y and "x" or "y"
+              for x = floor(min(a.x, b.x)), floor(max(a.x, b.x)) do for y = floor(min(a.y, b.y)), floor(max(a.y, b.y)) do st.ugb[axis .. k2(x, y)] = true end end
+            end
+          end
+          node = node.from
+        end
+        return out
+      end
+      local function go(x, y, d, g, e)
+        if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, e = e}) end
+      end
+      for d = 1, 4 do
+        if d ~= (c.d + 1) % 4 + 1 then
+          go(c.x + DX[d], c.y + DY[d], d, c.g + 1 + (d ~= c.d and 0.3 or 0) + tile_cost(st, c.x, c.y) * 0.3, {ent("transport-belt", c.x + 0.5, c.y + 0.5, DIR[d])})
+        end
+      end
+      local axis = DX[c.d] ~= 0 and "x" or "y"
+      for k = 1, 5 do
+        local ex, ey = c.x + DX[c.d] * k, c.y + DY[c.d] * k
+        if st.ugb[axis .. k2(ex, ey)] or st.ugb[axis .. k2(c.x, c.y)] then break end
+        if k >= 2 and ok(ex, ey) then
+          local a, b = ent("underground-belt", c.x + 0.5, c.y + 0.5, DIR[c.d]), ent("underground-belt", ex + 0.5, ey + 0.5, DIR[c.d])
+          a.io, b.io = "input", "output"
+          go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + k + 6, {a, b})
+        end
+      end
+    end
+  end
+end
+
 -- Oil strip: 23 rows centred on the half (rows 11..33). x is mirrored so crude always enters from the aisle.
 -- part 1: pipe rows + first refinery; parts 2..6: further refineries; plastic cells come from F.chem_cell.
 function F.oil_part(hx, oy, side, part)
