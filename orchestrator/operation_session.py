@@ -429,6 +429,7 @@ class DeterministicSession:
     compact_science_rows_enabled = False
     science_mall_overflow_enabled = False
     science_commissioning_enabled = False
+    pack_input_progress_enabled = False
     science_flow_trace_enabled = False
     provider_cap_before_power_enabled = False
     steel_demand_unlocks_promotion_enabled = False
@@ -1439,6 +1440,19 @@ class DeterministicSession:
         except Exception as error:
             transactions["opening_oil"] = {"error": f"{type(error).__name__}: {error}"[:200]}
         return transactions
+
+    def queue_duplicate_cells(self, cells: Sequence[Mapping] | None) -> None:
+        """ops_duplicate_cells_last: tell the ledger which items already have a mall cell of their own."""
+        ledger = ab._MATERIAL_RESERVATION_LEDGER
+        if ledger is None:
+            return
+        # A failed survey proves nothing, so allocation keeps its ordinary order.
+        ledger.standing_items = frozenset(
+            cell["recipe"] for cell in cells or () if cell.get("standing") and not cell.get("loaned"))
+        queued = tuple(sorted(p.project_id for p in ledger.projects.values() if ledger.is_duplicate_cell(p)))
+        if queued != getattr(self, "_queued_duplicates", ()):
+            self.emit("  DUPLICATE CELLS LAST (ops_duplicate_cells_last): " + (", ".join(queued) or "none"))
+            self._queued_duplicates = queued
 
     def _active_projects(self) -> dict | None:
         ledger = ab._MATERIAL_RESERVATION_LEDGER

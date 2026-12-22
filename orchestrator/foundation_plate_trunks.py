@@ -76,8 +76,7 @@ def _choose_row(client, bridge, surface, force, state, belt):
     from orchestrator.science_feedstocks import _district_reserved_tiles, _placeable, owned_feedstock_power_tiles
 
     config = active_session_config()
-    balanced = bool(config and (getattr(config, "balanced_plate_outlet", False)
-                                or getattr(config, "science_commissioning", False))
+    balanced = bool(config and getattr(config, "balanced_plate_outlet", False)
                     and state.variant == "basic" and state.owned_actions)
     default = _new_row(state, belt, balanced=balanced)
     if not config or not config.refinery_growth_corridor or state.furnace_count >= _CORRIDORS[0]:
