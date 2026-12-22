@@ -118,7 +118,17 @@ end
 function M.refresh(st)
   local tick = game.tick
   st.pending, st.wip, st.rate = {}, {}, {}
-  for _, p in pairs(st.pairs) do if p.req then
+  st.pass = (st.pass or 0) + 1
+  for id, p in pairs(st.pairs) do if p.req then
+    local busy = p[1] and p[1].job or p[2] and p[2].job
+    if not busy and p.sig == "" and not p.fixed and not p.labs then goto continue end
+    -- a line with only standing orders changes slowly: look at it every fourth pass, reuse its figures in between
+    if not busy and p.pend and (st.pass + id) % 4 ~= 0 then
+      for item, r in pairs(p.rates) do st.rate[item] = (st.rate[item] or 0) + r end
+      for item, d in pairs(p.pend) do st.pending[item] = (st.pending[item] or 0) + d end
+      goto continue
+    end
+    p.rates, p.pend = {}, {}
     local want = {}
     for s = 1, 2 do
       local c = p[s]
@@ -149,6 +159,7 @@ function M.refresh(st)
     local full, paused
     if p.fixed then for _, c in pairs(p.fixed) do
       st.rate[c.item] = (st.rate[c.item] or 0) + c.rate
+      p.rates[c.item] = (p.rates[c.item] or 0) + c.rate
       -- a line at its cap stops asking but keeps its buffer: shipping it out and back would waste robots
       local run = (st.stock_seen and st.stock_seen[c.item] or 0) < (st.cfg.cap[c.item] or 200) + min(600, st.short and st.short[c.item] or 0)
       -- while the factory is still being funded, packs wait: circuits compound faster as machines
@@ -178,9 +189,10 @@ function M.refresh(st)
       for _, t in pairs(p.req.get_requester_point().targeted_items_deliver) do coming[t.name] = t.count end
       for n, q in pairs(want) do
         local d = q - inv.get_item_count(n) - (coming[n] or 0)
-        if d > 0 then st.pending[n] = (st.pending[n] or 0) + d end
+        if d > 0 then st.pending[n] = (st.pending[n] or 0) + d; p.pend[n] = d end
       end
     end
+    ::continue::
   end end
 end
 
@@ -191,7 +203,6 @@ function M.plan(st, needs, stock)
   for k, v in pairs(stock) do avail[k] = v end
   for k, v in pairs(st.wip) do wip[k] = v end
   local short, waiting = {}, {}
-  st.why = {}
   local idle, late = {}, {}
   for _, p in pairs(st.pairs) do for s = 1, 2 do
     local c = p.req and p[s]
@@ -205,6 +216,8 @@ function M.plan(st, needs, stock)
   -- machines are taken from the end: idle ones before those that would only be pre-loaded
   for _, c in ipairs(idle) do late[#late + 1] = c end
   idle = late
+  if #idle == 0 and st.pass % 4 ~= 0 then return end
+  st.why = {}
   local phys = {}
   for k, v in pairs(stock) do phys[k] = v end
 

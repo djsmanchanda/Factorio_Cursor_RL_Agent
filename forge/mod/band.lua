@@ -157,7 +157,7 @@ end
 function B.plan(st, b, m)
   -- stage 1 is the shortest working chain; each later stage extends it by one half
   local stages = {{}}
-  local function add(list, h, k) stages[k] = stages[k] or {}; for _, u in ipairs(list) do u.col = h[1]; table.insert(stages[k], u) end end
+  local function add(list, h, k) stages[k] = stages[k] or {}; for q, u in ipairs(list) do u.col = h[1]; u.side = h[2]; table.insert(stages[k], u) end end
   add(B.mine_half(st, "copper", b.halves[2].hx, b.oy, b.r, b.dir, true), b.halves[2], 1)
   for k = 3, #b.halves do
     local stage = max(1, k - 3)
