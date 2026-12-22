@@ -16,7 +16,7 @@ SCALARS = {  # name: (low, high, integer)
     "invest_ticks": (60000, 260000, True), "power_radius": (80, 220, True), "band_halves": (0, 3, True), "px": (0, 41, True), "py": (0, 46, True)}
 BASE_ORDER = [["iron", 3], ["copper", 1], ["gear", 1], ["craft", 3], ["iron", 3], ["circuit", 1], ["copper", 1], ["iron", 2], ["steel", 3], ["brick", 1],
               ["coal", 1], ["copper", 2], ["steel", 1], ["oil", 1], ["plastic", 1], ["advanced", 1], ["iron", 2], ["plastic", 1], ["circuit", 2], ["copper", 2],
-              ["craft", 4], ["gear", 1], ["advanced", 2], ["steel", 2], ["band", 1], ["steel", 2], ["iron", 2], ["stone", 1]]
+              ["craft", 4], ["gear", 1], ["advanced", 2], ["steel", 2], ["band", 1], ["steel", 2], ["iron", 2], ["stone", 1], ["band", 1], ["band", 1]]
 FIXED = {"oil", "coal"}
 
 
@@ -81,20 +81,25 @@ def cross(a, b, rng):
 
 
 def cost(r, ticks):
+    """Ordered classes: finished (its tick) < progressing (projected finish, under 6M) < stalled (6-9M) < error."""
     reps = [x for x in r["rows"] if x["event"] == "report"]
-    if r["code"] != 0 or not reps:
-        return 9e6
+    if r["code"] != 0 or len(reps) < 3:
+        return 9.9e6
     m = forge.milestones(r)
     if "mp4" in m:
         return m["mp4"]
-    last = reps[-1]
-    res = last["research"][1]
-    back = [x for x in reps if x["tick"] <= last["tick"] - 90000]
-    rate = (res - back[-1]["research"][1]) / (last["tick"] - back[-1]["tick"]) if back else 0
-    if rate <= 0:
-        n = sum(1 for k in ("plastic", "advanced", "red", "green", "blue", "purple") if k in m)
-        return 8e6 - 5e5 * n - last["made"]["advanced-circuit"] * 100
-    return min(4.9e6, last["tick"] + (1 - res) / rate)
+    last, res = reps[-1], reps[-1]["research"][1]
+    # the slower of a long and a short window: a burst from hoarded stock must not win
+    rates = []
+    for back in (90000, 180000):
+        old = [x for x in reps if x["tick"] <= last["tick"] - back]
+        if old:
+            rates.append((res - old[-1]["research"][1]) / (last["tick"] - old[-1]["tick"]))
+    rate = min(rates) if rates else 0
+    if rate > 1e-7 and res > 0.01:
+        return min(5.9e6, last["tick"] + (1 - res) / rate)
+    n = sum(1 for k in ("steel", "plastic", "advanced", "red", "green", "blue", "purple") if k in m)
+    return 9e6 - 4e5 * n - min(3.9e5, last["made"]["advanced-circuit"] * 100)
 
 
 def evaluate(name, g, ticks, mod_dir):
@@ -130,6 +135,7 @@ def main():
         def spawn():
             nonlocal n
             if queue: g = queue.pop(0)
+            elif len(pop) < 4: g = fresh(rng)
             else:
                 def pick(): return min(rng.sample(pop, min(3, len(pop))), key=lambda x: x["cost"])["g"]
                 g = cross(pick(), pick(), rng) if rng.random() < 0.3 else pick()
@@ -141,7 +147,9 @@ def main():
             done, _ = cf.wait(live, return_when=cf.FIRST_COMPLETED)
             for f in done:
                 live.pop(f)
-                x = f.result(); log.write(json.dumps(x) + "\n"); log.flush()
+                try: x = f.result()
+                except Exception as err: print('worker failed:', err, flush=True); spawn(); continue
+                log.write(json.dumps(x) + "\n"); log.flush()
                 pop.append(x); pop.sort(key=lambda y: y["cost"]); del pop[a.pop:]
                 if x["cost"] < best:
                     best = x["cost"]

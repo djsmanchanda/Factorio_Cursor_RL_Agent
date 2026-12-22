@@ -54,10 +54,18 @@ M.set_requests = set_requests
 local function start(c, job)
   if c.recipe ~= job.item then
     -- leftovers go back to the shared chest, which returns them to the network
-    for _, left in pairs(c.m.set_recipe(job.item)) do c.pair.req.insert(left) end
+    -- nothing may vanish: what the chest cannot take is spilled and marked for the robots
+    local req = c.pair.req
+    local function back(stack)
+      local n = req.insert(stack)
+      if n < stack.count then
+        req.surface.spill_item_stack{position = req.position, stack = {name = stack.name, count = stack.count - n, quality = "normal"}, force = req.force, allow_belts = false}
+      end
+    end
+    for _, left in pairs(c.m.set_recipe(job.item)) do back({name = left.name, count = left.count}) end
     for _, ins in pairs(c.ins) do
       local h = ins.held_stack
-      if h.valid_for_read then c.pair.req.insert(h); h.clear() end
+      if h.valid_for_read then back({name = h.name, count = h.count}); h.clear() end
     end
     c.recipe = job.item
   end
@@ -82,6 +90,11 @@ function M.tend(st)
       local want = {}
       standing(b.req, b.fill, {[b.item] = b.full}, want)
       local q = want[b.item] or 0
+      if q > 0 then
+        local d = q - b.req.get_inventory(defines.inventory.chest).get_item_count(b.item)
+        for _, t in pairs(b.req.get_requester_point().targeted_items_deliver) do if t.name == b.item then d = d - t.count end end
+        if d > 0 then st.pending[b.item] = (st.pending[b.item] or 0) + d end
+      end
       if q ~= b.q then b.q = q; set_requests(b.req, want, b.slots, {[b.item] = b.full + 12}) end
     end
   end
@@ -120,8 +133,10 @@ function M.refresh(st)
         elseif tick - job.t > st.cfg.stuck_ticks then
           st.stuck[job.item] = (st.stuck[job.item] or 0) + 1
           c.job, c.next = nil, nil
-        else
-          st.wip[job.item] = (st.wip[job.item] or 0) + (job.n - done) * job.y
+        end
+        if c.job then
+          local j = c.job
+          st.wip[j.item] = (st.wip[j.item] or 0) + (j.n - j.seen) * j.y
         end
         if c.job then for n, q in pairs(remaining(c)) do want[n] = (want[n] or 0) + q end end
         if c.next then
@@ -141,7 +156,7 @@ function M.refresh(st)
       full = full or {}
       paused = paused or {}
       for name, amt in pairs(c.i) do
-        full[name] = (full[name] or 0) + max(8, amt * max(2, c.rate * st.cfg.buffer_seconds))
+        full[name] = (full[name] or 0) + max(8, amt * max(2, c.crafts * st.cfg.buffer_seconds))
         if run then paused[name] = false elseif paused[name] == nil then paused[name] = true end
       end
     end end
@@ -187,11 +202,14 @@ function M.plan(st, needs, stock)
     end
   end end
   st.idle = #idle
-  for _, c in ipairs(late) do idle[#idle + 1] = c end
+  -- machines are taken from the end: idle ones before those that would only be pre-loaded
+  for _, c in ipairs(idle) do late[#late + 1] = c end
+  idle = late
   local phys = {}
   for k, v in pairs(stock) do phys[k] = v end
 
   local dem, list, use
+  local allowance = {}   -- one share of each dedicated line per pass, spent in queue order
   local function need(item, q, depth)
     local a = min(avail[item] or 0, q)
     if a > 0 then avail[item] = avail[item] - a; q = q - a; use[item] = (use[item] or 0) + a end
@@ -201,7 +219,14 @@ function M.plan(st, needs, stock)
     if q <= 0 then return end
     local r = rec[item]
     -- a dedicated line covers this unless the need outruns 20 s of its output
-    if st.rate[item] and q <= st.rate[item] * 20 + 5 then short[item] = (short[item] or 0) + q; return end
+    if st.rate[item] then
+      local left = allowance[item] or st.rate[item] * 20 + 5
+      local own = min(left, q)
+      allowance[item] = left - own
+      short[item] = (short[item] or 0) + own
+      q = q - own
+      if q <= 0 then return end
+    end
     if not r or depth > 12 then short[item] = (short[item] or 0) + q; return end
     local crafts = max(ceil(q / r.y), st.cfg.min_batch[item] or 1)
     local d = dem[item]

@@ -33,7 +33,7 @@ M.defaults = {
     {"iron", 3}, {"copper", 1}, {"gear", 1}, {"craft", 3}, {"iron", 6}, {"circuit", 1}, {"copper", 2}, {"iron", 8},
     {"steel", 3}, {"brick", 1}, {"coal", 1}, {"copper", 4}, {"steel", 4},
     {"oil", 1}, {"plastic", 1}, {"advanced", 1},
-    {"iron", 10}, {"plastic", 2}, {"circuit", 3}, {"copper", 6}, {"craft", 7}, {"gear", 2}, {"advanced", 3}, {"steel", 6}, {"band", 1}, {"steel", 8}, {"iron", 12}, {"stone", 1},
+    {"iron", 10}, {"plastic", 2}, {"circuit", 3}, {"copper", 6}, {"craft", 7}, {"gear", 2}, {"advanced", 3}, {"steel", 6}, {"band", 1}, {"steel", 8}, {"iron", 12}, {"stone", 1}, {"band", 2}, {"band", 3},
   },
 }
 

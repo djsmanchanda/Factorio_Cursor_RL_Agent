@@ -9,7 +9,7 @@ local T = require("terrain")
 local L = require("lattice")
 local B = {}
 local ent = L.ent
-local floor, max, abs = math.floor, math.max, math.abs
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 local D = defines.direction
 local N, S, E, W = D.north, D.south, D.east, D.west
 
@@ -34,10 +34,10 @@ local SPEC = {[true] = {asm = 2, belt = 5, out = 1, lane = 0, near = 6, inward =
   [false] = {asm = 9, belt = 8, out = 12, lane = 13, near = 7, inward = N, outward = S}}
 
 -- Machine with its belt inserter. `src` is the belt row it draws from.
-local function machine(f, m, u, top, recipe, src)
+local function machine(f, m, u, top, recipe, src, pick)
   local s = SPEC[top]
   f.put(m, u, s.asm, nil, 3, 3, {recipe = recipe})
-  f.put(src == s.near and "inserter" or "long-handed-inserter", u + 1, s.belt, s.inward)
+  f.put(src == s.near and "inserter" or "long-handed-inserter", pick or u + 1, s.belt, s.inward)
 end
 local function feed(f, u, top, from_back) f.put("inserter", u, SPEC[top].asm + 1, from_back and f.back or f.fwd) end
 
@@ -116,7 +116,7 @@ function B.advanced_half(hx, oy, r, dir, m, first, aisle_before, aisle_after)
     adv(f, m, base, top); feed(f, base + 3, top, false)
     machine(f, m, base + 4, top, "copper-cable", 7); feed(f, base + 7, top, true)
     adv(f, m, base + 8, top)
-    if not first then adv(f, m, 11, top); feed(f, 14, top, false); machine(f, m, 15, top, "copper-cable", 7) end
+    if not first then adv(f, m, 11, top); feed(f, 14, top, false); machine(f, m, 15, top, "copper-cable", 7, 15) end
     local e = f.take()
     e[#e + 1] = ent("substation", dir == 1 and hx + base + 7 or hx + 11 - base, oy + r + (top and 1 or 13))
     units[#units + 1] = {kind = "band", ents = e, adv = first and 2 or 3}
@@ -146,32 +146,37 @@ end
 function B.tap(st, b)
   local h = b.halves[#b.halves]
   local f = frame(h.hx, b.oy + b.r, b.dir)
-  if not T.clear(math.min(f.x(18), f.x(19)), b.oy + b.r + 6, 2, 1) then return nil end
+  if not T.clear(math.min(f.x(18), f.x(21)), b.oy + b.r + 6, 4, 2) then return nil end
   f.put("inserter", 18, 6, f.back)
   f.put("passive-provider-chest", 19, 6, nil, 1, 1, {bar = 7})
+  f.put("substation", 20, 6, nil, 2, 2)
   return f.take()
 end
 
 -- Every unit of the band in build order, plus the tile where iron must arrive and its heading.
 function B.plan(st, b, m)
-  local units = {}
-  local function add(list, h) for _, u in ipairs(list) do u.col = h[1]; units[#units + 1] = u end end
-  for k = 2, 1, -1 do local h = b.halves[k]; add(B.mine_half(st, "copper", h.hx, b.oy, b.r, b.dir, k == 2), h) end
+  -- stage 1 is the shortest working chain; each later stage extends it by one half
+  local stages = {{}}
+  local function add(list, h, k) stages[k] = stages[k] or {}; for _, u in ipairs(list) do u.col = h[1]; table.insert(stages[k], u) end end
+  add(B.mine_half(st, "copper", b.halves[2].hx, b.oy, b.r, b.dir, true), b.halves[2], 1)
   for k = 3, #b.halves do
+    local stage = max(1, k - 3)
     local h, prev, nxt = b.halves[k], b.halves[k - 1], b.halves[k + 1]
     local before, after = prev[1] == h[1], nxt and nxt[1] == h[1]
     if before then
       local ax = L.origin(st, h[1], b.j) + 18
-      add({{kind = "band", ents = B.aisle(ax, b.oy, b.r, b.dir, k == 3 and {7} or {6, 7})}}, h)
+      add({{kind = "band", ents = B.aisle(ax, b.oy, b.r, b.dir, k == 3 and {7} or {6, 7})}}, h, stage)
     end
-    if k == 3 then add(B.circuit_half(h.hx, b.oy, b.r, b.dir, m), h)
-    else add(B.advanced_half(h.hx, b.oy, b.r, b.dir, m, k == 4, before, after), h) end
+    if k == 3 then add(B.circuit_half(h.hx, b.oy, b.r, b.dir, m), h, stage)
+    else add(B.advanced_half(h.hx, b.oy, b.r, b.dir, m, k == 4, before, after), h, stage) end
   end
+  -- the second copper half only pays once later stages draw on it
+  add(B.mine_half(st, "copper", b.halves[1].hx, b.oy, b.r, b.dir, false), b.halves[1], min(2, #stages))
   local tap = B.tap(st, b)
-  if tap then add({{kind = "band", ents = tap}}, b.halves[#b.halves]) end
+  if tap then add({{kind = "band", ents = tap}}, b.halves[#b.halves], #stages) end
   local h = b.halves[3]
   local gx = b.dir == 1 and h.hx - 1 or h.hx + 18
-  return units, gx, b.oy + b.r + 6, b.dir == 1 and 2 or 4
+  return stages, gx, b.oy + b.r + 6, b.dir == 1 and 2 or 4
 end
 
 -- Best band site near the hub: enough copper upstream, clear ground downstream.
@@ -179,7 +184,7 @@ function B.site(st, count)
   local best
   for j = floor((-T.R + 80 - st.py) / L.PY), floor((T.R - 80 - st.py) / L.PY) do
     for i = floor((-T.R + 80 - st.px) / L.PX), floor((T.R - 80 - st.px) / L.PX) do
-      for _, r in ipairs{0, 30} do for _, dir in ipairs{1, -1} do
+      for _, r in ipairs{30} do for _, dir in ipairs{1, -1} do
         -- the last mine half must touch an aisle on its downstream side
         local ms = dir == 1 and 0 or 1
         local halves, a, s = {}, i, ms
