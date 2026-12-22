@@ -1464,6 +1464,16 @@ class DeterministicSession:
                       + ("; no chests until the base makes one" if ledger.kit_chests_only else "; behind all other work"))
             self._queued_duplicates = queued, ledger.kit_chests_only
 
+    def waiting_second_cells(self) -> frozenset[str]:
+        """Items whose next mall cell would be a second one, while the kit has no chest for it."""
+        ledger = ab._MATERIAL_RESERVATION_LEDGER
+        if ledger is None or not ledger.kit_chests_only:
+            return frozenset()
+        # A cell already being built keeps its choice so the base can finish it.
+        building = {p.target_item for p in ledger.projects.values()
+                    if p.compact_cell is not None and p.compact_cell.dispatch_started and ledger.project_is_active(p.project_id)}
+        return ledger.standing_items - building
+
     def _active_projects(self) -> dict | None:
         ledger = ab._MATERIAL_RESERVATION_LEDGER
         if ledger is None:

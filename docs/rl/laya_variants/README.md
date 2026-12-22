@@ -30,6 +30,7 @@ a median of 68,000 ticks. By the time the base could make chests, 82 had spent
 kit chests on second cells. Now a second cell waits behind every other project,
 and gets no chest at all until the base has made one. A cell counts as standing
 while it is lent out for a batch, since that is when second cells get ordered.
+Until then the menu does not offer a second cell either.
 Dispatched cells, first producers, demand slots and required dependencies are
 unaffected. `replay_ledger.py` and `replay_purchases.py`, beside the cohort's
 launch files, replay the rule over recorded allocations and purchases.

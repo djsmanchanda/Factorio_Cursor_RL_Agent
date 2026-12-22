@@ -1657,6 +1657,20 @@ def without_families(menu: dict, families) -> dict:
                       for need in menu.get("needs") or ()]}
 
 
+def withhold_second_cells(menu: dict, waiting) -> dict:
+    """ops_duplicate_cells_last: a second cell that cannot get a chest yet is not a choice.
+
+    In a live check it was picked and refused up to 25 times, for 9.5% of one run.
+    """
+    dropped = {o["option_id"] for o in menu["options"] if o["family"] == "mall_slot" and o.get("product") in waiting}
+    kept = [o for o in menu["options"] if o["option_id"] not in dropped]
+    if not dropped or all(o["family"] == "wait" for o in kept):
+        return menu
+    needs = [{**need, "options": left} for need in menu["needs"]
+             if (left := [i for i in need["options"] if i not in dropped])]
+    return {**menu, "options": kept, "needs": needs}
+
+
 def apply_terminal_extension_filter(menu: dict, *, enabled: bool = False,
                                     emit: Callable[[str], None] = lambda _line: None) -> dict:
     """Withhold terminally refused extensions until the blocker changes."""
@@ -3906,6 +3920,8 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
                                steel_site_reselect=settings.ops_steel_unavailable_site_reselect)
         add_producing_retry_facts(menu, results, facts["tick"])
         menu = apply_terminal_extension_filter(menu, enabled=settings.ops_hard_filter_terminal_extension_block, emit=emit)
+        if settings.ops_duplicate_cells_last:
+            menu = withhold_second_cells(menu, session.waiting_second_cells())
         if settings.ops_science_source_retry and science_active:
             add_science_source_retry_facts(menu, results, facts["tick"])
         add_starter_retirement_facts(menu, retirements, facts.get("recipes") or {})

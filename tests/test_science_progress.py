@@ -15,6 +15,7 @@ from planners.plan_validation import actions, entity_footprint_tiles
 from planners.transport_occupancy import Occupant
 from tests.test_dedicated_science import CATALOG, fake_survey, graph  # noqa: F401
 from training.laya_clean_runner import Settings
+from training.laya_ops_runner import withhold_second_cells
 from training.laya_variants import apply, load_variant
 
 pytestmark = pytest.mark.deterministic
@@ -158,6 +159,29 @@ def test_session_counts_lent_cells_and_waits_for_the_first_made_chest(scarce, mo
     assert not ledger.kit_chests_only and log[-1].endswith("; behind all other work")
     session.queue_duplicate_cells(None, None, None)
     assert not ledger.standing_items and ": none" in log[-1]
+
+
+def test_a_second_cell_without_a_chest_is_not_offered(scarce, monkeypatch):
+    ledger, _ = scarce
+    monkeypatch.setattr(ab, "_MATERIAL_RESERVATION_LEDGER", ledger)
+    session = DeterministicSession.__new__(DeterministicSession)
+    ids = {f"op.{family}.{item}": dict(option_id=f"op.{family}.{item}", family=family, product=item, features={})
+           for family, item in (("mall_slot", "copper-cable"), ("mall_slot", "electronic-circuit"),
+                                ("produce", "copper-cable"), ("mall_slot", "electric-mining-drill"), ("wait", "300"))}
+    menu = {"options": list(ids.values()), "needs": [
+        {"need_id": "cable", "options": ["op.mall_slot.copper-cable"]},
+        {"need_id": "both", "options": ["op.mall_slot.copper-cable", "op.produce.copper-cable"]}], "tick": 5}
+    ledger.standing_items = frozenset({"copper-cable", "electronic-circuit"})
+    assert session.waiting_second_cells() == frozenset() and withhold_second_cells(menu, frozenset()) is menu
+    ledger.kit_chests_only = True
+    ledger.begin_compact_dispatch(CIRCUIT)
+    assert session.waiting_second_cells() == {"copper-cable"}
+    got = withhold_second_cells(menu, session.waiting_second_cells())
+    assert [o["option_id"] for o in got["options"]] == [i for i in ids if i != "op.mall_slot.copper-cable"]
+    assert got["needs"] == [{"need_id": "both", "options": ["op.produce.copper-cable"]}] and got["tick"] == 5
+    # Never leave only waiting: the refusal is then the more useful fact.
+    alone = {"options": [ids["op.mall_slot.copper-cable"], ids["op.wait.300"]], "needs": []}
+    assert withhold_second_cells(alone, {"copper-cable"}) is alone
 
 
 # --- 2. One waiting input does not stop the others ----------------------------------------------
