@@ -105,6 +105,17 @@ function L.steam_cell(hx, oy, c, side)
   return e, ent("requester-chest", x, r + 13.5)
 end
 
+-- Coal drill -> boiler -> two engines in one 15-row column: no chest, no robot, no belt.
+-- up: engines above the boiler. Boilers standing side by side pass water along the row.
+function L.power_cell(st, hx, oy, r, c, up)
+  local x, y = hx + 3 * c + 1.5, oy + r
+  local d = up and y + 13.5 or y + 1.5
+  if not drill_ok("coal", x, d) or not T.clear(hx + 3 * c, y, 3, 15) then return nil end
+  if up then return {ent("boiler", x, y + 11, N), ent("electric-mining-drill", x, d, N), ent("steam-engine", x, y + 7.5, N), ent("steam-engine", x, y + 2.5, N)} end
+  return {ent("boiler", x, y + 4, S), ent("electric-mining-drill", x, d, S), ent("steam-engine", x, y + 7.5, N), ent("steam-engine", x, y + 12.5, N)}
+end
+function L.power_water_row(up) return up and 11 or 3 end
+
 function L.strip_sub(hx, oy, layout, r)
   if layout == "M" then return ent("substation", hx + 9, oy + r + 8) end
   if layout == "S" then return ent("substation", hx + 9, oy + 23) end

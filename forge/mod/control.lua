@@ -4,6 +4,7 @@ local T = require("terrain")
 local L = require("lattice")
 local MRP = require("mrp")
 local F = require("fluids")
+local B = require("band")
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local ent = L.ent
 
@@ -58,6 +59,7 @@ end
 -- Average electrical draw per entity, MW. Robots and roboports are a flat allowance.
 local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["assembling-machine-1"] = 0.075, ["assembling-machine-2"] = 0.15,
   ["chemical-plant"] = 0.21, ["oil-refinery"] = 0.42, lab = 0.06, inserter = 0.008, pumpjack = 0.09, roboport = 0.1}
+local PRODUCT = {iron = "iron-plate", copper = "copper-plate", steel = "steel-plate", brick = "stone-brick", stone = "stone", coal = "coal"}
 local function add_unit(st, u)
   u.id = #st.units + 1
   claim(st, u.ents)
@@ -67,6 +69,11 @@ local function add_unit(st, u)
     if e.n == "substation" then st.grid[#st.grid + 1] = {x = e.x, y = e.y} end
   end
   st.units[u.id] = u
+  local gives = u.fixed or u.pairkind or PRODUCT[u.kind]
+  if gives and (u.slot or 1) == 1 then
+    local list = st.sources[gives] or {}; st.sources[gives] = list
+    list[#list + 1] = {u.ents[1].x, u.ents[1].y}
+  end
   for n, q in pairs(u.bom) do st.planned_mw = (st.planned_mw or 0) + (MW[n] or 0) * q end
   st.queue[#st.queue + 1] = u.id
   return u
@@ -78,7 +85,7 @@ local function place(st, u)
     local w, h = size(e.n, e.d)
     local area = {{e.x - w / 2, e.y - h / 2}, {e.x + w / 2, e.y + h / 2}}
     for _, o in pairs(s.find_entities_filtered{area = area, type = {"tree", "simple-entity"}}) do o.order_deconstruction(force()) end
-    s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = force()}
+    s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = force(), type = e.io}
   end
   u.placed = game.tick
   st.active[#st.active + 1] = u.id
@@ -118,11 +125,15 @@ local function finish(st, u)
     elseif u.fixed then fix(u.slot, m, u.fixed)
     else p[u.slot] = {m = m, speed = m.crafting_speed, pair = p, ins = {u.ents[2].e, u.ents[3].e}} end
   end
-  if u.kind == "steam" then
+  if u.kind == "steam" and not u.direct then
     local r = nauvis().find_entity("requester-chest", u.chestpos)
-    if r then MRP.set_requests(r, {coal = 40}) end
+    if r and not u.shared then st.tended[#st.tended + 1] = {req = r, fill = {}, slots = {}, item = "coal", full = 48} end
   end
-  for _, e in pairs(u.ents) do if e.recipe then e.e.set_recipe(e.recipe) end end
+  for _, e in pairs(u.ents) do
+    if e.recipe then e.e.set_recipe(e.recipe) end
+    if e.plastic then st.tended[#st.tended + 1] = {req = e.e, fill = {}, slots = {}, item = "plastic-bar", full = 16} end
+  end
+  if u.adv then st.band_adv = (st.band_adv or 0) + u.adv end
 end
 
 local function track(st)
@@ -140,7 +151,7 @@ local function track(st)
           st.ghosted[e.n] = (st.ghosted[e.n] or 0) + 1
           if (game.tick - u.placed) % 1200 < st.cfg.plan_every and game.tick > u.placed + 600
             and not s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6, limit = 1}[1] then
-            s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = force()}
+            s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = force(), type = e.io}
           end
         end
       end
@@ -292,10 +303,20 @@ local function site_mines(st, kind)
   return list
 end
 
+-- Order sites by distance plus the price of any roboport frame still missing there.
+local function by_coverage(st, list)
+  local function cost(g) return g.score + (st.frames[fkey(g.i, g.j)] and 0 or st.cfg.frame_cost) end
+  local out = {}
+  for i, g in ipairs(list) do out[i] = {g, cost(g), i} end
+  table.sort(out, function(a, b) if a[2] ~= b[2] then return a[2] < b[2] end return a[3] < b[3] end)
+  local i = 0
+  return function() i = i + 1; if out[i] then return i, out[i][1] end end
+end
+
 local function add_mine(st, kind)
   local list = st.sites[kind]
   if not list then list = site_mines(st, kind); st.sites[kind] = list end
-  for _, g in ipairs(list) do
+  for _, g in by_coverage(st, list) do
     local h = half(st, g.i, g.j, g.side)
     if not h.layout or h.layout == g.layout then
       while g.next <= #g.cells do
@@ -338,7 +359,7 @@ end
 
 local function add_craft(st, opt)
   opt = opt or {}
-  local machine = opt.lab and "lab" or st.cfg.machine or "assembling-machine-1"
+  local machine = opt.lab and "lab" or (st.miles.advanced and st.cfg.machine_late or "assembling-machine-1")
   if st.half_lab and opt.lab then
     local hp = st.half_lab; st.half_lab = nil
     return add_unit(st, {kind = "lab", ents = hp.ents, pair = hp.pair, slot = 2, frame = hp.frame, craft = true, lab = true})
@@ -348,42 +369,67 @@ local function add_craft(st, opt)
     return add_unit(st, {kind = opt.kind or "craft", ents = hp.ents, pair = hp.pair, slot = 2, frame = hp.frame, fixed = opt.fixed, craft = true})
   end
   if not st.sites.craft then st.sites.craft = site_craft(st) end
-  for _, g in ipairs(st.sites.craft) do
+  -- every free slot in the nearest halves, priced by how far its ingredients (and robots) must travel
+  local haul = {}
+  for item, amt in pairs(opt.inputs or {["iron-plate"] = 1, ["iron-gear-wheel"] = 0.3}) do
+    if st.sources[item] then haul[#haul + 1] = {amt, st.sources[item]} end
+  end
+  local function price(x, y)
+    local sum, mass = 0, 0
+    for _, q in ipairs(haul) do
+      local d1, d2 = 1e9, 1e9
+      for _, p in ipairs(q[2]) do
+        local d = max(abs(p[1] - x), abs(p[2] - y))
+        if d < d1 then d1, d2 = d, d1 elseif d < d2 then d2 = d end
+      end
+      sum = sum + q[1] * (d1 + min(d2, d1 + 40)) / 2; mass = mass + q[1]
+    end
+    return mass > 0 and sum / mass or max(abs(st.hub.x - x), abs(st.hub.y - y))
+  end
+  local best
+  local seen = 0
+  for _, g in by_coverage(st, st.sites.craft) do
     local h = half(st, g.i, g.j, g.side)
     if not h.layout or h.layout == "C" or h.layout == "S" then
-      local rows = STRIPS[h.layout == "S" and "SC" or "C"]
-      -- middle strip first: its substation is the frame's own link
-      for _, ri in ipairs(h.layout == "S" and {1, 2} or {3, 2, 4, 1, 5}) do
-        local r = rows[ri]
+      seen = seen + 1
+      if seen > 14 then break end
+      local base = (st.frames[fkey(g.i, g.j)] and 0 or st.cfg.frame_cost) + (h.layout and 0 or 4)
+      for ri, r in ipairs(STRIPS[h.layout == "S" and "SC" or "C"]) do
+        -- a strip already holding a substation is cheaper than opening another
+        local strip = (h.subs[r + 5] or r == 18) and 0 or 3
         for c = 0, 5 do
-          local ck = "c" .. r .. "," .. c
-          if not h.chests[ck] then
-            local p = L.craft_pair(h.hx, h.oy, r, c, machine)
-            local whole = opt.pairkind and L.circuit_pair(h.hx, h.oy, r, c, machine)
-            if opt.pairkind and not whole then p = nil end
-            if p and free(st, p.a) and free(st, p.b) and free(st, {p.req, p.prov}) and ensure_frame(st, g.i, g.j) then
-              h.layout = h.layout or "C"
-              h.chests[ck] = true
-              if whole then
-                sub_for(st, h, "C", r, whole)
-                st.npairs = (st.npairs or 0) + 1
-                return add_unit(st, {kind = opt.kind, ents = whole, pair = st.npairs, pairkind = opt.pairkind, feeder = opt.feeder, frame = fkey(g.i, g.j), craft = true})
+          if not h.chests["c" .. r .. "," .. c] then
+            local v = base + strip + price(h.hx + 3 * c + 1.5, h.oy + r + 4.5)
+            if not best or v < best.v then
+              local p = L.craft_pair(h.hx, h.oy, r, c, machine)
+              local whole = p and opt.pairkind and L.circuit_pair(h.hx, h.oy, r, c, machine)
+              if p and (whole or not opt.pairkind) and free(st, p.a) and free(st, p.b) and free(st, {p.req, p.prov}) then
+                best = {v = v, g = g, h = h, r = r, c = c, p = p, whole = whole}
               end
-              local e = p.a
-              if opt.lab then e[3] = nil; p.b[3] = nil end
-              e[#e + 1] = p.req
-              if not opt.lab then e[#e + 1] = p.prov end
-              sub_for(st, h, "C", r, e)
-              st.npairs = (st.npairs or 0) + 1
-              claim(st, p.b)
-              st[opt.lab and "half_lab" or "half_pair"] = {ents = p.b, pair = st.npairs, frame = fkey(g.i, g.j)}
-              return add_unit(st, {kind = opt.kind or "craft", ents = e, pair = st.npairs, slot = 1, frame = fkey(g.i, g.j), fixed = opt.fixed, craft = true, lab = opt.lab})
             end
           end
         end
       end
     end
   end
+  if not best or not ensure_frame(st, best.g.i, best.g.j) then return nil end
+  local g, h, r, p, whole = best.g, best.h, best.r, best.p, best.whole
+  local frame = fkey(g.i, g.j)
+  h.layout = h.layout or "C"
+  h.chests["c" .. r .. "," .. best.c] = true
+  st.npairs = (st.npairs or 0) + 1
+  if whole then
+    sub_for(st, h, "C", r, whole)
+    return add_unit(st, {kind = opt.kind, ents = whole, pair = st.npairs, pairkind = opt.pairkind, feeder = opt.feeder, frame = frame, craft = true})
+  end
+  local e = p.a
+  if opt.lab then e[3] = nil; p.b[3] = nil end
+  e[#e + 1] = p.req
+  if not opt.lab then e[#e + 1] = p.prov end
+  sub_for(st, h, "C", r, e)
+  claim(st, p.b)
+  st[opt.lab and "half_lab" or "half_pair"] = {ents = p.b, pair = st.npairs, frame = frame}
+  return add_unit(st, {kind = opt.kind or "craft", ents = e, pair = st.npairs, slot = 1, frame = frame, fixed = opt.fixed, craft = true, lab = opt.lab})
 end
 
 ---------------------------------------------------------------- oil and plastic
@@ -452,7 +498,7 @@ local function outpost(st, x, y)
 end
 
 -- Queue a pipe run (goal end first), extending robot coverage wherever the run leaves it.
-local function lay_pipes(st, pipes)
+local function lay_pipes(st, pipes, kind)
   local function port_for(e)
     local best
     for _, q in ipairs(st.ports) do
@@ -462,7 +508,7 @@ local function lay_pipes(st, pipes)
     return best and best.k
   end
   local part, key = {}, nil
-  local function flush() if #part > 0 then add_unit(st, {kind = "pipe", ents = part, frame = key}); part = {} end end
+  local function flush() if #part > 0 then add_unit(st, {kind = kind or "pipe", ents = part, frame = key}); part = {} end end
   for _, e in ipairs(pipes) do
     local k = port_for(e)
     if not k then outpost(st, e.x, e.y); k = port_for(e) end
@@ -642,8 +688,78 @@ local function add_sulfur(st)
   return add_unit(st, {kind = "sulfur", craft = true, fixed = "sulfur", ents = e, pair = st.npairs, slot = 1, frame = o.frame})
 end
 
+-- Strips of coal-fed power cells, best first: near the hub, many columns, existing coverage.
+local function site_power(st)
+  local list = {}
+  for i = floor((-T.R + 60 - st.px) / L.PX), floor((T.R - 60 - st.px) / L.PX) do
+    for j = floor((-T.R + 60 - st.py) / L.PY), floor((T.R - 60 - st.py) / L.PY) do
+      local ox, oy = L.origin(st, i, j)
+      if T.ore("coal", ox, oy, 42, 45) > 60 and L.frame(st, i, j) then
+        for side = 0, 1 do
+          local hx = L.half_x(st, i, side)
+          for _, r in pairs{0, 15, 30} do for _, up in pairs{true, false} do
+            local cols = {}
+            for k = 0, 5 do
+              local c = side == 0 and 5 - k or k
+              if c ~= 2 and not (r == 15 and c == 3) and L.power_cell(st, hx, oy, r, c, up) then cols[#cols + 1] = c end
+            end
+            local d = max(abs(hx + 9 - st.hub.x), abs(oy + r + 7 - st.hub.y))
+            if #cols >= 3 and d < 110 then
+              list[#list + 1] = {i = i, j = j, side = side, hx = hx, oy = oy, r = r, up = up, cols = cols, score = d - 14 * #cols}
+            end
+          end end
+        end
+      end
+    end
+  end
+  table.sort(list, function(a, b) if a.score ~= b.score then return a.score < b.score end return (a.i * 1e4 + a.j * 100 + a.side * 40 + a.r + (a.up and 0.5 or 0)) < (b.i * 1e4 + b.j * 100 + b.side * 40 + b.r + (b.up and 0.5 or 0)) end)
+  return list
+end
+
+local function add_power_cell(st)
+  local p = st.power
+  if not p then
+    st.sites.power = st.sites.power or site_power(st)
+    local list = st.sites.power
+    while list[1] and not p do
+      local g = table.remove(list, 1)
+      local h = half(st, g.i, g.j, g.side)
+      local row = g.oy + g.r + L.power_water_row(g.up)
+      local lane = g.side == 0 and g.hx + 18 or g.hx - 1
+      if (not h.layout or h.layout == "M") and rect_free(st, g.hx, g.oy + g.r, 18, 7) and rect_free(st, g.hx, g.oy + g.r + 9, 18, 6)
+        and not st.occ[lane * 4096 + row] and ensure_frame(st, g.i, g.j) then
+        claim_rect(st, g.hx, g.oy + g.r, 18, 15)
+        st.fl[(g.hx + (g.side == 0 and 17 or 0)) * 4096 + row] = nil
+        if add_water(st, lane, row, fkey(g.i, g.j)) then
+          h.layout = "M"
+          p = {g = g, n = 0, row = row, h = h, reach = g.side == 0 and g.hx + 18 or g.hx - 1}
+        end
+      end
+    end
+    if not p then return nil end
+    st.power = p
+  end
+  local g = p.g
+  p.n = p.n + 1
+  local c = g.cols[p.n]
+  local e = L.power_cell(st, g.hx, g.oy, g.r, c, g.up)
+  -- plain pipes carry water across columns that hold no boiler
+  local dir = g.side == 0 and -1 or 1
+  local from, to = p.reach + dir, g.side == 0 and g.hx + 3 * c + 3 or g.hx + 3 * c - 1
+  for x = from, to, dir do e[#e + 1] = ent("pipe", x + 0.5, p.row + 0.5) end
+  p.reach = g.side == 0 and g.hx + 3 * c or g.hx + 3 * c + 2
+  if p.n == 1 and g.r ~= 15 then e[#e + 1] = ent("substation", g.hx + 8, g.oy + g.r + 8 + (g.up and -1 or 1)) end
+  local u = add_unit(st, {kind = "steam", ents = e, frame = fkey(g.i, g.j), direct = true})
+  if p.n >= #g.cols then st.power = nil end
+  return u
+end
+
 local add_steam
 function add_steam(st)
+  if not st.steam then
+    local u = add_power_cell(st)
+    if u then return u end
+  end
   local w = st.steam
   if not w then
     if not st.sites.craft then st.sites.craft = site_craft(st) end
@@ -674,25 +790,100 @@ function add_steam(st)
   if s == 0 then e[#e + 1] = r end
   -- the outer engines need their own supply area
   if w.n == 1 then e[#e + 1] = ent("substation", w.h.hx + 12, w.h.oy + 22) elseif w.n == 11 then e[#e + 1] = ent("substation", w.h.hx + 6, w.h.oy + 22) end
-  return add_unit(st, {kind = "steam", ents = e, frame = w.frame, chestpos = {r.x, r.y}})
+  return add_unit(st, {kind = "steam", ents = e, frame = w.frame, chestpos = {r.x, r.y}, shared = s == 1})
 end
 
 local ADD = {craft = function(st) return add_craft(st) end, oil = add_oil, plastic = add_plastic,
-  circuit = function(st) return add_craft(st, {kind = "circuit", pairkind = "electronic-circuit", feeder = "copper-cable"}) end,
-  advanced = function(st) return add_craft(st, {kind = "advanced", pairkind = "advanced-circuit", feeder = "copper-cable"}) end,
-  red = function(st) return add_craft(st, {kind = "red", pairkind = "automation-science-pack", feeder = "iron-gear-wheel"}) end,
-  green = function(st) return add_craft(st, {kind = "green", pairkind = "logistic-science-pack", feeder = "transport-belt"}) end,
-  blue = function(st) return add_craft(st, {kind = "blue", pairkind = "chemical-science-pack", feeder = "engine-unit"}) end,
-  purple = function(st) return add_craft(st, {kind = "purple", pairkind = "production-science-pack", feeder = "rail"}) end,
-  module = function(st) return add_craft(st, {kind = "module", fixed = "productivity-module"}) end,
-  furnace = function(st) return add_craft(st, {kind = "furnace", fixed = "electric-furnace"}) end,
-  inserter = function(st) return add_craft(st, {kind = "inserter", fixed = "inserter"}) end,
-  pipe = function(st) return add_craft(st, {kind = "pipe", fixed = "pipe"}) end,
-  stick = function(st) return add_craft(st, {kind = "stick", fixed = "iron-stick"}) end,
-  lab = function(st) return add_craft(st, {kind = "lab", lab = true}) end,
   steam = add_steam, sulfur = add_sulfur, refinery = add_refinery,
   gear = function(st) return add_craft(st, {kind = "gear", fixed = "iron-gear-wheel"}) end}
+-- Dedicated lines: kind -> product, and the feeder machine that inserts straight into it.
+local LINES = {
+  gear = {"iron-gear-wheel"}, circuit = {"electronic-circuit", "copper-cable"}, advanced = {"advanced-circuit", "copper-cable"},
+  red = {"automation-science-pack", "iron-gear-wheel"}, green = {"logistic-science-pack", "transport-belt"},
+  blue = {"chemical-science-pack", "engine-unit"}, purple = {"production-science-pack", "rail"},
+  module = {"productivity-module"}, furnace = {"electric-furnace"}, inserter = {"inserter"}, pipe = {"pipe"}, stick = {"iron-stick"},
+}
+local function line_inputs(line)
+  local out, r = {}, prototypes.recipe[line[1]]
+  for _, g in pairs(r.ingredients) do
+    if g.name == line[2] then
+      local fr = prototypes.recipe[line[2]]
+      for _, f in pairs(fr.ingredients) do out[f.name] = (out[f.name] or 0) + f.amount * g.amount / fr.products[1].amount end
+    else out[g.name] = (out[g.name] or 0) + g.amount end
+  end
+  return out
+end
+for kind, line in pairs(LINES) do
+  ADD[kind] = function(st)
+    if line[2] then return add_craft(st, {kind = kind, pairkind = line[1], feeder = line[2], inputs = line_inputs(line)}) end
+    return add_craft(st, {kind = kind, fixed = line[1], inputs = line_inputs(line)})
+  end
+end
+ADD.lab = function(st)
+  local i = {}; for _, k in pairs(st.cfg.packs) do i[k] = 1 end
+  return add_craft(st, {kind = "lab", lab = true, inputs = i})
+end
 for _, k in pairs{"iron", "copper", "brick", "steel", "coal", "stone"} do ADD[k] = function(st) return add_mine(st, k) end end
+
+---------------------------------------------------------------- belt band
+-- Pick the band and its iron strip once, at the start, and keep every other builder off them.
+local function reserve_band(st)
+  local b = st.cfg.band_halves > 0 and B.site(st, st.cfg.band_halves)
+  if not b then log_line{event = "no_band"}; return end
+  for _, h in ipairs(b.halves) do claim_rect(st, h.hx, b.oy + b.r, 18, 14); half(st, h[1], b.j, h[2]).layout = "B" end
+  local ex = b.dir == 1 and b.halves[3].hx - 1 or b.halves[3].hx + 18
+  local ey = b.oy + b.r + 6
+  local best
+  for i = floor((-T.R + 60 - st.px) / L.PX), floor((T.R - 60 - st.px) / L.PX) do
+    for j = floor((-T.R + 60 - st.py) / L.PY), floor((T.R - 60 - st.py) / L.PY) do
+      local _, oy = L.origin(st, i, j)
+      if L.frame(st, i, j) then for side = 0, 1 do
+        local hx = L.half_x(st, i, side)
+        if T.ore("iron-ore", hx, oy, 18, 45) > 60 and not half(st, i, j, side).layout then
+          for _, r in ipairs{0, 30} do
+            local n = 0
+            for c = 0, 5 do for s = 0, 1 do if L.mine_cell(st, "iron", hx, oy, r, c, s) then n = n + 1 end end end
+            local d = abs(hx + 9 - ex) + abs(oy + r + 7 - ey)
+            if n >= 7 and rect_free(st, hx, oy + r, 18, 15) and (not best or d - 8 * n < best.v) then best = {v = d - 8 * n, i = i, j = j, side = side, hx = hx, oy = oy, r = r, n = n} end
+          end
+        end
+      end end
+    end
+  end
+  if not best then log_line{event = "no_band_iron"}; return end
+  claim_rect(st, best.hx, best.oy + best.r, 18, 15)
+  half(st, best.i, best.j, best.side).layout = "M"
+  st.band_site = {b = b, iron = best}
+  log_line{event = "band", x = b.halves[3].hx, y = b.oy + b.r, dir = b.dir, copper = b.cells, iron = best}
+end
+
+local function add_band(st)
+  local q = st.band_site
+  if not q then return nil end
+  st.band_site = nil
+  local b, ir = q.b, q.iron
+  for _, h in ipairs(b.halves) do if not ensure_frame(st, h[1], b.j) then log_line{event = "band_frame_failed", i = h[1], j = b.j} end end
+  ensure_frame(st, ir.i, ir.j)
+  local units, gx, gy, gd = B.plan(st, b, "assembling-machine-2")
+  -- the iron strip drains towards its aisle
+  local idir = ir.side == 0 and 1 or -1
+  local iron = B.mine_half(st, "iron", ir.hx, ir.oy, ir.r, idir)
+  local sx = idir == 1 and ir.hx + 18 or ir.hx - 1
+  local route = F.route_belt(st, sx, ir.oy + ir.r + 7, idir == 1 and 2 or 4, gx, gy, gd)
+  log_line{event = "band_route", belts = route and #route or "failed", from = {sx, ir.oy + ir.r + 7}, to = {gx, gy}}
+  if not route then return nil end
+  claim(st, route)
+  local order = {}
+  for _, u in ipairs(units) do u.frame = fkey(u.col, b.j); order[#order + 1] = u end
+  for _, u in ipairs(iron) do u.frame = fkey(ir.i, ir.j); order[#order + 1] = u end
+  local last
+  for _, u in ipairs(order) do last = add_unit(st, u) end
+  lay_pipes(st, route, "band")
+  st.planned.copper = (st.planned.copper or 0)
+  for _, u in ipairs(units) do if u.adv then st.planned.advanced = (st.planned.advanced or 0) + u.adv end end
+  return last
+end
+ADD.band = add_band
 
 ---------------------------------------------------------------- director
 local STEAM_MW, COAL_PER_STEAM = 1.8, 0.45
@@ -701,11 +892,11 @@ local function balance_power(st)
   st.load = st.cfg.robot_mw + (st.planned_mw or 0)
   st.supply = 10 + STEAM_MW * (st.planned.steam or 0)
   if st.load <= st.supply * st.cfg.power_margin then return end
-  local coal_units = 1 + math.ceil(((st.planned.steam or 0) + 1) * COAL_PER_STEAM / 0.65)
+  local coal_units = 0
+  if st.steam then coal_units = 1 + math.ceil((st.steam.n + 1) * COAL_PER_STEAM / 0.65) end
   if not st.miles.advanced then
     -- every quarry costs a chest, and chests need advanced circuits
-    if (st.planned.steam or 0) >= 3 then return end
-    coal_units = 2
+    coal_units = min(coal_units, 2)
   end
   for _, k in pairs{"steam", "coal"} do
     local want = k == "steam" and (st.planned.steam or 0) + 1 or coal_units
@@ -715,7 +906,56 @@ local function balance_power(st)
     end
   end
 end
+-- Machines of each kind needed for one unit per second of every pack, from the recipe graph.
+local function per_unit(st)
+  if st.unit_need then return st.unit_need end
+  local rate, gas = {}, 0
+  local RAWS = {["iron-plate"] = "iron", ["copper-plate"] = "copper", ["steel-plate"] = "steel", ["stone-brick"] = "brick", stone = "stone"}
+  local function walk(item, q)
+    rate[item] = (rate[item] or 0) + q
+    if RAWS[item] or item == "coal" then return end
+    local r = prototypes.recipe[item]
+    for _, g in pairs(r.ingredients) do
+      local a = g.amount * q / r.products[1].amount
+      if g.name == "petroleum-gas" then gas = gas + a elseif g.type == "item" then walk(g.name, a) end
+    end
+  end
+  for _, k in pairs(st.cfg.packs) do walk(k, 1) end
+  local drill = 0.5 * (1 + force().mining_drill_productivity_bonus)
+  local n = {sulfur = 1, iron = rate["iron-plate"] / 0.625, copper = rate["copper-plate"] / 0.625, steel = rate["steel-plate"] / 0.125, brick = rate["stone-brick"] / 0.3125,
+    stone = rate.stone / drill, coal = rate.coal / drill, plastic = rate["plastic-bar"] / 2, refinery = gas / 9, lab = 60 / (1 + force().laboratory_speed_modifier) / (1 + force().laboratory_productivity_bonus)}
+  local speed = prototypes.entity[st.cfg.machine_late].get_crafting_speed()
+  for kind, l in pairs(LINES) do
+    local r = prototypes.recipe[l[1]]
+    n[kind] = rate[l[1]] * r.energy / r.products[1].amount / speed
+  end
+  -- feeders supply their own consumer directly, so standalone gear demand excludes red science
+  st.unit_need = n
+  log_line{event = "per_unit", need = n, rate = rate}
+  return n
+end
+
+-- Grow the factory in balanced steps: each rung adds upstream capacity before the machines that use it.
+local function climb(st, room)
+  local n = per_unit(st)
+  for _, s in ipairs(st.cfg.ladder) do
+    for _, kind in ipairs(st.cfg.flow) do
+      local target = math.ceil(s * n[kind] * (st.cfg.boost[kind] or 1) - 0.05)
+      while room > 0 and (st.planned[kind] or 0) < target and not st.nosite[kind] do
+        local before = #st.queue
+        if not ADD[kind](st) then st.nosite[kind] = true; log_line{event = "no_site", kind = kind}; break end
+        st.planned[kind] = (st.planned[kind] or 0) + 1
+        balance_power(st)
+        room = room - (#st.queue - before)
+      end
+      if room <= 0 then st.rung = s; return end
+      st.rung = s + 0.001
+    end
+  end
+end
+
 local function direct(st)
+  st.growing = #st.queue > 0 and (st.rung or 0) <= st.cfg.invest_rung and game.tick - st.t0 < st.cfg.invest_ticks
   local room = st.cfg.window_units - #st.queue
   for _, o in ipairs(st.cfg.order) do
     local kind, target = o[1], o[2]
@@ -731,6 +971,7 @@ local function direct(st)
     end
     if room <= 0 then return end
   end
+  climb(st, room)
 end
 
 local function network() return nauvis().find_logistic_network_by_position(storage.F.base_port, "player") end
@@ -758,6 +999,7 @@ local function plan(st)
   milestones(st)
   track(st)
   MRP.refresh(st)
+  MRP.tend(st)
   direct(st)
   local stock = {}
   for _, c in pairs(net.get_contents()) do if c.quality == "normal" then stock[c.name] = c.count end end
@@ -822,7 +1064,21 @@ local function report(st)
   local stock = {}
   for _, n in pairs{"iron-plate", "copper-plate", "steel-plate", "stone-brick", "electronic-circuit", "electric-mining-drill", "inserter", "electric-furnace", "iron-gear-wheel"} do stock[n] = (st.stock_seen or {})[n] end
   local tech = force().technologies[st.cfg.research]
-  log_line{event = "report", research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
+  -- measured network flow over the last minute, MW
+  local flow = {}
+  local pole = nauvis().find_entities_filtered{name = "substation", force = "player", limit = 1}[1]
+  if pole then
+    local es = pole.electric_network_statistics
+    for side, cat in pairs{use = "input", gen = "output"} do
+      local t = {}
+      for n in pairs(es[cat .. "_counts"]) do
+        local w = es.get_flow_count{name = n, category = cat, precision_index = defines.flow_precision_index.one_minute, count = false} * 60 / 1e6
+        if w > 0.3 then t[type(n) == "string" and n or tostring(n)] = floor(w * 10) / 10 end
+      end
+      flow[side] = t
+    end
+  end
+  log_line{event = "report", rung = st.rung, flow = flow, research = {tech.level, force().research_progress}, rate = st.rate, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock,
     short = st.short, waiting = st.why, held = st.held, load = st.live_mw, supply = 10 + 1.8 * (st.built.steam or 0), stuck = st.stuck, ghosted = st.ghosted, power = st.eei.valid and st.eei.energy / 5e8,
     bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end
@@ -839,6 +1095,28 @@ local function inspect()
     out[key] = (out[key] or 0) + 1
   end
   return out
+end
+
+-- What the logistic robots are doing: cargo, load size and trip length.
+local function traffic()
+  local out, idle = {}, 0
+  for _, r in pairs(nauvis().find_entities_filtered{name = "logistic-robot", force = "player"}) do
+    local q = r.robot_order_queue
+    local inv = r.get_inventory(defines.inventory.robot_cargo)
+    local c = inv and inv[1].valid_for_read and inv[1]
+    local o = q and q[1]
+    if o then
+      local item = c and c.name or (o.target_item and (o.target_item.name.name or o.target_item.name)) or "?"
+      local tgt = o.target and o.target.valid and o.target.name or "none"
+      local names = {}
+      for k, v in pairs(defines.robot_order_type) do names[v] = k end
+      local key = tostring(names[o.type]) .. " " .. tostring(item) .. " " .. (c and "loaded" or "empty") .. " -> " .. tgt
+      local t = out[key] or {n = 0, q = 0, d = 0}; out[key] = t
+      t.n = t.n + 1; t.q = t.q + (c and c.count or o.target_count or 0)
+      if o.target and o.target.valid then t.d = t.d + ((o.target.position.x - r.position.x) ^ 2 + (o.target.position.y - r.position.y) ^ 2) ^ 0.5 end
+    else idle = idle + 1 end
+  end
+  return out, idle
 end
 
 local function crew(st)
@@ -859,7 +1137,7 @@ end
 local function start()
   local s = nauvis()
   local st = {cfg = Config.load(script.test_arg or storage.arg), t0 = game.tick, units = {}, queue = {}, active = {}, built = {}, planned = {}, occ = {},
-    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, ports = {}, base = {}}
+    frames = {}, posts = {}, halves = {}, sites = {}, pairs = {}, made = {}, stuck = {}, nosite = {}, ghosted = {}, wip = {}, pending = {}, rate = {}, fl = {}, ug = {}, grid = {}, sources = {}, tended = {}, ugb = {}, ports = {}, base = {}}
   storage.F = st
   st.miles = {}
   st.live_mw = st.cfg.robot_mw
@@ -878,6 +1156,7 @@ local function start()
     if e.type ~= "character" and prototypes.entity[e.name].tile_width > 0 and not e.name:find("robot") then claim(st, {ent(e.name, e.position.x, e.position.y, e.direction)}) end
   end
   for _, e in pairs(s.find_entities_filtered{name = "substation", force = "player"}) do st.grid[#st.grid + 1] = {x = e.position.x, y = e.position.y} end
+  reserve_band(st)
   reserve_oil(st)
   log_line{event = "start", hub = st.hub, px = st.px, py = st.py, score = score, cfg = st.cfg}
 end
@@ -892,7 +1171,7 @@ script.on_event(defines.events.on_tick, function(e)
   local t = e.tick - st.t0
   if t % st.cfg.plan_every == 0 then plan(st) end
   if t % st.cfg.report_every == 0 then report(st) end
-  if st.cfg.crew_at and t >= st.cfg.crew_at and t <= st.cfg.crew_at + 600 and t % 60 == 0 then log_line{event = "crew", c = crew(st)} end
+  if st.cfg.crew_at and t >= st.cfg.crew_at and t <= st.cfg.crew_at + 600 and t % 60 == 0 then local tr, idle = traffic(); log_line{event = "crew", c = crew(st), traffic = tr, idle = idle, frames = st.frames} end
   if (t >= st.cfg.max_ticks or st.miles[st.cfg.stop_at]) and script.test_arg then report(st); log_line{event = "inspect", e = inspect()}
     local shown = 0
     local segs = {}

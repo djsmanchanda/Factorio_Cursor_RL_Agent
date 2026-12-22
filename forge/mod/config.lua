@@ -8,22 +8,31 @@ M.defaults = {
   max_ticks = 400000, stop_at = "mp4",
   research = "mining-productivity-3",   -- its fourth completed level is mining productivity 4
   packs = {"automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack"},
+  frame_cost = 40,        -- tiles of detour worth one new roboport frame
   robot_mw = 2.5, power_margin = 0.85, power_ceiling = 1.1,  -- robots' allowance; queue steam once planned load passes this share of supply
   -- planning
   window_units = 30,      -- how many queued units are funded in parallel
   batch_seconds = 10,     -- target length of one mall batch
+  buffer_seconds = 40,    -- standing ingredient buffer of dedicated machines
   stuck_ticks = 2400,
   min_batch = {["iron-gear-wheel"] = 5, ["copper-cable"] = 6, ["electronic-circuit"] = 5, pipe = 10, ["iron-stick"] = 10, ["advanced-circuit"] = 2},
   cap = {["iron-gear-wheel"] = 60, ["electronic-circuit"] = 60, ["plastic-bar"] = 400, ["advanced-circuit"] = 200, sulfur = 100, ["productivity-module"] = 10, ["electric-furnace"] = 10, inserter = 40, pipe = 60, ["iron-stick"] = 60},  -- network stock at which dedicated lines pause
+  -- packs that wait while the factory is still growing towards invest_rung
+  defer = {["production-science-pack"] = true, ["chemical-science-pack"] = true, ["productivity-module"] = true, ["automation-science-pack"] = true, ["logistic-science-pack"] = true},
+  invest_rung = 0.25, invest_ticks = 200000,
+  band_halves = 3,        -- advanced-circuit halves on the belt band; 0 turns the band off
+  -- after the opening: science rate rungs (packs per second of each colour), built upstream first
+  ladder = {0.08, 0.16, 0.25, 0.35, 0.5},
+  flow = {"iron", "copper", "steel", "brick", "stone", "coal", "refinery", "sulfur", "plastic", "gear", "pipe", "stick", "circuit", "advanced", "inserter", "furnace", "module",
+    "lab", "red", "green", "blue", "purple"},
+  boost = {iron = 1.2, copper = 1.2, circuit = 1.2, advanced = 1.2, gear = 1.5},
+  machine_late = "assembling-machine-2",
   -- build order: cumulative capacity targets, met strictly in order for funding priority
   order = {
     {"iron", 3}, {"copper", 1}, {"gear", 1}, {"craft", 3}, {"iron", 6}, {"circuit", 1}, {"copper", 2}, {"iron", 8},
     {"steel", 3}, {"brick", 1}, {"coal", 1}, {"copper", 4}, {"steel", 4},
     {"oil", 1}, {"plastic", 1}, {"advanced", 1},
-    {"iron", 10}, {"plastic", 2}, {"copper", 6}, {"craft", 7}, {"copper", 8}, {"advanced", 3}, {"steel", 8}, {"iron", 12}, {"stone", 1},
-    {"copper", 12}, {"circuit", 3}, {"sulfur", 1}, {"refinery", 2}, {"steel", 12}, {"lab", 2}, {"red", 1}, {"green", 1}, {"stick", 1}, {"pipe", 1}, {"inserter", 1},
-    {"blue", 2}, {"module", 1}, {"purple", 1}, {"iron", 16}, {"brick", 2}, {"furnace", 1},
-    {"advanced", 8}, {"circuit", 5}, {"steel", 20}, {"copper", 16}, {"lab", 6}, {"red", 2}, {"green", 3}, {"blue", 5}, {"purple", 3}, {"module", 2}, {"refinery", 3},
+    {"iron", 10}, {"plastic", 2}, {"copper", 6}, {"craft", 7}, {"copper", 8}, {"advanced", 3}, {"steel", 8}, {"band", 1}, {"iron", 12}, {"stone", 1},
   },
 }
 

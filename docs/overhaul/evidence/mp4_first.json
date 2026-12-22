@@ -1,0 +1,258 @@
+{
+ "run": "mp4_v1",
+ "engine": "2.1.28 build 88205",
+ "save_sha256": "347eba65065014f82261330d84d5ca2fa3e3427cad3ab18dcfdf496dd9c442b0",
+ "mod_sha256": "0fffca4242bbea5040dfb76632dbddc68c768890b2d1f6865aa2ed110cd4d6df",
+ "wall_seconds": 69.5,
+ "cfg": {
+  "plan_every": 30,
+  "report_every": 1800,
+  "max_ticks": 1500000,
+  "stop_at": "mp4",
+  "research": "mining-productivity-3",
+  "packs": [
+   "automation-science-pack",
+   "logistic-science-pack",
+   "chemical-science-pack",
+   "production-science-pack"
+  ],
+  "frame_cost": 40,
+  "robot_mw": 2.5,
+  "power_margin": 0.85,
+  "power_ceiling": 1.1,
+  "window_units": 30,
+  "batch_seconds": 10,
+  "buffer_seconds": 40,
+  "stuck_ticks": 2400,
+  "min_batch": {
+   "iron-gear-wheel": 5,
+   "copper-cable": 6,
+   "electronic-circuit": 5,
+   "pipe": 10,
+   "iron-stick": 10,
+   "advanced-circuit": 2
+  },
+  "cap": {
+   "iron-gear-wheel": 60,
+   "electronic-circuit": 60,
+   "plastic-bar": 400,
+   "advanced-circuit": 200,
+   "sulfur": 100,
+   "productivity-module": 10,
+   "electric-furnace": 10,
+   "inserter": 40,
+   "pipe": 60,
+   "iron-stick": 60
+  },
+  "defer": {
+   "production-science-pack": true,
+   "chemical-science-pack": true,
+   "productivity-module": true,
+   "automation-science-pack": true,
+   "logistic-science-pack": true
+  },
+  "invest_rung": 0.16,
+  "invest_ticks": 250000,
+  "ladder": [
+   0.08,
+   0.16,
+   0.25,
+   0.35,
+   0.5
+  ],
+  "flow": [
+   "iron",
+   "copper",
+   "steel",
+   "brick",
+   "stone",
+   "coal",
+   "refinery",
+   "sulfur",
+   "plastic",
+   "gear",
+   "pipe",
+   "stick",
+   "circuit",
+   "advanced",
+   "inserter",
+   "furnace",
+   "module",
+   "lab",
+   "red",
+   "green",
+   "blue",
+   "purple"
+  ],
+  "boost": {
+   "iron": 1.2,
+   "copper": 1.2,
+   "circuit": 1.2,
+   "advanced": 1.2,
+   "gear": 1.5
+  },
+  "machine_late": "assembling-machine-1",
+  "order": [
+   [
+    "iron",
+    3
+   ],
+   [
+    "copper",
+    1
+   ],
+   [
+    "gear",
+    1
+   ],
+   [
+    "craft",
+    3
+   ],
+   [
+    "iron",
+    6
+   ],
+   [
+    "circuit",
+    1
+   ],
+   [
+    "copper",
+    2
+   ],
+   [
+    "iron",
+    8
+   ],
+   [
+    "steel",
+    3
+   ],
+   [
+    "brick",
+    1
+   ],
+   [
+    "coal",
+    1
+   ],
+   [
+    "copper",
+    4
+   ],
+   [
+    "steel",
+    4
+   ],
+   [
+    "oil",
+    1
+   ],
+   [
+    "plastic",
+    1
+   ],
+   [
+    "advanced",
+    1
+   ],
+   [
+    "iron",
+    10
+   ],
+   [
+    "plastic",
+    2
+   ],
+   [
+    "copper",
+    6
+   ],
+   [
+    "craft",
+    7
+   ],
+   [
+    "copper",
+    8
+   ],
+   [
+    "advanced",
+    3
+   ],
+   [
+    "steel",
+    8
+   ],
+   [
+    "iron",
+    12
+   ],
+   [
+    "stone",
+    1
+   ]
+  ]
+ },
+ "milestones": {
+  "steel": 13650,
+  "plastic": 38580,
+  "advanced": 40740,
+  "red": 89730,
+  "green": 90270,
+  "blue": 94740,
+  "purple": 95340,
+  "research": 95550,
+  "mp4": 1136040
+ },
+ "final": {
+  "research": [
+   5,
+   0
+  ],
+  "made": {
+   "iron-plate": 187851,
+   "copper-plate": 79319,
+   "steel-plate": 22113,
+   "stone-brick": 6077,
+   "coal": 50925,
+   "plastic-bar": 21714,
+   "electronic-circuit": 28062,
+   "advanced-circuit": 10577,
+   "automation-science-pack": 2051,
+   "logistic-science-pack": 2056,
+   "chemical-science-pack": 2054,
+   "production-science-pack": 1821
+  },
+  "built": {
+   "frame": 34,
+   "iron": 12,
+   "craft": 7,
+   "gear": 2,
+   "copper": 9,
+   "circuit": 4,
+   "steel": 11,
+   "brick": 1,
+   "coal": 10,
+   "pipe": 65,
+   "waterpump": 1,
+   "steam": 22,
+   "refinery": 4,
+   "pumpjack": 1,
+   "plastic": 4,
+   "advanced": 18,
+   "stick": 1,
+   "stone": 2,
+   "sulfur": 1,
+   "furnace": 1,
+   "inserter": 1,
+   "module": 3,
+   "lab": 4,
+   "red": 3,
+   "green": 3,
+   "blue": 6,
+   "purple": 4
+  }
+ }
+}

@@ -16,7 +16,7 @@ def stage(name, mod_dir, save):
     (d / "mods").mkdir(parents=True)
     shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
     (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS]}))
-    (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
+    (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n{os.environ.get("FORGE_THREADS", "max-threads=1\\nupdate-runner-threads-count=1").encode().decode("unicode_escape")}\n")
     shutil.copy(save, d / "start.zip")
     return d
 
@@ -55,6 +55,18 @@ def show(r, every=1, quiet=False):
         m = {k.replace("-plate", "").replace("-circuit", "").replace("-science-pack", ""): v for k, v in x["made"].items() if v}
         print("  ", x["tick"], "built", x["built"], "| q/act/idle", x["queue"], x["active"], x.get("idle"), "| made", m, "| pw %.2f" % (x.get("power") or 0), "load %.1f/%.1f" % (x.get("load") or 0, x.get("supply") or 0), "bots", x.get("bots"), "res", x.get("research"))
         if not quiet: print("        stock", x["stock"], "short", x.get("short"), "wait", x.get("waiting"), "stuck", x.get("stuck"), "gh", x.get("ghosted"))
+
+
+def milestones(r):
+    return {x["name"]: x["tick"] for x in r["rows"] if x["event"] == "milestone"}
+
+
+def sweep(jobs, workers=10, **kw):
+    """jobs: {name: cfg}. Runs them in parallel processes; yields results as they finish."""
+    with cf.ThreadPoolExecutor(workers) as ex:
+        futs = [ex.submit(run, n, c, **kw) for n, c in jobs.items()]
+        for f in cf.as_completed(futs):
+            yield f.result()
 
 
 if __name__ == "__main__":
