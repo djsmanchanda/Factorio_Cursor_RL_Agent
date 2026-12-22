@@ -52,6 +52,35 @@ Four ideas do most of the work:
    copper and circuits therefore move by belt or direct insertion, and robots only fly full loads.
 4. **Reserve scarce ground first.** The band, coal, steel and oil claim their ore before anything flexible does.
 
+## Continuous operation
+
+Pass `--cfg '{"continuous":true}'` to run until the tick limit. This overrides milestone stops and
+cannot be combined with `rocket_only`. The normal command-line runner has a one-hour wall timeout.
+For longer experiments use a frozen copy and a separately bounded systemd job.
+
+The factory keeps supplying science after MP4 and launches again whenever the silo is ready.
+When labs are idle, the director checks enabled, unfinished technologies, requires completed
+prerequisites and a bill covered by the configured pack lines, and picks the lowest total pack
+cost. Ties use the technology name. The start save has two remaining research lines that use only
+Nauvis packs, mining and steel plate productivity. Both use red, green, blue and purple. No
+remaining research can use military or utility science without imported packs on this save.
+Watch `research_selected`, `research_finished` and the report's `technology` field.
+
+Once research starts, the director can build rocket
+infrastructure while continuing to expand science capacity. The existing construction order, power
+checks and mine replacement logic still apply.
+
+[continuous.lua](mod/continuous.lua) starts by comparing normal operation with reserving
+materials for construction while the queue is nonempty. It measures completed construction
+units alongside science consumption. Once the silo exists, it starts a fresh comparison of three priorities.
+Balanced leaves both lines alone. The other two reduce requests for either rocket ingredients or
+the configured deferred products for half of each simulated minute. Every ten simulated minutes,
+the controller scores the last priority using `log(1 + science sets consumed) + log(1 + parts built)`.
+Science sets use the minimum cumulative consumption across the four packs. Parts use positive
+changes in the silo counter. A UCB policy tries each priority and revisits alternatives based on
+their mean rewards and sample counts. Learning stays in that world. It cannot invent new objectives,
+recipes or layouts. Inspect `priority` and `rocket_launched` events in `script-output/forge.jsonl`.
+
 ## Policy search
 
 `evolve.py` treats the configuration (grid offset, build order, capacity multipliers, reinvestment) as a genome.

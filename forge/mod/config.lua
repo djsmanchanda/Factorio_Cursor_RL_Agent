@@ -5,7 +5,7 @@ M.defaults = {
   -- cadence (ticks)
   plan_every = 30, report_every = 1800,
   -- stop conditions
-  max_ticks = 400000, stop_at = "mp4",
+  max_ticks = 400000, stop_at = "mp4", continuous = false,
   research = "mining-productivity-3",   -- its fourth completed level is mining productivity 4
   packs = {"automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack"},
   power_cells = 12,       -- self-fed power cells whose ground is reserved at the start
@@ -52,6 +52,10 @@ function M.load(arg)
     local over = helpers.json_to_table(arg)
     if type(over) ~= "table" then error("forge: configuration is not a JSON object") end
     for k, v in pairs(over) do cfg[k] = v end
+  end
+  if cfg.continuous then
+    if cfg.rocket_only then error("continuous and rocket_only are incompatible") end
+    cfg.stop_at = "time_only"
   end
   return cfg
 end

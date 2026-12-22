@@ -2447,3 +2447,9 @@ Compact layout reserves future machine positions for lab, pole and
 roboport routing and avoids shared mall power sites. Offline crossing
 replay and 235 focused tests passed, fast 939 passed with one skip.
 See Laya_Science_Expansion.md for the 206157 evidence gap. New freezes only.
+
+## 2026-12-22 21:52 IST — Forge continuous research
+Opt-in continuous mode keeps science and launches active, selects affordable research by pack cost
+and learns supply priorities. Six focused tests and a 205k-tick smoke passed. A separate shortened
+MP4 fixture switched to steel productivity 2. Fast gate failed only on the existing 945/940 budget.
+New frozen worlds only. The earlier continuous comparison still targets mining alone.

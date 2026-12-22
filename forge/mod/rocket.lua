@@ -155,8 +155,11 @@ end
 -- Called every pass once the silo stands: count parts, then launch.
 function R.tick(st, K)
   local s = st.silo
-  if not s or not s.valid or st.miles.rocket then return end
-  if s.rocket_parts ~= st.silo_parts then st.silo_parts = s.rocket_parts end
+  if not s or not s.valid or (st.miles.rocket and not st.cfg.continuous) then return end
+  if s.rocket_parts ~= st.silo_parts then
+    st.parts_made = (st.parts_made or 0) + max(0, s.rocket_parts - (st.silo_parts or 0))
+    st.silo_parts = s.rocket_parts
+  end
   if s.rocket_silo_status == defines.rocket_silo_status.rocket_ready and game.tick % 60 < 30 then
     K.log{event = "launch", accepted = s.launch_rocket() or false}
   end
