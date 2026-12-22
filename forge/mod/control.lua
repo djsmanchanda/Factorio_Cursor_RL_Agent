@@ -301,6 +301,7 @@ local function ensure_frame(st, i, j)
     table.insert(path, 1, a)
     a = seen[k].from
   end
+  for _, p in ipairs(path) do claim(st, L.frame(st, p[1], p[2])) end
   for _, p in ipairs(path) do
     local s = seen[fkey(p[1], p[2])]
     local extra = {}
@@ -514,7 +515,7 @@ local function outpost(st, x, y)
     local d = max(abs(q.x - x), abs(q.y - y))
     if not best or d < best.d then best = {d = d, x = q.x, y = q.y, k = q.k, q = q} end
   end
-  local function spot(tx, ty, name, r2, px, py, reach)
+  local function spot(tx, ty, name, r2, px, py, reach, near)
     for rad = 0, r2 do for dx = -rad, rad do for dy = -rad, rad do
       if max(abs(dx), abs(dy)) == rad then
         local e = ent(name, tx + dx, ty + dy)
@@ -522,7 +523,8 @@ local function outpost(st, x, y)
         local fi, fj = floor((e.x - st.px) / L.PX), floor((e.y - st.py) / L.PY)
         local rx, ry = (e.x - st.px) % L.PX, (e.y - st.py) % L.PY
         local on_site = rx > 16 and rx < 26 and ry > 19 and ry < 32 and not st.frames[fi .. "," .. fj] and max(abs(e.x - st.hub.x), abs(e.y - st.hub.y)) < 170
-        if not on_site and T.clear(floor(e.x - w / 2), floor(e.y - w / 2), w, w) and free(st, {e}) and (not px or (e.x - px) ^ 2 + (e.y - py) ^ 2 <= reach * reach) then return e end
+        if not on_site and T.clear(floor(e.x - w / 2), floor(e.y - w / 2), w, w) and free(st, {e}) and (not px or (e.x - px) ^ 2 + (e.y - py) ^ 2 <= reach * reach)
+          and (not near or max(abs(e.x - near.x), abs(e.y - near.y)) <= 48) then return e end
       end
     end end end
   end
@@ -533,7 +535,9 @@ local function outpost(st, x, y)
   for s = 1, n do
     local f = min(1, s * 40 / best.d)
     local tx, ty = floor(best.x + (x - best.x) * f + 0.5), floor(best.y + (y - best.y) * f + 0.5)
-    local port = spot(tx, ty, "roboport", 8)
+    local port = spot(tx, ty, "roboport", 14, nil, nil, nil, {x = px, y = py})
+    if not port then log_line{event = "outpost_port_gap", x = px, y = py}; break end
+    px, py = port.x, port.y
     local ents = {port}
     claim(st, {port})
     local pole = spot(port.x + (wx < port.x and -3 or 3), port.y, "big-electric-pole", 0) or spot(port.x, port.y - 3, "big-electric-pole", 0) or spot(port.x, port.y + 3, "big-electric-pole", 0)
@@ -874,31 +878,41 @@ local function add_power_cell(st)
   return u
 end
 
+-- Nearest free strip of raw coal with at least `least` drills. Its tiles are claimed at once.
+local function coal_strip(st, least, reach)
+  local coal
+  for i = floor((-T.R + 60 - st.px) / L.PX), floor((T.R - 60 - st.px) / L.PX) do
+    for j = floor((-T.R + 60 - st.py) / L.PY), floor((T.R - 60 - st.py) / L.PY) do
+      local _, oy = L.origin(st, i, j)
+      if L.frame(st, i, j) then for side = 0, 1 do
+        local hx = L.half_x(st, i, side)
+        local lay = half(st, i, j, side).layout
+        if T.ore("coal", hx, oy, 18, 45) > 40 and lay ~= "S" and lay ~= "C" then for _, r in ipairs{0, 15, 30} do
+          -- drills and collector need rows 4..10; the link substation shares the middle strip
+          if rect_free(st, hx, oy + r + 4, 18, r == 15 and 3 or 7) then
+            local n = 0
+            for c = 0, 5 do for q = 0, 1 do if L.mine_cell(st, "coal", hx, oy, r, c, q) then n = n + 1 end end end
+            local d = max(abs(hx + 9 - st.hub.x), abs(oy + r + 7 - st.hub.y))
+            if n >= least and d < reach and (not coal or d - 10 * n < coal.v) then coal = {v = d - 10 * n, i = i, j = j, side = side, hx = hx, oy = oy, r = r, n = n} end
+          end
+        end end
+      end end
+    end
+  end
+  if coal then
+    claim_rect(st, coal.hx, coal.oy + coal.r + 4, 18, 7)
+    local ch = half(st, coal.i, coal.j, coal.side); ch.layout = ch.layout or "M"
+  end
+  return coal
+end
+
 -- Belt-fed boiler block: a coal strip, a belt, twelve boilers. Ground for it is held from the start.
 local function reserve_steam(st)
   st.blocks = {}
   if not st.sites.craft then st.sites.craft = site_craft(st) end
   for _ = 1, st.cfg.steam_blocks do
-    local coal
-    for i = floor((-T.R + 60 - st.px) / L.PX), floor((T.R - 60 - st.px) / L.PX) do
-      for j = floor((-T.R + 60 - st.py) / L.PY), floor((T.R - 60 - st.py) / L.PY) do
-        local _, oy = L.origin(st, i, j)
-        if L.frame(st, i, j) then for side = 0, 1 do
-          local hx = L.half_x(st, i, side)
-          local lay = half(st, i, j, side).layout
-          if T.ore("coal", hx, oy, 18, 45) > 60 and lay ~= "S" and lay ~= "C" then for _, r in ipairs{0, 30} do
-            if rect_free(st, hx, oy + r, 18, 15) then
-              local n = 0
-              for c = 0, 5 do for q = 0, 1 do if L.mine_cell(st, "coal", hx, oy, r, c, q) then n = n + 1 end end end
-              local d = max(abs(hx + 9 - st.hub.x), abs(oy + r + 7 - st.hub.y))
-              if n >= 6 and d < 230 and (not coal or d - 10 * n < coal.v) then coal = {v = d - 10 * n, i = i, j = j, side = side, hx = hx, oy = oy, r = r, n = n} end
-            end
-          end end
-        end end
-      end
-    end
+    local coal = coal_strip(st, 6, 200)
     if not coal then log_line{event = "steam_no_coal"}; break end
-    claim_rect(st, coal.hx, coal.oy + coal.r, 18, 15)
     local spot
     for _, g in ipairs(st.sites.craft) do
       local h = half(st, g.i, g.j, g.side)
@@ -914,7 +928,6 @@ local function reserve_steam(st)
     claim_rect(st, spot.h.hx + 18, spot.h.oy + 20, 1, 5)
     claim_rect(st, spot.h.hx + 19, spot.h.oy + 10, 2, 2); claim_rect(st, spot.h.hx - 2, spot.h.oy + 10, 2, 2)
     spot.h.layout = "S"
-    local ch = half(st, coal.i, coal.j, coal.side); ch.layout = ch.layout or "M"
     st.blocks[#st.blocks + 1] = {coal = coal, h = spot.h, n = 0}
     log_line{event = "steam_block", coal = coal, x = spot.h.hx, y = spot.h.oy + 9}
   end
@@ -1017,7 +1030,7 @@ function add_steam(st)
   return add_unit(st, {kind = "steam", ents = e, frame = w.frame, chestpos = {r.x, r.y}, shared = s == 1})
 end
 
-local ADD = {craft = function(st) return add_craft(st) end, oil = add_oil, jack = add_jack, plastic = add_plastic,
+local ADD = {craft = function(st) return add_craft(st) end, coal = function(st) return add_mine(st, "coal") end, oil = add_oil, jack = add_jack, plastic = add_plastic,
   steam = add_steam, sulfur = add_sulfur, refinery = add_refinery,
   gear = function(st) return add_craft(st, {kind = "gear", fixed = "iron-gear-wheel"}) end}
 -- Dedicated lines: kind -> product, and the feeder machine that inserts straight into it.
@@ -1047,6 +1060,24 @@ ADD.lab = function(st)
   local i = {}; for _, k in pairs(st.cfg.packs) do i[k] = 1 end
   return add_craft(st, {kind = "lab", lab = true, inputs = i})
 end
+local plain_coal = ADD.coal
+ADD.coal = function(st)
+  local q = st.coal_hold
+  while q and q.next < 12 do
+    local c, side = floor(q.next / 2), q.next % 2
+    q.next = q.next + 1
+    local e = L.mine_cell(st, "coal", q.hx, q.oy, q.r, c, side)
+    if e then
+      if not ensure_frame(st, q.i, q.j) then st.coal_hold = nil; break end
+      local chest = e.chest; e.chest = nil
+      q.chests = q.chests or {}
+      if not q.chests[c] then q.chests[c] = true; e[#e + 1] = chest end
+      sub_for(st, half(st, q.i, q.j, q.side), "M", q.r, e)
+      return add_unit(st, {kind = "coal", ents = e, frame = fkey(q.i, q.j)})
+    end
+  end
+  return plain_coal(st)
+end
 -- Two productivity modules for the most valuable machine that has none.
 ADD.mods = function(st)
   local best
@@ -1057,7 +1088,7 @@ ADD.mods = function(st)
   u.bom = {["productivity-module"] = 2}
   return u
 end
-for _, k in pairs{"iron", "copper", "brick", "steel", "coal", "stone", "ore"} do ADD[k] = function(st) return add_mine(st, k) end end
+for _, k in pairs{"iron", "copper", "brick", "steel", "stone", "ore"} do ADD[k] = function(st) return add_mine(st, k) end end
 
 ---------------------------------------------------------------- belt band
 -- Pick the band and its iron strip once, at the start, and keep every other builder off them.
@@ -1521,6 +1552,10 @@ local function start()
   for _, e in pairs(s.find_entities_filtered{name = "substation", force = "player"}) do st.grid[#st.grid + 1] = {x = e.position.x, y = e.position.y} end
   reserve_band(st)
   reserve_oil(st)
+  -- coal, best use first: a strip for plastic, belt-fed boiler blocks, and what is left for self-fed cells
+  st.coal_hold = coal_strip(st, 4, 160)
+  if st.coal_hold then st.coal_hold.next = 0; log_line{event = "coal_hold", strip = st.coal_hold} end
+  reserve_steam(st)
   -- self-fed power: hold the best coal strips, and the lane tile their water comes through
   st.sites.power = site_power(st)
   local held, taken = 0, {}
@@ -1540,7 +1575,6 @@ local function start()
     return (a.i * 1e4 + a.j * 100 + a.side * 40 + a.r + (a.up and 0.5 or 0)) < (b.i * 1e4 + b.j * 100 + b.side * 40 + b.r + (b.up and 0.5 or 0))
   end)
   log_line{event = "power_reserved", cells = held}
-  reserve_steam(st)
   -- steel cells need tall strips on iron ore; plain iron fits anywhere, so steel chooses first
   st.sites.steel = site_mines(st, "steel")
   local got = 0
@@ -1606,7 +1640,10 @@ script.on_event(defines.events.on_tick, function(e)
       local s = nauvis()
       local near = {}
       for _, o in pairs(s.find_entities_filtered{position = {e.x, e.y}, radius = e.n == "roboport" and 3.2 or 1.6}) do near[#near + 1] = o.name .. (o.type == "entity-ghost" and ":" .. o.ghost_name or "") .. (o.type ~= "resource" and o.to_be_deconstructed() and "!" or "") .. "@" .. o.position.x .. "," .. o.position.y end
-      log_line{event = "open", n = e.n, x = e.x, y = e.y, d = e.d, age = game.tick - u.placed, near = near, cn = s.find_logistic_networks_by_construction_area({e.x, e.y}, "player")[1] ~= nil}
+      local w, hh = size(e.n, e.d)
+      local hit = {}
+      for _, o in pairs(s.find_entities({{e.x - w / 2 + 0.05, e.y - hh / 2 + 0.05}, {e.x + w / 2 - 0.05, e.y + hh / 2 - 0.05}})) do if o.type ~= "resource" then hit[#hit + 1] = o.name .. "/" .. o.type end end
+      log_line{event = "open", hit = hit, can = s.can_place_entity{name = e.n, position = {e.x, e.y}, direction = e.d, force = "player", build_check_type = defines.build_check_type.manual}, have = network().get_item_count(e.n), n = e.n, x = e.x, y = e.y, d = e.d, age = game.tick - u.placed, near = near, cn = s.find_logistic_networks_by_construction_area({e.x, e.y}, "player")[1] ~= nil}
     end end end
     script.finish_test(true) end
 end)
