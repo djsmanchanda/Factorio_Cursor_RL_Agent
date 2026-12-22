@@ -100,5 +100,42 @@
    "mean_mw_after_200k": 22.1,
    "mines_run_dry": {}
   }
+ },
+ "continuous_gate_arms_3300k": {
+  "g_off": {
+   "purple": 6909,
+   "rockets": 0,
+   "mp4": [
+    765990
+   ]
+  },
+  "g_on": {
+   "purple": 4023,
+   "rockets": 9,
+   "mp4": [
+    761730
+   ]
+  },
+  "g_hi": {
+   "purple": 4020,
+   "rockets": 0,
+   "mp4": [
+    856470
+   ]
+  },
+  "g_nocoal": {
+   "purple": 3906,
+   "rockets": 21,
+   "mp4": [
+    784500
+   ]
+  },
+  "g_plates": {
+   "purple": 3006,
+   "rockets": 0,
+   "mp4": [
+    852540
+   ]
+  }
  }
 }

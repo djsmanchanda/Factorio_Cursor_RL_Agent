@@ -88,12 +88,25 @@ The director reads the whole network twice a second, so wires earn their place o
 | Use | State | Measured |
 |---|---|---|
 | Oil balancer: each tank opens its own pump above 20,000 of 25,000 and the surplus is cracked, heavy to light and light to gas | On | Light oil holds at the threshold. Without it surplus gas stopped the refinery in 1 of 4 runs |
-| Drills pause while the network holds enough of their product (`gates`) | On in continuous mode | MP4 unchanged (675,810 against 672,750). 11% less iron and 20% less copper mined, 9% less power, no mine ran dry |
+| Drills pause while the network holds enough of their product (`gates`) | Off | To MP4: no real change (675,810 against 672,750), about 12% less iron mined. Long worlds: purple packs by tick 3.3M fell from 6,909 to between 3,006 and 4,023 in all four variants. Cause not established; coal gating is ruled out |
 | Lower stock cap on science packs | Off | No gain (678,360) |
 | Recipe-setting circuits, robot-count signals, requester conditions | Not used | The director already does these with the same information |
 | Speakers and displays | Not used | They change nothing in a headless run; the report log carries the same facts |
 
 Circuits do not lift the science rate. That limit is 50 robots, and only belts take load off them.
+
+### Continuous worlds trade science against rockets
+
+One world per row, to tick 3.3 million. With the gates off, science keeps all 50 robots busy and the silo's concrete
+never arrives. The gated worlds launched because science slowed, not because the gates helped rockets.
+
+| Gates | Purple packs | Rockets |
+|---|---|---|
+| Off (default) | 6,909 | 0 |
+| All products | 4,023 | 9 |
+| All, higher limits | 4,020 | 0 |
+| All except coal | 3,906 | 21 |
+| Iron and copper plates only | 3,006 | 0 |
 
 ## Default policy
 
