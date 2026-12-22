@@ -700,7 +700,8 @@ local function add_oil(st)
     for _, e in pairs(bridge(st, {ent("substation", w[1].x + 4, w[1].y)})) do first[#first + 1] = e end
     first[#first + 1] = ent("substation", w[1].x + 4.5, w[1].y + 0.5)
     o.jacks = 1
-    o.joints, o.taps = {}, {}
+    o.joints, o.taps, o.gas = {}, {}, {}
+    for _, e in ipairs(ents) do if e.n == "pipe" and e.y == h.oy + 17.5 then o.gas[#o.gas + 1] = e end end
     for _, e in ipairs(pipes) do if e.n == "pipe" and abs(e.x - h.hx) < 80 and abs(e.y - h.oy) < 80 then o.taps[#o.taps + 1] = {floor(e.x), floor(e.y)} end end
     for _, e in ipairs(ents) do if e.n == "pipe" and e.y < h.oy + 12 then o.taps[#o.taps + 1] = {floor(e.x), floor(e.y)} end end
     for _, e in ipairs(pipes) do if e.n == "pipe" and max(abs(e.x - jack.x), abs(e.y - jack.y)) < 30 then o.joints[#o.joints + 1] = {floor(e.x), floor(e.y)} end end
@@ -768,9 +769,11 @@ end
 
 local function add_refinery(st)
   local o = st.oil
-  if not o or o.refineries >= 5 then return nil end
+  if not o or o.refineries >= 5 or st.rocket then return nil end   -- no new basic refineries once advanced oil exists
   o.refineries = o.refineries + 1
-  local u = add_unit(st, {kind = "refinery", ents = F.oil_part(o.h.hx, o.h.oy, 0, o.refineries), frame = o.frame})
+  local part = F.oil_part(o.h.hx, o.h.oy, 0, o.refineries)
+  local u = add_unit(st, {kind = "refinery", ents = part, frame = o.frame})
+  for _, e in ipairs(part) do if e.n == "pipe" and (e.y == o.h.oy + 27.5 or e.x == o.h.hx + 15.5 and e.y > o.h.oy + 17) and e.x < o.h.hx + 16 then o.gas[#o.gas + 1] = e end end
   if o.refineries == 3 and o.later then
     -- the lower gas row now exists, so the lower halves of earlier plastic pairs can run
     for _, hp in ipairs(o.later) do add_unit(st, {kind = "plastic", craft = true, fixed = "plastic-bar", ents = hp.ents, pair = hp.pair, slot = 2, frame = o.frame}) end
@@ -1399,6 +1402,7 @@ local function plan(st)
   if not net then return end
   milestones(st)
   Rocket.tick(st, K)
+  Rocket.changeover(st, K)
   if st.cfg.continuous then Continuous.tick(st, force(), game.tick - st.t0, log_line) end
   if game.tick % 1800 < st.cfg.plan_every then retire_mines(st) end
   track(st)

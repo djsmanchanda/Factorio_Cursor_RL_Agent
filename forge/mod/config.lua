@@ -27,6 +27,7 @@ M.defaults = {
   defer = {["production-science-pack"] = true, ["chemical-science-pack"] = true, ["productivity-module"] = true, ["automation-science-pack"] = true, ["logistic-science-pack"] = true},
   invest_rung = 0.16, invest_ticks = 120000, growth_share = 0.3, grow_until = 250000,
   mods = true, mods_rung = 0.16,   -- productivity modules in labs, packs and circuits once this rung is under way
+  keep_basic = 1,         -- basic refineries left running after the changeover to advanced oil
   crude_per_jack = 25,    -- sustained yield planned per well; fields deplete
   hold_subs = 12, hold_ports = 8,  -- kit kept back for the road to advanced circuits
   steel_halves = 2,       -- nearest halves of iron ore kept for steel
