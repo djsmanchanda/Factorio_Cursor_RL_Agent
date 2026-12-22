@@ -1,5 +1,6 @@
 # Path: tests/test_science_progress.py | Purpose: Keep queued duplicates and one waiting input from holding up science.
 from dataclasses import replace
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,16 +38,40 @@ def test_each_arm_adds_one_default_off_lever():
         assert not getattr(before, lever)
         assert after == (replace(before, catalog=after[0].catalog, **{lever: True}), rules, clock)
     assert not any(a.ops_balanced_plate_outlet for a, _, _ in arms)
-    # The next cohort nests on commissioning and leaves the duplicates rule out.
-    names = ("ops-science-commissioning", "ops-science-parallel-inputs", "ops-science-raw-stone", "ops-science-steel-room")
-    arms = [apply(load_variant(VARIANTS / f"{n}.json")) for n in names]
-    levers += ("ops_raw_stone_from_rocks", "ops_steel_outlet_room")
-    assert not any(getattr(Settings(), lever) or getattr(arms[0][0], lever) for lever in levers[1:])
-    for (before, rules, clock), after, lever in zip(arms, arms[1:], levers[2:]):
-        assert after == (replace(before, catalog=after[0].catalog, **{lever: True}), rules, clock)
+    shared = ("ops_pack_input_progress", "ops_raw_stone_from_rocks", "ops_steel_outlet_room")
+    assert not any(getattr(Settings(), lever) for lever in shared) and Settings().steady_power_percent is None
+    levers += shared[1:]
     runner = Path("training/laya_ops_runner.py").read_text()
     for lever in levers[1:]:
         assert f'("{lever}", settings.{lever})' in runner
+
+
+def test_the_mixes_share_one_core_and_balance_every_tweak():
+    control, _, clock = apply(load_variant(VARIANTS / "ops-science-commissioning.json"))
+    core = dict.fromkeys(("ops_pack_input_progress", "ops_raw_stone_from_rocks", "ops_steel_outlet_room"), True)
+    rules = lambda s: {r["rule_id"]: r for r in json.loads(Path(s.catalog).read_text())["rules"]}
+    mixes = []
+    for path in sorted((VARIANTS / "science-core").glob("*.json")):
+        on = {"core": (), "all": ("steam", "chest", "growth", "calm")}.get(path.stem, tuple(path.stem.split("-")))
+        got, policy, runtime = apply(load_variant(path))
+        extra = {**({"steady_power_percent": 80} if "steam" in on else {}),
+                 **({"ops_duplicate_cells_last": True} if "chest" in on else {})}
+        assert got == replace(control, catalog=got.catalog, **core, **extra), path
+        assert (policy, runtime) == ({"epsilon": 0.05} if "calm" in on else {}, clock)
+        before, after = rules(control), rules(got)
+        changed = {k for k in before if before[k] != after[k]}
+        assert before.keys() == after.keys() and changed == (
+            {"mission.ops-extend", "mission.ops-foundation"} if "growth" in on else set())
+        for rule in changed:
+            assert [(b["when"], b["weight"] * (3 if b["weight"] >= 1 else 1)) for b in before[rule]["prefer"]] == [
+                (a["when"], a["weight"]) for a in after[rule]["prefer"]]
+        mixes.append(frozenset(on))
+    names = ("steam", "chest", "growth", "calm")
+    assert len(set(mixes)) == len(mixes) == 8
+    for i, a in enumerate(names):  # Every tweak, and every pair, appears equally often on and off.
+        assert sum(a in m for m in mixes) == 4
+        for b in names[i + 1:]:
+            assert sum(a in m and b in m for m in mixes) == sum(not {a, b} & m for m in mixes) == 2
 
 
 # --- 1. An unbuilt second cell waits behind everything else -------------------------------------

@@ -22,7 +22,7 @@ from tests.test_lab_refinery_conflict import RED, _make_recovery_harness, _setup
 from training.laya_clean_runner import Settings
 from training.laya_factory_status import steady_deficit
 from training.laya_ops_runner import add_power_options
-from training.laya_variants import apply, load_variant
+from training.laya_variants import VariantError, apply, load_variant
 
 pytestmark = pytest.mark.deterministic
 ON = OperationSessionConfig(science_commissioning=True, roboport_area_planning=True)
@@ -384,6 +384,27 @@ def test_steady_deficit_needs_a_lasting_overload_not_a_charging_spike():
         assert not _load(2000, sustained, **reset)[0]
     assert not _load(3701, sustained)[0]["0"]["sustained"]  # An observation gap starts again.
     assert steady_deficit({}, sustained) == {}
+
+
+def test_steam_can_be_asked_for_at_the_load_its_builder_already_accepts():
+    from orchestrator.bootstrap_steam_power import measured_steam_need
+
+    grid = {"has_generation": True, "requested_load_w": 8.1e6, "steady_generation_w": 10e6}
+    for percent, warned in ((None, False), (100, False), (80, True)):
+        prior = {}
+        for tick in (0, 900, 1800):
+            prior = steady_deficit({"tick": tick, "grids": {"0": grid}}, prior, percent)
+        assert bool(prior.get("0", {}).get("sustained")) == warned
+    # The builder plans a 25% margin, so 80% is the first load it will act on.
+    assert measured_steam_need(10_000, 8_100).required_units == 1 and measured_steam_need(10_000, 7_900).required_units == 0
+
+
+@pytest.mark.parametrize("value", (49, 101, 80.0, True))
+def test_a_bad_steam_share_is_refused(tmp_path, value):
+    path = tmp_path / "v.json"
+    path.write_text(json.dumps({"version": "1.0.0", "variant_id": "x", "settings": {"steady_power_percent": value}}))
+    with pytest.raises(VariantError):
+        load_variant(path)
 
 
 @pytest.mark.parametrize("deficit,brownout,satisfaction,offered", [

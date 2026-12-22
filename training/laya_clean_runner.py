@@ -222,6 +222,7 @@ class Settings:
     science_row_headroom_percent: int | None = None  # None keeps incremental sizing. Zero sizes to demand.
     ops_science_mall_overflow: bool = False
     ops_science_commissioning: bool = False
+    steady_power_percent: int | None = None  # Ask for steam at this share of steady supply. None waits for all of it.
     ops_duplicate_cells_last: bool = False
     ops_pack_input_progress: bool = False
     ops_raw_stone_from_rocks: bool = False

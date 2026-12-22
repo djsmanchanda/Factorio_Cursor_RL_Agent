@@ -202,13 +202,15 @@ def grid_pressure(local: dict, previous: Mapping) -> dict:
     return streaks
 
 
-def steady_deficit(local: dict, previous: Mapping) -> dict:
+def steady_deficit(local: dict, previous: Mapping, percent: int | None = None) -> dict:
     """Track load that outruns what a grid's generators can sustain, before any brownout.
 
     Stored energy keeps satisfaction at 1 until it is spent, so ``grid_pressure`` warns too late to
     build a boiler. Over 100 recorded runs this rule came first in 33 of 34 brownouts, 78,000
     ticks ahead at the median, on under 1% of decisions. One charging spike cannot satisfy it.
+    ``percent`` warns at that share of the steady supply instead of all of it.
     """
+    share = 1 if percent is None else percent / 100
     tick = local.get("tick")
     if type(tick) is not int:
         return {}
@@ -217,7 +219,7 @@ def steady_deficit(local: dict, previous: Mapping) -> dict:
         demand, steady = grid.get("requested_load_w"), grid.get("steady_generation_w")
         if not (grid.get("has_generation") is True
                 and all(type(v) in (int, float) and math.isfinite(v) for v in (demand, steady))
-                and demand > steady > 0):
+                and demand > steady * share > 0):
             continue
         last = previous.get(grid_id)
         if not last or not 0 <= tick - last["tick"] <= 1800:

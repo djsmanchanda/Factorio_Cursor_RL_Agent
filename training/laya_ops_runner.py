@@ -3301,6 +3301,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             ("ops_compact_science_rows", settings.ops_compact_science_rows),
             (f"science_row_headroom_percent={settings.science_row_headroom_percent}",
              settings.science_row_headroom_percent is not None),
+            (f"steady_power_percent={settings.steady_power_percent}", settings.steady_power_percent is not None),
             ("ops_science_mall_overflow", settings.ops_science_mall_overflow),
             ("ops_science_commissioning", settings.ops_science_commissioning),
             ("ops_duplicate_cells_last", settings.ops_duplicate_cells_last),
@@ -3976,7 +3977,7 @@ def run(adapter: Any, policy: Any, *, journal: Path, decisions: int | None, meas
             local["grids"] = {key: {**grid, "brownout": pressure.get(key, {"sustained": False})}
                               for key, grid in (local.get("grids") or {}).items()}
         if settings.ops_science_commissioning:
-            deficit = steady_deficit(local, deficit)
+            deficit = steady_deficit(local, deficit, settings.steady_power_percent)
             local["grids"] = {key: {**grid, "steady_deficit": deficit.get(key, {"sustained": False})}
                               for key, grid in (local.get("grids") or {}).items()}
         add_construction_packet_facts(menu, packets, local, facts, observe_ghosts)
