@@ -8,6 +8,10 @@ controller, server, RCON or port. One world is one single-threaded process.
 It replaces neither `factorio_mod/` nor the Laya runner in place. Those stay as they were until you decide to
 retire them.
 
+There are two factories. [belt/](belt/README.md) moves everything by belt and uses robots only to build and to feed the mall; it is the
+one being developed. `mod/`, described below, feeds production by robot and is the only one that reaches a rocket so far. Run the belt factory with
+`python3 forge/forge.py demo --mod belt --ticks 600000 --every 20`.
+
 ## Run it
 
 ```bash

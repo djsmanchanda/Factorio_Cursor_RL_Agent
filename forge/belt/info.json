@@ -1,0 +1,9 @@
+{
+  "name": "factorio_forge",
+  "version": "1.0.0",
+  "title": "Forge",
+  "author": "Factorio_Cursor_RL_Agent",
+  "factorio_version": "2.1",
+  "dependencies": ["base >= 2.1.28", "space-age >= 2.1.28"],
+  "description": "In-game autonomous factory planner: lattice layout, material planning and robot construction."
+}
