@@ -82,14 +82,16 @@ end
 -- Neighbouring machines hand parts across the 1-tile gap, which also holds the pole.
 B.ROW_H, B.CELL = 9, 4
 local SLOT = {A = {"long-handed-inserter", 1, 2, N, 0}, B = {"inserter", 0, 2, N, 1}, C = {"inserter", 0, 6, S, 7}, D = {"long-handed-inserter", 2, 6, S, 8}}
-B.SLOT_Q = {A = 0, B = 1, C = 7, D = 8}
+B.SLOT_Q = {A = 0, B = 1, C = 7, D = 8, X = 3, Y = 4, Z = 5}
 function B.row_len(n) return 4 * n + 2 end          -- tiles p = 0 .. row_len - 1, the last one kept empty
-function B.row_belts(F, spec, n)
-  local e, last = {}, 4 * n
+-- Belts beside cells i0 .. i1; they grow with the row, so a short start needs only short belts.
+function B.row_belts(F, spec, i0, i1)
+  local e, from, last = {}, i0 == 0 and 0 or 4 * i0 + 1, 4 * (i1 + 1)
   for slot in pairs(spec.belts) do
-    for p = 0, last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[slot], E) end
+    for p = from, last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[slot], E) end
   end
-  if spec.product then for p = 0, last do e[#e + 1] = F:ent("transport-belt", p, 7, W) end end
+  -- an exported product leaves at the far end instead of the bus
+  if spec.product then for p = from, last do e[#e + 1] = F:ent("transport-belt", p, 7, spec.export and E or W) end end
   return e
 end
 -- cells i0..i1 (0-based) of the row; `seq` lists the cell type at every index.
@@ -110,8 +112,116 @@ function B.row_cells(F, spec, seq, i0, i1, machine)
       if right and spec.cells[right].takes and spec.cells[right].takes[c.recipe] then e[#e + 1] = F:ent("inserter", p + 3, 4, W) end
       if left and spec.cells[left].takes and spec.cells[left].takes[c.recipe] then e[#e + 1] = F:ent("inserter", p - 1, 4, E) end
     end
+    -- a lab row keeps the side of its last lab free for packs that come from elsewhere
+    e[#e + 1] = F:ent("medium-electric-pole", p + 3, c.machine == "lab" and i == #seq - 1 and 6 or 5)
+  end
+  return e
+end
+
+---------------------------------------------------------------- fluid row
+-- Machines that also need a fluid. q0 product belt (towards the bus), q1 pipe along the row, q2 stubs and long inserters,
+-- q3..5 machines, q7 and q8 the two solid inputs. The pipe is fed from the far end at (row_len, 1).
+function B.fluid_belts(F, spec, n)
+  local e, last = {}, 4 * n
+  for slot in pairs(spec.belts) do for p = 0, last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[slot], E) end end
+  if spec.product then for p = 0, last do e[#e + 1] = F:ent("transport-belt", p, 0, W) end end
+  for p = 2, B.row_len(n) - 1 do e[#e + 1] = F:ent("pipe", p, 1) end
+  return e
+end
+function B.fluid_cells(F, spec, i0, i1, machine)
+  local e = {}
+  for i = i0, i1 do
+    local p = 2 + 4 * i
+    local plant = spec.machine == "chemical-plant"
+    e[#e + 1] = F:ent(spec.machine or machine, p, 3, N, 3, 3, {recipe = spec.product or spec.chest})
+    if spec.chest then e[#e + 1] = F:ent("passive-provider-chest", p, 0, nil, 1, 1, {bar = 8, part = spec.chest}) end
+    if plant then e[#e + 1] = F:ent("pipe", p, 2); e[#e + 1] = F:ent("pipe", p + 2, 2) else e[#e + 1] = F:ent("pipe", p + 1, 2) end
+    e[#e + 1] = F:ent("long-handed-inserter", plant and p + 1 or p, 2, S)
+    if spec.belts.C then e[#e + 1] = F:ent("inserter", p, 6, S) end
+    if spec.belts.D then e[#e + 1] = F:ent("long-handed-inserter", p + 2, 6, S) end
     e[#e + 1] = F:ent("medium-electric-pole", p + 3, 5)
   end
+  return e
+end
+
+---------------------------------------------------------------- acid plant
+-- One chemical plant fed from the bus side: iron on q3, sulfur on q5. Water enters at (5, 2), acid leaves at (5, 6).
+B.ACID_W, B.ACID_H = 6, 9
+function B.acid(F)
+  return {belts = {F:ent("transport-belt", 0, 3, E), F:ent("transport-belt", 0, 5, E)},
+    plant = {F:ent("chemical-plant", 2, 3, N, 3, 3, {recipe = "sulfuric-acid"}), F:ent("inserter", 1, 3, W), F:ent("inserter", 1, 5, W), F:ent("medium-electric-pole", 1, 6),
+      F:ent("pipe", 2, 2), F:ent("pipe", 3, 2), F:ent("pipe", 4, 2), F:ent("pipe", 2, 6), F:ent("pipe", 3, 6), F:ent("pipe", 4, 6)},
+    water_goal = {5, 2}, acid_start = {5, 6, E}}
+end
+
+---------------------------------------------------------------- fuel block
+-- Two refineries on advanced oil. q0 water, q2 crude, q4..8 refineries, q10 gas, q12 light, q14 heavy, q17..19 chemical plants, q21 solid
+-- fuel towards the bus. Plants from the bus outwards: gas, gas, light, light, heavy (all to solid fuel) and lubricant.
+-- Every fluid has a use of its own, so no surplus can stop the refineries while fuel is wanted.
+B.FUEL_W, B.FUEL_H = 30, 22
+function B.fuel(F)
+  local o = {pipes = {}, machines = {}, belt = {}}
+  local function P(n, p, q, d) o.pipes[#o.pipes + 1] = F:ent(n, p, q, d) end
+  local function M(...) o.machines[#o.machines + 1] = F:ent(...) end
+  for p = 3, 28 do P("pipe", p, 0) end
+  for p = 5, 28 do P("pipe", p, 2) end
+  for _, c in ipairs{4, 10} do
+    M("oil-refinery", c - 2, 4, S, 5, 5, {recipe = "advanced-oil-processing"})
+    P("pipe-to-ground", c - 1, 1, N); P("pipe-to-ground", c - 1, 3, S); P("pipe", c + 1, 3)
+    P("pipe", c + 2, 9)
+    P("pipe-to-ground", c, 9, N); P("pipe-to-ground", c, 11, S)
+    P("pipe-to-ground", c - 2, 9, N); P("pipe-to-ground", c - 2, 13, S)
+  end
+  for p = 5, 12 do P("pipe", p, 10) end
+  for p = 4, 28 do P("pipe", p, 12) end
+  for p = 2, 25 do P("pipe", p, 14) end
+  M("medium-electric-pole", 7, 5); M("medium-electric-pole", 7, 11)
+  for i, k in ipairs{"gas", "gas", "light", "light", "heavy", "lubricant"} do
+    local p = 3 + 4 * (i - 1)
+    local r = k == "gas" and "solid-fuel-from-petroleum-gas" or k == "light" and "solid-fuel-from-light-oil" or k == "heavy" and "solid-fuel-from-heavy-oil" or "lubricant"
+    M("chemical-plant", p, 17, N, 3, 3, {recipe = r})
+    if k == "gas" then P("pipe-to-ground", p + 2, 16, S); P("pipe-to-ground", p + 2, 11, N)
+    elseif k == "light" then P("pipe-to-ground", p + 2, 16, S); P("pipe-to-ground", p + 2, 13, N)
+    else P("pipe", p + 2, 16); P("pipe", p + 2, 15) end
+    if k ~= "lubricant" then M("inserter", p + 1, 20, N) end
+    M("medium-electric-pole", p + 3, 18)
+  end
+  for p = 0, 20 do o.belt[#o.belt + 1] = F:ent("transport-belt", p, 21, W) end
+  o.water_goal, o.crude_goal, o.light_start, o.lube_start = {29, 0}, {29, 2}, {29, 12, E}, {25, 20, S}
+  return o
+end
+
+---------------------------------------------------------------- rocket silo
+-- Processing units on q0 (long-handed), low-density structures on q1, rocket fuel on q13; the silo fills q3..11.
+B.SILO_W, B.SILO_H = 14, 14
+function B.silo(F)
+  local belts, e = {}, {}
+  for p = 0, 7 do belts[#belts + 1] = F:ent("transport-belt", p, 0, E); belts[#belts + 1] = F:ent("transport-belt", p, 13, E) end
+  for p = 0, 9 do belts[#belts + 1] = F:ent("transport-belt", p, 1, E) end
+  e[1] = F:ent("rocket-silo", 4, 3, N, 9, 9, {recipe = "rocket-part", silo = true})
+  e[2] = F:ent("long-handed-inserter", 6, 2, N); e[3] = F:ent("inserter", 8, 2, N); e[4] = F:ent("inserter", 6, 12, S)
+  e[5] = F:ent("medium-electric-pole", 7, 2); e[6] = F:ent("medium-electric-pole", 7, 12); e[7] = F:ent("medium-electric-pole", 3, 6)
+  return belts, e
+end
+
+---------------------------------------------------------------- landing pad
+-- Packs from orbit land here. One inserter puts them on the belt that starts at (9, 3).
+B.PAD_W, B.PAD_H = 9, 8
+function B.pad(F)
+  return {F:ent("cargo-landing-pad", 0, 0, N, 8, 8, {pad = true}), F:ent("fast-inserter", 8, 3, W, 1, 1, {filter = "space-science-pack"}), F:ent("medium-electric-pole", 8, 5)}
+end
+
+---------------------------------------------------------------- packs from elsewhere into a lab row
+-- Up to three more packs arrive at the row's far end on q3, q4 and q5. Inserters hand them to the last lab and on from lab to lab.
+B.FEED = 8
+function B.lab_feed(F, n, k)
+  local e, p = {F:ent("inserter", 4 * n + 1, 2 + k, E)}, 4 * n + 2
+  for a = 0, B.FEED - 1 do e[#e + 1] = F:ent("transport-belt", p + a, 2 + k, W) end
+  return e
+end
+function B.lab_chain(F, n)
+  local e = {}
+  for i = 0, n - 2 do e[#e + 1] = F:ent("inserter", 5 + 4 * i, 3, E) end
   return e
 end
 
@@ -159,7 +269,8 @@ end
 B.STEAM_TOP, B.STEAM_H = -13, 27
 function B.steam_head(F)
   return {F:ent("pipe", -1, -2), F:ent("pipe-to-ground", -1, -1, N), F:ent("pipe-to-ground", -1, 1, S), F:ent("pipe", -1, 2), F:ent("transport-belt", -1, 0, E),
-    F:ent("medium-electric-pole", -1, -4), F:ent("medium-electric-pole", -1, 4)}
+    F:ent("medium-electric-pole", -1, -4), F:ent("medium-electric-pole", -1, 4),
+    F:ent("medium-electric-pole", -1, -9), F:ent("medium-electric-pole", -1, 9)}
 end
 function B.steam_module(F, m)
   local e = {}

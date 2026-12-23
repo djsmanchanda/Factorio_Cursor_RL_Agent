@@ -5,7 +5,8 @@ local floor, abs, min, max = math.floor, math.abs, math.min, math.max
 local DX, DY = {0, 1, 0, -1}, {-1, 0, 1, 0}
 local DIR = {0, 4, 8, 12}
 R.DIR, R.DX, R.DY = DIR, DX, DY
-local PIPE_HOP, BELT_HOP = 10, 5
+local PIPE_HOP, BELT_HOP, FAST_HOP = 10, 5, 7
+R.FAST_COST = 12  -- a red underground pair costs some eighty gears: worth a dozen tiles of detour
 local function k2(x, y) return x * 4096 + y end
 local function ent(n, x, y, d) return {n = n, x = x + 0.5, y = y + 0.5, d = d} end
 R.ORE_COST = 4   -- ore is for drills: a run crosses it only when going round is much longer
@@ -38,22 +39,41 @@ local function heap()
 end
 local function toll(x, y) return T.any_ore(x, y, 1, 1) > 0 and R.ORE_COST or 0 end
 
-local function trace(c, out)
+-- Goal first, back to the start. Nodes only remember how they were reached (`hop`: tiles dived under, or nil), and the pieces are made
+-- here: building them for every step tried cost each world more than a gigabyte. `piece(from, node)` returns one or two entities.
+local function trace(c, out, piece)
   local node = c
   while node do
-    if node.e then
-      for q = #node.e, 1, -1 do out[#out + 1] = node.e[q] end
-      if node.e[2] then out.spans = out.spans or {}; out.spans[#out.spans + 1] = node.e end
+    if node.from then
+      local a, b = piece(node.from, node)
+      if b then out[#out + 1] = b; out.spans = out.spans or {}; out.spans[#out.spans + 1] = {a, b} end
+      out[#out + 1] = a
     end
     if not node.from then return out, node.tag end
     node = node.from
   end
 end
 
-local function search_belt(st, sx, sy, sd, gx, gy, gd, ban)
+local function belt_piece(p, n)
+  if not n.hop then return ent("transport-belt", p.x, p.y, DIR[n.d]) end
+  local name = n.hop > BELT_HOP and "fast-underground-belt" or "underground-belt"
+  local a, b = ent(name, p.x, p.y, DIR[p.d]), ent(name, p.x + DX[p.d] * n.hop, p.y + DY[p.d] * n.hop, DIR[p.d])
+  a.io, b.io = "input", "output"
+  return a, b
+end
+local function pipe_piece(p, n)
+  if not n.hop then return ent("pipe", p.x, p.y) end
+  return ent("pipe-to-ground", p.x, p.y, DIR[(p.d + 1) % 4 + 1]), ent("pipe-to-ground", p.x + DX[p.d] * n.hop, p.y + DY[p.d] * n.hop, DIR[p.d])
+end
+
+-- `lane`: tiles the search may use (the corridor of an earlier find). There it looks for the straightest run: a turn costs as much
+-- as `TURN` tiles and the estimate is exact. Without it the estimate is weighted, which is quick but steps diagonally.
+local TURN = 6
+local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
   local H = heap()
-  local function h(x, y) return (abs(x - gx) + abs(y - gy)) * 1.6 end
-  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and T.clear(x, y, 1, 1) end
+  local weight, turn = lane and 1 or 1.6, lane and TURN or 0.6
+  local function h(x, y) return (abs(x - gx) + abs(y - gy)) * weight end
+  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and T.clear(x, y, 1, 1) and (not lane or lane[k2(x, y)]) end
   if not ok(sx, sy) then R.why = "start taken"; return nil end
   if not ok(gx, gy) then R.why = "goal taken"; return nil end
   local open_side = false
@@ -68,26 +88,24 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban)
     if not best[key] then
       best[key] = true
       steps = steps + 1
-      if steps > 15000 + 60 * h(sx, sy) then R.why = "budget"; return nil end
-      if c.x == gx and c.y == gy and c.d ~= (gd + 1) % 4 + 1 then return trace(c, {ent("transport-belt", gx, gy, DIR[gd])}) end
-      local function go(x, y, d, g, e)
-        if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then H.push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, e = e}) end
+      if steps > (lane and 60000 or 15000) + 60 * h(sx, sy) then R.why = "budget"; return nil end
+      if c.x == gx and c.y == gy and c.d ~= (gd + 1) % 4 + 1 then return trace(c, {ent("transport-belt", gx, gy, DIR[gd])}, belt_piece) end
+      local function go(x, y, d, g, hop)
+        if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then H.push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, hop = hop}) end
       end
       for d = 1, 4 do
         if d ~= (c.d + 1) % 4 + 1 then
-          go(c.x + DX[d], c.y + DY[d], d, c.g + 1 + (d ~= c.d and 0.6 or 0) + toll(c.x, c.y), {ent("transport-belt", c.x, c.y, DIR[d])})
+          go(c.x + DX[d], c.y + DY[d], d, c.g + 1 + (d ~= c.d and turn or 0) + toll(c.x, c.y))
         end
       end
       -- the very first tile stays a plain belt: an underground entrance would block half of a side feed
       if c.from then
         local axis = DX[c.d] ~= 0 and "x" or "y"
-        for k = 1, BELT_HOP do
+        for k = 1, R.FAST_COST and FAST_HOP or BELT_HOP do
           local ex, ey = c.x + DX[c.d] * k, c.y + DY[c.d] * k
           if st.ugb[axis .. k2(ex, ey)] or st.ugb[axis .. k2(c.x, c.y)] then break end
           if k >= 2 and ok(ex, ey) then
-            local a, b = ent("underground-belt", c.x, c.y, DIR[c.d]), ent("underground-belt", ex, ey, DIR[c.d])
-            a.io, b.io = "input", "output"
-            go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + k + 6, {a, b})
+            go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + k + (k > BELT_HOP and R.FAST_COST or 6), k)
           end
         end
       end
@@ -123,13 +141,13 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
       best[key] = true
       steps = steps + 1
       if steps > 15000 + 200 * far then R.why = "budget"; return nil end
-      if c.x == gx and c.y == gy then return trace(c, {ent("pipe", gx, gy)}) end
-      local function go(x, y, d, g, e)
-        if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then H.push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, e = e, tag = c.tag}) end
+      if c.x == gx and c.y == gy then return trace(c, {ent("pipe", gx, gy)}, pipe_piece) end
+      local function go(x, y, d, g, hop)
+        if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then H.push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, hop = hop, tag = c.tag}) end
       end
       if lonely(c.x, c.y, c.d) then
         for d = 1, 4 do
-          if d ~= (c.d + 1) % 4 + 1 then go(c.x + DX[d], c.y + DY[d], d, c.g + 1 + toll(c.x, c.y), {ent("pipe", c.x, c.y)}) end
+          if d ~= (c.d + 1) % 4 + 1 then go(c.x + DX[d], c.y + DY[d], d, c.g + 1 + toll(c.x, c.y)) end
         end
       end
       local axis = DX[c.d] ~= 0 and "x" or "y"
@@ -138,8 +156,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
           local ex, ey = c.x + DX[c.d] * k, c.y + DY[c.d] * k
           if st.ug[axis .. k2(ex, ey)] then break end
           if k >= 2 and ok(ex, ey) then
-            go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + 3.2,
-              {ent("pipe-to-ground", c.x, c.y, DIR[(c.d + 1) % 4 + 1]), ent("pipe-to-ground", ex, ey, DIR[c.d])})
+            go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + 3.2, k)
           end
         end
       end
@@ -154,10 +171,17 @@ local function settle(st, search, tab)
     local out, tag = search(ban)
     if not out then return nil end
     local used, span, bad = {}, {}, nil
-    for _, e in ipairs(out) do
+    -- a run that crosses itself is searched again without the crossing tile; close to the goal that would close the only way
+    -- in, so there the tile the run came from is taken out instead
+    local g = out[1]
+    local function pick(i)
+      while out[i + 1] and abs(out[i].x - g.x) + abs(out[i].y - g.y) <= 3 do i = i + 1 end
+      return k2(floor(out[i].x), floor(out[i].y))
+    end
+    for i, e in ipairs(out) do
       local k = k2(floor(e.x), floor(e.y))
-      if used[k] then bad = k; break end
-      used[k] = true
+      if used[k] then bad = pick(i); break end
+      used[k] = i
     end
     for _, s in ipairs(out.spans or {}) do
       if bad then break end
@@ -165,7 +189,7 @@ local function settle(st, search, tab)
       local axis = a.y == b.y and "x" or "y"
       for x = floor(min(a.x, b.x)), floor(max(a.x, b.x)) do for y = floor(min(a.y, b.y)), floor(max(a.y, b.y)) do
         local k = axis .. k2(x, y)
-        if span[k] then bad = k2(floor(a.x), floor(a.y)) end
+        if span[k] then bad = pick(used[k2(floor(a.x), floor(a.y))]) end
         span[k] = true
       end end
     end
@@ -179,6 +203,17 @@ local function settle(st, search, tab)
   R.why = "self crossing"
 end
 -- Belt from tile (sx, sy), entered with heading index sd, to tile (gx, gy), left with heading index gd. Goal first.
-function R.belt(st, sx, sy, sd, gx, gy, gd) return settle(st, function(ban) return search_belt(st, sx, sy, sd, gx, gy, gd, ban) end, "ugb") end
+function R.belt(st, sx, sy, sd, gx, gy, gd)
+  return settle(st, function(ban)
+    local rough = search_belt(st, sx, sy, sd, gx, gy, gd, ban)
+    if not rough then return nil end
+    local lane = {}
+    local function open(x, y) for a = x - 9, x + 9 do for b = y - 9, y + 9 do lane[k2(a, b)] = true end end end
+    for i, e in ipairs(rough) do if i % 4 == 1 or i == #rough then open(floor(e.x), floor(e.y)) end end
+    for _, s in ipairs(rough.spans or {}) do open(floor(s[1].x), floor(s[1].y)); open(floor(s[2].x), floor(s[2].y)) end
+    open(sx, sy); open(gx, gy)
+    return search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane) or rough
+  end, "ugb")
+end
 function R.pipe(st, starts, gx, gy, open_start) return settle(st, function(ban) return search_pipe(st, starts, gx, gy, ban, open_start) end, "ug") end
 return R

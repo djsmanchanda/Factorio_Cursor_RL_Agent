@@ -36,7 +36,7 @@ def serve(name):
         p = subprocess.Popen([str(forge.LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--start-server",
             str(d / "start.zip"), "--server-settings", str(d / "server.json"), "--bind", f"127.0.0.1:{port}"], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, cwd=d, text=True)
         try:
-            p.stdin.write("/forge " + json.dumps({"save_at": SAVE_AT, "speed": 1000}) + "\n")
+            p.stdin.write("/forge " + json.dumps({"save_at": SAVE_AT, "speed": 1000, "campus": True, "space": True}) + "\n")
             p.stdin.flush()
             stop = time.time() + 150
             while time.time() < stop and p.poll() is None and max(reports(d), default=0) < END:

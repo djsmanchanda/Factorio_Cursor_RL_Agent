@@ -52,17 +52,56 @@ local ROWS = {
   {key = "lab", pattern = {"L"}, belts = {A = "automation-science-pack", B = "logistic-science-pack", C = "chemical-science-pack", D = "production-science-pack"},
     cells = {L = cell(nil, {A = true, B = true, C = true, D = true}, {machine = "lab"})}},
 }
+local BY = {}
+for _, r in ipairs(ROWS) do BY[r.key] = r end
+-- The second bus: military and utility science. Rows with `fluid` take it from a pipe at their far end; `with` keeps rows that
+-- share a pipe on the same side of the bus; `export` sends the product out at the far end instead of back to the bus.
+-- Batteries and electric engines share one lane, a half each: the engines join it from the side.
+local FRAME_PARTS = {lane = "frame-parts", items = {"battery", "electric-engine-unit"}}
+local ROWS2 = {
+  BY.circuit, BY.gear, {key = "oil"}, BY.engine, BY.advanced, {key = "acid"}, {key = "fuel", with = "acid"},
+  {key = "processing", with = "acid", fluid = "sulfuric-acid", product = "processing-unit", y = 0.1, pattern = {"P"}, belts = {C = "electronic-circuit", D = "advanced-circuit"}},
+  {key = "battery", with = "acid", fluid = "sulfuric-acid", machine = "chemical-plant", product = "battery", lane = "frame-parts", y = 0.25, pattern = {"P"}, belts = {C = "iron-plate", D = "copper-plate"}},
+  {key = "motor", with = "acid", fluid = "lubricant", product = "electric-engine-unit", lane = "frame-parts", flank = true, y = 0.1, pattern = {"P"}, belts = {C = "engine-unit", D = "electronic-circuit"}},
+  {key = "structure", product = "low-density-structure", y = 1 / 15, pattern = {"P"}, belts = {A = "steel-plate", B = "copper-plate", D = "plastic-bar"},
+    cells = {P = cell("low-density-structure", {A = true, B = true, D = true}, {out = true})}},
+  {key = "frame", product = "flying-robot-frame", y = 1 / 20, pattern = {"P"}, belts = {A = "steel-plate", B = FRAME_PARTS, D = "electronic-circuit"},
+    cells = {P = cell("flying-robot-frame", {A = true, B = true, D = true}, {out = true})}},
+  {key = "utility", product = "utility-science-pack", export = true, y = 1 / 7, pattern = {"P"}, belts = {A = "processing-unit", B = "low-density-structure", D = "flying-robot-frame"},
+    cells = {P = cell("utility-science-pack", {A = true, B = true, D = true}, {out = true})}},
+  {key = "ammo", product = "piercing-rounds-magazine", y = 2 / 3, pattern = {"P", "F", "P"}, inline = {["firearm-magazine"] = true},
+    belts = {A = "iron-plate", B = "copper-plate", D = "steel-plate"},
+    cells = {F = cell("firearm-magazine", {A = true}, {feeds = true}), P = cell("piercing-rounds-magazine", {B = true, D = true}, {out = true, takes = {["firearm-magazine"] = true}})}},
+  {key = "grenade", product = "grenade", y = 1 / 8, pattern = {"P"}, belts = {A = "coal", B = "iron-plate"}, cells = {P = cell("grenade", {A = true, B = true}, {out = true})}},
+  {key = "military", product = "military-science-pack", export = true, y = 0.4, pattern = {"P", "W", "P"}, inline = {["stone-wall"] = true},
+    belts = {A = "piercing-rounds-magazine", B = "grenade", D = "stone-brick"},
+    cells = {W = cell("stone-wall", {D = true}, {feeds = true}), P = cell("military-science-pack", {A = true, B = true}, {out = true, takes = {["stone-wall"] = true}})}},
+  -- what a rocket takes: concrete for the silo and the landing pad, fuel, and the silo itself
+  {key = "concrete", space = true, fluid = "water", chest = "concrete", take = 2, rate = 0.75, pattern = {"P"}, belts = {C = "stone-brick", D = "iron-ore"}},
+  {key = "rocketfuel", space = true, with = "acid", fluid = "light-oil", product = "rocket-fuel", y = 1 / 15, pattern = {"P"}, belts = {C = "solid-fuel"}},
+  {key = "silo", space = true, belts = {A = "processing-unit", B = "low-density-structure", D = "rocket-fuel"}},
+}
 local PACKS = {"automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack"}
-local RAW = {"steel-plate", "iron-plate", "copper-plate", "stone", "stone-brick", "coal"}
-D.PACKS = PACKS
+local PACKS2 = {"military-science-pack", "utility-science-pack"}
+local RAW = {"steel-plate", "iron-plate", "copper-plate", "stone", "stone-brick", "coal", "iron-ore"}
+D.PACKS, D.PACKS2 = PACKS, PACKS2
+-- What tells the two buses apart.
+local function base_plan(cfg)
+  return {pre = "", rows = ROWS, packs = PACKS, rate = cfg.rate, mall = cfg.mall, lanes = cfg.lanes, spine = cfg.spine, arm = 4 * cfg.row_cells + 4}
+end
+local function campus_plan(cfg)
+  local rows = {}
+  for _, r in ipairs(ROWS2) do if cfg.space or not r.space then rows[#rows + 1] = r end end
+  return {pre = "c-", rows = rows, silo = cfg.silo_rate, packs = PACKS2, rate = cfg.campus_rate, mall = cfg.campus_mall, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true}
+end
 
 -- Work backwards from the science rate to every supply lane and assembly row.
 -- A lane is one production area's output. It carries at most `cap` items a second and feeds at most `fan` different zones;
 -- when more zones want the item, another area with its own lane is drawn. The mall is a zone like any other.
-local function demand(st)
-  local lanes, rows, total = {}, {}, {}
-  local cfg = st.cfg
-  local speed = prototypes.entity[cfg.machine].get_crafting_speed()
+local function demand(st, P)
+  local lanes, rows, total, fluids = {}, {}, {}, {}
+  local cfg, ROWS = st.cfg, P.rows
+  local function pace(r) return prototypes.entity[r.machine or cfg.machine].get_crafting_speed() end
   local function want(item, zone, q)
     lanes[item] = lanes[item] or {}
     total[item] = (total[item] or 0) + q
@@ -78,7 +117,14 @@ local function demand(st)
     lanes[item][#lanes[item] + 1] = l
     return l
   end
-  local function mall(item) local q = cfg.mall[item]; if q then local l = want(item, "mall", q); l.mall = true; l.uses = l.uses - 1 end end
+  local function mall(item, lane)
+    local q = P.mall[item]
+    if q then
+      local l = want(lane or item, "mall", q)
+      l.mall = item; l.uses = l.uses - 1
+      if lane then l.part = l.part or {}; l.part[item] = (l.part[item] or 0) + q end
+    end
+  end
   -- parts a recipe takes from belts per product, looking through parts made inside the row
   local function parts(item, inline)
     local out, gas = {}, 0
@@ -87,6 +133,7 @@ local function demand(st)
       for _, g in pairs(rec.ingredients) do
         local n = g.amount * q / rec.products[1].amount
         if g.name == "petroleum-gas" then gas = gas + n
+        elseif g.type == "fluid" then fluids[g.name] = (fluids[g.name] or 0)
         elseif inline and inline[g.name] then walk(g.name, n)
         elseif g.type == "item" then out[g.name] = (out[g.name] or 0) + n end
       end
@@ -94,26 +141,65 @@ local function demand(st)
     walk(item, 1)
     return out, gas
   end
-  local packs = {}
+  -- what a row of `take` patterns, each making `rate` a second, draws from its belts. A belt may be shared by two items.
+  local function feed(r, per, rate, take)
+    local inp, need = {}, {}
+    for slot, item in pairs(r.belts) do
+      if type(item) == "table" then
+        need[slot] = 0
+        for _, n in ipairs(item.items) do need[slot] = need[slot] + per[n] * rate end
+        local l = want(item.lane, r.key, need[slot] * take)
+        l.part = l.part or {}
+        for _, n in ipairs(item.items) do l.part[n] = (l.part[n] or 0) + per[n] * rate * take end
+        inp[slot] = l
+      else
+        need[slot] = per[item] * rate
+        inp[slot] = want(item, r.key, need[slot] * take)
+      end
+    end
+    return inp, need
+  end
+  local function use_fluid(r, q)
+    for _, g in pairs(prototypes.recipe[r.product].ingredients) do
+      if g.type == "fluid" then fluids[g.name] = (fluids[g.name] or 0) + q * g.amount / prototypes.recipe[r.product].products[1].amount end
+    end
+  end
   for i = #ROWS, 1, -1 do
     local r = ROWS[i]
     rows[i] = {}
     if r.chest then
-      local take = cfg.parts[r.key]
+      local take = r.take or cfg.parts[r.key]
       if take then
         local per, inp, need = parts(r.chest), {}, {}
-        for slot, item in pairs(r.belts) do need[slot] = per[item] * cfg.parts_rate[r.key]; inp[slot] = want(item, r.key, need[slot] * take) end
-        rows[i][1] = {take = take, inp = inp, side = 1, need = need, rate = cfg.parts_rate[r.key]}
+        local rate = r.rate or cfg.parts_rate[r.key]
+        for slot, item in pairs(r.belts) do need[slot] = per[item] * rate; inp[slot] = want(item, r.key, need[slot] * take) end
+        rows[i][1] = {take = take, inp = inp, side = 1, need = need, rate = rate}
       end
+    elseif r.key == "silo" then
+      local inp = {}
+      for slot, item in pairs(r.belts) do inp[slot] = want(item, "silo", P.silo) end
+      rows[i][1] = {inp = inp, side = 1}
+    elseif r.key == "acid" then
+      -- one plant makes fifty a second, far more than anyone asks for
+      local q = fluids["sulfuric-acid"] or 0
+      rows[i][1] = {inp = {X = want("iron-plate", "acid", q / 50), Z = want("sulfur", "acid", q / 10)}, side = 1}
+    elseif r.key == "fuel" then
+      local l = want("solid-fuel", "burn", 1)
+      rows[i][1] = {out = l, inp = {}, side = 1}
+    elseif r.export then
+      local q = P.rate[r.product]
+      local n = max(1, ceil(q / (r.y * pace(r)) - 0.02))
+      local inp, need = feed(r, (parts(r.product, r.inline)), q / n, n)
+      rows[i][1] = {inp = inp, take = n, side = 1, need = need, rate = q / n}
     elseif r.key == "lab" then
-      local n = ceil(cfg.rate * 60 / (1 + E.force().laboratory_speed_modifier) + 0.4)
+      local n = ceil(max(P.rate, cfg.upgrade and cfg.target or 0) * 60 / (1 + E.force().laboratory_speed_modifier) + 0.4)
       local k = ceil(n / cfg.row_cells)
       for q = 1, k do
         local take = ceil(n / k)
         local inp = {}
-        for slot, item in pairs(r.belts) do inp[slot] = want(item, "lab", cfg.rate / k) end
+        for slot, item in pairs(r.belts) do inp[slot] = want(item, "lab", P.rate / k) end
         local need = {}
-        for slot in pairs(r.belts) do need[slot] = cfg.rate / k / take end
+        for slot in pairs(r.belts) do need[slot] = P.rate / k / take end
         rows[i][q] = {take = take, inp = inp, side = q, need = need}
       end
     elseif r.key == "oil" then
@@ -132,29 +218,28 @@ local function demand(st)
         end
       end
     else
-      mall(r.product)
+      mall(r.product, r.lane)
       local per = parts(r.product, r.inline)
       local most = floor((cfg.row_cells - (r.tail and 1 or 0)) / #r.pattern)
-      for q, l in ipairs(lanes[r.product] or {}) do
-        local n = max(1, ceil(l.load / (r.y * speed) - 0.02))
-        -- inserters fill one half of a belt: above 7 items a second the rows stand on both sides of the bus
-        local k = max(ceil(n / most), l.load > 7 and 2 or 1)
+      for q, l in ipairs(lanes[r.lane or r.product] or {}) do
+        local load = l.part and l.part[r.product] or l.load
+        if r.fluid then use_fluid(r, load) end
+        local n = max(1, ceil(load / (r.y * pace(r)) - 0.02))
+        -- inserters fill one half of a belt: above 6.5 items a second the rows stand on both sides of the bus
+        local k = max(ceil(n / most), load > 6.5 and 2 or 1)
         n = max(n, k)
-        local left, rate = n, l.load / n
+        local left, rate = n, load / n
         for j = 1, k do
           local take = ceil(left / (k - j + 1))
           left = left - take
-          local inp = {}
-          for slot, item in pairs(r.belts) do inp[slot] = want(item, r.key, per[item] * rate * take) end
-          local need = {}
-          for slot, item in pairs(r.belts) do need[slot] = per[item] * rate end
+          local inp, need = feed(r, per, rate, take)
           rows[i][#rows[i] + 1] = {out = l, inp = inp, take = take, side = j, need = need, rate = rate}
         end
       end
     end
   end
   for _, item in ipairs(RAW) do mall(item) end
-  return {lanes = lanes, rows = rows, total = total}
+  return {lanes = lanes, rows = rows, total = total, fluids = fluids, packs = P.packs}
 end
 
 ---------------------------------------------------------------- bus
@@ -218,6 +303,8 @@ end
 
 -- Branch of `item` to the bus edge on side `sd` (1 right, -1 left) at row v. The splitter sits one row above.
 local function branch_(st, b, tmp, l, sd, v)
+  -- a lane is complete only below the point where its last producer joins
+  if v - 1 <= (l.joined or 0) then return nil end
   if not l.v0 or v - 1 <= l.v0 or l.flank and (l.flank[v - 1] or l.flank[v]) or l.cuts[v - 1] or tmp.cuts[l.k .. "," .. (v - 1)] then return nil end
   local u = 3 * l.k + 1
   if not open(st, b, tmp, u + sd, v - 1) or not open(st, b, tmp, u + sd, v) then return nil end
@@ -250,7 +337,7 @@ local function deliver_(st, b, tmp, l, sd, v, sideload)
     if not run then return nil end
     run[#run + 1] = b.F:ent("transport-belt", u, v, 8)
     for q = 0, 2 do mark(b, tmp, u, v + q) end
-    note(tmp, "cuts", l.k .. "," .. (v + 1), {lane = l, v = v + 1, sd = sd})
+    note(tmp, "cuts", l.k .. "," .. (v + 1), {lane = l, v = v + 1, sd = sd, join = true})
     return run
   end
   local best
@@ -259,7 +346,7 @@ local function deliver_(st, b, tmp, l, sd, v, sideload)
     for _, o in pairs(tmp.new) do if o.k == k then ok = false end end
     for _, o in ipairs(b.lanes[k] or {}) do if not o.v1 or o.v1 >= v - 2 then ok = false end end
     -- the whole new lane must be free as far as anyone has built already
-    if ok then for q = v, max(v + 6, b.deep or 0) do if not open(st, b, tmp, u, q) then ok = false; break end end end
+    if ok then for q = v, max(v + 10, b.deep or 0) do if not open(st, b, tmp, u, q) then ok = false; break end end end
     if ok then
       local d = sd == 1 and b.k - k or k
       if not best or d < best.d then best = {k = k, d = d, u = u} end
@@ -279,7 +366,8 @@ local function commit(st, b, tmp)
   for k in pairs(tmp.ugb) do st.ugb[k] = true end
   local cuts = {}
   for _, c in pairs(tmp.cuts) do
-    if c.sd ~= 0 then c.lane.cuts[c.v] = c.sd else c.lane.flank = c.lane.flank or {}; c.lane.flank[c.v] = true end
+    if c.join then c.lane.joined = max(c.lane.joined or 0, c.v) end
+    if c.sd ~= 0 then c.lane.cuts[c.v] = c.sd else c.lane.flank = c.lane.flank or {}; c.lane.flank[c.v] = true; c.lane.joined = max(c.lane.joined or 0, c.v) end
     c.lane.last = max(c.lane.last or 0, c.v); cuts[#cuts + 1] = {c.lane, c.v}
   end
   return cuts
@@ -292,7 +380,7 @@ end
 -- Between the bus and a row lies a margin two tiles wide. A belt may cross the bus on any nearby line and then step along
 -- its margin column to the line its row wants: A and C in the outer column, B and D in the inner one.
 B.MARGIN = 2
-local COLUMN = {A = 1, B = 0, C = 1, D = 0}
+local COLUMN = {A = 1, B = 0, C = 1, D = 0, X = 0, Z = 0}
 local function step_over(st, b, tmp, sd, m, v, goal, out)
   -- path from the bus edge at line v to the row edge at line `goal`; out: the product flows the other way
   local function tile(c) return sd == 1 and b.w + c or -1 - c end
@@ -320,7 +408,7 @@ local function step_over(st, b, tmp, sd, m, v, goal, out)
 end
 local branch, deliver = branch_, deliver_
 -- ports: list of {slot, item, line, out}. Depth-first over the crossing lines each belt may use.
-local RANGE = {A = {0, -1, -2, -3, -4, -5, -6}, B = {0, -1, -2, -3, -4, -5}, C = {0, -1, -2, -3, -4}, D = {0, 1, 2, 3, 4, 5}, SELF = {0}}
+local RANGE = {A = {0, -1, -2, -3, -4, -5, -6}, B = {0, -1, -2, -3, -4, -5}, C = {0, -1, -2, -3, -4}, D = {0, 1, 2, 3, 4, 5}, X = {0, -1, -2, -3}, Z = {0, 1, 2, 3}, SELF = {0}}
 local function connect(st, b, tmp, sd, ports, i, acc)
   local q = ports[i]
   if not q then return acc end
@@ -350,7 +438,8 @@ end
 -- A tap: splitter on the lane, a short branch, one fast inserter, one passive chest for the mall.
 local function add_tap(st, b, l, bar)
   local u = 3 * l.k + 1
-  for v = l.v0 + 1, l.v0 + 40 do
+  local top = l.part and l.joined or l.v0
+  for v = top + 1, top + 40 do
     for _, sd in ipairs{1, -1} do
       local tmp, ok = new_tmp(), not l.cuts[v] and not (l.flank and (l.flank[v] or l.flank[v + 1]))
       for q = 0, 4 do ok = ok and open(st, b, tmp, u + sd, v + q) end
@@ -363,8 +452,9 @@ local function add_tap(st, b, l, bar)
         if pole then
           l.cuts[v] = sd; l.last = max(l.last or 0, v)
           commit(st, b, tmp)
-          return {lane = l, v = v, item = l.item, ents = {b.F:ent("transport-belt", u + sd, v + 1, 8), b.F:ent("transport-belt", u + sd, v + 2, 8, 1, 1, {tapbelt = l.item}),
-            b.F:ent("fast-inserter", u + sd, v + 3, 0), b.F:ent("passive-provider-chest", u + sd, v + 4, nil, 1, 1, {bar = bar, tap = l.item}),
+          local item = l.part and l.mall or l.item
+          return {lane = l, v = v, item = item, ents = {b.F:ent("transport-belt", u + sd, v + 1, 8), b.F:ent("transport-belt", u + sd, v + 2, 8, 1, 1, {tapbelt = item}),
+            b.F:ent("fast-inserter", u + sd, v + 3, 0, 1, 1, l.part and {filter = l.mall} or nil), b.F:ent("passive-provider-chest", u + sd, v + 4, nil, 1, 1, {bar = bar, tap = item}),
             b.F:ent("medium-electric-pole", pole[1], pole[2])}}
         end
       end
@@ -376,16 +466,19 @@ end
 local function place_row(st, b, r, row)
   local cells = row.take * #r.pattern + (r.tail and 1 or 0)
   local len = B.row_len(cells)
+  -- room beyond the far end: for a pipe, for the way out of an exported pack, or for packs coming in from the second bus
+  local wide = len + (r.fluid and 2 or r.export and 1 or r.key == "lab" and st.cfg.campus and B.FEED + 3 or 0)
   local sides = row.want and {row.want} or b.flip and {1, -1} or {-1, 1}
   for v0 = 6, b.len - B.ROW_H - 2 do
     for _, sd in ipairs(sides) do
       local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, v0, 0, sd == -1)
-      if rect_ok(st, F, 0, 0, len, B.ROW_H) then
+      if rect_ok(st, F, 0, 0, wide, B.ROW_H) then
         local tmp, ports = new_tmp(), {}
         for _, slot in ipairs{"A", "B", "C", "D"} do
           if r.belts[slot] then ports[#ports + 1] = {slot = slot, lane = row.inp[slot], line = v0 + B.SLOT_Q[slot]} end
         end
-        if r.product then ports[#ports + 1] = {slot = "C", lane = row.out, line = v0 + 7, out = true} end
+        if r.fluid and r.product then ports[#ports + 1] = {slot = "A", lane = row.out, line = v0, out = true, sideload = r.flank}
+        elseif r.product and not r.export then ports[#ports + 1] = {slot = "C", lane = row.out, line = v0 + 7, out = true} end
         local try = {}
         local acc = connect(st, b, tmp, sd, ports, 1, try)
         if not acc then
@@ -398,18 +491,62 @@ local function place_row(st, b, r, row)
           local runs = flatten(acc)
           local cuts = commit(st, b, tmp)
           b.deep = max(b.deep or 0, v0 + B.ROW_H + 5)
-          local x, y, w, h = F:rect(0, 0, len, B.ROW_H)
+          local x, y, w, h = F:rect(0, 0, r.key == "lab" and wide or len, B.ROW_H)
           E.claim_rect(st, x, y, w, h)
           adopt(b, tmp)
+          if r.fluid then for _, e in ipairs(B.fluid_belts(F, r, cells)) do if e.n == "pipe" then E.claim(st, {e}) end end end
           local seq = {}
           for _ = 1, row.take do for _, c in ipairs(r.pattern) do seq[#seq + 1] = c end end
           if r.tail then seq[#seq + 1] = r.tail end
           b.flip = sd == -1
-          return {key = r.key, spec = r, F = F, seq = seq, cells = cells, runs = runs, cuts = cuts, v0 = v0, sd = sd, row = row}
+          return {key = b.pre .. r.key, spec = r, F = F, seq = seq, cells = cells, runs = runs, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
         end
       end
     end
   end
+end
+
+-- A block of its own shape beside the bus. `flip`: on the right it is turned upside down, which keeps fluid ports on the same hand.
+local function place_shape(st, b, row, w, h, flip, ports_of)
+  for v0 = 6, b.len - h - 2 do
+    for _, sd in ipairs(row.want and {row.want} or {-1, 1}) do
+      local turn = flip and sd == 1
+      local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, turn and v0 + h or v0, 0, sd == -1, turn)
+      if rect_ok(st, F, 0, 0, w + 3, h) then
+        local tmp = new_tmp()
+        local acc = connect(st, b, tmp, sd, ports_of(function(q) return turn and v0 + h - 1 - q or v0 + q end, turn), 1, {})
+        if acc then
+          local cuts = commit(st, b, tmp)
+          b.deep = max(b.deep or 0, v0 + h + 5)
+          adopt(b, tmp)
+          local x, y, rw, rh = F:rect(0, 0, w, h)
+          E.claim_rect(st, x, y, rw, rh)
+          return {F = F, runs = flatten(acc), cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+        end
+      end
+    end
+  end
+end
+local function place_acid(st, b, row)
+  local p = place_shape(st, b, row, B.ACID_W, B.ACID_H, false, function(line)
+    return {{slot = "X", lane = row.inp.X, line = line(3)}, {slot = "Z", lane = row.inp.Z, line = line(5)}}
+  end)
+  if p then p.o = B.acid(p.F); p.key = b.pre .. "acid"; E.claim(st, p.o.plant) end
+  return p
+end
+local function place_silo(st, b, row)
+  local p = place_shape(st, b, row, B.SILO_W, B.SILO_H, false, function(line)
+    return {{slot = "A", lane = row.inp.A, line = line(0)}, {slot = "B", lane = row.inp.B, line = line(1)}, {slot = "D", lane = row.inp.D, line = line(13)}}
+  end)
+  if p then p.belts, p.ents = B.silo(p.F); p.key = b.pre .. "silo" end
+  return p
+end
+local function place_fuel(st, b, row)
+  local p = place_shape(st, b, row, B.FUEL_W, B.FUEL_H, true, function(line, turn)
+    return {{slot = "D", lane = row.out, line = line(21), out = true, flip = turn}}
+  end)
+  if p then p.o = B.fuel(p.F); p.key = b.pre .. "fuel"; E.claim(st, p.o.pipes); E.claim(st, p.o.machines) end
+  return p
 end
 
 local function place_oil(st, b, row)
@@ -433,7 +570,7 @@ local function place_oil(st, b, row)
           local o = B.oil(F, row.nr, row.np)
           local x, y, w, h = F:rect(0, 0, len - 3, B.OIL_H)
           E.claim_rect(st, x, y, w, h)
-          return {F = F, o = o, runs = {plastic = flatten{acc[1]}, coal = flatten{acc[2]}, sulfur = acc[3] and flatten{acc[3]}}, cuts = cuts, v0 = v0, sd = sd, row = row}
+          return {F = F, o = o, runs = {plastic = flatten{acc[1]}, coal = flatten{acc[2]}, sulfur = acc[3] and flatten{acc[3]}}, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
         end
       end
     end
@@ -525,7 +662,7 @@ local function find_strip(st, ore, n, tx, ty, tag)
   local F = frame(nil, 0, 0, best.rot)
   -- shift the frame so that module 0 is the one furthest from the exit
   local G = frame(F, best.a, best.phase)
-  best.F = G
+  best.F, best.ore = G, ore
   best.dir = best.rot == 0 and 3 or best.rot == 1 and 4 or best.rot == 2 and 1 or 2   -- router heading of +b
   st.tag = tag or "strip"
   for _, r in ipairs(best.run) do
@@ -542,24 +679,26 @@ local function heading_a(rot) return rot == 0 and 2 or rot == 1 and 3 or rot == 
 
 -- Free rectangle for a block. `score(F)` gets the frame and returns a cost; the cheapest place that is really free wins.
 local function find_block(st, w, h, a0, b0, cx, cy, reach, score, keepout, margin)
-  local list = {}
+  local list, F = {}, frame(nil, 0, 0, 0)
   margin = margin or 1
+  local function box() return F:rect(a0 - margin, b0 - margin, w + 2 * margin, h + 2 * margin) end
   for rot = 0, 3 do
     for x = floor(cx) - reach, floor(cx) + reach, 3 do for y = floor(cy) - reach, floor(cy) + reach, 3 do
-      local F = frame(nil, x, y, rot)
-      local rx, ry, rw, rh = F:rect(a0 - margin, b0 - margin, w + 2 * margin, h + 2 * margin)
+      F.ox, F.oy, F.rot = x, y, rot
+      local rx, ry, rw, rh = box()
       if E.buildable(rx, ry, rw, rh) and not (keepout and rx < keepout[1] + keepout[3] and rx + rw > keepout[1] and ry < keepout[2] + keepout[4] and ry + rh > keepout[2]) then
-        list[#list + 1] = {score(F, rot), F, rot, rx, ry, rw, rh}
+        list[#list + 1] = {score(F, rot), rx * 4096 + ry + rot * 0.1, x, y, rot}
       end
     end end
   end
-  table.sort(list, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[4] * 4096 + p[5] + p[3] * 0.1 < q[4] * 4096 + q[5] + q[3] * 0.1 end)
+  table.sort(list, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[2] < q[2] end)
   for _, c in ipairs(list) do
-    if E.rect_free(st, c[4], c[5], c[6], c[7]) then
-      local x, y, rw, rh = c[2]:rect(a0, b0, w, h)
+    F.ox, F.oy, F.rot = c[3], c[4], c[5]
+    if E.rect_free(st, box()) then
+      local x, y, rw, rh = F:rect(a0, b0, w, h)
       st.tag = "block"
       E.claim_rect(st, x, y, rw, rh)
-      return c[2], c[3], c[1]
+      return F, c[5], c[1]
     end
   end
 end
@@ -593,6 +732,7 @@ local function draw_line(st, b, L, avoid)
     if not F then E.log{event = "no_smelter_site", what = L.key}; return nil end
     local function open_tile(a, bb) local x, y = F:tile(a, bb); E.set(st, "occ", k2(x, y), nil); return x, y end
     line.smelt = {F = F, rows = rows, steel = pair}
+    do local x, y = F:tile(4, last); E.set(st, "occ", k2(x, y), "stop") end
     local ix, iy = open_tile(4, b0)
     avoid[#avoid + 1] = {ix, iy}
     -- keep the way out open while the way in is drawn
@@ -628,7 +768,30 @@ local function ore_line(st, b, L)
   st.journal = nil
 end
 
+-- A fresh strip for a line whose ore gives out: it runs into the far end of the strip `old`. Returns strip and belts, or nil and why.
+function D.refill(st, old, n, key)
+  T.survey(E.surface())
+  local m = old.run[1].m
+  local gx, gy = old.F:tile(0, 7 * m - 1)
+  local ore = old.ore
+  st.journal = {}
+  local s = find_strip(st, ore, n, gx, gy, "strip")
+  if not s then st.journal = nil; return nil, "no ore" end
+  unshut(st, s)
+  local run = run_belt(st, key .. " refill", s.exit[1], s.exit[2], s.dir, gx, gy, old.dir)
+  if not run then E.rollback(st, 0); st.journal = nil; return nil, "no way" end
+  st.journal = nil
+  return s, run
+end
+
 ---------------------------------------------------------------- oil field and water
+-- A pipeline stops flowing when it spans more than 320 tiles either way.
+local PIPE_SPAN = 300
+local function span(lists)
+  local x0, x1, y0, y1 = huge, -huge, huge, -huge
+  for _, l in ipairs(lists) do for _, e in ipairs(l) do x0, x1, y0, y1 = min(x0, e.x), max(x1, e.x), min(y0, e.y), max(y1, e.y) end end
+  return max(x1 - x0, y1 - y0)
+end
 local function find_wells(st, tx, ty, used)
   local all = E.surface().find_entities_filtered{name = "crude-oil", area = {{-T.R + 30, -T.R + 30}, {T.R - 30, T.R - 30}}}
   local best
@@ -656,10 +819,11 @@ local function shore(st, gx, gy)
   local s, best = E.surface(), nil
   -- a pump is a little wider than its tile: two side by side cannot both be built
   local function crowded(x, y) for _, p in ipairs(st.pumps) do if max(abs(p[1] - x), abs(p[2] - y)) < 4 then return true end end end
-  for _, t in pairs(s.find_tiles_filtered{area = {{-T.R + 40, -T.R + 40}, {T.R - 40, T.R - 40}}, collision_mask = "water_tile"}) do
-    local wx, wy = t.position.x, t.position.y
+  for _, k in ipairs(T.water) do
+    local wx = floor(k / 4096 + 0.5)
+    local wy = k - wx * 4096
     local d = abs(wx - gx) + abs(wy - gy)
-    if not best or d < best.d then
+    if (not best or d < best.d) and max(abs(wx), abs(wy)) < T.R - 40 then
       for try = 0, 19 do
         local q, side = try % 4 + 1, floor(try / 4)
         local x, y = wx + (side > 0 and R.DX[side] or 0), wy + (side > 0 and R.DY[side] or 0)
@@ -680,18 +844,19 @@ local function water(st, what, gx, gy)
   if not s then E.log{event = "no_shore", what = what}; return nil end
   E.claim(st, {s.e}); st.pumps[#st.pumps + 1] = {floor(s.e.x), floor(s.e.y)}
   local e = R.pipe(st, {{s.x, s.y, s.q}}, gx, gy)
-  if not e then E.log{event = "route_failed", what = what .. " water", why = R.why, from = {s.x, s.y}, to = {gx, gy}}; return nil end
+  if not e then E.log{event = "route_failed", what = what .. " water", why = R.why, from = {s.x, s.y}, to = {gx, gy}, round = {tostring(st.occ[k2(gx, gy - 1)]), tostring(st.occ[k2(gx + 1, gy)]), tostring(st.occ[k2(gx, gy + 1)]), tostring(st.occ[k2(gx - 1, gy)])}}; return nil end
+  if span{e} > PIPE_SPAN then E.log{event = "route_failed", what = what .. " water", why = "too long"}; return nil end
   E.claim(st, e)
   e[#e + 1] = s.e
   return e
 end
 
 ---------------------------------------------------------------- bus site
-local function clusters()
+local function clusters(taken)
   local bin, n, spots = 16, floor(T.R / 16) - 1, {}
   for _, ore in pairs{"iron-ore", "copper-ore", "coal", "stone"} do
     local s = {}
-    for bx = -n, n - 1 do for by = -n, n - 1 do if T.ore(ore, bx * bin, by * bin, bin, bin) > 120 then s[#s + 1] = {bx * bin + 8, by * bin + 8} end end end
+    for bx = -n, n - 1 do for by = -n, n - 1 do if T.ore(ore, bx * bin, by * bin, bin, bin) > 120 and not (taken and taken(bx * bin, by * bin, bin, bin) > 60) then s[#s + 1] = {bx * bin + 8, by * bin + 8} end end end
     spots[ore] = s
   end
   return spots
@@ -706,17 +871,32 @@ local function ore_cost(spots, x, y)
   end
   return c
 end
-local function bus_sites(st, spots)
-  local list, w, len, arm = {}, 3 * st.cfg.lanes, st.cfg.spine, 4 * st.cfg.row_cells + 4
+-- `near`: where the packs must go, for a bus that stands beside the first one.
+local function bus_sites(st, spots, P, near)
+  local list, w, len, arm = {}, 3 * P.lanes, P.spine, P.arm
+  local taken = P.campus and T.counter(st.occ)
+  local wells = {}
+  if P.campus then for _, w in pairs(E.surface().find_entities_filtered{name = "crude-oil", area = {{-T.R + 30, -T.R + 30}, {T.R - 30, T.R - 30}}}) do
+    if not st.wells[w.position.x * 4096 + w.position.y] then wells[#wells + 1] = {w.position.x, w.position.y} end
+  end end
   for rot = 0, 3 do for x = -240, 240, 8 do for y = -240, 240, 8 do
     local F = frame(nil, x, y, rot)
     local sx, sy, sw, sh = F:rect(-6, -10, w + 12, len + 10)
-    if E.buildable(sx, sy, sw, sh) then
+    if E.buildable(sx, sy, sw, sh) and not (taken and taken(sx, sy, sw, sh) > 0) then
       local ax, ay, aw, ah = F:rect(-arm, 6, w + 2 * arm, len)
       if ax > -T.R + 4 and ay > -T.R + 4 and ax + aw < T.R - 4 and ay + ah < T.R - 4 then
         local hx, hy = F:at(w / 2, -40)
         local bad = T.blocked(ax, ay, aw, ah) + T.any_ore(ax, ay, aw, ah)
-        list[#list + 1] = {v = ore_cost(spots, hx, hy) + bad * 0.4 + 0.5 * (abs(hx) + abs(hy)), x = x, y = y, rot = rot}
+        local v = ore_cost(spots, hx, hy) + bad * 0.4 + 0.5 * (abs(hx) + abs(hy))
+        if P.campus then
+          local ex, ey = F:at(w / 2, len)
+          -- robots carry every piece from the mall: a near site is worth a lot
+          local cx, cy = F:at(w / 2, len / 2)
+          local oil = 400
+          for _, w in ipairs(wells) do oil = min(oil, abs(w[1] - cx) + abs(w[2] - cy)) end
+          v = 0.6 * oil + 0.6 * (abs(cx - near[3]) + abs(cy - near[4])) + 0.6 * ore_cost(spots, hx, hy) + 0.4 * bad + 0.2 * taken(ax, ay, aw, ah) + 0.5 * (abs(ex - near[1]) + abs(ey - near[2]))
+        end
+        list[#list + 1] = {v = v, x = x, y = y, rot = rot}
       end
     end
   end end end
@@ -726,12 +906,12 @@ end
 
 ---------------------------------------------------------------- the whole design
 local function reset(st)
-  st.occ, st.fl, st.ug, st.ugb, st.pumps = {}, {}, {}, {}, {}
+  st.occ, st.fl, st.ug, st.ugb, st.pumps, st.wells = {}, {}, {}, {}, {}, {}
   for k in pairs(st.start_occ) do st.occ[k] = true end
 end
 
 -- Supply lines of one raw lane: how many mining strips and smelter columns feed it.
-local function supply(st, item, l, idx)
+local function supply(st, item, l, idx, pre)
   local per = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
   local out = {}
   local function drills(q) return max(4, ceil(q * 1.06 / per)) end
@@ -740,34 +920,140 @@ local function supply(st, item, l, idx)
     local n = max(1, ceil(l.load / st.cfg.steel_line - 0.1))
     local s = l.load / n
     for q = 1, n do out[q] = {key = "steel" .. idx .. "." .. q, ore = "iron-ore", n = drills(5 * s), rows = ceil(s / 0.25 - 0.05), pair = true} end
-  elseif item == "stone" or item == "coal" then
+  elseif item == "stone" or item == "coal" or item == "iron-ore" then
     out[1] = {key = item .. idx, ore = item, n = drills(l.load)}
   else
     local ore = item == "iron-plate" and "iron-ore" or item == "copper-plate" and "copper-ore" or "stone"
     local yield = item == "stone-brick" and 0.3125 or 0.625
     out[1] = {key = item:match("^%a+") .. (item == "stone-brick" and "-brick" or "") .. idx, ore = ore, n = drills(l.load * (item == "stone-brick" and 2 or 1)), rows = 2 * max(1, ceil(l.load / yield / 4 - 0.02))}
   end
-  for i, L in ipairs(out) do L.item, L.lane = item, l; L.tap = i == 1 and l.mall and L.rows ~= nil end
+  for i, L in ipairs(out) do L.key = pre .. L.key; L.item, L.lane = item, l; L.tap = i == 1 and l.mall and L.rows ~= nil end
   return out
 end
 
 local prof, prof_name
 local function lap(name) if prof then prof.stop(); log({"", "LAP ", prof_name, " ", prof}) end; prof_name = name; prof = name and helpers.create_profiler() or nil end
 D.lap = lap
-local function attempt(st, site)
+-- Crude for a block: the pipe goes from the best well of a field to local tile (a, bb) of `o`; further wells join it.
+local function crude(st, o, gx, gy, want)
+  local used = st.wells
+  local wells = find_wells(st, gx, gy, used)
+  if #wells == 0 then return "no oil" end
+  local jack = {n = "pumpjack", x = wells[1].x, y = wells[1].y}
+  E.claim(st, {jack}); used[wells[1].x * 4096 + wells[1].y] = true
+  local pipes, tag = R.pipe(st, jack_starts(wells[1]), gx, gy, true)
+  if not pipes then return "crude route " .. tostring(R.why) end
+  E.claim(st, pipes)
+  jack.d = R.DIR[tag]
+  o.crude, o.jacks = pipes, {{jack = jack, pipes = {}, yield = wells[1].a / 3e5 * 10}}
+  -- further wells join the nearest plain pipe of the field
+  local joints = {}
+  local function learn(list) for _, e in ipairs(list) do if e.n == "pipe" and max(abs(e.x - jack.x), abs(e.y - jack.y)) < 45 then joints[#joints + 1] = {floor(e.x), floor(e.y)} end end end
+  learn(pipes)
+  local all = {pipes, o.o.pipes}
+  local yield = wells[1].a / 3e5 * 10
+  for i = 2, #wells do
+    if yield >= want then break end
+    local w = wells[i]
+    local jk = {n = "pumpjack", x = w.x, y = w.y}
+    if E.free(st, {jk}) then
+      local ends = {}
+      for _, j in ipairs(joints) do for q = 1, 4 do
+        local ax, ay = j[1] + R.DX[q], j[2] + R.DY[q]
+        if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) then ends[#ends + 1] = {ax, ay, abs(ax - w.x) + abs(ay - w.y)} end
+      end end
+      table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
+      E.claim(st, {jk})
+      for t = 1, min(3, #ends) do
+        local ps, tg = R.pipe(st, jack_starts(w), ends[t][1], ends[t][2], true)
+        if ps then
+          jk.d = R.DIR[tg]; E.claim(st, ps); learn(ps)
+          o.jacks[#o.jacks + 1] = {jack = jk, pipes = ps, yield = w.a / 3e5 * 10}
+          all[#all + 1] = ps
+          used[w.x * 4096 + w.y] = true
+          yield = yield + w.a / 3e5 * 10
+          break
+        end
+      end
+    end
+  end
+  if span(all) > PIPE_SPAN + 15 then return "crude too far" end
+end
+-- Water to local tile `goal`, kept clear of the crude inlet at `inlet`: pipes that merely stand side by side would join.
+local function wash(st, F, goal, inlet, what)
+  local shut = {}
+  if inlet then for a = 1, 4 do for bb = -1, 1 do
+    local k = k2(F:tile(inlet[1] - 1 + a, inlet[2] + bb))
+    if not st.occ[k] then st.occ[k] = "crude"; shut[#shut + 1] = k end
+  end end end
+  local x, y = F:tile(goal[1], goal[2])
+  st.occ[k2(x, y)] = nil
+  local e = water(st, what, x, y)
+  for _, k in ipairs(shut) do st.occ[k] = nil end
+  return e
+end
+-- One producer, several rows: the first pipe runs from the producer to the nearest row, each further row joins the net.
+local function net(st, F, start, rows)
+  local sx, sy = F:tile(start[1], start[2])
+  st.occ[k2(sx, sy)] = nil
+  local out, joints = {}, {}
+  local goals = {}
+  for _, p in ipairs(rows) do local gx, gy = p.F:tile(B.row_len(p.cells), 1); goals[#goals + 1] = {gx, gy, p = p} end
+  table.sort(goals, function(p, q) local a, c = abs(p[1] - sx) + abs(p[2] - sy), abs(q[1] - sx) + abs(q[2] - sy); if a ~= c then return a < c end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
+  for i, g in ipairs(goals) do
+    local ps
+    if i == 1 then
+      ps = R.pipe(st, {{sx, sy, floor(F:dir(start[3]) / 4) + 1}}, g[1], g[2])
+    else
+      local ends = {}
+      for _, j in ipairs(joints) do for q = 1, 4 do
+        local ax, ay = j[1] + R.DX[q], j[2] + R.DY[q]
+        if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) then ends[#ends + 1] = {ax, ay, abs(ax - g[1]) + abs(ay - g[2])} end
+      end end
+      table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
+      local h = floor(g.p.F:dir(4) / 4) + 1
+      for t = 1, min(6, #ends) do ps = ps or R.pipe(st, {{g[1], g[2], h}}, ends[t][1], ends[t][2]) end
+    end
+    if not ps then return nil end
+    E.claim(st, ps)
+    for _, e in ipairs(ps) do out[#out + 1] = e; if e.n == "pipe" then joints[#joints + 1] = {floor(e.x), floor(e.y)} end end
+  end
+  return out
+end
+
+-- Ways out: a few tiles in front of every port stay closed until that port is joined, so no other run can wall it in.
+local function shut_way(st, ways, name, F, a, b, da, db)
+  local w = {}
+  for q = 0, 5 do
+    local k = k2(F:tile(a + q * da, b + q * db))
+    if not st.occ[k] then st.occ[k] = "way " .. name; w[#w + 1] = k end
+  end
+  ways[name] = w
+end
+local function open_way(st, ways, name)
+  for _, k in ipairs(ways[name] or {}) do if st.occ[k] == "way " .. name then st.occ[k] = nil end end
+end
+
+local function attempt(st, site, P)
   lap("rows")
   st.why_not = nil
-  reset(st)
-  local dem = demand(st)
-  local d = {rows = {}, oils = {}, taps = {}, lines = {}, demand = dem}
-  local b = {F = frame(nil, site.x, site.y, site.rot), rot = site.rot, k = st.cfg.lanes, w = 3 * st.cfg.lanes, len = site.len or st.cfg.spine, lanes = {}}
+  if not P.campus then reset(st) end
+  local dem = demand(st, P)
+  local ROWS = P.rows
+  local d = {rows = {}, oils = {}, taps = {}, lines = {}, demand = dem, pre = P.pre}
+  local b = {F = frame(nil, site.x, site.y, site.rot), rot = site.rot, k = P.lanes, w = 3 * P.lanes, len = site.len or P.spine, lanes = {}, pre = P.pre}
   b.axis = (site.rot % 2 == 0) and "x" or "y"
   b.head = heading(site.rot)
   local kx, ky, kw, kh = b.F:rect(-8, -24, b.w + 16, 30)
   b.keepout = {kx, ky, kw, kh}
   d.bus = b
   local hx, hy = b.F:tile(floor(b.w / 2), -8)
-  st.head = {x = hx, y = hy}
+  if not P.campus then st.head = {x = hx, y = hy}
+  else
+    -- its mines are looked for round this bus, not round the first one
+    local mx, my = b.F:tile(floor(b.w / 2), 0)
+    st.hub = {x = mx, y = my}
+  end
 
   local raw = {}
   for _, item in ipairs(RAW) do for i, l in ipairs(dem.lanes[item] or {}) do raw[#raw + 1] = {item = item, l = l, i = i} end end
@@ -791,13 +1077,18 @@ local function attempt(st, site)
 
   local function served(row) for _, l in pairs(row.inp) do l.uses = l.uses - 1; if l.uses == 0 then l.v1 = l.last end end end
   local trail = ""
+  local sides = {}
   for i, r in ipairs(ROWS) do
     local side
     for _, row in ipairs(dem.rows[i]) do
       if row.side > 1 and side and row.out then row.want = (row.side % 2 == 1) and side or -side end
       if r.key == "oil" and #dem.rows[i] > 1 then row.want = row.side % 2 == 1 and -1 or 1 end
+      if r.with then row.want = sides[r.with] end
       local p
-      if r.key == "oil" then
+      if r.key == "acid" then p = place_acid(st, b, row); d.acid = p
+      elseif r.key == "silo" then p = place_silo(st, b, row); d.silo = p
+      elseif r.key == "fuel" then p = place_fuel(st, b, row); d.fuel = p; row.out.fuel = p
+      elseif r.key == "oil" then
         p = place_oil(st, b, row)
         d.oils[#d.oils + 1] = p
         if p then
@@ -810,21 +1101,44 @@ local function attempt(st, site)
         if p and row.out then row.out.rows = row.out.rows or {}; table.insert(row.out.rows, p) end
       end
       if not p then return nil, "row " .. r.key .. " deep " .. (b.deep or 0) .. " " .. trail end
-      if row.side == 1 then side = p.sd end
+      if row.side == 1 then side = p.sd; sides[r.key] = p.sd end
       trail = trail .. r.key .. "@" .. p.v0 .. (p.sd == 1 and "R" or "L") .. (p.cells or "") .. " "
       served(row)
       local l = row.out
       for _, l in pairs{row.sulfur} do if l.mall and not d.taps[l.item] then d.taps[l.item] = add_tap(st, b, l, st.cfg.tap_slots) end end
-      if l and l.mall and not d.taps[l.item] then d.taps[l.item] = add_tap(st, b, l, st.cfg.tap_slots) end
+      if l and l.mall and not d.taps[l.mall] and (not l.part or l.mall == r.product) then d.taps[l.mall] = add_tap(st, b, l, st.cfg.tap_hold[l.mall] or st.cfg.tap_slots) end
     end
   end
   d.trail = trail
+  local ways = {}
+  if P.campus then
+    for _, p in ipairs(d.rows) do
+      if p.spec.fluid then shut_way(st, ways, p.key, p.F, B.row_len(p.cells), 1, 1, 0) end
+      if p.spec.export then shut_way(st, ways, p.key, p.F, B.row_len(p.cells), 7, 1, 0) end
+    end
+    local a, f = d.acid, d.fuel
+    shut_way(st, ways, "acid water", a.F, a.o.water_goal[1] + 1, a.o.water_goal[2], 1, 0)
+    shut_way(st, ways, "acid", a.F, a.o.acid_start[1] + 1, a.o.acid_start[2], 1, 0)
+    -- lubricant leaves along the belt line, beyond the belt's end
+    for p = 21, B.FUEL_W - 1 do st.occ[k2(f.F:tile(p, 21))] = nil end
+    shut_way(st, ways, "lube", f.F, 25, 21, 1, 0)
+    for q = 21, B.FUEL_W - 1 do local k = k2(f.F:tile(q, 21)); if not st.occ[k] then st.occ[k] = "way lube"; table.insert(ways.lube, k) end end
+    for n, g in pairs{["fuel water"] = f.o.water_goal, ["fuel crude"] = f.o.crude_goal, light = f.o.light_start} do shut_way(st, ways, n, f.F, g[1] + 1, g[2], 1, 0) end
+    for i, o in ipairs(d.oils) do
+      shut_way(st, ways, "oil crude" .. i, o.F, o.o.crude_goal[1] + 1, o.o.crude_goal[2], 1, 0)
+      if o.row.sulfur then shut_way(st, ways, "sulfur water" .. i, o.F, o.o.water_goal[1] + 1, o.o.water_goal[2], 1, 0) end
+    end
+  end
+  -- surplus solid fuel leaves the far end of the bus for a steam block, so the refineries never stop on a full belt
+  local burn = dem.lanes["solid-fuel"] and dem.lanes["solid-fuel"][1]
+  if burn then burn.last = max(burn.last or 0, (b.deep or 0) + 1) end
 
   -- lanes exist only as columns so far: put them on the grid, or later runs would cut straight through them
   for k = 0, b.k - 1 do for _, l in ipairs(b.lanes[k] or {}) do
     for v = l.v0, (l.last or l.v0) + 1 do local x, y = b.F:tile(3 * k + 1, v); st.occ[k2(x, y)] = "lane" end
   end end
   lap("mall")
+  if not P.campus then
   -- the mall's ground: three strips of machine pairs and a roboport, kept clear with a border until the runs are drawn
   do
     local cx, cy = (st.head.x + 2 * st.base_port.x) / 3, (st.head.y + 2 * st.base_port.y) / 3
@@ -838,12 +1152,13 @@ local function attempt(st, site)
     E.claim_rect(st, best.x - 2, best.y - 2, 27, 31)
     d.mall = best
   end
+  end
 
   lap("strips")
   -- strips first, so that every line knows where its ore comes from
   local plan = {}
   for _, q in ipairs(raw) do
-    local list = supply(st, q.item, q.l, q.i)
+    local list = supply(st, q.item, q.l, q.i, P.pre)
     q.l.lines = list
     for j, L in ipairs(list) do
       plan[#plan + 1] = L
@@ -871,7 +1186,7 @@ local function attempt(st, site)
     end
   end
   -- the lines that open first get the nearest ore
-  local FIRST = {["iron-plate"] = 1, ["copper-plate"] = 2, ["steel-plate"] = 3, ["stone-brick"] = 4, coal = 5, stone = 6}
+  local FIRST = {["iron-plate"] = 1, ["copper-plate"] = 2, ["steel-plate"] = 3, ["stone-brick"] = 4, coal = 5, stone = 6, ["iron-ore"] = 7}
   -- then the hungriest lines, while long columns of ore are still free
   local function order(L) return FIRST[L.item] + (L.lane.mall and 0 or 10) + (L.key:find("%.[2-9]") and 20 or 0) - ((st.cfg.by_need and not L.lane.mall and not L.key:find("%.[2-9]")) and min(L.n, 30) * 0.3 or 0) end
   table.sort(plan, function(p, q) if order(p) ~= order(q) then return order(p) < order(q) end return p.key < q.key end)
@@ -914,14 +1229,34 @@ local function attempt(st, site)
   for _, L in ipairs(plan) do gate(L, true) end
   d.steam = {}
   local per = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
-  for q = 1, st.cfg.steam_blocks do
+  for q = 1, P.campus and 0 or st.cfg.steam_blocks do
     local s = find_strip(st, "coal", ceil(4 * st.cfg.steam_modules * 0.45 / per), hx, hy)
     if s then d.steam[q] = {strip = s} end
   end
   lap("oil")
-  -- crude and process water
-  local used = {}
-  for n, o in ipairs(d.oils) do
+  -- pipes between the areas, then crude and process water
+  if d.acid then
+    local by = {}
+    for _, p in ipairs(d.rows) do if p.spec.fluid == "water" then
+      open_way(st, ways, p.key)
+      p.water = wash(st, p.F, {B.row_len(p.cells), 1}, nil, p.key)
+      if not p.water then return nil, "water " .. p.key end
+    elseif p.spec.fluid then by[p.spec.fluid] = by[p.spec.fluid] or {}; table.insert(by[p.spec.fluid], p) end end
+    d.nets = {}
+    for _, n in ipairs{{"sulfuric-acid", d.acid, "acid_start", "acid"}, {"lubricant", d.fuel, "lube_start", "lube"}, {"light-oil", d.fuel, "light_start", "light"}} do
+      open_way(st, ways, n[4])
+      if by[n[1]] then
+        for _, p in ipairs(by[n[1]]) do open_way(st, ways, p.key) end
+        d.nets[n[1]] = net(st, n[2].F, n[2].o[n[3]], by[n[1]])
+        if not d.nets[n[1]] then return nil, "net " .. n[1] .. " " .. tostring(R.why) end
+      end
+    end
+    open_way(st, ways, "acid water")
+    d.acid.water = wash(st, d.acid.F, d.acid.o.water_goal, nil, "acid")
+    if not d.acid.water then return nil, "acid water" end
+  end
+  for i, o in ipairs(d.oils) do
+    open_way(st, ways, "oil crude" .. i); open_way(st, ways, "sulfur water" .. i)
     E.claim(st, o.o.pipes)
     local gx, gy = o.F:tile(o.o.crude_goal[1], o.o.crude_goal[2])
     st.occ[k2(gx, gy)] = nil
@@ -929,56 +1264,21 @@ local function attempt(st, site)
     for _, l in ipairs(o.o.refineries) do E.claim(st, l) end
     for _, l in ipairs(o.o.plastic) do E.claim(st, l) end
     if o.row.sulfur then
-      local x, y = o.F:tile(o.o.water_goal[1], o.o.water_goal[2])
-      st.occ[k2(x, y)] = nil
-      -- water stays clear of the crude inlet: pipes that merely stand side by side would join
-      local shut = {}
-      for a = 1, 4 do for bb = -1, 1 do
-        local ax, ay = o.F:tile(o.o.crude_goal[1] - 1 + a, bb)
-        if not st.occ[k2(ax, ay)] then st.occ[k2(ax, ay)] = "crude"; shut[#shut + 1] = k2(ax, ay) end
-      end end
-      o.water = water(st, "sulfur", x, y)
-      for _, k in ipairs(shut) do st.occ[k] = nil end
+      o.water = wash(st, o.F, o.o.water_goal, o.o.crude_goal, "sulfur")
       if not o.water then return nil, "sulfur water" end
     end
-    local wells = find_wells(st, gx, gy, used)
-    if #wells == 0 then return nil, "no oil" end
-    local jack = {n = "pumpjack", x = wells[1].x, y = wells[1].y}
-    E.claim(st, {jack}); used[wells[1].x * 4096 + wells[1].y] = true
-    local pipes, tag = R.pipe(st, jack_starts(wells[1]), gx, gy, true)
-    if not pipes then return nil, "crude route " .. tostring(R.why) end
-    E.claim(st, pipes)
-    jack.d = R.DIR[tag]
-    o.crude, o.jacks = pipes, {{jack = jack, pipes = {}, yield = wells[1].a / 3e5 * 10}}
-    -- further wells join the nearest plain pipe of the field
-    local joints = {}
-    local function learn(list) for _, e in ipairs(list) do if e.n == "pipe" and max(abs(e.x - jack.x), abs(e.y - jack.y)) < 45 then joints[#joints + 1] = {floor(e.x), floor(e.y)} end end end
-    learn(pipes)
-    local yield, want = wells[1].a / 3e5 * 10, o.row.nr * 20 * 1.1
-    for i = 2, #wells do
-      if yield >= want then break end
-      local w = wells[i]
-      local jk = {n = "pumpjack", x = w.x, y = w.y}
-      if E.free(st, {jk}) then
-        local ends = {}
-        for _, j in ipairs(joints) do for q = 1, 4 do
-          local ax, ay = j[1] + R.DX[q], j[2] + R.DY[q]
-          if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) then ends[#ends + 1] = {ax, ay, abs(ax - w.x) + abs(ay - w.y)} end
-        end end
-        table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
-        E.claim(st, {jk})
-        for t = 1, min(3, #ends) do
-          local ps, tg = R.pipe(st, jack_starts(w), ends[t][1], ends[t][2], true)
-          if ps then
-            jk.d = R.DIR[tg]; E.claim(st, ps); learn(ps)
-            o.jacks[#o.jacks + 1] = {jack = jk, pipes = ps, yield = w.a / 3e5 * 10}
-            used[w.x * 4096 + w.y] = true
-            yield = yield + w.a / 3e5 * 10
-            break
-          end
-        end
-      end
-    end
+    local why = crude(st, o, gx, gy, o.row.nr * 20 * 1.1)
+    if why then return nil, why end
+  end
+  if d.fuel then
+    local o = d.fuel
+    open_way(st, ways, "fuel water"); open_way(st, ways, "fuel crude")
+    o.water = wash(st, o.F, o.o.water_goal, o.o.crude_goal, "fuel")
+    if not o.water then return nil, "fuel water" end
+    local gx, gy = o.F:tile(o.o.crude_goal[1], o.o.crude_goal[2])
+    st.occ[k2(gx, gy)] = nil
+    local why = crude(st, o, gx, gy, 2 * 20 * 1.1)
+    if why then return nil, why end
   end
   lap("steam")
   -- steam between coal and water
@@ -998,6 +1298,7 @@ local function attempt(st, site)
       local gx, gy = open_tile(-2, 0)
       s0.run = run_belt(st, "steam coal", s.exit[1], s.exit[2], s.dir, gx, gy, heading_a(rot))
       E.claim(st, B.steam_head(F))
+      st.occ[k2(F:tile(7 * M, 0))] = "stop"   -- nothing may run where the coal belt ends, or coal would spill onto it
       local wx, wy = open_tile(-2, -2)
       s0.water = s0.run and water(st, "steam", wx, wy)
       s0.F, s0.modules = F, M
@@ -1005,7 +1306,68 @@ local function attempt(st, site)
     if not s0.water then if q == 1 then return nil, "steam block" end; s0.bad = true; d.dropped = (d.dropped or "") .. "steam" .. q .. " " end
   end
   for q = #d.steam, 1, -1 do if d.steam[q].bad then table.remove(d.steam, q) end end
-  if #d.steam == 0 then return nil, "steam" end
+  if #d.steam == 0 and not P.campus then return nil, "steam" end
+  -- the packs of this bus go to the labs of the first one, side by side into the far end of the lab row
+  if P.campus then
+    lap("packs")
+    local lab, n = st.D.lab, 0
+    local len, h = B.row_len(lab.cells), floor(lab.F:dir(12) / 4) + 1
+    local function tile(k, q) return lab.F:tile(len + B.FEED + q, 2 + k) end
+    for k = 1, 3 do for q = 0, 2 do st.occ[k2(tile(k, q))] = "lab gate" end end
+    d.exports = {}
+    for _, p in ipairs(d.rows) do if p.spec.export then
+      n = n + 1
+      for q = 0, 2 do st.occ[k2(tile(n, q))] = nil end
+      open_way(st, ways, p.key)
+      local sx, sy = p.F:tile(B.row_len(p.cells) - 1, 7)
+      st.occ[k2(sx, sy)] = nil
+      local gx, gy = tile(n, 0)
+      local run = run_belt(st, p.key .. " to labs", sx, sy, floor(p.F:dir(4) / 4) + 1, gx, gy, h)
+      if not run then return nil, "packs " .. p.key end
+      d.exports[n] = {run = run, item = p.spec.product, k = n}
+    end end
+    if d.silo then
+      -- packs from orbit: the landing pad stands near the labs
+      for q = 0, 2 do st.occ[k2(tile(3, q))] = nil end
+      local gx, gy = tile(3, 0)
+      local F = find_block(st, B.PAD_W, B.PAD_H, 0, 0, gx, gy, 60, function(F)
+        -- the pad only builds with its middle on even coordinates
+        local x, y = F:at(4, 4)
+        if x % 2 ~= 0 or y % 2 ~= 0 then return huge end
+        x, y = F:tile(9, 3); return abs(x - gx) + abs(y - gy)
+      end, b.keepout, 2)
+      local px, py = 1, 1
+      if F then px, py = F:at(4, 4) end
+      if not F or px % 2 ~= 0 or py % 2 ~= 0 then return nil, "landing pad" end
+      local sx, sy = F:tile(9, 3)
+      local run = run_belt(st, "space packs", sx, sy, floor(F:dir(4) / 4) + 1, gx, gy, h)
+      if not run then return nil, "packs from orbit" end
+      d.pad = {F = F, run = run, k = 3}
+    end
+  end
+  if burn then
+    lap("burn")
+    local M = st.cfg.burn_modules
+    local sx, sy = b.F:tile(3 * burn.k + 1, burn.last + 1)
+    local near = shore(st, sx, sy)
+    if not near then return nil, "no water" end
+    local F, rot = find_block(st, 7 * M + 2, B.STEAM_H, -2, B.STEAM_TOP, floor((sx + near.x) / 2), floor((sy + near.y) / 2), 110, function(F)
+      local ix, iy = F:tile(-2, 0)
+      return abs(ix - sx) + abs(iy - sy) + abs(ix - near.x) + abs(iy - near.y)
+    end, b.keepout, 1)
+    if not F then return nil, "burn block" end
+    local gx, gy = F:tile(-2, 0); st.occ[k2(gx, gy)] = nil
+    st.occ[k2(sx, sy)] = nil
+    local s0 = {F = F, modules = M, burn = true}
+    s0.run = run_belt(st, "solid fuel", sx, sy, b.head, gx, gy, heading_a(rot))
+    if not s0.run then return nil, "burn run" end
+    E.claim(st, B.steam_head(F))
+    st.occ[k2(F:tile(7 * M, 0))] = "stop"
+    local wx, wy = F:tile(-2, -2); st.occ[k2(wx, wy)] = nil
+    s0.water = water(st, "burn", wx, wy)
+    if not s0.water then return nil, "burn water" end
+    d.burn = s0
+  end
 
   for _, L in ipairs(plan) do
     gate(L, false)
@@ -1020,12 +1382,28 @@ local function attempt(st, site)
 
   lap(nil)
   -- the border opens again: poles and pipes may use it
-  for x = d.mall.x - 2, d.mall.x + 24 do for y = d.mall.y - 2, d.mall.y + 28 do
+  if d.mall then for x = d.mall.x - 2, d.mall.x + 24 do for y = d.mall.y - 2, d.mall.y + 28 do
     if x < d.mall.x or x > d.mall.x + 22 or y < d.mall.y or y > d.mall.y + 26 then if st.occ[k2(x, y)] == "mall" then st.occ[k2(x, y)] = nil end end
-  end end
+  end end end
+  -- how far each supply line's belts run. A very long one ties up the robots for too long: it waits until science needs it
+  local lens = {}
+  for _, L in ipairs(plan) do
+    local line = d.lines[L.key]
+    if line then
+      local n = #(line.trunk or {}) + #(line.lead or {})
+      for _, r in ipairs(line.runs) do n = n + #r end
+      lens[L.key] = {n, L.strip.count, L.n}
+      if L.merge and n > st.cfg.longest_run then L.long = n; d.cut = (d.cut or "") .. L.key .. " " end
+    end
+  end
+  E.log{event = "lines", len = lens, cut = d.cut}
   for _, q in ipairs(raw) do
     local ls = q.l.lines
-    for i = #ls, 1, -1 do if ls[i].dead then table.remove(ls, i) end end
+    for i = #ls, 1, -1 do
+      if ls[i].long and not ls[i].dead then q.l.spare = q.l.spare or {}; table.insert(q.l.spare, ls[i]); ls[i].wait = true end
+      if ls[i].dead or ls[i].wait then table.remove(ls, i) end
+    end
+    if q.l.spare then table.sort(q.l.spare, function(p, r) return p.long < r.long end) end
     -- after the line the mall drinks from, the shortest runs open first: far mines cost the robots most
     local function far(L) local n = 0; for _, r in ipairs(d.lines[L.key].runs) do n = n + #r end return n + #(d.lines[L.key].trunk or {}) end
     if #ls > 2 then
@@ -1037,23 +1415,13 @@ local function attempt(st, site)
   return d
 end
 
-function D.plan(st)
-  local spots = clusters()
-  local dem = demand(st)
+local function shape_of(dem)
   local shape = {}
   for item, ls in pairs(dem.lanes) do for i, l in ipairs(ls) do local z = {}; for k, q in pairs(l.zones) do z[k] = floor(q * 100 + 0.5) / 100 end; shape[item .. i] = {load = floor(l.load * 100 + 0.5) / 100, zones = z} end end
-  st.start_occ = {}
-  for k in pairs(st.occ) do st.start_occ[k] = true end
-  st.hub = {x = 0, y = 0}
-  local best, hx, hy
-  for x = -200, 200, 16 do for y = -200, 200, 16 do
-    local c = ore_cost(spots, x, y) + 0.3 * (abs(x) + abs(y))
-    if not best or c < best then best, hx, hy = c, x, y end
-  end end
-  st.hub = {x = hx, y = hy}
-  local sites = bus_sites(st, spots)
-  E.log{event = "design", lanes = shape, hub = st.hub, sites = #sites}
-  if st.cfg.site then table.insert(sites, 1, {x = st.cfg.site[1], y = st.cfg.site[2], rot = st.cfg.site[3], v = 0}) end
+  return shape
+end
+-- Walk the sites from best to worst until one takes the whole plan.
+local function settle(st, P, sites, most)
   local tried, seen = 0, {}
   for _, s in ipairs(sites) do
     -- neighbours 8 tiles apart fail alike: spread the attempts
@@ -1066,25 +1434,72 @@ function D.plan(st)
       s.mirror = st.cfg.mirror or nil
       -- a crowded bus may run a little longer when the ground allows it
       for extra = 0, 36, 12 do
-        s.len = st.cfg.spine + extra
-        local x, y, w, h = frame(nil, s.x, s.y, s.rot):rect(-6, -10, 3 * st.cfg.lanes + 12, s.len + 10)
-        if extra > 0 and not E.buildable(x, y, w, h) then break end
-        d, why = attempt(st, s)
+        s.len = P.spine + extra
+        local x, y, w, h = frame(nil, s.x, s.y, s.rot):rect(-6, -10, 3 * P.lanes + 12, s.len + 10)
+        if extra > 0 and not (E.buildable(x, y, w, h) and (not P.campus or E.rect_free(st, x, y, w, h))) then break end
+        local mark = P.campus and D.mark(st)
+        d, why = attempt(st, s, P)
+        if mark and not d then D.restore(st, mark) end
         if d or not why:find("^row") then break end
       end
       -- the other way round when a supply line found no way in
-      if d and d.dropped and st.cfg.try_mirror then
+      if d and d.dropped and st.cfg.try_mirror and not P.campus then
         local n = select(2, d.dropped:gsub("%S+", ""))
         s.mirror = true
-        local e = attempt(st, s)
+        local e = attempt(st, s, P)
         local m = e and select(2, (e.dropped or ""):gsub("%S+", "")) or 99
         E.log{event = "mirror", dropped = {d.dropped, e and e.dropped or "failed"}}
-        if m < n then d = e else s.mirror = nil; d = attempt(st, s) end
+        if m < n then d = e else s.mirror = nil; d = attempt(st, s, P) end
       end
-      E.log{event = "attempt", n = tried, x = s.x, y = s.y, rot = s.rot, score = s.v, why = why or ("ok " .. d.trail), short = d and d.short, dropped = d and d.dropped, why_not = not d and tried == 1 and st.why_not or nil}
-      if d then st.D = d; return d end
-      if tried >= 12 then break end
+      E.log{event = "attempt", bus = P.pre, n = tried, x = s.x, y = s.y, rot = s.rot, score = s.v, why = why or ("ok " .. d.trail), short = d and d.short, dropped = d and d.dropped, why_not = not d and tried <= 2 and st.why_not or nil}
+      if d then return d end
+      if tried >= most then break end
     end
   end
+end
+-- The grid as it stands, to come back to when a second bus does not fit.
+local GRIDS = {"occ", "fl", "ug", "ugb", "wells"}
+function D.mark(st)
+  local m = {pumps = #st.pumps}
+  for _, g in ipairs(GRIDS) do local c = {}; for k, v in pairs(st[g]) do c[k] = v end; m[g] = c end
+  return m
+end
+function D.restore(st, m)
+  for _, g in ipairs(GRIDS) do st[g] = m[g] end
+  for i = #st.pumps, m.pumps + 1, -1 do st.pumps[i] = nil end
+end
+
+function D.plan(st)
+  R.FAST_COST = st.cfg.red_hops and 12 or nil
+  local spots = clusters()
+  local P = base_plan(st.cfg)
+  st.start_occ = {}
+  for k in pairs(st.occ) do st.start_occ[k] = true end
+  st.hub = {x = 0, y = 0}
+  local best, hx, hy
+  for x = -200, 200, 16 do for y = -200, 200, 16 do
+    local c = ore_cost(spots, x, y) + 0.3 * (abs(x) + abs(y))
+    if not best or c < best then best, hx, hy = c, x, y end
+  end end
+  st.hub = {x = hx, y = hy}
+  local sites = bus_sites(st, spots, P)
+  E.log{event = "design", lanes = shape_of(demand(st, P)), hub = st.hub, sites = #sites}
+  if st.cfg.site then table.insert(sites, 1, {x = st.cfg.site[1], y = st.cfg.site[2], rot = st.cfg.site[3], v = 0}) end
+  st.D = settle(st, P, sites, 12)
+  return st.D
+end
+-- The second bus. Drawn on whatever ground the first one left; its packs end at the far end of the first lab row.
+function D.campus(st)
+  local lab
+  for _, p in ipairs(st.D.rows) do if p.key == "lab" then lab = lab or p end end
+  local P = campus_plan(st.cfg)
+  st.D.lab = lab
+  local lx, ly = lab.F:tile(B.row_len(lab.cells) + B.FEED, 4)
+  local sites = bus_sites(st, clusters(T.counter(st.occ)), P, {lx, ly, st.D.mall.x + 11, st.D.mall.y + 13})
+  E.log{event = "design", bus = P.pre, lanes = shape_of(demand(st, P)), sites = #sites, labs = {lx, ly}}
+  st.first_hub = st.hub
+  st.D2 = settle(st, P, sites, 12)
+  st.hub = st.first_hub
+  return st.D2
 end
 return D
