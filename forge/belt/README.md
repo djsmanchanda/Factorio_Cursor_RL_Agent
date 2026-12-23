@@ -121,7 +121,8 @@ all of three layouts.
 | Inserter | 30 | 8 | 12 |
 | Drill / assembler | 5 / 6 | 4 / 1 | 5 / 2 |
 
-`least` has no slack: it reached MP4 in 3 of 8 layouts. `small` is the one to use. It reached MP4 in all ten layouts tried, between 519,450 and 583,080, against about 440,000 with the full chest.
+`least` has no slack: it reached MP4 in 3 of 8 layouts. `small` is the one to use. It reached MP4 in all ten layouts tried, between 519,450 and 583,080, against 432,570 with the full chest, and went on
+to white science and research on all six packs in both worlds that tried.
 
 ```bash
 /forge {"speed": 10, "kit": "small"}
@@ -142,13 +143,14 @@ Start save, 2.1.28. Runs are in [belt_runs_20261223.json](../../docs/overhaul/ev
 
 | | Tick |
 |---|---|
-| MP4, rates 0.65 / 0.7 / 0.6 | 423,810 / 443,910 / 453,720 |
+| MP4, rates 0.65 / 0.7 (default) / 0.6 | 423,810 / 432,570 / 453,720 |
 | MP4 before upgrades existed (rate 1.0) | 496,950 |
 | MP4, robot-fed version | 672,750 |
 | First research on military and utility packs finished, second bus from MP4 | 815,118 / 884,476 / 892,062 |
 | First research on white packs finished, second bus from MP4 / from first science | 1,533,795 / 1,183,979 |
 | Research on all six (red, green, military, blue, utility, white; 2,000 units) finished | 1,752,121 / 1,402,245 |
 | The same, second bus from first science: rate 0.65 / more robots | 1,345,750 / 1,284,798 |
+| The same from the `small` chest: default with more robots / rate 0.65 without | 1,354,329 / 1,435,225 |
 | White packs land in a world with solar fields and only three steam blocks | 940,500 |
 
 The first design for 1 pack a second is no longer the default. Drawn for 0.7 it needs a third fewer belts and starts sooner; upgrades in
