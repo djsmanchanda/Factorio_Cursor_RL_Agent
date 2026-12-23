@@ -36,6 +36,21 @@ def test_entrance_that_pairs_with_another_entrance_is_bad():
     assert bad[0][2] == "pairs with another entrance"
 
 
+def test_red_undergrounds_reach_seven_tiles_and_only_pair_with_red():
+    red = [dict(ent("underground-belt", 0, 0, 4, io="input"), hop=7), dict(ent("underground-belt", 7, 0, 4, io="output"), hop=7)]
+    assert not cp.check(red)[3]
+    mixed = [red[0], dict(ent("underground-belt", 5, 0, 4, io="output"), hop=5)]
+    assert cp.check(mixed)[3][0][2] == "no exit"
+
+
+def test_a_plant_with_one_fluid_takes_it_only_at_its_first_port():
+    plant = ent("chemical-plant", 0, 0, 0, recipe="solid-fuel-from-light-oil")
+    left, _ = cp.pipes([plant, ent("pipe", -1, -2)])
+    right, _ = cp.pipes([plant, ent("pipe", 1, -2)])
+    assert left == [(1, {"solid-fuel-from-light-oil:light": 1})]
+    assert right == []
+
+
 def test_water_and_crude_pipes_side_by_side_are_one_system():
     well = [ent("pumpjack", 0, 5, 0), ent("pipe", 1, 3), ent("pipe", 1, 2)]
     pump = [ent("offshore-pump", 4, 2, 0), ent("pipe", 3, 2)]
@@ -43,3 +58,7 @@ def test_water_and_crude_pipes_side_by_side_are_one_system():
     joined, _ = cp.pipes(well + pump + [ent("pipe", 2, 2)])
     assert not any("WELL" in c and "PUMP" in c for _, c in apart)
     assert any("WELL" in c and "PUMP" in c for _, c in joined)
+
+
+def test_a_pipe_drawn_twice_is_reported():
+    assert cp.doubled([ent("pipe", 0, 0), ent("pipe", 1, 0), ent("pipe", 0, 0)]) == [("pipe", 0.5, 0.5)]

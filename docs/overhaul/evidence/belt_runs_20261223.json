@@ -96,5 +96,781 @@
   "green": 1.0,
   "blue": 0.6,
   "purple": 0.93
+ },
+ "growth_and_second_bus": {
+  "note": "Upgrades in place and the second bus, 2026-12-23. physical-projectile-damage-6 was un-researched at the start of the runs that list it under forget: every technology that uses military and utility packs without space was already done in the save.",
+  "runs": {
+   "g1-a": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.7,
+     "grow_every": 1800,
+     "grow_steps": 2,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 10080,
+     "plastic": 77940,
+     "advanced": 80700,
+     "rolling": 109830,
+     "purple": 186840,
+     "blue": 204510,
+     "green": 208170,
+     "red": 210300,
+     "research": 214320,
+     "mp4": 443910
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      443881
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      650808
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      877520
+     ]
+    ],
+    "share_of_target": [
+     [
+      296400,
+      0.3
+     ],
+     [
+      338400,
+      0.93
+     ],
+     [
+      405000,
+      0.52
+     ],
+     [
+      466800,
+      0.61
+     ],
+     [
+      575400,
+      0.79
+     ],
+     [
+      749400,
+      0.86
+     ],
+     [
+      760200,
+      0.9399999999999998
+     ],
+     [
+      829200,
+      0.8400000000000001
+     ],
+     [
+      868200,
+      0.67
+     ]
+    ]
+   },
+   "g1-r60": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.6,
+     "grow_every": 1800,
+     "grow_steps": 2,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 9720,
+     "plastic": 78000,
+     "advanced": 88230,
+     "rolling": 118410,
+     "purple": 210480,
+     "blue": 229920,
+     "red": 244920,
+     "green": 246510,
+     "research": 250470,
+     "mp4": 461910
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      461905
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      691589
+     ]
+    ],
+    "share_of_target": [
+     [
+      296400,
+      0.34
+     ],
+     [
+      343200,
+      0.75
+     ],
+     [
+      387000,
+      0.68
+     ],
+     [
+      465600,
+      0.48
+     ],
+     [
+      522000,
+      0.71
+     ],
+     [
+      585600,
+      0.68
+     ],
+     [
+      632400,
+      0.74
+     ],
+     [
+      787800,
+      0.74
+     ],
+     [
+      798600,
+      0.74
+     ],
+     [
+      809400,
+      0.75
+     ],
+     [
+      820200,
+      0.75
+     ],
+     [
+      831000,
+      0.75
+     ],
+     [
+      841800,
+      0.75
+     ],
+     [
+      852600,
+      0.75
+     ],
+     [
+      863400,
+      0.75
+     ],
+     [
+      874200,
+      0.75
+     ],
+     [
+      885000,
+      0.74
+     ],
+     [
+      895800,
+      0.74
+     ]
+    ]
+   },
+   "g1-w": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.7,
+     "grow_every": 900,
+     "grow_steps": 3,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 10080,
+     "plastic": 77940,
+     "advanced": 80700,
+     "rolling": 109830,
+     "purple": 186840,
+     "blue": 204510,
+     "green": 208170,
+     "red": 210300,
+     "research": 214320,
+     "mp4": 446190
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      446167
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      689527
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      893110
+     ]
+    ],
+    "share_of_target": [
+     [
+      295800,
+      0.28
+     ],
+     [
+      356400,
+      0.82
+     ],
+     [
+      432000,
+      0.4
+     ],
+     [
+      500400,
+      0.64
+     ],
+     [
+      549000,
+      0.4600000000000001
+     ],
+     [
+      679200,
+      0.8100000000000002
+     ],
+     [
+      685200,
+      0.86
+     ],
+     [
+      798000,
+      0.89
+     ],
+     [
+      805200,
+      0.9800000000000001
+     ],
+     [
+      871800,
+      0.79
+     ],
+     [
+      879000,
+      0.8400000000000001
+     ],
+     [
+      886200,
+      0.97
+     ]
+    ]
+   },
+   "s4-mp4": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "physical-projectile-damage-6",
+      "physical-projectile-damage-7",
+      "mining-productivity-3"
+     ],
+     "forget": [
+      "physical-projectile-damage-6"
+     ],
+     "rate": 0.7,
+     "grow_every": 1800,
+     "grow_steps": 2,
+     "campus": true,
+     "campus_from": "mp4",
+     "space": true
+    },
+    "milestones": {
+     "steel": 10080,
+     "plastic": 77940,
+     "advanced": 80700,
+     "rolling": 109830,
+     "purple": 186840,
+     "blue": 204510,
+     "green": 209460,
+     "red": 213690,
+     "research": 217440,
+     "mp4": 437310,
+     "processing": 613560,
+     "structure": 621330,
+     "utility": 728640,
+     "military": 735330,
+     "space": 1335660
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      437290
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      735384
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      884476
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1119247
+     ]
+    ],
+    "share_of_target": [
+     [
+      295200,
+      0.34
+     ],
+     [
+      348600,
+      0.95
+     ],
+     [
+      415200,
+      0.44000000000000006
+     ],
+     [
+      1324800,
+      0.7
+     ],
+     [
+      1381800,
+      0.99
+     ]
+    ]
+   },
+   "s4-r60": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "physical-projectile-damage-6",
+      "physical-projectile-damage-7",
+      "mining-productivity-3"
+     ],
+     "forget": [
+      "physical-projectile-damage-6"
+     ],
+     "rate": 0.6,
+     "grow_every": 1800,
+     "grow_steps": 2,
+     "campus": true,
+     "campus_from": "mp4",
+     "space": true
+    },
+    "milestones": {
+     "steel": 9720,
+     "plastic": 78000,
+     "advanced": 88230,
+     "rolling": 118410,
+     "purple": 210480,
+     "blue": 229920,
+     "red": 244920,
+     "green": 246510,
+     "research": 250470,
+     "mp4": 472860,
+     "processing": 658830,
+     "structure": 668280,
+     "utility": 744480,
+     "military": 761940
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      472849
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      708455
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      892062
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1081105
+     ]
+    ],
+    "share_of_target": [
+     [
+      294000,
+      0.32
+     ],
+     [
+      342600,
+      0.77
+     ],
+     [
+      393600,
+      0.58
+     ],
+     [
+      447600,
+      0.36
+     ],
+     [
+      1231200,
+      0.73
+     ],
+     [
+      1302000,
+      0.74
+     ]
+    ]
+   },
+   "s3-mp4": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "physical-projectile-damage-6",
+      "physical-projectile-damage-7",
+      "mining-productivity-3"
+     ],
+     "forget": [
+      "physical-projectile-damage-6"
+     ],
+     "rate": 0.7,
+     "by_need": false,
+     "upgrade": true,
+     "campus": true,
+     "campus_from": "mp4",
+     "space": true
+    },
+    "milestones": {
+     "steel": 10140,
+     "plastic": 83550,
+     "advanced": 86070,
+     "rolling": 119850,
+     "green": 231450,
+     "red": 231690,
+     "purple": 237360,
+     "blue": 242730,
+     "research": 245490,
+     "mp4": 425910,
+     "processing": 606210,
+     "structure": 651150,
+     "utility": 676350,
+     "military": 684810
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      425882
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      652436
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      815118
+     ]
+    ]
+   },
+   "v1-a": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.7,
+     "by_need": false,
+     "upgrade": true,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 10080,
+     "plastic": 77940,
+     "advanced": 80700,
+     "rolling": 109830,
+     "purple": 186840,
+     "blue": 204510,
+     "green": 208170,
+     "red": 210300,
+     "research": 214320,
+     "mp4": 443910
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      443881
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      637251
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      870412
+     ]
+    ]
+   },
+   "v1-r60": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.6,
+     "by_need": false,
+     "upgrade": true,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 9720,
+     "plastic": 78000,
+     "advanced": 88230,
+     "rolling": 118410,
+     "purple": 210480,
+     "blue": 229920,
+     "red": 244920,
+     "green": 246510,
+     "research": 250470,
+     "mp4": 453720
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      453717
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      703189
+     ]
+    ]
+   },
+   "v1-r65": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.65,
+     "by_need": false,
+     "upgrade": true,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 9900,
+     "plastic": 75810,
+     "advanced": 87390,
+     "rolling": 176160,
+     "purple": 205110,
+     "blue": 213120,
+     "green": 227970,
+     "red": 246810,
+     "research": 248970,
+     "mp4": 423810
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      423781
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      654328
+     ]
+    ]
+   },
+   "s1-nog": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.7,
+     "by_need": false,
+     "upgrade": false,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 10140,
+     "plastic": 79500,
+     "advanced": 82860,
+     "purple": 186060,
+     "green": 226770,
+     "red": 229650,
+     "blue": 237060,
+     "research": 240060,
+     "mp4": 438330
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      438303
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      683242
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1013651
+     ]
+    ]
+   },
+   "e2-a": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.7,
+     "by_need": false,
+     "upgrade": true,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 10080,
+     "plastic": 77940,
+     "advanced": 80700,
+     "rolling": 109830,
+     "purple": 186840,
+     "blue": 204510,
+     "green": 208170,
+     "red": 210300,
+     "research": 214320,
+     "mp4": 426600
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      426571
+     ]
+    ]
+   },
+   "e2-r60": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.6,
+     "by_need": false,
+     "upgrade": true,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 9720,
+     "plastic": 78000,
+     "advanced": 88230,
+     "rolling": 118410,
+     "purple": 210480,
+     "blue": 229920,
+     "red": 244920,
+     "green": 246510,
+     "research": 250470,
+     "mp4": 446130
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      446103
+     ]
+    ]
+   },
+   "e2-b": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "mining-productivity-3"
+     ],
+     "forget": {},
+     "rate": 0.7,
+     "by_need": true,
+     "upgrade": true,
+     "campus": false,
+     "campus_from": "mp4",
+     "space": false
+    },
+    "milestones": {
+     "steel": 10710,
+     "plastic": 80760,
+     "advanced": 92460,
+     "rolling": 122370,
+     "purple": 200580,
+     "blue": 224340,
+     "green": 225840,
+     "red": 227070,
+     "research": 230850,
+     "mp4": 443190
+    },
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      443162
+     ]
+    ]
+   }
+  }
  }
 }

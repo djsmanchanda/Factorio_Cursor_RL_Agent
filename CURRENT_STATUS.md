@@ -2453,3 +2453,9 @@ Opt-in continuous mode keeps science and launches active, selects affordable res
 and learns supply priorities. Six focused tests and a 205k-tick smoke passed. A separate shortened
 MP4 fixture switched to steel productivity 2. Fast gate failed only on the existing 945/940 budget.
 New frozen worlds only. The earlier continuous comparison still targets mining alone.
+
+## 2026-12-23 07:15 IST — Forge belt factory: upgrades in place, second bus
+The layout is drawn for 0.7 packs a second and upgraded in place (modules, assemblers, belts, held-back lines) where the labs' shortage
+points. MP4 at 423,810 to 453,720 for rates 0.6 to 0.7, before 496,950. A second bus makes military and utility science by belt; three full
+worlds finished a technology on them (815,118 to 892,062). Evidence: docs/overhaul/evidence/belt_runs_20261223.json. 15 focused tests passed.
+Opt-in: `campus`, `space`. Lifecycle: new Forge worlds only.

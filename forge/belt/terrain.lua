@@ -20,6 +20,21 @@ local function prefix(cells)
   return p
 end
 
+-- Prefix sums over any set of tiles keyed x * 4096 + y. Returns a counter for rectangles; outside the survey everything is taken.
+function T.counter(set)
+  local floor, cells = math.floor, {}
+  for k in pairs(set) do
+    local x = floor(k / 4096 + 0.5); local y = k - x * 4096
+    if x >= -R and x < R and y >= -R and y < R then cells[(y + R) * W + x + R] = 1 end
+  end
+  local p = prefix(cells)
+  return function(x, y, w, h)
+    local x0, y0 = x + R, y + R
+    local x1, y1 = x0 + w, y0 + h
+    if x0 < 0 or y0 < 0 or x1 >= W or y1 >= W then return w * h end
+    return p[y1 * W + x1] - p[y0 * W + x1] - p[y1 * W + x0] + p[y0 * W + x0]
+  end
+end
 local function key(x, y) return (y + R) * W + (x + R) end
 
 function T.survey(surface)
@@ -27,8 +42,11 @@ function T.survey(surface)
   local floor = math.floor
   local blocked, amount = {}, {}
   local count = {}
+  T.water = {}
   for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "water_tile"}) do
-    blocked[key(t.position.x, t.position.y)] = 1
+    local p = t.position
+    blocked[key(p.x, p.y)] = 1
+    T.water[#T.water + 1] = p.x * 4096 + p.y
   end
   for _, e in pairs(surface.find_entities_filtered{area = area, type = "cliff"}) do
     local b = e.bounding_box

@@ -11,7 +11,9 @@ def load(path):
     ents = []
     for e in json.load(open(path))["ents"]:
         n, x, y, d, kind, uid = e[:6]
-        ents.append(dict(n=n, x=x, y=y, d=d, kind=kind, uid=uid, io=e[7] if len(e) > 7 else None, recipe=e[6] if len(e) > 6 else None))
+        hop = 7 if n == "fast-underground-belt" else 5
+        n = n.replace("fast-underground", "underground")
+        ents.append(dict(hop=hop, n=n, x=x, y=y, d=d, kind=kind, uid=uid, io=e[7] if len(e) > 7 else None, recipe=e[6] if len(e) > 6 else None))
     return ents
 
 
@@ -35,9 +37,9 @@ def check(ents):
     for t, e in belt.items():
         dx, dy = D[e["d"]]
         if e["n"] == "underground-belt" and e["io"] == "input":
-            for k in range(1, 6):
+            for k in range(1, e.get("hop", 5) + 1):
                 o = belt.get((t[0] + dx * k, t[1] + dy * k))
-                if o and o["n"] == "underground-belt" and o["d"] == e["d"]:
+                if o and o["n"] == "underground-belt" and o["d"] == e["d"] and o.get("hop", 5) == e.get("hop", 5):
                     if o["io"] == "output":
                         feeds[t].append((t[0] + dx * k, t[1] + dy * k))
                     else:
@@ -65,15 +67,28 @@ def check(ents):
 
 
 # Fluid ports in tiles from the machine's centre for a machine facing north, as (dx, dy, name); they turn with it.
-PORTS = {"oil-refinery": [(-1, 3, "water"), (1, 3, "crude"), (-2, -3, "heavy"), (0, -3, "light"), (2, -3, "gas")],
+PORTS = {"basic-oil-processing": [(1, 3, "crude"), (2, -3, "gas")],
+         "advanced-oil-processing": [(-1, 3, "water"), (1, 3, "crude"), (-2, -3, "heavy"), (0, -3, "light"), (2, -3, "gas")],
          "sulfur": [(-1, -2, "water"), (1, -2, "gas")], "plastic-bar": [(-1, -2, "gas"), (1, -2, "gas")],
-         "boiler": [(-2, 0, "water"), (2, 0, "water")]}
+         "boiler": [(-2, 0, "water"), (2, 0, "water")],
+         # one fluid in, one out: the game fills the first input only
+         "sulfuric-acid": [(-1, -2, "water"), (-1, 2, "acid"), (1, 2, "acid")], "battery": [(-1, -2, "acid")],
+         "lubricant": [(-1, -2, "heavy"), (-1, 2, "lubricant"), (1, 2, "lubricant")],
+         "solid-fuel-from-petroleum-gas": [(-1, -2, "gas")], "solid-fuel-from-light-oil": [(-1, -2, "light")], "solid-fuel-from-heavy-oil": [(-1, -2, "heavy")],
+         "processing-unit": [(0, -2, "acid")], "electric-engine-unit": [(0, -2, "lubricant")], "rocket-fuel": [(0, -2, "light")]}
+FLUIDS = ("water", "crude", "heavy", "light", "gas", "acid", "lubricant")
 
 
 def turn(dx, dy, d):
     for _ in range((d or 0) // 4):
         dx, dy = -dy, dx
     return dx, dy
+
+
+def doubled(ents):
+    """Entities drawn twice on the same spot, e.g. a pipe net emitted once for every row that uses it."""
+    n = Counter((e["n"], e["x"], e["y"]) for e in ents if e["kind"] != "boot")
+    return [k for k, q in n.items() if q > 1]
 
 
 def pipes(ents):
@@ -116,7 +131,7 @@ def pipes(ents):
                 if e["d"] == q and group.get((cx + a, cy + b)):
                     touch[group[(cx + a, cy + b)]]["WELL"] += 1
         else:
-            key = e["recipe"] if e["n"] == "chemical-plant" else e["n"]
+            key = e["recipe"] if e["n"] in ("chemical-plant", "assembling-machine-2", "oil-refinery") else e["n"]
             for a, b, name in PORTS.get(key, []):
                 a, b = turn(a, b, e["d"])
                 if e["n"] == "boiler":
@@ -126,6 +141,68 @@ def pipes(ents):
                     touch[g]["%s:%s" % (key, name)] += 1
     size = Counter(group.values())
     return [(size[g], dict(c)) for g, c in touch.items()], [g for g in size if g not in touch]
+
+
+SIZE = {"electric-mining-drill": (3, 3), "electric-furnace": (3, 3), "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "assembling-machine-3": (3, 3),
+        "lab": (3, 3), "chemical-plant": (3, 3), "oil-refinery": (5, 5), "pumpjack": (3, 3), "roboport": (4, 4), "steam-engine": (3, 5), "inserter": (1, 1),
+        "long-handed-inserter": (1, 1), "fast-inserter": (1, 1), "rocket-silo": (9, 9), "cargo-landing-pad": (8, 8)}
+SUPPLY = {"medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
+
+
+def unpowered(ents):
+    """Electric machines no planned pole reaches. The start kit's own substations at (-10..8, -8..10) count too."""
+    grid = defaultdict(list)
+    for e in ents + [dict(n="substation", x=x, y=y) for x in (-10, 8) for y in (-8, 10)]:
+        if e["n"] in SUPPLY:
+            grid[(int(e["x"] // 16), int(e["y"] // 16))].append((e["x"], e["y"], SUPPLY[e["n"]]))
+    out = []
+    for e in ents:
+        if e["n"] not in SIZE:
+            continue
+        w, h = SIZE[e["n"]]
+        if e["d"] in (4, 12):
+            w, h = h, w
+        cx, cy = int(e["x"] // 16), int(e["y"] // 16)
+        if not any(abs(p[0] - e["x"]) < p[2] + w / 2 - 0.01 and abs(p[1] - e["y"]) < p[2] + h / 2 - 0.01
+                   for a in (-1, 0, 1) for b in (-1, 0, 1) for p in grid[(cx + a, cy + b)]):
+            out.append((e["n"], e["x"], e["y"], e["kind"]))
+    return out
+
+
+WIRE = {"medium-electric-pole": 9, "big-electric-pole": 32, "substation": 18}
+
+
+def loose(ents):
+    """Poles that cannot be wired to the start kit's grid through the planned ones. Wire reach is the shorter of the two poles'."""
+    poles = [(e["x"], e["y"], WIRE[e["n"]], e["kind"]) for e in ents if e["n"] in WIRE and e["kind"] != "boot"]
+    poles += [(x, y, 18, "start") for x in (-10, 8) for y in (-8, 10)]
+    grid = defaultdict(list)
+    for i, p in enumerate(poles):
+        grid[(int(p[0] // 32), int(p[1] // 32))].append(i)
+    todo = [i for i, p in enumerate(poles) if p[3] == "start"]
+    seen = set(todo)
+    while todo:
+        x, y, r, _ = poles[todo.pop()]
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                for j in grid[(int(x // 32) + a, int(y // 32) + b)]:
+                    if j not in seen and math.hypot(poles[j][0] - x, poles[j][1] - y) <= min(r, poles[j][2]) + 0.01:
+                        seen.add(j); todo.append(j)
+    return [p for i, p in enumerate(poles) if i not in seen]
+
+
+def turns(ents, belt):
+    """Bends in belt runs drawn by the router, per hundred belts: jagged runs show up here."""
+    n = t = 0
+    for (x, y), e in belt.items():
+        if e["n"] != "transport-belt" or not e["kind"].endswith("-belt"):
+            continue
+        n += 1
+        dx, dy = D[e["d"]]
+        q = belt.get((x + dx, y + dy))
+        if q and q["d"] != e["d"]:
+            t += 1
+    return round(100 * t / max(n, 1), 2)
 
 
 def reach(feeds, start):
@@ -156,6 +233,11 @@ def main(path):
         if e["n"] in ("electric-furnace", "assembling-machine-1", "assembling-machine-2", "chemical-plant", "lab"):
             for a in range(-1, 2):
                 for b in range(-1, 2):
+                    big[(math.floor(e["x"]) + a, math.floor(e["y"]) + b)] = e
+        elif e["n"] in ("cargo-landing-pad", "rocket-silo"):
+            r = 4
+            for a in range(-r, r + (e["n"] == "rocket-silo")):
+                for b in range(-r, r + (e["n"] == "rocket-silo")):
                     big[(math.floor(e["x"]) + a, math.floor(e["y"]) + b)] = e
     drains = []
     for e in ents:
@@ -190,17 +272,32 @@ def main(path):
             seen[c].add(kind)
     for c in sorted(seen):
         print("  ", c, "->", ", ".join(sorted(seen[c])))
+    # coal on an ore belt and the like: a furnace column or steam block may only see what its own mine digs
+    spill = [(c, k) for c, ks in seen.items() for k in ks if c.startswith("ore:") and c != "ore:boot"
+             and (k.endswith("-smelt") and c != "ore:" + k[:-5] + "mine" or k == "steam" and c != "ore:steam-mine")]
+    print("wrong ore:", len(spill), spill[:4])
     systems, orphans = pipes(ents)
     pumps = [(e["x"], e["y"]) for e in ents if e["n"] == "offshore-pump"]
     tight = [(p, q) for i, p in enumerate(pumps) for q in pumps[:i] if max(abs(p[0] - q[0]), abs(p[1] - q[1])) < 2]
     print("pumps too close:", len(tight), tight[:2])
+    twice = doubled(ents)
+    print("wrong doubles:", len(twice), twice[:3])
+    dark = unpowered(ents)
+    print("machines no pole reaches:", len(dark), Counter((d[0], d[3]) for d in dark).most_common(4))
+    off = loose(ents)
+    print("wrong poles off the grid:", len(off), off[:4])
+    print("bends per 100 belts:", turns(ents, belt))
     print("pipe systems")
     for n, c in sorted(systems, key=lambda s: -s[0]):
         print("  ", n, "tiles", c)
-    mixed = [c for _, c in systems if ("PUMP" in c and "WELL" in c) or ("WELL" in c and any(k.endswith((":gas", ":light")) for k in c))]
-    print("   runs that touch nothing:", len(orphans), " mixed fluids:", len(mixed))
+    # a system may hold one fluid only; a pump brings water and a well crude oil
+    def holds(c):
+        return {"water" if k == "PUMP" else "crude" if k == "WELL" else k.split(":")[1] for k in c}
+    mixed = [c for _, c in systems if len(holds(c)) > 1]
+    lone = [c for _, c in systems if holds(c) & {"acid", "lubricant", "gas"} and len(c) == 1 and not any("oil-processing" in k for k in c)]
+    print("   runs that touch nothing:", len(orphans), " mixed fluids:", len(mixed), mixed[:3], "fluids without a source or a use:", lone)
     dry = [c for _, c in systems if any(k.startswith(("sulfur:water", "boiler")) for k in c) and "PUMP" not in c and sum(c.values()) != c.get("boiler:water", 0)]
-    return len(bad) + len(clash) + sum(starved.values()) + len(mixed) + len(dry) + len(tight)
+    return len(bad) + len(clash) + sum(starved.values()) + len(off) + len(spill) + len(twice) + len(mixed) + len(lone) + len(dry) + len(tight) + len(dark)
 
 
 if __name__ == "__main__":

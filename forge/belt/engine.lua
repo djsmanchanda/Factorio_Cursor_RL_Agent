@@ -208,6 +208,27 @@ function E.cover(st, x, y, reach)
       if not best or d < best.d then best = {d = d, q = q} end
     end
     if best.d <= reach then return best.q.k end
+    -- places kept free along a bus come first: they never stand in anyone's way
+    local slot, sv
+    for i, s in ipairs(st.slots or {}) do
+      local d = max(abs(s[1].x - x), abs(s[1].y - y))
+      if d < best.d - 25 or d <= reach then
+        for _, q in ipairs(st.ports) do
+          if max(abs(q.x - s[1].x), abs(q.y - s[1].y)) <= 49 and (not sv or d < sv) then sv = d; slot = {i = i, s = s, from = q.k} end
+        end
+      end
+    end
+    if slot then
+      table.remove(st.slots, slot.i)
+      local ents = {slot.s[1], slot.s[2]}
+      E.join(st, ents, nil, true)
+      local key = "p" .. #st.ports
+      st.ports[#st.ports + 1] = {x = slot.s[1].x, y = slot.s[1].y, k = key}
+      st.posts[key] = {}
+      E.add(st, {kind = "port", key = key, ents = ents, frame = slot.from})
+      goto again
+    end
+    do
     local q = best.q
     local f = min(1, 46 / best.d)
     local port
@@ -241,6 +262,8 @@ function E.cover(st, x, y, reach)
     st.ports[#st.ports + 1] = {x = port.x, y = port.y, k = key}
     st.posts[key] = {}
     E.add(st, {kind = "port", key = key, ents = ents, frame = q.k})
+    end
+    ::again::
   end
 end
 local function port_for(st, e, prefer)
@@ -257,19 +280,23 @@ end
 
 ---------------------------------------------------------------- units
 -- Average electrical draw per entity, MW.
-local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["assembling-machine-1"] = 0.075, ["assembling-machine-2"] = 0.15,
-  ["chemical-plant"] = 0.21, ["oil-refinery"] = 0.42, lab = 0.06, inserter = 0.008, ["long-handed-inserter"] = 0.008, ["fast-inserter"] = 0.02, pumpjack = 0.09, roboport = 0.1}
+local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["assembling-machine-1"] = 0.075, ["assembling-machine-2"] = 0.15, ["assembling-machine-3"] = 0.375,
+  ["chemical-plant"] = 0.21, ["oil-refinery"] = 0.42, lab = 0.06, inserter = 0.008, ["long-handed-inserter"] = 0.008, ["fast-inserter"] = 0.02, pumpjack = 0.09, roboport = 0.1, ["rocket-silo"] = 3}
 E.MW = MW
 function E.add(st, u)
   u.id = #st.units + 1
-  u.gives, u.chunk = st.gives, st.chunk
+  u.gives, u.chunk, u.lane = st.gives, st.chunk, st.lane_now
   u.bom = {}
   for _, e in pairs(u.ents) do
     local item = e.item or e.n
     u.bom[item] = (u.bom[item] or 0) + 1
   end
+  for n, q in pairs(u.extra or {}) do u.bom[n] = (u.bom[n] or 0) + q end
   local w = 0
   for n, q in pairs(u.bom) do w = w + (MW[n] or 0) * q end
+  -- a swap adds only the difference; every speed module adds half of its machine's draw
+  if u.swap then for _, e in pairs(u.ents) do w = w - (MW[e.was] or 0) end end
+  for _, q in ipairs(u.mods or {}) do w = w + 0.5 * q.slots * (MW[q.n] or 0) end
   u.mw = w
   st.plan_mw = (st.plan_mw or 1) + w
   for _, e in pairs(u.ents) do
@@ -277,6 +304,7 @@ function E.add(st, u)
     if e.dep and e.dep.unit and e.dep.unit ~= u.id then u.deps = u.deps or {}; u.deps[e.dep.unit] = true end
   end
   st.units[u.id] = u
+  if u.kind == "port" then st.posts[u.key].unit = u.id end
   st.queue[#st.queue + 1] = u.id
   st.planned[u.kind] = (st.planned[u.kind] or 0) + 1
   return u
@@ -290,9 +318,14 @@ function E.emit(st, kind, ents, opt)
   local part, key, last = {}, nil, nil
   local function flush()
     if #part > 0 then
-      local chest = false
-      for _, e in ipairs(part) do if e.n == "passive-provider-chest" then chest = true end end
-      last = E.add(st, {kind = kind, ents = part, frame = key, tag = opt.tag, vital = opt.vital and chest or nil})
+      -- poles are a piece of their own: whatever hangs from them must not wait for machines nobody can pay for yet
+      local poles, rest, chest = {}, {}, false
+      for _, e in ipairs(part) do
+        if WIRE[e.n] then poles[#poles + 1] = e else rest[#rest + 1] = e end
+        if e.n == "passive-provider-chest" then chest = true end
+      end
+      if #poles > 0 then last = E.add(st, {kind = kind, ents = poles, frame = key, tag = opt.tag, poles = true}) end
+      if #rest > 0 then last = E.add(st, {kind = kind, ents = rest, frame = key, tag = opt.tag, vital = opt.vital and chest or nil}) end
       if last.vital then st.vital_open = (st.vital_open or 0) + 1 end
       part = {}
     end
@@ -308,8 +341,60 @@ function E.emit(st, kind, ents, opt)
   return last
 end
 
+-- Swap standing entities for better ones, or fill module slots. Robots do both and take the old part back to storage.
+-- list: planned entities {n, x, y, d}; `to` maps the old name to the new one.
+function E.upgrade(st, kind, list, to, tag)
+  local part = {}
+  local function flush() if #part > 0 then E.add(st, {kind = kind, ents = part, swap = true, tag = tag}); part = {} end end
+  for _, e in ipairs(list) do
+    local n = to[e.n]
+    if n then
+      part[#part + 1] = {n = n, was = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe}
+      if #part >= 20 then flush() end
+    end
+  end
+  flush()
+end
+function E.modules(st, kind, list, item, tag)
+  local part, n = {}, 0
+  local function flush() if #part > 0 then E.add(st, {kind = kind, ents = {}, mods = part, item = item, extra = {[item] = n}, tag = tag}); part, n = {}, 0 end end
+  for _, e in ipairs(list) do
+    local slots = prototypes.entity[e.n].module_inventory_size or 0
+    if e.e and e.e.valid and e.e.name == e.n and e.e.get_module_inventory() and e.e.get_module_inventory().get_item_count(item) >= slots then slots = 0 end
+    if slots > 0 then part[#part + 1] = {n = e.n, x = e.x, y = e.y, slots = slots}; n = n + slots; if n >= 16 then flush() end end
+  end
+  flush()
+end
+local function request_modules(s, u)
+  for _, q in ipairs(u.mods) do
+    local m = s.find_entity(q.n, {q.x, q.y})
+    if m then
+      local inv = m.get_module_inventory()
+      local items = {}
+      for i = 1, #inv do if not inv[i].valid_for_read then items[#items + 1] = {inventory = inv.index, stack = i - 1, count = 1} end end
+      if #items > 0 and not s.find_entities_filtered{name = "item-request-proxy", position = m.position, radius = 0.5, limit = 1}[1] then
+        s.create_entity{name = "item-request-proxy", position = m.position, force = E.force(), target = m, modules = {{id = {name = u.item}, items = {in_inventory = items}}}}
+      end
+    end
+  end
+end
+
 function E.place(st, u)
   local s = E.surface()
+  for n, q in pairs(u.keep or {}) do st.reserved[n] = (st.reserved[n] or 0) + q end
+  if u.mods then
+    request_modules(s, u)
+    u.placed = game.tick; st.active[#st.active + 1] = u.id
+    return
+  end
+  if u.swap then
+    for _, e in pairs(u.ents) do
+      local x = s.find_entity(e.was, {e.x, e.y})
+      if x then x.order_upgrade{target = e.n, force = E.force()} end
+    end
+    u.placed = game.tick; st.active[#st.active + 1] = u.id
+    return
+  end
   if u.remove then
     for _, e in pairs(u.remove) do
       local x = s.find_entity(e.n, {e.x, e.y})
@@ -344,6 +429,11 @@ function E.track(st, finish)
         if not e.e then
           open = open + 1
           st.ghosted[e.n] = (st.ghosted[e.n] or 0) + 1
+          local old = u.swap and s.find_entity(e.was, {e.x, e.y})
+          if old then
+            if (game.tick - u.placed) % 1800 < st.cfg.plan_every and not old.to_be_upgraded() then old.order_upgrade{target = e.n, force = E.force()} end
+            goto next
+          end
           -- a blueprint placed before its roboport had power can stay unnoticed: put it down again
           if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 then
             for _, g in pairs(s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6}) do g.destroy() end
@@ -354,6 +444,15 @@ function E.track(st, finish)
           end
         end
       end
+      ::next::
+    end
+    if u.mods then
+      for _, q in ipairs(u.mods) do
+        local m = s.find_entity(q.n, {q.x, q.y})
+        local lack = m and q.slots - m.get_module_inventory().get_item_count(u.item) or 0
+        if lack > 0 then open = open + 1; st.ghosted[u.item] = (st.ghosted[u.item] or 0) + lack end
+      end
+      if open > 0 and (game.tick - u.placed) % 1800 < st.cfg.plan_every then request_modules(s, u) end
     end
     if open == 0 then
       u.done = game.tick

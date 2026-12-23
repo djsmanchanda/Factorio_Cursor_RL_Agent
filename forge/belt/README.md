@@ -1,26 +1,31 @@
-<!-- Path: forge/belt/README.md | Purpose: How the belt factory is drawn and built, the rules it follows and how to check a design. -->
+<!-- Path: forge/belt/README.md | Purpose: How the belt factory is drawn, built and enlarged, the rules it follows and how to check a design. -->
 # Belt factory
 
 The belt version of Forge. Robots build, and carry items only for the mall. Ore, plates, parts, coal and science travel
-by belt. The older robot-fed version stays in [../mod](../mod); it is the only one that reaches a rocket so far.
+by belt. The older robot-fed version stays in [../mod](../mod).
 
 ```bash
 python3 forge/forge.py demo --mod belt --ticks 600000 --every 20
-python3 forge/forge.py draw --mod belt --ticks 60 --cfg '{"dump":true}'                        # draw only
-python3 forge/check_plan.py data/forge-lab/runs/draw/script-output/plan.json                   # follow every belt and pipe
+python3 forge/forge.py draw --mod belt --ticks 60 --cfg '{"dump":true}'             # draw only
+python3 forge/check_plan.py data/forge-lab/runs/draw/script-output/plan.json        # follow every belt, pipe and wire
+python3 forge/cohort.py NAME ARMS.json --ticks 900000 --host miniship --workers 6   # many worlds on another machine, about 2 GB each
 ```
+
+To watch it, load `saves/mod_playground.zip` with this mod and type `/forge {"speed": 10}`. For everything up to white science:
+`/forge {"speed": 10, "campus": true, "space": true}`.
 
 ## Rules
 
 1. **Ore is for mining.** A patch holds drills, their belts and poles. Furnaces, boilers and everything else stand off it.
-2. **Belts carry production.** Requester and provider chests exist only in the mall and at the taps that feed it.
+2. **Belts carry production.** Requester and provider chests exist only in the mall and at the taps that feed it. The one exception is
+   the rocket silo: robots load it with building material for the platform, as the game does by itself.
 3. **One area feeds at most three others** (`fan`). When more areas need an item, a second producer with its own lane is drawn.
+   Consumers branch off below the point where the last producer joins.
 4. **Taps are splitters.** One branch ends in a passive chest for the mall, the other runs on. The mall does not count towards
    rule 3. Taps carry construction materials and precursors, never science.
-5. **Sized from the target.** `rate = 1` pack of each colour a second fixes every lane, row, furnace column and drill strip.
-   The figures match a standard calculator: 72 iron, 29.2 copper, 12.3 circuits, 4.83 advanced circuits a second.
-6. **Full size on paper, partly filled on the ground.** Areas are drawn complete and opened piece by piece.
-7. **Robots start it, belts take over.** Two iron clusters, one copper cluster and two steel cells of drill, furnace and chest
+5. **Sized from the target.** `rate` packs of each colour a second fixes every lane, row, furnace column and drill strip.
+6. **Full size on paper, partly filled on the ground.** Areas are drawn complete and opened piece by piece. Belts grow with their row.
+7. **Robots start it, belts take over.** Two iron clusters, one copper cluster and a steel cell of drill, furnace and chest
    feed the mall until the belt lines run. The clusters stand on ore reserved for later strips, so they are always taken down.
 8. **50 + 50 robots.** None are added.
 
@@ -33,42 +38,111 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
    cross other lanes underground.
 3. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
    Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
-4. Water and crude pipes go in before the long belts.
+4. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
+   corridor that was found. Red underground belts are used where their two extra tiles save a detour.
 
-[blocks.lua](blocks.lua) holds the shapes, [router.lua](router.lua) finds belt and pipe runs, [engine.lua](engine.lua) handles power,
-robot coverage and paying for each piece, [mrp.lua](mrp.lua) runs the mall, [control.lua](control.lua) is the director.
+| File | Holds |
+|---|---|
+| [blocks.lua](blocks.lua) | shapes: strips, furnace columns, rows, fluid rows, refineries, silo, landing pad |
+| [router.lua](router.lua) | belt and pipe runs |
+| [engine.lua](engine.lua) | power, robot coverage, paying for each piece, swaps and modules |
+| [mrp.lua](mrp.lua) | the mall |
+| [control.lua](control.lua) | the director |
+| [grow.lua](grow.lua) | upgrades |
+| [space.lua](space.lua) | rocket cargo and the platform |
 
-## How it grows
+## How it is built
 
 `order` in [config.lua](config.lua) is the build as data. Asking a lane for more items a second first opens whatever feeds it, back to
 the drills. Mall demand comes in bursts, so it is smoothed: an area is pulled forward only when an idle mall has waited
 for its product for a couple of minutes.
 
+Poles are pieces of their own, ahead of the machines beside them. Power lines may hang from any planned pole, and a pole must
+never wait for a furnace nobody can pay for yet.
+
 Far roboports get a buffer chest. Logistic robots stock it four items a trip, so construction robots make short hops.
+
+## How it grows
+
+The layout is drawn for `rate`; upgrades carry it to `target` in the same places. Every ten seconds each area is asked how many of
+its machines work and what the idle ones wait for. When the labs go hungry, the search walks upstream from the missing pack to the
+area that never rests. That area gets its next step:
+
+1. a supply line that was drawn but left out because its belts are long
+2. speed modules, and fast inserters where machines hand parts to each other
+3. better assemblers
+4. fast belts from the producers to the heavy users, where the makers rest although the item is missed
+
+In a mixed row every recipe counts by itself. Helpers that rest would otherwise hide the machine that never does.
+
+When a third of a line's drills stand on bare ground, a fresh strip is drawn on what is left of the patches. It feeds the old strip
+from behind, and the idle drills are taken up.
+
+## The second bus: military and utility science
+
+`campus = true` draws a second bus on the ground the first one leaves, near ore and oil nobody has claimed. It is built once
+`campus_from` is reached (`mp4` or `research`). It has its own mines, smelters and refineries and makes 0.25 of each pack a second.
+
+- Acid and lubricant come from one plant each and reach their rows by pipe.
+- Lubricant needs advanced oil, and advanced oil stops when any product backs up. Everything left over becomes solid fuel, and what
+  the rockets do not take burns in a steam block. The refineries never stall and the surplus is power.
+- Batteries and electric engines share a lane, half each.
+- The packs travel by belt to the far end of the lab row and are handed on from lab to lab.
+
+Research goals are a list (`goals`). A goal waits until every pack it needs is being made; the last one fills the time until then.
+
+## Space
+
+`space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus.
+
+The cargo for the platform is made first, so no rocket waits for the mall. The rest is the game's own automation: the silo asks for
+what the platform still misses, robots load it, and it launches by itself.
+
+The platform stands round its hub. Three arms each hold an asteroid collector and a crusher for one kind of chunk; one furnace and two
+assemblers take the other places. Inserters stop on a circuit condition, so the hub never fills with one product. The landing pad asks
+for packs, and one belt takes them to the labs.
 
 ## Measured
 
-Start save, 2.1.28, no arguments: MP4 at tick **496,950**. Four copies with timing nudged: 489,583, 491,580, 492,942 and 499,590.
-The robot-fed version needs 672,750. Runs are in
-[belt_runs_20261223.json](../../docs/overhaul/evidence/belt_runs_20261223.json).
+Start save, 2.1.28. Runs are in [belt_runs_20261223.json](../../docs/overhaul/evidence/belt_runs_20261223.json).
 
-Finished, it makes about 70 iron, 28 copper, 9.9 steel and 4.75 advanced circuits a second, and 1.2 red, 1.0 green, 0.9 purple and
-0.6 to 0.85 blue packs. Blue is the pack that still misses 1 a second.
+| | Tick |
+|---|---|
+| MP4, rates 0.65 / 0.7 / 0.6 | 423,810 / 443,910 / 453,720 |
+| MP4 before upgrades existed (rate 1.0) | 496,950 |
+| MP4, robot-fed version | 672,750 |
+| First research on military and utility packs finished, second bus from MP4 | 815,118 / 884,476 / 892,062 |
 
-Building takes most of the time: research starts near tick 270,000 and the last piece stands near 430,000. The mall and the fifty
-construction robots set that pace, not ore.
+The first design for 1 pack a second is no longer the default. Drawn for 0.7 it needs a third fewer belts and starts sooner; upgrades in
+place take it from 0.75 to 0.93 packs a second by tick 882,600.
 
-Not done yet: the rocket, maps other than the start save, and refilling a strip whose ore runs out.
+Building takes most of the time. The mall and the fifty construction robots set that pace, not ore.
 
-## Watching it
-
-Load `saves/mod_playground.zip` with this mod and type `/forge {"speed": 10}`.
+Not done yet: maps other than the start save.
 
 ## Checks
 
-`check_plan.py` follows every belt from drill to consumer and every pipe from well or pump to machine. It fails on overlapping
-belts, broken underground pairs, inserters over belts nothing reaches, mixed fluids and pumps too close to build. Each of these
-once stopped a real run. Run it after any change to the drawing code.
+`check_plan.py` follows every belt from drill to consumer, every pipe from well or pump to machine and every wire from the start grid.
+It fails on overlapping belts, broken underground pairs, inserters over belts nothing reaches, coal on ore belts, mixed fluids, pieces
+drawn twice, unpowered machines, loose poles and pumps too close to build. Each of these once stopped a real run. Run it after any change
+to the drawing code; `{"campus": true, "space": true, "dump": 2}` draws everything.
 
-`tests/test_forge_save_reload.py` saves a world in the middle of its build, reloads it and checks that both build on identically. Whatever
-goes into `storage` must be plain data: frames keep their methods in a registered metatable for that reason.
+`{"campus": true, "space": true, "bench": true}` builds only the second bus from unlimited parts. White science lands near tick 220,000,
+which takes about four minutes.
+
+| Test | Proves |
+|---|---|
+| `tests/test_forge_check_plan.py` | the checker catches those breaks |
+| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically |
+| `tests/test_forge_space.py` | the platform builds itself from cargo and lands science |
+
+Whatever goes into `storage` must be plain data: frames keep their methods in a registered metatable for that reason.
+
+Things the game does that cost a run each:
+
+- An assembler without a recipe has no direction. With a fluid recipe it must be turned again, or its inlet misses the pipe.
+- A pipeline that spans more than 320 tiles stops flowing.
+- A landing pad only builds with its middle on even coordinates.
+- One robot swaps both ends of an underground belt and takes both parts from one chest. Two single leftovers in different chests hang
+  for ever.
+- A pipe ordered twice stands, but joins nothing.
