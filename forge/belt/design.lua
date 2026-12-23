@@ -197,7 +197,7 @@ local function demand(st, P)
       local inp, need = feed(r, (parts(r.product, r.inline)), q / n, n)
       rows[i][1] = {inp = inp, take = n, side = 1, need = need, rate = q / n}
     elseif r.key == "lab" then
-      local n = ceil(max(P.rate, cfg.upgrade and cfg.target or 0) * 60 / (1 + E.force().laboratory_speed_modifier) + 0.4)
+      local n = ceil(max(P.rate, cfg.upgrade and cfg.target or 0) * 60 / (1 + max(cfg.lab_speed, E.force().laboratory_speed_modifier)) + 0.4)
       local k = ceil(n / cfg.row_cells)
       for q = 1, k do
         local take = ceil(n / k)
@@ -710,6 +710,11 @@ end
 
 local function run_belt(st, name, sx, sy, sd, gx, gy, gd)
   local e = R.belt(st, sx, sy, sd, gx, gy, gd)
+  -- red undergrounds nobody can make yet: only where nothing else gets through
+  if not e and st.cfg.red_hops == "last" and not name:find("mall") then
+    R.FAST_COST = 12; e = R.belt(st, sx, sy, sd, gx, gy, gd); R.FAST_COST = nil
+    if e then local n = 0; for _, q in ipairs(e) do if q.n:find("^fast") then n = n + 1 end end; E.log{event = "red", what = name, n = n} end
+  end
   if not e then E.log{event = "route_failed", what = name, why = R.why, from = {sx, sy}, to = {gx, gy}, at = {tostring(st.occ[k2(sx, sy)]), tostring(st.occ[k2(gx, gy)])}}; return nil end
   st.tag = "run " .. name
   E.claim(st, e)
@@ -773,6 +778,50 @@ local function ore_line(st, b, L)
   st.journal = nil
 end
 
+-- Plates for the mall by belt: the branch at the smelter runs on to a dock beside the mall's roboport, so that robots only make short hops.
+-- A branch that finds no way keeps its chest at the smelter.
+local DOCKS = {{19, 0, 1}, {21, 0, 1}, {19, 26, -1}, {21, 26, -1}}
+local function feed_mall(st, d, plan)
+  local cost = R.FAST_COST
+  if st.cfg.red_hops == "last" then R.FAST_COST = nil end
+  local taken, poles = {}, {}
+  for _, item in ipairs{"iron-plate", "copper-plate", "steel-plate", "stone-brick"} do
+    local t, F = d.taps[item], nil
+    for _, L in ipairs(plan) do local line = d.lines[L.key]; if L.item == item and L.tap and line and line.smelt then F = line.smelt.F end end
+    if t and t.smelter and F then
+      local sx, sy = F:tile(6, -4)
+      -- the nearest free dock
+      local list = {}
+      for i, q in ipairs(DOCKS) do if not taken[i] then list[#list + 1] = {i = i, x = d.mall.x + q[1], y = d.mall.y + q[2], s = q[3]} end end
+      table.sort(list, function(p, q) return abs(p.x - sx) + abs(p.y - sy) < abs(q.x - sx) + abs(q.y - sy) end)
+      local old = {}
+      for _, q in ipairs{{6, -4}, {6, -5}, {6, -6}, {7, -4}} do local x, y = F:tile(q[1], q[2]); old[k2(x, y)] = st.occ[k2(x, y)] end
+      local run
+      for _, c in ipairs(list) do
+        if not run then
+          for k in pairs(old) do st.occ[k] = nil end
+          local was = st.occ[k2(c.x, c.y)]
+          st.occ[k2(c.x, c.y)] = nil
+          run = run_belt(st, item .. " to mall", sx, sy, floor(F:dir(0) / 4) + 1, c.x, c.y, c.s == 1 and 3 or 1)
+          if run then
+            taken[c.i] = true
+            local last = table.remove(run, 1)
+            last.tapbelt = item
+            local up = c.s == 1 and 0 or 8
+            local ents = {t.ents[1], last, {n = "fast-inserter", x = c.x + 0.5, y = c.y + c.s + 0.5, d = up}, {n = "passive-provider-chest", x = c.x + 0.5, y = c.y + 2 * c.s + 0.5, bar = t.ents[4].bar, tap = item}}
+            if not poles[c.s] then poles[c.s] = true; ents[5] = {n = "medium-electric-pole", x = d.mall.x + 20.5, y = c.y + c.s + 0.5} end
+            t.ents, t.run = ents, run
+            E.log{event = "feed", item = item, belts = #run}
+          else
+            st.occ[k2(c.x, c.y)] = was
+            for k, v in pairs(old) do st.occ[k] = v end
+          end
+        end
+      end
+    end
+  end
+  R.FAST_COST = cost
+end
 -- A fresh strip for a line whose ore gives out: it runs into the far end of the strip `old`. Returns strip and belts, or nil and why.
 function D.refill(st, old, n, key)
   T.survey(E.surface())
@@ -916,8 +965,10 @@ local function reset(st)
 end
 
 -- Supply lines of one raw lane: how many mining strips and smelter columns feed it.
+-- The bonus drills will have when their line is built. The second bus comes after mining productivity 2 at the earliest.
+local function mining(st) return max(E.force().mining_drill_productivity_bonus, st.later and 0.3 or 0) end
 local function supply(st, item, l, idx, pre)
-  local per = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
+  local per = 0.5 * (1 + mining(st))
   local out = {}
   local function drills(q) return max(4, ceil(q * 1.06 / per)) end
   if item == "steel-plate" then
@@ -1149,7 +1200,8 @@ local function attempt(st, site, P)
   if not P.campus then
   -- the mall's ground: three strips of machine pairs and a roboport, kept clear with a border until the runs are drawn
   do
-    local cx, cy = (st.head.x + 2 * st.base_port.x) / 3, (st.head.y + 2 * st.base_port.y) / 3
+    local at = st.cfg.mall_at
+    local cx, cy = st.base_port.x + (st.head.x - st.base_port.x) * at, st.base_port.y + (st.head.y - st.base_port.y) * at
     local best
     for x = floor(cx) - 60, floor(cx) + 60, 2 do for y = floor(cy) - 60, floor(cy) + 60, 2 do
       local v = abs(x + 11 - cx) + abs(y + 13 - cy)
@@ -1236,7 +1288,7 @@ local function attempt(st, site, P)
   for i = #plan, 1, -1 do if plan[i].dead then table.remove(plan, i) end end
   for _, L in ipairs(plan) do gate(L, true) end
   d.steam = {}
-  local per = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
+  local per = 0.5 * (1 + mining(st))
   for q = 1, P.campus and 0 or st.cfg.steam_blocks do
     local s = find_strip(st, "coal", ceil(4 * st.cfg.steam_modules * 0.45 / per), hx, hy)
     if s then d.steam[q] = {strip = s} end
@@ -1400,6 +1452,7 @@ local function attempt(st, site, P)
   if d.mall then for x = d.mall.x - 2, d.mall.x + 24 do for y = d.mall.y - 2, d.mall.y + 28 do
     if x < d.mall.x or x > d.mall.x + 22 or y < d.mall.y or y > d.mall.y + 26 then if st.occ[k2(x, y)] == "mall" then st.occ[k2(x, y)] = nil end end
   end end end
+  if d.mall and st.cfg.feed then feed_mall(st, d, plan) end
   -- how far each supply line's belts run. A very long one ties up the robots for too long: it waits until science needs it
   local lens = {}
   for _, L in ipairs(plan) do
@@ -1454,6 +1507,10 @@ local function settle(st, P, sites, most)
         if extra > 0 and not (E.buildable(x, y, w, h) and (not P.campus or E.rect_free(st, x, y, w, h))) then break end
         local mark = P.campus and D.mark(st)
         d, why = attempt(st, s, P)
+        -- a site that only fails for want of longer undergrounds is still better than the next one
+        if not d and st.cfg.red_hops == "last" and why:find("^line") then
+          R.FAST_COST = 12; d, why = attempt(st, s, P); R.FAST_COST = nil
+        end
         if mark and not d then D.restore(st, mark) end
         if d or not why:find("^row") then break end
       end
@@ -1485,7 +1542,7 @@ function D.restore(st, m)
 end
 
 function D.plan(st)
-  R.FAST_COST = st.cfg.red_hops and 12 or nil
+  R.FAST_COST = (st.cfg.red_hops == true or st.cfg.red_hops == "always") and 12 or nil
   local spots = clusters()
   local P = base_plan(st.cfg)
   st.start_occ = {}
@@ -1513,7 +1570,11 @@ function D.campus(st)
   local sites = bus_sites(st, clusters(T.counter(st.occ)), P, {lx, ly, st.D.mall.x + 11, st.D.mall.y + 13})
   E.log{event = "design", bus = P.pre, lanes = shape_of(demand(st, P)), sites = #sites, labs = {lx, ly}}
   st.first_hub = st.hub
-  st.D2 = settle(st, P, sites, 12)
+  -- by the time it is built the labs have long done red undergrounds
+  R.FAST_COST = st.cfg.red_hops and 12 or nil
+  st.later = true
+  st.D2 = settle(st, P, sites, 16)
+  st.later = nil
   st.hub = st.first_hub
   return st.D2
 end

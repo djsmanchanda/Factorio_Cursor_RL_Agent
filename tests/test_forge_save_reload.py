@@ -23,7 +23,7 @@ def reports(d):
     return {r["tick"]: r for r in forge.rows(d) if r["event"] == "report"}
 
 
-def serve(name):
+def serve(name, cfg):
     """Build with Forge on a server, save at SAVE_AT, carry on to END. Returns the run directory."""
     d = forge.stage(name, ROOT / "forge/belt", ROOT / "saves/mod_playground.zip")
     (d / "saves").mkdir(exist_ok=True)
@@ -36,7 +36,7 @@ def serve(name):
         p = subprocess.Popen([str(forge.LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--start-server",
             str(d / "start.zip"), "--server-settings", str(d / "server.json"), "--bind", f"127.0.0.1:{port}"], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, cwd=d, text=True)
         try:
-            p.stdin.write("/forge " + json.dumps({"save_at": SAVE_AT, "speed": 1000, "campus": True, "space": True}) + "\n")
+            p.stdin.write("/forge " + json.dumps({"save_at": SAVE_AT, "speed": 1000, **cfg}) + "\n")
             p.stdin.flush()
             stop = time.time() + 150
             while time.time() < stop and p.poll() is None and max(reports(d), default=0) < END:
@@ -47,8 +47,9 @@ def serve(name):
     return d
 
 
-def test_reloaded_world_builds_on_exactly_like_one_never_reloaded(tmp_path):
-    d = serve("test-save-server")
+@pytest.mark.parametrize("name, cfg", [("all", {"campus": True, "space": True}), ("no-research", {"known": "none"})])
+def test_reloaded_world_builds_on_exactly_like_one_never_reloaded(tmp_path, name, cfg):
+    d = serve(f"test-save-server-{name}", cfg)
     log = (d / "stdout.txt").read_text()
     assert "Cannot serialise" not in log and "non-recoverable" not in log
     straight = reports(d)
@@ -56,7 +57,7 @@ def test_reloaded_world_builds_on_exactly_like_one_never_reloaded(tmp_path):
     kept = tmp_path / "mid.zip"
     kept.write_bytes((d / "saves/forge-mid.zip").read_bytes())
 
-    run = forge.run("test-save-resumed", {"max_ticks": END - SAVE_AT + 5}, mod_dir=ROOT / "forge/belt", save=kept)
+    run = forge.run(f"test-save-resumed-{name}", {"max_ticks": END - SAVE_AT + 5}, mod_dir=ROOT / "forge/belt", save=kept)
     assert "non-recoverable" not in (Path(run["dir"]) / "stdout.txt").read_text()
     resumed = reports(run["dir"])
     later = [t for t in resumed if SAVE_AT < t <= END]

@@ -21,6 +21,12 @@ function E.rollback(st, n)
   local j = st.journal
   for i = #j, n + 1, -1 do st[j[i][1]][j[i][2]] = j[i][3]; j[i] = nil end
 end
+-- What the logistic chests of the start hold of an item.
+function E.count(st, name)
+  local n = 0
+  for _, c in pairs(E.surface().find_entities_filtered{type = "logistic-container", force = "player"}) do n = n + c.get_inventory(defines.inventory.chest).get_item_count(name) end
+  return n
+end
 local dims = {}
 function E.size(name, dir)
   local d = dims[name]
@@ -286,7 +292,7 @@ local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["ass
 E.MW = MW
 function E.add(st, u)
   u.id = #st.units + 1
-  u.gives, u.chunk, u.lane = st.gives, st.chunk, st.lane_now
+  u.gives, u.chunk, u.lane, u.stage = st.gives, st.chunk, st.lane_now, st.stage
   u.bom = {}
   for _, e in pairs(u.ents) do
     local item = e.item or e.n
@@ -397,10 +403,11 @@ function E.place(st, u)
     return
   end
   if u.remove then
-    for _, e in pairs(u.remove) do
+    -- without a `drain` everything goes at once
+    if not u.drain then for _, e in pairs(u.remove) do
       local x = s.find_entity(e.n, {e.x, e.y})
       if x then x.order_deconstruction(E.force()) end
-    end
+    end end
     u.placed = game.tick; st.active[#st.active + 1] = u.id
     return
   end
@@ -414,6 +421,36 @@ function E.place(st, u)
   st.active[#st.active + 1] = u.id
 end
 
+-- Empty stacks in the storage chests: robots with nowhere to put their load hover with it for ever.
+function E.room()
+  local free, n = 0, 0
+  for _, c in pairs(E.surface().find_entities_filtered{name = "storage-chest", force = "player"}) do n = n + 1; free = free + c.get_inventory(defines.inventory.chest).count_empty_stacks() end
+  return free, n
+end
+-- Slow robots carry off one or two items a trip, and the start has a single storage chest. Whatever still lies in a cell when it goes
+-- keeps them busy for ages, and ore stays in that chest for good. So the drills go first; the chest takes all it can, which lets the furnaces
+-- smelt what they hold; then they go; the chest follows when the mall has drunk it nearly empty. Only when a mine waits for the ground (`urgent`)
+-- do robots carry the rest away, and only when storage has room for it.
+local function take_down(stand, age, drain, urgent)
+  local f, hot, left = E.force(), 0, 0
+  for _, x in ipairs(stand) do
+    if x.type == "mining-drill" and not x.to_be_deconstructed() then x.order_deconstruction(f) end
+    if x.type == "logistic-container" then x.get_inventory(defines.inventory.chest).set_bar() end
+    if x.type == "furnace" and not x.to_be_deconstructed() then
+      if age > 600 and x.get_inventory(defines.inventory.crafter_input).is_empty() and x.get_output_inventory().is_empty() and not x.is_crafting() or age > 4 * drain then x.order_deconstruction(f) else hot = hot + 1 end
+    end
+  end
+  for _, x in ipairs(stand) do
+    if x.type == "inserter" and hot == 0 and not x.to_be_deconstructed() then x.order_deconstruction(f) end
+    if x.type == "logistic-container" and hot == 0 and not x.to_be_deconstructed() then
+      local inv = x.get_inventory(defines.inventory.chest)
+      local q = inv.get_item_count()
+      if q <= 50 or age > 2 * drain and (q <= 200 or urgent) and E.room() > #inv - inv.count_empty_stacks() + 12 then x.order_deconstruction(f) end
+    end
+    if x.type ~= "electric-pole" then left = left + 1 end
+  end
+  for _, x in ipairs(stand) do if left == 0 and not x.to_be_deconstructed() then x.order_deconstruction(f) end end
+end
 function E.track(st, finish)
   local s = E.surface()
   local keep = {}
@@ -422,7 +459,12 @@ function E.track(st, finish)
     local u = st.units[id]
     local open = 0
     if u.remove then
-      for _, e in pairs(u.remove) do if s.find_entity(e.n, {e.x, e.y}) then open = open + 1 end end
+      local stand = {}
+      for _, e in pairs(u.remove) do
+        local x = s.find_entity(e.n, {e.x, e.y})
+        if x then open = open + 1; stand[#stand + 1] = x end
+      end
+      if u.drain then take_down(stand, game.tick - u.placed, u.drain, u.urgent and game.tick - u.urgent > u.drain) end
     end
     for _, e in pairs(u.ents) do
       if not (e.e and e.e.valid) then
@@ -436,7 +478,8 @@ function E.track(st, finish)
             goto next
           end
           -- a blueprint placed before its roboport had power can stay unnoticed: put it down again
-          if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 then
+          -- (only while robots are free: a slow one is on its way for minutes, and would carry its load back)
+          if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 and not st.robots_out then
             for _, g in pairs(s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6}) do g.destroy() end
           end
           if (game.tick - u.placed) % 1200 < st.cfg.plan_every and game.tick > u.placed + 600

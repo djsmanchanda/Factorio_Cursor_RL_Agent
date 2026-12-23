@@ -116,10 +116,25 @@ local function remaining(c)
   return w
 end
 
+-- How much longer deliveries take than in a factory whose robots have been improved: 1 with the usual bonuses, 6 without any.
+function M.slow()
+  local f = game.forces.player
+  return max(1, 3 / (1 + f.worker_robots_speed_modifier)) * max(1, 2 / (1 + f.worker_robots_storage_bonus))
+end
+-- How long robots need to carry a batch in: a silo takes 2,500 parts. Counts on fifteen robots and half a minute a trip at base speed.
+local function haul(job)
+  if not job.haul then
+    local f, parts = game.forces.player, 0
+    for _, a in pairs(job.i) do parts = parts + a * job.n end
+    job.haul = parts / (1 + f.worker_robots_storage_bonus) / 15 * 1800 / (1 + f.worker_robots_speed_modifier)
+  end
+  return job.haul
+end
 function M.refresh(st)
   local tick = game.tick
   st.pending, st.wip, st.rate = {}, {}, {}
   st.pass = (st.pass or 0) + 1
+  local patience = st.cfg.stuck_ticks * M.slow()
   for id, p in pairs(st.pairs) do if p.req then
     local busy = p[1] and p[1].job or p[2] and p[2].job
     if not busy and p.sig == "" and not p.fixed and not p.labs then goto continue end
@@ -141,7 +156,7 @@ function M.refresh(st)
           c.job = nil
           st.made[job.item] = (st.made[job.item] or 0) + job.n * job.y
           if c.next then start(c, c.next); c.next = nil end
-        elseif tick - job.t > st.cfg.stuck_ticks then
+        elseif tick - job.t > max(patience, 1.5 * haul(job)) then
           st.stuck[job.item] = (st.stuck[job.item] or 0) + 1
           c.job, c.next = nil, nil
         end
@@ -202,6 +217,8 @@ end
 -- needs: ordered list of {item, count}. stock: free items after unit reservations.
 function M.plan(st, needs, stock)
   local rec = M.recipes(st)
+  local batch = st.cfg.batch_seconds * M.slow()   -- a batch must outlast the trip that brings the next one
+  local load = st.cfg.batch_load * (1 + game.forces.player.worker_robots_storage_bonus)
   local avail, wip = {}, {}
   for k, v in pairs(stock) do avail[k] = v end
   for k, v in pairs(st.wip) do wip[k] = v end
@@ -212,7 +229,7 @@ function M.plan(st, needs, stock)
     if c and not c.next then
       local j = c.job
       if not j then idle[#idle + 1] = c
-      elseif (j.n - j.seen) * c.t / c.speed < 8 then late[#late + 1] = c end
+      elseif (j.n - j.seen) * c.t / c.speed < 0.8 * batch then late[#late + 1] = c end
     end
   end end
   st.idle = #idle
@@ -267,7 +284,10 @@ function M.plan(st, needs, stock)
         local pick
         for i, c in ipairs(idle) do if c.recipe == d.item then pick = i; break end end
         local c = table.remove(idle, pick or #idle)
-        k = min(k, max(1, ceil(st.cfg.batch_seconds * c.speed / d.r.t)))
+        -- long recipes run for a while on one delivery; quick ones would ask for a hundred plates, carried one by one
+        local parts = 0
+        for _, amt in pairs(d.r.i) do parts = parts + amt end
+        k = min(k, max(1, min(ceil(batch * c.speed / d.r.t), max(ceil(st.cfg.batch_seconds * c.speed / d.r.t), ceil(load / parts)))))
         local job = {item = d.item, n = k, i = d.r.i, y = d.r.y}
         c.t = d.r.t
         if c.job then c.next = job else start(c, job) end
