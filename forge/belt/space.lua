@@ -5,6 +5,7 @@
 local frame = require("frame")
 local E = require("engine")
 local B = require("blocks")
+local K = require("tech")
 local S = {}
 local N, EA, SO, W = 0, 4, 8, 12
 
@@ -163,7 +164,15 @@ function S.tick(st)
   local f = E.force()
   if o.step == "cargo" then
     if not (st.silo and st.silo.valid) then return end
-    for _, id in ipairs(st.queue) do if st.units[id].kind == "cargo" then return end end
+    -- crushers and collectors can only be made once a platform exists: those pieces follow with later rockets
+    for _, id in ipairs(st.queue) do
+      local u = st.units[id]
+      if u.kind == "cargo" then
+        local later = false
+        for n in pairs(u.bom) do later = later or K.locked(n) end
+        if not later then return end
+      end
+    end
     for _, id in ipairs(st.active) do if st.units[id].kind == "cargo" then return end end
     f.unlock_space_platforms()
     o.p = f.create_space_platform{name = "Forge", planet = storage.world or "nauvis", starter_pack = "space-platform-starter-pack"}

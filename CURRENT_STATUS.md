@@ -2465,3 +2465,10 @@ With `campus` and `space` the factory builds a rocket, a platform that crushes a
 finished a technology on all six packs at 1,284,798 to 1,752,121. Cohorts cut the starting chest to 15 roboports, 26 furnaces and a handful
 of cheap parts (`kit = "small"`); it reached MP4 in all ten layouts tried, 519,450 to 583,080. `bots` and `solar` add robots and solar fields when
 work or power runs short. Evidence: docs/overhaul/evidence/belt_runs_20261223.json. 15 focused tests passed. Lifecycle: new Forge worlds only.
+
+## 2026-12-23 14:58 IST — Forge belt factory: starts with less research, down to none
+`known` forgets every technology beyond a level with its bonuses. The build queue names what to study, four robot-fed labs earn the first
+technologies, and the order opens science colour by colour. From nothing the final code reached MP4 in all three layouts tried (2,168,940 to
+2,607,060) and white science at 3,767,700; from blue MP4 at 1,201,860. The normal start stays at 419,760. The small chest works down to blue.
+Evidence: docs/overhaul/evidence/belt_less_research_20261223.json. 18 focused tests passed; fast gate failed only on its case budget
+(952/940, over before this change). Opt-in: `known`. Lifecycle: new Forge worlds only.

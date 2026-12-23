@@ -8,11 +8,25 @@ M.defaults = {
   -- research in this order, each as soon as its packs are made; the last one fills the time and repeats
   goals = {"mining-productivity-3", "mining-productivity-3"},
   forget = {},                             -- test aid: technologies to research again
+  -- What is researched at the start: nil keeps the save's state. Otherwise every technology that costs a pack beyond the level is forgotten
+  -- together with its bonus: "yellow", "purple", "blue", "green" (each with the packs before it), "red" or "none". The build then says what to study.
+  known = nil, known_also = {},            -- `known_also`: exceptions that stay known
+  -- `quick` counts as part of the build: robots set its pace. `extras` are studied when nothing the build waits for and no goal can be.
+  quick = {"worker-robots-speed-1", "worker-robots-speed-2", "worker-robots-storage-1"},
+  extras = {"research-speed-1", "research-speed-2", "research-speed-3", "mining-productivity-1", "research-speed-4", "mining-productivity-2", "speed-module", "logistics-2", "worker-robots-storage-2",
+    "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4"},
+  -- what changes when robots have yet to be improved: they place about one belt a second, and cannot carry off what a second iron cluster piles
+  -- up. Machines wait for deliveries most of the time, so power is planned for a smaller share of what they could draw.
+  slow = {rate = 0.65, open_mall = 8, parts_rate = {belt = 1.5, inserter = 0.75}, boot = {1, 1, 1}, duty = 0.35, power_margin = 2.0},
+  ahead = 1,                               -- steps of the order robots may build beyond the first piece that waits for the labs
+  lab_speed = 1.4,                         -- lab rows are drawn for at least this bonus: it comes with the first extras
   rate = 0.7,                              -- packs of each colour per second the factory is drawn for
   machine = "assembling-machine-2", mall_machine = "assembling-machine-2",
   row_cells = 18,                          -- longest assembly row
   lanes = 19,                              -- widest bus, in lanes
   spine = 165,                             -- clear length the bus must find
+  mall_at = 1 / 3,                         -- where the mall stands between the start (0) and the bus (1)
+  feed = nil,                              -- plates reach the mall by belt instead of from the smelter's chest; nil: only when robots are slow
   lane_cap = 14.2, fan = 3,                -- items a second on one supply lane, and how many zones one lane may feed
   -- smoothed allowance for the mall, items a second: mostly precursors, nothing for science
   mall = {["iron-plate"] = 3, ["copper-plate"] = 1, ["steel-plate"] = 1, ["stone-brick"] = 0.5, stone = 0.2, ["iron-gear-wheel"] = 1, ["electronic-circuit"] = 1, ["advanced-circuit"] = 0.5, ["electric-furnace"] = 0.12, ["plastic-bar"] = 0.2},
@@ -23,6 +37,8 @@ M.defaults = {
   parts = {belt = 1, inserter = 1}, parts_rate = {belt = 3, inserter = 1.5},  -- machines and output of the construction-part areas
   open_mall = 10,                          -- mall machines that stand before the first belt line
   boot = {2, 1, 2},                        -- robot-fed opening: iron crosses, copper crosses, steel cells
+  crew = 14,                               -- pieces open at once while slow robots are all out
+  drain = 7200,                            -- how long the mall may drink from the chest of a robot-fed cell before robots carry the rest away
   depots = true, depot_from = 60, depot_ahead = 40,  -- buffer chests beside roboports farther than this from the mall, stocked for the pieces in line
   tap_slots = 3,                           -- the first closed slot of a tap's chest: a product may fill the two before it
   -- the mall starts a piece only when everything for it lies ready, so a chest must hold the largest order: a silo takes 200 of each
@@ -44,6 +60,20 @@ M.defaults = {
       {"more", "iron-plate", 4.8}, {"tap", "stone-brick", 0.5}, {"retire", "iron-plate"}, {"mall", 10, 15}, {"tap", "iron-gear-wheel"}, {"zone", "belt"}, {"more", "steel-plate", 0.25},
       {"tap", "plastic-bar"}, {"tap", "electronic-circuit", 1}, {"tap", "advanced-circuit", 0.5}, {"more", "steel-plate", 1.5}, {"mall", 16, 21}, {"mall", 22, 29},
       {"more", "iron-plate", 4}, {"tap", "stone"}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25},
+    },
+    -- `climb` is for starts that have yet to learn how furnaces, roboports and logistic chests are made: science comes colour by colour, so that the
+    -- labs earn what the next step needs, and every kind of smelter gets its first four furnaces before any of them gets more.
+    climb = {
+      {"tap", "iron-plate", 2.4}, {"retire", "iron-plate"}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "iron-gear-wheel", 0.5}, {"zone", "belt"}, {"tap", "electronic-circuit", 0.4}, {"science", 0.5, "rg"},
+      {"tap", "steel-plate", 0.25}, {"retire", "steel-plate"}, {"tap", "stone-brick", 0.3}, {"tap", "plastic-bar", 0.2}, {"tap", "advanced-circuit", 0.2},
+      {"science", 0.5, "b"}, {"more", "iron-plate", 2.4}, {"mall", 8, 13}, {"science", 0.5, "rg"}, {"more", "steel-plate", 0.75}, {"more", "iron-plate", 4.8}, {"mall", 14, 21},
+      {"science", 0.5, "p"}, {"science", 0.5, "b"}, {"science", 0.5, "p"}, {"mall", 22, 29}, {"tap", "stone"},
+    },
+    -- `steady` knows all of that but has slow robots: belts are two thirds of all pieces, so the area that makes them comes early.
+    steady = {
+      {"tap", "iron-plate", 2.4}, {"retire", "iron-plate"}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "steel-plate", 0.25}, {"retire", "steel-plate"}, {"tap", "iron-gear-wheel", 0.5}, {"zone", "belt"},
+      {"tap", "stone-brick", 0.3}, {"tap", "plastic-bar", 0.2}, {"tap", "electronic-circuit", 0.5}, {"tap", "advanced-circuit", 0.2}, {"more", "iron-plate", 2.4}, {"mall", 8, 13},
+      {"more", "steel-plate", 0.75}, {"science", 0.5}, {"more", "iron-plate", 4.8}, {"mall", 14, 21}, {"science", 0.5}, {"mall", 22, 29}, {"tap", "stone"},
     },
     lean = {
       {"tap", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "steel-plate", 0.25}, {"retire", "steel-plate"}, {"tap", "stone-brick", 0.3},
@@ -80,18 +110,19 @@ M.defaults = {
       ["electric-mining-drill"] = 5, ["electric-furnace"] = 26, ["assembling-machine-1"] = 2},
   },
   -- mall planning
-  batch_seconds = 10, stuck_ticks = 2400, buffer_seconds = 40,
+  batch_seconds = 10, stuck_ticks = 2400, buffer_seconds = 40,  -- both of the first two stretch while robots are slow
+  batch_load = 16,                         -- but no batch of a quick recipe asks for more robot trips than this
   min_batch = {["iron-gear-wheel"] = 5, ["copper-cable"] = 6, ["electronic-circuit"] = 5, pipe = 10, ["iron-stick"] = 10, ["advanced-circuit"] = 2, ["transport-belt"] = 10},
   tap_rate = 3,                            -- items per second a tap is trusted for before the mall makes its own
   cap = {}, defer = {}, packs = {},
 }
 function M.load(arg)
-  local cfg = {}
+  local cfg = {given = {}}
   for k, v in pairs(M.defaults) do cfg[k] = v end
   if arg and arg ~= "" then
     local over = helpers.json_to_table(arg)
     if type(over) ~= "table" then error("forge: configuration is not a JSON object") end
-    for k, v in pairs(over) do cfg[k] = v end
+    for k, v in pairs(over) do cfg[k] = v; cfg.given[k] = true end
   end
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg

@@ -51,6 +51,8 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [grow.lua](grow.lua) | upgrades |
 | [space.lua](space.lua) | rocket cargo and the platform |
 | [fleet.lua](fleet.lua) | more robots, solar farms |
+| [tech.lua](tech.lua) | what is known at the start and what to study next |
+| [pilot.lua](pilot.lua) | the first, robot-fed labs |
 
 ## How it is built
 
@@ -121,12 +123,60 @@ all of three layouts.
 | Inserter | 30 | 8 | 12 |
 | Drill / assembler | 5 / 6 | 4 / 1 | 5 / 2 |
 
-`least` has no slack: it reached MP4 in 3 of 8 layouts. `small` is the one to use. It reached MP4 in all ten layouts tried, between 519,450 and 583,080, against 432,570 with the full chest, and went on
+`least` has no slack: it reached MP4 in 3 of 8 layouts. `small` is the one to use. It reached MP4 in all ten layouts tried, between 518,610 and 583,080, against 419,760 with the full chest, and went on
 to white science and research on all six packs in both worlds that tried.
 
 ```bash
 /forge {"speed": 10, "kit": "small"}
 ```
+
+## Starting with less research
+
+The save has 253 technologies done. `known` forgets everything that costs a pack beyond a level, with its bonuses:
+
+| `known` | Technologies left | Robot speed | Items a trip | Lab speed | Drill output |
+|---|---|---|---|---|---|
+| nil (the save) | 253 | +370% | 4 | +250% | +30% |
+| `"yellow"` | 174 | +240% | 4 | +250% | +30% |
+| `"purple"` | 148 | +75% | 3 | +190% | +30% |
+| `"blue"` | 133 | +75% | 2 | +140% | +20% |
+| `"green"` | 80 | +0% | 1 | +50% | +10% |
+| `"red"` | 19 | +0% | 1 | +0% | +0% |
+| `"none"` | 0 | +0% | 1 | +0% | +0% |
+
+```bash
+/forge {"speed": 10, "known": "none"}
+```
+
+**What to study** comes from the build itself ([tech.lua](tech.lua)). The first pieces in line that nobody can make yet name the technologies, prerequisites
+first; of the first six that can start, the cheapest wins. Then come the goals, then whatever makes work quicker. A machine may stand with a
+recipe that is still locked: it starts by itself once the labs are done.
+
+**The first labs** ([pilot.lua](pilot.lua)) are four labs round one requester chest. The mall makes red and green packs for them, and they study only what
+belt-fed science needs: automation, logistics, drills, fast inserters, steel, `automation-2` and the pole technology. They are taken down when the belts deliver.
+
+**Two build orders** take over when robots are slow. `climb` is for starts that cannot make furnaces, roboports and logistic chests yet (green and
+below): science opens colour by colour, and every kind of smelter gets its first four furnaces before any gets more. `steady` is for
+purple and blue. A short chest uses `lean`.
+
+What the chest's contents have to cover until the labs catch up:
+
+- 50 furnaces until `advanced-material-processing-2` (blue packs)
+- 14 provider chests until `construction-robotics` (blue packs) and advanced circuits
+- requester chests until `logistic-system`, which takes white packs: the mall stays at the size the chest allows, and grows after that
+
+The `small` chest is enough from purple and blue. Below that its 26 furnaces run out before blue science.
+
+**Slow robots changed more than the missing recipes.** Without bonuses a robot carries one item at 3 tiles a second, and habits that cost nothing before
+stop the factory:
+
+- Plates reach the mall by belt (`feed`): the branch at each smelter runs on to a dock beside the mall.
+- Mall batches and their patience grow with the trip time.
+- At most 14 pieces are open while every robot is out (`crew`).
+- A blueprint is only put down again while robots are free. A slow robot would lose its target on the way and carry its load back.
+- The robot-fed cells go in steps: drills, furnaces once they are empty, the chest once the mall has drunk it. Fifty robots hauling two
+  thousand plates one by one take longer than building the first science row, and with a full storage chest they hover for ever.
+- A mine never starts on ground where such a cell still stands.
 
 ## More robots and solar power
 
@@ -143,7 +193,8 @@ Start save, 2.1.28. Runs are in [belt_runs_20261223.json](../../docs/overhaul/ev
 
 | | Tick |
 |---|---|
-| MP4, rates 0.65 / 0.7 (default) / 0.6 | 423,810 / 432,570 / 453,720 |
+| MP4 with the save's research, rate 0.7 (default) / 0.65 / 0.6 | 419,760 / 452,280 / 467,730 |
+| Research on all six packs with the save's research, second bus from first science | 1,200,695 |
 | MP4 before upgrades existed (rate 1.0) | 496,950 |
 | MP4, robot-fed version | 672,750 |
 | First research on military and utility packs finished, second bus from MP4 | 815,118 / 884,476 / 892,062 |
@@ -157,6 +208,24 @@ The first design for 1 pack a second is no longer the default. Drawn for 0.7 it 
 place take it from 0.75 to 0.93 packs a second by tick 882,600.
 
 Building takes most of the time. The mall and the fifty construction robots set that pace, not ore.
+
+With less research at the start, full starting chest unless noted. Runs are in
+[belt_less_research_20261223.json](../../docs/overhaul/evidence/belt_less_research_20261223.json).
+
+| Known at the start | Belt-fed labs run | MP4 | White packs land | A technology on all six packs |
+|---|---|---|---|---|
+| yellow and below | 330,240 | 541,740 | | |
+| purple and below | 599,730 | 807,060 | | |
+| purple and below, `small` chest | 628,740 | 1,025,460 | | |
+| blue and below | 831,210 | 1,201,860 | 2,620,320 | 2,831,422 |
+| blue and below, `small` chest | 644,070 | 1,167,780 | | |
+| green and below | 795,300 | 1,764,090 | 3,176,280 | 3,404,494 |
+| red only | | 2,156,190 | | |
+| nothing | | 2,168,940 | 3,767,700 | 4,403,587 |
+| nothing, second bus from first science, more robots | | 2,910,150 | 3,318,720 | 4,011,764 |
+
+MP4 is from runs that stop there; the last two columns are from runs that go on to space, one line of code earlier. From nothing, the other layouts reach MP4 at 2,232,840 (rate 0.7), 2,607,060 (0.6) and 3,109,020 (0.5, an earlier version of the code). Red and nothing
+run their first labs from robots at 64,260 and 25,140.
 
 Not done yet: maps other than the start save.
 
@@ -173,8 +242,9 @@ which takes about four minutes.
 | Test | Proves |
 |---|---|
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
-| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically |
+| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically, with all research and with none |
 | `tests/test_forge_space.py` | the platform builds itself from cargo and lands science |
+| `tests/test_forge_tech.py` | a start without research earns its first technologies, and a normal start keeps its own |
 
 Whatever goes into `storage` must be plain data: frames keep their methods in a registered metatable for that reason.
 
@@ -187,4 +257,7 @@ Things the game does that cost a run each:
   for ever.
 - A pipe ordered twice stands, but joins nothing.
 - A silo launches only full rockets by itself. The last few inserters for a platform never leave unless the request says how few are enough.
+- Robots with nowhere to put their load hover with it for ever. The start has one storage chest; ore that lands in it never leaves again.
+- A lab needs all its packs at once. With exactly as many as a technology takes, the last red one can lie in one lab and the last green one in another.
+- Crushers and asteroid collectors can only be made once a platform exists, so the first rocket carries nothing but the platform.
 - All steam engines share the load evenly. Fuel that must be burned needs a block large enough to burn it when the factory is quiet.

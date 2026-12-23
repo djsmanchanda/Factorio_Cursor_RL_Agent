@@ -12,14 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "Github_Desktop/Factorio_Cursor_RL_Agent/data/forge-lab"))
 
 
-def work(name, ticks, workers, mod):
+def work(name, ticks, workers, mod, deadline):
     """Runs on the machine that simulates."""
     sys.path.insert(0, str(ROOT / "forge"))
     import forge
     arms = json.loads((ROOT / "arms.json").read_text())
     out, path = {}, forge.LAB / "cohorts" / f"{name}.json"
     path.parent.mkdir(exist_ok=True)
-    for r in forge.sweep({f"{name}-{k}": {"max_ticks": ticks, **v} for k, v in arms.items()}, workers, mod_dir=ROOT / "forge" / mod, timeout=3600):
+    for r in forge.sweep({f"{name}-{k}": {"max_ticks": ticks, **v} for k, v in arms.items()}, workers, mod_dir=ROOT / "forge" / mod, timeout=deadline - 60):
         reports = [x for x in r["rows"] if x["event"] == "report"]
         last = reports[-1] if reports else {}
         out[r["name"]] = {"cfg": arms[r["name"][len(name) + 1:]], "code": r["code"], "wall": r["wall"], "milestones": forge.milestones(r), "end": last.get("tick"),
@@ -41,7 +41,7 @@ def launch(a):
     subprocess.run(["rsync", "-a", a.arms, f"{to}{code}/arms.json"], check=True)
     base = "$HOME/forge-lab" if a.host else str(LAB)
     r = sh(a.host, f'systemd-run --user --unit forge-{a.name} --collect -p RuntimeMaxSec={a.deadline} --setenv=FORGE_LAB="{base}" '
-                   f'/usr/bin/env python3 "{base}/code/{a.name}/forge/cohort.py" {a.name} - --work --ticks {a.ticks} --workers {a.workers} --mod {a.mod}')
+                   f'/usr/bin/env python3 "{base}/code/{a.name}/forge/cohort.py" {a.name} - --work --ticks {a.ticks} --workers {a.workers} --mod {a.mod} --deadline {a.deadline}')
     if r.returncode:
         sys.exit(r.stderr)
 
@@ -70,7 +70,7 @@ if __name__ == "__main__":
     ap.add_argument("--wait", action="store_true", help="follow a cohort already launched"); ap.add_argument("--work", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.work:
-        work(a.name, a.ticks, a.workers, a.mod)
+        work(a.name, a.ticks, a.workers, a.mod, a.deadline)
     else:
         if not a.wait:
             launch(a)
