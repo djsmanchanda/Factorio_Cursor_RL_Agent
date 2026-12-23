@@ -34,7 +34,7 @@ class Search:
             self.n += 1
             name = f"{self.a.name}-{self.n:02d}"
             ticks = int(max(self.limit.values())) if self.limit else 420000
-            arms = {f"w{i:02d}": {"kit": k, **l, "stop_at": self.a.goal, "upgrade": False, **self.a.cfg, "max_ticks": int(self.limit.get(json.dumps(l), 420000))} for i, (k, l) in enumerate(new)}
+            arms = {f"w{i:02d}": {"start": "base", "kit": k, **l, "stop_at": self.a.goal, "upgrade": False, **self.a.cfg, "max_ticks": int(self.limit.get(json.dumps(l), 420000))} for i, (k, l) in enumerate(new)}
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
                 json.dump(arms, f)
             cmd = [sys.executable, str(ROOT / "forge/cohort.py"), name, f.name, "--ticks", str(ticks), "--workers", str(self.a.workers)]

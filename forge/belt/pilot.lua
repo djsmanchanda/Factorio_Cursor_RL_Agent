@@ -19,6 +19,41 @@ local function block(F)
     F:ent("lab", 3, 0, N, 3, 3, {pilot = "lab"}), F:ent("inserter", 4, 3, SO), F:ent("lab", 3, 6, N, 3, 3, {pilot = "lab"}), F:ent("inserter", 4, 5, N)}
 end
 -- Ground is claimed with the mall; the labs are built as soon as somebody knows how.
+-- By hand: labs in fours round a small pole, filled from the engineer's pockets.
+local function hand_site(st, n)
+  local m, best = st.mall[1], nil
+  local w = 7 * ceil(n / 4)
+  for x = m.x - 45, m.x + 60 do for y = m.y - 45, m.y + 60 do
+    local v = abs(x + w / 2 - m.x - 9) + abs(y + 3 - m.y - 9)
+    if (not best or v < best.v) and E.buildable(x, y, w, 7) and E.rect_free(st, x - 1, y - 1, w + 2, 9) then best = {v = v, x = x, y = y} end
+  end end
+  if not best then E.log{event = "pilot", why = "no ground"}; return end
+  st.pilot = {ents = {}, labs = {}, wait = {}, x = best.x + w / 2, y = best.y + 3.5}
+  for k = 0, ceil(n / 4) - 1 do
+    local pole = {n = "small-electric-pole", x = best.x + 7 * k + 3.5, y = best.y + 3.5}
+    for i, d in ipairs{{1.5, 1.5}, {5.5, 1.5}, {1.5, 5.5}, {5.5, 5.5}} do
+      local ents = {{n = "lab", x = best.x + 7 * k + d[1], y = best.y + d[2], pilot = "lab"}}
+      if i == 1 then ents[2] = pole end
+      E.claim(st, ents)
+      for _, e in ipairs(ents) do st.pilot.ents[#st.pilot.ents + 1] = e end
+      st.pilot.wait[#st.pilot.wait + 1] = ents
+    end
+  end
+end
+-- `n` labs in all.
+function P.labs(st, n)
+  if not st.pilot then hand_site(st, st.cfg.scratch.labs) end
+  local p = st.pilot
+  if not p then return end
+  p.up = p.up or 0
+  while p.up < min(n, #p.wait) do
+    p.up = p.up + 1
+    local ents = p.wait[p.up]
+    if ents[2] then E.join(st, ents) end
+    for i = 3, #ents do p.ents[#p.ents + 1] = ents[i] end
+    E.add(st, {kind = "pilot", ents = ents})
+  end
+end
 function P.site(st)
   local m, best = st.mall[1], nil
   for _, q in ipairs(st.ports) do
@@ -39,7 +74,7 @@ function P.site(st)
   E.add(st, {kind = "pilot", ents = first, frame = best.k})
   for _, r in ipairs(rest) do E.add(st, {kind = "pilot", ents = r, frame = best.k}) end
 end
-function P.stands(st) return st.pilot and st.pilot.chest and st.pilot.chest.valid and not st.pilot.gone end
+function P.stands(st) return st.pilot and not st.pilot.gone and (st.pilot.chest and st.pilot.chest.valid or st.pilot.labs and #st.pilot.labs > 0) or false end
 -- Ask for the packs of the present technology. Returns what the mall should make, as one group. `ahead`: how many it may have in the works;
 -- a pack passes four machines, and with slow robots every step takes a minute.
 function P.tend(st, set_requests, ahead)
@@ -54,7 +89,10 @@ function P.tend(st, set_requests, ahead)
       for n in pairs(P.PACKS) do all = all and inv.get_item_count(n) > 0 end
       if all then
         p.gone = true
-        E.add(st, {kind = "clear", ents = {}, remove = p.ents, tag = "pilot"})
+        -- its poles stay: by now other parts of the grid hang from them
+        local gone = {}
+        for _, e in ipairs(p.ents) do if not E.WIRE[e.n] then gone[#gone + 1] = e end end
+        E.add(st, {kind = "clear", ents = {}, remove = gone, tag = "pilot"})
         E.log{event = "pilot", why = "belts deliver"}
         return
       end
@@ -69,13 +107,19 @@ function P.tend(st, set_requests, ahead)
       local have = 0
       for _, e in ipairs(p.ents) do if e.pilot == "lab" then local m = s.find_entity("lab", {e.x, e.y}); if m then have = have + m.get_inventory(defines.inventory.lab_input).get_item_count(g.name) end end end
       local lack = max(0, rest * g.amount - have)
-      if lack > 0 then
+      if st.hand then
+        -- shared out over the labs; what lies in the pockets and chests is counted by the mall
+        local each = min(12, ceil(rest * g.amount / #p.labs))
+        want[g.name] = each
+        if lack > 0 then group[#group + 1] = {g.name, min(lack, ahead)} end
+      elseif lack > 0 then
         want[g.name] = min(lack, 24)
         local chest = p.chest.get_inventory(defines.inventory.chest).get_item_count(g.name)
         if lack > chest then group[#group + 1] = {g.name, min(lack - chest, ahead)} end
       end
     end
   end
+  if st.hand then p.feed = want; return #group > 0 and group or nil end
   p.slots = p.slots or {}
   local sig = ""
   for n, q in pairs(want) do sig = sig .. n .. q .. ";" end

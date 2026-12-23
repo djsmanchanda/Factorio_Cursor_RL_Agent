@@ -1,0 +1,4985 @@
+{
+ "note": "Belt factory (forge/belt) playing a new game on 2.1.28: saves/mod_playground.zip with its test base cleared at tick 0, vanilla starting items, one engineer, no research. Ticks; 216,000 are an hour. engineer.stats.squeezed counts how often it was boxed in and stepped through. Milestone names are the packs' colours; space = white packs landed.",
+ "runs": {
+  "f3-default": {
+   "label": "final code, default settings",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.65,
+    "campus": true,
+    "campus_from": "research",
+    "space": true,
+    "goals": [
+     "mining-productivity-3",
+     "mining-productivity-3",
+     "physical-projectile-damage-6",
+     "landing-pad-unloading-bay",
+     "logistic-system",
+     "physical-projectile-damage-7",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 45930,
+    "red": 67770,
+    "green": 128250,
+    "steel": 152520,
+    "plastic": 589020,
+    "advanced": 599340,
+    "rolling": 600240,
+    "blue": 605220,
+    "purple": 719430,
+    "processing": 1192200,
+    "structure": 1235010,
+    "utility": 1241790,
+    "military": 1259070,
+    "mp4": 1570830,
+    "space": 1572960
+   },
+   "events": [
+    {
+     "event": "campus",
+     "units": 1799,
+     "tick": 770910
+    },
+    {
+     "event": "robots",
+     "name": "first",
+     "want": 20,
+     "tick": 1218600
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 10,
+     "waiting": 66,
+     "tick": 1251300
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 10,
+     "waiting": 66,
+     "tick": 1251360
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 20,
+     "waiting": 60,
+     "tick": 1258320
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 20,
+     "waiting": 61,
+     "tick": 1258380
+    },
+    {
+     "event": "orbit",
+     "step": "ordered",
+     "tick": 1413300
+    },
+    {
+     "event": "orbit",
+     "step": "hub",
+     "tiles": 163,
+     "tick": 1503240
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 30,
+     "waiting": 9,
+     "tick": 1506060
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 40,
+     "waiting": 7,
+     "tick": 1519620
+    },
+    {
+     "event": "orbit",
+     "step": "built",
+     "tick": 1563420
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 30,
+     "waiting": 24,
+     "tick": 1626480
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 40,
+     "waiting": 24,
+     "tick": 1629240
+    }
+   ],
+   "technologies": [
+    [
+     10816,
+     "steam-power",
+     1
+    ],
+    [
+     21988,
+     "electronics",
+     1
+    ],
+    [
+     32580,
+     "automation-science-pack",
+     1
+    ],
+    [
+     56310,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     61268,
+     "automation",
+     1
+    ],
+    [
+     70225,
+     "logistics",
+     1
+    ],
+    [
+     83849,
+     "steel-processing",
+     1
+    ],
+    [
+     95178,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     150492,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     156508,
+     "fast-inserter",
+     1
+    ],
+    [
+     158644,
+     "steel-axe",
+     1
+    ],
+    [
+     190055,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     447582,
+     "automation-2",
+     2
+    ],
+    [
+     471242,
+     "engine",
+     1
+    ],
+    [
+     479176,
+     "fluid-handling",
+     1
+    ],
+    [
+     496777,
+     "oil-gathering",
+     1
+    ],
+    [
+     507904,
+     "oil-processing",
+     1
+    ],
+    [
+     528186,
+     "logistics-2",
+     2
+    ],
+    [
+     540051,
+     "railway",
+     1
+    ],
+    [
+     564096,
+     "sulfur-processing",
+     1
+    ],
+    [
+     588953,
+     "plastics",
+     1
+    ],
+    [
+     598857,
+     "advanced-circuit",
+     1
+    ],
+    [
+     602413,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     612579,
+     "modules",
+     1
+    ],
+    [
+     616671,
+     "productivity-module",
+     1
+    ],
+    [
+     627788,
+     "bulk-inserter",
+     1
+    ],
+    [
+     643005,
+     "inserter-capacity-bonus-1",
+     1
+    ],
+    [
+     662976,
+     "inserter-capacity-bonus-2",
+     2
+    ],
+    [
+     704559,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     717744,
+     "production-science-pack",
+     1
+    ],
+    [
+     752935,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     822710,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     828452,
+     "advanced-oil-processing",
+     1
+    ],
+    [
+     832481,
+     "lubricant",
+     1
+    ],
+    [
+     836501,
+     "electric-engine",
+     1
+    ],
+    [
+     837406,
+     "military",
+     1
+    ],
+    [
+     838190,
+     "stone-wall",
+     1
+    ],
+    [
+     839432,
+     "military-2",
+     2
+    ],
+    [
+     841038,
+     "military-science-pack",
+     1
+    ],
+    [
+     845081,
+     "flammables",
+     1
+    ],
+    [
+     856024,
+     "battery",
+     1
+    ],
+    [
+     861812,
+     "robotics",
+     1
+    ],
+    [
+     869303,
+     "construction-robotics",
+     1
+    ],
+    [
+     887187,
+     "concrete",
+     1
+    ],
+    [
+     905067,
+     "solar-energy",
+     1
+    ],
+    [
+     922947,
+     "logistic-robotics",
+     1
+    ],
+    [
+     944289,
+     "processing-unit",
+     1
+    ],
+    [
+     976033,
+     "low-density-structure",
+     1
+    ],
+    [
+     983543,
+     "utility-science-pack",
+     1
+    ],
+    [
+     1015273,
+     "rocket-fuel",
+     1
+    ],
+    [
+     1154321,
+     "rocket-silo",
+     1
+    ],
+    [
+     1293341,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     1503237,
+     "space-platform",
+     1
+    ],
+    [
+     1563380,
+     "space-science-pack",
+     1
+    ],
+    [
+     1570823,
+     "mining-productivity-3",
+     5
+    ],
+    [
+     1578323,
+     "physical-projectile-damage-1",
+     1
+    ],
+    [
+     1592746,
+     "physical-projectile-damage-2",
+     2
+    ],
+    [
+     1596761,
+     "speed-module",
+     1
+    ],
+    [
+     1660208,
+     "physical-projectile-damage-3",
+     3
+    ],
+    [
+     1739924,
+     "physical-projectile-damage-4",
+     4
+    ],
+    [
+     1839393,
+     "physical-projectile-damage-5",
+     5
+    ],
+    [
+     1958689,
+     "physical-projectile-damage-6",
+     6
+    ],
+    [
+     2107594,
+     "landing-pad-unloading-bay",
+     1
+    ],
+    [
+     2157635,
+     "logistic-system",
+     1
+    ],
+    [
+     2356304,
+     "physical-projectile-damage-7",
+     8
+    ],
+    [
+     2361805,
+     "research-speed-1",
+     1
+    ],
+    [
+     2370621,
+     "research-speed-2",
+     2
+    ],
+    [
+     2372848,
+     "worker-robots-speed-1",
+     1
+    ],
+    [
+     2380013,
+     "worker-robots-storage-1",
+     1
+    ],
+    [
+     2383856,
+     "worker-robots-speed-2",
+     2
+    ],
+    [
+     2392641,
+     "research-speed-3",
+     3
+    ],
+    [
+     2406407,
+     "research-speed-4",
+     4
+    ],
+    [
+     2433852,
+     "automation-3",
+     3
+    ],
+    [
+     2453176,
+     "worker-robots-storage-2",
+     2
+    ],
+    [
+     2485709,
+     "research-speed-5",
+     5
+    ],
+    [
+     2508192,
+     "worker-robots-speed-3",
+     3
+    ],
+    [
+     2551586,
+     "worker-robots-speed-4",
+     4
+    ]
+   ],
+   "end": 2599200,
+   "pieces_left": 0,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 5,
+    "plant": 5,
+    "copper1-belt": 10,
+    "feed-belt": 6,
+    "steel1.3-belt": 8,
+    "copper3-belt": 12,
+    "circuit-belt": 15,
+    "green-belt": 10,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "iron1-belt": 8,
+    "iron1-mine": 8,
+    "steam-belt": 37,
+    "steam-mine": 28,
+    "water": 8,
+    "tap": 29,
+    "iron3-belt": 12,
+    "up-tier": 45,
+    "steel1.1-belt": 6,
+    "iron1-smelt": 6,
+    "copper1-mine": 12,
+    "crude": 18,
+    "advanced-belt": 22,
+    "steel1.1-mine": 10,
+    "road": 52,
+    "steel1.1-smelt": 15,
+    "steam": 42,
+    "stone-brick1-belt": 8,
+    "copper1-smelt": 10,
+    "stone-brick1-mine": 6,
+    "coal1-mine": 8,
+    "coal1-belt": 2,
+    "lane": 181,
+    "stone-brick1-smelt": 8,
+    "iron3-mine": 8,
+    "iron3-smelt": 10,
+    "gear": 6,
+    "gear-belt": 5,
+    "iron2-mine": 4,
+    "iron2-smelt": 4,
+    "iron2-belt": 8,
+    "belt": 2,
+    "copper2-mine": 10,
+    "belt-belt": 3,
+    "iron4-smelt": 10,
+    "iron4-belt": 15,
+    "iron4-mine": 8,
+    "copper2-smelt": 8,
+    "copper2-belt": 9,
+    "circuit": 20,
+    "oil-belt": 11,
+    "lab-belt": 37,
+    "steel1.5-belt": 7,
+    "blue-belt": 13,
+    "red-belt": 5,
+    "green": 6,
+    "steel1.5-smelt": 18,
+    "steel1.2-belt": 7,
+    "module-belt": 8,
+    "furnace-belt": 4,
+    "purple-belt": 10,
+    "red": 6,
+    "engine-belt": 7,
+    "lab": 52,
+    "rail-belt": 5,
+    "retire": 3,
+    "oil": 4,
+    "advanced": 28,
+    "jack": 12,
+    "clear": 1,
+    "plastic": 4,
+    "refinery": 9,
+    "sulfur": 8,
+    "engine": 10,
+    "blue": 22,
+    "steel1.5-mine": 4,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "steel1.3-smelt": 14,
+    "steel1.3-mine": 4,
+    "rail": 4,
+    "stone1-belt": 1,
+    "steel1.2-mine": 6,
+    "copper3-mine": 8,
+    "module": 10,
+    "purple": 14,
+    "copper3-smelt": 8,
+    "steel1.2-smelt": 14,
+    "c-utility-belt": 15,
+    "c-motor-belt": 5,
+    "c-battery-belt": 3,
+    "c-processing-belt": 5,
+    "c-fuel-belt": 2,
+    "cargo": 15,
+    "c-iron2-belt": 6,
+    "c-copper1-belt": 14,
+    "c-iron1-belt": 6,
+    "c-steel1.1-belt": 5,
+    "c-steel2.1-belt": 6,
+    "c-iron3-belt": 13,
+    "c-copper2-belt": 16,
+    "c-copper3-belt": 12,
+    "c-steel1.2-belt": 9,
+    "c-oil": 3,
+    "c-crude": 11,
+    "c-pipe": 5,
+    "c-acid-belt": 3,
+    "c-oil-belt": 4,
+    "c-sulfur": 6,
+    "c-circuit-belt": 19,
+    "c-structure-belt": 12,
+    "c-frame-belt": 6,
+    "c-coal1-belt": 5,
+    "c-stone-brick1-belt": 7,
+    "c-gear-belt": 2,
+    "c-grenade-belt": 4,
+    "c-military-belt": 16,
+    "pad-belt": 2,
+    "c-concrete-pipe": 4,
+    "c-jack": 12,
+    "c-steel1.1-mine": 8,
+    "c-iron1-mine": 4,
+    "c-steel1.1-smelt": 17,
+    "c-iron1-smelt": 2,
+    "c-engine-belt": 3,
+    "c-advanced-belt": 5,
+    "c-concrete-belt": 2,
+    "c-iron2-mine": 4,
+    "c-iron-ore1-belt": 6,
+    "c-iron2-smelt": 2,
+    "c-fuel": 6,
+    "c-rocketfuel-belt": 2,
+    "c-silo-belt": 4,
+    "c-acid": 4,
+    "c-iron3-smelt": 10,
+    "c-copper1-smelt": 10,
+    "c-copper2-smelt": 12,
+    "c-ammo-belt": 4,
+    "c-copper1-mine": 8,
+    "c-iron3-mine": 13,
+    "c-steel2.1-mine": 2,
+    "lab-chain": 1,
+    "c-refinery": 7,
+    "c-copper2-mine": 8,
+    "c-gear": 2,
+    "c-engine": 4,
+    "c-steel2.1-smelt": 4,
+    "c-circuit": 26,
+    "c-plastic": 3,
+    "c-frame": 8,
+    "burn": 16,
+    "c-coal1-mine": 4,
+    "c-battery": 4,
+    "c-processing": 14,
+    "c-grenade": 4,
+    "c-motor": 8,
+    "c-iron-ore1-mine": 4,
+    "c-rocketfuel": 6,
+    "c-structure": 20,
+    "c-advanced": 8,
+    "c-stone-brick1-mine": 4,
+    "c-copper3-mine": 6,
+    "c-utility": 6,
+    "c-stone-brick1-smelt": 4,
+    "c-concrete": 4,
+    "c-ammo": 2,
+    "c-copper3-smelt": 6,
+    "c-steel1.2-smelt": 16,
+    "c-steel1.2-mine": 8,
+    "c-military": 2,
+    "c-silo": 2,
+    "pad": 2,
+    "port": 53,
+    "robots": 9,
+    "up-speed": 7,
+    "up-belts": 23
+   },
+   "made": {
+    "iron-gear-wheel": 88493,
+    "iron-plate": 1231846,
+    "copper-plate": 665863,
+    "steel-plate": 122973,
+    "stone-brick": 60460,
+    "coal": 471461,
+    "plastic-bar": 149838,
+    "electronic-circuit": 256358,
+    "advanced-circuit": 60432,
+    "automation-science-pack": 18592,
+    "logistic-science-pack": 18032,
+    "chemical-science-pack": 13656,
+    "production-science-pack": 6024,
+    "military-science-pack": 4232,
+    "utility-science-pack": 3213,
+    "processing-unit": 3957,
+    "low-density-structure": 5156,
+    "flying-robot-frame": 1732,
+    "battery": 3894,
+    "electric-engine-unit": 2852,
+    "solid-fuel": 40386,
+    "space-science-pack": 4635
+   },
+   "engineer": {
+    "stats": {
+     "walked": 237739.64999376642,
+     "built": 22772,
+     "mined": 283,
+     "squeezed": 62
+    },
+    "ticks_by_task": {
+     "idle": 876350,
+     "walk build": 667630,
+     "dig coal": 18110,
+     "(crafting)": 472050,
+     "walk fuel": 224600,
+     "dig rock": 11520,
+     "work build": 48110,
+     "work fuel": 15990,
+     "walk fetch": 597560,
+     "work dig coal": 60,
+     "dig tree": 19040,
+     "walk bunker": 25140,
+     "work fetch": 29060,
+     "walk labs": 11380,
+     "work labs": 70,
+     "walk mall": 41180,
+     "work mall": 9010,
+     "work bunker": 60,
+     "walk smithy": 70,
+     "walk unload": 1730,
+     "work unload": 250,
+     "walk ship": 1690,
+     "work idle": 590
+    }
+   },
+   "robots": [
+    52,
+    60
+   ],
+   "supply_mw": 205.2
+  },
+  "f3-rate7": {
+   "label": "final code, rate 0.7, first bus only",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.7,
+    "campus": false,
+    "campus_from": "research",
+    "space": false,
+    "goals": [
+     "mining-productivity-3",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 42210,
+    "red": 62160,
+    "green": 123330,
+    "steel": 151950,
+    "plastic": 577320,
+    "advanced": 588000,
+    "rolling": 588870,
+    "blue": 594120,
+    "purple": 709710,
+    "mp4": 1202670
+   },
+   "events": [
+    {
+     "event": "dropped",
+     "item": "iron-ore",
+     "n": 660,
+     "tick": 436620
+    },
+    {
+     "event": "dropped",
+     "item": "stone",
+     "n": 672,
+     "tick": 436620
+    },
+    {
+     "event": "dropped",
+     "item": "coal",
+     "n": 2,
+     "tick": 436620
+    }
+   ],
+   "technologies": [
+    [
+     11032,
+     "steam-power",
+     1
+    ],
+    [
+     22684,
+     "electronics",
+     1
+    ],
+    [
+     30420,
+     "automation-science-pack",
+     1
+    ],
+    [
+     53186,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     57404,
+     "automation",
+     1
+    ],
+    [
+     67144,
+     "logistics",
+     1
+    ],
+    [
+     79723,
+     "steel-processing",
+     1
+    ],
+    [
+     95878,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     149385,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     153905,
+     "fast-inserter",
+     1
+    ],
+    [
+     157804,
+     "steel-axe",
+     1
+    ],
+    [
+     194258,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     429404,
+     "automation-2",
+     2
+    ],
+    [
+     463384,
+     "engine",
+     1
+    ],
+    [
+     472907,
+     "fluid-handling",
+     1
+    ],
+    [
+     491573,
+     "oil-gathering",
+     1
+    ],
+    [
+     494524,
+     "oil-processing",
+     1
+    ],
+    [
+     523545,
+     "logistics-2",
+     2
+    ],
+    [
+     535654,
+     "railway",
+     1
+    ],
+    [
+     559623,
+     "sulfur-processing",
+     1
+    ],
+    [
+     577256,
+     "plastics",
+     1
+    ],
+    [
+     587509,
+     "advanced-circuit",
+     1
+    ],
+    [
+     591309,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     601598,
+     "modules",
+     1
+    ],
+    [
+     605970,
+     "productivity-module",
+     1
+    ],
+    [
+     617580,
+     "bulk-inserter",
+     1
+    ],
+    [
+     632729,
+     "inserter-capacity-bonus-1",
+     1
+    ],
+    [
+     651920,
+     "inserter-capacity-bonus-2",
+     2
+    ],
+    [
+     695303,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     708022,
+     "production-science-pack",
+     1
+    ],
+    [
+     743215,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     812990,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     991548,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     995561,
+     "speed-module",
+     1
+    ],
+    [
+     1202662,
+     "mining-productivity-3",
+     5
+    ]
+   ],
+   "end": 1202670,
+   "pieces_left": 0,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 4,
+    "plant": 5,
+    "steel1.1-belt": 9,
+    "copper2-belt": 13,
+    "tap": 19,
+    "green-belt": 10,
+    "lab-belt": 34,
+    "purple-belt": 11,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "iron1-belt": 8,
+    "iron1-mine": 10,
+    "iron3-belt": 14,
+    "steam-belt": 23,
+    "circuit-belt": 15,
+    "advanced-belt": 24,
+    "copper1-belt": 10,
+    "steam-mine": 22,
+    "water": 3,
+    "feed-belt": 10,
+    "iron1-smelt": 6,
+    "crude": 17,
+    "up-tier": 31,
+    "road": 32,
+    "steel1.1-mine": 10,
+    "steam": 29,
+    "stone-brick1-belt": 8,
+    "copper1-mine": 12,
+    "copper1-smelt": 10,
+    "stone-brick1-mine": 6,
+    "coal1-mine": 8,
+    "steel1.1-smelt": 15,
+    "coal1-belt": 2,
+    "lane": 95,
+    "stone-brick1-smelt": 8,
+    "iron3-mine": 8,
+    "iron3-smelt": 10,
+    "gear": 6,
+    "gear-belt": 5,
+    "iron2-belt": 7,
+    "iron2-mine": 4,
+    "iron2-smelt": 4,
+    "iron4-belt": 14,
+    "iron4-mine": 8,
+    "belt-belt": 2,
+    "belt": 2,
+    "iron4-smelt": 10,
+    "copper2-mine": 10,
+    "copper2-smelt": 8,
+    "circuit": 20,
+    "steel1.2-belt": 9,
+    "red-belt": 5,
+    "oil-belt": 11,
+    "copper3-belt": 11,
+    "blue-belt": 14,
+    "module-belt": 8,
+    "furnace-belt": 4,
+    "green": 6,
+    "red": 6,
+    "lab": 52,
+    "engine-belt": 7,
+    "rail-belt": 7,
+    "retire": 3,
+    "oil": 4,
+    "clear": 1,
+    "advanced": 30,
+    "jack": 12,
+    "sulfur": 8,
+    "refinery": 9,
+    "engine": 10,
+    "plastic": 4,
+    "blue": 24,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "stone1-belt": 1,
+    "copper3-mine": 8,
+    "steel1.2-mine": 6,
+    "module": 10,
+    "rail": 4,
+    "purple": 14,
+    "copper3-smelt": 8,
+    "steel1.2-smelt": 17,
+    "steel1.4-belt": 16,
+    "steel1.3-belt": 18,
+    "steel1.4-smelt": 14,
+    "steel1.3-mine": 10,
+    "steel1.3-smelt": 14,
+    "steel1.4-mine": 10,
+    "steel1.5-belt": 16,
+    "steel1.5-mine": 10,
+    "steel1.5-smelt": 14,
+    "up-speed": 8
+   },
+   "made": {
+    "iron-gear-wheel": 37509,
+    "iron-plate": 517756,
+    "copper-plate": 185865,
+    "steel-plate": 58202,
+    "stone-brick": 24643,
+    "coal": 193770,
+    "plastic-bar": 51960,
+    "electronic-circuit": 74689,
+    "advanced-circuit": 25368,
+    "automation-science-pack": 7431,
+    "logistic-science-pack": 7201,
+    "chemical-science-pack": 4952,
+    "production-science-pack": 3885,
+    "military-science-pack": 0,
+    "utility-science-pack": 0,
+    "processing-unit": 0,
+    "low-density-structure": 0,
+    "flying-robot-frame": 0,
+    "battery": 0,
+    "electric-engine-unit": 0,
+    "solid-fuel": 0,
+    "space-science-pack": 0
+   },
+   "engineer": {
+    "stats": {
+     "walked": 142858.4999974483,
+     "built": 14414,
+     "mined": 235,
+     "squeezed": 8,
+     "dropped": 1334
+    },
+    "ticks_by_task": {
+     "idle": 167480,
+     "walk build": 387510,
+     "dig coal": 13800,
+     "(crafting)": 275790,
+     "walk fuel": 172380,
+     "dig rock": 8100,
+     "walk fetch": 291030,
+     "work fetch": 16360,
+     "work fuel": 3330,
+     "work dig coal": 30,
+     "dig iron-ore": 2320,
+     "walk smithy": 1140,
+     "dig tree": 9450,
+     "work dig wood": 20,
+     "work build": 29610,
+     "walk labs": 13480,
+     "work labs": 130,
+     "walk mall": 48050,
+     "work mall": 8560,
+     "walk bunker": 27230,
+     "work smithy": 40,
+     "work bunker": 50,
+     "walk unload": 2430,
+     "work unload": 110,
+     "work idle": 30
+    }
+   },
+   "robots": null,
+   "supply_mw": 104.4
+  },
+  "h31-gear": {
+   "label": "same layout as the default, before inserter-capacity-bonus-2 was studied",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.65,
+    "campus": true,
+    "campus_from": "research",
+    "space": true,
+    "goals": [
+     "mining-productivity-3",
+     "mining-productivity-3",
+     "physical-projectile-damage-6",
+     "landing-pad-unloading-bay",
+     "logistic-system",
+     "physical-projectile-damage-7",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 45930,
+    "red": 67770,
+    "green": 128250,
+    "steel": 152520,
+    "plastic": 589020,
+    "advanced": 599340,
+    "rolling": 600240,
+    "blue": 605220,
+    "purple": 740100,
+    "structure": 1195230,
+    "processing": 1198590,
+    "utility": 1250160,
+    "military": 1280790,
+    "mp4": 1592910,
+    "space": 1640100
+   },
+   "events": [
+    {
+     "event": "campus",
+     "units": 1796,
+     "tick": 759810
+    },
+    {
+     "event": "robots",
+     "name": "first",
+     "want": 20,
+     "tick": 1167900
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 10,
+     "waiting": 143,
+     "tick": 1209840
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 10,
+     "waiting": 144,
+     "tick": 1209900
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 20,
+     "waiting": 123,
+     "tick": 1228620
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 20,
+     "waiting": 124,
+     "tick": 1228680
+    },
+    {
+     "event": "orbit",
+     "step": "ordered",
+     "tick": 1448700
+    },
+    {
+     "event": "orbit",
+     "step": "hub",
+     "tiles": 163,
+     "tick": 1561200
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 30,
+     "waiting": 9,
+     "tick": 1564260
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 40,
+     "waiting": 9,
+     "tick": 1578120
+    },
+    {
+     "event": "orbit",
+     "step": "built",
+     "tick": 1655520
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 50,
+     "waiting": 64,
+     "tick": 2473560
+    }
+   ],
+   "technologies": [
+    [
+     10816,
+     "steam-power",
+     1
+    ],
+    [
+     21988,
+     "electronics",
+     1
+    ],
+    [
+     32580,
+     "automation-science-pack",
+     1
+    ],
+    [
+     56310,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     61268,
+     "automation",
+     1
+    ],
+    [
+     70225,
+     "logistics",
+     1
+    ],
+    [
+     83849,
+     "steel-processing",
+     1
+    ],
+    [
+     95178,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     150492,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     156508,
+     "fast-inserter",
+     1
+    ],
+    [
+     158644,
+     "steel-axe",
+     1
+    ],
+    [
+     190055,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     447582,
+     "automation-2",
+     2
+    ],
+    [
+     471242,
+     "engine",
+     1
+    ],
+    [
+     479176,
+     "fluid-handling",
+     1
+    ],
+    [
+     496777,
+     "oil-gathering",
+     1
+    ],
+    [
+     507904,
+     "oil-processing",
+     1
+    ],
+    [
+     528186,
+     "logistics-2",
+     2
+    ],
+    [
+     540051,
+     "railway",
+     1
+    ],
+    [
+     564096,
+     "sulfur-processing",
+     1
+    ],
+    [
+     588953,
+     "plastics",
+     1
+    ],
+    [
+     598857,
+     "advanced-circuit",
+     1
+    ],
+    [
+     602413,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     612579,
+     "modules",
+     1
+    ],
+    [
+     616671,
+     "productivity-module",
+     1
+    ],
+    [
+     711444,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     738396,
+     "production-science-pack",
+     1
+    ],
+    [
+     773575,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     779312,
+     "advanced-oil-processing",
+     1
+    ],
+    [
+     783464,
+     "lubricant",
+     1
+    ],
+    [
+     787624,
+     "electric-engine",
+     1
+    ],
+    [
+     788566,
+     "military",
+     1
+    ],
+    [
+     789350,
+     "stone-wall",
+     1
+    ],
+    [
+     790592,
+     "military-2",
+     2
+    ],
+    [
+     792198,
+     "military-science-pack",
+     1
+    ],
+    [
+     796241,
+     "flammables",
+     1
+    ],
+    [
+     807184,
+     "battery",
+     1
+    ],
+    [
+     812972,
+     "robotics",
+     1
+    ],
+    [
+     820463,
+     "construction-robotics",
+     1
+    ],
+    [
+     838347,
+     "concrete",
+     1
+    ],
+    [
+     856227,
+     "solar-energy",
+     1
+    ],
+    [
+     874107,
+     "logistic-robotics",
+     1
+    ],
+    [
+     895449,
+     "processing-unit",
+     1
+    ],
+    [
+     927193,
+     "low-density-structure",
+     1
+    ],
+    [
+     934703,
+     "utility-science-pack",
+     1
+    ],
+    [
+     966433,
+     "rocket-fuel",
+     1
+    ],
+    [
+     1105481,
+     "rocket-silo",
+     1
+    ],
+    [
+     1175270,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     1314281,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     1561184,
+     "space-platform",
+     1
+    ],
+    [
+     1592889,
+     "mining-productivity-3",
+     5
+    ],
+    [
+     1600403,
+     "physical-projectile-damage-1",
+     1
+    ],
+    [
+     1608412,
+     "space-science-pack",
+     1
+    ],
+    [
+     1614826,
+     "physical-projectile-damage-2",
+     2
+    ],
+    [
+     1698456,
+     "physical-projectile-damage-3",
+     3
+    ],
+    [
+     1702481,
+     "speed-module",
+     1
+    ],
+    [
+     1813809,
+     "physical-projectile-damage-4",
+     4
+    ],
+    [
+     1883630,
+     "automation-3",
+     3
+    ],
+    [
+     2022641,
+     "physical-projectile-damage-5",
+     5
+    ],
+    [
+     2189353,
+     "physical-projectile-damage-6",
+     6
+    ],
+    [
+     2397632,
+     "landing-pad-unloading-bay",
+     1
+    ],
+    [
+     2467430,
+     "logistic-system",
+     1
+    ]
+   ],
+   "end": 2475000,
+   "pieces_left": 64,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 6,
+    "plant": 5,
+    "copper1-belt": 10,
+    "feed-belt": 6,
+    "steel1.3-belt": 8,
+    "copper3-belt": 12,
+    "circuit-belt": 15,
+    "green-belt": 10,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "iron1-belt": 8,
+    "iron1-mine": 8,
+    "steam-belt": 37,
+    "steam-mine": 28,
+    "water": 8,
+    "tap": 29,
+    "iron3-belt": 12,
+    "up-tier": 43,
+    "steel1.1-belt": 6,
+    "iron1-smelt": 6,
+    "copper1-mine": 12,
+    "crude": 18,
+    "advanced-belt": 22,
+    "steel1.1-mine": 10,
+    "road": 52,
+    "steel1.1-smelt": 15,
+    "steam": 42,
+    "stone-brick1-belt": 8,
+    "copper1-smelt": 10,
+    "stone-brick1-mine": 6,
+    "coal1-mine": 8,
+    "coal1-belt": 2,
+    "lane": 181,
+    "stone-brick1-smelt": 8,
+    "iron3-mine": 8,
+    "iron3-smelt": 10,
+    "gear": 6,
+    "gear-belt": 5,
+    "iron2-mine": 4,
+    "iron2-smelt": 4,
+    "iron2-belt": 8,
+    "belt": 2,
+    "copper2-mine": 10,
+    "belt-belt": 3,
+    "iron4-smelt": 10,
+    "iron4-belt": 15,
+    "iron4-mine": 8,
+    "copper2-smelt": 8,
+    "copper2-belt": 9,
+    "circuit": 20,
+    "oil-belt": 11,
+    "lab-belt": 37,
+    "steel1.5-belt": 7,
+    "blue-belt": 13,
+    "red-belt": 5,
+    "green": 6,
+    "steel1.5-smelt": 18,
+    "steel1.2-belt": 7,
+    "module-belt": 8,
+    "furnace-belt": 4,
+    "purple-belt": 10,
+    "red": 6,
+    "engine-belt": 7,
+    "lab": 52,
+    "rail-belt": 5,
+    "retire": 3,
+    "oil": 4,
+    "advanced": 28,
+    "jack": 12,
+    "clear": 1,
+    "plastic": 4,
+    "refinery": 9,
+    "sulfur": 8,
+    "engine": 10,
+    "blue": 22,
+    "steel1.5-mine": 4,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "steel1.3-mine": 4,
+    "steel1.3-smelt": 14,
+    "rail": 4,
+    "module": 10,
+    "stone1-belt": 1,
+    "steel1.2-mine": 6,
+    "copper3-mine": 8,
+    "purple": 14,
+    "copper3-smelt": 8,
+    "steel1.2-smelt": 14,
+    "c-stone-brick1-belt": 7,
+    "c-steel1.1-belt": 5,
+    "c-iron1-belt": 6,
+    "c-iron2-belt": 6,
+    "c-copper1-belt": 14,
+    "c-motor-belt": 5,
+    "c-battery-belt": 3,
+    "c-processing-belt": 5,
+    "c-fuel-belt": 2,
+    "c-frame-belt": 6,
+    "c-structure-belt": 12,
+    "c-oil": 3,
+    "c-oil-belt": 4,
+    "c-acid-belt": 3,
+    "c-gear-belt": 2,
+    "c-copper2-belt": 16,
+    "c-circuit-belt": 19,
+    "c-coal1-belt": 5,
+    "c-steel2.1-belt": 6,
+    "c-iron3-belt": 13,
+    "cargo": 15,
+    "c-pipe": 5,
+    "c-utility-belt": 15,
+    "c-grenade-belt": 4,
+    "c-military-belt": 16,
+    "pad-belt": 2,
+    "c-steel1.2-belt": 9,
+    "c-crude": 11,
+    "c-concrete-belt": 2,
+    "c-silo-belt": 4,
+    "c-advanced-belt": 5,
+    "c-engine-belt": 3,
+    "c-concrete-pipe": 4,
+    "c-copper3-belt": 12,
+    "c-iron-ore1-belt": 6,
+    "c-rocketfuel-belt": 2,
+    "c-fuel": 6,
+    "c-jack": 12,
+    "c-ammo-belt": 4,
+    "c-sulfur": 6,
+    "c-steel1.1-mine": 8,
+    "c-steel2.1-smelt": 4,
+    "c-iron1-mine": 4,
+    "c-acid": 4,
+    "c-steel1.1-smelt": 17,
+    "c-iron2-mine": 4,
+    "c-steel2.1-mine": 2,
+    "c-copper1-smelt": 10,
+    "lab-chain": 1,
+    "c-gear": 2,
+    "c-iron1-smelt": 2,
+    "c-iron2-smelt": 2,
+    "c-iron3-smelt": 10,
+    "c-copper2-smelt": 12,
+    "c-iron3-mine": 13,
+    "c-copper1-mine": 8,
+    "c-circuit": 26,
+    "c-engine": 4,
+    "c-battery": 4,
+    "burn": 16,
+    "c-copper2-mine": 8,
+    "c-refinery": 7,
+    "c-processing": 14,
+    "c-frame": 8,
+    "c-motor": 8,
+    "c-coal1-mine": 4,
+    "c-grenade": 4,
+    "c-rocketfuel": 6,
+    "c-plastic": 3,
+    "c-structure": 20,
+    "c-advanced": 8,
+    "c-iron-ore1-mine": 4,
+    "c-copper3-mine": 6,
+    "c-utility": 6,
+    "c-stone-brick1-mine": 4,
+    "c-ammo": 2,
+    "c-military": 2,
+    "c-stone-brick1-smelt": 4,
+    "c-copper3-smelt": 6,
+    "port": 53,
+    "c-steel1.2-mine": 8,
+    "c-steel1.2-smelt": 16,
+    "robots": 8,
+    "c-concrete": 4,
+    "c-silo": 2,
+    "pad": 2,
+    "up-inserters": 1,
+    "up-speed": 1,
+    "up-assemblers": 1,
+    "up-belts": 140
+   },
+   "made": {
+    "iron-gear-wheel": 81111,
+    "iron-plate": 1100125,
+    "copper-plate": 547795,
+    "steel-plate": 111060,
+    "stone-brick": 51298,
+    "coal": 402133,
+    "plastic-bar": 123104,
+    "electronic-circuit": 210226,
+    "advanced-circuit": 49835,
+    "automation-science-pack": 13913,
+    "logistic-science-pack": 13940,
+    "chemical-science-pack": 10512,
+    "production-science-pack": 4647,
+    "military-science-pack": 3242,
+    "utility-science-pack": 1812,
+    "processing-unit": 3113,
+    "low-density-structure": 3877,
+    "flying-robot-frame": 1270,
+    "battery": 2968,
+    "electric-engine-unit": 2408,
+    "solid-fuel": 37989,
+    "space-science-pack": 3625
+   },
+   "engineer": {
+    "stats": {
+     "walked": 309141.90000011446,
+     "built": 24385,
+     "mined": 283,
+     "squeezed": 49
+    },
+    "ticks_by_task": {
+     "idle": 275720,
+     "walk build": 722030,
+     "dig coal": 18110,
+     "(crafting)": 772220,
+     "walk fuel": 206640,
+     "dig rock": 10060,
+     "work build": 50450,
+     "work fuel": 6920,
+     "walk fetch": 1010430,
+     "work dig coal": 60,
+     "dig tree": 18370,
+     "walk bunker": 17400,
+     "work fetch": 31060,
+     "walk labs": 11380,
+     "work labs": 70,
+     "walk mall": 79940,
+     "work mall": 11750,
+     "work bunker": 70,
+     "walk smithy": 70,
+     "walk unload": 2440,
+     "work unload": 380,
+     "walk ship": 910,
+     "work ship": 20,
+     "work idle": 720
+    }
+   },
+   "robots": [
+    40,
+    60
+   ],
+   "supply_mw": 205.2
+  },
+  "h31-full65": {
+   "label": "other layout (1 gear/s for the mall), before inserter-capacity-bonus-2 was studied",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.65,
+    "campus": true,
+    "campus_from": "research",
+    "space": true,
+    "goals": [
+     "mining-productivity-3",
+     "mining-productivity-3",
+     "physical-projectile-damage-6",
+     "landing-pad-unloading-bay",
+     "logistic-system",
+     "physical-projectile-damage-7",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 30450,
+    "red": 60780,
+    "green": 118650,
+    "steel": 150180,
+    "plastic": 601560,
+    "advanced": 620130,
+    "rolling": 621030,
+    "blue": 626070,
+    "purple": 763830,
+    "processing": 1209750,
+    "structure": 1239390,
+    "utility": 1246110,
+    "military": 1296900,
+    "mp4": 1615650,
+    "space": 1704240
+   },
+   "events": [
+    {
+     "event": "dropped",
+     "item": "iron-ore",
+     "n": 377,
+     "tick": 478410
+    },
+    {
+     "event": "dropped",
+     "item": "copper-ore",
+     "n": 20,
+     "tick": 478410
+    },
+    {
+     "event": "dropped",
+     "item": "stone",
+     "n": 1350,
+     "tick": 478410
+    },
+    {
+     "event": "campus",
+     "units": 1765,
+     "tick": 801900
+    },
+    {
+     "event": "robots",
+     "name": "first",
+     "want": 20,
+     "tick": 1177800
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 10,
+     "waiting": 182,
+     "tick": 1212660
+    },
+    {
+     "event": "orbit",
+     "step": "ordered",
+     "tick": 1447980
+    },
+    {
+     "event": "orbit",
+     "step": "hub",
+     "tiles": 163,
+     "tick": 1628940
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 20,
+     "waiting": 7,
+     "tick": 1632060
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 30,
+     "waiting": 6,
+     "tick": 1634820
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 40,
+     "waiting": 6,
+     "tick": 1640760
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 50,
+     "waiting": 4,
+     "tick": 1650480
+    },
+    {
+     "event": "orbit",
+     "step": "built",
+     "tick": 1699260
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 13,
+     "waiting": 62,
+     "tick": 2067780
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 23,
+     "waiting": 63,
+     "tick": 2070540
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 33,
+     "waiting": 62,
+     "tick": 2073300
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 43,
+     "waiting": 63,
+     "tick": 2076060
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 60,
+     "waiting": 47,
+     "tick": 2498220
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 70,
+     "waiting": 46,
+     "tick": 2501040
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 80,
+     "waiting": 47,
+     "tick": 2503800
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 53,
+     "waiting": 47,
+     "tick": 2506380
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 90,
+     "waiting": 48,
+     "tick": 2506620
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 63,
+     "waiting": 49,
+     "tick": 2509140
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 100,
+     "waiting": 48,
+     "tick": 2513280
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 73,
+     "waiting": 45,
+     "tick": 2515500
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 110,
+     "waiting": 39,
+     "tick": 2524620
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 120,
+     "waiting": 33,
+     "tick": 2527380
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 130,
+     "waiting": 27,
+     "tick": 2539080
+    }
+   ],
+   "technologies": [
+    [
+     10444,
+     "steam-power",
+     1
+    ],
+    [
+     17920,
+     "electronics",
+     1
+    ],
+    [
+     27840,
+     "automation-science-pack",
+     1
+    ],
+    [
+     43502,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     54602,
+     "automation",
+     1
+    ],
+    [
+     64222,
+     "logistics",
+     1
+    ],
+    [
+     76496,
+     "steel-processing",
+     1
+    ],
+    [
+     92807,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     144599,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     148988,
+     "fast-inserter",
+     1
+    ],
+    [
+     158608,
+     "steel-axe",
+     1
+    ],
+    [
+     182975,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     447811,
+     "automation-2",
+     2
+    ],
+    [
+     487766,
+     "engine",
+     1
+    ],
+    [
+     494925,
+     "fluid-handling",
+     1
+    ],
+    [
+     511186,
+     "oil-gathering",
+     1
+    ],
+    [
+     529276,
+     "oil-processing",
+     1
+    ],
+    [
+     539982,
+     "logistics-2",
+     2
+    ],
+    [
+     551039,
+     "railway",
+     1
+    ],
+    [
+     572729,
+     "sulfur-processing",
+     1
+    ],
+    [
+     601499,
+     "plastics",
+     1
+    ],
+    [
+     619647,
+     "advanced-circuit",
+     1
+    ],
+    [
+     624131,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     633691,
+     "modules",
+     1
+    ],
+    [
+     637721,
+     "productivity-module",
+     1
+    ],
+    [
+     735761,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     762130,
+     "production-science-pack",
+     1
+    ],
+    [
+     797335,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     867110,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     872852,
+     "advanced-oil-processing",
+     1
+    ],
+    [
+     876881,
+     "lubricant",
+     1
+    ],
+    [
+     880901,
+     "electric-engine",
+     1
+    ],
+    [
+     881806,
+     "military",
+     1
+    ],
+    [
+     882590,
+     "stone-wall",
+     1
+    ],
+    [
+     883832,
+     "military-2",
+     2
+    ],
+    [
+     885438,
+     "military-science-pack",
+     1
+    ],
+    [
+     889481,
+     "flammables",
+     1
+    ],
+    [
+     900424,
+     "battery",
+     1
+    ],
+    [
+     906212,
+     "robotics",
+     1
+    ],
+    [
+     913703,
+     "construction-robotics",
+     1
+    ],
+    [
+     931587,
+     "concrete",
+     1
+    ],
+    [
+     949467,
+     "solar-energy",
+     1
+    ],
+    [
+     967347,
+     "logistic-robotics",
+     1
+    ],
+    [
+     988689,
+     "processing-unit",
+     1
+    ],
+    [
+     1020433,
+     "low-density-structure",
+     1
+    ],
+    [
+     1027943,
+     "utility-science-pack",
+     1
+    ],
+    [
+     1059673,
+     "rocket-fuel",
+     1
+    ],
+    [
+     1198721,
+     "rocket-silo",
+     1
+    ],
+    [
+     1337741,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     1615647,
+     "mining-productivity-3",
+     5
+    ],
+    [
+     1623143,
+     "physical-projectile-damage-1",
+     1
+    ],
+    [
+     1628921,
+     "space-platform",
+     1
+    ],
+    [
+     1637566,
+     "physical-projectile-damage-2",
+     2
+    ],
+    [
+     1681971,
+     "space-science-pack",
+     1
+    ],
+    [
+     1721196,
+     "physical-projectile-damage-3",
+     3
+    ],
+    [
+     1725221,
+     "speed-module",
+     1
+    ],
+    [
+     1836549,
+     "physical-projectile-damage-4",
+     4
+    ],
+    [
+     1975601,
+     "physical-projectile-damage-5",
+     5
+    ],
+    [
+     2045390,
+     "automation-3",
+     3
+    ],
+    [
+     2212093,
+     "physical-projectile-damage-6",
+     6
+    ],
+    [
+     2420372,
+     "landing-pad-unloading-bay",
+     1
+    ],
+    [
+     2490170,
+     "logistic-system",
+     1
+    ],
+    [
+     2767643,
+     "physical-projectile-damage-7",
+     8
+    ],
+    [
+     2775143,
+     "research-speed-1",
+     1
+    ],
+    [
+     2787258,
+     "research-speed-2",
+     2
+    ],
+    [
+     2790147,
+     "worker-robots-speed-1",
+     1
+    ],
+    [
+     2799950,
+     "worker-robots-storage-1",
+     1
+    ],
+    [
+     2805115,
+     "worker-robots-speed-2",
+     2
+    ],
+    [
+     2817198,
+     "research-speed-3",
+     3
+    ],
+    [
+     2835998,
+     "research-speed-4",
+     4
+    ],
+    [
+     2853867,
+     "worker-robots-storage-2",
+     2
+    ],
+    [
+     2870638,
+     "research-speed-5",
+     5
+    ]
+   ],
+   "end": 2883600,
+   "pieces_left": 0,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 5,
+    "plant": 5,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "tap": 30,
+    "iron1-belt": 8,
+    "copper1-belt": 10,
+    "stone1-belt": 2,
+    "circuit-belt": 15,
+    "steam-belt": 38,
+    "green-belt": 10,
+    "advanced-belt": 22,
+    "iron1-mine": 8,
+    "water": 8,
+    "feed-belt": 9,
+    "steam-mine": 28,
+    "steel1.1-belt": 9,
+    "up-tier": 41,
+    "iron2-belt": 8,
+    "iron1-smelt": 6,
+    "lane": 184,
+    "lab-belt": 37,
+    "gear-belt": 5,
+    "steam": 45,
+    "road": 54,
+    "steel1.1-mine": 10,
+    "copper1-mine": 12,
+    "copper1-smelt": 10,
+    "steel1.1-smelt": 14,
+    "stone-brick1-mine": 6,
+    "stone-brick1-belt": 8,
+    "coal1-mine": 8,
+    "iron3-belt": 11,
+    "coal1-belt": 2,
+    "stone-brick1-smelt": 9,
+    "iron3-mine": 8,
+    "iron3-smelt": 10,
+    "crude": 19,
+    "gear": 6,
+    "iron2-mine": 4,
+    "iron2-smelt": 4,
+    "belt": 2,
+    "iron4-mine": 8,
+    "belt-belt": 2,
+    "iron4-belt": 11,
+    "iron4-smelt": 10,
+    "copper2-belt": 10,
+    "copper2-mine": 10,
+    "copper3-belt": 10,
+    "steel1.2-belt": 8,
+    "steel1.3-belt": 10,
+    "module-belt": 8,
+    "oil-belt": 11,
+    "copper2-smelt": 8,
+    "blue-belt": 13,
+    "circuit": 20,
+    "red-belt": 5,
+    "green": 6,
+    "furnace-belt": 4,
+    "purple-belt": 10,
+    "red": 6,
+    "lab": 52,
+    "engine-belt": 7,
+    "rail-belt": 5,
+    "retire": 3,
+    "oil": 4,
+    "clear": 1,
+    "advanced": 28,
+    "jack": 12,
+    "plastic": 4,
+    "engine": 10,
+    "refinery": 9,
+    "sulfur": 8,
+    "blue": 22,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "steel1.2-smelt": 15,
+    "copper3-mine": 8,
+    "steel1.2-mine": 6,
+    "copper3-smelt": 8,
+    "module": 10,
+    "rail": 4,
+    "purple": 14,
+    "steel1.3-mine": 4,
+    "steel1.3-smelt": 14,
+    "c-motor-belt": 5,
+    "c-stone-brick1-belt": 6,
+    "c-steel1.2-belt": 9,
+    "c-steel1.1-belt": 5,
+    "c-iron1-belt": 6,
+    "c-iron2-belt": 6,
+    "c-copper1-belt": 14,
+    "cargo": 15,
+    "c-battery-belt": 3,
+    "c-processing-belt": 5,
+    "c-fuel-belt": 2,
+    "c-pipe": 5,
+    "c-acid-belt": 3,
+    "c-gear-belt": 2,
+    "c-oil-belt": 4,
+    "c-oil": 3,
+    "c-circuit-belt": 19,
+    "c-structure-belt": 12,
+    "c-frame-belt": 6,
+    "c-crude": 12,
+    "c-military-belt": 16,
+    "c-utility-belt": 15,
+    "lab-chain": 1,
+    "c-copper2-belt": 16,
+    "c-iron3-belt": 13,
+    "c-copper3-belt": 11,
+    "c-steel2.1-belt": 6,
+    "c-coal1-belt": 5,
+    "c-grenade-belt": 4,
+    "c-concrete-pipe": 4,
+    "c-fuel": 6,
+    "c-iron-ore1-belt": 7,
+    "c-sulfur": 6,
+    "pad-belt": 2,
+    "c-concrete-belt": 2,
+    "c-jack": 12,
+    "c-silo-belt": 4,
+    "c-rocketfuel-belt": 2,
+    "c-steel1.1-mine": 8,
+    "c-engine-belt": 3,
+    "c-ammo-belt": 4,
+    "c-advanced-belt": 5,
+    "c-iron1-mine": 4,
+    "c-steel1.1-smelt": 18,
+    "c-iron2-smelt": 2,
+    "c-iron1-smelt": 2,
+    "c-steel2.1-smelt": 4,
+    "c-circuit": 26,
+    "c-iron2-mine": 4,
+    "c-steel2.1-mine": 2,
+    "c-copper1-smelt": 10,
+    "c-iron3-smelt": 10,
+    "c-acid": 5,
+    "c-engine": 4,
+    "c-gear": 2,
+    "c-copper2-smelt": 12,
+    "c-iron3-mine": 13,
+    "c-copper1-mine": 8,
+    "c-refinery": 7,
+    "c-copper2-mine": 8,
+    "c-battery": 4,
+    "c-processing": 14,
+    "c-frame": 8,
+    "c-coal1-mine": 4,
+    "c-motor": 8,
+    "c-stone-brick1-mine": 4,
+    "burn": 16,
+    "c-rocketfuel": 6,
+    "c-grenade": 4,
+    "c-structure": 20,
+    "c-advanced": 8,
+    "c-copper3-mine": 6,
+    "c-utility": 6,
+    "c-plastic": 3,
+    "c-ammo": 2,
+    "port": 55,
+    "robots": 21,
+    "c-copper3-smelt": 6,
+    "c-steel1.2-mine": 8,
+    "c-steel1.2-smelt": 16,
+    "c-stone-brick1-smelt": 4,
+    "c-military": 2,
+    "c-iron-ore1-mine": 4,
+    "c-concrete": 4,
+    "c-silo": 2,
+    "pad": 2,
+    "up-inserters": 1,
+    "up-speed": 1,
+    "up-belts": 171,
+    "up-assemblers": 1
+   },
+   "made": {
+    "iron-gear-wheel": 95369,
+    "iron-plate": 1188468,
+    "copper-plate": 622293,
+    "steel-plate": 115127,
+    "stone-brick": 56000,
+    "coal": 446626,
+    "plastic-bar": 137382,
+    "electronic-circuit": 237617,
+    "advanced-circuit": 54952,
+    "automation-science-pack": 16490,
+    "logistic-science-pack": 16337,
+    "chemical-science-pack": 12604,
+    "production-science-pack": 4932,
+    "military-science-pack": 4222,
+    "utility-science-pack": 2832,
+    "processing-unit": 3736,
+    "low-density-structure": 4842,
+    "flying-robot-frame": 1721,
+    "battery": 3870,
+    "electric-engine-unit": 2856,
+    "solid-fuel": 44780,
+    "space-science-pack": 4625
+   },
+   "engineer": {
+    "stats": {
+     "walked": 356374.2000074459,
+     "built": 24954,
+     "mined": 260,
+     "squeezed": 48,
+     "dropped": 1747
+    },
+    "ticks_by_task": {
+     "idle": 370440,
+     "walk build": 760760,
+     "dig coal": 14010,
+     "(crafting)": 781630,
+     "walk fuel": 196630,
+     "dig rock": 12170,
+     "work build": 50590,
+     "walk fetch": 1264350,
+     "work fetch": 30000,
+     "work dig coal": 60,
+     "work fuel": 7940,
+     "dig tree": 15100,
+     "walk bunker": 18110,
+     "walk labs": 12450,
+     "work dig stone": 20,
+     "work labs": 60,
+     "walk mall": 112400,
+     "work mall": 13600,
+     "walk smithy": 1590,
+     "work smithy": 40,
+     "walk unload": 1700,
+     "work unload": 160,
+     "work idle": 820,
+     "walk ship": 600
+    }
+   },
+   "robots": [
+    90,
+    143
+   ],
+   "supply_mw": 198
+  },
+  "h32-full6": {
+   "label": "rate 0.6, before inserter-capacity-bonus-2 was studied",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.6,
+    "campus": true,
+    "campus_from": "research",
+    "space": true,
+    "goals": [
+     "mining-productivity-3",
+     "mining-productivity-3",
+     "physical-projectile-damage-6",
+     "landing-pad-unloading-bay",
+     "logistic-system",
+     "physical-projectile-damage-7",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 29070,
+    "red": 54990,
+    "green": 116250,
+    "steel": 146340,
+    "plastic": 584250,
+    "advanced": 599880,
+    "rolling": 600780,
+    "blue": 608130,
+    "purple": 725790,
+    "processing": 1293450,
+    "structure": 1304820,
+    "utility": 1311480,
+    "military": 1329630,
+    "space": 1783560,
+    "mp4": 1823850
+   },
+   "events": [
+    {
+     "event": "dropped",
+     "item": "iron-ore",
+     "n": 861,
+     "tick": 445230
+    },
+    {
+     "event": "dropped",
+     "item": "copper-ore",
+     "n": 163,
+     "tick": 445230
+    },
+    {
+     "event": "dropped",
+     "item": "stone",
+     "n": 800,
+     "tick": 445230
+    },
+    {
+     "event": "campus",
+     "units": 1749,
+     "tick": 817860
+    },
+    {
+     "event": "robots",
+     "name": "first",
+     "want": 20,
+     "tick": 1261500
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 10,
+     "waiting": 86,
+     "tick": 1299360
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 10,
+     "waiting": 87,
+     "tick": 1299420
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 20,
+     "waiting": 84,
+     "tick": 1305720
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 20,
+     "waiting": 72,
+     "tick": 1319520
+    },
+    {
+     "event": "orbit",
+     "step": "ordered",
+     "tick": 1498680
+    },
+    {
+     "event": "orbit",
+     "step": "hub",
+     "tiles": 163,
+     "tick": 1706160
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 30,
+     "waiting": 5,
+     "tick": 1719780
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 40,
+     "waiting": 6,
+     "tick": 1722540
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 50,
+     "waiting": 6,
+     "tick": 1725300
+    },
+    {
+     "event": "orbit",
+     "step": "built",
+     "tick": 1776540
+    }
+   ],
+   "technologies": [
+    [
+     10996,
+     "steam-power",
+     1
+    ],
+    [
+     18736,
+     "electronics",
+     1
+    ],
+    [
+     27060,
+     "automation-science-pack",
+     1
+    ],
+    [
+     42575,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     47741,
+     "automation",
+     1
+    ],
+    [
+     57395,
+     "logistics",
+     1
+    ],
+    [
+     67504,
+     "steel-processing",
+     1
+    ],
+    [
+     92442,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     143963,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     148898,
+     "fast-inserter",
+     1
+    ],
+    [
+     152140,
+     "steel-axe",
+     1
+    ],
+    [
+     182196,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     413350,
+     "automation-2",
+     2
+    ],
+    [
+     446919,
+     "engine",
+     1
+    ],
+    [
+     462081,
+     "fluid-handling",
+     1
+    ],
+    [
+     489199,
+     "oil-gathering",
+     1
+    ],
+    [
+     495292,
+     "oil-processing",
+     1
+    ],
+    [
+     529303,
+     "logistics-2",
+     2
+    ],
+    [
+     544204,
+     "railway",
+     1
+    ],
+    [
+     566371,
+     "sulfur-processing",
+     1
+    ],
+    [
+     584172,
+     "plastics",
+     1
+    ],
+    [
+     599397,
+     "advanced-circuit",
+     1
+    ],
+    [
+     606188,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     619076,
+     "modules",
+     1
+    ],
+    [
+     624419,
+     "productivity-module",
+     1
+    ],
+    [
+     706483,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     724107,
+     "production-science-pack",
+     1
+    ],
+    [
+     759295,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     829070,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     834812,
+     "advanced-oil-processing",
+     1
+    ],
+    [
+     838841,
+     "lubricant",
+     1
+    ],
+    [
+     842861,
+     "electric-engine",
+     1
+    ],
+    [
+     843766,
+     "military",
+     1
+    ],
+    [
+     844550,
+     "stone-wall",
+     1
+    ],
+    [
+     845792,
+     "military-2",
+     2
+    ],
+    [
+     847398,
+     "military-science-pack",
+     1
+    ],
+    [
+     851441,
+     "flammables",
+     1
+    ],
+    [
+     862384,
+     "battery",
+     1
+    ],
+    [
+     868172,
+     "robotics",
+     1
+    ],
+    [
+     875663,
+     "construction-robotics",
+     1
+    ],
+    [
+     893547,
+     "concrete",
+     1
+    ],
+    [
+     911427,
+     "solar-energy",
+     1
+    ],
+    [
+     929307,
+     "logistic-robotics",
+     1
+    ],
+    [
+     950649,
+     "processing-unit",
+     1
+    ],
+    [
+     982393,
+     "low-density-structure",
+     1
+    ],
+    [
+     989903,
+     "utility-science-pack",
+     1
+    ],
+    [
+     1021633,
+     "rocket-fuel",
+     1
+    ],
+    [
+     1160681,
+     "rocket-silo",
+     1
+    ],
+    [
+     1299701,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     1706107,
+     "space-platform",
+     1
+    ],
+    [
+     1776489,
+     "space-science-pack",
+     1
+    ],
+    [
+     1823838,
+     "mining-productivity-3",
+     5
+    ],
+    [
+     1831343,
+     "physical-projectile-damage-1",
+     1
+    ],
+    [
+     1845766,
+     "physical-projectile-damage-2",
+     2
+    ],
+    [
+     1929396,
+     "physical-projectile-damage-3",
+     3
+    ],
+    [
+     2040729,
+     "physical-projectile-damage-4",
+     4
+    ],
+    [
+     2179781,
+     "physical-projectile-damage-5",
+     5
+    ],
+    [
+     2346493,
+     "physical-projectile-damage-6",
+     6
+    ],
+    [
+     2554772,
+     "landing-pad-unloading-bay",
+     1
+    ],
+    [
+     2624570,
+     "logistic-system",
+     1
+    ]
+   ],
+   "end": 2691000,
+   "pieces_left": 0,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 4,
+    "plant": 5,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "iron3-belt": 13,
+    "copper2-belt": 14,
+    "copper1-belt": 10,
+    "tap": 30,
+    "circuit-belt": 14,
+    "lane": 186,
+    "advanced-belt": 21,
+    "green-belt": 10,
+    "iron1-belt": 8,
+    "iron1-mine": 8,
+    "steam-belt": 26,
+    "steam-mine": 22,
+    "water": 8,
+    "feed-belt": 11,
+    "iron1-smelt": 6,
+    "steel1.1-belt": 7,
+    "stone-brick1-belt": 8,
+    "coal1-belt": 2,
+    "crude": 18,
+    "up-tier": 42,
+    "copper1-mine": 10,
+    "steel1.1-mine": 12,
+    "road": 55,
+    "steam": 32,
+    "copper1-smelt": 10,
+    "steel1.1-smelt": 18,
+    "coal1-mine": 8,
+    "stone-brick1-smelt": 6,
+    "stone-brick1-mine": 6,
+    "iron3-mine": 12,
+    "iron3-smelt": 12,
+    "gear-belt": 6,
+    "gear": 6,
+    "iron2-belt": 7,
+    "iron2-smelt": 4,
+    "iron2-mine": 4,
+    "belt": 2,
+    "iron4-mine": 8,
+    "iron4-smelt": 6,
+    "iron4-belt": 9,
+    "copper2-mine": 10,
+    "belt-belt": 2,
+    "copper2-smelt": 8,
+    "circuit": 18,
+    "green": 6,
+    "stone1-belt": 2,
+    "oil-belt": 11,
+    "lab-belt": 37,
+    "red-belt": 4,
+    "copper3-belt": 10,
+    "steel1.2-belt": 10,
+    "steel1.3-belt": 11,
+    "module-belt": 7,
+    "red": 4,
+    "blue-belt": 12,
+    "purple-belt": 9,
+    "furnace-belt": 4,
+    "lab": 52,
+    "engine-belt": 6,
+    "rail-belt": 4,
+    "oil": 4,
+    "retire": 3,
+    "sulfur": 11,
+    "blue": 20,
+    "advanced": 26,
+    "clear": 1,
+    "jack": 12,
+    "engine": 8,
+    "refinery": 9,
+    "plastic": 4,
+    "furnace": 4,
+    "stone1-mine": 4,
+    "steel1.2-mine": 8,
+    "steel1.2-smelt": 16,
+    "steel1.3-mine": 6,
+    "steel1.3-smelt": 16,
+    "module": 8,
+    "rail": 2,
+    "purple": 12,
+    "copper3-mine": 6,
+    "copper3-smelt": 6,
+    "c-steel1.1-belt": 5,
+    "c-iron1-belt": 6,
+    "c-battery-belt": 2,
+    "c-motor-belt": 5,
+    "c-processing-belt": 5,
+    "c-fuel-belt": 2,
+    "c-pipe": 5,
+    "c-acid-belt": 3,
+    "c-oil-belt": 5,
+    "c-gear-belt": 2,
+    "c-circuit-belt": 19,
+    "c-copper1-belt": 17,
+    "c-copper2-belt": 18,
+    "c-iron3-belt": 15,
+    "c-crude": 10,
+    "c-utility-belt": 17,
+    "c-military-belt": 19,
+    "c-grenade-belt": 4,
+    "c-copper3-belt": 13,
+    "c-iron2-belt": 9,
+    "c-iron-ore1-belt": 8,
+    "c-steel2.1-belt": 10,
+    "c-stone-brick1-belt": 10,
+    "cargo": 15,
+    "c-structure-belt": 12,
+    "c-coal1-belt": 4,
+    "c-frame-belt": 6,
+    "c-jack": 8,
+    "c-concrete-belt": 2,
+    "c-oil": 2,
+    "c-rocketfuel-belt": 2,
+    "pad-belt": 2,
+    "c-silo-belt": 5,
+    "c-steel1.1-mine": 10,
+    "c-sulfur": 7,
+    "c-fuel": 7,
+    "c-concrete-pipe": 5,
+    "c-engine-belt": 4,
+    "c-ammo-belt": 4,
+    "c-advanced-belt": 5,
+    "c-acid": 4,
+    "c-steel1.1-smelt": 17,
+    "c-iron1-mine": 4,
+    "c-iron1-smelt": 2,
+    "c-iron2-mine": 2,
+    "lab-chain": 1,
+    "c-iron2-smelt": 2,
+    "c-iron3-smelt": 10,
+    "c-copper1-smelt": 10,
+    "c-circuit": 26,
+    "c-copper2-smelt": 12,
+    "c-steel2.1-smelt": 4,
+    "c-gear": 2,
+    "c-refinery": 7,
+    "c-plastic": 3,
+    "c-frame": 8,
+    "c-copper1-mine": 10,
+    "c-iron3-mine": 12,
+    "c-engine": 4,
+    "c-copper2-mine": 8,
+    "c-steel2.1-mine": 4,
+    "c-processing": 14,
+    "c-battery": 4,
+    "c-coal1-mine": 4,
+    "c-structure": 20,
+    "c-grenade": 4,
+    "c-motor": 8,
+    "c-stone-brick1-mine": 4,
+    "c-copper3-mine": 6,
+    "c-rocketfuel": 6,
+    "burn": 19,
+    "c-advanced": 8,
+    "c-utility": 6,
+    "c-ammo": 2,
+    "c-military": 2,
+    "c-iron-ore1-mine": 2,
+    "c-copper3-smelt": 6,
+    "c-concrete": 4,
+    "c-stone-brick1-smelt": 4,
+    "port": 56,
+    "robots": 7,
+    "pad": 2,
+    "c-silo": 2
+   },
+   "made": {
+    "iron-gear-wheel": 70218,
+    "iron-plate": 1018801,
+    "copper-plate": 538511,
+    "steel-plate": 102944,
+    "stone-brick": 51192,
+    "coal": 381450,
+    "plastic-bar": 119166,
+    "electronic-circuit": 205577,
+    "advanced-circuit": 47418,
+    "automation-science-pack": 13505,
+    "logistic-science-pack": 13679,
+    "chemical-science-pack": 10250,
+    "production-science-pack": 4113,
+    "military-science-pack": 3714,
+    "utility-science-pack": 2271,
+    "processing-unit": 3225,
+    "low-density-structure": 4117,
+    "flying-robot-frame": 1380,
+    "battery": 3198,
+    "electric-engine-unit": 2519,
+    "solid-fuel": 41068,
+    "space-science-pack": 3880
+   },
+   "engineer": {
+    "stats": {
+     "walked": 295888.34999805724,
+     "built": 22208,
+     "mined": 268,
+     "squeezed": 92,
+     "dropped": 1824
+    },
+    "ticks_by_task": {
+     "idle": 573190,
+     "walk build": 661680,
+     "dig coal": 18350,
+     "(crafting)": 538610,
+     "walk fuel": 268550,
+     "dig rock": 9190,
+     "walk fetch": 950300,
+     "work fetch": 27210,
+     "work build": 45760,
+     "work dig coal": 20,
+     "work fuel": 26440,
+     "dig tree": 14170,
+     "walk bunker": 23350,
+     "walk labs": 14630,
+     "walk mall": 43820,
+     "work mall": 9060,
+     "work labs": 50,
+     "walk smithy": 250,
+     "work bunker": 40,
+     "walk unload": 3040,
+     "work unload": 210,
+     "work idle": 1690
+    }
+   },
+   "robots": [
+    40,
+    51
+   ],
+   "supply_mw": 169.2
+  },
+  "h32-mp4": {
+   "label": "other layout, first bus only, before inserter-capacity-bonus-2 was studied",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.65,
+    "campus": false,
+    "campus_from": "research",
+    "space": false,
+    "goals": [
+     "mining-productivity-3",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 30450,
+    "red": 60780,
+    "green": 118650,
+    "steel": 150180,
+    "plastic": 600180,
+    "advanced": 612540,
+    "rolling": 613410,
+    "blue": 618390,
+    "purple": 758760,
+    "mp4": 1447290
+   },
+   "events": [
+    {
+     "event": "dropped",
+     "item": "iron-ore",
+     "n": 377,
+     "tick": 478410
+    },
+    {
+     "event": "dropped",
+     "item": "copper-ore",
+     "n": 20,
+     "tick": 478410
+    },
+    {
+     "event": "dropped",
+     "item": "stone",
+     "n": 1350,
+     "tick": 478410
+    }
+   ],
+   "technologies": [
+    [
+     10444,
+     "steam-power",
+     1
+    ],
+    [
+     17920,
+     "electronics",
+     1
+    ],
+    [
+     27840,
+     "automation-science-pack",
+     1
+    ],
+    [
+     43502,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     54602,
+     "automation",
+     1
+    ],
+    [
+     64222,
+     "logistics",
+     1
+    ],
+    [
+     76496,
+     "steel-processing",
+     1
+    ],
+    [
+     92807,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     144599,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     148988,
+     "fast-inserter",
+     1
+    ],
+    [
+     158608,
+     "steel-axe",
+     1
+    ],
+    [
+     182975,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     447811,
+     "automation-2",
+     2
+    ],
+    [
+     487766,
+     "engine",
+     1
+    ],
+    [
+     494925,
+     "fluid-handling",
+     1
+    ],
+    [
+     511186,
+     "oil-gathering",
+     1
+    ],
+    [
+     529276,
+     "oil-processing",
+     1
+    ],
+    [
+     539982,
+     "logistics-2",
+     2
+    ],
+    [
+     551039,
+     "railway",
+     1
+    ],
+    [
+     572729,
+     "sulfur-processing",
+     1
+    ],
+    [
+     600092,
+     "plastics",
+     1
+    ],
+    [
+     612032,
+     "advanced-circuit",
+     1
+    ],
+    [
+     616385,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     626054,
+     "modules",
+     1
+    ],
+    [
+     630101,
+     "productivity-module",
+     1
+    ],
+    [
+     731206,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     757065,
+     "production-science-pack",
+     1
+    ],
+    [
+     792235,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     862010,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     1030638,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     1048361,
+     "speed-module",
+     1
+    ],
+    [
+     1447262,
+     "mining-productivity-3",
+     5
+    ]
+   ],
+   "end": 1447290,
+   "pieces_left": 0,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 6,
+    "plant": 5,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "tap": 20,
+    "iron1-belt": 8,
+    "copper1-belt": 10,
+    "stone1-belt": 2,
+    "circuit-belt": 15,
+    "steam-belt": 24,
+    "green-belt": 10,
+    "advanced-belt": 22,
+    "iron1-mine": 8,
+    "water": 3,
+    "feed-belt": 9,
+    "steam-mine": 22,
+    "steel1.1-belt": 9,
+    "up-tier": 35,
+    "iron2-belt": 8,
+    "iron1-smelt": 6,
+    "lane": 88,
+    "lab-belt": 37,
+    "gear-belt": 5,
+    "steam": 31,
+    "road": 33,
+    "steel1.1-mine": 10,
+    "copper1-mine": 12,
+    "copper1-smelt": 10,
+    "steel1.1-smelt": 14,
+    "stone-brick1-mine": 6,
+    "stone-brick1-belt": 8,
+    "coal1-mine": 8,
+    "iron3-belt": 11,
+    "coal1-belt": 2,
+    "stone-brick1-smelt": 9,
+    "iron3-mine": 8,
+    "iron3-smelt": 10,
+    "crude": 19,
+    "gear": 6,
+    "iron2-mine": 4,
+    "iron2-smelt": 4,
+    "belt": 2,
+    "iron4-mine": 8,
+    "belt-belt": 2,
+    "iron4-belt": 11,
+    "iron4-smelt": 10,
+    "copper2-belt": 10,
+    "copper2-mine": 10,
+    "copper3-belt": 10,
+    "steel1.2-belt": 8,
+    "steel1.3-belt": 10,
+    "module-belt": 8,
+    "oil-belt": 11,
+    "copper2-smelt": 8,
+    "blue-belt": 13,
+    "circuit": 20,
+    "red-belt": 5,
+    "green": 6,
+    "furnace-belt": 4,
+    "purple-belt": 10,
+    "red": 6,
+    "lab": 52,
+    "engine-belt": 7,
+    "rail-belt": 5,
+    "retire": 3,
+    "oil": 4,
+    "clear": 1,
+    "advanced": 28,
+    "jack": 12,
+    "plastic": 4,
+    "engine": 10,
+    "refinery": 9,
+    "sulfur": 8,
+    "blue": 22,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "steel1.2-smelt": 15,
+    "steel1.2-mine": 6,
+    "module": 10,
+    "rail": 4,
+    "copper3-mine": 8,
+    "copper3-smelt": 8,
+    "purple": 14,
+    "steel1.3-mine": 4,
+    "steel1.3-smelt": 14,
+    "up-belts": 74,
+    "up-speed": 13,
+    "up-inserters": 1,
+    "steel1.5-belt": 13,
+    "steel1.4-belt": 17,
+    "steel1.5-smelt": 18,
+    "steel1.5-mine": 4,
+    "steel1.4-smelt": 14,
+    "steel1.4-mine": 10
+   },
+   "made": {
+    "iron-gear-wheel": 43219,
+    "iron-plate": 470098,
+    "copper-plate": 161805,
+    "steel-plate": 49047,
+    "stone-brick": 21466,
+    "coal": 168641,
+    "plastic-bar": 42132,
+    "electronic-circuit": 62805,
+    "advanced-circuit": 20792,
+    "automation-science-pack": 6616,
+    "logistic-science-pack": 6841,
+    "chemical-science-pack": 5042,
+    "production-science-pack": 3036,
+    "military-science-pack": 0,
+    "utility-science-pack": 0,
+    "processing-unit": 0,
+    "low-density-structure": 0,
+    "flying-robot-frame": 0,
+    "battery": 0,
+    "electric-engine-unit": 0,
+    "solid-fuel": 0,
+    "space-science-pack": 0
+   },
+   "engineer": {
+    "stats": {
+     "walked": 197633.24999532275,
+     "built": 15085,
+     "mined": 260,
+     "squeezed": 8,
+     "dropped": 1747
+    },
+    "ticks_by_task": {
+     "idle": 39500,
+     "walk build": 428550,
+     "dig coal": 14010,
+     "(crafting)": 319270,
+     "walk fuel": 280600,
+     "dig rock": 6700,
+     "work build": 33150,
+     "walk fetch": 513210,
+     "work fetch": 20370,
+     "work dig coal": 60,
+     "work fuel": 3050,
+     "dig tree": 6930,
+     "walk bunker": 16830,
+     "walk labs": 12450,
+     "work dig stone": 20,
+     "work labs": 60,
+     "walk mall": 53620,
+     "work mall": 10490,
+     "walk smithy": 1040,
+     "work smithy": 30,
+     "walk unload": 6190,
+     "work unload": 360,
+     "work idle": 60,
+     "work bunker": 10
+    }
+   },
+   "robots": null,
+   "supply_mw": 104.4
+  },
+  "h26-full65": {
+   "label": "afternoon version: slow inserters in circuit and gear rows",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.65,
+    "campus": true,
+    "campus_from": "research",
+    "space": true,
+    "goals": [
+     "mining-productivity-3",
+     "physical-projectile-damage-6",
+     "landing-pad-unloading-bay",
+     "logistic-system",
+     "physical-projectile-damage-7",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 30450,
+    "red": 60780,
+    "green": 118650,
+    "steel": 149400,
+    "plastic": 704280,
+    "advanced": 758700,
+    "rolling": 759540,
+    "blue": 770280,
+    "purple": 913200,
+    "processing": 1485840,
+    "structure": 1515210,
+    "utility": 1592520,
+    "military": 1633560,
+    "space": 2187420
+   },
+   "events": [
+    {
+     "event": "campus",
+     "units": 1763,
+     "tick": 955620
+    },
+    {
+     "event": "robots",
+     "name": "first",
+     "want": 20,
+     "tick": 1409400
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 10,
+     "waiting": 336,
+     "tick": 1430580
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 10,
+     "waiting": 335,
+     "tick": 1436100
+    },
+    {
+     "event": "robots",
+     "name": "construction-robot",
+     "want": 20,
+     "waiting": 335,
+     "tick": 1442580
+    },
+    {
+     "event": "orbit",
+     "step": "ordered",
+     "tick": 1936500
+    },
+    {
+     "event": "orbit",
+     "step": "hub",
+     "tiles": 163,
+     "tick": 2090580
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 20,
+     "waiting": 7,
+     "tick": 2102460
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 30,
+     "waiting": 8,
+     "tick": 2105220
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 40,
+     "waiting": 7,
+     "tick": 2109780
+    },
+    {
+     "event": "robots",
+     "name": "logistic-robot",
+     "want": 50,
+     "waiting": 5,
+     "tick": 2119800
+    },
+    {
+     "event": "orbit",
+     "step": "built",
+     "tick": 2182560
+    }
+   ],
+   "technologies": [
+    [
+     10444,
+     "steam-power",
+     1
+    ],
+    [
+     17920,
+     "electronics",
+     1
+    ],
+    [
+     27840,
+     "automation-science-pack",
+     1
+    ],
+    [
+     43502,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     54602,
+     "automation",
+     1
+    ],
+    [
+     64222,
+     "logistics",
+     1
+    ],
+    [
+     76496,
+     "steel-processing",
+     1
+    ],
+    [
+     92807,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     144599,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     156124,
+     "steel-axe",
+     1
+    ],
+    [
+     174878,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     379739,
+     "automation-2",
+     2
+    ],
+    [
+     410124,
+     "engine",
+     1
+    ],
+    [
+     427863,
+     "fluid-handling",
+     1
+    ],
+    [
+     472148,
+     "oil-gathering",
+     1
+    ],
+    [
+     475240,
+     "oil-processing",
+     1
+    ],
+    [
+     546130,
+     "logistics-2",
+     2
+    ],
+    [
+     572101,
+     "railway",
+     1
+    ],
+    [
+     624678,
+     "sulfur-processing",
+     1
+    ],
+    [
+     704210,
+     "plastics",
+     1
+    ],
+    [
+     758195,
+     "advanced-circuit",
+     1
+    ],
+    [
+     768354,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     795422,
+     "modules",
+     1
+    ],
+    [
+     803872,
+     "productivity-module",
+     1
+    ],
+    [
+     871800,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     911494,
+     "production-science-pack",
+     1
+    ],
+    [
+     999861,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     1012274,
+     "advanced-oil-processing",
+     1
+    ],
+    [
+     1022292,
+     "lubricant",
+     1
+    ],
+    [
+     1031896,
+     "electric-engine",
+     1
+    ],
+    [
+     1032826,
+     "military",
+     1
+    ],
+    [
+     1033610,
+     "stone-wall",
+     1
+    ],
+    [
+     1035659,
+     "military-2",
+     2
+    ],
+    [
+     1039719,
+     "military-science-pack",
+     1
+    ],
+    [
+     1051598,
+     "flammables",
+     1
+    ],
+    [
+     1081409,
+     "battery",
+     1
+    ],
+    [
+     1096258,
+     "robotics",
+     1
+    ],
+    [
+     1123330,
+     "construction-robotics",
+     1
+    ],
+    [
+     1168804,
+     "concrete",
+     1
+    ],
+    [
+     1194490,
+     "solar-energy",
+     1
+    ],
+    [
+     1220501,
+     "logistic-robotics",
+     1
+    ],
+    [
+     1279692,
+     "processing-unit",
+     1
+    ],
+    [
+     1332035,
+     "low-density-structure",
+     1
+    ],
+    [
+     1344730,
+     "utility-science-pack",
+     1
+    ],
+    [
+     1451403,
+     "rocket-fuel",
+     1
+    ],
+    [
+     1715053,
+     "rocket-silo",
+     1
+    ],
+    [
+     1827054,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     2090564,
+     "space-platform",
+     1
+    ],
+    [
+     2102153,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     2153629,
+     "space-science-pack",
+     1
+    ],
+    [
+     2396425,
+     "landing-pad-unloading-bay",
+     1
+    ],
+    [
+     2466230,
+     "logistic-system",
+     1
+    ]
+   ],
+   "end": 2502000,
+   "pieces_left": 0,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 6,
+    "plant": 5,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "tap": 30,
+    "iron1-belt": 8,
+    "copper1-belt": 10,
+    "stone1-belt": 2,
+    "circuit-belt": 15,
+    "steam-belt": 27,
+    "green-belt": 10,
+    "advanced-belt": 22,
+    "iron1-mine": 8,
+    "water": 7,
+    "feed-belt": 9,
+    "steam-mine": 22,
+    "steel1.1-belt": 9,
+    "iron2-belt": 8,
+    "iron3-belt": 11,
+    "lane": 184,
+    "lab-belt": 37,
+    "gear-belt": 5,
+    "iron1-smelt": 6,
+    "road": 54,
+    "copper1-mine": 12,
+    "copper1-smelt": 10,
+    "steel1.1-mine": 10,
+    "steam": 32,
+    "stone-brick1-belt": 8,
+    "stone-brick1-mine": 6,
+    "stone-brick1-smelt": 9,
+    "steel1.1-smelt": 14,
+    "coal1-mine": 8,
+    "coal1-belt": 2,
+    "iron3-mine": 8,
+    "iron3-smelt": 10,
+    "crude": 19,
+    "gear": 6,
+    "up-tier": 41,
+    "iron2-mine": 4,
+    "iron2-smelt": 4,
+    "belt-belt": 2,
+    "iron4-mine": 8,
+    "belt": 2,
+    "iron4-smelt": 10,
+    "copper2-mine": 10,
+    "iron4-belt": 11,
+    "copper2-belt": 10,
+    "copper2-smelt": 8,
+    "circuit": 20,
+    "green": 6,
+    "red": 6,
+    "red-belt": 5,
+    "lab": 52,
+    "steel1.2-belt": 8,
+    "retire": 3,
+    "oil-belt": 11,
+    "oil": 4,
+    "module-belt": 8,
+    "copper3-belt": 10,
+    "sulfur": 8,
+    "steel1.3-belt": 10,
+    "blue": 22,
+    "blue-belt": 13,
+    "furnace-belt": 4,
+    "clear": 1,
+    "jack": 12,
+    "advanced": 28,
+    "engine-belt": 7,
+    "refinery": 9,
+    "plastic": 4,
+    "engine": 10,
+    "purple-belt": 10,
+    "rail-belt": 5,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "steel1.2-mine": 6,
+    "steel1.2-smelt": 15,
+    "rail": 4,
+    "module": 10,
+    "purple": 14,
+    "copper3-mine": 8,
+    "copper3-smelt": 8,
+    "steel1.3-smelt": 14,
+    "steel1.3-mine": 4,
+    "c-steel1.1-belt": 5,
+    "c-iron2-belt": 6,
+    "c-iron1-belt": 6,
+    "c-copper1-belt": 14,
+    "c-oil-belt": 4,
+    "c-circuit-belt": 19,
+    "c-acid-belt": 3,
+    "c-fuel-belt": 2,
+    "c-processing-belt": 5,
+    "c-motor-belt": 5,
+    "c-pipe": 5,
+    "c-copper2-belt": 16,
+    "c-iron3-belt": 13,
+    "c-steel2.1-belt": 6,
+    "c-crude": 12,
+    "c-military-belt": 16,
+    "c-utility-belt": 15,
+    "c-grenade-belt": 4,
+    "c-frame-belt": 6,
+    "c-steel1.2-belt": 9,
+    "c-stone-brick1-belt": 6,
+    "c-gear-belt": 2,
+    "c-structure-belt": 12,
+    "c-copper3-belt": 11,
+    "c-coal1-belt": 5,
+    "pad-belt": 2,
+    "c-iron-ore1-belt": 7,
+    "c-steel1.1-mine": 8,
+    "c-iron1-mine": 4,
+    "c-steel1.1-smelt": 18,
+    "c-iron1-smelt": 2,
+    "c-iron2-mine": 4,
+    "c-iron2-smelt": 2,
+    "c-copper1-smelt": 10,
+    "c-battery-belt": 3,
+    "c-copper1-mine": 8,
+    "c-oil": 3,
+    "c-concrete-belt": 2,
+    "c-silo-belt": 4,
+    "c-jack": 12,
+    "c-rocketfuel-belt": 2,
+    "c-refinery": 7,
+    "c-sulfur": 6,
+    "c-acid": 5,
+    "c-iron3-smelt": 10,
+    "c-battery": 4,
+    "c-iron3-mine": 13,
+    "c-copper2-mine": 8,
+    "c-copper2-smelt": 12,
+    "c-advanced-belt": 5,
+    "c-circuit": 26,
+    "c-steel2.1-mine": 2,
+    "c-frame": 8,
+    "c-engine-belt": 3,
+    "c-steel2.1-smelt": 4,
+    "c-gear": 2,
+    "c-engine": 4,
+    "c-ammo-belt": 4,
+    "c-fuel": 6,
+    "burn": 16,
+    "c-motor": 8,
+    "lab-chain": 1,
+    "cargo": 15,
+    "port": 55,
+    "robots": 7,
+    "c-coal1-mine": 4,
+    "c-plastic": 3,
+    "c-advanced": 8,
+    "c-processing": 14,
+    "c-structure": 20,
+    "c-utility": 6,
+    "c-ammo": 2,
+    "c-grenade": 4,
+    "c-stone-brick1-mine": 4,
+    "c-stone-brick1-smelt": 4,
+    "c-military": 2,
+    "c-copper3-smelt": 6,
+    "c-copper3-mine": 6,
+    "c-steel1.2-mine": 8,
+    "c-steel1.2-smelt": 16,
+    "c-iron-ore1-mine": 4,
+    "c-concrete": 4,
+    "c-concrete-pipe": 4,
+    "c-rocketfuel": 6,
+    "c-silo": 2,
+    "pad": 2
+   },
+   "made": {
+    "iron-gear-wheel": 55041,
+    "iron-plate": 840087,
+    "copper-plate": 441183,
+    "steel-plate": 86127,
+    "stone-brick": 34069,
+    "coal": 296668,
+    "plastic-bar": 94506,
+    "electronic-circuit": 167021,
+    "advanced-circuit": 37522,
+    "automation-science-pack": 9734,
+    "logistic-science-pack": 9541,
+    "chemical-science-pack": 7416,
+    "production-science-pack": 2616,
+    "military-science-pack": 1418,
+    "utility-science-pack": 1188,
+    "processing-unit": 2701,
+    "low-density-structure": 3258,
+    "flying-robot-frame": 1056,
+    "battery": 2538,
+    "electric-engine-unit": 2169,
+    "solid-fuel": 34780,
+    "space-science-pack": 2650
+   },
+   "engineer": {
+    "stats": {
+     "walked": 329157.30000322126,
+     "built": 21969,
+     "mined": 268,
+     "squeezed": 43
+    },
+    "ticks_by_task": {
+     "idle": 188250,
+     "walk build": 785220,
+     "dig coal": 14010,
+     "(crafting)": 625770,
+     "walk fuel": 238810,
+     "dig rock": 11390,
+     "work build": 45700,
+     "walk fetch": 1042020,
+     "work fetch": 20230,
+     "work dig coal": 60,
+     "work fuel": 6530,
+     "dig tree": 15380,
+     "walk bunker": 14530,
+     "walk labs": 12160,
+     "work dig stone": 20,
+     "work labs": 50,
+     "walk mall": 90070,
+     "work mall": 12390,
+     "walk smithy": 1980,
+     "work smithy": 40,
+     "walk unload": 1780,
+     "work unload": 280,
+     "work idle": 560,
+     "work bunker": 30,
+     "walk ship": 510
+    }
+   },
+   "robots": [
+    40,
+    55
+   ],
+   "supply_mw": 169.2
+  },
+  "h9-full65": {
+   "label": "first version that opened the second bus; its rocket was never loaded",
+   "cfg": {
+    "start": "scratch",
+    "known": "none",
+    "rate": 0.65,
+    "campus": true,
+    "campus_from": "research",
+    "space": true,
+    "goals": [
+     "mining-productivity-3",
+     "physical-projectile-damage-6",
+     "landing-pad-unloading-bay",
+     "logistic-system",
+     "physical-projectile-damage-7",
+     "mining-productivity-3"
+    ],
+    "scratch_look": null
+   },
+   "milestones": {
+    "research": 32790,
+    "red": 65430,
+    "green": 119820,
+    "steel": 150600,
+    "plastic": 631860,
+    "advanced": 686010,
+    "rolling": 686940,
+    "blue": 704940,
+    "purple": 823770,
+    "processing": 2106330,
+    "mp4": 2132790,
+    "structure": 2140350,
+    "utility": 2357610,
+    "military": 2411580
+   },
+   "events": [
+    {
+     "event": "campus",
+     "units": 1853,
+     "tick": 1704210
+    },
+    {
+     "event": "robots",
+     "name": "first",
+     "want": 20,
+     "tick": 2475000
+    },
+    {
+     "event": "orbit",
+     "step": "ordered",
+     "tick": 3037740
+    }
+   ],
+   "technologies": [
+    [
+     11020,
+     "steam-power",
+     1
+    ],
+    [
+     22072,
+     "electronics",
+     1
+    ],
+    [
+     27420,
+     "automation-science-pack",
+     1
+    ],
+    [
+     44770,
+     "electric-mining-drill",
+     1
+    ],
+    [
+     49124,
+     "automation",
+     1
+    ],
+    [
+     68182,
+     "logistics",
+     1
+    ],
+    [
+     78251,
+     "steel-processing",
+     1
+    ],
+    [
+     97947,
+     "logistic-science-pack",
+     1
+    ],
+    [
+     148701,
+     "electric-energy-distribution-1",
+     1
+    ],
+    [
+     156484,
+     "steel-axe",
+     1
+    ],
+    [
+     187461,
+     "advanced-material-processing",
+     1
+    ],
+    [
+     419112,
+     "automation-2",
+     2
+    ],
+    [
+     447527,
+     "engine",
+     1
+    ],
+    [
+     456309,
+     "fluid-handling",
+     1
+    ],
+    [
+     475723,
+     "oil-gathering",
+     1
+    ],
+    [
+     480292,
+     "oil-processing",
+     1
+    ],
+    [
+     512999,
+     "logistics-2",
+     2
+    ],
+    [
+     531059,
+     "railway",
+     1
+    ],
+    [
+     574047,
+     "sulfur-processing",
+     1
+    ],
+    [
+     631774,
+     "plastics",
+     1
+    ],
+    [
+     685528,
+     "advanced-circuit",
+     1
+    ],
+    [
+     702998,
+     "chemical-science-pack",
+     1
+    ],
+    [
+     735530,
+     "modules",
+     1
+    ],
+    [
+     749536,
+     "productivity-module",
+     1
+    ],
+    [
+     797936,
+     "advanced-material-processing-2",
+     2
+    ],
+    [
+     822081,
+     "production-science-pack",
+     1
+    ],
+    [
+     872196,
+     "mining-productivity-1",
+     1
+    ],
+    [
+     994358,
+     "mining-productivity-2",
+     2
+    ],
+    [
+     1195261,
+     "mining-productivity-3",
+     4
+    ],
+    [
+     1704646,
+     "military",
+     1
+    ],
+    [
+     1705430,
+     "stone-wall",
+     1
+    ],
+    [
+     1706672,
+     "military-2",
+     2
+    ],
+    [
+     1708278,
+     "military-science-pack",
+     1
+    ],
+    [
+     1712321,
+     "flammables",
+     1
+    ],
+    [
+     1718072,
+     "advanced-oil-processing",
+     1
+    ],
+    [
+     1722101,
+     "lubricant",
+     1
+    ],
+    [
+     1726121,
+     "electric-engine",
+     1
+    ],
+    [
+     1737064,
+     "battery",
+     1
+    ],
+    [
+     1742852,
+     "robotics",
+     1
+    ],
+    [
+     1760727,
+     "concrete",
+     1
+    ],
+    [
+     1778607,
+     "solar-energy",
+     1
+    ],
+    [
+     1796487,
+     "logistic-robotics",
+     1
+    ],
+    [
+     1817829,
+     "processing-unit",
+     1
+    ],
+    [
+     1849573,
+     "low-density-structure",
+     1
+    ],
+    [
+     1857083,
+     "utility-science-pack",
+     1
+    ],
+    [
+     1888968,
+     "rocket-fuel",
+     1
+    ],
+    [
+     2093029,
+     "rocket-silo",
+     1
+    ],
+    [
+     2132789,
+     "mining-productivity-3",
+     5
+    ],
+    [
+     2140283,
+     "physical-projectile-damage-1",
+     1
+    ],
+    [
+     2172652,
+     "physical-projectile-damage-2",
+     2
+    ],
+    [
+     2196682,
+     "research-speed-1",
+     1
+    ],
+    [
+     2222804,
+     "research-speed-2",
+     2
+    ],
+    [
+     2231171,
+     "construction-robotics",
+     1
+    ],
+    [
+     2236036,
+     "worker-robots-speed-1",
+     1
+    ],
+    [
+     2259631,
+     "worker-robots-storage-1",
+     1
+    ],
+    [
+     2275234,
+     "worker-robots-speed-2",
+     2
+    ],
+    [
+     2341227,
+     "research-speed-3",
+     3
+    ],
+    [
+     2521067,
+     "physical-projectile-damage-3",
+     3
+    ],
+    [
+     2598479,
+     "physical-projectile-damage-4",
+     4
+    ],
+    [
+     2723479,
+     "physical-projectile-damage-5",
+     5
+    ],
+    [
+     2873531,
+     "physical-projectile-damage-6",
+     6
+    ],
+    [
+     2879401,
+     "research-speed-4",
+     4
+    ],
+    [
+     2881442,
+     "speed-module",
+     1
+    ],
+    [
+     2910886,
+     "automation-3",
+     3
+    ],
+    [
+     2928906,
+     "worker-robots-storage-2",
+     2
+    ],
+    [
+     3031155,
+     "research-speed-5",
+     5
+    ]
+   ],
+   "end": 3094200,
+   "pieces_left": 2,
+   "built": {
+    "cell": 25,
+    "smithy": 8,
+    "store": 10,
+    "plant": 5,
+    "pilot": 8,
+    "mall-pole": 1,
+    "mall": 30,
+    "iron1-belt": 8,
+    "iron1-mine": 8,
+    "feed-belt": 9,
+    "steam-belt": 37,
+    "tap": 27,
+    "stone1-belt": 2,
+    "steam-mine": 28,
+    "water": 8,
+    "copper1-belt": 10,
+    "iron4-belt": 13,
+    "steel1.1-belt": 11,
+    "crude": 18,
+    "steel1.5-belt": 11,
+    "iron1-smelt": 6,
+    "steel1.1-mine": 10,
+    "road": 56,
+    "steam": 38,
+    "copper1-mine": 12,
+    "copper1-smelt": 10,
+    "circuit-belt": 15,
+    "lane": 182,
+    "advanced-belt": 22,
+    "green-belt": 10,
+    "steel1.1-smelt": 15,
+    "iron3-mine": 8,
+    "stone-brick1-mine": 6,
+    "stone-brick1-smelt": 8,
+    "iron3-belt": 11,
+    "stone-brick1-belt": 8,
+    "iron3-smelt": 10,
+    "gear": 6,
+    "gear-belt": 6,
+    "iron2-mine": 4,
+    "up-tier": 34,
+    "iron2-belt": 7,
+    "iron2-smelt": 4,
+    "belt-belt": 2,
+    "belt": 2,
+    "iron4-mine": 8,
+    "copper2-belt": 11,
+    "copper2-mine": 10,
+    "iron4-smelt": 10,
+    "copper2-smelt": 8,
+    "circuit": 20,
+    "green": 6,
+    "red": 6,
+    "red-belt": 5,
+    "lab-belt": 37,
+    "oil-belt": 11,
+    "coal1-belt": 2,
+    "steel1.2-belt": 9,
+    "steel1.3-belt": 8,
+    "copper3-belt": 10,
+    "module-belt": 8,
+    "blue-belt": 13,
+    "lab": 52,
+    "retire": 3,
+    "purple-belt": 10,
+    "furnace-belt": 4,
+    "coal1-mine": 6,
+    "oil": 4,
+    "clear": 1,
+    "advanced": 28,
+    "jack": 12,
+    "refinery": 9,
+    "sulfur": 10,
+    "engine": 10,
+    "plastic": 4,
+    "engine-belt": 7,
+    "blue": 22,
+    "steel1.2-mine": 6,
+    "steel1.2-smelt": 14,
+    "rail-belt": 5,
+    "stone1-mine": 6,
+    "furnace": 4,
+    "steel1.3-smelt": 14,
+    "steel1.3-mine": 4,
+    "rail": 4,
+    "module": 10,
+    "purple": 14,
+    "copper3-smelt": 8,
+    "copper3-mine": 8,
+    "steel1.5-mine": 4,
+    "steel1.5-smelt": 15,
+    "c-processing-belt": 5,
+    "c-acid-belt": 3,
+    "c-advanced-belt": 7,
+    "c-circuit-belt": 19,
+    "c-coal1-belt": 5,
+    "c-iron2-belt": 8,
+    "c-steel1.1-belt": 5,
+    "c-iron1-belt": 6,
+    "c-oil-belt": 4,
+    "c-motor-belt": 5,
+    "c-grenade-belt": 4,
+    "c-military-belt": 17,
+    "c-crude": 12,
+    "c-iron3-belt": 14,
+    "c-copper2-belt": 15,
+    "c-copper1-belt": 13,
+    "c-steel1.2-belt": 11,
+    "c-copper3-belt": 14,
+    "c-stone-brick1-belt": 7,
+    "c-steel2.1-belt": 7,
+    "c-structure-belt": 12,
+    "c-concrete-pipe": 4,
+    "c-frame-belt": 6,
+    "c-gear-belt": 2,
+    "c-utility-belt": 17,
+    "c-fuel-belt": 2,
+    "c-concrete-belt": 2,
+    "lab-chain": 1,
+    "c-iron3-smelt": 10,
+    "c-iron3-mine": 12,
+    "pad-belt": 2,
+    "c-copper2-smelt": 12,
+    "c-copper2-mine": 8,
+    "c-silo-belt": 5,
+    "c-circuit": 26,
+    "c-rocketfuel-belt": 2,
+    "c-battery-belt": 3,
+    "c-iron-ore1-belt": 6,
+    "c-coal1-mine": 7,
+    "c-oil": 2,
+    "c-refinery": 7,
+    "c-jack": 12,
+    "c-engine-belt": 3,
+    "c-plastic": 3,
+    "c-ammo-belt": 4,
+    "c-advanced": 8,
+    "c-iron2-smelt": 2,
+    "c-iron2-mine": 2,
+    "c-sulfur": 6,
+    "c-acid": 4,
+    "c-processing": 14,
+    "c-pipe": 4,
+    "cargo": 13,
+    "c-copper1-smelt": 10,
+    "c-steel1.1-mine": 10,
+    "c-steel1.1-smelt": 17,
+    "c-copper1-mine": 8,
+    "c-structure": 20,
+    "c-iron1-mine": 4,
+    "c-iron1-smelt": 2,
+    "c-battery": 4,
+    "c-frame": 8,
+    "c-steel2.1-smelt": 4,
+    "c-steel2.1-mine": 4,
+    "c-gear": 2,
+    "c-engine": 4,
+    "c-fuel": 7,
+    "burn": 16,
+    "c-motor": 8,
+    "c-utility": 6,
+    "c-ammo": 2,
+    "c-grenade": 4,
+    "c-stone-brick1-smelt": 4,
+    "c-stone-brick1-mine": 4,
+    "c-military": 2,
+    "c-copper3-smelt": 6,
+    "c-copper3-mine": 6,
+    "port": 57,
+    "c-steel1.2-smelt": 17,
+    "c-steel1.2-mine": 10,
+    "robots": 2,
+    "c-iron-ore1-mine": 2,
+    "c-concrete": 4,
+    "c-rocketfuel": 6,
+    "c-silo": 2,
+    "pad": 2
+   },
+   "made": {
+    "iron-plate": 1069752,
+    "copper-plate": 519832,
+    "steel-plate": 113703,
+    "stone-brick": 63373,
+    "coal": 409086,
+    "plastic-bar": 119402,
+    "electronic-circuit": 200812,
+    "advanced-circuit": 50640,
+    "automation-science-pack": 14918,
+    "logistic-science-pack": 13788,
+    "chemical-science-pack": 11324,
+    "production-science-pack": 5373,
+    "military-science-pack": 2732,
+    "utility-science-pack": 1911,
+    "processing-unit": 2756,
+    "low-density-structure": 3272,
+    "flying-robot-frame": 1211,
+    "battery": 2855,
+    "electric-engine-unit": 1954,
+    "solid-fuel": 24882,
+    "space-science-pack": 0
+   },
+   "engineer": {
+    "stats": {
+     "walked": 439428.4500203376,
+     "built": 23107,
+     "mined": 223,
+     "squeezed": 34
+    },
+    "ticks_by_task": {
+     "idle": 40070,
+     "walk build": 932300,
+     "dig coal": 13690,
+     "(crafting)": 637450,
+     "walk fuel": 767040,
+     "dig rock": 10790,
+     "work build": 42240,
+     "walk fetch": 809370,
+     "work dig coal": 30,
+     "work fuel": 6900,
+     "dig tree": 17500,
+     "walk bunker": 84670,
+     "walk labs": 14090,
+     "work dig stone": 10,
+     "work fetch": 17690,
+     "work dig wood": 30,
+     "walk mall": 308530,
+     "work mall": 20370,
+     "work labs": 200,
+     "walk smithy": 3040,
+     "work smithy": 40,
+     "work bunker": 100,
+     "walk unload": 5030,
+     "work unload": 470
+    }
+   },
+   "robots": [
+    20,
+    20
+   ],
+   "supply_mw": 190.8
+  }
+ },
+ "test_base_check": {
+  "b2-base": {
+   "cfg": {
+    "start": "base"
+   },
+   "milestones": {
+    "steel": 1410,
+    "plastic": 78330,
+    "advanced": 81510,
+    "rolling": 114810,
+    "purple": 188850,
+    "blue": 203340,
+    "green": 208710,
+    "red": 213870,
+    "research": 223560,
+    "mp4": 419760
+   }
+  },
+  "b2-nores": {
+   "cfg": {
+    "start": "base",
+    "known": "none"
+   },
+   "milestones": {
+    "red": 23670,
+    "research": 25140,
+    "steel": 73380,
+    "green": 136410,
+    "plastic": 833640,
+    "advanced": 875460,
+    "rolling": 876330,
+    "blue": 957720,
+    "purple": 1539120,
+    "mp4": 2168700
+   }
+  }
+ },
+ "late_save_and_reload": "bench world saved at 240,000 with the second bus half built: 33 reports to 300,000 identical to the run that never stopped"
+}

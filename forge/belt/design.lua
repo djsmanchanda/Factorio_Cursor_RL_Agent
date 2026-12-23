@@ -1118,7 +1118,7 @@ local function attempt(st, site, P)
     local i2 = site.mirror and #raw - i or i - 1
     q.l.k, q.l.v0 = i2 + floor((b.k - #raw) / 2), 0
     b.lanes[q.l.k] = {q.l}
-    if q.l.mall and q.item == "stone" then d.taps[q.item] = add_tap(st, b, q.l, q.item == "iron-plate" and 12 or 6) end
+    if q.l.mall and (q.item == "stone" or q.item == "coal") then d.taps[q.item] = add_tap(st, b, q.l, q.item == "coal" and 12 or 6) end
   end
   -- roboport slots on both edges of the bus, every 44 tiles
   d.ports = {}
@@ -1528,6 +1528,27 @@ local function settle(st, P, sites, most)
       if tried >= most then break end
     end
   end
+end
+-- The steam plant of a new game: beside the nearest water, with its pipe. Returns the pipe and the parts boiler by boiler.
+function D.plant(st, n, x, y)
+  local near = shore(st, x, y)
+  if not near then return nil, "no shore" end
+  local w, tried, done = 7 * ceil(n / 2), {}, nil
+  -- a site whose pipe finds no way stays closed while the next one is tried
+  for _ = 1, 8 do
+    local F = find_block(st, w + 2, 14, -2, -13, floor((near.x + x) / 2), floor((near.y + y) / 2), 60, function(F)
+      local ix, iy = F:tile(-2, -2)
+      return 2 * (abs(ix - near.x) + abs(iy - near.y)) + 0.5 * (abs(ix - x) + abs(iy - y))
+    end, nil, 2)
+    if not F then break end
+    local gx, gy = F:tile(-2, -2)
+    st.occ[k2(gx, gy)] = nil
+    local pipe = water(st, "plant", gx, gy)
+    if pipe then done = {F = F, water = pipe, parts = B.plant(F, n)}; break end
+    tried[#tried + 1] = {F:rect(-2, -13, w + 2, 14)}
+  end
+  for _, q in ipairs(tried) do for a = q[1], q[1] + q[3] - 1 do for b = q[2], q[2] + q[4] - 1 do if st.occ[k2(a, b)] == "block" then st.occ[k2(a, b)] = nil end end end end
+  return done, not done and "no site" or nil
 end
 -- The grid as it stands, to come back to when a second bus does not fit.
 local GRIDS = {"occ", "fl", "ug", "ugb", "wells"}

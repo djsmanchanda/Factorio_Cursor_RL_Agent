@@ -2,6 +2,7 @@
 local T = require("terrain")
 local E = require("engine")
 local frame = require("frame")
+local K = require("tech")
 local M = {}
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 
@@ -24,10 +25,45 @@ local function hangar(st)
     end end
   end end
 end
+-- A new game has no robots until the labs know them and the second bus makes their frames. The engineer then sets the mall's roboport and puts the
+-- first ones in; the other ports follow where the lines run. Robots build whatever blueprint they reach, beside the engineer.
+function M.first(st, promote)
+  if not st.hand or game.tick % 300 >= st.cfg.plan_every then return end
+  local h = st.hand
+  if not h.port then
+    if K.locked("construction-robot") or K.locked("roboport") or not st.tapped["flying-robot-frame"] then return end
+    local m = st.designs[1].mall
+    local ents = {{n = "roboport", x = m.x + 21, y = m.y + 13}, {n = "big-electric-pole", x = m.x + 21, y = m.y + 16}}
+    E.join(st, ents, nil, true)
+    st.robots_up = true
+    h.port = E.add(st, {kind = "port", key = "p0", ents = ents}).id
+    local c = st.cfg.scratch.robots
+    local ids = {h.port}
+    for _, n in ipairs{"construction-robot", "logistic-robot"} do if not K.locked(n) then
+      local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.first}, load = {n = n, q = c.first, x = m.x + 21, y = m.y + 13}})
+      u.deps = {[h.port] = true}
+      ids[#ids + 1] = u.id
+    end end
+    promote(st, ids)
+    E.log{event = "robots", name = "first", want = c.first}
+  elseif st.units[h.port].done and #st.wait_ports > 0 and (st.port_t or 0) + 1800 < game.tick then
+    -- one port at a time, the nearest to those that stand first
+    local best, bd
+    for i, w in ipairs(st.wait_ports) do for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then
+      local d = max(abs(q.x - w.e.x), abs(q.y - w.e.y))
+      if d <= 49 and (not bd or d < bd) then best, bd = i, d end
+    end end end
+    if best then
+      local w = table.remove(st.wait_ports, best)
+      st.port_t = game.tick
+      E.add(st, {kind = "port", key = w.key, ents = {w.e}})
+    end
+  end
+end
 -- `strain`: how long every robot of a kind has been out while work was waiting, smoothed over some minutes.
 function M.robots(st, net, promote)
   local c = st.cfg.bots
-  if not c or not st.tapped["flying-robot-frame"] or game.tick % 60 >= st.cfg.plan_every then return end
+  if not c or st.hand and not st.robots_up or not st.tapped["flying-robot-frame"] or game.tick % 60 >= st.cfg.plan_every then return end
   local waiting = #st.queue + #st.active
   st.strain = st.strain or {["construction-robot"] = 0, ["logistic-robot"] = 0}
   local out = {["construction-robot"] = net.available_construction_robots == 0 and #st.active > 6, ["logistic-robot"] = net.available_logistic_robots == 0 and waiting > 0}
@@ -37,6 +73,13 @@ function M.robots(st, net, promote)
   for _, n in ipairs{"construction-robot", "logistic-robot"} do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
     if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < c.most then
+      if st.hand then
+        local p = st.ports[1]
+        f.want[n] = f.want[n] + c.step; st.strain[n] = 0
+        promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.step}, load = {n = n, q = c.step, x = p.x, y = p.y}}).id})
+        E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
+        return
+      end
       if not f.unit then f.unit = hangar(st); if not f.unit then return end; promote(st, {f.unit.id}) end
       f.want[n] = f.want[n] + c.step
       st.strain[n] = 0
