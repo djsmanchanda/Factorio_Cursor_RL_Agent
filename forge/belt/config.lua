@@ -21,6 +21,7 @@ M.defaults = {
   red_hops = true,                         -- runs may dive under wider obstacles with red underground belts (7 tiles, yellow 5)
   by_need = false,                         -- hand long ore strips to the hungriest lines first
   parts = {belt = 1, inserter = 1}, parts_rate = {belt = 3, inserter = 1.5},  -- machines and output of the construction-part areas
+  open_mall = 10,                          -- mall machines that stand before the first belt line
   boot = {2, 1, 2},                        -- robot-fed opening: iron crosses, copper crosses, steel cells
   depots = true, depot_from = 60, depot_ahead = 40,  -- buffer chests beside roboports farther than this from the mall, stocked for the pieces in line
   tap_slots = 3,                           -- the first closed slot of a tap's chest: a product may fill the two before it
@@ -34,11 +35,22 @@ M.defaults = {
   -- The build after the robot-fed opening, in the order it is paid for. tap: open a line for the mall at so many items a second;
   -- more: widen it; zone: an area for construction parts; retire: take that metal's robot cells down; mall: machine slots; science: share of the full rate.
   -- The kit holds only 50 furnaces, so brick, plastic and steel come before anything that needs more of them.
-  order = {
-    {"tap", "iron-plate", 2.4}, {"more", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "steel-plate", 0.75}, {"retire", "steel-plate"},
-    {"more", "iron-plate", 4.8}, {"tap", "stone-brick", 0.5}, {"retire", "iron-plate"}, {"mall", 10, 15}, {"tap", "iron-gear-wheel"}, {"zone", "belt"}, {"more", "steel-plate", 0.25},
-    {"tap", "plastic-bar"}, {"tap", "electronic-circuit", 1}, {"tap", "advanced-circuit", 0.5}, {"more", "steel-plate", 1.5}, {"mall", 16, 21}, {"mall", 22, 29},
-    {"more", "iron-plate", 4}, {"tap", "stone"}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25},
+  -- `full` is the quicker one and needs a well-filled starting chest. `lean` opens the road to advanced circuits first, as narrow as it goes:
+  -- furnaces, roboports and logistic chests cannot be made before those flow. `order = nil` picks by what the chest holds.
+  order = nil, order_full = {["electric-furnace"] = 45, ["passive-provider-chest"] = 14, roboport = 16},
+  orders = {
+    full = {
+      {"tap", "iron-plate", 2.4}, {"more", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "steel-plate", 0.75}, {"retire", "steel-plate"},
+      {"more", "iron-plate", 4.8}, {"tap", "stone-brick", 0.5}, {"retire", "iron-plate"}, {"mall", 10, 15}, {"tap", "iron-gear-wheel"}, {"zone", "belt"}, {"more", "steel-plate", 0.25},
+      {"tap", "plastic-bar"}, {"tap", "electronic-circuit", 1}, {"tap", "advanced-circuit", 0.5}, {"more", "steel-plate", 1.5}, {"mall", 16, 21}, {"mall", 22, 29},
+      {"more", "iron-plate", 4}, {"tap", "stone"}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25},
+    },
+    lean = {
+      {"tap", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "steel-plate", 0.25}, {"retire", "steel-plate"}, {"tap", "stone-brick", 0.3},
+      {"more", "iron-plate", 2.4}, {"retire", "iron-plate"}, {"mall", 10, 13}, {"tap", "plastic-bar", 0.2}, {"tap", "electronic-circuit", 0.5}, {"tap", "advanced-circuit", 0.2},
+      {"more", "steel-plate", 0.25}, {"more", "iron-plate", 4.8}, {"more", "steel-plate", 0.5}, {"tap", "iron-gear-wheel"}, {"zone", "belt"}, {"mall", 14, 15}, {"more", "steel-plate", 1.5}, {"mall", 16, 21}, {"mall", 22, 29},
+      {"more", "iron-plate", 4}, {"tap", "stone"}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25}, {"science", 0.25},
+    },
   },
   -- Upgrades once everything stands: the area that never rests while the labs go hungry gets better parts, one step at a time.
   upgrade = true, target = 1.0,            -- until the labs use so many packs of every colour a second; labs are drawn for it
@@ -51,8 +63,22 @@ M.defaults = {
   space = false, silo_rate = 0.15,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
   panels = 2,                              -- rows of four solar panels on the platform
   campus_lanes = 19, campus_spine = 150,
-  burn_modules = 4,                        -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt
-  kit = nil,                               -- what the starting chest holds, {item = count}; nil leaves it as the save has it
+  -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of
+  -- these, a quiet factory burned too little, lubricant ran out and utility science with it
+  burn_modules = 8,
+  -- More robots when every one has been out while work waited, and solar farms once the steam sites are used up. Both need the second bus:
+  -- it makes the robot frames and the batteries. e.g. bots = {strain = 0.6, step = 10, most = 200}, solar = {away = 200}
+  bots = nil, solar = nil,
+  -- What the starting chest holds: {item = count}, a name from `kits`, or nil to leave it as the save has it. `least` came out of
+  -- forge/minkit.py: taking one more piece of anything away locks up the start in at least one of three layouts. It has no slack, and other
+  -- layouts can lock up on it. `small` adds a few cheap parts, one roboport and two furnaces and holds in the others too.
+  kit = nil,
+  kits = {
+    least = {inserter = 8, ["medium-electric-pole"] = 19, ["big-electric-pole"] = 5, ["passive-provider-chest"] = 8, ["requester-chest"] = 2, roboport = 14,
+      ["electric-mining-drill"] = 4, ["electric-furnace"] = 24, ["assembling-machine-1"] = 1},
+    small = {inserter = 12, ["medium-electric-pole"] = 25, ["big-electric-pole"] = 10, ["passive-provider-chest"] = 10, ["requester-chest"] = 3, roboport = 15,
+      ["electric-mining-drill"] = 5, ["electric-furnace"] = 26, ["assembling-machine-1"] = 2},
+  },
   -- mall planning
   batch_seconds = 10, stuck_ticks = 2400, buffer_seconds = 40,
   min_batch = {["iron-gear-wheel"] = 5, ["copper-cable"] = 6, ["electronic-circuit"] = 5, pipe = 10, ["iron-stick"] = 10, ["advanced-circuit"] = 2, ["transport-belt"] = 10},
@@ -67,6 +93,7 @@ function M.load(arg)
     if type(over) ~= "table" then error("forge: configuration is not a JSON object") end
     for k, v in pairs(over) do cfg[k] = v end
   end
+  if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg
 end
 return M

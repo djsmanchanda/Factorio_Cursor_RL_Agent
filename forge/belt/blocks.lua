@@ -287,15 +287,16 @@ function B.steam_module(F, m)
 end
 
 ---------------------------------------------------------------- mall (the only bot-fed block)
--- Six machine pairs per 18 x 9 strip. A pair shares one requester and one provider; a substation powers the strip.
+-- Six machine pairs per 18 x 9 strip. A pair shares one requester, one provider and a medium pole on the tile that is left: steel makes
+-- those, while a substation would need advanced circuits before the first one is made.
 function B.mall_pair(x, y, c, machine)
   local x0 = x + 3 * c
   local rx, px = x0 + 1.5, x0 + (c <= 2 and 0.5 or 2.5)
   local function e(n, ax, ay, d) return {n = n, x = ax, y = ay, d = d} end
   return {
-    a = {e(machine, rx, y + 1.5, N), e("inserter", rx, y + 3.5, S), e("inserter", px, y + 3.5, N), e("requester-chest", rx, y + 4.5), e("passive-provider-chest", px, y + 4.5)},
+    a = {e(machine, rx, y + 1.5, N), e("inserter", rx, y + 3.5, S), e("inserter", px, y + 3.5, N), e("requester-chest", rx, y + 4.5), e("passive-provider-chest", px, y + 4.5),
+      e("medium-electric-pole", x0 + (c <= 2 and 2.5 or 0.5), y + 4.5)},
     b = {e(machine, rx, y + 7.5, S), e("inserter", rx, y + 5.5, N), e("inserter", px, y + 5.5, S)},
   }
 end
-function B.mall_sub(x, y) return {n = "substation", x = x + 9, y = y + 5} end
 return B

@@ -92,7 +92,11 @@ end
 local function campus_plan(cfg)
   local rows = {}
   for _, r in ipairs(ROWS2) do if cfg.space or not r.space then rows[#rows + 1] = r end end
-  return {pre = "c-", rows = rows, silo = cfg.silo_rate, packs = PACKS2, rate = cfg.campus_rate, mall = cfg.campus_mall, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true}
+  local mall = {}
+  for n, q in pairs(cfg.campus_mall) do mall[n] = q end
+  if cfg.bots then mall["flying-robot-frame"] = 0.05 end
+  if cfg.solar then mall.battery = 0.15 end
+  return {pre = "c-", rows = rows, silo = cfg.silo_rate, packs = PACKS2, rate = cfg.campus_rate, mall = mall, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true}
 end
 
 -- Work backwards from the science rate to every supply lane and assembly row.
@@ -122,6 +126,7 @@ local function demand(st, P)
     if q then
       local l = want(lane or item, "mall", q)
       l.mall = item; l.uses = l.uses - 1
+      l.malls = l.malls or {}; l.malls[#l.malls + 1] = item
       if lane then l.part = l.part or {}; l.part[item] = (l.part[item] or 0) + q end
     end
   end
@@ -436,8 +441,9 @@ local function rect_ok(st, F, p, q, w, h)
 end
 
 -- A tap: splitter on the lane, a short branch, one fast inserter, one passive chest for the mall.
-local function add_tap(st, b, l, bar)
+local function add_tap(st, b, l, bar, item)
   local u = 3 * l.k + 1
+  item = item or l.item
   local top = l.part and l.joined or l.v0
   for v = top + 1, top + 40 do
     for _, sd in ipairs{1, -1} do
@@ -452,9 +458,8 @@ local function add_tap(st, b, l, bar)
         if pole then
           l.cuts[v] = sd; l.last = max(l.last or 0, v)
           commit(st, b, tmp)
-          local item = l.part and l.mall or l.item
           return {lane = l, v = v, item = item, ents = {b.F:ent("transport-belt", u + sd, v + 1, 8), b.F:ent("transport-belt", u + sd, v + 2, 8, 1, 1, {tapbelt = item}),
-            b.F:ent("fast-inserter", u + sd, v + 3, 0, 1, 1, l.part and {filter = l.mall} or nil), b.F:ent("passive-provider-chest", u + sd, v + 4, nil, 1, 1, {bar = bar, tap = item}),
+            b.F:ent("fast-inserter", u + sd, v + 3, 0, 1, 1, l.part and {filter = item} or nil), b.F:ent("passive-provider-chest", u + sd, v + 4, nil, 1, 1, {bar = bar, tap = item}),
             b.F:ent("medium-electric-pole", pole[1], pole[2])}}
         end
       end
@@ -934,8 +939,8 @@ end
 local prof, prof_name
 local function lap(name) if prof then prof.stop(); log({"", "LAP ", prof_name, " ", prof}) end; prof_name = name; prof = name and helpers.create_profiler() or nil end
 D.lap = lap
--- Crude for a block: the pipe goes from the best well of a field to local tile (a, bb) of `o`; further wells join it.
-local function crude(st, o, gx, gy, want)
+-- `leave`: wells of the field to keep for a block that is still to come. Crude for a block: the pipe goes from the best well of a field to local tile (a, bb) of `o`; further wells join it.
+local function crude(st, o, gx, gy, want, leave)
   local used = st.wells
   local wells = find_wells(st, gx, gy, used)
   if #wells == 0 then return "no oil" end
@@ -953,7 +958,7 @@ local function crude(st, o, gx, gy, want)
   local all = {pipes, o.o.pipes}
   local yield = wells[1].a / 3e5 * 10
   for i = 2, #wells do
-    if yield >= want then break end
+    if yield >= want or #wells - i < (leave or 0) then break end
     local w = wells[i]
     local jk = {n = "pumpjack", x = w.x, y = w.y}
     if E.free(st, {jk}) then
@@ -1106,7 +1111,10 @@ local function attempt(st, site, P)
       served(row)
       local l = row.out
       for _, l in pairs{row.sulfur} do if l.mall and not d.taps[l.item] then d.taps[l.item] = add_tap(st, b, l, st.cfg.tap_slots) end end
-      if l and l.mall and not d.taps[l.mall] and (not l.part or l.mall == r.product) then d.taps[l.mall] = add_tap(st, b, l, st.cfg.tap_hold[l.mall] or st.cfg.tap_slots) end
+      -- a shared lane carries both parts only below its second producer
+      if l and l.mall and (not l.part or r.flank) then for _, m in ipairs(l.malls) do
+        if not d.taps[m] then d.taps[m] = add_tap(st, b, l, st.cfg.tap_hold[m] or st.cfg.tap_slots, l.part and m or nil) end
+      end end
     end
   end
   d.trail = trail
@@ -1267,7 +1275,7 @@ local function attempt(st, site, P)
       o.water = wash(st, o.F, o.o.water_goal, o.o.crude_goal, "sulfur")
       if not o.water then return nil, "sulfur water" end
     end
-    local why = crude(st, o, gx, gy, o.row.nr * 20 * 1.1)
+    local why = crude(st, o, gx, gy, o.row.nr * 20 * 1.1, d.fuel and 3)
     if why then return nil, why end
   end
   if d.fuel then
@@ -1296,7 +1304,10 @@ local function attempt(st, site, P)
       unshut(st, s)
       local function open_tile(a, bb) local x, y = F:tile(a, bb); st.occ[k2(x, y)] = nil; return x, y end
       local gx, gy = open_tile(-2, 0)
+      local ways = {}
+      shut_way(st, ways, "steam water", F, -3, -2, -1, 0)
       s0.run = run_belt(st, "steam coal", s.exit[1], s.exit[2], s.dir, gx, gy, heading_a(rot))
+      open_way(st, ways, "steam water")
       E.claim(st, B.steam_head(F))
       st.occ[k2(F:tile(7 * M, 0))] = "stop"   -- nothing may run where the coal belt ends, or coal would spill onto it
       local wx, wy = open_tile(-2, -2)
@@ -1359,7 +1370,11 @@ local function attempt(st, site, P)
     local gx, gy = F:tile(-2, 0); st.occ[k2(gx, gy)] = nil
     st.occ[k2(sx, sy)] = nil
     local s0 = {F = F, modules = M, burn = true}
+    -- the water inlet lies two tiles beside the belt's: keep the way to it open while the belt is drawn
+    local ways = {}
+    shut_way(st, ways, "burn water", F, -3, -2, -1, 0)
     s0.run = run_belt(st, "solid fuel", sx, sy, b.head, gx, gy, heading_a(rot))
+    open_way(st, ways, "burn water")
     if not s0.run then return nil, "burn run" end
     E.claim(st, B.steam_head(F))
     st.occ[k2(F:tile(7 * M, 0))] = "stop"

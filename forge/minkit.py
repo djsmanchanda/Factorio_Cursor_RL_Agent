@@ -70,7 +70,15 @@ def search(a):
     s.limit = {json.dumps(l): t * a.late for l, t in zip(LAYOUTS, base)}
     s.note("full kit", FULL, base)
     if a.start:
-        shrink(s, json.loads(Path(a.start).read_text()), first)
+        kit = json.loads(Path(a.start).read_text())
+        # a start that fails somewhere grows by a tenth of everything until it holds in every layout
+        while True:
+            ok, rows = s.passes([kit], LAYOUTS)
+            s.note("start", kit, rows[0])
+            if ok[0]:
+                break
+            kit = {i: q + max(1, round(q * 0.1)) if q else 0 for i, q in kit.items()}
+        shrink(s, kit)
         return
     # every item alone
     trials = [(i, q) for i, n in FULL.items() for q in sorted({0, n // 4, n // 2})]
@@ -87,14 +95,14 @@ def search(a):
     ok, rows = s.passes(kits, LAYOUTS)
     kit = next((k for k, good in zip(kits, ok) if good), FULL)
     s.note("all cuts at once", kit, next((r for r, good in zip(rows, ok) if good), base))
-    shrink(s, kit, first)
+    shrink(s, kit)
 
 
-def shrink(s, kit, first):
+def shrink(s, kit):
     """Single cuts until none passes any more."""
     while True:
-        cuts = [(i, q) for i, n in kit.items() if n for q in sorted({0, n // 2, n * 3 // 4, n - 1}) if q > s.floor.get(i, -1)]
-        ok, rows = s.passes([{**kit, i: q} for i, q in cuts], first)
+        cuts = [(i, q) for i, n in kit.items() if n for q in sorted({n // 2, n * 3 // 4, n - 1}) if q > s.floor.get(i, -1)]
+        ok, rows = s.passes([{**kit, i: q} for i, q in cuts], LAYOUTS)
         for (i, q), good in zip(cuts, ok):
             if not good:
                 s.floor[i] = max(q, s.floor.get(i, -1))
