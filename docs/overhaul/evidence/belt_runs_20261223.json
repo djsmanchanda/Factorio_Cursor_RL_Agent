@@ -2157,8 +2157,200 @@
      "mp4": 582570
     },
     "end": 582570
+   },
+   "full": {
+    "cfg": {},
+    "milestones": {
+     "rolling": 116940,
+     "research": 215970,
+     "mp4": 432570
+    },
+    "end": 432570
    }
   },
   "note": "k1: m = least, p = first padded version, 8 layouts each. k2: small, 10 layouts; the 0.8 layout had no site for its steel cell. k3: small after that fix."
+ },
+ "everything_from_the_small_chest": {
+  "note": "kit = small, second bus from first science, to research on all six packs.",
+  "runs": {
+   "s11-small": {
+    "cfg": {
+     "rate": 0.7,
+     "campus_from": "research",
+     "bots": {
+      "strain": 0.6,
+      "step": 10,
+      "most": 200
+     },
+     "solar": {
+      "away": 200
+     },
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     }
+    },
+    "milestones": {
+     "steel": 1410,
+     "plastic": 98940,
+     "advanced": 102000,
+     "rolling": 131160,
+     "blue": 277350,
+     "red": 293220,
+     "green": 304350,
+     "purple": 317910,
+     "research": 320700,
+     "processing": 523590,
+     "mp4": 542520,
+     "structure": 600240,
+     "military": 669180,
+     "utility": 681840,
+     "space": 1053900
+    },
+    "orbit": [
+     [
+      "ordered",
+      995820
+     ],
+     [
+      "hub",
+      1007520
+     ],
+     [
+      "built",
+      1048800
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      542501
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      874505
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      965887
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1136054
+     ],
+     [
+      "physical-projectile-damage-7",
+      9,
+      1354329
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1450719
+     ]
+    ],
+    "robots_at_end": [
+     80,
+     204
+    ],
+    "seen_until": 1499400
+   },
+   "s11-small65": {
+    "cfg": {
+     "rate": 0.65,
+     "campus_from": "research",
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     }
+    },
+    "milestones": {
+     "steel": 1320,
+     "plastic": 95340,
+     "advanced": 107850,
+     "rolling": 139200,
+     "purple": 304110,
+     "green": 306330,
+     "red": 307170,
+     "blue": 313920,
+     "research": 316920,
+     "mp4": 532860,
+     "processing": 557100,
+     "structure": 561990,
+     "military": 668970,
+     "utility": 682590,
+     "space": 1129800
+    },
+    "orbit": [
+     [
+      "ordered",
+      1071780
+     ],
+     [
+      "hub",
+      1083300
+     ],
+     [
+      "built",
+      1124940
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      532833
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      805625
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      869910
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1216951
+     ],
+     [
+      "physical-projectile-damage-7",
+      9,
+      1435225
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1443582
+     ]
+    ],
+    "robots_at_end": [
+     50,
+     50
+    ],
+    "seen_until": 1647000
+   }
+  }
  }
 }
