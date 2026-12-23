@@ -8,6 +8,34 @@ M.defaults = {
   -- research in this order, each as soon as its packs are made; the last one fills the time and repeats
   goals = {"mining-productivity-3", "mining-productivity-3"},
   forget = {},                             -- test aid: technologies to research again
+  -- "scratch": a new game. The test base goes with its robots, power, chest and research; one engineer starts with what the game gives and does
+  -- by hand what no machine does yet. "base": the playground's base, with whatever `known` and `kit` leave of it.
+  start = "scratch",
+  scratch = {
+    items = {["iron-plate"] = 8, wood = 1, ["stone-furnace"] = 1, ["burner-mining-drill"] = 1},
+    build = 6,                             -- ticks between two things put down by hand
+    round = 60,                            -- seconds of work a machine is given at a time: the engineer comes by about this often
+    open = 12, window = {6, 16},           -- pieces open at once, and how far ahead parts are made: for the first base, and after it
+    bulk = 80,                             -- pieces open at once when their parts lie about in plenty
+    look = 60,                             -- pieces beyond the window an idle mall already makes parts for
+    trip = 40, keen = 6,                   -- parts that make a building trip worth it, and how much more it then counts than small errands
+    packs = 40,                            -- science packs in the works at once for the first labs
+    boilers = 2, labs = 8, robots = {first = 20}, fly = {"construction-robotics", "logistic-robotics"},
+    lift = {"inserter-capacity-bonus-2"},  -- as soon as blue science runs: every inserter then carries two pieces, and most rows are held up by theirs
+    first = {"electric-mining-drill", "automation", "logistics"},  -- in this order, before the cheapest one
+    learn = {"advanced-material-processing", "fast-inserter"},  -- what the first labs study beyond what the build waits for
+    mall_also = {coal = 2, ["iron-gear-wheel"] = 2},  -- coal for the engineer, as two hundred furnaces burn four pieces a second; gears are what everything built by hand takes
+    -- the first base, in the order it is put up
+    order = {{"cell", "iron-ore"}, {"smithy", 2}, {"cell", "iron-ore"}, {"cell", "stone"}, {"cell", "coal"}, {"cell", "iron-ore", 2}, {"cell", "coal"}, {"cell", "copper-ore"}, {"cell", "iron-ore"}, {"store"},
+      {"plant", 1}, {"labs", 2}, {"cell", "copper-ore"}, {"cell", "iron-ore", 2}, {"mall", 2}, {"cell", "coal", 2, true}, {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"labs", 2}, {"mall", 2}, {"smithy", 2},
+      {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"mall", 4}, {"plant", 1}, {"cell", "stone", 1, true}, {"labs", 4}, {"smithy", 4}, {"mall", 2}},
+    -- a new game plays on by itself: second bus as soon as the first one stands, robots, rocket and white science
+    set = {rate = 0.65, parts_rate = {belt = 2, inserter = 1}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, bots = {strain = 0.6, step = 10, most = 200},
+      goals = {"mining-productivity-3", "mining-productivity-3", "physical-projectile-damage-6", "landing-pad-unloading-bay", "logistic-system", "physical-projectile-damage-7", "mining-productivity-3"},
+      quick = {"advanced-material-processing"},
+      extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
+        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4"}},
+  },
   -- What is researched at the start: nil keeps the save's state. Otherwise every technology that costs a pack beyond the level is forgotten
   -- together with its bonus: "yellow", "purple", "blue", "green" (each with the packs before it), "red" or "none". The build then says what to study.
   known = nil, known_also = {},            -- `known_also`: exceptions that stay known
@@ -69,6 +97,13 @@ M.defaults = {
       {"science", 0.5, "b"}, {"more", "iron-plate", 2.4}, {"mall", 8, 13}, {"science", 0.5, "rg"}, {"more", "steel-plate", 0.75}, {"more", "iron-plate", 4.8}, {"mall", 14, 21},
       {"science", 0.5, "p"}, {"science", 0.5, "b"}, {"science", 0.5, "p"}, {"mall", 22, 29}, {"tap", "stone"},
     },
+    -- `handmade`: the same climb behind a first base built by hand.
+    handmade = {
+      {"tap", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"tap", "steel-plate", 0.25}, {"tap", "stone-brick", 0.3}, {"tap", "coal", 1.5}, {"more", "iron-plate", 2.4},
+      {"tap", "iron-gear-wheel", 0.5}, {"zone", "belt"}, {"tap", "electronic-circuit", 0.4}, {"science", 0.5, "rg"}, {"retire", "copper-plate"}, {"retire", "iron-plate"}, {"retire", "stone-brick"},
+      {"tap", "plastic-bar", 0.2}, {"tap", "advanced-circuit", 0.2}, {"science", 0.5, "b"}, {"more", "iron-plate", 2.4}, {"mall", 10, 13}, {"science", 0.5, "rg"}, {"more", "steel-plate", 0.75},
+      {"more", "iron-plate", 4.8}, {"mall", 14, 21}, {"science", 0.5, "p"}, {"science", 0.5, "b"}, {"science", 0.5, "p"}, {"mall", 22, 29}, {"tap", "stone"},
+    },
     -- `steady` knows all of that but has slow robots: belts are two thirds of all pieces, so the area that makes them comes early.
     steady = {
       {"tap", "iron-plate", 2.4}, {"retire", "iron-plate"}, {"tap", "copper-plate", 1.2}, {"retire", "copper-plate"}, {"tap", "steel-plate", 0.25}, {"retire", "steel-plate"}, {"tap", "iron-gear-wheel", 0.5}, {"zone", "belt"},
@@ -119,9 +154,14 @@ M.defaults = {
 function M.load(arg)
   local cfg = {given = {}}
   for k, v in pairs(M.defaults) do cfg[k] = v end
+  cfg.scratch = {}
+  for k, v in pairs(M.defaults.scratch) do cfg.scratch[k] = v end
   if arg and arg ~= "" then
     local over = helpers.json_to_table(arg)
     if type(over) ~= "table" then error("forge: configuration is not a JSON object") end
+    -- settings of the new game may be given one by one
+    for k, v in pairs(over.scratch or {}) do cfg.scratch[k] = v end
+    over.scratch = nil
     for k, v in pairs(over) do cfg[k] = v; cfg.given[k] = true end
   end
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end

@@ -9,9 +9,9 @@ local G = {}
 local floor, min, max, huge = math.floor, math.min, math.max, math.huge
 local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt", splitter = "fast-splitter"}
 local BETTER = {["assembling-machine-2"] = "assembling-machine-3"}
-local WORKER = {["electric-mining-drill"] = true, ["electric-furnace"] = true, ["assembling-machine-2"] = true, ["assembling-machine-3"] = true,
+local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling-machine-1"] = true, ["electric-mining-drill"] = true, ["electric-furnace"] = true, ["assembling-machine-2"] = true, ["assembling-machine-3"] = true,
   ["chemical-plant"] = true, ["oil-refinery"] = true, lab = true, pumpjack = true}
-local SKIP = {mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
+local SKIP = {cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
 
 -- Everything that stands, by area. In a mixed row every recipe is an area of its own: helpers that rest would hide the machine
 -- that never does. Belts and inserters are kept with the row. Areas keep their own records, because a swap changes a piece's name.
@@ -31,7 +31,7 @@ local function learn(st)
       -- drills that came later get the same treatment as the first ones
       if u.kind:find("%-mine$") and row.step > 0 then row.step = 0; row.full = nil end
       for _, e in pairs(u.ents) do
-        local r = {n = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe}
+        local r = {n = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe, ent = st.hand and e or nil}
         if WORKER[e.n] then
           local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
           local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
@@ -62,6 +62,8 @@ local function sample(st)
   local s, code, blend = E.surface(), defines.entity_status, st.cfg.grow_blend
   for _, a in pairs(st.areas) do
     local n, k, miss = 0, 0, {}
+    -- in a new game the same place holds a better machine from time to time
+    if st.hand then for _, l in ipairs{a.work, a.arms, a.belts} do for _, r in ipairs(l) do local e = r.ent; if e and (r.n ~= e.n or r.x ~= e.x) then r.n, r.x, r.y, r.e = e.n, e.x, e.y, nil end end end end
     for _, r in ipairs(a.work) do
       if not (r.e and r.e.valid) then r.e = s.find_entity(r.n, {r.x, r.y}) end
       if r.e then
@@ -126,7 +128,7 @@ local function speed_up(st, list) E.modules(st, "up-speed", list, "speed-module"
 local function swap(st, kind, list, to)
   if #list == 0 then return end
   E.upgrade(st, kind, list, to)
-  for _, r in ipairs(list) do if to[r.n] then r.n = to[r.n]; r.e = nil end end
+  for _, r in ipairs(list) do if to[r.n] and not r.ent then r.n = to[r.n]; r.e = nil end end
 end
 
 -- The ladder of one area. Returns a word for the log, or nil when nothing is left to improve.

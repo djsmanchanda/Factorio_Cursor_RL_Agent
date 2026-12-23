@@ -15,7 +15,7 @@ pytestmark = [pytest.mark.slow, pytest.mark.skipif(not (forge.LAB / "runtime/bin
 
 
 def test_a_start_without_research_studies_what_its_build_needs():
-    run = forge.run("test-tech", {"max_ticks": 66000, "known": "none"}, mod_dir=ROOT / "forge/belt", timeout=150)
+    run = forge.run("test-tech", {"max_ticks": 66000, "start": "base", "known": "none"}, mod_dir=ROOT / "forge/belt", timeout=150)
     assert not run["error"], run["error"]
     back = next(r for r in run["rows"] if r["event"] == "rollback")
     assert back["known"] == 0 and back["robots"] == 0 and back["cargo"] == 0 and back["mining"] == 0
@@ -30,8 +30,8 @@ def test_a_start_without_research_studies_what_its_build_needs():
     assert last["room"] >= 24, last["room"]
 
 
-def test_a_normal_start_keeps_its_research():
-    run = forge.run("test-tech-all", {"max_ticks": 1900}, mod_dir=ROOT / "forge/belt", timeout=120)
+def test_the_test_base_keeps_its_research():
+    run = forge.run("test-tech-all", {"max_ticks": 1900, "start": "base"}, mod_dir=ROOT / "forge/belt", timeout=120)
     assert not run["error"], run["error"]
     assert not [r for r in run["rows"] if r["event"] == "rollback"]
     assert next(r for r in run["rows"] if r["event"] == "order")["pick"] == "full"

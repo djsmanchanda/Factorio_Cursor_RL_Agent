@@ -146,13 +146,18 @@ def pipes(ents):
 SIZE = {"electric-mining-drill": (3, 3), "electric-furnace": (3, 3), "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "assembling-machine-3": (3, 3),
         "lab": (3, 3), "chemical-plant": (3, 3), "oil-refinery": (5, 5), "pumpjack": (3, 3), "roboport": (4, 4), "steam-engine": (3, 5), "inserter": (1, 1),
         "long-handed-inserter": (1, 1), "fast-inserter": (1, 1), "rocket-silo": (9, 9), "cargo-landing-pad": (8, 8)}
-SUPPLY = {"medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
+SUPPLY = {"small-electric-pole": 2.5, "medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
+
+
+def fresh(ents):
+    """A new game: nothing stands yet, and the grid grows from the mall's first pole."""
+    return any(e["n"] == "small-electric-pole" for e in ents)
 
 
 def unpowered(ents):
     """Electric machines no planned pole reaches. The start kit's own substations at (-10..8, -8..10) count too."""
-    grid = defaultdict(list)
-    for e in ents + [dict(n="substation", x=x, y=y) for x in (-10, 8) for y in (-8, 10)]:
+    grid, new = defaultdict(list), fresh(ents)
+    for e in ents + [dict(n="substation", x=x, y=y) for x in (-10, 8) for y in (-8, 10) if not new]:
         if e["n"] in SUPPLY:
             grid[(int(e["x"] // 16), int(e["y"] // 16))].append((e["x"], e["y"], SUPPLY[e["n"]]))
     out = []
@@ -169,13 +174,16 @@ def unpowered(ents):
     return out
 
 
-WIRE = {"medium-electric-pole": 9, "big-electric-pole": 32, "substation": 18}
+WIRE = {"small-electric-pole": 7.5, "medium-electric-pole": 9, "big-electric-pole": 32, "substation": 18}
 
 
 def loose(ents):
     """Poles that cannot be wired to the start kit's grid through the planned ones. Wire reach is the shorter of the two poles'."""
     poles = [(e["x"], e["y"], WIRE[e["n"]], e["kind"]) for e in ents if e["n"] in WIRE and e["kind"] != "boot"]
-    poles += [(x, y, 18, "start") for x in (-10, 8) for y in (-8, 10)]
+    if fresh(ents):
+        poles = [p[:3] + ("start",) if p[3] == "mall-pole" else p for p in poles]
+    else:
+        poles += [(x, y, 18, "start") for x in (-10, 8) for y in (-8, 10)]
     grid = defaultdict(list)
     for i, p in enumerate(poles):
         grid[(int(p[0] // 32), int(p[1] // 32))].append(i)

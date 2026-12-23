@@ -52,12 +52,18 @@ function B.smelter_pair(F, k)
   for b = 6 * k, 6 * k + 5 do e[#e + 1] = F:ent("transport-belt", 4, b, S); e[#e + 1] = F:ent("transport-belt", 5, b, N) end
   return e
 end
+-- A place for a furnace: three tiles for an electric one; a stone or steel one takes the two by two tiles from (sa, sb) beside the same inserters.
+local function furnace(F, a, b, sa, sb)
+  local x, y = F:at(sa + 1, sb + 1)
+  return F:ent("electric-furnace", a, b, N, 3, 3, {alt = {x, y}})
+end
 -- Steel: ore furnace, inserter, steel furnace in line along the same two belts. A chunk is 8 rows and gives 0.25 steel a second.
 function B.steel_chunk(F, k)
   local b, e = 8 * k, {}
   for q = b, b + 7 do e[#e + 1] = F:ent("transport-belt", 4, q, S); e[#e + 1] = F:ent("transport-belt", 5, q, N) end
   for _, a in ipairs{0, 7} do
-    e[#e + 1] = F:ent("electric-furnace", a, b, N, 3, 3); e[#e + 1] = F:ent("inserter", a + 1, b + 3, N); e[#e + 1] = F:ent("electric-furnace", a, b + 4, N, 3, 3)
+    local s = a == 0 and 1 or a
+    e[#e + 1] = furnace(F, a, b, s, b + 1); e[#e + 1] = F:ent("inserter", a + 1, b + 3, N); e[#e + 1] = furnace(F, a, b + 4, s, b + 4)
   end
   e[#e + 1] = F:ent("inserter", 3, b + 1, E); e[#e + 1] = F:ent("long-handed-inserter", 3, b + 5, W)
   e[#e + 1] = F:ent("long-handed-inserter", 6, b + 1, W); e[#e + 1] = F:ent("inserter", 6, b + 5, E)
@@ -68,7 +74,7 @@ function B.smelter_chunk(F, k)
   local e = {}
   for j = 2 * k, 2 * k + 1 do
     local b = 3 * j
-    e[#e + 1] = F:ent("electric-furnace", 0, b, N, 3, 3); e[#e + 1] = F:ent("electric-furnace", 7, b, N, 3, 3)
+    e[#e + 1] = furnace(F, 0, b, 1, b); e[#e + 1] = furnace(F, 7, b, 7, b)
     e[#e + 1] = F:ent("inserter", 3, b, E); e[#e + 1] = F:ent("long-handed-inserter", 3, b + 1, W)
     e[#e + 1] = F:ent("long-handed-inserter", 6, b, W); e[#e + 1] = F:ent("inserter", 6, b + 1, E)
   end
@@ -264,6 +270,20 @@ function B.oil(F, nr, np)
 end
 
 ---------------------------------------------------------------- steam block
+-- The first plant of a new game: boilers in pairs, two engines each, coal from chests that are filled by hand. Water enters at (-1, -2).
+function B.plant(F, n)
+  local parts = {}
+  for i = 0, n - 1 do
+    local a = 7 * math.floor(i / 2) + 3 * (i % 2)
+    local first = {F:ent("boiler", a, -3, N, 3, 2), F:ent("burner-inserter", a + 1, -1, S), F:ent("iron-chest", a + 1, 0, nil, 1, 1, {bunker = true}), F:ent("steam-engine", a, -8, N, 3, 5)}
+    if i == 0 then first[#first + 1] = F:ent("pipe", -1, -2) end
+    if i % 2 == 0 then first[#first + 1] = F:ent("small-electric-pole", i == 0 and -1 or a - 1, -8) end
+    if i > 0 and i % 2 == 0 then first[#first + 1] = F:ent("pipe", a - 1, -2) end
+    if i % 2 == 1 then first[#first + 1] = F:ent("small-electric-pole", a + 3, -8) end
+    parts[i + 1] = {first, {F:ent("steam-engine", a, -13, N, 3, 5)}}
+  end
+  return parts
+end
 -- Coal belt along b = 0, boilers and two engines on each side. A module is 7 tiles: two boilers a side and a pipe-and-pole gap.
 -- Coal enters at (-1, 0) heading +a, water at (-1, -2).
 B.STEAM_TOP, B.STEAM_H = -13, 27
@@ -289,13 +309,13 @@ end
 ---------------------------------------------------------------- mall (the only bot-fed block)
 -- Six machine pairs per 18 x 9 strip. A pair shares one requester, one provider and a medium pole on the tile that is left: steel makes
 -- those, while a substation would need advanced circuits before the first one is made.
-function B.mall_pair(x, y, c, machine)
+function B.mall_pair(x, y, c, machine, pole)
   local x0 = x + 3 * c
   local rx, px = x0 + 1.5, x0 + (c <= 2 and 0.5 or 2.5)
   local function e(n, ax, ay, d) return {n = n, x = ax, y = ay, d = d} end
   return {
     a = {e(machine, rx, y + 1.5, N), e("inserter", rx, y + 3.5, S), e("inserter", px, y + 3.5, N), e("requester-chest", rx, y + 4.5), e("passive-provider-chest", px, y + 4.5),
-      e("medium-electric-pole", x0 + (c <= 2 and 2.5 or 0.5), y + 4.5)},
+      e(pole or "medium-electric-pole", x0 + (c <= 2 and 2.5 or 0.5), y + 4.5)},
     b = {e(machine, rx, y + 7.5, S), e("inserter", rx, y + 5.5, N), e("inserter", px, y + 5.5, S)},
   }
 end

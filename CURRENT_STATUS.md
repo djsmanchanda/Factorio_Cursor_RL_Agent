@@ -2472,3 +2472,13 @@ technologies, and the order opens science colour by colour. From nothing the fin
 2,607,060) and white science at 3,767,700; from blue MP4 at 1,201,860. The normal start stays at 419,760. The small chest works down to blue.
 Evidence: docs/overhaul/evidence/belt_less_research_20261223.json. 18 focused tests passed; fast gate failed only on its case budget
 (952/940, over before this change). Opt-in: `known`. Lifecycle: new Forge worlds only.
+
+## 2026-12-23 18:57 IST — Forge belt factory: a new game from empty hands
+`/forge` now clears the test base and plays a new game: vanilla starting items, one engineer who walks, mines, crafts, fuels and builds by hand, no
+research, no robots, no free power. Burner drills, steam and hand-fed labs earn the belt factory; machines are swapped for better ones as the labs
+unlock them; robots join when the second bus makes their frames. Final code, default settings: blue 605,220, MP4 1,570,830, white science 1,572,960,
+a technology on all six packs 2,356,304 (first bus only at rate 0.7: MP4 1,202,670). Two other layouts, run just before the last few fixes,
+also reached white science (1,704,240 and 1,783,560). The old start is `{"start": "base"}` and still reaches MP4 at 419,760. A save in the middle of
+the second bus reloads identically. One map, in peaceful mode: nothing is built against biters.
+Evidence: docs/overhaul/evidence/belt_from_scratch_20261223.json. 20 focused tests passed; fast gate failed only on its case budget (952/940, over
+before this change). Lifecycle: new Forge worlds only.

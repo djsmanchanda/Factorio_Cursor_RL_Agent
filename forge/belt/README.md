@@ -1,8 +1,9 @@
 <!-- Path: forge/belt/README.md | Purpose: How the belt factory is drawn, built and enlarged, the rules it follows and how to check a design. -->
 # Belt factory
 
-The belt version of Forge. Robots build, and carry items only for the mall. Ore, plates, parts, coal and science travel
-by belt. The older robot-fed version stays in [../mod](../mod).
+The belt version of Forge. It plays a new game from the first hand-mined ore: an engineer builds a first base by hand, then a belt factory, and
+swaps machines for better ones as the labs unlock them. Ore, plates, parts, coal and science travel by belt. The older robot-fed version
+stays in [../mod](../mod).
 
 ```bash
 python3 forge/forge.py demo --mod belt --ticks 600000 --every 20
@@ -11,8 +12,54 @@ python3 forge/check_plan.py data/forge-lab/runs/draw/script-output/plan.json    
 python3 forge/cohort.py NAME ARMS.json --ticks 900000 --host miniship --workers 6   # many worlds on another machine, about 2 GB each
 ```
 
-To watch it, load `saves/mod_playground.zip` with this mod and type `/forge {"speed": 10}`. For everything up to white science:
-`/forge {"speed": 10, "campus": true, "space": true}`.
+To watch it, load `saves/mod_playground.zip` with this mod and type `/forge {"speed": 10}`. The playground's test base is cleared and a new game
+begins. Drawing the layout takes about half a minute first, while the game stands still.
+
+`/forge {"speed": 10, "start": "base"}` keeps the test base with its robots, power, chest and research instead. The sections on the starting chest and
+on less research are about that start.
+
+## A new game
+
+Nothing is given but what the game gives: 8 iron plates, 1 wood, a burner drill and a stone furnace. No research, no robots, no power.
+
+**The engineer** ([hand.lua](hand.lua)) is a character without a player. It walks at the game's speed on paths from the game's own pathfinder, mines and
+crafts at hand speed, reaches ten tiles, has eighty slots, and builds only from its pockets. It puts down at most ten things a second. Every decision
+goes to the place with the most work for the time it takes to get there and do it; whatever lies within reach on the way is done in passing. When it
+is boxed in or finds no way, it steps through after the time the walk would have taken; every time is logged as `squeeze`.
+
+**The first base** ([starter.lua](starter.lua)) goes up in the order of `scratch.order` in [config.lua](config.lua):
+
+1. Burner drills that drop straight into stone furnaces, one each on stone and coal early. Ore is dug by hand until electric drills are known.
+2. A pump, a boiler and two steam engines. Coal comes from a chest the engineer fills: one fire to look after instead of thirty.
+3. Labs fed by hand, a mall fed by hand, and a row of furnaces for steel and brick.
+
+It earns `electric-mining-drill`, `automation`, `logistics` and what else belt-fed science needs. When the belts deliver, all of it is taken down.
+
+**Then the belts.** From there on it is the same plan as with robots, step by step (`orders.handmade`), only that every part is made in the mall and carried by hand. What
+differs from a start with research:
+
+- Two hundred furnaces burn coal until electric ones replace them. The coal line gets a branch with a chest for the engineer.
+- Inserters carry one piece at a time. A plain one hands a circuit assembler enough cable for 0.3 circuits a second, so circuit, gear and belt rows get fast ones as
+  soon as those are known. The gear and circuit taps keep slow ones: what they leave on the belt is science.
+- An idle mall makes parts for the next sixty pieces, as long as gears and circuits are to spare.
+- As soon as blue science runs the labs study `inserter-capacity-bonus-2`, which doubles what every inserter in the factory carries.
+- What has waited long counts for more: the last pole at the far end of a line, a part nobody fetched. Otherwise two hundred fires always come first.
+- The labs study what the next pieces need and what stands there locked, then the way to robots.
+
+**Things get better in place** ([tiers.lua](tiers.lua)). The layout names the last version of everything. What cannot be made yet stands in with the best
+one that can, and is swapped a few pieces at a time:
+
+| Place | First | Then | Last |
+|---|---|---|---|
+| Furnace | stone, fuelled by hand | steel | electric |
+| Assembler | 1 | 2 | 3, where science waits for it |
+| Inserter at a tap | plain | fast | |
+| Belt | yellow | | red, where a lane is the limit |
+| Chest | iron | | logistic, once robots fly |
+| Power | hand-filled chests | coal by belt | the second bus's spare solid fuel (solar farms if `solar` is set) |
+
+**Robots come last**, as in the game: when the labs know them and the second bus makes their frames, the engineer sets the first roboport and puts the first
+twenty of each in. From then on they build beside the engineer.
 
 ## Rules
 
@@ -27,7 +74,7 @@ To watch it, load `saves/mod_playground.zip` with this mod and type `/forge {"sp
 6. **Full size on paper, partly filled on the ground.** Areas are drawn complete and opened piece by piece. Belts grow with their row.
 7. **Robots start it, belts take over.** Two iron clusters, one copper cluster and a steel cell of drill, furnace and chest
    feed the mall until the belt lines run. The clusters stand on ore reserved for later strips, so they are always taken down.
-8. **50 + 50 robots.** None are added unless `bots` is set (see below).
+8. **Robots are scarce.** A new game has none until they are researched. The test base has 50 + 50, and none are added unless `bots` is set.
 
 ## How a design is made
 
@@ -51,6 +98,9 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [grow.lua](grow.lua) | upgrades |
 | [space.lua](space.lua) | rocket cargo and the platform |
 | [fleet.lua](fleet.lua) | more robots, solar farms |
+| [hand.lua](hand.lua) | the engineer of a new game |
+| [starter.lua](starter.lua) | the first base, put up by hand |
+| [tiers.lua](tiers.lua) | the best machine known today, and upgrades in place |
 | [tech.lua](tech.lua) | what is known at the start and what to study next |
 | [pilot.lua](pilot.lua) | the first, robot-fed labs |
 
@@ -109,6 +159,8 @@ for packs, and one belt takes them to the labs.
 
 ## The starting chest
 
+This section and the next one are about `"start": "base"`.
+
 `kit` replaces what the save's chest holds. Before advanced circuits flow the mall cannot make furnaces, roboports or logistic chests, so
 those set the floor. [minkit.py](../minkit.py) finds it by cohorts: cut every item alone, then all passing cuts together, until none passes in
 all of three layouts.
@@ -127,7 +179,7 @@ all of three layouts.
 to white science and research on all six packs in both worlds that tried.
 
 ```bash
-/forge {"speed": 10, "kit": "small"}
+/forge {"speed": 10, "start": "base", "kit": "small"}
 ```
 
 ## Starting with less research
@@ -145,7 +197,7 @@ The save has 253 technologies done. `known` forgets everything that costs a pack
 | `"none"` | 0 | +0% | 1 | +0% | +0% |
 
 ```bash
-/forge {"speed": 10, "known": "none"}
+/forge {"speed": 10, "start": "base", "known": "none"}
 ```
 
 **What to study** comes from the build itself ([tech.lua](tech.lua)). The first pieces in line that nobody can make yet name the technologies, prerequisites
@@ -189,7 +241,26 @@ Both need the second bus, which makes robot frames and batteries.
 
 ## Measured
 
-Start save, 2.1.28. Runs are in [belt_runs_20261223.json](../../docs/overhaul/evidence/belt_runs_20261223.json).
+A new game with nothing given, 2.1.28, on the map of the start save. It is in peaceful mode, and nothing is built against biters. 216,000 ticks are an hour. Runs are in
+[belt_from_scratch_20261223.json](../../docs/overhaul/evidence/belt_from_scratch_20261223.json).
+
+| | Default (0.65) | Only the first bus, rate 0.7 | Other layout, 0.65 | Rate 0.6 |
+|---|---|---|---|---|
+| First technology on belt-fed packs, `automation-2` | 447,582 | 429,404 | 447,811 | 413,350 |
+| Blue science | 605,220 | 594,120 | 626,070 | 608,130 |
+| Second bus begun | 770,910 | | 801,900 | 817,860 |
+| Robots | 1,218,600 | | 1,177,800 | 1,261,500 |
+| Military and utility science | 1,259,070 | | 1,296,900 | 1,329,630 |
+| MP4 | 1,570,830 | 1,202,670 | 1,615,650 | 1,823,850 |
+| White science lands | 1,572,960 | | 1,704,240 | 1,783,560 |
+| A technology on all six packs | 2,356,304 | | 2,767,643 | |
+
+The first two columns are the final code. The other two ran just before the last few fixes and never studied `inserter-capacity-bonus-2`.
+
+The engineer walks some 220,000 tiles and puts down 22,000 pieces by hand on the way to white science. Now and then it is boxed in between machines and steps
+through: 57 times in the default game, 8 times without the second bus.
+
+**With the test base** (`"start": "base"`). Runs are in [belt_runs_20261223.json](../../docs/overhaul/evidence/belt_runs_20261223.json).
 
 | | Tick |
 |---|---|
@@ -209,7 +280,7 @@ place take it from 0.75 to 0.93 packs a second by tick 882,600.
 
 Building takes most of the time. The mall and the fifty construction robots set that pace, not ore.
 
-With less research at the start, full starting chest unless noted. Runs are in
+With the test base and less research at the start, full starting chest unless noted. Runs are in
 [belt_less_research_20261223.json](../../docs/overhaul/evidence/belt_less_research_20261223.json).
 
 | Known at the start | Belt-fed labs run | MP4 | White packs land | A technology on all six packs |
@@ -236,15 +307,16 @@ It fails on overlapping belts, broken underground pairs, inserters over belts no
 drawn twice, unpowered machines, loose poles and pumps too close to build. Each of these once stopped a real run. Run it after any change
 to the drawing code; `{"campus": true, "space": true, "dump": 2}` draws everything.
 
-`{"campus": true, "space": true, "bench": true}` builds only the second bus from unlimited parts. White science lands near tick 220,000,
+`{"start": "base", "campus": true, "space": true, "bench": true}` builds only the second bus from unlimited parts. White science lands near tick 220,000,
 which takes about four minutes.
 
 | Test | Proves |
 |---|---|
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
-| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically, with all research and with none |
+| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, and in a new game |
 | `tests/test_forge_space.py` | the platform builds itself from cargo and lands science |
 | `tests/test_forge_tech.py` | a start without research earns its first technologies, and a normal start keeps its own |
+| `tests/test_forge_scratch.py` | a new game starts with the game's own items and gets to drills, assemblers and steam power by hand |
 
 Whatever goes into `storage` must be plain data: frames keep their methods in a registered metatable for that reason.
 
@@ -260,4 +332,8 @@ Things the game does that cost a run each:
 - Robots with nowhere to put their load hover with it for ever. The start has one storage chest; ore that lands in it never leaves again.
 - A lab needs all its packs at once. With exactly as many as a technology takes, the last red one can lie in one lab and the last green one in another.
 - Crushers and asteroid collectors can only be made once a platform exists, so the first rocket carries nothing but the platform.
+- What a character crafts by hand does not count towards technologies that wait for an item to be crafted ("craft 50 gears"). The engineer credits them itself.
+- A character without a player walks, mines and crafts like any other, but the pathfinder gives up on long ways. It walks in legs of 60 tiles.
+- A small pole taken down can cut off a whole mine that hung from it. Poles of the first base stay, and whatever loses the grid is wired up again.
+- An engineer who tidies its pockets into store chests and refills them at every tap empties the taps for ever: 7,000 belts in one world, and no green science.
 - All steam engines share the load evenly. Fuel that must be burned needs a block large enough to burn it when the factory is quiet.

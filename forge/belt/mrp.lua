@@ -8,6 +8,7 @@ local M = {}
 local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
 
 local FLUIDLESS = {crafting = true, ["advanced-crafting"] = true, electronics = true}
+local HAND = {crafting = true, ["hand-crafting"] = true}
 function M.recipes(st)
   if st.recipes then return st.recipes end
   local out = {}
@@ -23,7 +24,9 @@ function M.recipes(st)
         if i.type ~= "item" then ok = false end
         ings[i.name] = i.amount
       end
-      if ok then out[name] = {t = r.energy, i = ings, y = main.amount or 1} end
+      local hand = false
+      for c in pairs(r.prototype.categories) do local cn = type(c) == "string" and c or r.prototype.categories[c]; if HAND[cn] then hand = true end end
+      if ok then out[name] = {t = r.energy, i = ings, y = main.amount or 1, hand = hand} end
     end
   end
   st.recipes = out
@@ -115,12 +118,16 @@ local function remaining(c)
   end
   return w
 end
+M.remaining = remaining
 
 -- How much longer deliveries take than in a factory whose robots have been improved: 1 with the usual bonuses, 6 without any.
 function M.slow()
+  if storage.F and storage.F.hand then return 1 end
   local f = game.forces.player
   return max(1, 3 / (1 + f.worker_robots_speed_modifier)) * max(1, 2 / (1 + f.worker_robots_storage_bonus))
 end
+-- The same for how long a machine must live on one delivery. An engineer comes by every minute or so, with full pockets.
+local function lag() local h = storage.F and storage.F.hand; return h and storage.F.cfg.scratch.round / 10 or M.slow() end
 -- How long robots need to carry a batch in: a silo takes 2,500 parts. Counts on fifteen robots and half a minute a trip at base speed.
 local function haul(job)
   if not job.haul then
@@ -133,8 +140,9 @@ end
 function M.refresh(st)
   local tick = game.tick
   st.pending, st.wip, st.rate = {}, {}, {}
+  if st.hand and M.by_hand then M.by_hand(st, st.wip) end
   st.pass = (st.pass or 0) + 1
-  local patience = st.cfg.stuck_ticks * M.slow()
+  local patience = st.cfg.stuck_ticks * lag()
   for id, p in pairs(st.pairs) do if p.req then
     local busy = p[1] and p[1].job or p[2] and p[2].job
     if not busy and p.sig == "" and not p.fixed and not p.labs then goto continue end
@@ -200,11 +208,13 @@ function M.refresh(st)
     end
     local sig = ""
     for n, q in pairs(want) do sig = sig .. n .. q .. ";" end
+    if st.hand then p.want = want end   -- the engineer looks here
     if sig ~= p.sig then p.sig = sig; p.slots = p.slots or {}; set_requests(p.req, want, p.slots, hold) end
     if sig ~= "" then
       local inv = p.req.get_inventory(defines.inventory.chest)
       local coming = {}
-      for _, t in pairs(p.req.get_requester_point().targeted_items_deliver) do coming[t.name] = t.count end
+      local point = p.req.get_requester_point()
+      for _, t in pairs(point and point.targeted_items_deliver or {}) do coming[t.name] = t.count end
       for n, q in pairs(want) do
         local d = q - inv.get_item_count(n) - (coming[n] or 0)
         if d > 0 then st.pending[n] = (st.pending[n] or 0) + d; p.pend[n] = d end
@@ -217,8 +227,8 @@ end
 -- needs: ordered list of {item, count}. stock: free items after unit reservations.
 function M.plan(st, needs, stock)
   local rec = M.recipes(st)
-  local batch = st.cfg.batch_seconds * M.slow()   -- a batch must outlast the trip that brings the next one
-  local load = st.cfg.batch_load * (1 + game.forces.player.worker_robots_storage_bonus)
+  local batch = st.cfg.batch_seconds * lag()   -- a batch must outlast the trip that brings the next one
+  local load = st.hand and 400 or st.cfg.batch_load * (1 + game.forces.player.worker_robots_storage_bonus)
   local avail, wip = {}, {}
   for k, v in pairs(stock) do avail[k] = v end
   for k, v in pairs(st.wip) do wip[k] = v end
@@ -238,6 +248,7 @@ function M.plan(st, needs, stock)
   idle = late
   if #idle == 0 and st.pass % 4 ~= 0 then return end
   st.why = {}
+  st.by_hand = {}   -- what is left for the hands stays until the next look
   local phys = {}
   for k, v in pairs(stock) do phys[k] = v end
 
@@ -269,7 +280,7 @@ function M.plan(st, needs, stock)
     for ing, amt in pairs(r.i) do need(ing, amt * crafts, depth + 1) end
   end
 
-  for _, group in ipairs(needs) do
+  for at, group in ipairs(needs) do
     dem, list, use = {}, {}, {}
     for _, n in ipairs(group) do need(n[1], n[2], 0) end
     for _, d in ipairs(list) do
@@ -298,6 +309,7 @@ function M.plan(st, needs, stock)
         end
       end
       if d.n > 0 and #waiting < 24 then waiting[#waiting + 1] = d.item end
+      if st.hand and at <= 6 and d.n > 0 and d.r.hand and #st.by_hand < 12 then st.by_hand[#st.by_hand + 1] = {item = d.item, n = d.n * d.r.y} end
     end
     -- whatever this unit still needs stays out of reach of every later unit
     for item, q in pairs(use) do if q > 0 then phys[item] = max(0, (phys[item] or 0) - q) end end

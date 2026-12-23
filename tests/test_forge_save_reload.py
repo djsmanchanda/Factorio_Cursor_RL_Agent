@@ -47,7 +47,8 @@ def serve(name, cfg):
     return d
 
 
-@pytest.mark.parametrize("name, cfg", [("all", {"campus": True, "space": True}), ("no-research", {"known": "none"})])
+@pytest.mark.parametrize("name, cfg", [("all", {"start": "base", "campus": True, "space": True}), ("no-research", {"start": "base", "known": "none"}),
+                                       ("new-game", {"start": "scratch", "campus": False, "space": False})])
 def test_reloaded_world_builds_on_exactly_like_one_never_reloaded(tmp_path, name, cfg):
     d = serve(f"test-save-server-{name}", cfg)
     log = (d / "stdout.txt").read_text()

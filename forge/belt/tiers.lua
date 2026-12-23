@@ -1,0 +1,105 @@
+-- Path: forge/belt/tiers.lua | Purpose: Build with the best machine known today, and swap it for a better one when the labs allow.
+--
+-- The layout names the last version of everything. A start from scratch puts down what it can make now in the same place: a stone furnace
+-- where an electric one will stand, an iron chest where robots will fetch. As technologies come in, what stands is upgraded a few pieces at a time.
+local E = require("engine")
+local K = require("tech")
+local M = {}
+M.FAMILY = {
+  ["electric-furnace"] = {"stone-furnace", "steel-furnace", "electric-furnace"},
+  ["assembling-machine-2"] = {"assembling-machine-1", "assembling-machine-2"},
+  ["fast-inserter"] = {"inserter", "fast-inserter"},
+  ["passive-provider-chest"] = {"iron-chest", "passive-provider-chest"},
+  ["requester-chest"] = {"iron-chest", "requester-chest"},
+}
+local RANK = {}
+for _, l in pairs(M.FAMILY) do for i, n in ipairs(l) do RANK[n] = i end end
+-- Knowing how is not enough: a better furnace takes steel or advanced circuits by the hundred, a logistic chest only helps robots.
+local function can(st, n)
+  if K.locked(n) then return false end
+  if n == "steel-furnace" then return st.tapped["steel-plate"] ~= nil and st.tapped["stone-brick"] ~= nil end
+  if n == "electric-furnace" then return st.tapped["advanced-circuit"] ~= nil end
+  if n == "passive-provider-chest" or n == "requester-chest" then return st.robots_up or false end
+  return true
+end
+function M.best(st, want)
+  local l = M.FAMILY[want]
+  if not l then return want end
+  local pick = l[1]
+  for _, n in ipairs(l) do if can(st, n) then pick = n end end
+  return pick
+end
+-- A furnace of two tiles takes the corner of the three-tile place that touches the same inserters (`alt`).
+local function shape(e, n)
+  e.n = n
+  e.x0, e.y0 = e.x0 or e.x, e.y0 or e.y
+  if e.alt and prototypes.entity[n].tile_width == 2 then e.x, e.y = e.alt[1], e.alt[2] else e.x, e.y = e.x0, e.y0 end
+end
+local function sums(u)
+  u.bom = {}
+  for _, e in pairs(u.ents) do local item = e.item or e.n; u.bom[item] = (u.bom[item] or 0) + 1 end
+  for n, q in pairs(u.extra or {}) do u.bom[n] = (u.bom[n] or 0) + q end
+  local w = 0
+  for n, q in pairs(u.bom) do w = w + (E.MW[n] or 0) * q end
+  u.mw = w
+end
+function M.fit(st, u)
+  if u.swap or u.placed then return end
+  local changed
+  for _, e in pairs(u.ents) do
+    local want = e.want or M.FAMILY[e.n] and e.n
+    if want and not e.fixed then
+      e.want = want
+      local n = M.best(st, want)
+      if n ~= e.n or e.alt and not e.x0 then shape(e, n); changed = true end
+    end
+  end
+  if changed then sums(u) end
+end
+-- Fit everything still in line whenever what we can make has changed.
+function M.refresh(st)
+  local sig = ""
+  for _, w in ipairs{"electric-furnace", "assembling-machine-2", "fast-inserter", "passive-provider-chest", "requester-chest"} do sig = sig .. M.best(st, w) .. ";" end
+  if sig ~= st.tier_sig then
+    st.tier_sig, st.fitted = sig, #st.units
+    for _, id in ipairs(st.queue) do M.fit(st, st.units[id]) end
+    return true
+  end
+  for i = (st.fitted or 0) + 1, #st.units do M.fit(st, st.units[i]) end
+  st.fitted = #st.units
+end
+-- What stands and could be better, a few pieces at a time: they share the line with new ones. One batch of each kind, and assemblers first:
+-- every row runs at two thirds of its speed until it has the second kind, while a stone furnace only burns more coal.
+local ORDER = {"assembling-machine-2", "electric-furnace", "fast-inserter", "passive-provider-chest", "requester-chest"}
+function M.upgrade(st)
+  if game.tick % 600 >= st.cfg.plan_every then return end
+  local open, busy = 0, {}
+  for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "up-tier" then open = open + 1; busy[u.tag] = true end end end
+  if open >= 3 then return end
+  local list, what = {}, nil
+  for _, want in ipairs(ORDER) do
+    what = M.best(st, want)
+    if #list == 0 and not busy[what] then for _, u in ipairs(st.units) do
+      if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < 8 then for _, e in pairs(u.ents) do
+        if e.want == want and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
+      end end
+    end end
+    if #list > 0 then break end
+  end
+  if #list == 0 then return end
+  local part, over = {}, false
+  for _, e in ipairs(list) do
+    e.up = true
+    local q = {n = what, want = e.want, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe, orig = e, fixed = true}
+    if prototypes.entity[what].tile_width ~= prototypes.entity[e.n].tile_width then
+      over = true
+      q.x, q.y = e.x0, e.y0
+      q.over = {n = e.n, x = e.x, y = e.y}
+    else q.was = e.n end
+    part[#part + 1] = q
+  end
+  local u = E.add(st, {kind = "up-tier", ents = part, swap = not over or nil, tag = what})
+  table.remove(st.queue)
+  table.insert(st.queue, math.min(4, #st.queue + 1), u.id)
+end
+return M

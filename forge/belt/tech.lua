@@ -65,38 +65,64 @@ function K.locked(recipe)
   end
   return v
 end
-function K.learnt() memo = {} end
+local state   -- see K.road
+function K.learnt() memo = {}; state = nil end
+-- The tree as plain tables: asking the game for it at every step of every search took nine tenths of the running time. What is done and what a
+-- repeating technology costs changes only when one is finished.
+local tree
+local function graph()
+  if not tree then
+    tree = {}
+    for n, t in pairs(prototypes.technology) do
+      local pre, packs = {}, {}
+      for p in pairs(t.prerequisites) do pre[#pre + 1] = p end
+      table.sort(pre)
+      for _, g in pairs(t.research_unit_ingredients or {}) do packs[#packs + 1] = g.name end
+      tree[n] = {pre = pre, packs = packs, trigger = t.research_trigger ~= nil}
+    end
+  end
+  if not state then
+    state = {}
+    for n, t in pairs(E.force().technologies) do state[n] = {done = t.researched, units = tree[n].trigger and 0 or t.research_unit_count} end
+  end
+  return tree, state
+end
+function K.packs(n) return graph()[n].packs end
 -- Every locked recipe on the way to an item, deepest first.
+local parts = {}
 local function wants(item, out, seen)
   if seen[item] then return end
   seen[item] = true
-  local r = E.force().recipes[item]
+  local r = parts[item]
+  if r == nil then
+    local q = prototypes.recipe[item]
+    r = q and {} or false
+    for _, g in pairs(q and q.ingredients or {}) do r[#r + 1] = g.name end
+    parts[item] = r
+  end
   if not r then return end
-  for _, g in pairs(r.ingredients) do wants(g.name, out, seen) end
-  if not r.enabled then out[#out + 1] = item end
+  for _, n in ipairs(r) do wants(n, out, seen) end
+  if K.locked(item) then out[#out + 1] = item end
 end
 -- Technologies to study for a list of recipes, prerequisites before what needs them.
 function K.road(recipes, techs)
-  local f, src, out, seen, looked = E.force(), sources(), {}, {}, {}
+  local G, done = graph()
+  local src, out, seen, looked = sources(), {}, {}, {}
   -- packs still to pay for a technology and everything before it that is not on the road yet
   local function price(n, been)
     if been[n] or seen[n] then return 0 end
     been[n] = true
-    local t = f.technologies[n]
-    if t.researched then return 0 end
-    local sum = #(t.research_unit_ingredients or {}) * (t.prototype.research_trigger and 0 or t.research_unit_count) + 1
-    for p in pairs(t.prerequisites) do sum = sum + price(p, been) end
+    if done[n].done then return 0 end
+    local t = G[n]
+    local sum = #t.packs * done[n].units + 1
+    for _, p in ipairs(t.pre) do sum = sum + price(p, been) end
     return sum
   end
   local function add(n)
     if seen[n] then return end
     seen[n] = true
-    local t = f.technologies[n]
-    if t.researched then return end
-    local pre = {}
-    for p in pairs(t.prerequisites) do pre[#pre + 1] = p end
-    table.sort(pre)
-    for _, p in ipairs(pre) do add(p) end
+    if done[n].done then return end
+    for _, p in ipairs(G[n].pre) do add(p) end
     out[#out + 1] = n
   end
   for _, r in ipairs(recipes) do
@@ -117,11 +143,15 @@ end
 function K.needs(st, upto)
   local list, seen, have = {}, {}, {}
   local function note(n) if not seen[n] then seen[n] = true; if K.locked(n) then list[#list + 1] = n end end end
+  -- machines that stand and cannot start yet come first
+  for r in pairs(not upto and st.asleep or {}) do if K.locked(r) then list[#list + 1] = r end end
+  table.sort(list)
+  for _, r in ipairs(list) do seen[r] = true end
   for _, id in ipairs(st.active) do for _, e in pairs(st.units[id].ents) do if e.recipe then note(e.recipe) end end end
   for _, id in ipairs(st.queue) do
     local u = st.units[id]
     if not upto or (u.stage or 0) <= upto then
-      for n, q in pairs(u.bom) do
+      for n, q in pairs(u.kind == "up-tier" and {} or u.bom) do
         if not seen[n] and K.locked(n) then
           have[n] = (have[n] or st.stock_seen and st.stock_seen[n] or 0) - q
           if have[n] < 0 then note(n) end
