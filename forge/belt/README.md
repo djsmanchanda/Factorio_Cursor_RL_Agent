@@ -27,7 +27,7 @@ To watch it, load `saves/mod_playground.zip` with this mod and type `/forge {"sp
 6. **Full size on paper, partly filled on the ground.** Areas are drawn complete and opened piece by piece. Belts grow with their row.
 7. **Robots start it, belts take over.** Two iron clusters, one copper cluster and a steel cell of drill, furnace and chest
    feed the mall until the belt lines run. The clusters stand on ore reserved for later strips, so they are always taken down.
-8. **50 + 50 robots.** None are added.
+8. **50 + 50 robots.** None are added unless `bots` is set (see below).
 
 ## How a design is made
 
@@ -50,10 +50,12 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [control.lua](control.lua) | the director |
 | [grow.lua](grow.lua) | upgrades |
 | [space.lua](space.lua) | rocket cargo and the platform |
+| [fleet.lua](fleet.lua) | more robots, solar farms |
 
 ## How it is built
 
-`order` in [config.lua](config.lua) is the build as data. Asking a lane for more items a second first opens whatever feeds it, back to
+`orders` in [config.lua](config.lua) is the build as data. `full` is the quicker one; `lean` opens the road to advanced circuits first and is
+picked when the starting chest is short. Asking a lane for more items a second first opens whatever feeds it, back to
 the drills. Mall demand comes in bursts, so it is smoothed: an area is pulled forward only when an idle mall has waited
 for its product for a couple of minutes.
 
@@ -95,12 +97,44 @@ Research goals are a list (`goals`). A goal waits until every pack it needs is b
 
 `space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus.
 
-The cargo for the platform is made first, so no rocket waits for the mall. The rest is the game's own automation: the silo asks for
-what the platform still misses, robots load it, and it launches by itself.
+The cargo for the platform is made first, so no rocket waits for the mall. The rest is the game's own automation: the platform asks for
+what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
+says that whatever is left is enough.
 
 The platform stands round its hub. Three arms each hold an asteroid collector and a crusher for one kind of chunk; one furnace and two
 assemblers take the other places. Inserters stop on a circuit condition, so the hub never fills with one product. The landing pad asks
 for packs, and one belt takes them to the labs.
+
+## The starting chest
+
+`kit` replaces what the save's chest holds. Before advanced circuits flow the mall cannot make furnaces, roboports or logistic chests, so
+those set the floor. [minkit.py](../minkit.py) finds it by cohorts: cut every item alone, then all passing cuts together, until none passes in
+all of three layouts.
+
+| Item | Save | `least` | `small` |
+|---|---|---|---|
+| Roboport | 30 | 14 | 15 |
+| Electric furnace | 50 | 24 | 26 |
+| Substation | 50 | 0 | 0 |
+| Passive provider / requester chest | 14 / 10 | 8 / 2 | 10 / 3 |
+| Medium / big pole | 75 / 18 | 19 / 5 | 25 / 10 |
+| Inserter | 30 | 8 | 12 |
+| Drill / assembler | 5 / 6 | 4 / 1 | 5 / 2 |
+
+`least` has no slack: it reached MP4 in 3 of 8 layouts. `small` is the one to use. It reached MP4 in all ten layouts tried, between 519,450 and 583,080, against about 440,000 with the full chest.
+
+```bash
+/forge {"speed": 10, "kit": "small"}
+```
+
+## More robots and solar power
+
+Both need the second bus, which makes robot frames and batteries.
+
+- `bots = {strain = 0.6, step = 10, most = 200}`: when every robot of a kind has been out for minutes while work waited, ten more are made. A
+  requester chest and an inserter beside a roboport put them to work.
+- `solar = {away = 200}`: when every steam block stands and power is still short, fields of 24 panels and 26 accumulators go up on clear ground at
+  least that far from the factory. A field gives one megawatt, day and night.
 
 ## Measured
 
@@ -112,6 +146,10 @@ Start save, 2.1.28. Runs are in [belt_runs_20261223.json](../../docs/overhaul/ev
 | MP4 before upgrades existed (rate 1.0) | 496,950 |
 | MP4, robot-fed version | 672,750 |
 | First research on military and utility packs finished, second bus from MP4 | 815,118 / 884,476 / 892,062 |
+| First research on white packs finished, second bus from MP4 / from first science | 1,533,795 / 1,183,979 |
+| Research on all six (red, green, military, blue, utility, white; 2,000 units) finished | 1,752,121 / 1,402,245 |
+| The same, second bus from first science: rate 0.65 / more robots | 1,345,750 / 1,284,798 |
+| White packs land in a world with solar fields and only three steam blocks | 940,500 |
 
 The first design for 1 pack a second is no longer the default. Drawn for 0.7 it needs a third fewer belts and starts sooner; upgrades in
 place take it from 0.75 to 0.93 packs a second by tick 882,600.
@@ -146,3 +184,5 @@ Things the game does that cost a run each:
 - One robot swaps both ends of an underground belt and takes both parts from one chest. Two single leftovers in different chests hang
   for ever.
 - A pipe ordered twice stands, but joins nothing.
+- A silo launches only full rockets by itself. The last few inserters for a platform never leave unless the request says how few are enough.
+- All steam engines share the load evenly. Fuel that must be burned needs a block large enough to burn it when the factory is quiet.

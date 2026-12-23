@@ -36,8 +36,9 @@ local function each_tile(e, f)
 end
 local FLUID = {pipe = true, ["pipe-to-ground"] = true, pumpjack = true, ["oil-refinery"] = true, ["chemical-plant"] = true, boiler = true,
   ["steam-engine"] = true, ["offshore-pump"] = true}
-function E.free(st, ents)
-  for _, e in pairs(ents) do if each_tile(e, function(k) return st.occ[k] end) then return false end end
+-- `pass`: a tag that does not count, e.g. ground reserved for a mine that comes later.
+function E.free(st, ents, pass)
+  for _, e in pairs(ents) do if each_tile(e, function(k) return st.occ[k] and st.occ[k] ~= pass end) then return false end end
   return true
 end
 function E.claim(st, ents)

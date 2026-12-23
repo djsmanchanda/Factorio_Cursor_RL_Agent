@@ -2459,3 +2459,9 @@ The layout is drawn for 0.7 packs a second and upgraded in place (modules, assem
 points. MP4 at 423,810 to 453,720 for rates 0.6 to 0.7, before 496,950. A second bus makes military and utility science by belt; three full
 worlds finished a technology on them (815,118 to 892,062). Evidence: docs/overhaul/evidence/belt_runs_20261223.json. 15 focused tests passed.
 Opt-in: `campus`, `space`. Lifecycle: new Forge worlds only.
+
+## 2026-12-23 08:40 IST — Forge belt factory: white science, small starting chest, robots, solar
+With `campus` and `space` the factory builds a rocket, a platform that crushes asteroid chunks, and lands white packs by itself. Full worlds
+finished a technology on all six packs at 1,284,798 to 1,752,121. Cohorts cut the starting chest to 15 roboports, 26 furnaces and a handful
+of cheap parts (`kit = "small"`); it reached MP4 in all ten layouts tried, 519,450 to 583,080. `bots` and `solar` add robots and solar fields when
+work or power runs short. Evidence: docs/overhaul/evidence/belt_runs_20261223.json. 15 focused tests passed. Lifecycle: new Forge worlds only.

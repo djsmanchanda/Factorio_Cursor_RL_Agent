@@ -872,5 +872,1293 @@
     ]
    }
   }
+ },
+ "space": {
+  "note": "Full worlds from the start save to white science, 2026-12-23. The rocket's parts, its cargo and every pack are made by the factory. s5-r65 was stopped while its platform still waited for parts that stood behind belt upgrades in the mall's queue; fixed afterwards. physical-projectile-damage-6 was un-researched at the start.",
+  "runs": {
+   "s5-early": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "physical-projectile-damage-6",
+      "landing-pad-unloading-bay",
+      "physical-projectile-damage-7",
+      "mining-productivity-3"
+     ],
+     "forget": [
+      "physical-projectile-damage-6"
+     ],
+     "rate": 0.7,
+     "campus": true,
+     "campus_from": "research",
+     "space": true
+    },
+    "milestones": {
+     "steel": 1410,
+     "plastic": 78630,
+     "advanced": 83610,
+     "rolling": 113130,
+     "purple": 195150,
+     "blue": 205230,
+     "green": 209580,
+     "red": 210720,
+     "research": 214830,
+     "mp4": 448230,
+     "structure": 466260,
+     "processing": 468510,
+     "military": 588390,
+     "utility": 593430,
+     "space": 1101840
+    },
+    "orbit": [
+     [
+      "ordered",
+      1042080
+     ],
+     [
+      "hub",
+      1053720
+     ],
+     [
+      "built",
+      1096680
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      448207
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      781350
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      870905
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1183979
+     ],
+     [
+      "physical-projectile-damage-7",
+      9,
+      1402245
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1420219
+     ],
+     [
+      "mining-productivity-3",
+      8,
+      1661484
+     ]
+    ],
+    "seen_until": 1837800,
+    "space_packs_made": 4910,
+    "per_second_at_end": {
+     "iron-plate": 64.08,
+     "copper-plate": 39.78,
+     "steel-plate": 7.27,
+     "stone-brick": 2.49,
+     "coal": 27.34,
+     "plastic-bar": 10.52,
+     "electronic-circuit": 15.93,
+     "advanced-circuit": 4.8,
+     "automation-science-pack": 1.03,
+     "logistic-science-pack": 0.81,
+     "chemical-science-pack": 0.91,
+     "production-science-pack": 0.86,
+     "utility-science-pack": 0.27,
+     "processing-unit": 0.18,
+     "low-density-structure": 0.27,
+     "flying-robot-frame": 0.09,
+     "battery": 0.18,
+     "electric-engine-unit": 0.09,
+     "solid-fuel": 1.16,
+     "space-science-pack": 0.29
+    }
+   },
+   "s5-mp4": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "physical-projectile-damage-6",
+      "landing-pad-unloading-bay",
+      "physical-projectile-damage-7",
+      "mining-productivity-3"
+     ],
+     "forget": [
+      "physical-projectile-damage-6"
+     ],
+     "rate": 0.7,
+     "campus": true,
+     "campus_from": "mp4",
+     "space": true
+    },
+    "milestones": {
+     "steel": 1410,
+     "plastic": 78630,
+     "advanced": 83610,
+     "rolling": 113130,
+     "purple": 195150,
+     "blue": 205230,
+     "green": 209580,
+     "red": 210720,
+     "research": 214830,
+     "mp4": 429630,
+     "processing": 592950,
+     "structure": 654900,
+     "utility": 756630,
+     "military": 758160,
+     "space": 1451640
+    },
+    "orbit": [
+     [
+      "ordered",
+      1275060
+     ],
+     [
+      "hub",
+      1286880
+     ],
+     [
+      "built",
+      1446420
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      429620
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      742510
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      912455
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1094321
+     ],
+     [
+      "mining-productivity-3",
+      8,
+      1445733
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1533795
+     ],
+     [
+      "physical-projectile-damage-7",
+      9,
+      1752121
+     ]
+    ],
+    "seen_until": 1836000,
+    "space_packs_made": 3230,
+    "per_second_at_end": {
+     "iron-plate": 50.65,
+     "copper-plate": 26.63,
+     "steel-plate": 5.66,
+     "stone-brick": 2.24,
+     "coal": 22.36,
+     "plastic-bar": 6.44,
+     "electronic-circuit": 10.37,
+     "advanced-circuit": 2.69,
+     "automation-science-pack": 0.62,
+     "logistic-science-pack": 0.71,
+     "chemical-science-pack": 0.78,
+     "production-science-pack": 0.34,
+     "military-science-pack": 0.25,
+     "utility-science-pack": 0.26,
+     "processing-unit": 0.17,
+     "low-density-structure": 0.26,
+     "flying-robot-frame": 0.08,
+     "battery": 0.17,
+     "electric-engine-unit": 0.08,
+     "solid-fuel": 1.08,
+     "space-science-pack": 0.5
+    }
+   },
+   "s5-r65": {
+    "cfg": {
+     "goals": [
+      "mining-productivity-3",
+      "physical-projectile-damage-6",
+      "landing-pad-unloading-bay",
+      "physical-projectile-damage-7",
+      "mining-productivity-3"
+     ],
+     "forget": [
+      "physical-projectile-damage-6"
+     ],
+     "rate": 0.65,
+     "campus": true,
+     "campus_from": "mp4",
+     "space": true
+    },
+    "milestones": {
+     "steel": 1320,
+     "plastic": 80100,
+     "advanced": 88350,
+     "rolling": 115590,
+     "purple": 208380,
+     "blue": 226890,
+     "red": 245100,
+     "green": 245520,
+     "research": 260310,
+     "mp4": 432900,
+     "structure": 610380,
+     "processing": 639000,
+     "military": 727140,
+     "utility": 746190
+    },
+    "orbit": [
+     [
+      "ordered",
+      1234140
+     ],
+     [
+      "hub",
+      1246020
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      432882
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      695673
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      865123
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1054994
+     ],
+     [
+      "mining-productivity-3",
+      8,
+      1438347
+     ]
+    ],
+    "seen_until": 1690200,
+    "space_packs_made": 0,
+    "per_second_at_end": {
+     "iron-plate": 61.8,
+     "copper-plate": 27.58,
+     "steel-plate": 7.66,
+     "stone-brick": 2.88,
+     "coal": 27.39,
+     "plastic-bar": 9.13,
+     "electronic-circuit": 11.55,
+     "advanced-circuit": 4.33,
+     "automation-science-pack": 0.77,
+     "logistic-science-pack": 0.73,
+     "chemical-science-pack": 0.75,
+     "production-science-pack": 0.81,
+     "utility-science-pack": 0.04,
+     "processing-unit": 0.03,
+     "low-density-structure": 0.05,
+     "flying-robot-frame": 0.08,
+     "battery": 0.15,
+     "electric-engine-unit": 0.11,
+     "solid-fuel": 1.34
+    }
+   }
+  }
+ },
+ "robots_and_solar": {
+  "note": "Second bus from first science. s9-plain keeps 50 + 50 robots at rate 0.65; s9-x adds robots; s10-sol has only three steam blocks and must build solar fields.",
+  "runs": {
+   "s9-plain": {
+    "cfg": {
+     "rate": 0.65,
+     "steam_blocks": 5,
+     "campus_from": "research"
+    },
+    "milestones": {
+     "steel": 1320,
+     "plastic": 80340,
+     "advanced": 84090,
+     "rolling": 121590,
+     "purple": 216030,
+     "blue": 231780,
+     "green": 246390,
+     "red": 246450,
+     "research": 264900,
+     "mp4": 451950,
+     "processing": 467850,
+     "structure": 486660,
+     "utility": 619950,
+     "military": 640170,
+     "space": 1045260
+    },
+    "orbit": [
+     [
+      "ordered",
+      985980
+     ],
+     [
+      "hub",
+      997680
+     ],
+     [
+      "built",
+      1040280
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      451943
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      764722
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      827425
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1127449
+     ],
+     [
+      "physical-projectile-damage-7",
+      9,
+      1345750
+     ],
+     [
+      "mining-productivity-3",
+      7,
+      1368482
+     ],
+     [
+      "mining-productivity-3",
+      8,
+      1667623
+     ]
+    ],
+    "robots_at_end": [
+     50,
+     50
+    ],
+    "solar_mw": null,
+    "seen_until": 1747800
+   },
+   "s9-x": {
+    "cfg": {
+     "rate": 0.7,
+     "steam_blocks": 5,
+     "campus_from": "research",
+     "bots": {
+      "strain": 0.6,
+      "step": 10,
+      "most": 200
+     },
+     "solar": {
+      "away": 200
+     }
+    },
+    "milestones": {
+     "steel": 1410,
+     "plastic": 81630,
+     "advanced": 84180,
+     "rolling": 116940,
+     "purple": 185850,
+     "blue": 209670,
+     "green": 209970,
+     "red": 212640,
+     "research": 216360,
+     "processing": 448710,
+     "mp4": 449580,
+     "structure": 495210,
+     "military": 535740,
+     "utility": 615450,
+     "space": 970260
+    },
+    "orbit": [
+     [
+      "ordered",
+      911100
+     ],
+     [
+      "hub",
+      922800
+     ],
+     [
+      "built",
+      965400
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      449575
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      839216
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      916717
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1066498
+     ],
+     [
+      "physical-projectile-damage-7",
+      9,
+      1284798
+     ]
+    ],
+    "robots_at_end": [
+     83,
+     192
+    ],
+    "solar_mw": 5,
+    "seen_until": 1423800
+   },
+   "s10-sol": {
+    "cfg": {
+     "rate": 0.7,
+     "steam_blocks": 3,
+     "campus_from": "research",
+     "bots": {
+      "strain": 0.6,
+      "step": 10,
+      "most": 200
+     },
+     "solar": {
+      "away": 200
+     }
+    },
+    "milestones": {
+     "steel": 1410,
+     "plastic": 81780,
+     "advanced": 86010,
+     "rolling": 116190,
+     "purple": 192960,
+     "blue": 207360,
+     "green": 209820,
+     "red": 215220,
+     "research": 220920,
+     "mp4": 461310,
+     "processing": 465210,
+     "structure": 478800,
+     "military": 564000,
+     "utility": 583110,
+     "space": 940500
+    },
+    "orbit": [
+     [
+      "ordered",
+      881100
+     ],
+     [
+      "hub",
+      892800
+     ],
+     [
+      "built",
+      935460
+     ]
+    ],
+    "researched": [
+     [
+      "mining-productivity-3",
+      5,
+      461281
+     ],
+     [
+      "physical-projectile-damage-6",
+      6,
+      782813
+     ],
+     [
+      "mining-productivity-3",
+      6,
+      881885
+     ],
+     [
+      "landing-pad-unloading-bay",
+      1,
+      1030308
+     ]
+    ],
+    "robots_at_end": [
+     71,
+     203
+    ],
+    "solar_mw": 10,
+    "seen_until": 1179000
+   }
+  }
+ },
+ "starting_chest": {
+  "search": {
+   "limit_ticks": {
+    "{\"rate\": 0.7}": 187104.0,
+    "{\"rate\": 0.6}": 192096.0,
+    "{\"rate\": 0.65}": 194544.0
+   },
+   "trail": [
+    {
+     "round": 1,
+     "what": "full kit",
+     "kit": {
+      "inserter": 30,
+      "medium-electric-pole": 75,
+      "big-electric-pole": 18,
+      "substation": 50,
+      "passive-provider-chest": 14,
+      "requester-chest": 10,
+      "roboport": 30,
+      "electric-mining-drill": 5,
+      "electric-furnace": 50,
+      "assembling-machine-1": 6
+     },
+     "cost": 1908.6,
+     "times": [
+      116940,
+      120060,
+      121590
+     ]
+    },
+    {
+     "round": 2,
+     "what": "start",
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "substation": 0,
+      "passive-provider-chest": 11,
+      "requester-chest": 4,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "cost": 835.7,
+     "times": [
+      132870,
+      144090,
+      140580
+     ]
+    },
+    {
+     "round": 4,
+     "what": "cut",
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "substation": 0,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 25,
+      "assembling-machine-1": 2
+     },
+     "cost": 778.2,
+     "times": [
+      157320,
+      182700,
+      157950
+     ]
+    },
+    {
+     "round": 6,
+     "what": "cut",
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "substation": 0,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "cost": 772.2,
+     "times": [
+      166110,
+      176940,
+      173880
+     ]
+    },
+    {
+     "round": 7,
+     "what": "cut",
+     "kit": {
+      "inserter": 8,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "substation": 0,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "cost": 772.1,
+     "times": [
+      166350,
+      184080,
+      171000
+     ]
+    },
+    {
+     "round": 7,
+     "what": "smallest",
+     "kit": {
+      "inserter": 8,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "substation": 0,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "cost": 772.1,
+     "times": [
+      166350,
+      184080,
+      171000
+     ]
+    }
+   ],
+   "goal": "advanced circuits reach the mall within 1.6 times the full chest's time, in layouts for rates 0.7, 0.6 and 0.65"
+  },
+  "k1": {
+   "k1-m-r80": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "rate": 0.8
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k1-m-r55": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "rate": 0.55
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k1-m-r75": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "rate": 0.75
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k1-m-r65": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "rate": 0.65
+    },
+    "milestones": {
+     "rolling": 173880,
+     "research": 338370,
+     "mp4": 574290
+    },
+    "end": 574290
+   },
+   "k1-m-r60": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "rate": 0.6
+    },
+    "milestones": {
+     "rolling": 176940,
+     "research": 360030,
+     "mp4": 578820
+    },
+    "end": 578820
+   },
+   "k1-m-r70": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     }
+    },
+    "milestones": {
+     "rolling": 166110,
+     "research": 353520,
+     "mp4": 574440
+    },
+    "end": 574440
+   },
+   "k1-m-mir": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "mirror": true
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k1-m-need": {
+    "cfg": {
+     "kit": {
+      "inserter": 9,
+      "medium-electric-pole": 19,
+      "big-electric-pole": 5,
+      "passive-provider-chest": 8,
+      "requester-chest": 2,
+      "roboport": 14,
+      "electric-mining-drill": 4,
+      "electric-furnace": 24,
+      "assembling-machine-1": 1
+     },
+     "by_need": true
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k1-p-r55": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.55
+    },
+    "milestones": {
+     "rolling": 141780,
+     "research": 346590,
+     "mp4": 604080
+    },
+    "end": 604080
+   },
+   "k1-p-r80": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.8
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k1-p-r65": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.65
+    },
+    "milestones": {
+     "rolling": 135990,
+     "research": 314640,
+     "mp4": 545820
+    },
+    "end": 545820
+   },
+   "k1-p-r60": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.6
+    },
+    "milestones": {
+     "rolling": 139440,
+     "research": 345390,
+     "mp4": 573000
+    },
+    "end": 573000
+   },
+   "k1-p-r70": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     }
+    },
+    "milestones": {
+     "rolling": 149430,
+     "research": 336270,
+     "mp4": 551490
+    },
+    "end": 551490
+   },
+   "k1-p-r75": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.75
+    },
+    "milestones": {
+     "rolling": 130200,
+     "research": 318870,
+     "mp4": 556590
+    },
+    "end": 556590
+   },
+   "k1-p-mir": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "mirror": true
+    },
+    "milestones": {
+     "rolling": 135390,
+     "research": 284190,
+     "mp4": 522900
+    },
+    "end": 522900
+   },
+   "k1-p-need": {
+    "cfg": {
+     "kit": {
+      "inserter": 10,
+      "medium-electric-pole": 20,
+      "big-electric-pole": 6,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 4,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "by_need": true
+    },
+    "milestones": {
+     "rolling": 146220,
+     "research": 327480,
+     "mp4": 520770
+    },
+    "end": 520770
+   }
+  },
+  "k2": {
+   "k2-s-r55": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.55
+    },
+    "milestones": {
+     "rolling": 130800,
+     "research": 324060,
+     "mp4": 581730
+    },
+    "end": 581730
+   },
+   "k2-s-r65": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.65
+    },
+    "milestones": {
+     "rolling": 139200,
+     "research": 316920,
+     "mp4": 538860
+    },
+    "end": 538860
+   },
+   "k2-s-r60": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.6
+    },
+    "milestones": {
+     "rolling": 136620,
+     "research": 335010,
+     "mp4": 554880
+    },
+    "end": 554880
+   },
+   "k2-s-r70": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     }
+    },
+    "milestones": {
+     "rolling": 131160,
+     "research": 316710,
+     "mp4": 545400
+    },
+    "end": 545400
+   },
+   "k2-s-r80": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.8
+    },
+    "milestones": {},
+    "end": 700000
+   },
+   "k2-s-need": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "by_need": true
+    },
+    "milestones": {
+     "rolling": 142920,
+     "research": 340770,
+     "mp4": 541530
+    },
+    "end": 541530
+   },
+   "k2-s-r75": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.75
+    },
+    "milestones": {
+     "rolling": 129270,
+     "research": 317550,
+     "mp4": 583080
+    },
+    "end": 583080
+   },
+   "k2-s-mir": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "mirror": true
+    },
+    "milestones": {
+     "rolling": 138090,
+     "research": 312900,
+     "mp4": 537540
+    },
+    "end": 537540
+   },
+   "k2-s-yel": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "red_hops": false
+    },
+    "milestones": {
+     "rolling": 133440,
+     "research": 331050,
+     "mp4": 519450
+    },
+    "end": 519450
+   },
+   "k2-s-m60": {
+    "cfg": {
+     "kit": {
+      "inserter": 12,
+      "medium-electric-pole": 25,
+      "big-electric-pole": 10,
+      "passive-provider-chest": 10,
+      "requester-chest": 3,
+      "roboport": 15,
+      "electric-mining-drill": 5,
+      "electric-furnace": 26,
+      "assembling-machine-1": 2
+     },
+     "rate": 0.6,
+     "mirror": true
+    },
+    "milestones": {
+     "rolling": 176790,
+     "research": 338130,
+     "mp4": 575880
+    },
+    "end": 575880
+   }
+  },
+  "k3": {
+   "k3-r70": {
+    "cfg": {
+     "kit": "small"
+    },
+    "milestones": {
+     "rolling": 131160,
+     "research": 316710,
+     "mp4": 545400
+    },
+    "end": 545400
+   },
+   "k3-r80": {
+    "cfg": {
+     "rate": 0.8,
+     "kit": "small"
+    },
+    "milestones": {
+     "rolling": 161910,
+     "research": 326880,
+     "mp4": 576540
+    },
+    "end": 576540
+   },
+   "k3-r80y": {
+    "cfg": {
+     "rate": 0.8,
+     "kit": "small",
+     "red_hops": false
+    },
+    "milestones": {
+     "rolling": 143760,
+     "research": 388830,
+     "mp4": 582570
+    },
+    "end": 582570
+   }
+  },
+  "note": "k1: m = least, p = first padded version, 8 layouts each. k2: small, 10 layouts; the 0.8 layout had no site for its steel cell. k3: small after that fix."
  }
 }

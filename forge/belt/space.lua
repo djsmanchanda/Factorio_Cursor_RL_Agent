@@ -71,6 +71,30 @@ function S.lay(p, ents, tiles)
   for _, e in ipairs(ents) do s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = p.force} end
   return n
 end
+-- What the platform still misses, as items: blueprints less what its hub holds.
+function S.missing(p)
+  local want = {}
+  for _, g in pairs(p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do want[g.ghost_name] = (want[g.ghost_name] or 0) + 1 end
+  for _, c in pairs(p.hub.get_inventory(defines.inventory.hub_main).get_contents()) do if want[c.name] then want[c.name] = want[c.name] > c.count and want[c.name] - c.count or nil end end
+  return want
+end
+-- Ask the ground for it. By itself a silo launches only full rockets, and the last few inserters would never leave: each request says that
+-- what is left, or one rocket's worth of it, is enough.
+local LIFT = 1e6
+function S.request(p, want, memo)
+  local point = p.hub.get_requester_point()
+  local sec = memo.section and point.get_section(memo.section)
+  if not sec then sec = point.add_section(); memo.section = sec.index end
+  local names, i = {}, 0
+  for n in pairs(want) do names[#names + 1] = n end
+  table.sort(names)
+  for _, n in ipairs(names) do
+    i = i + 1
+    sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = want[n], minimum_delivery_count = math.min(want[n], math.max(1, math.floor(LIFT / prototypes.item[n].weight))), import_from = p.space_location})
+  end
+  for k = i + 1, memo.slots or 0 do sec.clear_slot(k) end
+  memo.slots = i
+end
 -- Recipes, filters and circuit conditions of whatever stands by now. Returns how many pieces are still missing.
 function S.tend(p, ents)
   local s, hub, open = p.surface, p.hub, 0
@@ -132,7 +156,6 @@ function S.open(st, do_)
   st.orbit = {step = "cargo"}
 end
 
-local function contents(e, id) local i = e and e.valid and e.get_inventory(id); return i and i.get_contents() or {} end
 -- The platform's life: ordered when its cargo lies ready, laid out when its hub stands, tended until every piece works.
 function S.tick(st)
   local o = st.orbit
@@ -150,19 +173,15 @@ function S.tick(st)
     if not (o.p and o.p.valid and o.p.hub) then return end
     o.ents, o.tiles = S.plan(st.cfg.panels)
     local n = S.lay(o.p, o.ents, o.tiles)
-    o.p.hub.request_missing_construction_materials = true
+    o.p.hub.request_missing_construction_materials = false
     o.step, o.t = "build", game.tick
     E.log{event = "orbit", step = "hub", tiles = n}
   elseif o.step == "build" then
     local open = S.tend(o.p, o.ents)
     -- what the platform still misses stays reserved on the ground; what is nowhere is made again
-    local want = {}
-    for _, g in pairs(o.p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do
-      local n = g.type == "tile-ghost" and "space-platform-foundation" or g.ghost_name
-      want[n] = (want[n] or 0) + 1
-    end
-    for _, c in pairs(contents(o.p.hub, defines.inventory.hub_main)) do if want[c.name] then want[c.name] = math.max(0, want[c.name] - c.count) end end
-    st.reserved, st.orbit_lack = {}, nil
+    local want = S.missing(o.p)
+    if game.tick % 600 < st.cfg.plan_every then S.request(o.p, want, o) end
+    st.reserved, st.orbit_lack, o.want = {}, nil, want
     for n, q in pairs(want) do
       local have = st.stock_seen and st.stock_seen[n] or 0
       st.reserved[n] = math.min(q, have)
@@ -171,6 +190,7 @@ function S.tick(st)
     end
     if open == 0 and not next(want) then
       o.step = "run"
+      S.request(o.p, {}, o)
       E.log{event = "orbit", step = "built"}
     end
   end

@@ -13,6 +13,8 @@ local function start()
   s.create_entity{name = "substation", position = {at.x - 6, at.y}, force = f}
   s.create_entity{name = "electric-energy-interface", position = {at.x - 8, at.y + 4}, force = f}
   storage.silo.use_transitional_requests = true
+  -- the save's own chest holds spare inserters and poles: the cargo must do without them
+  for _, c in pairs(s.find_entities_filtered{type = "logistic-container", force = "player"}) do c.get_inventory(defines.inventory.chest).clear() end
   storage.ents, storage.tiles = S.plan(2)
   local cargo = S.bill(storage.ents)
   cargo["space-platform-starter-pack"], cargo["space-platform-foundation"] = 1, 163
@@ -33,6 +35,7 @@ script.on_event(defines.events.on_tick, function(e)
   if t % 60 ~= 0 then return end
   local p = storage.p
   if p.hub and not storage.laid then storage.laid = true; put{event = "hub", tiles = S.lay(p, storage.ents, storage.tiles)} end
+  if storage.laid and not storage.built and t % 600 == 0 then storage.memo = storage.memo or {}; S.request(p, S.missing(p), storage.memo) end
   if storage.laid and not storage.built and S.tend(p, storage.ents) == 0 then storage.built = true; put{event = "built"} end
   local n = storage.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(S.PACK)
   if n >= 200 or t >= 90000 then
