@@ -13,6 +13,16 @@ local PRODUCT = {["iron-ore"] = "iron-plate", ["copper-ore"] = "copper-plate"}
 
 -- Where a drill at (x, y) facing direction q drops its ore, and the furnace or chest that takes it.
 local OUT = {{0, -1, 0, -2}, {2, 0, 2, 0}, {1, 2, 0, 2}, {-1, 1, -2, 0}}
+-- The ground under a cell is only borrowed: what it was before is written down, and it is that again when the cell is taken down.
+local function borrow(st, ents)
+  st.lent = st.lent or {}
+  for _, e in ipairs(ents) do
+    local w, h = E.size(e.n, e.d)
+    for x = floor(e.x - w / 2 + 0.01), ceil(e.x + w / 2 - 0.01) - 1 do for y = floor(e.y - h / 2 + 0.01), ceil(e.y + h / 2 - 0.01) - 1 do
+      st.lent[x * 4096 + y] = st.occ[x * 4096 + y] or false
+    end end
+  end
+end
 function S.cell(st, ore, electric)
   if electric then return S.power_cell(st, ore) end
   local metal = PRODUCT[ore]
@@ -37,6 +47,7 @@ function S.cell(st, ore, electric)
     end end
   end
   if not best then E.log{event = "no_cell", ore = ore}; return end
+  borrow(st, best.e)
   E.claim(st, best.e)
   best.e[1].pit = ore == "coal" or nil
   E.add(st, {kind = "cell", ents = best.e, yields = PRODUCT[ore] or ore})
@@ -67,6 +78,7 @@ function S.power_cell(st, ore)
     end end
   end
   if not best then E.log{event = "no_cell", ore = ore}; return end
+  borrow(st, best.e)
   E.claim(st, best.e)
   E.join(st, best.e, true)
   best.e[1].pit = ore == "coal" or nil
@@ -97,6 +109,7 @@ function S.smithy(st, n)
     local e = {n = "stone-furnace", x = p.x + 1 + 3 * (i % 4), y = p.y + 1 + 3 * floor(i / 4)}
     st.smithy[#st.smithy + 1] = e
     E.add(st, {kind = "smithy", ents = {e}})
+    st.boots[#st.boots + 1] = {item = "stone-brick", e}   -- it goes with the last cell
   end
 end
 function S.store(st)

@@ -9,6 +9,7 @@ local PIPE_HOP, BELT_HOP, FAST_HOP = 10, 5, 7
 R.FAST_COST = 12  -- a red underground pair costs some eighty gears: worth a dozen tiles of detour
 local function k2(x, y) return x * 4096 + y end
 local function ent(n, x, y, d) return {n = n, x = x + 0.5, y = y + 0.5, d = d} end
+R.HASTE = 0.7    -- how strongly a pipe is drawn to its goal: above one it takes the first way it finds, however long the search would have been for the best
 R.PATIENCE = 1   -- how long a search may take: more where lava lies in the way
 R.ORE_COST = 4   -- ore is for drills: a run crosses it only when going round is much longer
 
@@ -120,7 +121,7 @@ end
 -- starts: list of {x, y, heading, tag}. Pipes must not touch foreign pipework on the way.
 local function search_pipe(st, starts, gx, gy, ban, open_start)
   local H = heap()
-  local function h(x, y) return (abs(x - gx) + abs(y - gy)) * 0.7 end
+  local function h(x, y) return (abs(x - gx) + abs(y - gy)) * R.HASTE end
   local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and firm(x, y) end
   local function lonely(x, y, d)
     for q = 1, 4 do

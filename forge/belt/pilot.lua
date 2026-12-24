@@ -23,9 +23,12 @@ end
 local function hand_site(st, n)
   local m, best = st.mall[1], nil
   local w = 7 * ceil(n / 4)
-  for x = m.x - 45, m.x + 60 do for y = m.y - 45, m.y + 60 do
-    local v = abs(x + w / 2 - m.x - 9) + abs(y + 3 - m.y - 9)
-    if (not best or v < best.v) and E.buildable(x, y, w, 7) and E.rect_free(st, x - 1, y - 1, w + 2, 9) then best = {v = v, x = x, y = y} end
+  -- (a walk to labs further out is a small price: without any, nothing is ever learnt)
+  for _, far in ipairs{45, 120} do if not best then
+    for x = m.x - far, m.x + far + 15 do for y = m.y - far, m.y + far + 15 do
+      local v = abs(x + w / 2 - m.x - 9) + abs(y + 3 - m.y - 9)
+      if (not best or v < best.v) and E.buildable(x, y, w, 7) and E.rect_free(st, x - 1, y - 1, w + 2, 9) then best = {v = v, x = x, y = y} end
+    end end
   end end
   if not best then E.log{event = "pilot", why = "no ground"}; return end
   st.pilot = {ents = {}, labs = {}, wait = {}, x = best.x + w / 2, y = best.y + 3.5}

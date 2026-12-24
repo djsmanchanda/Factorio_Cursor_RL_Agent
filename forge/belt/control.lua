@@ -15,8 +15,10 @@ local Pilot = require("pilot")
 local Tiers = require("tiers")
 local Starter = require("starter")
 local Workshop = require("workshop")
+local Camp = require("camp")
 local Hand = require("hand")
 local X = require("expedition")
+local R = require("router")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 
 local function network()
@@ -42,6 +44,8 @@ local function mall_unit(st, slot)
   local machine = (slot < 6 or slot < st.cfg.open_mall and st.plain) and "assembling-machine-1" or st.cfg.mall_machine or "assembling-machine-1"
   local p = B.mall_pair(site.x, site.y, c, machine, st.pole)
   local ents = half == 0 and p.a or p.b
+  -- One arm brings all that a machine takes. For a platform tile that is forty pieces, four times as much as a plain arm carries while the tile is being made.
+  if st.hand then ents[2].n = "fast-inserter" end
   if half == 0 then E.join(st, ents) end
   st.npairs = max(st.npairs or 0, pair + 1)
   -- the first pairs make everything else: their chests are never held back
@@ -249,16 +253,17 @@ local function counter(st, run, item)
     local e = run[i]
     if e.n == "transport-belt" then for side = -1, 1, 2 do if #list < COUNTER[item] then
       local px, py = (e.d == 0 or e.d == 8) and side or 0, (e.d == 4 or e.d == 12) and side or 0
-      local two = {{n = "inserter", x = e.x + px, y = e.y + py, d = px == 1 and 12 or px == -1 and 4 or py == 1 and 0 or 8}, {n = "passive-provider-chest", x = e.x + 2 * px, y = e.y + 2 * py, bar = item == "coal" and 10 or 3}}
+      local two = {{n = "inserter", x = e.x + px, y = e.y + py, d = px == 1 and 12 or px == -1 and 4 or py == 1 and 0 or 8}, {n = "passive-provider-chest", x = e.x + 2 * px, y = e.y + 2 * py, bar = item == "coal" and 10 or (item == "steel-plate" or item == "engine-unit") and 2 or 3}}
       local ok = E.free(st, two)
       for _, q in ipairs(two) do ok = ok and T.clear(floor(q.x), floor(q.y), 1, 1) end
       if ok then
         E.claim(st, two)
-        if not last or max(abs(last.x - two[1].x), abs(last.y - two[1].y)) > 2.6 then
-          last = E.spot(st, two[1].x, two[1].y, pole, 2)
-          if last then E.claim(st, {last}); two[3] = last end
-        end
-        list[#list + 1] = two
+        local new
+        if not last or max(abs(last.x - two[1].x), abs(last.y - two[1].y)) > 2.6 then new = E.spot(st, two[1].x, two[1].y, pole, 2); ok = new ~= nil end
+        if ok then
+          if new then last = new; E.claim(st, {new}); two[3] = new end
+          list[#list + 1] = two
+        else for _, q in ipairs(two) do st.occ[floor(q.x) * 4096 + floor(q.y)] = nil end end   -- (no room for a pole: an arm without power is no use)
       end
     end end end
   end
@@ -289,27 +294,41 @@ local function add_tap(st, item)
 end
 -- Row: belts and branches with the first call, machines pattern by pattern.
 local open_fluid
-local function row_base(st, p)
+-- `slots`: the colours a row of labs opens with; without it, or for any other row, everything at once.
+local function lab_belts(st, p, slots)
+  p.open = p.open or {}
+  local new, laid = {}, {}
+  for s in pairs(p.open) do laid[s] = true end
+  for _, s in ipairs(slots) do if p.arms[s] and not p.open[s] then
+    p.open[s] = true; new[s] = p.spec.belts[s]
+    for _, c in ipairs(p.cuts) do if c[1].item == p.spec.belts[s] then lane_to(st, c[1], c[2]) end end
+    E.emit(st, "lab-belt", p.arms[s], {nowire = true, size = 40})
+  end end
+  if next(new) and p.drawn > 0 then E.emit(st, "lab-belt", B.row_belts(p.F, {belts = new}, 0, p.drawn - 1, p.row.joint, laid), {nowire = true, size = 60}) end
+end
+local function row_base(st, p, slots)
+  if slots and p.arms then p.drawn = p.drawn or 0; lab_belts(st, p, slots); return end
   if p.drawn then return end
   if p.spec.fluid then open_fluid(st, p.spec.fluid, p) end
   p.drawn = 0
   for _, c in ipairs(p.cuts) do lane_to(st, c[1], c[2]) end
   E.emit(st, p.key .. "-belt", p.runs, {nowire = true, size = 40})
-  if p.spec.fluid then E.emit(st, p.key .. "-belt", B.fluid_belts(p.F, p.spec, p.cells), {nowire = true, size = 60}) end
+  if p.spec.fluid then E.emit(st, p.key .. "-belt", B.fluid_belts(p.F, p.spec, p.cells, p.row.joint), {nowire = true, size = 60}) end
 end
 -- Until research lets inserters carry more, a plain one hands over 0.8 pieces a second: a circuit takes three cables, a gear two plates, and
 -- such a row gives a third of what it is drawn for. Fast ones go in there as soon as they are known.
-local QUICK = {circuit = true, gear = true, belt = true, rail = true}
+local QUICK = {circuit = true, gear = true, belt = true, inserter = true, rail = true, processing = true}
+local function lab_open(p) local b = {}; for s in pairs(p.open) do b[s] = p.spec.belts[s] end return b end
 local function row_unit(st, p)
   local outer, giver = st.chunk, st.gives
-  st.nchunk = (st.nchunk or 0) + 1; st.chunk, st.gives = st.nchunk, p.spec.product or p.spec.chest or "lab"
+  st.nchunk = (st.nchunk or 0) + 1; st.chunk, st.gives = st.nchunk, p.spec.product or p.spec.chest or p.spec.kit and "pipe" or "lab"
   local last = min(p.cells, p.drawn + #p.spec.pattern) - 1
   if p.spec.tail and last == p.cells - 2 then last = p.cells - 1 end
-  if not p.spec.fluid then E.emit(st, p.key .. "-belt", B.row_belts(p.F, p.spec, p.drawn, last), {nowire = true, size = 60}) end
-  local ents = p.spec.fluid and B.fluid_cells(p.F, p.spec, p.drawn, last, st.cfg.machine) or B.row_cells(p.F, p.spec, p.seq, p.drawn, last, st.cfg.machine)
+  if not p.spec.fluid then E.emit(st, p.key .. "-belt", B.row_belts(p.F, p.open and {belts = lab_open(p)} or p.spec, p.drawn, last, p.row.joint), {nowire = true, size = 60}) end
+  local ents = p.spec.fluid and B.fluid_cells(p.F, p.spec, p.drawn, last, st.cfg.machine, p.row.joint) or B.row_cells(p.F, p.spec, p.seq, p.drawn, last, st.cfg.machine, p.row.joint)
   -- (three chests of three hundred belts are plenty: filling bigger ones takes the gears green science lives on)
   if st.hand and p.key == "belt" then for _, e in ipairs(ents) do if e.part then e.bar = 4 end end end
-  if st.hand and QUICK[p.key] then for _, e in ipairs(ents) do if e.n == "inserter" then e.n = "fast-inserter" end end end
+  if st.hand and QUICK[p.spec.key] then for _, e in ipairs(ents) do if e.n == "inserter" then e.n = "fast-inserter" end end end
   E.emit(st, p.key, ents, {size = 80})
   p.drawn = last + 1
   st.chunk, st.gives = outer, giver
@@ -322,8 +341,7 @@ local function add_line(st, key, drills, furnaces)
   if not L.drawn then
     L.drawn = {mod = #L.strip.run, chunk = 0, chunk2 = 0, drills = 0}
     for _, r in ipairs(L.runs) do E.emit(st, key .. "-belt", r, {nowire = true, size = 40}) end
-    -- the builders come first: what they do not take goes on to the bus
-    if st.hand and L.item == "steel-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then e.prio = "right" end end end
+    if st.hand and L.item == "steel-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then st.steel_fork = e end end end
     if L.head then E.emit(st, key .. "-belt", L.head, {nowire = true, size = 40}) end
   end
   local d, s = L.drawn, L.strip
@@ -345,7 +363,7 @@ local function add_line(st, key, drills, furnaces)
     -- a chunk is four furnaces with the drills that feed them: it can be paid for on its own
     st.nchunk = (st.nchunk or 0) + 1; st.chunk = st.nchunk
     while d.mod >= 1 and d.drills < drills and d.drills < ceil((d.chunk + 1) * (steel and 1.25 or 2.5) / (0.5 * (1 + E.force().mining_drill_productivity_bonus)) * (L.item == "stone-brick" and 1 or 1) - 0.01) do mine() end
-    if steel then E.emit(st, key .. "-smelt", B.steel_chunk(L.smelt.F, d.chunk), {size = 60})
+    if steel then E.emit(st, key .. "-smelt", B.steel_chunk(L.smelt.F, d.chunk, L.coal), {size = 60})
     else
       E.emit(st, key .. "-belt", B.smelter_pair(L.smelt.F, d.chunk), {nowire = true})
       E.emit(st, key .. "-smelt", B.smelter_chunk(L.smelt.F, d.chunk), {size = 40})
@@ -355,11 +373,99 @@ local function add_line(st, key, drills, furnaces)
   while d.mod >= 1 and d.drills < drills do mine() end
   st.chunk, st.gives = outer, giver
 end
+-- Coal for the stone furnaces of a new game. The belt to the first boilers is full from the first hour on: they burn a fraction of what the drills dig. A splitter
+-- on it, which serves the boilers first, starts a belt that runs to one smelter after the other, in the order they are built. Carried by hand it took a
+-- quarter of the engineer's day, and most furnaces stood cold in front of a full ore belt all the same.
+local function fork(st, L)
+  local d = st.D
+  local s = d.steam[1]
+  L = L or d.lines.iron1
+  st.fire = st.fire or {chain = {}}
+  if not (s and s.run and L and L.coal) then return end
+  if not T.ready() then T.survey(E.surface()) end
+  local t, gx, gy = s.run, L.smelt.F:tile(-1, -4)
+  local function is_free(x, y) return not st.occ[x * 4096 + y] and T.clear(x, y, 1, 1) end
+  local best
+  for i = 2, #t - 1 do
+    local e = t[i]
+    if e.n == "transport-belt" and t[i - 1].n == e.n and t[i + 1].n == e.n and t[i - 1].d == e.d and t[i + 1].d == e.d then
+      local h = floor(e.d / 4) + 1
+      local dx, dy = R.DX[h], R.DY[h]
+      for side = -1, 1, 2 do
+        local x, y = floor(e.x) - dy * side, floor(e.y) + dx * side
+        local v = abs(x + dx - gx) + abs(y + dy - gy)
+        if (not best or v < best.v) and is_free(x, y) and is_free(x + dx, y + dy) then best = {v = v, i = i, side = side, x = x + dx, y = y + dy, d = h, dx = dx, dy = dy} end
+      end
+    end
+  end
+  if not best then E.log{event = "fires", why = "no fork"}; return end
+  local e = t[best.i]
+  local new = {n = "splitter", x = e.x - best.dy * best.side / 2, y = e.y + best.dx * best.side / 2, d = e.d, prio = best.side == 1 and "left" or "right"}
+  t[best.i] = new
+  -- (that belt may be in line already: nothing of it stands yet)
+  for _, u in ipairs(st.units) do if u.kind == "steam-belt" then for k, q in pairs(u.ents) do if q == e then
+    u.ents[k] = new
+    u.bom["transport-belt"] = u.bom["transport-belt"] - 1; u.bom.splitter = (u.bom.splitter or 0) + 1
+    u.k = nil
+    if u.bom["transport-belt"] == 0 then u.bom["transport-belt"] = nil end
+  end end end end
+  E.claim(st, {new})
+  st.occ[best.x * 4096 + best.y] = "way fire"
+  local f = st.fire
+  f.x, f.y, f.d = best.x, best.y, best.d
+  return true
+end
+local function fires(st, far)
+  local d, f = st.D, st.fire
+  if not f or not f.x then return end
+  f.on, f.far = true, far or f.far
+  while true do
+    local best, bd, bk
+    for key, L in pairs(d.lines) do if L.coal and L.drawn and L.lit == nil then
+      local x, y = L.smelt.F:tile(-1, -4)
+      local v = abs(x - f.x) + abs(y - f.y)
+      if not bd or v < bd or v == bd and key < bk then best, bd, bk = L, v, key end
+    end end
+    if not best or bd > (f.far or 1e9) then break end   -- (the far ones can wait until science runs: a few walks with coal cost less than their belts)
+    -- (the way out stays shut until the way in is drawn, or that one would run right across it)
+    local function open(r) for _, w in ipairs(best.ways) do if w[2] == r and st.occ[w[1]] == "way fire" then st.occ[w[1]] = nil end end end
+    open(-4)
+    local F, n0 = best.smelt.F, #st.units
+    local x, y = F:tile(-1, -4)
+    st.occ[f.x * 4096 + f.y] = nil
+    local red, hops = R.FAST_COST, st.cfg.red_hops
+    R.FAST_COST, st.cfg.red_hops = nil, nil   -- (red undergrounds are far away: the labs would be fed by hand for the sake of one)
+    local run = D.run_belt(st, bk .. " coal", f.x, f.y, f.d, x, y, floor(F:dir(4) / 4) + 1)
+    if not run and (f.forks or 0) < 3 then
+      -- boxed in at the last smelter: another branch off the line to the boilers
+      f.forks = (f.forks or 0) + 1
+      if fork(st, best) then st.occ[f.x * 4096 + f.y] = nil; run = D.run_belt(st, bk .. " coal", f.x, f.y, f.d, x, y, floor(F:dir(4) / 4) + 1) end
+    end
+    R.FAST_COST, st.cfg.red_hops = red, hops
+    open(-2)
+    if run then
+      E.emit(st, "fire-belt", run, {nowire = true, size = 40}); E.emit(st, "fire-belt", B.fire_head(F), {nowire = true})
+      f.x, f.y = F:tile(-1, -2); f.d = floor(F:dir(12) / 4) + 1
+      f.chain[#f.chain + 1] = {key = bk, from = n0 + 1, to = #st.units}
+      best.lit = true
+    else best.lit = false end
+    st.occ[f.x * 4096 + f.y] = "way fire"
+    E.log{event = "fires", what = bk, belts = run and #run}
+  end
+end
 local function add_steam(st)
   for _, s in ipairs(st.D.steam) do
     if not s.drawn then
       s.drawn, s.mod, s.drills = 0, #s.strip.run, 0
       E.emit(st, "steam-belt", s.run, {nowire = true, size = 40})
+      -- (and chests along it for what the engineer still has to carry)
+      if st.hand and not st.scuttle then
+        st.scuttle = true
+        local run, x, y = {}, st.mall[1].x + 9, st.mall[1].y + 9
+        for i, e in ipairs(s.run) do run[i] = e end
+        table.sort(run, function(a, b) local p, q = abs(a.x - x) + abs(a.y - y), abs(b.x - x) + abs(b.y - y); if p ~= q then return p < q end return a.x * 4096 + a.y < b.x * 4096 + b.y end)
+        counter(st, run, "coal")
+      end
       E.emit(st, "water", s.water, {nowire = true, size = 20})
       E.emit(st, "steam-belt", B.steam_head(s.F))
     end
@@ -431,7 +537,7 @@ function require_(st, l, q)
   local f = min(1, l.asked / l.load)
   if l.lines then
     -- raw lane: fill the first supply line, then the next
-    local share = f * #l.lines
+    local share = f * (l.whole or #l.lines)
     for i, L in ipairs(l.lines) do
       local s = min(1, share - i + 1)
       if s > 0 then add_line(st, L.key, ceil(L.n * s - 0.01), ceil((L.rows or 0) * (L.pair and 4 or 2) * s - 0.01)); if l.used then trunk(st, L) end end
@@ -454,6 +560,8 @@ function require_(st, l, q)
         require_(st, o.row.inp.coal, 2 * o.row.coal)
         oil_gas(st, o, 20)
         o.drawn.pl = o.drawn.pl + 1
+        -- (a plant makes two bars a second, and a plain arm takes away less than one)
+        if st.hand then for _, e in ipairs(o.o.plastic[o.drawn.pl]) do if e.n == "inserter" then e.n = "fast-inserter" end end end
         E.emit(st, o.pre .. "plastic", o.o.plastic[o.drawn.pl], {nowire = true})
         l.open = (l.open or 0) + 2
       end
@@ -505,18 +613,37 @@ local function open_campus(st)
   st.campus_t = game.tick
   st.D, st.designs, st.slots = d, {first, d}, d.ports
   local lab = first.lab
-  -- by hand, robots come first: twenty of them build the rest beside the engineer
-  -- (and here too one thing after the other)
-  local function step() if st.hand then st.last = (st.last or #st.cfg.order) + 1; st.stage = st.last end end
-  local wing = st.hand and d.taps["flying-robot-frame"]
-  step()
-  -- everything after it is made of steel
-  local steel = st.hand and d.taps["steel-plate"]
-  if steel then require_(st, steel.lane, st.cfg.campus_mall["steel-plate"] or 0.1); add_tap(st, "steel-plate"); power_up(st); step() end
-  if wing then require_(st, wing.lane, 0.1); add_tap(st, "flying-robot-frame"); power_up(st) end
-  for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
+  -- An engineer takes one thing after the other: steel, of which everything after it is made; what a silo is built from; the silo with the areas that feed it
+  -- two parts in five; the platform's cargo; then the rest of those areas, the other taps and military science for the guns of the freighter. Utility science, which no journey needs, comes last.
+  local function step(later)
+    if not st.hand then return end
+    st.last = (st.last or #st.cfg.order) + 1
+    st.stage = (later and 2 * E.LATER or 0) + st.last
+  end
+  local tapped = {}
+  local function tap(item)
+    local t = d.taps[item]
+    if t and not tapped[item] then tapped[item] = true; require_(st, t.lane, item == "flying-robot-frame" and st.hand and 0.1 or st.cfg.campus_mall[item] or 0.1); add_tap(st, item) end
+  end
+  local items = {}
+  for item in pairs(d.taps) do items[#items + 1] = item end
+  table.sort(items)
+  local own = {require = require_, lane_to = lane_to, row_base = row_base, row_unit = row_unit}
+  if st.hand then
+    step(); tap("steel-plate"); power_up(st)
+    -- (the workshop makes enough engines for a silo and fifty robots: the line for them, and the one for frames, can come after it)
+    local shop = st.shop and st.shop.x
+    step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
+    for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
+    if d.silo then S.open(st, own, nil, step); power_up(st) end
+    step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
+    step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
+    step(); for _, item in ipairs(items) do tap(item) end; power_up(st)
+  else
+    for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
+  end
   for _, x in ipairs(d.exports) do
-    step()
+    step(x.item ~= "military-science-pack")   -- (no ship flies before its guns are good enough, and those take military packs)
     for _, p in ipairs(d.rows) do if p.spec.product == x.item then
       for slot, l in pairs(p.row.inp) do require_(st, l, p.row.need[slot] * p.row.take) end
       row_base(st, p)
@@ -527,13 +654,10 @@ local function open_campus(st)
       power_up(st)
     end end
   end
-  local items = {}
-  for item in pairs(d.taps) do items[#items + 1] = item end
-  table.sort(items)
-  step()
-  for _, item in ipairs(items) do local t = d.taps[item]; if t ~= steel then require_(st, t.lane, st.cfg.campus_mall[item] or 0.1); add_tap(st, item) end end
-  step()
-  if d.silo then S.open(st, {require = require_, lane_to = lane_to, row_base = row_base, row_unit = row_unit}) end
+  if not st.hand then
+    for _, item in ipairs(items) do tap(item) end
+    if d.silo then S.open(st, own) end
+  end
   st.D = first
   power_up(st)
   st.stage = nil
@@ -612,9 +736,11 @@ local function release(st)
     require_(st, tp.lane, q or st.cfg.mall[item])
     add_tap(st, item)
   end
-  local function zone(key)
+  -- `share`: how much of what it takes is seen to at once; `feed` brings the rest, when there is more iron to go round
+  local function zone(key, share)
     for _, p in ipairs(d.rows) do if p.key == key and not p.drawn then
-      for slot, need in pairs(p.row.need) do require_(st, p.row.inp[slot], need * p.row.take) end
+      p.fed = share or 1
+      for slot, need in pairs(p.row.need) do require_(st, p.row.inp[slot], need * p.row.take * p.fed) end
       row_base(st, p)
       while p.drawn < p.cells do row_unit(st, p) end
       for _, e in ipairs(B.row_cells(p.F, p.spec, p.seq, 0, p.cells - 1, st.cfg.machine)) do if e.part then E.cover(st, e.x, e.y, 23) end end
@@ -627,12 +753,17 @@ local function release(st)
       if not packs or packs:find(c) then require_(st, d.demand.lanes[COLOUR[c]][1], share * st.cfg.rate) end
     end
     st.first_science = st.first_science or st.stage
+    local slots = st.hand and packs and {}
+    if slots then for c, s in pairs{r = "A", g = "B", b = "C", p = "D"} do if packs:find(c) then slots[#slots + 1] = s end end; table.sort(slots) end
     -- labs open with red, the pack every technology takes
-    if packs and not packs:find("r") then return end
+    if packs and not packs:find("r") then
+      if slots then for _, p in ipairs(d.rows) do if p.key == "lab" and p.drawn then row_base(st, p, slots) end end end
+      return
+    end
     st.open_share = (st.open_share or 0) + share
     for _, p in ipairs(d.rows) do
       if p.key == "lab" then
-        row_base(st, p)
+        row_base(st, p, slots)
         while p.drawn < min(p.cells, ceil(p.cells * st.open_share - 0.01)) do row_unit(st, p) end
       end
     end
@@ -643,7 +774,9 @@ local function release(st)
     retire = function(item) retire_boots(st, item) end,
     mall = function(a, b) for s = a, b do mall_unit(st, s) end end,
     zone = zone,
+    feed = function(key) for _, p in ipairs(d.rows) do if p.key == key and p.fed then for slot, need in pairs(p.row.need) do require_(st, p.row.inp[slot], need * p.row.take * (1 - p.fed)) end; p.fed = 1 end end end,
     science = science,
+    fires = function(far) fires(st, far) end,
     -- a chest beside a lane of the bus that has no tap: engines for the workshop, which the mall would make one at a time
     arm = function(item)
       local run = {}
@@ -653,9 +786,18 @@ local function release(st)
   }
   -- a new game puts its mines, smelters and boilers on wooden poles: medium ones cost 120 packs of two colours, which would have to be made by hand
   local wood = st.hand and st.cfg.scratch.wood or 0
+  -- (what comes after `later` waits until the second bus has built its silo)
+  local shift = 0
+  if st.hand and st.cfg.scratch.fires then fork(st) end
   for i, o in ipairs(st.cfg.order) do
-    st.stage, st.pole = i, i <= wood and "small-electric-pole" or nil
-    DO[o[1]](o[2], o[3]); power_up(st)
+    if o[1] == "later" then shift, st.last = E.LATER, i - 1
+    else
+      st.stage, st.pole = i + shift, i <= wood and "small-electric-pole" or nil
+      DO[o[1]](o[2], o[3]); power_up(st)
+      -- (what is built from plastic on will soon burn nothing at all)
+      if o[1] == "tap" and o[2] == "plastic-bar" and st.fire then st.fire.on = nil end
+      if st.fire and st.fire.on then fires(st) end
+    end
   end
   st.stage, st.pole = nil, nil
   on_boots(st)
@@ -677,6 +819,23 @@ end
 
 ---------------------------------------------------------------- when a piece stands
 local function finish(st, u)
+  -- what the first cells stood on belongs to whoever needs it next: a fresh mine, a pole, a belt
+  if u.kind == "retire" and st.hand then
+    for _, e in pairs(u.remove or {}) do
+      local w, h = E.size(e.n, e.d)
+      for x = floor(e.x - w / 2 + 0.01), ceil(e.x + w / 2 - 0.01) - 1 do for y = floor(e.y - h / 2 + 0.01), ceil(e.y + h / 2 - 0.01) - 1 do
+        local k = x * 4096 + y
+        if st.lent and st.lent[k] ~= nil then st.occ[k] = st.lent[k] or nil; st.lent[k] = nil end
+      end end
+    end
+  end
+  if st.low and u.stage and u.stage <= st.low then st.front_t = game.tick end
+  -- (for the log: blueprints that lay on the ground for more than two and a half minutes, and which part came last)
+  if u.placed and game.tick - u.placed > 9000 then
+    local x
+    for n in pairs(u.bom) do x = x or n end
+    E.log{event = "slow", what = u.kind, stage = u.stage, took = game.tick - u.placed, pieces = table_size(u.ents), item = x}
+  end
   for _, e in pairs(u.ents) do if E.WIRE[e.n] then st.dark[#st.dark + 1] = e.e end end
   for _, e in pairs(u.ents) do
     if e.recipe and not (u.swap and e.e.get_recipe()) then
@@ -694,6 +853,7 @@ local function finish(st, u)
     if e.hangar then st.hangar = e.e end
     if e.silo then st.silo = e.e; e.e.use_transitional_requests = true end
     if e.part then st.part_chest[#st.part_chest + 1] = {e.part, e.e, e.x, e.y} end
+    if e.stock then st.stocked = st.stocked or {}; st.stocked[#st.stocked + 1] = e end
     if e.pilot == "lab" and st.hand then st.pilot.labs[#st.pilot.labs + 1] = e end
     if e.pilot == "chest" then st.pilot.chest = e.e elseif e.n == "lab" and not e.pilot then st.lab_up = true; st.pilot_from = st.pilot_from or e.e end
   end
@@ -756,12 +916,19 @@ local function generation(st)
   if st.gen_bench then return st.gen_bench end
   if not st.gen_t or game.tick - st.gen_t >= 600 then
     st.gen_t = game.tick
-    local n = 0
-    for _, b in pairs(E.surface().find_entities_filtered{name = "boiler", force = "player"}) do
-      if b.get_fuel_inventory().get_item_count() > 0 and b.get_fluid_count("water") > 1 then n = n + 1 end
+    -- (both are looked up once and noted down as they are built: a search of the whole map took a twentieth of all the time the director has)
+    if not st.powers then
+      st.powers = {boiler = {}, ["solar-panel"] = {}}
+      for n, l in pairs(st.powers) do for _, b in pairs(E.surface().find_entities_filtered{name = n, force = "player"}) do l[#l + 1] = b end end
     end
+    local n, sun, l = 0, 0, st.powers.boiler
+    for i = #l, 1, -1 do local b = l[i]
+      if not b.valid then table.remove(l, i) elseif b.get_fuel_inventory().get_item_count() > 0 and b.get_fluid_count("water") > 1 then n = n + 1 end
+    end
+    l = st.powers["solar-panel"]
+    for i = #l, 1, -1 do if l[i].valid then sun = sun + 1 else table.remove(l, i) end end
     -- a panel gives 42 kW over a day and a night
-    st.gen = (st.hand and 0 or 10) + 1.8 * n + 0.042 * E.surface().count_entities_filtered{name = "solar-panel", force = "player"}
+    st.gen = (st.hand and 0 or 10) + 1.8 * n + 0.042 * sun
   end
   return st.gen
 end
@@ -802,6 +969,7 @@ local function live(st)
 end
 -- What to study next: first what the build waits for, then the goals in order, then whatever makes work quicker. The last goal
 -- fills the time and repeats when it has endless levels.
+local SCARCE = {[S.PACK] = true, ["military-science-pack"] = true, ["utility-science-pack"] = true}
 local function study(st)
   local f = E.force()
   if game.tick % 60 >= st.cfg.plan_every then return end
@@ -821,6 +989,21 @@ local function study(st)
       break
     end end
   end
+  -- White, military and utility packs come half as fast as the others or slower. While most labs stand without one of a kind they study what takes none of it,
+  -- until nearly all have one again; what was begun keeps its progress, and the packs pile up on the belts meanwhile. (With one thing at a time to the end the
+  -- labs worked at a third for a hundred thousand ticks on end.)
+  if type(st.dry) ~= "table" then st.dry = {} end
+  local function parched(t) for _, g in pairs(t.research_unit_ingredients) do if st.dry[g.name] then return true end end return false end
+  local resume
+  if st.hand and st.campus_t and game.tick % 1200 < st.cfg.plan_every then
+    local list = E.surface().find_entities_filtered{name = "lab"}
+    for n in pairs(SCARCE) do
+      local bare = 0
+      for _, l in pairs(list) do if l.get_item_count(n) == 0 then bare = bare + 1 end end
+      st.dry[n] = bare > (st.dry[n] and 0.15 or 0.5) * #list or nil
+    end
+    if f.current_research and parched(f.current_research) then resume = f.current_research.name; f.research_queue = {}; st.study_i, st.study_wait = nil, nil end
+  end
   -- the endless goal at the end of the list, or an extra, fills the time until something better can start
   if f.current_research and st.study_i == -1 then st.learn_t = game.tick end
   -- nothing could be studied a moment ago: with an engineer the search is worth only one look in ten seconds
@@ -828,9 +1011,10 @@ local function study(st)
   st.study_wait = game.tick + 600
   -- a new game goes straight for blue science and from there for robots: one after the other, whatever else the build could use. What was begun while
   -- the packs for the next of them were not there yet keeps its progress and waits
-  local begun = st.hand and st.cfg.known and not st.crew_up
+  local begun = st.hand and st.cfg.known
   for _, n in ipairs(begun and st.cfg.scratch.first or {}) do begun = begun and f.technologies[n].researched end
   local path = begun and K.road({}, st.cfg.scratch.path) or {}
+  begun = begun and #path > 0
   if f.current_research and begun and game.tick % 300 < st.cfg.plan_every then
     local on = false
     for _, n in ipairs(path) do on = on or n == f.current_research.name end
@@ -848,7 +1032,7 @@ local function study(st)
   end
   local function open(n, packs)
     local t = f.technologies[n]
-    if not t or not t.enabled or t.researched or t.prototype.research_trigger or (st.stalled[n] or 0) > game.tick then return false end
+    if not t or not t.enabled or t.researched or t.prototype.research_trigger or (st.stalled[n] or 0) > game.tick or parched(t) then return false end
     for _, p in pairs(t.prerequisites) do if not p.researched then return false end end
     -- a goal waits until every pack it needs has been made
     if packs then for _, g in pairs(t.research_unit_ingredients) do if not made(g.name) then return false end end end
@@ -903,22 +1087,24 @@ local function study(st)
     if pick and take(pick, -1) then return end
   end
   for i, n in ipairs(goals) do
-    if i < #goals and not st.studied[i] then
+    -- (what waits for its packs is asked again as soon as they are there)
+    if i < #goals and (not st.studied[i] or st.hand and not f.technologies[n].researched) then
       if open(n, i > 1 or st.cfg.known) then if take(n, i) then st.studied[i] = true; return end
       -- what later goals build on waits until mining productivity 4 is through
-      elseif st.cfg.known and st.lab_up and (i == 1 or st.miles.mp4) then
+      elseif st.cfg.known and st.lab_up and (i == 1 or st.miles.mp4 or st.hand and (st.miles.space or st.campus_t)) then
         for _, p in ipairs(K.road({}, {n})) do if p ~= n and open(p, true) and take(p, -1) then return end end
       end
     end
   end
   -- the way to mining productivity 4 comes before anything that only helps, even when that is half done
-  if st.cfg.known and not st.miles.mp4 and st.study_i == 0 and open(goals[#goals], true) and take(goals[#goals], #goals) then return end
+  if st.cfg.known and not st.hand and not st.miles.mp4 and st.study_i == 0 and open(goals[#goals], true) and take(goals[#goals], #goals) then return end
   if st.cfg.known and st.lab_up and (not f.current_research or st.study_i == #goals) and (#st.queue > 0 or st.hand) and (st.miles.mp4 or not open(goals[#goals], true)) then
     for _, n in ipairs(st.cfg.extras) do if open(n, true) and take(n, 0) then return end end
     -- nothing better to do: a start on what later goals need, given up as soon as something of the above can go on
     for i = 2, #goals - 1 do for _, n in ipairs(K.road({}, {goals[i]})) do if open(n, true) and take(n, 0) then return end end end
   end
   if not f.current_research and open(goals[#goals], st.cfg.known) then take(goals[#goals], #goals) end
+  if resume and not f.current_research then st.dry = {}; take(resume, -1) end
 end
 -- Ore runs out. When a third of a line's drills stand on bare ground a fresh strip is drawn on what is left of the patches and
 -- feeds the old one from behind; the idle drills are taken up and used again.
@@ -1053,21 +1239,24 @@ end
 local function expand(st)
   if not st.D2 or st.campus_t then return end
   -- upgrades go on for ever: they keep nobody from building on
-  -- (an engineer does not wait for the last piece either: once all that is left of the order waits for the labs, or for a roboport's red circuits, the
+  -- (an engineer does not wait for the last piece either: once all that is left of the order waits for the labs or for robots, or is only a handful, the
   -- next bus begins)
+  local rest = 0
   for _, id in ipairs(st.queue) do
     local u = st.units[id]
     if not st.hand then return end
-    local wait = not (u.stage or u.base)
+    local wait = not (u.stage or u.base) or (u.stage or 0) >= E.LATER or u.kind == "road" or u.kind == "port" or u.kind == "retire"
     for n in pairs(u.bom) do wait = wait or K.locked(n) end
     for _, e in pairs(u.ents) do wait = wait or e.recipe and K.locked(e.recipe) end
-    if not wait then return end
+    if not wait then for _ in pairs(u.ents) do rest = rest + 1 end end
   end
-  if st.hand and not (st.lab_up and st.robots_up) then return end
+  if rest > 60 and not (st.low and st.low >= E.LATER) then return end
+  if st.hand and not st.lab_up then return end
   if st.cfg.campus_from == "mp4" and not st.miles.mp4 or not st.miles.research then return end
   T.survey(E.surface())   -- the survey is not part of a save
   open_campus(st)
 end
+local function TILES(u) return u.bom["space-platform-foundation"] or u.bom["space-platform-starter-pack"] end
 local STEADY = {cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
 -- Move pieces to the front of the queue together with everything they wait for: poles they hang from and roboports that reach them.
 function promote(st, ids)
@@ -1111,10 +1300,60 @@ local function hold_taps(st)
     end
   end
 end
+-- A smelter that burns nothing any more gets its second lane back: the last tile of its coal belt goes, the turn becomes a plain curve, and the engineer picks up the
+-- coal that is left on the column (hand.lua). (An arm at the end of the column never got to see any: two tiles of ore lay before it for ever. Half of the ore stood behind
+-- the coal, and when the drills on the other side had dug out their ground the line gave nothing at all.)
+local function sweep(st)
+  if not st.hand or game.tick % 1800 >= st.cfg.plan_every then return end
+  for i = #(st.combs or {}), 1, -1 do
+    local c, n = st.combs[i], 0
+    for _, t in ipairs(c.tiles) do local x = E.surface().find_entity("transport-belt", t); n = n + (x and x.get_item_count("coal") or 0) end
+    if n == 0 and st.units[c.after].done then table.remove(st.combs, i); E.log{event = "fires", what = c.key, why = "swept"} end
+  end
+  for key, L in pairs(st.designs[1].lines) do if L.coal and L.lit and not L.swept and L.drawn then
+    local cold, any = true, false
+    for _, u in ipairs(st.units) do if u.kind == key .. "-smelt" then
+      cold = cold and u.done ~= nil
+      for _, e in pairs(u.ents) do if e.want == "electric-furnace" then any = true; cold = cold and e.n == "electric-furnace" and not e.up end end
+    end end
+    for _, id in ipairs(st.active) do cold = cold and st.units[id].kind ~= "up-tier" end
+    if cold and any then
+      L.swept = true
+      local F, last = L.smelt.F, (L.smelt.steel and 8 or 6) * L.drawn.chunk
+      local tiles = {}
+      for a = 2, 3 do local e = F:ent("transport-belt", a, -5); tiles[#tiles + 1] = {e.x, e.y} end
+      for b = -5, last - 1 do local e = F:ent("transport-belt", 4, b); tiles[#tiles + 1] = {e.x, e.y} end
+      local u = E.add(st, {kind = "clear", ents = {}, remove = {F:ent("transport-belt", 2, -4, 0)}})
+      st.combs = st.combs or {}
+      st.combs[#st.combs + 1] = {key = key, tiles = tiles, after = u.id, t = game.tick}
+      E.log{event = "fires", what = key, why = "electric"}
+      return
+    end
+  end end
+end
 -- Red circuits go to blue science first. Until robots are known nothing that is built takes any, and a chest that fills with four hundred of them kept the
 -- packs that lead to robots waiting for half an hour: its arm is wired to the chest and stops at twenty.
+-- An arm that stops when its chest holds enough: wired to it, whichever of the two stood first.
+local function stocked(st)
+  for i = #(st.stocked or {}), 1, -1 do
+    local a, b = st.stocked[i].e, st.stocked[i].box.e
+    if a and a.valid and b and b.valid then
+      local red = defines.wire_connector_id.circuit_red
+      a.get_wire_connector(red, true).connect_to(b.get_wire_connector(red, true), false)
+      local c, q = a.get_or_create_control_behavior(), st.stocked[i].stock
+      c.circuit_enable_disable = true
+      c.circuit_condition = {first_signal = {type = "item", name = q[1]}, comparator = "<", constant = q[2]}
+      table.remove(st.stocked, i)
+    end
+  end
+end
 local function hold_back(st)
+  if st.stocked and game.tick % 300 < st.cfg.plan_every then stocked(st) end
   if not st.hand or game.tick % 300 >= st.cfg.plan_every then return end
+  -- Steel: half and half until blue science runs, whose engines are made of it; a thousand plates in chests kept it waiting for an hour once. After that those
+  -- who build have first pick, and what they leave goes on to the bus.
+  local f = st.steel_fork
+  if f and st.miles.blue and f.e and f.e.valid and f.e.splitter_output_priority ~= "right" then f.e.splitter_output_priority = "right" end
   local t = st.designs[1].taps["advanced-circuit"]
   local arm, box = t and t.drawn and t.ents[3].e, t and t.ents[4].e
   if not (arm and arm.valid and box and box.valid) then return end
@@ -1172,7 +1411,9 @@ local function plan(st)
   sunrise(st)
   if net then depots(st, net); Fleet.robots(st, net, promote) end
   hold_back(st)
+  sweep(st)
   Fleet.first(st, promote)
+  Camp.tick(st, promote)
   Workshop.open(st, promote)
   -- the first crude oil teaches how to refine it: a pumpjack comes before the pipes it will need
   if st.hand and not st.jack_first and not K.locked("pumpjack") and K.locked("oil-refinery") then
@@ -1203,7 +1444,7 @@ local function plan(st)
   if not alone then for n, q in pairs(Hand.stock(st)) do stock[n] = (stock[n] or 0) + q end end
   st.stock_seen = stock
   local left = {}
-  for k, v in pairs(stock) do left[k] = max(0, v - (st.ghosted[k] or 0) - (st.pending[k] or 0) - (st.reserved[k] or 0)) end
+  for k, v in pairs(stock) do left[k] = max(0, v - (st.ghosted[k] or 0) - (st.pending[k] or 0) - (st.reserved[k] or 0) - (st.aside and st.aside[k] or 0)) end
   -- What the colonies order comes first and is set aside: the freighter waits for it, while belts can be swapped for better ones and solar fields put up
   -- at home any time.
   local order = {}
@@ -1231,6 +1472,7 @@ local function plan(st)
     if #group > 0 then needs[1] = group end
   end
   -- packs for the first labs come after the pieces of the opening that can be built, and before everything else
+  local idle_packs
   local packs = Pilot.tend(st, MRP.set_requests, st.hand and st.cfg.scratch.packs or ceil(12 * MRP.slow()))
   -- what the workshop works up besides plates the mall makes
   for _, b in ipairs(st.benches or {}) do if b.cap then
@@ -1266,32 +1508,64 @@ local function plan(st)
   end
   if st.hand and st.cfg.scratch.focus then
     local labs
-    local steps = {}
+    local steps, cargo = {}, {}
     for _, id in ipairs(st.queue) do
       local u = st.units[id]
       if (u.stage or u.base) and u.kind ~= "retire" and u.kind ~= "clear" and u.kind ~= "up-tier" and u.kind ~= "store" then
-        local open = true
-        for n in pairs(u.bom) do open = open and not K.locked(n) end
         -- (machines that stand and may not work yet count for the labs too)
-        local asleep = u.gives and K.locked(u.gives)
-        for _, e in pairs(u.ents) do asleep = asleep or e.recipe and K.locked(e.recipe) end
+        local open, asleep = K.piece(u)
         -- (a first cell stands on that ground and goes only when the belts bring what it digs: that may be many steps away)
         for d in pairs(u.after or {}) do asleep = asleep or not st.units[d].done; open = open and st.units[d].done end
         if asleep and not next(u.after or {}) then labs = min(labs or 1e9, u.stage or 0) end
-        if u.kind == "road" then   -- (poles for roboports: only what hangs from them pulls them forward)
+        local tiles = u.kind == "cargo" and TILES(u)
+        if open and tiles then cargo[u.stage or 0] = true end
+        -- (the rest of the cargo takes engines and structure from areas that later steps open: it holds nobody up)
+        if u.kind == "cargo" and not tiles then
+        elseif u.kind == "road" then   -- (poles for roboports: only what hangs from them pulls them forward)
         elseif open then front = min(front or 1e9, u.stage or 0); steps[u.stage or 0] = true elseif not next(u.after or {}) then labs = min(labs or 1e9, u.stage or 0) end
       end
     end
+    -- A step is in front until it stands, not until its last piece is ordered: only what works helps to build the next one. A handful of pieces at the far
+    -- end holds nobody up.
+    if st.cfg.scratch.strict then
+      local open = {}
+      for _, id in ipairs(st.active) do local u = st.units[id]; if (u.stage or u.base) and u.kind ~= "retire" and u.kind ~= "clear" and u.kind ~= "road" then open[u.stage or 0] = (open[u.stage or 0] or 0) + (u.open or 1) end end
+      for i, n in pairs(open) do if n > st.cfg.scratch.rest then steps[i] = true; front = min(front or 1e9, i) end end
+    end
     -- Packs made by hand are the dearest thing of all: they wait until a step close by cannot go on without the labs.
-    if packs and front and (labs or 1e9) > front + 2 then packs = nil end
+    -- (unless plates lie about in heaps: then an idle mall makes some, after everything else)
+    if packs and front and (labs or 1e9) > front + 2 then
+      if (left["iron-plate"] or 0) > 1200 and (left["copper-plate"] or 0) > 300 then idle_packs = packs end
+      packs = nil
+    end
     st.labs_for = labs
-    if front == 0 then front = nil end   -- (the first base has an order of its own)
+    -- (The first base has an order of its own. Once it stands, a furnace of it that is put back somewhere is no reason to begin eighty things at once.)
+    if front == 0 then
+      front = nil
+      if st.stepped then for i in pairs(steps) do if i > 0 then front = min(front or 1e9, i) end end end
+    elseif front and front >= 8 then st.stepped = true end   -- (circuits by belt: by then the hand-fed base has done its work)
     -- Nothing of the step in front could be started for two minutes: one part is missing, and the next step need not wait for it. After two more the one
     -- after that joins in.
     if front ~= st.low then st.low, st.front_t = front, game.tick end
-    -- (with robots at work, two at a time)
-    local more = front and floor((game.tick - st.front_t) / 7200) + (st.crew_up and 1 or 0) or 0
-    for i = (front or 0) + 1, front and (st.last or #st.cfg.order) or 0 do if more > 0 and steps[i] then front = i; more = more - 1 end end
+    local more = front and floor((game.tick - st.front_t) / 7200) + (st.crew_up and not st.cfg.scratch.strict and 1 or 0) or 0
+    -- One thing at a time is for hard times: parts that go into a second building are missing in the first. With plates, gears and circuits to spare nothing is
+    -- taken away from anybody, and the walk to the last pole of one step can set the first ones of the next.
+    if front and st.lab_up then
+      local lean = false
+      for _, n in ipairs{"iron-plate", "copper-plate", "steel-plate", "iron-gear-wheel", "electronic-circuit"} do
+        lean = lean or not K.locked(n) and (st.short and st.short[n] or 0) > 0 or (left[n] or 0) < 100 and (n ~= "steel-plate" or st.tapped[n] ~= nil)
+      end
+      if not lean then more = more + (st.cfg.scratch.ease or 0) end
+    end
+    -- What goes up with the rocket is a step like any other, only that it is waited for: five thousand plates of steel for the last tiles took three times as long
+    -- when everything after them was begun meanwhile.
+    if cargo[front] and game.tick - st.front_t < 36000 then more = 0 end
+    if more > 0 then
+      local next_ = {}
+      for i in pairs(steps) do if i > front and (i < E.LATER or front >= E.LATER) then next_[#next_ + 1] = i end end
+      table.sort(next_)
+      front = next_[min(more, #next_, 3)] or front   -- (never more than that: a dozen things begun at once is how it all came to a stop)
+    end
     -- wood for all the poles of this step and the next: one walk to the trees
     local sticks = 0
     for _, id in ipairs(st.queue) do local u = st.units[id]; if front and (u.stage or 0) <= front + 1 and u.kind ~= "road" then sticks = sticks + (u.bom["small-electric-pole"] or 0) end end
@@ -1305,15 +1579,21 @@ local function plan(st)
   end
   -- for the log: the steps of the order that stand
   if game.tick % 600 < st.cfg.plan_every then
-    local open, last = {}, 0
-    for _, u in ipairs(st.units) do if u.stage then last = max(last, u.stage); if not u.done then open[u.stage] = true end end end
+    local open, last, has = {}, 0, {}
+    for _, u in ipairs(st.units) do if u.stage then last = max(last, u.stage); has[u.stage] = true; if not u.done then open[u.stage] = true end end end
     st.steps = st.steps or {}
-    for i = 1, last do if not open[i] and not st.steps[i] then st.steps[i] = game.tick; local o = st.cfg.order[i]; E.log{event = "step", step = i, what = o and o[1] .. " " .. tostring(o[2])} end end
+    for i = 1, last do if has[i] and not open[i] and not st.steps[i] then st.steps[i] = game.tick; local o = st.cfg.order[i]; E.log{event = "step", step = i, what = o and o[1] .. " " .. tostring(o[2])} end end
   end
   -- An idle mall works ahead of the window, so that a trip starts with full pockets. Only from plates nobody nearer is waiting for; and while the
   -- build waits for the labs only with gears and circuits to spare, which otherwise come out of green science.
-  local plenty = st.study_why ~= "build" or (left["iron-gear-wheel"] or 0) > 150 and (left["electronic-circuit"] or 0) > 150
-  local later, looked, look = {}, 0, st.hand and st.lab_up and plenty and (left["iron-plate"] or 0) > 300 and st.cfg.scratch.look or 0
+  local plenty = not st.lab_up and st.cfg.scratch.strict or st.study_why ~= "build" or (left["iron-gear-wheel"] or 0) > 150 and (left["electronic-circuit"] or 0) > 150
+  local later, looked, look = {}, 0, st.hand and (st.lab_up or st.cfg.scratch.strict and front) and plenty and (left["iron-plate"] or 0) > 300 and st.cfg.scratch.look or 0
+  -- A rocket or two wait for their load, and with them everybody who wants to leave: what was put off until there is time, solar fields and furnaces that burn
+  -- no more coal take none of it. (Batteries, steel and red circuits went into those, and the first kit was a hundred thousand ticks late.)
+  local pressed = st.hand and st.wanting and game.tick - st.wanting < 1200
+  local function yields(u)
+    return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
+  end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
   for i, id in ipairs(st.queue) do
     local u = st.units[id]
@@ -1325,10 +1605,11 @@ local function plan(st)
     -- (rockets are loaded whatever else is stuck)
     local near = seen < window or rich
     -- (hands with next to nothing to do put down what lies ready for the steps after it: a step that waits for the labs or for steel would hold up everything)
-    if front then near = (u.stage or 0) <= front and u.kind ~= "road" or hang[id] or u.first or u.kind ~= "road" and rich and spill and #st.active < 6 or false end
+    if front then near = (u.stage or 0) <= front and u.kind ~= "road" or u.kind == "cargo" and st.silo and st.silo.valid and not TILES(u) and (not u.own or st.orbit.step == "run") or hang[id] or u.first or u.kind ~= "road" and rich and spill and #st.active < 6 or false end
+    if near and yields(u) then near = false end
     if not near and u.kind ~= "freight" or wall and not front and (u.stage or 0) > wall + ahead then
       keep[#keep + 1] = id
-      if looked < look and not wall then
+      if looked < look and not wall and not pressed and not (st.cfg.scratch.strict and front and (u.stage or 0) > front + 1) then
         looked = looked + 1
         for n, q in pairs(u.bom) do if not K.locked(n) then later[n] = (later[n] or 0) + q end end
       end
@@ -1341,7 +1622,8 @@ local function plan(st)
       local kept = not st.hand and not u.vital and not st.tapped["advanced-circuit"] and not K.locked("passive-provider-chest") and st.vital_open or 0
       local barred = false   -- a part nobody knows how to make yet: the piece waits for the labs and keeps no other one waiting
       local function usable(n) return max(0, (left[n] or 0) - (n == "passive-provider-chest" and kept or 0)) end
-      for n, q in pairs(u.bom) do if usable(n) < q then ok = false; barred = barred or K.locked(n) end end
+      -- (a thousand plates for the freighter never lie ready at once: the engineer sets out with four hundred and collects the rest)
+      for n, q in pairs(u.bom) do if usable(n) < (u.kind == "freight" and q > 400 and 0.4 * q or q) then ok = false; barred = barred or K.locked(n) end end
       if not u.poles and not barred then seen = seen + 1 end
       -- out of chests nobody can make yet: those of the robot-fed cells come back now
       if st.retire and MRP.slow() > 1 and not st.tapped["advanced-circuit"] and (u.bom["passive-provider-chest"] or 0) > usable("passive-provider-chest") then
@@ -1372,9 +1654,10 @@ local function plan(st)
         E.place(st, u)
         if front and (u.stage or 0) <= st.low then st.front_t = game.tick end
         if u.vital then st.vital_open = st.vital_open - 1 end
-        for n, q in pairs(u.bom) do left[n] = left[n] - q end
+        for n, q in pairs(u.bom) do left[n] = max(0, left[n] - q) end
       else
         keep[#keep + 1] = id
+        if u.kind == "freight" and not ok then st.wanting = game.tick end
         local group = {}
         if not barred then for n, q in pairs(u.bom) do
           local have = min(usable(n), q)
@@ -1385,7 +1668,7 @@ local function plan(st)
       end
     end
   end
-  if packs then needs[#needs + 1] = packs end
+  if packs or idle_packs then needs[#needs + 1] = packs or idle_packs end
   if #order > 0 then table.insert(needs, 1, order) end
   if next(later) then
     local names = {}
@@ -1810,6 +2093,7 @@ script.on_event(defines.events.on_tick, function(e)
   if t % st.cfg.report_every == 0 then report(st) end
   -- test aid: write a save in the middle of a run (a server is the only place scripts may do that)
   if st.cfg.save_at and t == st.cfg.save_at then game.server_save("forge-mid") end
+  if st.cfg.save_every and t > 0 and t % st.cfg.save_every == 0 then game.server_save("forge-" .. t / 1000) end
   if script.test_arg and (t >= st.cfg.max_ticks or st.miles[st.cfg.stop_at]) then report(st); script.finish_test(true) end
 end)
 
@@ -1823,6 +2107,7 @@ script.on_event(defines.events.on_research_finished, function(e)
   if storage.F and e.research.force == E.force() then
     storage.F.fitted = nil
     storage.F.recipes = nil   -- the mall may know new ones
+    storage.F.study_wait = nil   -- (the labs look round for the next thing at once)
     for _, t in ipairs(storage.F.trips or {}) do if t.col then t.col.recipes = nil end end
     K.learnt()
     if storage.F.mall_wait and not K.locked("requester-chest") then

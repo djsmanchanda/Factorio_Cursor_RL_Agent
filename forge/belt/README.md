@@ -10,8 +10,8 @@ stays in [../mod](../mod).
 python3 forge/forge.py demo --mod belt --ticks 600000 --every 20
 python3 forge/forge.py draw --mod belt --ticks 60 --cfg '{"dump":true}'             # draw only
 python3 forge/check_plan.py data/forge-lab/runs/draw/script-output/plan.json        # follow every belt, pipe and wire
-python3 forge/forge.py demo --mod belt --ticks 600000 --cfg '{"map":"plain-2"}'     # another map
-python3 forge/cohort.py NAME ARMS.json --ticks 900000 --host miniship --workers 6   # many worlds on another machine, about 2 GB each
+python3 forge/forge.py demo --mod belt --ticks 600000 --cfg '{"map":"rich-1"}'      # another map
+python3 forge/cohort.py NAME ARMS.json --ticks 900000 --host miniship   # many worlds on another machine, as many at once as fit; --mode single: two, each at full speed
 ```
 
 To watch it, load `saves/mod_playground.zip` with this mod and type `/forge {"speed": 10}`. The playground's test base is cleared and a new game
@@ -39,22 +39,33 @@ It earns `electric-mining-drill`, `automation`, `logistics` and what else belt-f
 
 **Then the belts, one thing at a time.** From there on it is the same plan as with robots (`orders.handmade`), only that every part is made in the mall and carried by
 hand. One person who builds a bit of everything finishes nothing, and an iron line gives nothing until its last furnace stands. So the first step of the order that
-can go on gets every part, every walk and all of the mall until each of its pieces is on the way; only then comes the next (`scratch.focus`). What a finished step makes
-builds the next one: iron first, then belts, inserters, science, and steel between the two halves of the science area. A step waits for nobody for ever:
+can go on gets every part, every walk and all of the mall until it stands, but for a handful of pieces (`scratch.strict`, `rest`); only then comes the next. What a finished
+step makes builds the next one: iron first, then gears, belts, inserters, science, and steel between the two halves of the science area. A step waits for nobody for ever:
 
 - Pieces that need a technology do not hold up what comes after them, and packs are made by hand only when the step in front or one of the next two needs the labs.
 - When nothing of the step could be started for half a minute, parts that lie ready are used on later steps. After two minutes the next step joins in.
 - A line of poles is set on one walk, all of it at once.
 
-Once thirty robots and four roboports stand (`crew`) two steps go on at a time. The second bus is built the same way, its steel first. What is urgent goes ahead of
+While plates, gears and circuits lie about in plenty two steps go on at a time (`ease`). The second bus is built the same way, its steel first, and nothing that the way to
+space can do without comes before the rocket silo: purple science, half of the military and utility rows and the last mall cells wait (`later`). What is urgent goes ahead of
 any step: boilers when power runs short (without them one factory lost all of its power for good: coal is dug with electricity), wells, fresh mines and robots.
 
-**Wooden poles carry the first twelve steps** (`scratch.wood`), as medium ones need steel and a technology. The engineer fells enough for the poles of a step in one go.
+**A row of building parts** stands on the first bus beside the belt row: arms of three kinds, pipes, underground belts, splitters, drills, steam engines and assemblers, one
+machine each with a chest that stops its arms when it is full. The mall is one line of machines fed by hand or by robots, and these few kinds are most of what it was asked for.
+
+**Two items on one belt.** Where a row needs little of a second thing it shares a belt with the first, a lane each (`joint`). What a row needs most of
+lies nearest, where a quick arm reaches it; long arms fetch the rest.
+
+**A building camp** ([camp.lua](camp.lua)): robots that live at the mall take five thousand ticks to the second bus and back. The engineer takes them along instead: a
+roboport, up to sixty robots and a chest of parts go up where most of the next step lies, and move on when little is left to do there.
+
+**Wooden poles carry the first sixteen steps** (`scratch.wood`), as medium ones need steel and a technology. The engineer fells enough for the poles of a step in one go.
 
 What else differs from a start with research:
 
-- A hundred furnaces burn coal until electric ones replace them, and none has a coal belt. Four chests along the coal line hold it for the engineer, who fills a furnace
-  for half an hour at a time and carries up to eight hundred pieces. With one slow arm at one chest the coal ran out, the fires went out one by one, and iron fell by a third.
+- Coal comes to the furnaces by belt (`fires`): the line to the first boilers forks to every furnace column. Nobody carries fuel to a furnace that has a belt. Coal and ore
+  share the belt, a lane each. When a line has gone electric its coal belt is cut and the engineer picks the last coal off by hand. Furnaces no coal belt found its way to become
+  electric first, and until then a cold one counts for more the longer it stands.
 - More arms, each with a chest, stand along the last stretch of the iron and copper belts: one plain arm hands over 0.8 plates a second.
 - Red circuits go to blue science first; the chest for the mall stops at twenty until robots are known.
 - A purple pack takes eight plates of steel, and everything that is built takes some too. So the steel lines get steel furnaces before anything else is upgraded (twice as
@@ -63,8 +74,13 @@ What else differs from a start with research:
 - Inserters carry one piece at a time. A plain one hands a circuit assembler enough cable for 0.3 circuits a second, so circuit, gear and belt rows get fast ones as
   soon as those are known. The gear and circuit taps keep slow ones: what they leave on the belt is science.
 - An idle mall makes parts for the next sixty pieces, as long as gears and circuits are to spare.
-- As soon as blue science runs the labs study `inserter-capacity-bonus-2`, which doubles what every inserter in the factory carries.
+- The labs go from robots over electric furnaces and `inserter-capacity-bonus-2`, which doubles what every inserter carries, straight to the rocket silo (`path`).
 - What has waited long counts for more: the last pole at the far end of a line, a part nobody fetched. Otherwise two hundred fires always come first.
+- **The labs study what they have packs for.** White, military and utility packs come at half the speed of the others or less. When half the labs stand without one of a
+  kind, they switch to something that takes none of it and go back when nearly all have one again. One thing at a time to the end left them two thirds idle.
+- **What waits counts for more the longer it waits**: a machine without parts, a workshop without circuits, a pole at the far end of a line. And with its load in the pockets, the way
+  to a rocket that stands ready comes before everything. There is always something to build nearer by, and one rocket stood for sixty thousand ticks because of that.
+- **Nothing takes parts from a rocket.** While a rocket waits for its load, what was put off (`later`), solar fields and new furnaces ask for nothing.
 - The labs study what the next pieces need and what stands there locked, then the way to robots.
 
 **Things get better in place** ([tiers.lua](tiers.lua)). The layout names the last version of everything. What cannot be made yet stands in with the best
@@ -82,8 +98,8 @@ one that can, and is swapped a few pieces at a time:
 **Robots come as early as the labs allow.** The labs go straight for blue science and from there for robots (`scratch.path`); what they began meanwhile keeps its progress
 and waits. The first pumpjack is set ahead of its turn, as crude oil is what teaches refining. When blue science runs, a small workshop ([workshop.lua](workshop.lua))
 goes up near the mall: one refinery, four chemical plants and an assembler, fed by hand with engines, circuits and plates. It makes the electric engines and
-batteries of the first robots long before the second bus does; a chest beside the engine lane saves the mall from making engines one by one. The engineer sets the first
-roboport and puts them in five at a time, up to a hundred. The chests of the mall become ones robots can take from, and roboports go up first where chests with parts
+batteries of the first robots, and the two hundred electric engines of the silo, long before the second bus does; a chest beside the engine lane saves the mall from making engines one by one. The engineer sets the first
+roboport and puts them in five at a time, up to sixty. The chests of the mall become ones robots can take from, and roboports go up first where chests with parts
 stand: a hundred robots that see no belts build nothing. Lab speed fills the wait for the first blue pack, and quicker robots come right after the robots themselves.
 
 ## Rules
@@ -125,7 +141,8 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [fleet.lua](fleet.lua) | more robots, solar farms |
 | [hand.lua](hand.lua) | the engineer of a new game |
 | [starter.lua](starter.lua) | the first base, put up by hand |
-| [workshop.lua](workshop.lua) | the hand-fed plant that makes the parts of the first robots |
+| [workshop.lua](workshop.lua) | the hand-fed plant that makes the parts of the first robots and of the silo |
+| [camp.lua](camp.lua) | the building camp that goes where the work is |
 | [tiers.lua](tiers.lua) | the best machine known today, and upgrades in place |
 | [tech.lua](tech.lua) | what is known at the start and what to study next |
 | [pilot.lua](pilot.lua) | the first, robot-fed labs |
@@ -170,7 +187,7 @@ second. A new game starts at 0.65, stands near 0.85 at MP4 and passes 1.1 with w
 
 ## Other maps
 
-`"map": "rich-1"` or `"plain-2"` plays on other ground; the number is the seed. `rich` has the playground's own settings, `plain` is what the game offers a new
+`"map": "rich-1"` or `"plain-1716983420"` plays on other ground; the number is the seed. `rich` has the playground's own settings, `plain` is what the game offers a new
 player. Biters are peaceful on both. The maps are made on first use.
 
 What ordinary ground needs that the playground did not:
@@ -178,6 +195,7 @@ What ordinary ground needs that the playground did not:
 - Patches are small and far apart. The survey reaches 384 tiles; when no design fits, it looks out to 576, and after that for smaller designs (`shares`).
 - Oil may lie beyond the 320 tiles a pipeline spans. Pumps join the pieces, each with a pole of its own.
 - Up to four oil fields are tried when the nearest one cannot be reached.
+- It does not work everywhere: on `plain-2` no pipe finds a way from the oil to the second bus, so that world stays with the first one and never sees a rocket.
 - Trees, rocks and the wrecks of the crash site are cleared where something is to stand.
 
 ## The second bus: military and utility science
@@ -195,11 +213,15 @@ Research goals are a list (`goals`). A goal waits until every pack it needs is b
 
 ## Space
 
-`space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus.
+`space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus. Four speed modules go into the silo as soon as they are known: a rocket takes nine
+thousand ticks to put together without them, longer than its parts take to make.
+
+Robots load the silo, so the first roboports after its technology make the shortest chain from the mall to it. When the chain drawn with the second bus runs all round it, a
+straight one is added. (Two finished silos of six once stood for hundreds of thousands of ticks because no robot could reach them.)
 
 The cargo for the platform is made first, so no rocket waits for the mall. The rest is the game's own automation: the platform asks for
 what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
-says that whatever is left is enough.
+says that whatever is left is enough. The machines that make the packs get speed modules.
 
 The platform stands round its hub. Three arms each hold an asteroid collector and a crusher for one kind of chunk; one furnace and two
 assemblers take the other places. Inserters stop on a circuit condition, so the hub never fills with one product. The landing pad asks
@@ -210,19 +232,21 @@ or the labs run short of white packs, another one goes up, as long as no journey
 
 `planets = {"vulcanus", "gleba"}`: once white science lands, the labs learn thrusters and the way to the next planet.
 
-**The freighter** ([ship.lua](ship.lua)) is a second platform. It makes its own fuel from asteroids. Eight turrets on its front, fed by a belt, keep it whole. A
-flight takes up to 300 magazines, more than drifting ore gives, so it leaves with 700, made from ore and from iron plates that come up as cargo. It carries spare
-parts and puts back what asteroids knock off, in flight too. Weaker guns than `physical-projectile-damage-6` empty the hold on the way, so the engineer waits for that.
+**The freighter** ([ship.lua](ship.lua)) is a second platform. It makes its own fuel from asteroids. Fifteen turrets behind a stone wall, fed from a belt by fast arms, keep it
+whole: a turret fires a magazine a second, more than a plain arm hands it. A flight takes about 400 magazines, more than drifting ore gives, so it leaves with 750 and flies home
+with 450 or more, never with an empty turret. Two speed modules make them in time. The first flight waits for `physical-projectile-damage-5`. It carries spare parts and 50 repair
+packs, and puts back what asteroids knock off, in flight too. Of 85 flights on the test bench, one lost anything (it had left before every turret was loaded).
 
 **A journey** ([expedition.lua](expedition.lua)):
 
+0. The freighter takes 521 tiles, ten thousand plates of steel. They are made and laid aside from the moment the first platform goes up, not when the labs know thrusters.
 1. The colony is drawn from orbit, so the first flight carries exactly what it takes, in the order things are built in, as far as the hold allows.
 2. The engineer loads the rockets by hand, each with whatever mix it lifts. A silo alone loads one kind of thing at a time.
 3. With empty pockets the engineer rides up and flies along. The landing pad comes down first, the engineer beside it.
 4. From then on robots run home, and the freighter shuttles: out with what the colony misses, back with its packs.
 5. When the first packs are home and the colony has nothing left to build, the engineer rides up from there, packs at home and flies to the next planet.
 
-The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
+The kit is packed as soon as the freighter stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
 
 A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
 on Gleba two machines beside the water pipe mix the concrete for the silo from bricks. A silo is of no use before its last part is there: when a colony lacks
@@ -336,7 +360,23 @@ Both need the second bus, which makes robot frames and batteries.
 
 ## Measured
 
-A new game with nothing given, 2.1.28, on the map of the start save. It is in peaceful mode, and nothing is built against biters. 216,000 ticks are an hour. Runs are in
+A new game with nothing given, 2.1.28, in peaceful mode; nothing is built against biters. 216,000 ticks are an hour.
+
+**On the way to other planets**, played to tick 1,900,000. Runs, with those of the rounds before, are in
+[belt_space_first_20261224.json](../../docs/overhaul/evidence/belt_space_first_20261224.json).
+
+| Map | Blue science | Silo stands | Platform in orbit | White science | Freighter built | Lands on Vulcanus |
+|---|---|---|---|---|---|---|
+| playground | 493,000 | 972,000 | 1,014,000 | 1,083,000 | 1,302,000 | 1,461,000 |
+| rich-3051748211 | 513,000 | 1,022,000 | 1,044,000 | 1,188,000 | 1,449,000 | 1,598,000 |
+| rich-1 | 442,000 | 1,002,000 | 1,151,000 | 1,215,000 | 1,578,000 | 1,696,000 |
+| rich-4 | 517,000 | 1,193,000 | 1,215,000 | 1,275,000 | 1,602,000 | 1,733,000 |
+| plain-1716983420 | 527,000 | 1,245,000 | 1,264,000 | 1,351,000 | | |
+
+One change in the order of errands moves these by up to a fifth in either direction. No colony had sent packs by the end: it takes four or five loads from home before the first one, and a
+round trip with its loading is about 100,000 ticks.
+
+**The older order**, to mining productivity 4 first and one step at a time only until robots flew, on the playground. Runs are in
 [belt_from_scratch_20261223.json](../../docs/overhaul/evidence/belt_from_scratch_20261223.json).
 
 | | Default (0.65) | Only the first bus, rate 0.7 | Other layout, 0.65 | Rate 0.6 |
@@ -442,4 +482,11 @@ Things the game does that cost a run each:
 - A steam engine has an open end. A water pipe that touches it fills with steam: one refinery block never made a drop, and that world never flew.
 - A silo loads nothing for a hub that is nearly full, and a freighter without a free slot cannot store the magazines it makes.
 - Robots bring four of a thing when one is ordered. What is over a rocket's weight stays in the loader's hand until the next one.
+- A pipe beside another pipe joins it, whatever flows in it: crude in the water kept a whole workshop from starting.
+- A pipeline of a hundred short branches still counts from end to end. One small workshop more made it too wide, and every refinery on it stopped.
+- What stands in an assembler when its recipe changes comes out with everything else. A finished rocket silo once went into the chest for raw parts that way.
+- A rocket silo takes a thousand plates of steel at once, about what all chests of the mall hold together. Waiting for the whole heap before the machine was set to it
+  held up everything for up to 200,000 ticks; now it starts with 400.
+- Leftover coal on an ore belt stops half of it for ever once nothing burns coal any more, and all of it when the drills on the other side run dry. No gears, no science, for
+  350,000 ticks.
 - All steam engines share the load evenly. Fuel that must be burned needs a block large enough to burn it when the factory is quiet.

@@ -292,7 +292,7 @@ def main(path):
         print("  ", c, "->", ", ".join(sorted(seen[c])))
     # coal on an ore belt and the like: a furnace column or steam block may only see what its own mine digs
     spill = [(c, k) for c, ks in seen.items() for k in ks if c.startswith("ore:") and c not in ("ore:boot", "ore:cell")
-             and (k.endswith("-smelt") and c != "ore:" + k[:-5] + "mine" or k == "steam" and c != "ore:steam-mine")]
+             and (k.endswith("-smelt") and c not in ("ore:" + k[:-5] + "mine", "ore:steam-mine") or k == "steam" and c != "ore:steam-mine")]
     print("wrong ore:", len(spill), spill[:4])
     systems, orphans = pipes(ents)
     pumps = [(e["x"], e["y"]) for e in ents if e["n"] == "offshore-pump"]

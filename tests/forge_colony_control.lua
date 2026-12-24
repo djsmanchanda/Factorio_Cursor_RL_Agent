@@ -45,7 +45,13 @@ local function start()
   local c = s.create_entity{name = "character", position = s.find_non_colliding_position("character", {col.land.x + 3, col.land.y - 3}, 20, 0.5), force = f}
   st.hand = {c = c, stats = {walked = 0, built = 0, mined = 0, squeezed = 0}}
   col.hand = Hand.move(st.hand)
-  local box = s.create_entity{name = "steel-chest", position = s.find_non_colliding_position("steel-chest", {col.land.x, col.land.y}, 20, 0.5), force = f}
+  -- (on ground the colony has no plans for: once the chest stood where the calcite belt was to run)
+  local at
+  for r = 0, 20 do for a = -r, r do for b = -r, r do
+    local x, y = math.floor(col.land.x) + a, math.floor(col.land.y) + b
+    if not at and math.max(math.abs(a), math.abs(b)) == r and not col.occ[x * 4096 + y] and s.can_place_entity{name = "steel-chest", position = {x + 0.5, y + 0.5}, force = f} then at = {x + 0.5, y + 0.5} end
+  end end end
+  local box = s.create_entity{name = "steel-chest", position = at, force = f}
   box.insert{name = "cargo-landing-pad", count = 1}
   col.hand.out[1] = {ent = {n = box.name, x = box.position.x, y = box.position.y, e = box}, x = box.position.x, y = box.position.y}
   col.landed = game.tick

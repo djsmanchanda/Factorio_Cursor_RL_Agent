@@ -24,6 +24,8 @@ local function can(st, n)
     return st.steely and st.robots_up and st.tapped["stone-brick"] ~= nil or false
   end
   if n == "steel-furnace" then return st.tapped["steel-plate"] ~= nil and st.tapped["stone-brick"] ~= nil end
+  -- (two plates of steel each: with none being made, every machine still in line would wait for ever)
+  if n == "assembling-machine-2" and st.hand then return st.tapped["steel-plate"] ~= nil or (st.stock_seen and st.stock_seen["steel-plate"] or 0) >= 100 end
   if n == "electric-furnace" then return st.tapped["advanced-circuit"] ~= nil end
   if n == "passive-provider-chest" or n == "requester-chest" then return st.robots_up or false end
   return true
@@ -42,7 +44,7 @@ local function shape(e, n)
   if e.alt and prototypes.entity[n].tile_width == 2 then e.x, e.y = e.alt[1], e.alt[2] else e.x, e.y = e.x0, e.y0 end
 end
 local function sums(u)
-  u.bom = {}
+  u.bom, u.k = {}, nil
   for _, e in pairs(u.ents) do local item = e.item or e.n; u.bom[item] = (u.bom[item] or 0) + 1 end
   for n, q in pairs(u.extra or {}) do u.bom[n] = (u.bom[n] or 0) + q end
   local w = 0
@@ -76,6 +78,10 @@ function M.refresh(st)
 end
 -- What stands and could be better, a few pieces at a time: they share the line with new ones. One batch of each kind, and assemblers first:
 -- every row runs at two thirds of its speed until it has the second kind, while a stone furnace only burns more coal.
+local function better(u)
+  if not u.better then u.better = {}; for _, e in pairs(u.ents) do if e.want then u.better[#u.better + 1] = e end end end
+  return u.better
+end
 local ORDER = {"assembling-machine-2", "electric-furnace", "fast-inserter", "passive-provider-chest", "requester-chest"}
 function M.upgrade(st)
   if game.tick % 600 >= st.cfg.plan_every then return end
@@ -86,29 +92,33 @@ function M.upgrade(st)
   -- the first robots can only take from chests they see: those of the mall and the taps come before everything else
   if st.hand and st.robots_up and not st.crew_up and not busy["passive-provider-chest"] and M.best(st, "passive-provider-chest") == "passive-provider-chest" then
     what = "passive-provider-chest"
-    for _, u in ipairs(st.units) do if u.done and (u.kind == "mall" or u.kind == "tap" or u.kind == "belt" or u.kind == "inserter") and not u.swap and #list < 8 then for _, e in pairs(u.ents) do
+    for _, u in ipairs(st.units) do if u.done and (u.kind == "mall" or u.kind == "tap" or u.kind == "belt" or u.kind == "inserter") and not u.swap and #list < 8 then for _, e in ipairs(better(u)) do
       if e.want == what and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
     end end end
   end
   -- A stone furnace in a steel line is half as quick as the line is drawn for. A steel one is paid back in three minutes, and all that is built after it
-  -- waits for steel: those go first. Electric ones come once there is steel to spare; they make nothing quicker than steel ones do.
+  -- waits for steel: those go first. Electric ones follow as soon as their steel and red circuits are there: every one is a fire less to walk to, and stone
+  -- furnaces, which are also half as quick, go before steel ones.
   local plenty, steel = true, st.stock_seen and st.stock_seen["steel-plate"] or 0
   if st.hand then
-    plenty = steel >= 300
+    plenty = steel >= 100 and (st.stock_seen["advanced-circuit"] or 0) >= 40
     if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and steel >= 12 and (st.stock_seen["stone-brick"] or 0) >= 40 then
       what = "steel-furnace"
-      for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind:find("steel") and #list < 4 then for _, e in pairs(u.ents) do
+      for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind:find("steel") and #list < 4 then for _, e in ipairs(better(u)) do
         if e.n == "stone-furnace" and e.want and not e.fixed and not e.up and not e.dead and #list < 4 then list[#list + 1] = e end
       end end end
     end
   end
   if #list == 0 then for _, want in ipairs(ORDER) do
     what = M.best(st, want)
-    if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, u in ipairs(st.units) do
-      if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < 8 then for _, e in pairs(u.ents) do
-        if e.want == want and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
+    -- (first of all those no coal belt found its way to)
+    local lines = st.hand and st.designs[1].lines or {}
+    local function unlit(u) local L = lines[u.kind:match("^(.*)%-smelt$") or ""]; return L and L.coal and L.lit == false end
+    for pass = st.hand and want == "electric-furnace" and 0 or 2, 2 do if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, u in ipairs(st.units) do
+      if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < 8 then for _, e in ipairs(better(u)) do
+        if e.want == want and (pass == 2 or pass == 1 and e.n == "stone-furnace" or pass == 0 and unlit(u)) and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
       end end
-    end end
+    end end end
     if #list > 0 then break end
   end end
   if #list == 0 then return end

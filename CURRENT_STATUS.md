@@ -2491,3 +2491,14 @@ Evidence: six new games of 5.5M ticks on six maps (docs/overhaul/evidence/belt_p
 2,562,600), five white science, and two finished technologies on metallurgic packs (first at 2,903,156); no agricultural pack arrived. The faults behind that are fixed here and checked on benches with endless parts: both colonies make packs on every map tried and a kit takes
 10 rockets instead of 20. Full new games with this code are still to be run. The start with the test base reaches MP4 at 428,970 (419,760 before). All Forge tests and the fast gate (940) passed.
 Lifecycle: new Forge worlds only.
+
+## 2026-12-24 21:58 IST — Forge belt factory: space first, four rounds of removing what holds it up
+A new game now goes for the rocket silo right after robots; purple science, half of the second bus and utility science wait. New: coal by belt to stone furnaces,
+a row of building parts, two items on one belt, a building camp for robots, a freighter with fifteen guns, a hand-fed workshop that makes the silo's engines. Largest
+faults found by playing six maps, measuring and playing again: no chain of roboports to the silo, a silo that waited for 1,000 plates of steel to lie ready at
+once, a rocket nobody walked to, labs that studied one thing to the end while its packs were missing, coal left on ore belts.
+Evidence (docs/overhaul/evidence/belt_space_first_20261224.json): by tick 1,900,000 four of five maps land on Vulcanus (1,461,000 to 1,733,000), against none in round 3;
+silo on the playground at 972,000 (1,380,000 in round 2), white science at 1,083,000 (1,477,000). Not solved: plain-2 gets no second bus (no way for its oil pipe), and no
+colony had sent packs by then. The start with the test base reaches MP4 at 434,160 (428,970 before).
+Speed (forge_threads_20261224.json): more update threads make a Forge world slower; caching in the script +39%, large memory pages +13%. `cohort.py --mode many|single`.
+All Forge tests and the fast gate (940) passed. Lifecycle: new Forge worlds only.

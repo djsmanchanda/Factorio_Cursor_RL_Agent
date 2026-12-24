@@ -65,7 +65,8 @@ function S.bill(ents) local b = {}; for _, e in ipairs(ents) do b[e.n] = (b[e.n]
 function S.lay(p, ents, tiles)
   local s, n = p.surface, 0
   for _, t in pairs(tiles) do
-    if s.get_tile(t[1], t[2]).name ~= "space-platform-foundation" then
+    -- (a second blueprint on the same tile would be a second tile to order)
+    if s.get_tile(t[1], t[2]).name ~= "space-platform-foundation" and not s.find_entities_filtered{type = "tile-ghost", position = {t[1] + 0.5, t[2] + 0.5}, radius = 0.4, limit = 1}[1] then
       if s.create_entity{name = "tile-ghost", inner_name = "space-platform-foundation", position = {t[1] + 0.5, t[2] + 0.5}, force = p.force} then n = n + 1 end
     end
   end
@@ -179,8 +180,13 @@ local function cargo(st)
   st.orbit = {step = "cargo"}
 end
 -- Silo, concrete, landing pad and the cargo for the platform, queued behind the second bus. `do_` holds the director's own steps.
-function S.open(st, do_)
+-- `share` of what the silo eats is asked for now, and `step` begins the next step of the build: an engineer finishes one thing after the other.
+function S.open(st, do_, share, step)
   local d = st.D
+  if share then
+    for _, l in pairs(d.silo.row.inp) do do_.require(st, l, l.zones.silo * share) end
+    return
+  end
   for _, p in ipairs(d.rows) do if p.spec.chest then
     for slot, l in pairs(p.row.inp) do do_.require(st, l, p.row.need[slot] * p.row.take) end
     do_.row_base(st, p)
@@ -188,7 +194,8 @@ function S.open(st, do_)
     for _, e in ipairs(B.fluid_cells(p.F, p.spec, 0, p.cells - 1, st.cfg.machine)) do if e.part then E.cover(st, e.x, e.y, 23) end end
   end end
   local s, lab = d.silo, st.designs[1].lab
-  for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo) end
+  if step then step() end
+  for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo * (step and 0.4 or 1)) end
   for _, c in ipairs(s.cuts) do do_.lane_to(st, c[1], c[2]) end
   E.emit(st, s.key .. "-belt", s.runs, {nowire = true}); E.emit(st, s.key .. "-belt", s.belts, {nowire = true, size = 40})
   E.cover(st, s.ents[1].x, s.ents[1].y, 20)
@@ -198,6 +205,7 @@ function S.open(st, do_)
   local two = st.designs[1].labs[2]
   if d.pad.arm then E.emit(st, "pad-belt", d.pad.arm, {nowire = true, size = 40}); E.emit(st, "pad-belt", B.lab_feed(two.F, two.cells, d.pad.k), {nowire = true}) end
   E.emit(st, "pad", B.pad(d.pad.F))
+  if step then step() end
   cargo(st)
 end
 -- One platform makes a third of a white pack a second in a new game, and half a one once inserters carry more. When the target has climbed well past
@@ -205,11 +213,12 @@ end
 S.EACH = 0.33
 function S.grow(st, want)
   local o = st.orbit
-  if not o or o.step ~= "run" or not st.miles.space or #st.queue > 20 or game.tick - (o.up or st.miles.space + st.t0) < 36000 then return end
+  if not o or o.step ~= "run" or not st.miles.space or E.line(st) > 20 or game.tick - (o.up or st.miles.space + st.t0) < 36000 then return end
   local n = #(st.orbits or {}) + 1
   local labs = st.areas and st.areas.lab
   if n >= (st.cfg.platforms or 1) or want < 1.1 * S.EACH * n and not (labs and (labs.miss[S.PACK] or 0) > 0.15) then return end
-  if st.ship and st.ship.step ~= "ready" or st.cfg.planets and not st.ship and not K.locked("thruster") then return end
+  -- (every rocket for a second platform is one the freighter waits for)
+  if st.ship and st.ship.step ~= "ready" or st.cfg.planets and not st.ship and (st.hand or not K.locked("thruster")) then return end
   for _, t in ipairs(st.trips or {}) do
     if t.step ~= "run" and t.step ~= "dead" and not (t.step == "find" and not E.force().technologies["planet-discovery-" .. t.world].researched) then return end
   end
@@ -219,11 +228,35 @@ function S.grow(st, want)
   cargo(st)
 end
 
+-- Two speed modules for each of the machines that make the packs. They work without a break and hold up the rest of the platform; and between the first white
+-- pack and the first journey lie two thousand of them. The hub hands out what a proxy asks for.
+local function speed(st, o)
+  local list = {}
+  for _, e in ipairs(o.ents) do if e.recipe == S.PACK and e.e and e.e.valid then list[#list + 1] = e.e end end
+  local n, item = 2 * #list, "speed-module"
+  local got = o.p.hub.get_inventory(defines.inventory.hub_main).get_item_count(item)
+  local have = st.stock_seen and st.stock_seen[item] or 0
+  st.orbit_lack = got < n and have < n - got and {[item] = n - got - have} or nil
+  if got < n then st.reserved[item] = n - got; S.request(o.p, {[item] = n}, o); return end
+  for _, m in ipairs(list) do
+    local k = m.get_module_inventory().index
+    o.p.surface.create_entity{name = "item-request-proxy", position = m.position, force = m.force, target = m, modules = {{id = {name = item}, items = {in_inventory = {{inventory = k, stack = 0, count = 1}, {inventory = k, stack = 1, count = 1}}}}}}
+  end
+  st.reserved[item] = nil
+  S.request(o.p, {}, o)
+  o.sped = true
+  E.log{event = "orbit", step = "modules", n = n}
+end
 -- The platform's life: ordered when its cargo lies ready, laid out when its hub stands, tended until every piece works.
 function S.tick(st)
   local o = st.orbit
   if not o or game.tick % 60 >= st.cfg.plan_every then return end
   local f = E.force()
+  -- A rocket takes nine thousand ticks to put together, longer than its parts take to make: four speed modules nearly halve that.
+  if not st.silo_fast and st.silo and st.silo.valid and not K.locked("speed-module") then
+    st.silo_fast = true
+    E.modules(st, "silo-speed", {{n = "rocket-silo", x = st.silo.position.x, y = st.silo.position.y, e = st.silo}}, "speed-module")
+  end
   if o.step == "cargo" then
     if not (st.silo and st.silo.valid) then return end
     -- crushers and collectors can only be made once a platform exists: those pieces follow with later rockets
@@ -266,6 +299,8 @@ function S.tick(st)
       S.request(o.p, {}, o)
       E.log{event = "orbit", step = "built"}
     end
+  elseif o.step == "run" and not o.sped and not K.locked("speed-module") then
+    if game.tick % 600 < st.cfg.plan_every then speed(st, o) end
   elseif o.step == "run" and game.tick % 7200 < 60 then
     for _, l in ipairs{st.orbits or {}, {o}} do for _, q in ipairs(l) do
       if q.p and q.p.valid and q.p.hub and S.tend(q.p, q.ents) > 0 then

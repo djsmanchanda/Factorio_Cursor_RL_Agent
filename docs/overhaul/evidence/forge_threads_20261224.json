@@ -1,0 +1,127 @@
+{
+ "what": "How Factorio 2.1.28 uses threads on Miniship (Ryzen 7 6800H, 8 cores / 16 threads) and what that means for Forge",
+ "date": "2026-12-24",
+ "settings": {
+  "[graphics] max-threads": "threads that draw the picture; no effect on a game without a window",
+  "[other] update-runner-threads-count": "threads that simulate; 0 = one per hardware thread, 32 at most"
+ },
+ "one_forge_game_ticks_per_s": {
+  "threads": [
+   1,
+   2,
+   4,
+   8,
+   16
+  ],
+  "tick 660,000": [
+   2457,
+   2398,
+   2387,
+   2252,
+   2004
+  ],
+  "tick 1,000,000": [
+   2062,
+   1876,
+   1852,
+   1808,
+   1667
+  ]
+ },
+ "many_forge_games_one_thread_each": {
+  "games": [
+   2,
+   4,
+   6,
+   8,
+   10,
+   12
+  ],
+  "ticks_per_s_together": [
+   4376,
+   7613,
+   10212,
+   12135,
+   13011,
+   13924
+  ]
+ },
+ "eight_games_two_threads_each_together": 7622,
+ "one_tick_at_1,000,000_ms": {
+  "all": 0.584,
+  "script": 0.366,
+  "machines_and_inserters": 0.092,
+  "belts": 0.045,
+  "garbage_collection": 0.036,
+  "power_fluid_circuits_1_thread": 0.009,
+  "power_fluid_circuits_8_threads": 0.03
+ },
+ "large_base_ticks_per_s": {
+  "threads": [
+   1,
+   2,
+   4,
+   8
+  ],
+  "value": [
+   36,
+   45,
+   48,
+   48
+  ]
+ },
+ "script_after_caching_ticks_per_s": {
+  "tick 660,000": {
+   "before": 2513,
+   "after": 3497
+  },
+  "tick 1,000,000": {
+   "before": 1898,
+   "after": 2632
+  },
+  "eight_games_together": {
+   "before": 12125,
+   "after": 14657
+  },
+  "check": "event logs of 30,000 ticks identical in both worlds"
+ },
+ "large_memory_pages_ticks_per_s": {
+  "setting": "GLIBC_TUNABLES=glibc.malloc.hugetlb=1",
+  "one_game": {
+   "without": [
+    2584,
+    2457,
+    2500
+   ],
+   "with": [
+    2747,
+    2833,
+    2941
+   ]
+  },
+  "five_games_together": {
+   "without": [
+    8446,
+    8273,
+    8348
+   ],
+   "with": [
+    9466,
+    9363,
+    9483
+   ]
+  },
+  "note": "three rounds, alternating; five more games of the same kind paused meanwhile"
+ },
+ "drawing_the_layout_s": {
+  "playground": {
+   "before": 80.8,
+   "after": 69.1
+  },
+  "rich-4": {
+   "before": 264.8,
+   "after": 213.4
+  },
+  "check": "same layout, byte by byte"
+ }
+}
