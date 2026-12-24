@@ -67,7 +67,9 @@ def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground
 
 def rows(d):
     p = Path(d) / "script-output/forge.jsonl"
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    # (a game that still runs may be in the middle of the last line)
+    text = p.read_text() if p.exists() else ""
+    return [json.loads(x) for x in text[:text.rfind("\n") + 1].splitlines()]
 
 
 def show(r, every=1, quiet=False):
