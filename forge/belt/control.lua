@@ -18,6 +18,7 @@ local Workshop = require("workshop")
 local Camp = require("camp")
 local Hand = require("hand")
 local X = require("expedition")
+local Ahead = require("ahead")
 local R = require("router")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 
@@ -246,14 +247,15 @@ local VITAL = {["iron-plate"] = true, ["copper-plate"] = true, ["steel-plate"] =
 -- arms, each with a chest, stand along the last stretch of the belt.
 -- Coal too: a hundred furnaces burn two pieces a second, and none of them has a coal belt.
 local COUNTER = {["iron-plate"] = 5, ["copper-plate"] = 2, ["steel-plate"] = 2, coal = 3, ["engine-unit"] = 1}
-local function counter(st, run, item)
+-- `most`: so many of them that hold nothing until ahead.lua opens them.
+local function counter(st, run, item, most)
   if not T.ready() then T.survey(E.surface()) end
   local list, last, pole = {}, nil, st.pole or "medium-electric-pole"
   for i = 1, min(#run, 60) do
     local e = run[i]
-    if e.n == "transport-belt" then for side = -1, 1, 2 do if #list < COUNTER[item] then
+    if e.n == "transport-belt" then for side = -1, 1, 2 do if #list < (most or COUNTER[item]) then
       local px, py = (e.d == 0 or e.d == 8) and side or 0, (e.d == 4 or e.d == 12) and side or 0
-      local two = {{n = "inserter", x = e.x + px, y = e.y + py, d = px == 1 and 12 or px == -1 and 4 or py == 1 and 0 or 8}, {n = "passive-provider-chest", x = e.x + 2 * px, y = e.y + 2 * py, bar = item == "coal" and 10 or (item == "steel-plate" or item == "engine-unit") and 2 or 3}}
+      local two = {{n = "inserter", x = e.x + px, y = e.y + py, d = px == 1 and 12 or px == -1 and 4 or py == 1 and 0 or 8}, {n = "passive-provider-chest", x = e.x + 2 * px, y = e.y + 2 * py, bar = most and 1 or item == "coal" and 10 or (item == "steel-plate" or item == "engine-unit") and 2 or 3}}
       local ok = E.free(st, two)
       for _, q in ipairs(two) do ok = ok and T.clear(floor(q.x), floor(q.y), 1, 1) end
       if ok then
@@ -376,81 +378,118 @@ end
 -- Coal for the stone furnaces of a new game. The belt to the first boilers is full from the first hour on: they burn a fraction of what the drills dig. A splitter
 -- on it, which serves the boilers first, starts a belt that runs to one smelter after the other, in the order they are built. Carried by hand it took a
 -- quarter of the engineer's day, and most furnaces stood cold in front of a full ore belt all the same.
-local function fork(st, L)
-  local d = st.D
-  local s = d.steam[1]
-  L = L or d.lines.iron1
-  st.fire = st.fire or {chain = {}}
-  if not (s and s.run and L and L.coal) then return end
-  if not T.ready() then T.survey(E.surface()) end
-  local t, gx, gy = s.run, L.smelt.F:tile(-1, -4)
+-- Every smelter gets its coal from the nearest belt that carries any: the one to the boilers, right at the mine if need be, or one to a smelter that has
+-- some already. (It used to be one long chain from the boilers' end of that belt, each smelter from the last: on the map this was drawn on the coal
+-- went once round the whole base to furnaces eighty tiles below the mine, and took a third of all the belts of the first factory.)
+local function forks(st, gx, gy)
+  local list = {}
   local function is_free(x, y) return not st.occ[x * 4096 + y] and T.clear(x, y, 1, 1) end
-  local best
-  for i = 2, #t - 1 do
-    local e = t[i]
-    if e.n == "transport-belt" and t[i - 1].n == e.n and t[i + 1].n == e.n and t[i - 1].d == e.d and t[i + 1].d == e.d then
-      local h = floor(e.d / 4) + 1
-      local dx, dy = R.DX[h], R.DY[h]
-      for side = -1, 1, 2 do
-        local x, y = floor(e.x) - dy * side, floor(e.y) + dx * side
-        local v = abs(x + dx - gx) + abs(y + dy - gy)
-        if (not best or v < best.v) and is_free(x, y) and is_free(x + dx, y + dy) then best = {v = v, i = i, side = side, x = x + dx, y = y + dy, d = h, dx = dx, dy = dy} end
+  for _, run in ipairs(st.fire.runs) do
+    local t = run.ents
+    for i = 2, #t - 1 do
+      local e = t[i]
+      if e.n == "transport-belt" and t[i - 1].n == e.n and t[i + 1].n == e.n and t[i - 1].d == e.d and t[i + 1].d == e.d then
+        local h = floor(e.d / 4) + 1
+        local dx, dy = R.DX[h], R.DY[h]
+        for side = -1, 1, 2 do
+          local x, y = floor(e.x) - dy * side, floor(e.y) + dx * side
+          if is_free(x, y) and is_free(x + dx, y + dy) then
+            list[#list + 1] = {v = abs(x + dx - gx) + abs(y + dy - gy) + 4, run = run, i = i, side = side, x = x + dx, y = y + dy, d = h, dx = dx, dy = dy}
+          end
+        end
       end
     end
   end
-  if not best then E.log{event = "fires", why = "no fork"}; return end
-  local e = t[best.i]
-  local new = {n = "splitter", x = e.x - best.dy * best.side / 2, y = e.y + best.dx * best.side / 2, d = e.d, prio = best.side == 1 and "left" or "right"}
-  t[best.i] = new
+  -- (where a belt ends at a smelter it can simply go on)
+  for _, q in ipairs(st.fire.ends) do list[#list + 1] = {v = abs(q.x - gx) + abs(q.y - gy), tail = q, x = q.x, y = q.y, d = q.d} end
+  table.sort(list, function(a, b) if a.v ~= b.v then return a.v < b.v end return a.x * 4096 + a.y < b.x * 4096 + b.y end)
+  return list
+end
+-- A splitter in the place of one belt of a run. The belt goes on first where it leads to the boilers; between smelters both ways get the same.
+local function split(st, q)
+  local t = q.run.ents
+  local e = t[q.i]
+  local new = {n = "splitter", x = e.x - q.dy * q.side / 2, y = e.y + q.dx * q.side / 2, d = e.d, prio = q.run.boilers and (q.side == 1 and "left" or "right") or nil}
+  t[q.i] = new
   -- (that belt may be in line already: nothing of it stands yet)
-  for _, u in ipairs(st.units) do if u.kind == "steam-belt" then for k, q in pairs(u.ents) do if q == e then
+  for _, u in ipairs(st.units) do if u.kind == "steam-belt" or u.kind == "fire-belt" then for k, w in pairs(u.ents) do if w == e then
     u.ents[k] = new
     u.bom["transport-belt"] = u.bom["transport-belt"] - 1; u.bom.splitter = (u.bom.splitter or 0) + 1
     u.k = nil
     if u.bom["transport-belt"] == 0 then u.bom["transport-belt"] = nil end
   end end end end
   E.claim(st, {new})
-  st.occ[best.x * 4096 + best.y] = "way fire"
-  local f = st.fire
-  f.x, f.y, f.d = best.x, best.y, best.d
+end
+local function fork(st)
+  local d = st.D
+  local s = d.steam[1]
+  st.fire = st.fire or {chain = {}}
+  if not (s and s.run) then return end
+  if not T.ready() then T.survey(E.surface()) end
+  st.fire.runs, st.fire.ends = {{ents = s.run, boilers = true}}, {}
   return true
 end
 local function fires(st, far)
   local d, f = st.D, st.fire
-  if not f or not f.x then return end
+  if not f or not f.runs then return end
   f.on, f.far = true, far or f.far
   while true do
-    local best, bd, bk
+    -- the smelter that is nearest to any coal comes next
+    local best, bk, from
     for key, L in pairs(d.lines) do if L.coal and L.drawn and L.lit == nil then
       local x, y = L.smelt.F:tile(-1, -4)
-      local v = abs(x - f.x) + abs(y - f.y)
-      if not bd or v < bd or v == bd and key < bk then best, bd, bk = L, v, key end
+      local l = forks(st, x, y)
+      if l[1] and (not from or l[1].v < from[1].v or l[1].v == from[1].v and key < bk) then best, bk, from = L, key, l end
     end end
-    if not best or bd > (f.far or 1e9) then break end   -- (the far ones can wait until science runs: a few walks with coal cost less than their belts)
+    if not best or from[1].v > (f.far or 1e9) then break end   -- (the far ones can wait until science runs: a few walks with coal cost less than their belts)
     -- (the way out stays shut until the way in is drawn, or that one would run right across it)
     local function open(r) for _, w in ipairs(best.ways) do if w[2] == r and st.occ[w[1]] == "way fire" then st.occ[w[1]] = nil end end end
     open(-4)
     local F, n0 = best.smelt.F, #st.units
     local x, y = F:tile(-1, -4)
-    st.occ[f.x * 4096 + f.y] = nil
     local red, hops = R.FAST_COST, st.cfg.red_hops
     R.FAST_COST, st.cfg.red_hops = nil, nil   -- (red undergrounds are far away: the labs would be fed by hand for the sake of one)
-    local run = D.run_belt(st, bk .. " coal", f.x, f.y, f.d, x, y, floor(F:dir(4) / 4) + 1)
-    if not run and (f.forks or 0) < 3 then
-      -- boxed in at the last smelter: another branch off the line to the boilers
-      f.forks = (f.forks or 0) + 1
-      if fork(st, best) then st.occ[f.x * 4096 + f.y] = nil; run = D.run_belt(st, bk .. " coal", f.x, f.y, f.d, x, y, floor(F:dir(4) / 4) + 1) end
+    -- Places to start from, well apart. The nearest as the crow flies may have a whole ore field in between: each is tried, and the one with the shortest way
+    -- wins. (A trial leaves nothing behind but the marks of its dives, and those are taken back.)
+    local tried, run, src, least = {}, nil, nil, nil
+    local side = floor(F:dir(4) / 4) + 1
+    for _, q in ipairs(from) do
+      local apart = least == nil or q.v < least
+      for _, p in ipairs(tried) do apart = apart and abs(p.x - q.x) + abs(p.y - q.y) > 14 end
+      if apart then
+        tried[#tried + 1] = q
+        local k, was, log = q.x * 4096 + q.y, st.occ[q.x * 4096 + q.y], st.journal
+        if q.tail then st.occ[k] = nil end
+        st.journal = {}
+        local e = R.belt(st, q.x, q.y, q.d, x, y, side)
+        for w = #st.journal, 1, -1 do local m = st.journal[w]; st[m[1]][m[2]] = m[3] end
+        st.journal, st.occ[k] = log, was
+        if e then
+          local len = 0
+          for w = 2, #e do len = len + abs(e[w].x - e[w - 1].x) + abs(e[w].y - e[w - 1].y) end
+          if not least or len < least then least, src = len, q end
+        end
+      end
+      if #tried >= 9 then break end
+    end
+    if src then
+      if src.tail then st.occ[src.x * 4096 + src.y] = nil end
+      run = D.run_belt(st, bk .. " coal", src.x, src.y, src.d, x, y, side)
     end
     R.FAST_COST, st.cfg.red_hops = red, hops
     open(-2)
     if run then
+      if src.tail then for i, q in ipairs(f.ends) do if q == src.tail then table.remove(f.ends, i); break end end else split(st, src) end
       E.emit(st, "fire-belt", run, {nowire = true, size = 40}); E.emit(st, "fire-belt", B.fire_head(F), {nowire = true})
-      f.x, f.y = F:tile(-1, -2); f.d = floor(F:dir(12) / 4) + 1
+      -- (goal first is how a run is drawn; coal flows the other way)
+      f.runs[#f.runs + 1] = {ents = run}
+      local ex, ey = F:tile(-1, -2)
+      f.ends[#f.ends + 1] = {x = ex, y = ey, d = floor(F:dir(12) / 4) + 1}
+      st.occ[ex * 4096 + ey] = "way fire"
       f.chain[#f.chain + 1] = {key = bk, from = n0 + 1, to = #st.units}
       best.lit = true
     else best.lit = false end
-    st.occ[f.x * 4096 + f.y] = "way fire"
-    E.log{event = "fires", what = bk, belts = run and #run}
+    E.log{event = "fires", what = bk, belts = run and #run, from = src and (src.tail and "end" or src.run.boilers and "boilers" or "smelter")}
   end
 end
 local function add_steam(st)
@@ -602,7 +641,14 @@ function open_fluid(st, name, p)
     E.emit(st, "steam-belt", s.run, {nowire = true, size = 40})
     E.emit(st, "water", s.water, {nowire = true, size = 20})
     E.emit(st, "steam-belt", B.steam_head(s.F))
-    for m = 0, s.modules - 1 do E.emit(st, "burn", B.steam_module(s.F, m), {size = 60}) end   -- a bonus: nobody may count on it
+    -- a bonus: nobody may count on it. (In a new game what rockets leave of the solid fuel runs two modules; the others come when there is time. Five of them at once
+    -- took nearly all the steam engines the first silo was built with.)
+    local now_ = st.stage
+    for m = 0, s.modules - 1 do
+      if st.hand and m >= 2 then st.stage = E.LATER + (st.last or #st.cfg.order) end
+      E.emit(st, "burn", B.steam_module(s.F, m), {size = 60})
+    end
+    st.stage = now_
   end
   -- once only: a pipe ordered twice stands, but joins nothing
   if d.nets[name] then E.emit(st, pre .. "pipe", d.nets[name], {nowire = true, size = 30}); d.nets[name] = false end
@@ -1105,6 +1151,16 @@ local function study(st)
   end
   if not f.current_research and open(goals[#goals], st.cfg.known) then take(goals[#goals], #goals) end
   if resume and not f.current_research then st.dry = {}; take(resume, -1) end
+  -- Labs never stand still while there is anything they have the packs for: the cheapest first, given up as soon as something on the lists can go on. (With purple
+  -- packs still to come every list had run out, and twenty-six labs did nothing for half an hour while twenty-three technologies were open.)
+  if st.hand and st.campus_t and st.lab_up and not f.current_research then
+    local pick, price
+    for n, t in pairs(f.technologies) do if open(n, true) then
+      local v = t.research_unit_count * (1 - (t.saved_progress or 0)) * #t.research_unit_ingredients
+      if not price or v < price or v == price and n < pick then pick, price = n, v end
+    end end
+    if pick then take(pick, 0) end
+  end
 end
 -- Ore runs out. When a third of a line's drills stand on bare ground a fresh strip is drawn on what is left of the patches and
 -- feeds the old one from behind; the idle drills are taken up and used again.
@@ -1333,7 +1389,7 @@ local function sweep(st)
 end
 -- Red circuits go to blue science first. Until robots are known nothing that is built takes any, and a chest that fills with four hundred of them kept the
 -- packs that lead to robots waiting for half an hour: its arm is wired to the chest and stops at twenty.
--- An arm that stops when its chest holds enough: wired to it, whichever of the two stood first.
+-- Wire a consumer to its store once both stand. Stop filling a full chest, or start cracking when lubricant is plentiful.
 local function stocked(st)
   for i = #(st.stocked or {}), 1, -1 do
     local a, b = st.stocked[i].e, st.stocked[i].box.e
@@ -1342,7 +1398,7 @@ local function stocked(st)
       a.get_wire_connector(red, true).connect_to(b.get_wire_connector(red, true), false)
       local c, q = a.get_or_create_control_behavior(), st.stocked[i].stock
       c.circuit_enable_disable = true
-      c.circuit_condition = {first_signal = {type = "item", name = q[1]}, comparator = "<", constant = q[2]}
+      c.circuit_condition = {first_signal = {type = q.type or "item", name = q[1]}, comparator = q.comparator or "<", constant = q[2]}
       table.remove(st.stocked, i)
     end
   end
@@ -1357,7 +1413,7 @@ local function hold_back(st)
   local t = st.designs[1].taps["advanced-circuit"]
   local arm, box = t and t.drawn and t.ents[3].e, t and t.ents[4].e
   if not (arm and arm.valid and box and box.valid) then return end
-  local want = K.locked("construction-robot")
+  local want = K.locked("construction-robot") and (not st.hand or K.locked("electric-furnace"))
   if st.arm == arm.unit_number and st.arm_held == want then return end
   st.arm, st.arm_held = arm.unit_number, want
   local red = defines.wire_connector_id.circuit_red
@@ -1402,7 +1458,7 @@ local function plan(st)
   hold_taps(st)
   study(st)
   expand(st)
-  S.tick(st); S.grow(st, select(2, G.target(st)))
+  S.tick(st, promote); S.grow(st, select(2, G.target(st)))
   refill(st)
   more_oil(st)
   G.tick(st, function(key) return open_line(st, key) end, power_up)
@@ -1428,14 +1484,19 @@ local function plan(st)
   -- a product with its own line is no longer made in the mall while its tap delivers
   for item, c in pairs(st.tap_belt) do if c.valid then
     -- a trickle is gone from the belt before anyone looks: what lies in the chest counts too
+    -- (a full chest gives no more than what lies in it: the rest of a large order is the mall's to make)
     local chest = st.tap_chest[item]
+    local full = chest and chest.valid and not chest.get_inventory(defines.inventory.chest).can_insert{name = item, count = 1}
     if c.get_transport_line(1).get_item_count(item) + c.get_transport_line(2).get_item_count(item) > 0
       or chest and chest.valid and chest.get_inventory(defines.inventory.chest).get_item_count(item) > 0 then st.tapped[item] = game.tick end
-    if st.tapped[item] and game.tick - st.tapped[item] < 1200 then st.rate[item] = st.cfg.tap_rate end
+    if st.tapped[item] and game.tick - st.tapped[item] < 1200 and not full then st.rate[item] = st.cfg.tap_rate end
   end end
+  -- (A rocket silo takes a hundred pipes, the row of parts stops at a hundred, and open blueprints had spoken for a few of those: what was missing counted as on
+  -- its way, and three silos waited up to a hundred and twenty thousand ticks for ten pipes.)
   for _, q in ipairs(st.part_chest) do if q[2].valid then
-    if q[2].get_inventory(defines.inventory.chest).get_item_count(q[1]) > 0 then st.tapped[q[1]] = game.tick end
-    if game.tick - (st.tapped[q[1]] or -1e9) < 1200 then st.rate[q[1]] = st.cfg.tap_rate end
+    local n = q[2].get_inventory(defines.inventory.chest).get_item_count(q[1])
+    if n > 0 then st.tapped[q[1]] = game.tick end
+    if game.tick - (st.tapped[q[1]] or -1e9) < 1200 and n < (D.STOCK[q[1]] or 1e9) then st.rate[q[1]] = st.cfg.tap_rate end
   end end
   local stock = {}
   -- (an engineer counts every chest, those the robots see included; while it is on another planet only what robots reach is of any use)
@@ -1443,6 +1504,12 @@ local function plan(st)
   for _, c in pairs(net and alone and net.get_contents() or {}) do if c.quality == "normal" then stock[c.name] = c.count end end
   if not alone then for n, q in pairs(Hand.stock(st)) do stock[n] = (stock[n] or 0) + q end end
   st.stock_seen = stock
+  Ahead.tick(st, function(run, item, n)
+    local n0, ids = #st.units, {}
+    counter(st, run, item, n)
+    for i = n0 + 1, #st.units do ids[#ids + 1] = i end
+    promote(st, ids)   -- (behind three thousand plates' worth of tiles nobody ever made the three chests)
+  end)
   local left = {}
   for k, v in pairs(stock) do left[k] = max(0, v - (st.ghosted[k] or 0) - (st.pending[k] or 0) - (st.reserved[k] or 0) - (st.aside and st.aside[k] or 0)) end
   -- What the colonies order comes first and is set aside: the freighter waits for it, while belts can be swapped for better ones and solar fields put up
@@ -1468,7 +1535,8 @@ local function plan(st)
     -- one robot swaps both ends of an underground belt and takes both parts from one chest. Two single leftovers in different
     -- chests never do, so another pair is made
     if pair then group[1] = {pair, 2} end
-    for n, q in pairs(st.ghosted) do if (stock[n] or 0) < q then group[#group + 1] = {n, q - (stock[n] or 0)} end end
+    -- (only parts of those pieces: a pipe that lay about for ever had a second rocket silo made while a robot was on its way with the first)
+    for n, q in pairs(st.lost) do if (stock[n] or 0) < q then group[#group + 1] = {n, q - (stock[n] or 0)} end end
     if #group > 0 then needs[1] = group end
   end
   -- packs for the first labs come after the pieces of the opening that can be built, and before everything else
@@ -1595,6 +1663,13 @@ local function plan(st)
     return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
   end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
+  -- Electric furnaces are the dearest part of a line, and without its belts they do nothing. (Fifty-six stood in the second factory without a piece of ore, with
+  -- six hundred plates of steel in them, while blue science waited a hundred thousand ticks for steel.)
+  local bare = {}
+  if st.hand then for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]
+    local key = u.kind:match("^(.*)%-belt$") or u.kind:match("^(.*)%-mine$")
+    if key then bare[key] = min(bare[key] or 1e9, u.stage or 0) end
+  end end end
   for i, id in ipairs(st.queue) do
     local u = st.units[id]
     local rich = false
@@ -1605,7 +1680,7 @@ local function plan(st)
     -- (rockets are loaded whatever else is stuck)
     local near = seen < window or rich
     -- (hands with next to nothing to do put down what lies ready for the steps after it: a step that waits for the labs or for steel would hold up everything)
-    if front then near = (u.stage or 0) <= front and u.kind ~= "road" or u.kind == "cargo" and st.silo and st.silo.valid and not TILES(u) and (not u.own or st.orbit.step == "run") or hang[id] or u.first or u.kind ~= "road" and rich and spill and #st.active < 6 or false end
+    if front then near = (u.stage or 0) <= front and u.kind ~= "road" or u.kind == "cargo" and st.silo and st.silo.valid and (not TILES(u) or not u.own and st.orbit.step ~= "cargo") and (not u.own or st.orbit.step == "run") or hang[id] or u.first or u.kind ~= "road" and rich and spill and #st.active < 6 or false end
     if near and yields(u) then near = false end
     if not near and u.kind ~= "freight" or wall and not front and (u.stage or 0) > wall + ahead then
       keep[#keep + 1] = id
@@ -1643,6 +1718,7 @@ local function plan(st)
         if not r.done then ready = false; clear = clear or id2; r.urgent = r.urgent or game.tick end
       end
       if u.kind == "freight" and X.busy(st) then ready = false end
+      if u.bom["electric-furnace"] and (bare[u.kind:match("^(.*)%-smelt$") or ""] or 1e9) <= (u.stage or 0) then ready = false end
       if u.kind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
       if u.mw > 0.2 and not STEADY[u.kind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
@@ -1679,6 +1755,8 @@ local function plan(st)
       if lack > 0 then needs[#needs + 1] = {{n, lack}} end
     end
   end
+  local tiles = st.hand and not pressed and Ahead.order(st, left)
+  if tiles then needs[#needs + 1] = tiles end
   st.queue = keep
   st.held = held
   if clear and not st.units[clear].placed and game.tick - (st.cleared or -1e9) > 1800 then st.cleared = game.tick; promote(st, {clear}) end
@@ -1880,7 +1958,7 @@ local function report(st)
   -- what waits in the chests of the taps; -1: no chest yet
   local taps = {}
   for item, c in pairs(st.tap_chest) do taps[item] = c.valid and c.get_inventory(defines.inventory.chest).get_item_count(item) or -1 end
-  E.log{event = "report", taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
+  E.log{event = "report", ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
     head = head, front = st.front and {st.front, st.labs_for} or nil, by_hand = st.hand and st.by_hand or nil, held = st.held and true or false, fleet = net and {net.all_construction_robots, net.all_logistic_robots}, room = E.room(), solar = st.solar_planned, cut_off = #st.dark, load = st.live_mw, supply = generation(st), stuck = st.stuck, ghosted = st.ghosted, power = st.eei and st.eei.valid and st.eei.energy / 5e8,
     target = {G.target(st)}, research = {tech.level, E.force().research_progress}, study = E.force().current_research and E.force().current_research.name, wall = st.wall, locked = st.cfg.known and K.needs(st) or nil, bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end

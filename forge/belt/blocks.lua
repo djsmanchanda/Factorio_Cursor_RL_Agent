@@ -318,6 +318,14 @@ function B.oil(F, nr, np)
   return out
 end
 
+-- Spare gas enters the reserved strip beyond the last refinery, between the crude and water lines.
+function B.gas_inlet(F, nr, row)
+  local far, neck = 4 + 5 * nr, {}
+  for q = 5, row + 1, -1 do neck[#neck + 1] = F:ent("pipe", far, q) end
+  for p = far, far + 2 do neck[#neck + 1] = F:ent("pipe", p, row) end
+  return neck, F:tile(far + 3, row)
+end
+
 ---------------------------------------------------------------- steam block
 -- The first plant of a new game: boilers in pairs, two engines each, coal from chests that are filled by hand. Water enters at (-1, -2).
 function B.plant(F, n)

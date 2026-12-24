@@ -10,6 +10,8 @@ local floor, ceil, abs, max, min, huge = math.floor, math.ceil, math.abs, math.m
 -- A hangar is a requester chest and an inserter beside a roboport: robots bring new robots, the inserter puts them to work.
 local SIDE = {{1, 0, 4}, {-1, 0, 12}, {0, -1, 0}, {0, 1, 8}}
 local function hangar(st)
+  -- (the survey is not part of a save)
+  if not T.ready() then T.survey(E.surface()) end
   for _, p in ipairs(st.ports) do if st.posts[p.k].active then
     for _, d in ipairs(SIDE) do for _, s in ipairs{-1.5, -0.5, 0.5, 1.5} do
       local function at(name, f, dir, opt) local e = {n = name, x = p.x + d[1] * f + abs(d[2]) * s, y = p.y + d[2] * f + abs(d[1]) * s, d = dir}; for k, v in pairs(opt or {}) do e[k] = v end return e end
@@ -64,7 +66,13 @@ function M.first(st, promote)
     for _, c in pairs(st.tap_chest) do if c.valid then seen(c.position.x, c.position.y) end end
     -- (robots load the rockets)
     local site = st.D2 and st.D2.silo and st.D2.silo.ents[1]
-    if site then local n = #far; seen(site.x, site.y); if far[n + 1] then far[n + 1].first = not K.locked("rocket-silo") end end
+    if site then local n = #far; seen(site.x, site.y); if far[n + 1] then
+      -- (while the labs are still at the silo: four ports take a hundred and eighty red circuits and as many gears, and one starter pack lay in the pockets for a
+      -- hundred and forty thousand ticks because no robot could get at the rocket)
+      local known = true
+      for _, p in pairs(E.force().technologies["rocket-silo"].prerequisites) do known = known and p.researched end
+      far[n + 1].first = known
+    end end
     -- the shortest chain of ports from those that stand to one of these places, by breadth. (Going straight for the nearest place, whatever came closer to
     -- it, got stuck behind the first detour: two silos of six stood finished for hundreds of thousands of ticks, and no robot could reach them.)
     local wait, hops, via, list = {}, {}, {}, {}
@@ -135,6 +143,21 @@ function M.robots(st, net, promote)
   local have = {["construction-robot"] = net.all_construction_robots, ["logistic-robot"] = net.all_logistic_robots}
   if not st.fleet then st.fleet = {want = {}}; for n, q in pairs(have) do st.fleet.want[n] = q end end
   local f = st.fleet
+  -- Robots that got into a chest or were lost on the way are put back. (The fleet only grew while none was missing: one camp took forty along, and the
+  -- factory made do with seven for the rest of the game.)
+  if st.hand and not st.hand.away then
+    local open = {}
+    for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "robots" then for n in pairs(u.extra or {}) do open[n] = true end end end end
+    for _, n in ipairs{"construction-robot", "logistic-robot"} do
+      local lack = f.want[n] - have[n]
+      if lack >= 3 and not open[n] and not K.locked(n) then
+        local p, q = st.ports[1], min(lack, 30)
+        promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = q}, loads = {{n = n, q = q, x = p.x, y = p.y}}}).id})
+        E.log{event = "robots", name = "back", what = n, want = f.want[n], q = q}
+        return
+      end
+    end
+  end
   -- A new game takes the first fifty as fast as their parts come: twenty hardly make a difference, and the engineer cannot be in two places.
   if st.hand and not st.hand.away and f.want["construction-robot"] < (st.cfg.scratch.robots.early or 0) and have["construction-robot"] >= f.want["construction-robot"] - 2 and
     (st.tapped["flying-robot-frame"] or (st.stock_seen["electric-engine-unit"] or 0) >= 5 and (st.stock_seen.battery or 0) >= 10) then
@@ -143,6 +166,12 @@ function M.robots(st, net, promote)
     promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = 5}, loads = {{n = n, q = 5, x = p.x, y = p.y}}}).id})
     E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
     return
+  end
+  -- (while the engineer is away the inserter of the hangar puts in what is missing: a fleet of fifty that was ordered to be sixty never grew again, and with every
+  -- robot out feeding the mall the freighter left with three rockets' worth instead of ten)
+  if st.hand and st.hand.away and not f.unit and max(f.want["logistic-robot"] - have["logistic-robot"], f.want["construction-robot"] - have["construction-robot"]) >= 3 then
+    f.unit = hangar(st)
+    if f.unit then promote(st, {f.unit.id}) end
   end
   -- (every frame takes an engine, and the silo waits for two hundred of them)
   if st.hand and not (st.silo and st.silo.valid) and not K.locked("rocket-silo") then return end

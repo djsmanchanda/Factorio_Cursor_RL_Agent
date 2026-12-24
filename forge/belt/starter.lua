@@ -25,14 +25,18 @@ local function borrow(st, ents)
 end
 function S.cell(st, ore, electric)
   if electric then return S.power_cell(st, ore) end
+  if ore == "coal" and S.coal_pair(st) then return end
   local metal = PRODUCT[ore]
   local cx, cy = st.mall[1].x + 9, st.mall[1].y + 9
+  -- (all of one kind side by side: strewn round the rim of the field in four heaps, every round with coal went once about the whole of it)
+  st.heap = st.heap or {}
+  local heap = st.heap[ore]
   local best
   for _, pass in ipairs{"none", "late " .. ore} do
     if best then break end
     for x = floor(cx) - 150, floor(cx) + 150 do for y = floor(cy) - 150, floor(cy) + 150 do
       if T.ore(ore, x, y, 2, 2) == 4 then
-        local v = abs(x - cx) + abs(y - cy)
+        local v = abs(x - cx) + abs(y - cy) + (heap and 3 * max(abs(x - heap[1]), abs(y - heap[2])) or 0)
         if not best or v < best.v then
           for q = 1, 4 do
             local o = OUT[q]
@@ -49,11 +53,40 @@ function S.cell(st, ore, electric)
   if not best then E.log{event = "no_cell", ore = ore}; return end
   borrow(st, best.e)
   E.claim(st, best.e)
+  st.heap[ore] = heap or {best.e[1].x, best.e[1].y}
   best.e[1].pit = ore == "coal" or nil
   E.add(st, {kind = "cell", ents = best.e, yields = PRODUCT[ore] or ore})
   local gone = {item = metal or (ore == "stone" and "stone-brick" or "coal")}
   for i, e in ipairs(best.e) do gone[i] = e end
   st.boots[#st.boots + 1] = gone
+end
+-- Two drills on coal that face each other: each drops into the fire of the other, so neither ever runs out, and each keeps up to fifty pieces for whoever comes
+-- by. (A drill with a chest had to be fed like all the others.)
+function S.coal_pair(st)
+  local cx, cy = st.mall[1].x + 9, st.mall[1].y + 9
+  st.heap = st.heap or {}
+  local heap = st.heap.coal
+  local best
+  for _, pass in ipairs{"none", "late coal"} do
+    if best then break end
+    for x = floor(cx) - 150, floor(cx) + 150 do for y = floor(cy) - 150, floor(cy) + 150 do
+      if T.ore("coal", x, y, 4, 2) == 8 then
+        local v = abs(x - cx) + abs(y - cy) + (heap and 3 * max(abs(x - heap[1]), abs(y - heap[2])) or 0)
+        if not best or v < best.v then
+          local e = {{n = "burner-mining-drill", x = x + 1, y = y + 1, d = 4}, {n = "burner-mining-drill", x = x + 3, y = y + 1, d = 12}}
+          if T.clear(x, y, 4, 2) and E.free(st, e, pass) then best = {v = v, e = e} end
+        end
+      end
+    end end
+  end
+  if not best then return false end
+  borrow(st, best.e)
+  E.claim(st, best.e)
+  for _, e in ipairs(best.e) do e.pit, e.twin = true, true end
+  st.heap.coal = heap or {best.e[1].x, best.e[1].y}
+  E.add(st, {kind = "cell", ents = best.e, yields = "coal"})
+  st.boots[#st.boots + 1] = {item = "coal", best.e[1], best.e[2]}
+  return true
 end
 -- An electric drill and a chest: twice as quick, and no fire to feed.
 function S.power_cell(st, ore)

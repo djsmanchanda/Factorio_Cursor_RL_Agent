@@ -65,7 +65,7 @@ function M.plan(guns, arms, walls)
   put("fast-inserter", 8, 2, EA)
   for y = 0, 9, 3 do
     put("electric-furnace", 12, y, N, 3, 3)
-    put("long-handed-inserter", 11, y, EA); put("inserter", 11, y + 1, W)
+    put("inserter", 11, y + 1, W); put("long-handed-inserter", 11, y + 2, EA)   -- (the belt for the plates begins at the first of these, not beside the furnace's top)
   end
   -- ice to water
   put("inserter", -5, 2, EA); put("chemical-plant", -8, 1, N, 3, 3, {recipe = "ice-melting"})

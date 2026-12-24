@@ -69,13 +69,15 @@ def check(ents):
 # Fluid ports in tiles from the machine's centre for a machine facing north, as (dx, dy, name); they turn with it.
 PORTS = {"basic-oil-processing": [(1, 3, "crude"), (2, -3, "gas")],
          "advanced-oil-processing": [(-1, 3, "water"), (1, 3, "crude"), (-2, -3, "heavy"), (0, -3, "light"), (2, -3, "gas")],
+         "heavy-oil-cracking": [(-1, -2, "water"), (1, -2, "heavy"), (-1, 2, "light"), (1, 2, "light")],
+         "light-oil-cracking": [(-1, -2, "water"), (1, -2, "light"), (-1, 2, "gas"), (1, 2, "gas")],
          "sulfur": [(-1, -2, "water"), (1, -2, "gas")], "plastic-bar": [(-1, -2, "gas"), (1, -2, "gas")],
          "boiler": [(-2, 0, "water"), (2, 0, "water")], "steam-engine": [(0, -3, "steam"), (0, 3, "steam")],
          # one fluid in, one out: the game fills the first input only
          "sulfuric-acid": [(-1, -2, "water"), (-1, 2, "acid"), (1, 2, "acid")], "battery": [(-1, -2, "acid")],
          "lubricant": [(-1, -2, "heavy"), (-1, 2, "lubricant"), (1, 2, "lubricant")],
          "solid-fuel-from-petroleum-gas": [(-1, -2, "gas")], "solid-fuel-from-light-oil": [(-1, -2, "light")], "solid-fuel-from-heavy-oil": [(-1, -2, "heavy")],
-         "processing-unit": [(0, -2, "acid")], "electric-engine-unit": [(0, -2, "lubricant")], "rocket-fuel": [(0, -2, "light")]}
+         "processing-unit": [(0, -2, "acid")], "electric-engine-unit": [(0, -2, "lubricant")], "rocket-fuel": [(0, -2, "light")], "concrete": [(0, -2, "water")]}
 FLUIDS = ("water", "crude", "heavy", "light", "gas", "acid", "lubricant")
 
 
@@ -96,12 +98,20 @@ def pipes(ents):
     """Connected pipe systems, each with the machine ports, pumps and wells that touch it."""
     tile = {(math.floor(e["x"]), math.floor(e["y"])): e for e in ents if e["n"] in ("pipe", "pipe-to-ground")}
     near = defaultdict(set)
+    # Opposite corners of a tank join the same system. A plant can feed a corner directly.
+    for e in ents:
+        if e["n"] == "storage-tank":
+            dx, dy = turn(1, 1, e["d"])
+            x, y = math.floor(e["x"]), math.floor(e["y"])
+            a, b = (x - dx, y - dy), (x + dx, y + dy)
+            tile[a] = tile[b] = e
+            near[a].add(b); near[b].add(a)
     for (x, y), e in tile.items():
-        sides = list(D) if e["n"] == "pipe" else [e["d"]]
+        sides = [e["d"]] if e["n"] == "pipe-to-ground" else D
         for d in sides:
             o = (x + D[d][0], y + D[d][1])
             q = tile.get(o)
-            if q and (q["n"] == "pipe" or q["d"] == (d + 8) % 16):
+            if q and (q["n"] != "pipe-to-ground" or q["d"] == (d + 8) % 16):
                 near[(x, y)].add(o); near[o].add((x, y))
         if e["n"] == "pipe-to-ground":
             back = D[(e["d"] + 8) % 16]
@@ -147,7 +157,7 @@ def pipes(ents):
                 g, q = group.get((cx + a, cy + b)), tile.get((cx + a, cy + b))
                 # (an underground pipe joins only what it faces)
                 into = (-1 if a > 0 else 1, 0) if abs(a) > abs(b) else (0, -1 if b > 0 else 1)
-                if g and (q["n"] == "pipe" or D[q["d"]] == into):
+                if g and (q["n"] != "pipe-to-ground" or D[q["d"]] == into):
                     touch[g]["%s:%s" % (key, name)] += 1
     size = Counter(group.values())
     return [(size[g], dict(c)) for g, c in touch.items()], [g for g in size if g not in touch]
