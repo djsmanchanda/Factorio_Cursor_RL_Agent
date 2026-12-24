@@ -17,20 +17,31 @@ M.defaults = {
     round = 60,                            -- seconds of work a machine is given at a time: the engineer comes by about this often
     open = 12, window = {6, 16},           -- pieces open at once, and how far ahead parts are made: for the first base, and after it
     bulk = 80,                             -- pieces open at once when their parts lie about in plenty
+    wood = 12,                             -- so many steps of the order stand on wooden poles
+    focus = true,                          -- until there are robots: one step of the order after the other, never two at a time
+    spill = 1800,                          -- when nothing of it could be started for so long, whatever lies ready for later steps
     look = 60,                             -- pieces beyond the window an idle mall already makes parts for
     trip = 40, keen = 6,                   -- parts that make a building trip worth it, and how much more it then counts than small errands
+    workshop = true,                       -- parts of the first robots from a small hand-fed plant, as soon as blue science runs
+    haul = 250,                            -- the same for places far away: more than a part for every tile of the way, up to this many
     packs = 40,                            -- science packs in the works at once for the first labs
-    boilers = 2, labs = 8, robots = {first = 20}, fly = {"construction-robotics", "logistic-robotics"},
-    lift = {"inserter-capacity-bonus-2"},  -- as soon as blue science runs: every inserter then carries two pieces, and most rows are held up by theirs
+    boilers = 2, labs = 8, robots = {first = 20, early = 100}, fly = {"construction-robotics", "logistic-robotics"},
+    lift = {"inserter-capacity-bonus-2", "research-speed-3"},  -- as soon as blue science runs: every inserter then carries two pieces, and most rows are held up by theirs
     first = {"electric-mining-drill", "automation", "logistics"},  -- in this order, before the cheapest one
+    -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
+    path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack", "construction-robotics",
+      "worker-robots-speed-1", "research-speed-1", "research-speed-2", "worker-robots-speed-2", "advanced-material-processing-2", "logistic-robotics"},
     learn = {"advanced-material-processing", "fast-inserter"},  -- what the first labs study beyond what the build waits for
-    mall_also = {coal = 2, ["iron-gear-wheel"] = 2},  -- coal for the engineer, as two hundred furnaces burn four pieces a second; gears are what everything built by hand takes
+    -- coal for the engineer, as a hundred furnaces burn two pieces a second; gears are what everything built by hand takes
+    mall_also = {coal = 2, ["iron-gear-wheel"] = 2},
     -- the first base, in the order it is put up
-    order = {{"cell", "iron-ore"}, {"smithy", 2}, {"cell", "iron-ore"}, {"cell", "stone"}, {"cell", "coal"}, {"cell", "iron-ore", 2}, {"cell", "coal"}, {"cell", "copper-ore"}, {"cell", "iron-ore"}, {"store"},
-      {"plant", 1}, {"labs", 2}, {"cell", "copper-ore"}, {"cell", "iron-ore", 2}, {"mall", 2}, {"cell", "coal", 2, true}, {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"labs", 2}, {"mall", 2}, {"smithy", 2},
-      {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"mall", 4}, {"plant", 1}, {"cell", "stone", 1, true}, {"labs", 4}, {"smithy", 4}, {"mall", 2}},
+    order = {
+      {"cell", "iron-ore"}, {"smithy", 2}, {"cell", "iron-ore"}, {"cell", "stone"}, {"cell", "coal"}, {"cell", "iron-ore", 2}, {"cell", "coal"},
+      {"cell", "copper-ore"}, {"cell", "iron-ore"}, {"store"}, {"plant", 1}, {"labs", 2}, {"cell", "copper-ore"}, {"cell", "iron-ore", 2}, {"mall", 2},
+      {"cell", "coal", 2, true}, {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"mall", 4}, {"cell", "iron-ore", 2}},
     -- a new game plays on by itself: second bus as soon as the first one stands, robots, rocket and white science
-    set = {rate = 0.65, parts_rate = {belt = 2, inserter = 1}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, bots = {strain = 0.6, step = 10, most = 200},
+    -- (belts lie about by the thousand long before science asks for its fifth steel line: five hundred of them are no reason to do without it)
+    set = {rate = 0.65, longest_run = 600, parts = {belt = 3, inserter = 1}, parts_rate = {belt = 0.9, inserter = 0.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, bots = {strain = 0.6, step = 10, most = 200},
       climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
       planets = {"vulcanus", "gleba"}, platforms = 4,
       goals = {"mining-productivity-3", "mining-productivity-3", "logistic-system", "planet-discovery-vulcanus", "physical-projectile-damage-6", "planet-discovery-gleba", "landing-pad-unloading-bay", "tree-seeding", "asteroid-reprocessing",
@@ -102,12 +113,15 @@ M.defaults = {
       {"science", 0.5, "b"}, {"more", "iron-plate", 2.4}, {"mall", 8, 13}, {"science", 0.5, "rg"}, {"more", "steel-plate", 0.75}, {"more", "iron-plate", 4.8}, {"mall", 14, 21},
       {"science", 0.5, "p"}, {"science", 0.5, "b"}, {"science", 0.5, "p"}, {"mall", 22, 29}, {"tap", "stone"},
     },
-    -- `handmade`: the same climb behind a first base built by hand.
+    -- `handmade`: a new game behind a first base built by hand, one step after the other. Belts and inserters get their own areas first, as two thirds of
+    -- all pieces are belts; steel comes between the halves of the first science area, and coal before the first drills by hand are given up. The stone drill
+    -- stays to the end: furnaces are made of what it digs.
     handmade = {
-      {"tap", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"tap", "steel-plate", 0.25}, {"tap", "stone-brick", 0.3}, {"tap", "coal", 1.5}, {"more", "iron-plate", 2.4},
-      {"tap", "iron-gear-wheel", 0.5}, {"zone", "belt"}, {"tap", "electronic-circuit", 0.4}, {"science", 0.5, "rg"}, {"retire", "copper-plate"}, {"retire", "iron-plate"}, {"retire", "stone-brick"},
-      {"tap", "plastic-bar", 0.2}, {"tap", "advanced-circuit", 0.2}, {"science", 0.5, "b"}, {"more", "iron-plate", 2.4}, {"mall", 10, 13}, {"science", 0.5, "rg"}, {"more", "steel-plate", 0.75},
-      {"more", "iron-plate", 4.8}, {"mall", 14, 21}, {"science", 0.5, "p"}, {"science", 0.5, "b"}, {"science", 0.5, "p"}, {"mall", 22, 29}, {"tap", "stone"},
+      {"tap", "iron-plate", 2.4}, {"tap", "copper-plate", 1.2}, {"tap", "iron-gear-wheel", 2}, {"zone", "belt"}, {"tap", "electronic-circuit", 1.2},
+      {"zone", "inserter"}, {"science", 0.5, "rg"}, {"tap", "steel-plate", 1}, {"science", 0.5, "rg"}, {"more", "iron-plate", 2.4}, {"tap", "stone-brick", 0.3},
+      {"tap", "coal", 3}, {"retire", "copper-plate"}, {"retire", "iron-plate"}, {"retire", "coal"}, {"tap", "plastic-bar", 0.2}, {"tap", "advanced-circuit", 0.6},
+      {"science", 0.5, "b"}, {"arm", "engine-unit"}, {"mall", 8, 13}, {"more", "steel-plate", 0.75}, {"more", "iron-plate", 4.8}, {"mall", 14, 21},
+      {"science", 0.5, "p"}, {"science", 0.5, "b"}, {"science", 0.5, "p"}, {"mall", 22, 29}, {"tap", "stone"}, {"retire", "stone-brick"},
     },
     -- `steady` knows all of that but has slow robots: belts are two thirds of all pieces, so the area that makes them comes early.
     steady = {

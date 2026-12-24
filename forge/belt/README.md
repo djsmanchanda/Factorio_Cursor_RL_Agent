@@ -37,10 +37,29 @@ is boxed in or finds no way, it steps through after the time the walk would have
 
 It earns `electric-mining-drill`, `automation`, `logistics` and what else belt-fed science needs. When the belts deliver, all of it is taken down.
 
-**Then the belts.** From there on it is the same plan as with robots, step by step (`orders.handmade`), only that every part is made in the mall and carried by hand. What
-differs from a start with research:
+**Then the belts, one thing at a time.** From there on it is the same plan as with robots (`orders.handmade`), only that every part is made in the mall and carried by
+hand. One person who builds a bit of everything finishes nothing, and an iron line gives nothing until its last furnace stands. So the first step of the order that
+can go on gets every part, every walk and all of the mall until each of its pieces is on the way; only then comes the next (`scratch.focus`). What a finished step makes
+builds the next one: iron first, then belts, inserters, science, and steel between the two halves of the science area. A step waits for nobody for ever:
 
-- Two hundred furnaces burn coal until electric ones replace them. The coal line gets a branch with a chest for the engineer.
+- Pieces that need a technology do not hold up what comes after them, and packs are made by hand only when the step in front or one of the next two needs the labs.
+- When nothing of the step could be started for half a minute, parts that lie ready are used on later steps. After two minutes the next step joins in.
+- A line of poles is set on one walk, all of it at once.
+
+Once thirty robots and four roboports stand (`crew`) two steps go on at a time. The second bus is built the same way, its steel first. What is urgent goes ahead of
+any step: boilers when power runs short (without them one factory lost all of its power for good: coal is dug with electricity), wells, fresh mines and robots.
+
+**Wooden poles carry the first twelve steps** (`scratch.wood`), as medium ones need steel and a technology. The engineer fells enough for the poles of a step in one go.
+
+What else differs from a start with research:
+
+- A hundred furnaces burn coal until electric ones replace them, and none has a coal belt. Four chests along the coal line hold it for the engineer, who fills a furnace
+  for half an hour at a time and carries up to eight hundred pieces. With one slow arm at one chest the coal ran out, the fires went out one by one, and iron fell by a third.
+- More arms, each with a chest, stand along the last stretch of the iron and copper belts: one plain arm hands over 0.8 plates a second.
+- Red circuits go to blue science first; the chest for the mall stops at twenty until robots are known.
+- A purple pack takes eight plates of steel, and everything that is built takes some too. So the steel lines get steel furnaces before anything else is upgraded (twice as
+  quick, paid back in three minutes), what is built has first pick, and supply lines may be six hundred belts long.
+- Electric furnaces are no quicker than steel ones. They come when three hundred plates of steel lie about.
 - Inserters carry one piece at a time. A plain one hands a circuit assembler enough cable for 0.3 circuits a second, so circuit, gear and belt rows get fast ones as
   soon as those are known. The gear and circuit taps keep slow ones: what they leave on the belt is science.
 - An idle mall makes parts for the next sixty pieces, as long as gears and circuits are to spare.
@@ -60,8 +79,12 @@ one that can, and is swapped a few pieces at a time:
 | Chest | iron | | logistic, once robots fly |
 | Power | hand-filled chests | coal by belt | the second bus's spare solid fuel, then solar farms |
 
-**Robots come last**, as in the game: when the labs know them and the second bus makes their frames, the engineer sets the first roboport and puts the first
-twenty of each in. From then on they build beside the engineer.
+**Robots come as early as the labs allow.** The labs go straight for blue science and from there for robots (`scratch.path`); what they began meanwhile keeps its progress
+and waits. The first pumpjack is set ahead of its turn, as crude oil is what teaches refining. When blue science runs, a small workshop ([workshop.lua](workshop.lua))
+goes up near the mall: one refinery, four chemical plants and an assembler, fed by hand with engines, circuits and plates. It makes the electric engines and
+batteries of the first robots long before the second bus does; a chest beside the engine lane saves the mall from making engines one by one. The engineer sets the first
+roboport and puts them in five at a time, up to a hundred. The chests of the mall become ones robots can take from, and roboports go up first where chests with parts
+stand: a hundred robots that see no belts build nothing. Lab speed fills the wait for the first blue pack, and quicker robots come right after the robots themselves.
 
 ## Rules
 
@@ -102,6 +125,7 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [fleet.lua](fleet.lua) | more robots, solar farms |
 | [hand.lua](hand.lua) | the engineer of a new game |
 | [starter.lua](starter.lua) | the first base, put up by hand |
+| [workshop.lua](workshop.lua) | the hand-fed plant that makes the parts of the first robots |
 | [tiers.lua](tiers.lua) | the best machine known today, and upgrades in place |
 | [tech.lua](tech.lua) | what is known at the start and what to study next |
 | [pilot.lua](pilot.lua) | the first, robot-fed labs |

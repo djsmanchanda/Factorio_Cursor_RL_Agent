@@ -31,7 +31,7 @@ function M.first(st, promote)
   if not st.hand or game.tick % 300 >= st.cfg.plan_every then return end
   local h = st.hand
   if not h.port then
-    if K.locked("construction-robot") or K.locked("roboport") or not st.tapped["flying-robot-frame"] then return end
+    if K.locked("construction-robot") or K.locked("roboport") or not (st.tapped["flying-robot-frame"] or st.shop and st.shop.x and (st.stock_seen["electric-engine-unit"] or 0) > 0) then return end
     local m = st.designs[1].mall
     local ents = {{n = "roboport", x = m.x + 21, y = m.y + 13}, {n = "big-electric-pole", x = m.x + 21, y = m.y + 16}}
     E.join(st, ents, nil, true)
@@ -40,36 +40,65 @@ function M.first(st, promote)
     local c = st.cfg.scratch.robots
     local ids = {h.port}
     for _, n in ipairs{"construction-robot", "logistic-robot"} do if not K.locked(n) then
-      local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.first}, loads = {{n = n, q = c.first, x = m.x + 21, y = m.y + 13}}})
-      u.deps = {[h.port] = true}
-      ids[#ids + 1] = u.id
+      -- (a few at a time: the first five already build)
+      for _ = 1, c.first / 5 do
+        local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = 5}, loads = {{n = n, q = 5, x = m.x + 21, y = m.y + 13}}})
+        u.deps = {[h.port] = true}
+        ids[#ids + 1] = u.id
+      end
     end end
     promote(st, ids)
     E.log{event = "robots", name = "first", want = c.first}
   elseif st.units[h.port].done and #st.wait_ports > 0 and (st.port_t or 0) + 1800 < game.tick then
-    -- one port at a time, the nearest to those that stand first
+    -- One port at a time, and first of all towards the chests with belts, inserters and plates: a hundred robots that see no parts build nothing, however
+    -- much of the work lies within their reach. After that the nearest to those that stand.
+    local open = 0
+    for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].waited then open = open + 1 end end end
+    if open >= 2 then return end
+    local s, far = E.surface(), {}
+    local function seen(x, y) if not s.find_logistic_network_by_position({x, y}, E.force()) then far[#far + 1] = {x, y} end end
+    for _, q in ipairs(st.part_chest) do if q[2].valid then seen(q[3], q[4]) end end
+    for _, c in pairs(st.tap_chest) do if c.valid then seen(c.position.x, c.position.y) end end
+    local function goal(x, y) local m; for _, f in ipairs(far) do local d = max(abs(f[1] - x), abs(f[2] - y)); if not m or d < m then m = d end end return m end
     local best, bd
     for i, w in ipairs(st.wait_ports) do for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then
       local d = max(abs(q.x - w.e.x), abs(q.y - w.e.y))
-      if d <= 49 and (not bd or d < bd) then best, bd = i, d end
+      if d <= 49 then
+        local g = goal(w.e.x, w.e.y)
+        local v = g and g - (goal(q.x, q.y) or 0) < -10 and g or 1000 + d
+        if not bd or v < bd then best, bd = i, v end
+      end
     end end end
     if best then
       local w = table.remove(st.wait_ports, best)
       st.port_t = game.tick
-      E.add(st, {kind = "port", key = w.key, ents = {w.e}})
+      local u = E.add(st, {kind = "port", key = w.key, ents = {w.e}, waited = true})
+      if bd < 1000 then promote(st, {u.id}) end
     end
   end
 end
 -- `strain`: how long every robot of a kind has been out while work was waiting, smoothed over some minutes.
 function M.robots(st, net, promote)
   local c = st.cfg.bots
-  if not c or st.hand and not st.robots_up or not st.tapped["flying-robot-frame"] or game.tick % 60 >= st.cfg.plan_every then return end
+  -- (the workshop's engines and batteries make frames too, long before the second bus does)
+  local frames = st.tapped["flying-robot-frame"] or st.hand and st.shop and st.shop.x and (st.stock_seen["electric-engine-unit"] or 0) >= 5
+  if not c or st.hand and not st.robots_up or not frames or game.tick % 60 >= st.cfg.plan_every then return end
+  if st.hand and st.held then return end   -- a hundred robots draw as much as a hundred furnaces, and the boilers are behind already
   local waiting = #st.queue + #st.active
   st.strain = st.strain or {["construction-robot"] = 0, ["logistic-robot"] = 0}
   local out = {["construction-robot"] = net.available_construction_robots == 0 and #st.active > 6, ["logistic-robot"] = net.available_logistic_robots == 0 and waiting > 0}
   local have = {["construction-robot"] = net.all_construction_robots, ["logistic-robot"] = net.all_logistic_robots}
   if not st.fleet then st.fleet = {want = {}}; for n, q in pairs(have) do st.fleet.want[n] = q end end
   local f = st.fleet
+  -- A new game takes the first fifty as fast as their parts come: twenty hardly make a difference, and the engineer cannot be in two places.
+  if st.hand and not st.hand.away and f.want["construction-robot"] < (st.cfg.scratch.robots.early or 0) and have["construction-robot"] >= f.want["construction-robot"] - 2 and
+    (st.tapped["flying-robot-frame"] or (st.stock_seen["electric-engine-unit"] or 0) >= 5 and (st.stock_seen.battery or 0) >= 10) then
+    local n, p = "construction-robot", st.ports[1]
+    f.want[n] = f.want[n] + 5
+    promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = 5}, loads = {{n = n, q = 5, x = p.x, y = p.y}}}).id})
+    E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
+    return
+  end
   for _, n in ipairs{"construction-robot", "logistic-robot"} do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
     if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < c.most then

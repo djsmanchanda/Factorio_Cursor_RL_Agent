@@ -18,6 +18,7 @@ local G = {}
 G.PACK = "agricultural-science-pack"
 -- what the engineer gathers, and from what
 G.DIG = {spoilage = true, yumako = true, jellynut = true, ["iron-ore"] = true, ["copper-ore"] = true, ["pentapod-egg"] = true}
+G.FRESH = {["pentapod-egg"] = true}
 G.GATHER = {"iron-ore", "copper-ore", "yumako", "jellynut", "spoilage", "pentapod-egg"}
 G.DUG = {spoilage = true, yumako = true, jellynut = true, ["iron-ore"] = true, ["copper-ore"] = true, ["pentapod-egg"] = true, nutrients = true, ["yumako-seed"] = true, ["jellynut-seed"] = true}
 -- made by hand on the spot, with what has to come from home for one

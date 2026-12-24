@@ -56,6 +56,8 @@ def test_both_buses_fit_a_map_of_another_kind(runs, name):
     assert "design_failed" not in events and "campus_failed" not in events
     extras = next(r for r in run["rows"] if r["event"] == "extras")
     assert extras["third"] and extras["oil"] and extras["stone"], extras
+    # without coal drills of its own the opening is dug out of the ground piece by piece, and takes three times as long
+    assert "no_cell" not in events
     # military, utility and white packs have to reach both rows of labs
     assert all(extras["forks"]), extras
     plan = Path(run["dir"]) / "script-output/plan.json"
