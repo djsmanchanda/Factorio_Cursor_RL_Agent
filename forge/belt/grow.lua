@@ -192,10 +192,11 @@ local function widen(st, l)
 end
 -- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
 -- can stay open for a long time: none of those may keep the factory from growing.
-local SIDE = {["up-tier"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true}
+local SIDE = {["up-tier"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
 function G.building(st)
-  for _, id in ipairs(st.queue) do if not SIDE[st.units[id].kind] then return true end end
-  for _, id in ipairs(st.active) do local u = st.units[id]; if not SIDE[u.kind] and game.tick - u.placed < 7200 then return true end end
+  -- (in a new game what was put off until later has time: the labs have none)
+  for _, id in ipairs(st.queue) do local u = st.units[id]; if not SIDE[u.kind] and (u.stage or 0) < E.LATER then return true end end
+  for _, id in ipairs(st.active) do local u = st.units[id]; if not SIDE[u.kind] and (u.stage or 0) < E.LATER and game.tick - u.placed < 7200 then return true end end
   return false
 end
 function G.tick(st, open_line, power_up)

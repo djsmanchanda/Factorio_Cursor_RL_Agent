@@ -269,7 +269,7 @@ function E.cover(st, x, y, reach)
       table.remove(st.slots, slot.i)
       local ents = {slot.s[1], slot.s[2]}
       E.join(st, ents, nil, true)
-      local key = "p" .. #st.ports
+      local key = "p" .. #st.ports + (st.ports.off or 0)
       st.ports[#st.ports + 1] = {x = slot.s[1].x, y = slot.s[1].y, k = key}
       st.posts[key] = {}
       E.add(st, {kind = "port", key = key, ents = ents, frame = slot.from})
@@ -303,9 +303,9 @@ function E.cover(st, x, y, reach)
       ents[#ents + 1] = pole
       E.join(st, ents, nil, true)
       local d = E.spot(st, port.x + 2.5, port.y + 2.5, "buffer-chest", 3)
-      if d then E.claim(st, {d}); st.depot_site[#st.depot_site + 1] = {x = port.x, y = port.y, e = d, k = "p" .. #st.ports} end
+      if d then E.claim(st, {d}); st.depot_site[#st.depot_site + 1] = {x = port.x, y = port.y, e = d, k = "p" .. #st.ports + (st.ports.off or 0)} end
     end
-    local key = "p" .. #st.ports
+    local key = "p" .. #st.ports + (st.ports.off or 0)
     st.ports[#st.ports + 1] = {x = port.x, y = port.y, k = key}
     st.posts[key] = {}
     E.add(st, {kind = "port", key = key, ents = ents, frame = q.k})
@@ -349,14 +349,17 @@ function E.add(st, u)
     local id = fill(st, u)
     if id then u.deps = u.deps or {}; u.deps[id] = true end
   end
-  -- before there are robots only the pole of a roboport is built: the wires of everything around hang from it
-  if u.kind == "port" and st.hand and not st.robots_up then
+  -- An engineer needs only the pole of a roboport: the wires of everything around hang from it. The port itself waits until the chain from the mall gets
+  -- there (fleet.lua): fifteen that stood wherever something was being built, in four nets, once cost seven hundred red circuits and served nobody.
+  local wait
+  if u.kind == "port" and st.hand and st.wait_ports and not u.waited and u.key ~= "p0" then
     local rest = {}
-    for _, e in pairs(u.ents) do if e.n == "roboport" then st.wait_ports[#st.wait_ports + 1] = {e = e, key = u.key, frame = u.frame} else rest[#rest + 1] = e end end
+    for _, e in pairs(u.ents) do if e.n == "roboport" then wait = {e = e, key = u.key, frame = u.frame}; st.wait_ports[#st.wait_ports + 1] = wait else rest[#rest + 1] = e end end
     if #rest == 0 then return end
     u.ents, u.kind = rest, "road"
   end
   u.id = #st.units + 1
+  if wait then wait.road = u.id end
   u.gives, u.chunk, u.lane, u.stage = st.gives, st.chunk, st.lane_now, st.stage
   u.bom = {}
   for _, e in pairs(u.ents) do
@@ -503,7 +506,9 @@ function E.ghost(s, e, force)
 end
 function E.place(st, u)
   local s = E.surface()
-  for n, q in pairs(u.keep or {}) do st.reserved[n] = (st.reserved[n] or 0) + q end
+  -- (what is laid aside for the freighter has a book of its own: the platform rewrites the other one as long as it is being built)
+  local book = u.own == "ship" and st.aside or st.reserved
+  for n, q in pairs(u.keep or {}) do book[n] = (book[n] or 0) + q end
   if u.mods then
     request_modules(s, u)
     u.placed = game.tick; st.active[#st.active + 1] = u.id
@@ -569,6 +574,8 @@ local function take_down(stand, age, drain, urgent)
   end
   for _, x in ipairs(stand) do if left == 0 and not x.to_be_deconstructed() then x.order_deconstruction(f) end end
 end
+-- Notes down what makes power as it is built (see `generation`).
+function E.stands(st, x) local l = st.powers and st.powers[x.name]; if l then l[#l + 1] = x end end
 function E.track(st, finish)
   local s = E.surface()
   local keep = {}
@@ -590,7 +597,7 @@ function E.track(st, finish)
     for _, e in pairs(u.ents) do
       if not (e.e and e.e.valid) then
         e.e = not blind and s.find_entity(e.n, {e.x, e.y}) or nil
-        if not e.e then
+        if e.e then E.stands(st, e.e) else
           open = open + 1
           st.ghosted[e.n] = (st.ghosted[e.n] or 0) + 1
           if blind then goto next end
@@ -617,7 +624,10 @@ function E.track(st, finish)
       if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 then s.create_entity{name = "tile-ghost", inner_name = u.tile, position = {t[1] + 0.5, t[2] + 0.5}, force = E.force()} end
     end end
     -- (the engineer still has them, or they are lost and must be made again)
-    for _, l in ipairs(u.loads or {}) do if l.q > 0 then open = open + 1; st.ghosted[l.n] = (st.ghosted[l.n] or 0) + l.q end end
+    -- (`free`: parts for pieces that count them already)
+    for _, l in ipairs(u.loads or {}) do if l.q > 0 then open = open + 1; if not l.free then st.ghosted[l.n] = (st.ghosted[l.n] or 0) + l.q end end end
+    for _, l in ipairs(u.takes or {}) do if l.q > 0 then open = open + 1 end end
+    for _, e in ipairs(u.fold or {}) do if s.find_entity(e.n, {e.x, e.y}) then open = open + 1 end end
     if u.mods then
       for _, q in ipairs(u.mods) do
         local m = s.find_entity(q.n, {q.x, q.y})
@@ -631,9 +641,16 @@ function E.track(st, finish)
       st.built[u.kind] = (st.built[u.kind] or 0) + 1
       if u.kind == "port" then st.posts[u.key].active = true end
       finish(st, u)
-    else keep[#keep + 1] = id end
+    else u.open = open; keep[#keep + 1] = id end
   end
   st.active = keep
+end
+-- What is still in line, without the steps that were put off until there is a way to space.
+E.LATER = 1000
+function E.line(st)
+  local n = 0
+  for _, id in ipairs(st.queue) do if (st.units[id].stage or 0) < E.LATER then n = n + 1 end end
+  return n
 end
 -- Poles stop wiring themselves to a neighbour that already carries five wires, so hub poles leave new pieces dark.
 -- Like a blueprint, wire them explicitly: every pole off the main grid is joined to one that is on it.

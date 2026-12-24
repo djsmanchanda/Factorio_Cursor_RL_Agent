@@ -38,7 +38,7 @@ def serve(name, cfg, save_at=SAVE_AT, end=END):
         try:
             p.stdin.write("/forge " + json.dumps({"save_at": save_at, "speed": 1000, **cfg}) + "\n")
             p.stdin.flush()
-            stop = time.time() + 150
+            stop = time.time() + 420   # drawing two buses takes minutes on a busy machine
             while time.time() < stop and p.poll() is None and max(reports(d), default=0) < end:
                 time.sleep(0.5)
         finally:

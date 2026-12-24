@@ -66,7 +66,18 @@ function K.locked(recipe)
   return v
 end
 local state   -- see K.road
-function K.learnt() memo = {}; state = nil end
+function K.learnt() memo = {}; state = nil; storage.age = (storage.age or 0) + 1 end
+-- Can everything in a piece be made, and may all of it work? Asked for every piece in line on every pass, half a million questions in a minute and a half, and
+-- answered anew only when the labs have finished something (or the piece has got other parts: `u.k` is wiped then).
+function K.piece(u)
+  local k, age = u.k, storage.age or 0
+  if k and k[1] == age then return k[2], k[3] end
+  local open, asleep = true, u.gives and K.locked(u.gives) or false
+  for n in pairs(u.bom) do open = open and not K.locked(n) end
+  for _, e in pairs(u.ents) do asleep = asleep or e.recipe and K.locked(e.recipe) or false end
+  u.k = {age, open, asleep}
+  return open, asleep
+end
 -- The tree as plain tables: asking the game for it at every step of every search took nine tenths of the running time. What is done and what a
 -- repeating technology costs changes only when one is finished.
 local tree

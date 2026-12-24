@@ -67,7 +67,10 @@ local function start(c, job)
   if c.recipe ~= job.item then
     -- leftovers go back to the shared chest, which returns them to the network
     -- nothing may vanish: what the chest cannot take is spilled and marked for the robots
-    local req = c.pair.req
+    -- (with an engineer they go where products go. In the chest for parts nobody counts them: a rocket silo lay there for a hundred and seventy thousand ticks,
+    -- while the factory gathered the parts for another one)
+    local req, box = c.pair.req, storage.F.hand and c.pair.prov
+    if box and box.valid then req = box end
     local function back(stack)
       local n = req.insert(stack)
       if n < stack.count then
@@ -303,7 +306,9 @@ function M.plan(st, needs, stock)
     for _, d in ipairs(list) do
       while d.n > 0 and #idle > 0 do
         local k = d.n
-        for ing, amt in pairs(d.r.i) do k = min(k, floor((phys[ing] or 0) / amt)) end
+        -- A rocket silo takes a thousand plates of steel, and all chests together hold hardly more. It is begun with four hundred and gets the rest as it comes:
+        -- waiting for the whole heap kept that and everything after it from the steel for up to two hundred thousand ticks.
+        for ing, amt in pairs(d.r.i) do local have = phys[ing] or 0; k = min(k, amt > 400 and have >= 0.4 * amt and max(1, floor(have / amt)) or floor(have / amt)) end
         if k < 1 then
           for ing, amt in pairs(d.r.i) do if (phys[ing] or 0) < amt then st.why[d.item] = ing end end
           break

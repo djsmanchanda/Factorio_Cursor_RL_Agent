@@ -41,7 +41,7 @@ def launch(a):
     subprocess.run(["rsync", "-a", a.arms, f"{to}{code}/arms.json"], check=True)
     base = "$HOME/forge-lab" if a.host else str(LAB)
     r = sh(a.host, f'systemd-run --user --unit forge-{a.name} --collect -p RuntimeMaxSec={a.deadline} --setenv=FORGE_LAB="{base}" '
-                   f'/usr/bin/env python3 "{base}/code/{a.name}/forge/cohort.py" {a.name} - --work --ticks {a.ticks} --workers {a.workers} --mod {a.mod} --deadline {a.deadline}')
+                   f'/usr/bin/env python3 "{base}/code/{a.name}/forge/cohort.py" {a.name} - --work --ticks {a.ticks} --workers {a.workers} --mode {a.mode} --mod {a.mod} --deadline {a.deadline}')
     if r.returncode:
         sys.exit(r.stderr)
 
@@ -66,11 +66,11 @@ def show(name):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("name"); ap.add_argument("arms", nargs="?"); ap.add_argument("--ticks", type=int, default=600000); ap.add_argument("--host", default="")
-    ap.add_argument("--workers", type=int, default=10); ap.add_argument("--mod", default="belt"); ap.add_argument("--deadline", type=int, default=5400)
+    ap.add_argument("--workers", type=int, default=0, help="games at once (0: what --mode allows)"); ap.add_argument("--mode", choices=("many", "single"), default="many", help="most ticks over all games, or the soonest end of each one"); ap.add_argument("--mod", default="belt"); ap.add_argument("--deadline", type=int, default=5400)
     ap.add_argument("--wait", action="store_true", help="follow a cohort already launched"); ap.add_argument("--work", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.work:
-        work(a.name, a.ticks, a.workers, a.mod, a.deadline)
+        work(a.name, a.ticks, a.workers or forge.workers(a.mode), a.mod, a.deadline)
     else:
         if not a.wait:
             launch(a)

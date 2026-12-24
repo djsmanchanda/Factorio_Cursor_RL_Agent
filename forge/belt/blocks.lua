@@ -33,8 +33,11 @@ end
 -- Single column that grows from its ore end: plates run back beside the ore, so every chunk works as soon as it stands.
 -- Head rows b = -5 .. -1; ore enters at (4, -6), plates leave at (5, -6). `tap` adds the mall's splitter branch and chest.
 B.SMELT_HEAD = 6
-function B.smelter_head(F, tap, item, bar)
+-- `coal`: the ore comes in two tiles further left and turns into the column from there. Alone it keeps both lanes; once coal enters the same turn from the
+-- other side, each of the two gets a lane of its own, and the arms of the furnaces take what they need from either.
+function B.smelter_head(F, tap, item, bar, coal)
   local e = {}
+  if coal then for a = 2, 3 do e[#e + 1] = F:ent("transport-belt", a, -5, E) end end
   for b = -5, -1 do
     e[#e + 1] = F:ent("transport-belt", 4, b, S)
     if not (tap and b == -2) then e[#e + 1] = F:ent("transport-belt", 5, b, N) end
@@ -47,6 +50,11 @@ function B.smelter_head(F, tap, item, bar)
   end
   return e, t
 end
+-- Coal for one column and for those after it: in at (-1, -4), one branch into the turn of the ore, the other one out again at (-1, -2).
+function B.fire_head(F)
+  return {F:ent("splitter", 0, -4, E, 1, 2), F:ent("transport-belt", 1, -4, E), F:ent("transport-belt", 2, -4, N), F:ent("transport-belt", 1, -3, S),
+    F:ent("transport-belt", 1, -2, W), F:ent("transport-belt", 0, -2, W)}
+end
 function B.smelter_pair(F, k)
   local e = {}
   for b = 6 * k, 6 * k + 5 do e[#e + 1] = F:ent("transport-belt", 4, b, S); e[#e + 1] = F:ent("transport-belt", 5, b, N) end
@@ -58,7 +66,8 @@ local function furnace(F, a, b, sa, sb)
   return F:ent("electric-furnace", a, b, N, 3, 3, {alt = {x, y}})
 end
 -- Steel: ore furnace, inserter, steel furnace in line along the same two belts. A chunk is 8 rows and gives 0.25 steel a second.
-function B.steel_chunk(F, k)
+-- (`coal`: the second furnace of a pair never sees the ore belt; an arm that takes nothing but coal feeds its fire)
+function B.steel_chunk(F, k, coal)
   local b, e = 8 * k, {}
   for q = b, b + 7 do e[#e + 1] = F:ent("transport-belt", 4, q, S); e[#e + 1] = F:ent("transport-belt", 5, q, N) end
   for _, a in ipairs{0, 7} do
@@ -67,6 +76,9 @@ function B.steel_chunk(F, k)
   end
   e[#e + 1] = F:ent("inserter", 3, b + 1, E); e[#e + 1] = F:ent("long-handed-inserter", 3, b + 5, W)
   e[#e + 1] = F:ent("long-handed-inserter", 6, b + 1, W); e[#e + 1] = F:ent("inserter", 6, b + 5, E)
+  if coal then
+    e[#e + 1] = F:ent("inserter", 3, b + 4, E, 1, 1, {filter = "coal"}); e[#e + 1] = F:ent("long-handed-inserter", 6, b + 4, W, 1, 1, {filter = "coal"})
+  end
   e[#e + 1] = F:ent("medium-electric-pole", 3, b + 3); e[#e + 1] = F:ent("medium-electric-pole", 6, b + 3)
   e[#e + 1] = F:ent("small-electric-pole", 3, b + 7, nil, 1, 1, {wood = true})
   return e
@@ -91,28 +103,48 @@ B.ROW_H, B.CELL = 9, 4
 local SLOT = {A = {"long-handed-inserter", 1, 2, N, 0}, B = {"inserter", 0, 2, N, 1}, C = {"inserter", 0, 6, S, 7}, D = {"long-handed-inserter", 2, 6, S, 8}}
 B.SLOT_Q = {A = 0, B = 1, C = 7, D = 8, X = 3, Y = 4, Z = 5}
 function B.row_len(n) return 4 * n + 2 end          -- tiles p = 0 .. row_len - 1, the last one kept empty
--- Belts beside cells i0 .. i1; they grow with the row, so a short start needs only short belts.
-function B.row_belts(F, spec, i0, i1)
-  local e, from, last = {}, i0 == 0 and 0 or 4 * i0 + 1, 4 * (i1 + 1)
-  for slot in pairs(spec.belts) do
-    for p = from, last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[slot], E) end
+-- Two parts on one belt, a lane each: `joint` names the slots that share (A with B, D with C). Both supplies still arrive where they would alone, but at
+-- the head of the row they enter the nearer belt from either side, which gives each its own lane, and one short arm takes both. A row has five belts to
+-- a machine otherwise, and belts were four pieces in ten of a whole factory. (Seen in a factory that makes a hundred times as much.)
+local NEAR = {A = "B", B = "B", C = "C", D = "C"}
+local HEAD = {A = {{0, 0, E}, {1, 0, S}}, B = {{0, 1, S}, {0, 2, E}, {1, 2, N}}, C = {{0, 7, N}, {0, 6, E}, {1, 6, S}}, D = {{0, 8, E}, {1, 8, N}}}
+-- `laid`: slots that were there before (labs get their colours one after the other).
+local function lanes(F, e, belts, from, last, joint, laid)
+  local done = {}
+  for slot in pairs(belts) do
+    local near = joint and joint[slot] and NEAR[slot]
+    if near then
+      if from == 0 then for _, h in ipairs(HEAD[slot]) do e[#e + 1] = F:ent("transport-belt", h[1], h[2], h[3]) end end
+      if not done[near] and not (laid and (laid[near] or laid[near == "B" and "A" or "D"])) then
+        done[near] = true
+        for p = math.max(from, 1), last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[near], E) end
+      end
+    else for p = from, last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[slot], E) end end
   end
+end
+-- Belts beside cells i0 .. i1; they grow with the row, so a short start needs only short belts.
+function B.row_belts(F, spec, i0, i1, joint, laid)
+  local e, from, last = {}, i0 == 0 and 0 or 4 * i0 + 1, 4 * (i1 + 1)
+  lanes(F, e, spec.belts, from, last, joint, laid)
   -- an exported product leaves at the far end instead of the bus
   if spec.product then for p = from, last do e[#e + 1] = F:ent("transport-belt", p, 7, spec.export and E or W) end end
   return e
 end
 -- cells i0..i1 (0-based) of the row; `seq` lists the cell type at every index.
-function B.row_cells(F, spec, seq, i0, i1, machine)
+function B.row_cells(F, spec, seq, i0, i1, machine, joint)
   local e = {}
   for i = i0, i1 do
     local c, p = spec.cells[seq[i + 1]], 2 + 4 * i
     e[#e + 1] = F:ent(c.machine or machine, p, 3, N, 3, 3, {recipe = c.recipe})
+    local armed = {}
     for slot in pairs(c.inp or {}) do
-      local s = SLOT[slot]
-      e[#e + 1] = F:ent(s[1], p + s[2], s[3], s[4])
+      local at = joint and joint[slot] and NEAR[slot] or slot
+      local s = SLOT[at]
+      if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(s[1], p + s[2], s[3], s[4]) end
     end
-    if c.out then e[#e + 1] = F:ent("inserter", p, 6, N) end
-    if spec.chest then e[#e + 1] = F:ent("passive-provider-chest", p, 7, nil, 1, 1, {bar = 6, part = spec.chest}) end
+    local box = spec.chest and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {bar = 6, part = spec.chest}) or c.stock and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {part = c.recipe}) or nil
+    if c.out then e[#e + 1] = F:ent("inserter", p, 6, N, 1, 1, c.stock and {stock = {c.recipe, c.stock}, box = box} or nil) end
+    if box then e[#e + 1] = box end
     -- hand over to the neighbours that take this part
     if c.feeds then
       local right, left = seq[i + 2], seq[i]
@@ -122,7 +154,7 @@ function B.row_cells(F, spec, seq, i0, i1, machine)
     -- a lab row keeps the side of its last lab free for packs that come from elsewhere
     e[#e + 1] = F:ent("medium-electric-pole", p + 3, c.machine == "lab" and i == #seq - 1 and 6 or 5)
     e[#e + 1] = F:ent("small-electric-pole", p + 3, 2, nil, 1, 1, {wood = true})
-    if i == 0 then for _, q in ipairs{2, 5} do e[#e + 1] = F:ent("small-electric-pole", 1, q, nil, 1, 1, {wood = true}) end end
+    if i == 0 then for _, q in ipairs{2, 5} do e[#e + 1] = F:ent("small-electric-pole", q == 2 and joint and joint.A and 3 or 1, q, nil, 1, 1, {wood = true}) end end
   end
   return e
 end
@@ -130,14 +162,14 @@ end
 ---------------------------------------------------------------- fluid row
 -- Machines that also need a fluid. q0 product belt (towards the bus), q1 pipe along the row, q2 stubs and long inserters,
 -- q3..5 machines, q7 and q8 the two solid inputs. The pipe is fed from the far end at (row_len, 1).
-function B.fluid_belts(F, spec, n)
+function B.fluid_belts(F, spec, n, joint)
   local e, last = {}, 4 * n
-  for slot in pairs(spec.belts) do for p = 0, last do e[#e + 1] = F:ent("transport-belt", p, B.SLOT_Q[slot], E) end end
+  lanes(F, e, spec.belts, 0, last, joint)
   if spec.product then for p = 0, last do e[#e + 1] = F:ent("transport-belt", p, 0, W) end end
   for p = 2, B.row_len(n) - 1 do e[#e + 1] = F:ent("pipe", p, 1) end
   return e
 end
-function B.fluid_cells(F, spec, i0, i1, machine)
+function B.fluid_cells(F, spec, i0, i1, machine, joint)
   local e = {}
   for i = i0, i1 do
     local p = 2 + 4 * i
@@ -147,7 +179,7 @@ function B.fluid_cells(F, spec, i0, i1, machine)
     if plant then e[#e + 1] = F:ent("pipe", p, 2); e[#e + 1] = F:ent("pipe", p + 2, 2) else e[#e + 1] = F:ent("pipe", p + 1, 2) end
     e[#e + 1] = F:ent("long-handed-inserter", plant and p + 1 or p, 2, S)
     if spec.belts.C then e[#e + 1] = F:ent("inserter", p, 6, S) end
-    if spec.belts.D then e[#e + 1] = F:ent("long-handed-inserter", p + 2, 6, S) end
+    if spec.belts.D and not (joint and joint.D) then e[#e + 1] = F:ent("long-handed-inserter", p + 2, 6, S) end
     e[#e + 1] = F:ent("medium-electric-pole", p + 3, 5)
   end
   return e

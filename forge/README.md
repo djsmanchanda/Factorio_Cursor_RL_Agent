@@ -27,6 +27,28 @@ directory per run and the evolution archives. `--cfg '{"px":18,"py":18}'` overri
 To watch it, load `saves/mod_playground.zip` in a 2.1.28 client with this mod enabled and type `/forge` (or
 `/forge {"band_halves":2}`). Without that command, or a test argument, the mod does nothing.
 
+## How fast, and how many at once
+
+One world is one process with one update thread, whichever factory it runs. Measured on 8 cores / 16 threads
+([forge_threads_20261224.json](../docs/overhaul/evidence/forge_threads_20261224.json)):
+
+| Update threads for one game | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Forge at tick 660,000, ticks a second | 2,457 | 2,398 | 2,387 | 2,252 | 2,004 |
+| A very large base, played by hand | 36 | 45 | 48 | 48 | |
+
+Factorio can share out belts, power and fluid networks, but not the mod's script nor the inserters, and those are most of a Forge tick. So more threads only help
+very large bases. (`max-threads` in the game's settings is about drawing the picture and does nothing without a window.)
+
+`cohort.py --mode` picks how many games run at once:
+
+| Mode | Games at once | Each game | All together |
+|---|---|---|---|
+| `single` | 2 | about 90% of its speed alone | 4,400 ticks a second |
+| `many` (default) | as many as fit into memory (2.5 GB each), 12 at most | half of it | 12,000 to 14,000 |
+
+All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
+
 ## Rules it keeps
 
 - Everything is a blueprint ghost, paid for with real items and built by robots. Nothing is spawned.

@@ -36,28 +36,51 @@ def world(name):
     return path
 
 
-def stage(name, mod_dir, save):
+# Two ways to use a machine (measured on 8 cores / 16 threads, docs/overhaul/evidence/forge_threads_20261224.json):
+#   "many"   the most ticks a second over all games: as many games at once as memory and cores carry
+#   "single" the soonest end of one game: two at a time, so that they hardly slow each other down
+# Either way a Forge world gets ONE update thread. Its time goes into the mod's script and the inserters, which Factorio runs on one thread; a second thread
+# only waits (2 threads -3%, 16 threads -18%). A base of tens of thousands of belts and machines is different: pass threads=4 to 8 there (+33%).
+GAME_GB, KEEP_GB = 2.5, 3   # what a late world needs, and what is left to the rest of the machine
+
+
+def workers(mode="many"):
+    if mode == "single":
+        return 2
+    try:
+        free = next(int(x.split()[1]) for x in open("/proc/meminfo") if x.startswith("MemAvailable")) / 2**20
+    except (OSError, StopIteration):
+        free = 16
+    return max(1, min(int((free - KEEP_GB) / GAME_GB), (os.cpu_count() or 4) * 3 // 4))
+
+
+def env():
+    """Large memory pages for the game's own memory: a world is hundreds of MB read every tick (+13%, same results)."""
+    old = os.environ.get("GLIBC_TUNABLES")
+    return {**os.environ, "GLIBC_TUNABLES": (old + ":" if old else "") + "glibc.malloc.hugetlb=1"}
+
+
+def stage(name, mod_dir, save, threads=1):
     d = LAB / "runs" / name
     if d.exists():
         shutil.rmtree(d)
     (d / "mods").mkdir(parents=True)
     shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
     (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS]}))
-    # One update thread per world: the default of one per core spends more time waking threads than simulating.
     (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n"
-                                  "max-threads=1\nupdate-runner-threads-count=1\n")
+                                  f"update-runner-threads-count={threads}\n")
     shutil.copy(save, d / "start.zip")
     return d
 
 
-def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600):
-    d = stage(name, mod_dir, world(cfg["map"]) if cfg.get("map") else save)
+def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600, threads=1):
+    d = stage(name, mod_dir, world(cfg["map"]) if cfg.get("map") else save, threads)
     t = time.time()
     cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
            "--test-save", str(d / "start.zip"), "--test-ticks", str(cfg.get("max_ticks", 400000) + 10), "--test-arg", json.dumps(cfg)]
     with open(d / "stdout.txt", "w") as out:
         try:
-            code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=timeout, cwd=d).returncode
+            code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=timeout, cwd=d, env=env()).returncode
         except subprocess.TimeoutExpired:
             code = "timeout"
     log = (d / "stdout.txt").read_text()
@@ -92,9 +115,9 @@ def milestones(r):
     return {x["name"]: x["tick"] for x in r["rows"] if x["event"] == "milestone"}
 
 
-def sweep(jobs, workers=10, **kw):
-    """jobs: {name: cfg}. Runs them in parallel processes; yields results as they finish."""
-    with cf.ThreadPoolExecutor(workers) as ex:
+def sweep(jobs, at_once=None, mode="many", **kw):
+    """jobs: {name: cfg}. Runs them in parallel processes, `at_once` or as many as `mode` allows; yields results as they finish."""
+    with cf.ThreadPoolExecutor(at_once or workers(mode)) as ex:
         futs = [ex.submit(run, n, c, **kw) for n, c in jobs.items()]
         for f in cf.as_completed(futs):
             yield f.result()

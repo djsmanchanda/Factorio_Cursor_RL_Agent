@@ -4,7 +4,7 @@ local E = require("engine")
 local frame = require("frame")
 local K = require("tech")
 local M = {}
-local floor, abs, max, min = math.floor, math.abs, math.max, math.min
+local floor, ceil, abs, max, min, huge = math.floor, math.ceil, math.abs, math.max, math.min, math.huge
 
 ---------------------------------------------------------------- robots
 -- A hangar is a requester chest and an inserter beside a roboport: robots bring new robots, the inserter puts them to work.
@@ -56,24 +56,69 @@ function M.first(st, promote)
     for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].waited then open = open + 1 end end end
     if open >= 2 then return end
     local s, far = E.surface(), {}
-    local function seen(x, y) if not s.find_logistic_network_by_position({x, y}, E.force()) then far[#far + 1] = {x, y} end end
+    -- (a building camp has a network of its own that sees no chest of the mall)
+    local function net(x, y) local n = s.find_logistic_network_by_position({x, y}, E.force()); return n and n.network_id end
+    local home = net(st.ports[1].x, st.ports[1].y)
+    local function seen(x, y) if net(x, y) ~= home then far[#far + 1] = {x, y} end end
     for _, q in ipairs(st.part_chest) do if q[2].valid then seen(q[3], q[4]) end end
     for _, c in pairs(st.tap_chest) do if c.valid then seen(c.position.x, c.position.y) end end
-    local function goal(x, y) local m; for _, f in ipairs(far) do local d = max(abs(f[1] - x), abs(f[2] - y)); if not m or d < m then m = d end end return m end
-    local best, bd
-    for i, w in ipairs(st.wait_ports) do for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then
-      local d = max(abs(q.x - w.e.x), abs(q.y - w.e.y))
-      if d <= 49 then
-        local g = goal(w.e.x, w.e.y)
-        local v = g and g - (goal(q.x, q.y) or 0) < -10 and g or 1000 + d
-        if not bd or v < bd then best, bd = i, v end
+    -- (robots load the rockets)
+    local site = st.D2 and st.D2.silo and st.D2.silo.ents[1]
+    if site then local n = #far; seen(site.x, site.y); if far[n + 1] then far[n + 1].first = not K.locked("rocket-silo") end end
+    -- the shortest chain of ports from those that stand to one of these places, by breadth. (Going straight for the nearest place, whatever came closer to
+    -- it, got stuck behind the first detour: two silos of six stood finished for hundreds of thousands of ticks, and no robot could reach them.)
+    local wait, hops, via, list = {}, {}, {}, {}
+    for i, w in ipairs(st.wait_ports) do wait[w.key] = i end
+    for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then list[#list + 1] = q; hops[q.k] = 0 end end
+    local i = 1
+    while list[i] do
+      local q = list[i]
+      for _, p in ipairs(st.ports) do if not hops[p.k] and max(abs(p.x - q.x), abs(p.y - q.y)) <= 49 then
+        hops[p.k] = hops[q.k] + 1; via[p.k] = via[q.k] or wait[p.k]; list[#list + 1] = p
+      end end
+      i = i + 1
+    end
+    -- The chain drawn with the second bus may run all round it. When the rocket needs its robots a straight one is worth its few ports.
+    if site and not st.port_way and far[#far] and far[#far].first then
+      st.port_way = true
+      local function near(p) return max(abs(p.x - site.x), abs(p.y - site.y)) end
+      local n, up, d = huge, {off = 0}, huge
+      for _, p in ipairs(st.ports) do
+        if hops[p.k] and near(p) <= 24 then n = min(n, hops[p.k]) end
+        if hops[p.k] == 0 then up[#up + 1] = p; d = min(d, near(p)) end
       end
+      if n > 1 + ceil(max(0, d - 22) / 46) then
+        T.survey(s)
+        local all, m = st.ports, #up
+        up.off = #all - m
+        st.ports = up
+        E.cover(st, site.x, site.y, 22)
+        up.off, st.ports = nil, all
+        for i = m + 1, #up do all[#all + 1] = up[i] end
+        E.log{event = "robots", name = "chain", want = #up - m, instead = n < huge and n or nil}
+        return
+      end
+    end
+    local best, bd
+    for _, f in ipairs(far) do for _, p in ipairs(st.ports) do if via[p.k] and max(abs(p.x - f[1]), abs(p.y - f[2])) <= 24 then
+      local d = hops[p.k] - (f.first and 100 or 0)
+      if not bd or d < bd then best, bd = via[p.k], d end
     end end end
-    if best then
+    -- everything within reach: the nearest to those that stand
+    if not best then for i, w in ipairs(st.wait_ports) do for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then
+      local d = max(abs(q.x - w.e.x), abs(q.y - w.e.y))
+      if d <= 49 and (not bd or 1000 + d < bd) then best, bd = i, 1000 + d end
+    end end end end
+    -- (the others take red circuits and steel from the silo: they have time)
+    local n = 0
+    for _, p in pairs(st.posts) do if p.active then n = n + 1 end end
+    if best and (bd < 1000 or n < 4 or (st.front or E.LATER) >= E.LATER) then
       local w = table.remove(st.wait_ports, best)
       st.port_t = game.tick
       local u = E.add(st, {kind = "port", key = w.key, ents = {w.e}, waited = true})
-      if bd < 1000 then promote(st, {u.id}) end
+      local pole = w.road and not st.units[w.road].done and w.road or nil
+      if pole then u.deps = u.deps or {}; u.deps[pole] = true end
+      if bd < 1000 then promote(st, {pole or u.id, pole and u.id or nil}) end
     end
   end
 end
@@ -99,6 +144,8 @@ function M.robots(st, net, promote)
     E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
     return
   end
+  -- (every frame takes an engine, and the silo waits for two hundred of them)
+  if st.hand and not (st.silo and st.silo.valid) and not K.locked("rocket-silo") then return end
   for _, n in ipairs{"construction-robot", "logistic-robot"} do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
     if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < c.most then
