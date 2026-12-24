@@ -213,6 +213,21 @@ function X.fit(st, magazines, share)
   if n < (share or 1) * all then return false end
   return fuel(st) >= 7000 and holds(st, Ship.AMMO) >= (magazines or X.OUT)
 end
+-- A full hold stops the ship for good: ice finds no room on its way to the tanks and magazines none on theirs, while seventeen hundred plates wait to be made into
+-- them. Four stacks of plates go back down then. (One lay in orbit like that for ever, with its engineer in it: it had been finished before it had any magazines.)
+local function ease(st)
+  local s, h, at = st.ship, hub(st), where(st)
+  if not h or not at or game.tick - (s.eased or 0) < 1800 then return end
+  local inv = h.get_inventory(HUB)
+  if inv.count_empty_stacks() > 0 or inv.get_item_count("iron-plate") < 200 or fuel(st) >= 7000 and holds(st, Ship.AMMO) >= X.OUT then return end
+  local pod = h.create_cargo_pod()
+  if not pod then return end
+  s.eased = game.tick
+  local n = inv.remove{name = "iron-plate", count = 400}
+  pod.get_inventory(defines.inventory.cargo_unit).insert{name = "iron-plate", count = n}
+  pod.cargo_pod_destination = {type = defines.cargo_destination.surface, surface = at}
+  E.log{event = "ship", step = "eased", plates = n}
+end
 -- The way home from a colony. In some orbits the guns use more than the machines make: once the magazines no longer grow in number, waiting makes it worse.
 local function homeward(st)
   local s, n = st.ship, holds(st, Ship.AMMO)
@@ -752,6 +767,7 @@ function X.tick(st)
   if st.hand and not st.hand.away then st.silo.use_transitional_requests = pending(st) == 0 and not (st.ship and st.ship.mix) end
   if st.ship and st.ship.p and not st.ship.p.valid then E.log{event = "ship", step = "lost"}; st.ship = nil; return end
   if not st.ship or st.ship.step ~= "ready" then ship(st); return end
+  if game.tick % 600 < 60 then ease(st) end
   -- what asteroids have knocked off is marked at once; the platform puts it back from what it carries
   if game.tick % 300 < 60 and hub(st) and S.tend(st.ship.p, st.ship.ents) > 0 then
     local n = S.lay(st.ship.p, st.ship.ents, st.ship.tiles)

@@ -2516,3 +2516,12 @@ allowed whenever a colony is drawn, and the first search is nearly exact. Calcit
 instead of 97; rich-1 calcite 72 for 104, rich-4 stone 52 for 90. A belt round lava stays long: nothing passes below lava. Nauvis layouts are unchanged.
 Evidence: planet tests (4, both colonies make their packs), space, deck, plan, search tests and the fast gate (940) passed; not yet played in a full game.
 Lifecycle: colonies drawn from now on.
+
+## 2026-12-25 01:50 IST — Forge belt factory: the silo's parts first, a full freighter, the first boiler
+The rocket silo in the mall now gets its parts before anything else: one had waited a hundred thousand ticks for 25 pipes with a hundred in the chests. With
+that alone, continued from tick 800,000, the silo stands sooner on all five maps: 945/1,002/928/1,071/1,222 thousand instead of 972/1,022/1,002/1,193/1,245.
+Repairs a fault of 30cb572e: the freighter without poles is finished sooner, was loaded before it had magazines, and with a full hold neither ice nor magazines
+found room, so in the planets bench it never left. A full ship in want of either now sends 400 iron plates down. The first boiler is no longer passed over when
+the engineer carries fewer than twenty pieces of coal (the check used a field nobody set); blue science from scratch is unchanged by it (495,000 against 498,000
+on average over five maps).
+Evidence: all Forge tests (26, among them save and reload 4 and planets 4) and the fast gate (940) passed. Lifecycle: new Forge worlds only.
