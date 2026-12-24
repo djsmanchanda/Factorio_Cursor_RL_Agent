@@ -294,10 +294,13 @@ local function plan(col)
   local lost, making
   -- by hand, down to what has to be gathered for it
   local rec = Hand.recipes(col)
+  local batch = {}
   local function made_here(n, q, depth)
     craft[#craft + 1] = {item = n, n = q}
     local r = rec[n]
     if not r or depth > 4 then return end
+    -- (what takes something that rots is looked at below, all of it together)
+    if P.FRESH then for ing in pairs(r.i) do if P.FRESH[ing] then batch[n] = (batch[n] or 0) + q; return end end end
     for ing, amt in pairs(r.i) do
       local all = amt * ceil(q / r.y)
       local miss = all - (left[ing] or 0)
@@ -333,6 +336,26 @@ local function plan(col)
       E.place(col, u)
       for n, q in pairs(u.bom) do left[n] = left[n] - q end
     else keep[#keep + 1] = id end
+  end
+  -- What rots within minutes is fetched last: once everything else that goes with it lies ready for all of them.
+  local function at_hand(n, q, depth)
+    if (have[n] or 0) >= q then return true end
+    local r = made(col, n) and depth < 4 and rec[n]
+    if not r then return false end
+    for ing, amt in pairs(r.i) do if not at_hand(ing, amt * ceil((q - (have[n] or 0)) / r.y), depth + 1) then return false end end
+    return true
+  end
+  for n, q in pairs(batch) do
+    local r, all = rec[n], true
+    local k = ceil(q / r.y)
+    for ing, amt in pairs(r.i) do if not P.FRESH[ing] and not at_hand(ing, amt * k, 1) then
+      all = false
+      if P.DIG[ing] then wish[ing] = (wish[ing] or 0) + amt * k elseif made(col, ing) then made_here(ing, amt * k - (have[ing] or 0), 1) end
+    end end
+    if all then for ing, amt in pairs(r.i) do
+      if P.FRESH[ing] then wish[ing] = (wish[ing] or 0) + amt * k
+      elseif (have[ing] or 0) < amt * k then made_here(ing, amt * k - (have[ing] or 0), 1) end
+    end end
   end
   col.queue, col.wish, col.by_hand = keep, wish, craft
   col.idle = #keep == 0 and #col.active == 0 or nil   -- nothing left to do: pockets go back into the chests

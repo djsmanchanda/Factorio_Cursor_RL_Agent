@@ -148,6 +148,13 @@ end
 function M.refresh(st)
   local tick = game.tick
   st.pending, st.wip, st.rate = {}, {}, {}
+  -- what the engineer keeps filled (workshop.lua), while there is something in it
+  st.bench = {}
+  for _, b in ipairs(st.benches or {}) do
+    local runs = b.on ~= nil
+    for _, f in ipairs(b.fill) do local x = f.ent.e; runs = runs and x and x.valid and x.get_item_count(f.item) >= 5 end
+    if runs then for n, r in pairs(b.give) do st.rate[n], st.bench[n] = (st.rate[n] or 0) + r, true end end
+  end
   if st.hand and M.by_hand then M.by_hand(st, st.wip) end
   st.pass = (st.pass or 0) + 1
   local patience = st.cfg.stuck_ticks * lag()
@@ -274,7 +281,7 @@ function M.plan(st, needs, stock)
     local r = rec[item]
     -- a dedicated line covers this unless the need outruns 20 s of its output
     if st.rate[item] then
-      local left = allowance[item] or st.rate[item] * 20 + 5
+      local left = allowance[item] or st.rate[item] * (st.bench[item] and 90 or 20) + 5
       local own = min(left, q)
       allowance[item] = left - own
       short[item] = (short[item] or 0) + own

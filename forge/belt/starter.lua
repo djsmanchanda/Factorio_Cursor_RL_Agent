@@ -39,7 +39,7 @@ function S.cell(st, ore, electric)
   if not best then E.log{event = "no_cell", ore = ore}; return end
   E.claim(st, best.e)
   best.e[1].pit = ore == "coal" or nil
-  E.add(st, {kind = "cell", ents = best.e})
+  E.add(st, {kind = "cell", ents = best.e, yields = PRODUCT[ore] or ore})
   local gone = {item = metal or (ore == "stone" and "stone-brick" or "coal")}
   for i, e in ipairs(best.e) do gone[i] = e end
   st.boots[#st.boots + 1] = gone
@@ -70,7 +70,7 @@ function S.power_cell(st, ore)
   E.claim(st, best.e)
   E.join(st, best.e, true)
   best.e[1].pit = ore == "coal" or nil
-  E.add(st, {kind = "cell", ents = best.e})
+  E.add(st, {kind = "cell", ents = best.e, yields = PRODUCT[ore] or ore})
   local gone = {item = ore == "stone" and "stone-brick" or "coal"}
   for i, e in ipairs(best.e) do gone[i] = e end
   st.boots[#st.boots + 1] = gone

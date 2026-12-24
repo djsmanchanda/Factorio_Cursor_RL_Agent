@@ -676,6 +676,12 @@ function find_strip(st, ore, n, tx, ty, tag, reach)
     local x, y, w, h = G:rect(-3, 7 * r.m, 7, 7)
     E.claim_rect(st, x, y, w, h)
   end
+  -- The far end of a strip opens last. Until then the first drills of a new game may stand there: without coal of its own a start by hand digs
+  -- every piece from the ground.
+  if ore == "coal" and not (tag and tag:find("^late")) then
+    st.tag = "late coal"
+    for i = 1, min(2, #best.run - 1) do E.claim_rect(st, G:rect(-3, 7 * best.run[i].m, 7, 7)) end
+  end
   best.shut = {}
   for i, k in ipairs(best.gate) do if not st.occ[k] then st.occ[k] = true; best.shut[i] = k end end
   return best
@@ -1884,5 +1890,5 @@ function D.campus(st)
   return st.D2
 end
 -- The same tools for the ground of other planets.
-D.find_strip, D.find_block, D.run_belt, D.unshut, D.shore, D.relay, D.jack_starts, D.span, D.PIPE_SPAN, D.sip = find_strip, find_block, run_belt, unshut, shore, relay, jack_starts, span, PIPE_SPAN, sip
+D.find_strip, D.find_block, D.run_belt, D.unshut, D.shore, D.relay, D.jack_starts, D.span, D.PIPE_SPAN, D.sip, D.water = find_strip, find_block, run_belt, unshut, shore, relay, jack_starts, span, PIPE_SPAN, sip, water
 return D

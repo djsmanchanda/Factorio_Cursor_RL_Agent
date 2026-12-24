@@ -147,14 +147,16 @@ function E.span(st, x, y, r)
     end
   end
 end
+-- While only wooden poles can be made (`st.pole`) nothing may hang from a better one.
+local function firm_node(st, g) return not st.pole or not g.e or g.e.n == st.pole end
 -- Poles joining a new pole to the planned grid. Returns the extra entities, already claimed.
 function E.wire(st, x, y, r)
   local best
-  for _, g in ipairs(st.grid) do
+  for _, g in ipairs(st.grid) do if firm_node(st, g) then
     local d = ((g.x - x) ^ 2 + (g.y - y) ^ 2) ^ 0.5
     local v = d - min(g.r, r) + (g.road and 0 or 6)
     if not best or v < best.v then best = {v = v, g = g, d = d} end
-  end
+  end end
   local out = {}
   if not best then return out end
   out.dep = best.g.e
@@ -193,7 +195,7 @@ function E.wire(st, x, y, r)
   -- walled in on this side: from other poles nearby, and with more patience
   if not last then
     local list = {}
-    for _, g in ipairs(st.grid) do if g ~= c then list[#list + 1] = {((g.x - x) ^ 2 + (g.y - y) ^ 2) ^ 0.5, g} end end
+    for _, g in ipairs(st.grid) do if g ~= c and firm_node(st, g) then list[#list + 1] = {((g.x - x) ^ 2 + (g.y - y) ^ 2) ^ 0.5, g} end end
     table.sort(list, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[2].x * 4096 + p[2].y < q[2].x * 4096 + q[2].y end)
     local tried = {c}
     for _, l in ipairs(list) do
@@ -222,10 +224,10 @@ function E.join(st, ents, temp, road)
   for _, e in ipairs(ents) do
     local r = WIRE[e.n]
     if r then
-      for _, g in ipairs(st.grid) do
+      for _, g in ipairs(st.grid) do if firm_node(st, g) then
         local v = ((g.x - e.x) ^ 2 + (g.y - e.y) ^ 2) ^ 0.5 - min(g.r, r) + (g.road and 0 or 6)
         if not best or v < best.v then best = {v = v, e = e, r = r} end
-      end
+      end end
     end
   end
   local n0 = #st.grid
@@ -244,6 +246,8 @@ end
 -- Roboports in a line towards (x, y) until it lies within `reach` of one. 55 tiles for building, 23 for chests.
 function E.cover(st, x, y, reach)
   if st.no_ports then return "p0" end
+  -- roboports are for later and hang from better poles
+  if st.pole then local was = st.pole; st.pole = nil; local k = E.cover(st, x, y, reach); st.pole = was; return k end
   for _ = 1, 24 do
     local best
     for _, q in ipairs(st.ports) do
@@ -382,6 +386,16 @@ end
 -- `size` caps a piece. Every piece carries the block's tag.
 function E.emit(st, kind, ents, opt)
   opt = opt or {}
+  -- on wooden poles: the same places, and a few more (`wood`) where the shorter reach leaves a gap
+  local list = {}
+  for _, e in ipairs(ents) do
+    if e.wood == nil or st.pole then
+      if st.pole and (e.n == "medium-electric-pole" or e.n == "big-electric-pole") then e.x, e.y, e.n = floor(e.x) + 0.5, floor(e.y) + 0.5, st.pole end
+      list[#list + 1] = e
+    end
+  end
+  for i = #ents, 1, -1 do ents[i] = nil end
+  for i, e in ipairs(list) do ents[i] = e end
   E.claim(st, ents)
   if not opt.nowire then E.join(st, ents) end
   local part, key, last = {}, nil, nil

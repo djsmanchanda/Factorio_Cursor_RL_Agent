@@ -17,6 +17,12 @@ for _, l in pairs(M.FAMILY) do for i, n in ipairs(l) do RANK[n] = i end end
 -- Knowing how is not enough: a better furnace takes steel or advanced circuits by the hundred, a logistic chest only helps robots.
 local function can(st, n)
   if K.locked(n) then return false end
+  -- (in a new game steel is the scarcest thing of all: poles, pumpjacks, refineries and robots wait for it. Furnaces get what is left over)
+  if n == "steel-furnace" and st.hand then
+    local s = st.stock_seen and st.stock_seen["steel-plate"] or 0
+    st.steely = s > (st.steely and 200 or 600)
+    return st.steely and st.robots_up and st.tapped["stone-brick"] ~= nil or false
+  end
   if n == "steel-furnace" then return st.tapped["steel-plate"] ~= nil and st.tapped["stone-brick"] ~= nil end
   if n == "electric-furnace" then return st.tapped["advanced-circuit"] ~= nil end
   if n == "passive-provider-chest" or n == "requester-chest" then return st.robots_up or false end
@@ -77,15 +83,34 @@ function M.upgrade(st)
   for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "up-tier" then open = open + 1; busy[u.tag] = true end end end
   if open >= 3 then return end
   local list, what = {}, nil
-  for _, want in ipairs(ORDER) do
+  -- the first robots can only take from chests they see: those of the mall and the taps come before everything else
+  if st.hand and st.robots_up and not st.crew_up and not busy["passive-provider-chest"] and M.best(st, "passive-provider-chest") == "passive-provider-chest" then
+    what = "passive-provider-chest"
+    for _, u in ipairs(st.units) do if u.done and (u.kind == "mall" or u.kind == "tap" or u.kind == "belt" or u.kind == "inserter") and not u.swap and #list < 8 then for _, e in pairs(u.ents) do
+      if e.want == what and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
+    end end end
+  end
+  -- A stone furnace in a steel line is half as quick as the line is drawn for. A steel one is paid back in three minutes, and all that is built after it
+  -- waits for steel: those go first. Electric ones come once there is steel to spare; they make nothing quicker than steel ones do.
+  local plenty, steel = true, st.stock_seen and st.stock_seen["steel-plate"] or 0
+  if st.hand then
+    plenty = steel >= 300
+    if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and steel >= 12 and (st.stock_seen["stone-brick"] or 0) >= 40 then
+      what = "steel-furnace"
+      for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind:find("steel") and #list < 4 then for _, e in pairs(u.ents) do
+        if e.n == "stone-furnace" and e.want and not e.fixed and not e.up and not e.dead and #list < 4 then list[#list + 1] = e end
+      end end end
+    end
+  end
+  if #list == 0 then for _, want in ipairs(ORDER) do
     what = M.best(st, want)
-    if #list == 0 and not busy[what] then for _, u in ipairs(st.units) do
+    if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, u in ipairs(st.units) do
       if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < 8 then for _, e in pairs(u.ents) do
         if e.want == want and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
       end end
     end end
     if #list > 0 then break end
-  end
+  end end
   if #list == 0 then return end
   local part, over = {}, false
   for _, e in ipairs(list) do
@@ -100,6 +125,6 @@ function M.upgrade(st)
   end
   local u = E.add(st, {kind = "up-tier", ents = part, swap = not over or nil, tag = what})
   table.remove(st.queue)
-  table.insert(st.queue, math.min(4, #st.queue + 1), u.id)
+  table.insert(st.queue, what == "steel-furnace" and 1 or math.min(4, #st.queue + 1), u.id)
 end
 return M

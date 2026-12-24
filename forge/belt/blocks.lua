@@ -68,6 +68,7 @@ function B.steel_chunk(F, k)
   e[#e + 1] = F:ent("inserter", 3, b + 1, E); e[#e + 1] = F:ent("long-handed-inserter", 3, b + 5, W)
   e[#e + 1] = F:ent("long-handed-inserter", 6, b + 1, W); e[#e + 1] = F:ent("inserter", 6, b + 5, E)
   e[#e + 1] = F:ent("medium-electric-pole", 3, b + 3); e[#e + 1] = F:ent("medium-electric-pole", 6, b + 3)
+  e[#e + 1] = F:ent("small-electric-pole", 3, b + 7, nil, 1, 1, {wood = true})
   return e
 end
 function B.smelter_chunk(F, k)
@@ -120,6 +121,8 @@ function B.row_cells(F, spec, seq, i0, i1, machine)
     end
     -- a lab row keeps the side of its last lab free for packs that come from elsewhere
     e[#e + 1] = F:ent("medium-electric-pole", p + 3, c.machine == "lab" and i == #seq - 1 and 6 or 5)
+    e[#e + 1] = F:ent("small-electric-pole", p + 3, 2, nil, 1, 1, {wood = true})
+    if i == 0 then for _, q in ipairs{2, 5} do e[#e + 1] = F:ent("small-electric-pole", 1, q, nil, 1, 1, {wood = true}) end end
   end
   return e
 end
@@ -208,6 +211,12 @@ function B.silo(F)
   e[2] = F:ent("long-handed-inserter", 6, 2, N); e[3] = F:ent("inserter", 8, 2, N); e[4] = F:ent("inserter", 6, 12, S)
   e[5] = F:ent("medium-electric-pole", 7, 2); e[6] = F:ent("medium-electric-pole", 7, 12); e[7] = F:ent("medium-electric-pole", 3, 6)
   return belts, e
+end
+-- Two chests on its free side and an arm each, for mixed loads; the pole between them reaches both. (An arm with filters and nothing on them takes nothing.)
+function B.silo_docks(F)
+  local list = {}
+  for i, q in ipairs{4, 8} do list[i] = {F:ent("fast-inserter", 3, q, W, 1, 1, {filter = {}}), F:ent("requester-chest", 2, q)} end
+  return list
 end
 
 ---------------------------------------------------------------- landing pad
@@ -298,7 +307,8 @@ B.STEAM_TOP, B.STEAM_H = -13, 27
 function B.steam_head(F)
   return {F:ent("pipe", -1, -2), F:ent("pipe-to-ground", -1, -1, N), F:ent("pipe-to-ground", -1, 1, S), F:ent("pipe", -1, 2), F:ent("transport-belt", -1, 0, E),
     F:ent("medium-electric-pole", -1, -4), F:ent("medium-electric-pole", -1, 4),
-    F:ent("medium-electric-pole", -1, -9), F:ent("medium-electric-pole", -1, 9)}
+    F:ent("medium-electric-pole", -1, -9), F:ent("medium-electric-pole", -1, 9),
+    F:ent("small-electric-pole", -1, -3, nil, 1, 1, {wood = true}), F:ent("small-electric-pole", -1, 3, nil, 1, 1, {wood = true})}
 end
 function B.steam_module(F, m)
   local e = {}
@@ -311,6 +321,7 @@ function B.steam_module(F, m)
     e[#e + 1] = F:ent("steam-engine", a, 4, N, 3, 5); e[#e + 1] = F:ent("steam-engine", a, 9, N, 3, 5)
   end
   for _, b in ipairs{-8, -1, 8} do e[#e + 1] = F:ent("medium-electric-pole", 7 * m + 6, b) end
+  e[#e + 1] = F:ent("small-electric-pole", 7 * m + 6, 1, nil, 1, 1, {wood = true})
   return e
 end
 

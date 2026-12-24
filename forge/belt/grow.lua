@@ -12,7 +12,7 @@ local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] =
 local BETTER = {["assembling-machine-2"] = "assembling-machine-3"}
 local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling-machine-1"] = true, ["electric-mining-drill"] = true, ["electric-furnace"] = true, ["assembling-machine-2"] = true, ["assembling-machine-3"] = true,
   ["chemical-plant"] = true, ["oil-refinery"] = true, lab = true, pumpjack = true}
-local SKIP = {cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
+local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
 
 -- Everything that stands, by area. In a mixed row every recipe is an area of its own: helpers that rest would hide the machine
 -- that never does. Belts and inserters are kept with the row. Areas keep their own records, because a swap changes a piece's name.

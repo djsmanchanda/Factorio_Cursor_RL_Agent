@@ -90,12 +90,22 @@ end
 -- Hands load a rocket with whatever mix it lifts. A silo by itself takes one kind of thing at a time: an order of fourteen small things costs fourteen
 -- rockets. Two chests beside it collect a mix, and an arm each hands it over: robots fill the next load while the rocket for it is being built.
 local function docks(st)
+  local d = st.D2 and st.D2.silo
+  if d then
+    local list = {}
+    for i, e in ipairs(B.silo_docks(d.F)) do
+      E.cover(st, e[2].x, e[2].y, 23)
+      E.emit(st, "dock", e, {nowire = true})
+      list[i] = {arm = e[1], chest = e[2]}
+    end
+    return list
+  end
+  -- (on a bench the silo stands anywhere)
   if not T.ready() then T.survey(E.surface()) end
   local cx, cy, s, list = floor(st.silo.position.x), floor(st.silo.position.y), E.surface(), {}
   for q = 1, 4 do for i = -4, 4 do if #list < 2 then
     local dx, dy = R.DX[q], R.DY[q]
     local x, y = cx + 5 * dx + i * abs(dy), cy + 5 * dy + i * abs(dx)
-    -- (an arm with filters and nothing on them takes nothing)
     local e = {{n = "fast-inserter", x = x + 0.5, y = y + 0.5, d = R.DIR[q], filter = {}}, {n = "requester-chest", x = x + dx + 0.5, y = y + dy + 0.5}}
     if T.clear(x, y, 1, 1) and T.clear(x + dx, y + dy, 1, 1) and E.free(st, e) and s.can_place_entity{name = "requester-chest", position = {x + 0.5, y + 0.5}} and s.can_place_entity{name = "requester-chest", position = {x + dx + 0.5, y + dy + 0.5}} then
       E.claim(st, e)
@@ -584,7 +594,21 @@ local function line(st)
     local late = waited > (not s.rush and 150000 or most and 36000 or 72000)
     local aloft = s.shot and game.tick - s.shot < 2400   -- a rocket is still on its way up
     if not s.crammed and not (late and fit) and (broken or not full or not fit) then
-      if s.asked then return end
+      if s.asked then
+        -- An order says how few are enough, counted when it was written, and the silo waits at the first one it cannot fill. When nothing has come for a
+        -- while it is written anew for what is left, with what lies ready at home in front.
+        local left, ready = 0, {}
+        for n, q in pairs(s.all) do
+          local d = q - holds(st, n)
+          if d > 0 then left = left + d; if (st.stock_seen[n] or 0) >= min(d, LIFT / prototypes.item[n].weight) then ready[n] = true end end
+        end
+        if left ~= s.left then s.left, s.left_t = left, game.tick
+        elseif game.tick - s.left_t > 6000 and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+          s.left_t = game.tick
+          orders(st, s, s.all, at, nil, ready)
+        end
+        return
+      end
       -- one rocket or three that the silo orders by itself, then the mixed ones
       local parts = {}
       for n in pairs(PART) do if (s.all[n] or 0) > holds(st, n) then parts[n] = s.all[n] end end
