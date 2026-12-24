@@ -34,9 +34,7 @@ function S.plan(panels)
     e[#e + 1] = F:ent("crusher", -4, -7, EA, 3, 2, {recipe = q.recipe})
     e[#e + 1] = F:ent("inserter", -4, -5, N, 1, 1, {gate = q.gives, keep = q.keep})
     e[#e + 1] = F:ent("inserter", -2, -5, SO, 1, 1, {filter = q.chunk})
-    e[#e + 1] = F:ent("medium-electric-pole", -3, -5)
     e[#e + 1] = F:ent("inserter", -3, -8, N)
-    e[#e + 1] = F:ent("medium-electric-pole", -4, -8)
     e[#e + 1] = F:ent("asteroid-collector", -4, -11, N, 3, 3, {chunk = q.chunk})
   end
   for _, q in ipairs(PLACES) do
@@ -45,16 +43,13 @@ function S.plan(panels)
     e[#e + 1] = F:ent(q.n, 1, -8, N, 3, 3, {recipe = q.recipe})
     e[#e + 1] = F:ent("inserter", 1, -5, SO, 1, 1, q.recipe and {} or {filter = "iron-ore"})
     e[#e + 1] = F:ent("inserter", 3, -5, N, 1, 1, {gate = q.gives, keep = q.keep})
-    e[#e + 1] = F:ent("medium-electric-pole", 2, -5)
   end
-  -- power: four panels a row with a pole column in the middle
+  -- power: four panels a row (no poles: a platform is one electric network from end to end)
   local F = frame(nil, 0, 0, 0)
-  pave(F, -7, 4, 14, 1); pave(F, -7, 5, 13, 3 * panels)
+  pave(F, -6, 5, 12, 3 * panels)
   for r = 0, panels - 1 do
-    for _, a in ipairs{-7, -4, 0, 3} do e[#e + 1] = F:ent("solar-panel", a, 5 + 3 * r, N, 3, 3) end
-    e[#e + 1] = F:ent("medium-electric-pole", -1, 6 + 3 * r)
+    for _, a in ipairs{-6, -3, 0, 3} do e[#e + 1] = F:ent("solar-panel", a, 5 + 3 * r, N, 3, 3) end
   end
-  e[#e + 1] = F:ent("medium-electric-pole", -5, 4); e[#e + 1] = F:ent("medium-electric-pole", 4, 4)
   return e, tiles
 end
 
@@ -147,20 +142,6 @@ function S.tend(p, ents)
   return open
 end
 
--- Poles built one by one in orbit may end up on separate wires. Joins them all; returns how many wires that took.
-function S.wire(p)
-  local copper, n = defines.wire_connector_id.pole_copper, 0
-  local poles = p.surface.find_entities_filtered{type = "electric-pole"}
-  for _ = 1, 40 do
-    local done = true
-    for _, a in ipairs(poles) do for _, b in ipairs(poles) do if a.electric_network_id ~= b.electric_network_id then
-      local x, y = a.get_wire_connector(copper, true), b.get_wire_connector(copper, true)
-      if x.can_wire_reach(y) and x.connect_to(y) then n = n + 1; done = false end
-    end end end
-    if done then break end
-  end
-  return n
-end
 ---------------------------------------------------------------- on the ground
 -- Everything one platform is made of.
 local function cargo(st)
@@ -293,8 +274,6 @@ function S.tick(st)
       if game.tick - o.t > 7200 and q > have then st.orbit_lack = st.orbit_lack or {}; st.orbit_lack[n] = q - have end
     end
     if open == 0 and not next(want) then
-      local n = S.wire(o.p)
-      if n > 0 then E.log{event = "orbit", step = "wires", n = n} end
       o.step, o.up = "run", game.tick
       S.request(o.p, {}, o)
       E.log{event = "orbit", step = "built"}

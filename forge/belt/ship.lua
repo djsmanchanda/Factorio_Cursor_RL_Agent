@@ -10,19 +10,17 @@ local M = {}
 local N, EA, SO, W = 0, 4, 8, 12
 M.AMMO, M.KEEP = "firearm-magazine", 1000
 -- What flies along to put back what asteroids knock off: the platform does that by itself, in flight too.
-M.SPARE = {["transport-belt"] = 20, ["underground-belt"] = 4, ["solar-panel"] = 4, ["medium-electric-pole"] = 6, inserter = 4, ["fast-inserter"] = 6, ["gun-turret"] = 10, ["asteroid-collector"] = 2, ["electric-furnace"] = 1,
+M.SPARE = {["transport-belt"] = 20, ["underground-belt"] = 4, ["solar-panel"] = 4, inserter = 4, ["fast-inserter"] = 6, ["gun-turret"] = 10, ["asteroid-collector"] = 2, ["electric-furnace"] = 1,
   ["repair-pack"] = 50, ["space-platform-foundation"] = 20}
 
 -- The left tile of a turret whose inserter stands in column x.
 local function min_x(x, s) return s == -1 and x - 1 or x end
 -- Hub on tiles -4 .. 3 both ways, front at -y, thruster at +y.
-local function arm(F, a, pole, chunk, recipe, gives, keep, out)
+local function arm(F, a, chunk, recipe, gives, keep, out)
   out[#out + 1] = F:ent("crusher", a, -7, EA, 3, 2, {recipe = recipe})
   out[#out + 1] = F:ent("fast-inserter", a, -5, N, 1, 1, {gate = gives, keep = keep})
   out[#out + 1] = F:ent("inserter", a + 2, -5, SO, 1, 1, {filter = chunk})
-  out[#out + 1] = F:ent("medium-electric-pole", a + 1, -5)
   out[#out + 1] = F:ent("inserter", a + 1, -8, N)
-  out[#out + 1] = F:ent("medium-electric-pole", pole, -8)
   out[#out + 1] = F:ent("asteroid-collector", a, -11, N, 3, 3, {chunk = chunk})
 end
 function M.plan(guns, arms, walls)
@@ -30,10 +28,10 @@ function M.plan(guns, arms, walls)
   guns = guns or {0, 5, -5, 8, -8, 11, -11, 14}   -- columns of the turrets, counted from the middle; behind the belt if negative; 0: one between the collectors
   local e, F = {}, frame(nil, 0, 0, 0)
   local function put(n, x, y, d, w, h, extra) e[#e + 1] = F:ent(n, x, y, d, w, h, extra) end
-  arm(F, -4, -4, "metallic-asteroid-chunk", "metallic-asteroid-crushing", "iron-ore", 150, e)
-  arm(F, 1, 3, "carbonic-asteroid-chunk", "carbonic-asteroid-crushing", "carbon", 50, e)
-  arm(frame(nil, 0, 0, 1), -4, -4, "oxide-asteroid-chunk", "oxide-asteroid-crushing", "ice", 50, e)
-  arm(frame(nil, 0, 0, 3), 1, 3, "oxide-asteroid-chunk", "oxide-asteroid-crushing", "ice", 50, e)
+  arm(F, -4, "metallic-asteroid-chunk", "metallic-asteroid-crushing", "iron-ore", 150, e)
+  arm(F, 1, "carbonic-asteroid-chunk", "carbonic-asteroid-crushing", "carbon", 50, e)
+  arm(frame(nil, 0, 0, 1), -4, "oxide-asteroid-chunk", "oxide-asteroid-crushing", "ice", 50, e)
+  arm(frame(nil, 0, 0, 3), 1, "oxide-asteroid-chunk", "oxide-asteroid-crushing", "ice", 50, e)
   -- magazines for the front: up the gap between the arms, then under them to both sides
   local ammo = {filter = M.AMMO}
   for _, s in ipairs{-1, 1} do
@@ -45,8 +43,6 @@ function M.plan(guns, arms, walls)
     local far = 0
     for _, g in ipairs(guns) do far = math.max(far, math.abs(g)) end
     for a = 5, far do put("transport-belt", at(a), -8, way) end
-    for a = 7, far, 6 do put("medium-electric-pole", at(a), -9) end
-    if far > 8 and far < 13 then put("medium-electric-pole", at(10), -9) end
     for _, g in ipairs(guns) do if g ~= 0 then
       local a = math.abs(g)
       put(arms, at(a), g > 0 and -9 or -7, g > 0 and SO or N)
@@ -69,9 +65,8 @@ function M.plan(guns, arms, walls)
   put("fast-inserter", 8, 2, EA)
   for y = 0, 9, 3 do
     put("electric-furnace", 12, y, N, 3, 3)
-    put("long-handed-inserter", 11, y, EA); put("inserter", 11, y + 1, W); put("medium-electric-pole", 11, y + 2)
+    put("long-handed-inserter", 11, y, EA); put("inserter", 11, y + 1, W)
   end
-  put("medium-electric-pole", -5, 0); put("medium-electric-pole", 4, 0); put("medium-electric-pole", 8, 0)
   -- ice to water
   put("inserter", -5, 2, EA); put("chemical-plant", -8, 1, N, 3, 3, {recipe = "ice-melting"})
   for x = -8, -4 do put("pipe", x, 4) end
@@ -79,13 +74,11 @@ function M.plan(guns, arms, walls)
   -- fuel on the left, oxidizer on the right
   put("inserter", -2, 4, N); put("chemical-plant", -4, 5, N, 3, 3, {recipe = "thruster-fuel"})
   put("inserter", 3, 4, N); put("chemical-plant", 1, 5, N, 3, 3, {recipe = "thruster-oxidizer"})
-  put("medium-electric-pole", 0, 5)
   for _, p in ipairs{{-4, 8}, {-4, 9}, {-3, 9}, {1, 8}, {2, 8}, {2, 9}, {3, 9}} do put("pipe", p[1], p[2]) end
   put("storage-tank", -7, 9, EA, 3, 3); put("storage-tank", 4, 9, N, 3, 3)
   put("thruster", -2, 9, N, 4, 5)
-  -- power
-  for _, y in ipairs{-1, 2, 5, 8} do for _, x in ipairs{-11, -15, -19} do put("solar-panel", x, y, N, 3, 3) end end
-  for _, x in ipairs{-12, -16} do put("medium-electric-pole", x, 1); put("medium-electric-pole", x, 7) end
+  -- power (no poles: a platform is one electric network from end to end)
+  for _, y in ipairs{-1, 2, 5, 8} do for _, x in ipairs{-11, -14, -17} do put("solar-panel", x, y, N, 3, 3) end end
   -- foundation: under everything, and what joins it to the hub
   local tiles = {}
   local function pave(x, y, w, h) for a = x, x + w - 1 do for b = y, y + h - 1 do if a < -4 or a > 3 or b < -4 or b > 3 then tiles[a .. "," .. b] = {a, b} end end end end
@@ -96,7 +89,9 @@ function M.plan(guns, arms, walls)
     if q.n == "asteroid-collector" then if q.d == N then y, h = y + 1, h - 1 elseif q.d == EA then w = w - 1 else x, w = x + 1, w - 1 end end
     pave(x, y, w, h)
   end
-  pave(-12, -1, 1, 12); pave(-16, -1, 1, 12); pave(-8, -1, 3, 2); pave(4, 0, 7, 1); pave(-1, 4, 2, 5); pave(-5, 8, 3, 1); pave(3, 8, 2, 1)
+  -- (the magazine belts run underground past the arms, and nothing passes below empty space: with two tiles missing there all turrets but one stayed empty)
+  pave(-5, -8, 4, 1); pave(1, -8, 4, 1)
+  pave(-8, -1, 3, 2); pave(4, 0, 7, 1); pave(-1, 4, 2, 5); pave(-5, 8, 3, 1); pave(3, 8, 2, 1)
   return e, tiles
 end
 return M

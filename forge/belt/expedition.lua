@@ -287,7 +287,7 @@ local function ship(st)
   elseif s.step == "build" then
     local open = S.tend(s.p, s.ents)
     local want = S.missing(s.p)
-    if open == 0 and not next(want) then s.step = "ready"; E.log{event = "ship", step = "built", wires = S.wire(s.p)}; return end
+    if open == 0 and not next(want) then s.step = "ready"; E.log{event = "ship", step = "built"}; return end
     if next(want) and pending(st) == 0 and game.tick > (s.sent or -1e9) + 3600 then
       s.sent = game.tick
       -- a few magazines until its own machines have made some
