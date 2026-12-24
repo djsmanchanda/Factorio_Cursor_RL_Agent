@@ -31,10 +31,13 @@ M.defaults = {
       {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"mall", 4}, {"plant", 1}, {"cell", "stone", 1, true}, {"labs", 4}, {"smithy", 4}, {"mall", 2}},
     -- a new game plays on by itself: second bus as soon as the first one stands, robots, rocket and white science
     set = {rate = 0.65, parts_rate = {belt = 2, inserter = 1}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, bots = {strain = 0.6, step = 10, most = 200},
-      goals = {"mining-productivity-3", "mining-productivity-3", "physical-projectile-damage-6", "landing-pad-unloading-bay", "logistic-system", "physical-projectile-damage-7", "mining-productivity-3"},
+      climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
+      planets = {"vulcanus", "gleba"}, platforms = 4,
+      goals = {"mining-productivity-3", "mining-productivity-3", "logistic-system", "planet-discovery-vulcanus", "physical-projectile-damage-6", "planet-discovery-gleba", "landing-pad-unloading-bay", "tree-seeding", "asteroid-reprocessing",
+        "carbon-fiber", "turbo-transport-belt", "physical-projectile-damage-7", "mining-productivity-3"},
       quick = {"advanced-material-processing"},
       extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
-        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4"}},
+        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2"}},
   },
   -- What is researched at the start: nil keeps the save's state. Otherwise every technology that costs a pack beyond the level is forgotten
   -- together with its bonus: "yellow", "purple", "blue", "green" (each with the packs before it), "red" or "none". The build then says what to study.
@@ -49,6 +52,8 @@ M.defaults = {
   ahead = 1,                               -- steps of the order robots may build beyond the first piece that waits for the labs
   lab_speed = 1.4,                         -- lab rows are drawn for at least this bonus: it comes with the first extras
   rate = 0.7,                              -- packs of each colour per second the factory is drawn for
+  shares = {1, 0.75, 0.55, 0.4, 0.25},     -- ground that does not carry the full factory gets this share of it, the largest that fits
+  wide = 576,                              -- half size of the square searched for ore when the usual 384 tiles do not hold enough
   machine = "assembling-machine-2", mall_machine = "assembling-machine-2",
   row_cells = 18,                          -- longest assembly row
   lanes = 19,                              -- widest bus, in lanes
@@ -70,7 +75,7 @@ M.defaults = {
   depots = true, depot_from = 60, depot_ahead = 40,  -- buffer chests beside roboports farther than this from the mall, stocked for the pieces in line
   tap_slots = 3,                           -- the first closed slot of a tap's chest: a product may fill the two before it
   -- the mall starts a piece only when everything for it lies ready, so a chest must hold the largest order: a silo takes 200 of each
-  tap_hold = {["electric-engine-unit"] = 7, ["processing-unit"] = 5, ["low-density-structure"] = 4},
+  tap_hold = {["electric-engine-unit"] = 7, ["processing-unit"] = 5, ["low-density-structure"] = 4, ["rocket-fuel"] = 13},
   steam_blocks = 5, steam_modules = 5,     -- a module is 7.2 MW
   window_units = 24,                       -- queued pieces funded at once
   pull_at = 0.25,                          -- share of an idle mall waiting for one material before its area is pulled forward
@@ -118,21 +123,24 @@ M.defaults = {
     },
   },
   -- Upgrades once everything stands: the area that never rests while the labs go hungry gets better parts, one step at a time.
+  planets = nil,                           -- other planets to settle, in this order: {"vulcanus"}
+  climb = nil,                             -- {per = ..., most = ...}: the target is `per` packs a second for every technology learnt, up to `most`
   upgrade = true, target = 1.0,            -- until the labs use so many packs of every colour a second; labs are drawn for it
   grow_every = 1800, grow_busy = 0.85, grow_blend = 0.3, grow_steps = 2,
   refill = true,                           -- draw fresh mining strips when a third of a line's drills stand on bare ground
   -- The second bus: military and utility science. Drawn with the first, built once `campus_from` is reached.
   campus = false, campus_from = "mp4", campus_target = 0.25,
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
-  campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5},
-  space = false, silo_rate = 0.15,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
+  campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
+  space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
   panels = 2,                              -- rows of four solar panels on the platform
   campus_lanes = 19, campus_spine = 150,
   -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of
   -- these, a quiet factory burned too little, lubricant ran out and utility science with it
   burn_modules = 8,
   -- More robots when every one has been out while work waited, and solar farms once the steam sites are used up. Both need the second bus:
-  -- it makes the robot frames and the batteries. e.g. bots = {strain = 0.6, step = 10, most = 200}, solar = {away = 200}
+  -- it makes the robot frames and the batteries. e.g. bots = {strain = 0.6, step = 10, most = 200}, solar = {away = 200}. With `share` fields
+  -- also replace boilers while nothing else is to be built, up to that share of the load and `most` megawatts
   bots = nil, solar = nil,
   -- What the starting chest holds: {item = count}, a name from `kits`, or nil to leave it as the save has it. `least` came out of
   -- forge/minkit.py: taking one more piece of anything away locks up the start in at least one of three layouts. It has no slack, and other

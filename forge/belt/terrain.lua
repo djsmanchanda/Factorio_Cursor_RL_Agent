@@ -1,21 +1,36 @@
 -- Path: forge/belt/terrain.lua | Purpose: Prefix-sum grids of ore and obstacles, so any footprint test is O(1).
 local T = {}
-local R = 384            -- half size of the surveyed square, tiles
+local R = 384            -- half size of the surveyed square, tiles; `storage.F.wide` holds a larger one for maps with little ore nearby
 local W = 2 * R + 1
-local ORES = {"iron-ore", "copper-ore", "coal", "stone", "uranium-ore"}
+local ORES = {"iron-ore", "copper-ore", "coal", "stone", "uranium-ore", "calcite", "tungsten-ore"}
+local WELLS = {"crude-oil", "sulfuric-acid-geyser"}
 T.R = R
 
 local grids              -- derived cache; rebuilt lazily after a load
+-- Every planet has its own survey. `T.use` puts one away and takes out another.
+local here, shelf = "nauvis", {}
+T.hot = {}               -- tiles nothing can be dug under: lava
+T.wet = nil              -- tiles a belt may cross once they are filled in: Gleba's marshes
+T.bad = {}               -- tiles a belt had better cross quickly: a demolisher's round
+function T.use(name)
+  if name == here then return end
+  shelf[here] = {grids = grids, water = T.water, hot = T.hot, bad = T.bad, wet = T.wet, r = R}
+  local q = shelf[name] or {r = 384, hot = {}, bad = {}}
+  T.bad, T.wet = q.bad, q.wet
+  here, grids, T.water, T.hot, R, T.R, W = name, q.grids, q.water, q.hot, q.r, q.r, 2 * q.r + 1
+end
+-- One table per row: a flat one has more than 2^20 entries on a wide map, and from there on Lua takes minutes to fill it.
 local function prefix(cells)
-  local p = {}
-  for i = 0, W do p[i] = 0 end
+  local top = {[0] = 0}
+  for x = 1, W - 1 do top[x] = 0 end
+  local p = {[0] = top}
   for y = 1, W - 1 do
-    local row, base, prev = 0, y * W, (y - 1) * W
-    p[base] = 0
+    local sum, line, from = 0, {[0] = 0}, (y - 1) * W - 1
     for x = 1, W - 1 do
-      row = row + (cells[(y - 1) * W + x - 1] or 0)
-      p[base + x] = p[prev + x] + row
+      sum = sum + (cells[from + x] or 0)
+      line[x] = top[x] + sum
     end
+    p[y], top = line, line
   end
   return p
 end
@@ -32,21 +47,32 @@ function T.counter(set)
     local x0, y0 = x + R, y + R
     local x1, y1 = x0 + w, y0 + h
     if x0 < 0 or y0 < 0 or x1 >= W or y1 >= W then return w * h end
-    return p[y1 * W + x1] - p[y0 * W + x1] - p[y1 * W + x0] + p[y0 * W + x0]
+    local a, b = p[y0], p[y1]
+    return b[x1] - a[x1] - b[x0] + a[x0]
   end
 end
 local function key(x, y) return (y + R) * W + (x + R) end
 
 function T.survey(surface)
+  local wide = here == "nauvis" and storage.F and storage.F.wide
+  if wide and wide ~= R then R, T.R, W = wide, wide, 2 * wide + 1 end
   local area = {{-R, -R}, {R, R}}
   local floor = math.floor
+  -- a map nobody has walked yet exists only round the start
+  if not surface.is_chunk_generated{floor((R - 1) / 32), floor((R - 1) / 32)} or not surface.is_chunk_generated{-floor(R / 32), -floor(R / 32)} then
+    surface.request_to_generate_chunks({0, 0}, floor(R / 32) + 1)
+    surface.force_generate_chunk_requests()
+  end
   local blocked, amount = {}, {}
   local count = {}
-  T.water = {}
+  T.water, T.hot = {}, {}
+  T.wet = here == "gleba" and {} or nil
+  for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "lava_tile"}) do T.hot[t.position.x * 4096 + t.position.y] = true end
   for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "water_tile"}) do
     local p = t.position
     blocked[key(p.x, p.y)] = 1
     T.water[#T.water + 1] = p.x * 4096 + p.y
+    if T.wet then T.wet[p.x * 4096 + p.y] = true end
   end
   for _, e in pairs(surface.find_entities_filtered{area = area, type = "cliff"}) do
     local b = e.bounding_box
@@ -55,6 +81,13 @@ function T.survey(surface)
         if x >= -R and x < R and y >= -R and y < R then blocked[key(x, y)] = 1 end
       end
     end
+  end
+  -- nests stay where they are: nothing is built on them or right beside them
+  for _, e in pairs(surface.find_entities_filtered{area = area, type = {"unit-spawner", "turret"}, force = "enemy"}) do
+    local w = e.type == "turret" and 3 or 6
+    for x = floor(e.position.x) - w, floor(e.position.x) + w do for y = floor(e.position.y) - w, floor(e.position.y) + w do
+      if x >= -R and x < R and y >= -R and y < R then blocked[key(x, y)] = 1 end
+    end end
   end
   grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
   local any = {}
@@ -67,7 +100,7 @@ function T.survey(surface)
     grids.ore[name] = prefix(cells)
     grids.amount[name] = prefix(rich)
   end
-  for _, e in pairs(surface.find_entities_filtered{area = area, name = "crude-oil"}) do
+  for _, e in pairs(surface.find_entities_filtered{area = area, name = WELLS}) do
     for dx = -1, 1 do for dy = -1, 1 do any[key(floor(e.position.x) + dx, floor(e.position.y) + dy)] = 1 end end
   end
   grids.any = prefix(any)
@@ -77,7 +110,8 @@ local function sum(p, x, y, w, h)
   local x0, y0 = x + R, y + R
   local x1, y1 = x0 + w, y0 + h
   if x0 < 0 or y0 < 0 or x1 >= W or y1 >= W then return nil end
-  return p[y1 * W + x1] - p[y0 * W + x1] - p[y1 * W + x0] + p[y0 * W + x0]
+  local a, b = p[y0], p[y1]
+  return b[x1] - a[x1] - b[x0] + a[x0]
 end
 
 function T.ready() return grids ~= nil end
@@ -87,5 +121,22 @@ function T.amount(name, x, y, w, h) return sum(grids.amount[name], x, y, w, h) o
 function T.any_ore(x, y, w, h) return sum(grids.any, x, y, w, h) or 0 end
 -- True when no water or cliff touches the rectangle.
 function T.clear(x, y, w, h) return sum(grids.blocked, x, y, w, h) == 0 end
+-- The same, but marsh counts as ground: it can be filled in.
+function T.firm(x, y, w, h)
+  if T.clear(x, y, w, h) then return true end
+  if not T.wet then return false end
+  for a = x, x + w - 1 do for b = y, y + h - 1 do if not T.clear(a, b, 1, 1) and not T.wet[a * 4096 + b] then return false end end end
+  return true
+end
 function T.blocked(x, y, w, h) return sum(grids.blocked, x, y, w, h) or w * h end
+-- What lies round a tile, for the log.
+function T.picture(occ, x, y, r)
+  local m = {}
+  for b = y - r, y + r do
+    local l = ""
+    for a = x - r, x + r do local o = occ[a * 4096 + b]; l = l .. (o and (o == true and "#" or o:sub(1, 1)) or T.clear(a, b, 1, 1) and "." or "~") end
+    m[#m + 1] = l
+  end
+  return m
+end
 return T

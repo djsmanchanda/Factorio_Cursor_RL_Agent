@@ -40,7 +40,7 @@ function M.first(st, promote)
     local c = st.cfg.scratch.robots
     local ids = {h.port}
     for _, n in ipairs{"construction-robot", "logistic-robot"} do if not K.locked(n) then
-      local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.first}, load = {n = n, q = c.first, x = m.x + 21, y = m.y + 13}})
+      local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.first}, loads = {{n = n, q = c.first, x = m.x + 21, y = m.y + 13}}})
       u.deps = {[h.port] = true}
       ids[#ids + 1] = u.id
     end end
@@ -73,10 +73,10 @@ function M.robots(st, net, promote)
   for _, n in ipairs{"construction-robot", "logistic-robot"} do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
     if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < c.most then
-      if st.hand then
+      if st.hand and not st.hand.away then
         local p = st.ports[1]
         f.want[n] = f.want[n] + c.step; st.strain[n] = 0
-        promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.step}, load = {n = n, q = c.step, x = p.x, y = p.y}}).id})
+        promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.step}, loads = {{n = n, q = c.step, x = p.x, y = p.y}}}).id})
         E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
         return
       end
@@ -101,7 +101,7 @@ end
 -- A field is 18 x 18: four rows of six panels, a band of accumulators between them and a substation in the middle that powers all of it.
 -- Over a day and a night it gives one megawatt, and the accumulators carry it through the night. Roboports stand round the farm.
 M.FIELD, M.FIELD_MW = 18, 1.0
-local function field(F)
+function M.field(F)
   local e = {F:ent("substation", 8, 8, nil, 2, 2)}
   for _, b in ipairs{0, 3, 12, 15} do for a = 0, 15, 3 do e[#e + 1] = F:ent("solar-panel", a, b, nil, 3, 3) end end
   for b = 6, 10, 2 do for a = 0, 16, 2 do
@@ -139,7 +139,7 @@ function M.solar(st)
   local i, j = s.used % s.nx, floor(s.used / s.nx)
   s.used = s.used + 1
   local F = frame(nil, s.x + i * M.FIELD, s.y + j * M.FIELD, 0)
-  E.emit(st, "solar", field(F), {size = 30})
+  E.emit(st, "solar", M.field(F), {size = 30})
   st.solar_planned = (st.solar_planned or 0) + M.FIELD_MW
   return true
 end

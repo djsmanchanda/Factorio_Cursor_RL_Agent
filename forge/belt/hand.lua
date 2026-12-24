@@ -11,8 +11,10 @@ local H = {}
 local floor, abs, max, min, ceil, huge = math.floor, math.abs, math.max, math.min, math.ceil, math.huge
 local CHEST, FUEL = defines.inventory.chest, defines.inventory.fuel
 local STEP = 0.15                 -- tiles a tick, the game's own running speed
+local GUNS = 5                    -- turrets for a nest
 local REACH = 9.4                 -- the game allows ten to the edge of a thing
 
+function H.recipes(st) return MRP.recipes(st) end
 function H.on(st) return st.hand and st.hand.c and st.hand.c.valid or false end
 function H.start(st, x, y)
   local s = E.surface()
@@ -29,12 +31,12 @@ local function alive(q)
   return e.e
 end
 local function slots(h) return h.c.get_main_inventory().count_empty_stacks() end
-local function bag(q, x) return q.furnace and x.get_output_inventory() or x.get_inventory(CHEST) end
+local function bag(q, x) return q.furnace and x.get_output_inventory() or x.type == "cargo-landing-pad" and x.get_inventory(defines.inventory.cargo_landing_pad_main) or x.type == "character-corpse" and x.get_inventory(defines.inventory.character_corpse) or x.get_inventory(CHEST) end
 -- Every item the engineer holds or can fetch.
 function H.stock(st)
   local o, h = {}, st.hand
   local function add(inv) for _, i in pairs(inv.get_contents()) do o[i.name] = (o[i.name] or 0) + i.count end end
-  add(h.c.get_main_inventory())
+  if not h.away and h.c.valid then add(h.c.get_main_inventory()) end
   h.kept = {}
   for _, q in ipairs(h.out) do local x = alive(q); if x then
     add(bag(q, x))
@@ -51,7 +53,7 @@ function H.adopt(st, u)
       local role = e.want or e.n
       if x.type == "mining-drill" and x.burner or x.type == "furnace" and x.burner or x.type == "boiler" then h.burn[#h.burn + 1] = {ent = e, x = e.x, y = e.y, boiler = x.type == "boiler", unit = u.id} end
       if x.type == "furnace" and (u.kind == "cell" or u.kind == "smithy") then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, furnace = true} end
-      if (x.type == "container" or x.type == "logistic-container") and role ~= "requester-chest" and not e.bunker then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, store = e.store} end
+      if (x.type == "container" or x.type == "logistic-container") and role ~= "requester-chest" and not e.bunker and not (e.role and (e.role == "packs" or e.role:find("^hamper"))) then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, store = e.store} end
       if u.kind == "smithy" then h.smith = h.smith or {}; h.smith[#h.smith + 1] = {ent = e, x = e.x, y = e.y} end
       if e.pit then h.pits = (h.pits or 0) + 1 end
       if e.bunker then h.bunker = h.bunker or {}; h.bunker[#h.bunker + 1] = {ent = e, x = e.x, y = e.y} end
@@ -97,7 +99,7 @@ end
 local function go(st, h, x, y, r) h.final = {x = x, y = y, r = r}; h.goal = h.final; h.path, h.tries, h.last = nil, 0, nil; ask(st, h) end
 function H.path_done(st, e)
   local h = st.hand
-  if not h or e.id ~= h.asked then return end
+  if not h or h.away or e.id ~= h.asked then return end
   h.asked = nil
   if e.path then
     h.path, h.leg = {}, 1
@@ -107,6 +109,21 @@ function H.path_done(st, e)
 end
 -- Boxed in, or no way there: after the time the walk would have taken the engineer turns up at the goal. Rare, and counted.
 local function squeeze(st, h, x, y)
+  -- the same goal over and over: the last step does not work out (a ledge of rock in the lava). Straight to it then, and if that is no better either,
+  -- something else for a while
+  local f = h.final
+  if f then
+    local k = floor(f.x) .. "," .. floor(f.y)
+    if h.slip and h.slip.k == k and game.tick - h.slip.t < 3600 then h.slip.n = h.slip.n + 1; h.slip.t = game.tick else h.slip = {k = k, n = 1, t = game.tick} end
+    if h.slip.n >= 3 then x, y = f.x, f.y end
+    if h.slip.n >= 5 then
+      for _, q in ipairs(h.todo) do if abs(q.x - f.x) < 12 and abs(q.y - f.y) < 12 then if q.e then q.e.skip = game.tick + 7200 else q.skip = game.tick + 7200 end end end
+      E.log{event = "gave_up", at = {floor(f.x), floor(f.y)}, doing = h.doing}
+      h.path, h.lost, h.tries, h.goal, h.slip = nil, nil, 0, nil, nil
+      h.c.walking_state = {walking = false, direction = 0}
+      return
+    end
+  end
   local p = E.surface().find_non_colliding_position("character", {x, y}, 12, 0.5)
   if p then
     E.log{event = "squeeze", from = {floor(h.c.position.x), floor(h.c.position.y)}, to = {floor(p.x), floor(p.y)}, goal = h.final and {floor(h.final.x), floor(h.final.y)}, doing = h.doing}
@@ -146,7 +163,7 @@ local function walk(st, h)
   if game.tick - h.mark[3] >= 45 then
     if abs(c.position.x - h.mark[1]) + abs(c.position.y - h.mark[2]) < 0.8 then
       h.tries = h.tries + 1; h.path = nil
-      if h.tries > 3 then squeeze(st, h, wp[1], wp[2]); h.goal = g end
+      if h.tries > 3 then squeeze(st, h, wp[1], wp[2]); if h.slip then h.goal = g end end
       if h.goal then ask(st, h) end
     end
     h.mark = {c.position.x, c.position.y, game.tick}
@@ -192,7 +209,8 @@ function H.plan(st)
         if lack > 0 then todo[#todo + 1] = {t = "mods", q = q, item = u.item, x = q.x, y = q.y, k = k}; want(u.item, lack) end
       end
     end
-    if u.load and u.load.q > 0 then todo[#todo + 1] = {t = "load", l = u.load, item = u.load.n, x = u.load.x, y = u.load.y, k = 1}; want(u.load.n, u.load.q) end
+    for _, q in ipairs(u.tiles or {}) do if s.get_tile(q[1], q[2]).collides_with("water_tile") then todo[#todo + 1] = {t = "tile", item = u.tile, q = q, x = q[1] + 0.5, y = q[2] + 0.5, k = k}; want(u.tile, 1) end end
+    for _, l in ipairs(u.loads or {}) do if l.q > 0 then todo[#todo + 1] = {t = "load", l = l, item = l.n, x = l.x, y = l.y, k = 1}; want(l.n, l.q) end end
     for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then
       todo[#todo + 1] = {t = u.swap and "swap" or "build", e = e, item = e.item or e.n, x = e.x, y = e.y, k = k}
       want(e.item or e.n, 1)
@@ -211,6 +229,9 @@ function H.plan(st)
     local x = alive({ent = l})
     if x then local d = q - x.get_inventory(defines.inventory.lab_input).get_item_count(n); if d > 0 then want(n, d) end end
   end end
+  -- what the ground of another planet has to give first
+  for n, q in pairs(st.wish or {}) do want(n, q) end
+  if (st.wish or {})["pentapod-egg"] and not (h.dig and h.dig.guns) then want("gun-turret", GUNS); want("firearm-magazine", 10 * GUNS) end
   -- coal in the pockets for a round of refuelling, more as there is more to fuel
   local low = 0
   for _, q in ipairs(h.burn) do if not q.boiler then low = low + 1 end end
@@ -219,7 +240,7 @@ function H.plan(st)
   h.full = max(3, min(20, floor((st.stock_seen and st.stock_seen.coal or 0) / max(1, low))))
   -- (until a drill brings it, every piece of coal is two seconds of digging)
   local plenty = (st.stock_seen and st.stock_seen.coal or 0) > 5 * low + 20
-  want("coal", plenty and min(400, 5 * low + 5) or 3 * low + 3)
+  if not st.outpost then want("coal", plenty and min(400, 5 * low + 5) or 3 * low + 3) end
   h.low = plenty and 0 or low
   -- small poles are made of wood: a tree or two in reserve while they are the only ones
   if K.locked("medium-electric-pole") and not K.locked("small-electric-pole") and (pocket.wood or 0) < 6 then want("wood", 10) end
@@ -251,21 +272,33 @@ function H.plan(st)
   h.first = nil
   for i, j in ipairs(st.by_hand or {}) do if i <= 8 then
     h.jobs[i] = j
-    explode(st, rec, j.item, j.n, have, raw, 0)
+    -- (far from home the parts come ready made)
+    if st.outpost then for g, amt in pairs(rec[j.item] and rec[j.item].i or {[j.item] = 1}) do if not (st.wish and st.wish[g]) then want(g, amt * ceil(j.n / (rec[j.item] and rec[j.item].y or 1))) end end
+    else explode(st, rec, j.item, j.n, have, raw, 0) end
     -- what the very next piece lacks comes before anything else
     if not h.first and next(raw) then h.first = {}; for n in pairs(raw) do h.first[n] = true end end
   end end
-  for n, q in pairs(raw) do want(n, min(q, 200)) end
+  for n, q in pairs(raw) do want(n, st.outpost and q or min(q, 200)) end
   h.need, h.todo = need, todo
   -- what has been missing for a while counts for more and more: two hundred fires always have something to say, and a full chest has to wait for ever
   h.since = h.since or {}
   for n, q in pairs(need) do h.since[n] = st.lab_up and (pocket[n] or 0) < q and (h.since[n] or game.tick) or nil end
   for n in pairs(h.since) do if not need[n] then h.since[n] = nil end end
-  -- what the platform waits for goes where robots find it
-  local o = st.robots_up and st.orbit
-  h.ship = o and (o.step == "starter" and {["space-platform-starter-pack"] = 1} or o.step == "build" and o.want) or nil
+  -- what a platform, the freighter or a machine fed by robots waits for goes where they find it
+  local o = {}
+  if st.robots_up and not st.outpost then
+    if st.orbit and st.orbit.step == "starter" or st.ship and st.ship.step == "starter" then o["space-platform-starter-pack"] = 1 end
+    for n, q in pairs(st.orbit and st.orbit.step == "build" and st.orbit.want or {}) do o[n] = q end
+    for _, q in ipairs(st.standing or {}) do o[q[1]] = q[2] end
+  end
+  h.ship = st.outpost and st.idle and pocket or next(o) and o or nil
+  -- (far from home there is nowhere to put the rubble that comes with what is wanted)
+  if st.outpost and slots(h) < 20 then for _, n in ipairs{"iron-ore", "copper-ore", "stone", "wood", "coal", "spoilage"} do
+    local rest = (pocket[n] or 0) - (need[n] or 0)
+    if rest > 0 then h.c.remove_item{name = n, count = rest}; h.stats.dropped = (h.stats.dropped or 0) + rest end
+  end end
   -- full pockets and full chests: another one beside them
-  if slots(h) < 14 and (h.store_t or 0) < game.tick then
+  if not st.outpost and slots(h) < 14 and (h.store_t or 0) < game.tick then
     local room = 0
     for _, q in ipairs(h.out) do if q.store then local x = alive(q); if x then room = room + x.get_inventory(CHEST).count_empty_stacks() end end end
     if room < 8 then h.store_t = game.tick + 3600; h.more = true end
@@ -296,6 +329,22 @@ local function put(h, x, n, q)
   if d > 0 then give(h, n, d) end
   return d
 end
+-- The engineer leaves for another planet: pockets go into the chests here, the rest is left on the ground for robots. Only then do the hands stop
+-- counting as part of this factory.
+function H.stash(st)
+  local h = st.hand
+  for _, i in pairs(h.c.get_main_inventory().get_contents()) do
+    -- (where robots find it: what lies in a plain chest is lost to them)
+    for _, q in ipairs(h.out) do if q.store and count(h, i.name) > 0 then local x = alive(q); if x and x.type ~= "container" then put(h, x, i.name, count(h, i.name)) end end end
+    local rest = count(h, i.name)
+    if rest > 0 then
+      E.surface().spill_item_stack{position = h.c.position, stack = {name = i.name, count = rest}, force = E.force(), allow_belts = false}
+      give(h, i.name, rest)
+    end
+  end
+end
+-- A fresh pair of hands for the same person on other ground.
+function H.move(h) return {c = h.c, burn = {}, out = {}, need = {}, todo = {}, jobs = {}, cool = 0, stats = h.stats, crafted = h.crafted, mined = h.mined, sites = {}} end
 -- Swapped machines keep their place in every record that points at them.
 function H.replaced(st, e, new)
   e.e = new
@@ -318,7 +367,7 @@ function H.replaced(st, e, new)
     if p.prov and not p.prov.valid and p.px == e.x and p.py == e.y then p.prov = new end
   end
 end
-local function chop(h, x) h.dig = {x = x.position.x, y = x.position.y, n = x.name, t = game.tick}; h.dig_e = x end
+local function chop(h, x) h.dig = {x = x.position.x, y = x.position.y, n = x.name, t = game.tick, from = {h.c.position.x, h.c.position.y}}; h.dig_e = x end
 local ACT = {}
 -- Not now: a later look, longer each time, and a word in the log about what is in the way.
 local function put_off(q, why, x)
@@ -342,17 +391,22 @@ function ACT.build(st, h, q)
   if not g then
     -- the blueprint is not down, or somebody stands on it
     if s.find_entity(e.n, {e.x, e.y}) then q.gone = true; return false end
-    g = s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = E.force(), type = e.io}
+    g = E.ghost(s, e)
     if not g then return put_off(q, "no blueprint", {{e.x - 1, e.y - 1}, {e.x + 1, e.y + 1}}) end
   end
   local box = g.bounding_box
-  for _, o in pairs(s.find_entities_filtered{area = box, type = {"tree", "simple-entity"}}) do chop(h, o); h.dig.limit = 900; return true end
+  for _, o in pairs(E.litter(s, box)) do chop(h, o); h.dig.limit = 900; return true end
   if h.c.position.x > box.left_top.x - 0.3 and h.c.position.x < box.right_bottom.x + 0.3 and h.c.position.y > box.left_top.y - 0.3 and h.c.position.y < box.right_bottom.y + 0.3 then
     -- the game moves a player out of the way of what is built
     g.destroy()
-    local p = s.find_non_colliding_position("character", {box.right_bottom.x + 1, box.right_bottom.y + 1}, 8, 0.5)
+    -- (in a field of solar panels that closes round the engineer the nearest free spot is the very hole to fill: further and further out, then)
+    local cx, cy, p = (box.left_top.x + box.right_bottom.x) / 2, (box.left_top.y + box.right_bottom.y) / 2, nil
+    for _, far in ipairs{3, 6, 10, 16, 24, 40} do for a = 0, 7 do
+      local q = not p and s.find_non_colliding_position("character", {cx + far * math.cos(a * math.pi / 4), cy + far * math.sin(a * math.pi / 4)}, 2, 0.5)
+      if q and max(abs(q.x - cx) - (box.right_bottom.x - box.left_top.x) / 2, abs(q.y - cy) - (box.right_bottom.y - box.left_top.y) / 2) > 0.5 then p = q end
+    end end
     if p then h.c.teleport(p) end
-    g = s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = E.force(), type = e.io}
+    g = E.ghost(s, e)
     if not g then return put_off(q, "stood on it", box) end
   end
   local _, x = g.revive{raise_revive = false}
@@ -390,6 +444,8 @@ function ACT.mods(st, h, q)
   if not m then q.gone = true; return false end
   local inv = m.get_module_inventory()
   for _, g in pairs(E.surface().find_entities_filtered{name = "item-request-proxy", position = {q.x, q.y}, radius = 0.6}) do g.destroy() end
+  local room = count(h, q.item)
+  for i = 1, #inv do if room > 0 and inv[i].valid_for_read and inv[i].name ~= q.item and h.c.insert{name = inv[i].name, count = 1} > 0 then inv[i].clear(); room = room - 1 end end
   local d = inv.insert{name = q.item, count = min(q.q.slots, count(h, q.item))}
   if d > 0 then give(h, q.item, d) end
   if inv.get_item_count(q.item) >= q.q.slots then q.gone = true end
@@ -397,9 +453,19 @@ function ACT.mods(st, h, q)
   return d > 0
 end
 
--- Robots into a roboport.
+function ACT.tile(st, h, q)
+  local s = E.surface()
+  if s.get_tile(q.q[1], q.q[2]).collides_with("water_tile") then s.set_tiles{{name = q.item, position = {q.q[1], q.q[2]}}}; give(h, q.item, 1); h.stats.built = h.stats.built + 1 end
+  for _, g in pairs(s.find_entities_filtered{type = "tile-ghost", position = {q.x, q.y}, radius = 0.4}) do g.destroy() end
+  q.gone = true
+  h.cool = game.tick + st.cfg.scratch.build
+  return true
+end
+-- Robots into a roboport, cargo into a rocket, parts into a machine.
 function ACT.load(st, h, q)
-  local x = E.surface().find_entity("roboport", {q.x, q.y})
+  local l = q.l
+  local x = l.rocket and st.silo or E.surface().find_entity(l.at or "roboport", {q.x, q.y})
+  if l.rocket then x = x and x.valid and x.get_inventory(defines.inventory.rocket_silo_rocket) end
   if not x then q.skip = game.tick + 300; return false end
   local d = put(h, x, q.l.n, q.l.q)
   q.l.q = q.l.q - d
@@ -519,12 +585,38 @@ end
 
 ---------------------------------------------------------------- deciding
 -- By hand from the ground: what nobody delivers yet. Trees and rocks count too.
-local ORE = {coal = "coal", stone = "stone", ["iron-ore"] = "iron-ore"}
+local ORE = {coal = "coal", stone = "stone", ["iron-ore"] = "iron-ore", calcite = "calcite"}
+-- What grows, stands or lives on other planets and gives an item.
+local WILD = {["iron-ore"] = "iron-stromatolite", ["copper-ore"] = "copper-stromatolite", yumako = "yumako-tree", jellynut = "jellystem"}
+local ROTS                               -- trees that give spoilage (a boompuff blows up in the face of whoever cuts it)
+-- What was out of reach, behind lava or a lake, is not tried for ever.
+local function tough(h, x) return h.tough and h.tough[floor(x.position.x) .. "," .. floor(x.position.y)] end
+local function spare_it(h, x, y) h.tough = h.tough or {}; h.tough[floor(x) .. "," .. floor(y)] = true end
 local function dig_site(st, h, n)
   local s, c = E.surface(), h.c
+  if st.outpost and (WILD[n] or n == "spoilage" or n == "pentapod-egg") then
+    if not ROTS then
+      ROTS = {}
+      for k, q in pairs(prototypes.entity) do if q.type == "tree" and k ~= "boompuff" then for _, r in pairs(q.mineable_properties.products or {}) do if r.name == "spoilage" then ROTS[#ROTS + 1] = k end end end end
+    end
+    local near, bd
+    for _, r in ipairs{30, 80, 200, 400, 800} do if not near then
+      local f = n == "pentapod-egg" and {type = "unit-spawner", force = "enemy"} or {name = WILD[n] or ROTS}
+      f.position, f.radius = c.position, r
+      for _, x in pairs(s.find_entities_filtered(f)) do
+        local d = away(c, x.position.x, x.position.y)
+        if (not bd or d < bd) and not tough(h, x) then near, bd = x, d end
+      end
+    end end
+    return near
+  end
   local best, bd
-  local function look(list, bonus) for _, x in pairs(list) do local d = away(c, x.position.x, x.position.y) - bonus; if not bd or d < bd then best, bd = x, d end end end
-  if n == "wood" then look(s.find_entities_filtered{type = "tree", position = c.position, radius = 60, limit = 300}, 0); if not best then look(s.find_entities_filtered{type = "tree", position = c.position, radius = 200, limit = 2000}, 0) end
+  local function look(list, bonus) for _, x in pairs(list) do local d = away(c, x.position.x, x.position.y) - bonus; if (not bd or d < bd) and not tough(h, x) then best, bd = x, d end end end
+  if n == "tungsten-ore" then
+    for _, r in ipairs{40, 100, 250} do if not best then
+      for _, x in pairs(s.find_entities_filtered{type = "simple-entity", position = c.position, radius = r}) do if x.name:find("volcanic%-rock") then look({x}, x.name:find("^huge") and 12 or 0) end end
+    end end
+  elseif n == "wood" then look(s.find_entities_filtered{type = "tree", position = c.position, radius = 60, limit = 300}, 0); if not best then look(s.find_entities_filtered{type = "tree", position = c.position, radius = 200, limit = 2000}, 0) end
   else
     if n == "stone" then
       for _, x in pairs(s.find_entities_filtered{type = "simple-entity", position = c.position, radius = 90}) do
@@ -546,6 +638,36 @@ local function dig_site(st, h, n)
   end
   return best
 end
+-- Where demolishers are right now: a point every few tiles of each body. Nobody works within forty tiles of one.
+local function beasts(h)
+  if not h.beast_t or game.tick - h.beast_t >= 60 then
+    h.beast_t, h.beasts = game.tick, {}
+    for _, u in pairs(E.surface().get_segmented_units()) do
+      local l = u.get_body_nodes()
+      for i = 1, #l, 6 do h.beasts[#h.beasts + 1] = {l[i].x or l[i][1], l[i].y or l[i][2]} end
+    end
+  end
+  return h.beasts
+end
+local function danger(h, x, y, r)
+  for _, b in ipairs(beasts(h)) do if abs(b[1] - x) < r and abs(b[2] - y) < r then return true end end
+  return false
+end
+-- A place to run to: thirty to fifty tiles off, with the widest berth round every body on the way.
+local function refuge(h)
+  local c, best = h.c.position, nil
+  for i = 0, 15 do for _, r in ipairs{30, 50} do
+    local a = i * math.pi / 8
+    local x, y = c.x + r * math.cos(a), c.y + r * math.sin(a)
+    local p = E.surface().find_non_colliding_position("character", {x, y}, 6, 1)
+    if p then
+      local room = 99
+      for k = 1, 5 do local px, py = c.x + (p.x - c.x) * k / 5, c.y + (p.y - c.y) * k / 5; for _, b in ipairs(beasts(h)) do room = min(room, max(abs(b[1] - px), abs(b[2] - py)) + 4 * k) end end
+      if not best or room > best.room then best = {room = room, x = p.x, y = p.y} end
+    end
+  end end
+  return best
+end
 local function decide(st, h)
   local c, now = h.c, game.tick
   -- the pockets are looked through once per decision, not once per blueprint
@@ -553,6 +675,7 @@ local function decide(st, h)
   local function count(_, n) local q = bags[n]; if not q then q = inv.get_item_count(n); bags[n] = q end return q end
   local best, bs
   local function offer(x, y, value, what, work)
+    if st.outpost and danger(h, x, y, 40) then return end
     local v = value / (max(0, away(c, x, y) - 7) / STEP + 60 + (work or 0))
     if not bs or v > bs then best, bs = {x = x, y = y, what = what}, v end
   end
@@ -623,7 +746,7 @@ local function decide(st, h)
   for _, q in pairs(spots) do offer(q[1], q[2], q[3], "fetch") end
   local ship = false
   for n in pairs(h.ship or {}) do ship = ship or count(h, n) > (h.need[n] or 0) end
-  if ship then for _, q in ipairs(h.out) do if q.store then
+  if ship then for _, q in ipairs(h.out) do if q.store and not q.corpse then
     local x = alive(q)
     if x and x.type ~= "container" and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, 200, "ship") end
   end end end
@@ -631,14 +754,18 @@ local function decide(st, h)
   -- By hand from the ground, when nothing gives it. Five pieces of coal keep a drill and its furnace going for two minutes, which is worth more
   -- than the ore one could dig meanwhile: fires first, then what the next piece lacks, ore last.
   local function VALUE(n)
+    if st.outpost then return 60 end
     if n == "coal" then return coal < max(3, h.low or 0) and 200 or 15 end
     if n == "iron-ore" then return h.first and h.first["iron-plate"] and 50 or 10 end
     return h.first and h.first[n] and 250 or 15
   end
-  for _, n in ipairs{"coal", "stone", "wood", "iron-ore"} do
+  -- (three will do when some are lost)
+  local armed = count(h, "gun-turret") >= 3 and count(h, "firearm-magazine") >= 24
+  for _, n in ipairs(st.outpost and st.dig or {"coal", "stone", "wood", "iron-ore"}) do
     local lack = (h.need[n] or 0) - count(h, n)
     -- with drills on it, coal is only dug by hand when the pockets are empty
     if n == "coal" and (h.pits or 0) >= 2 then lack = coal < 3 and min(lack, 8) or 0 end
+    if n == "pentapod-egg" and not armed then lack = 0 end
     if lack > 0 and (seen[n] or 0) < min(lack, 10) then
       local spot = h.sites and h.sites[n]
       if not (spot and spot.valid) then h.sites = h.sites or {}; spot = dig_site(st, h, n); h.sites[n] = spot end
@@ -655,9 +782,10 @@ local function craft(st, h)
   local rec = MRP.recipes(st)
   for _, j in ipairs(h.jobs) do
     if j.n > 0 and rec[j.item] then
-      local k = min(ceil(j.n / rec[j.item].y), h.c.get_craftable_count(j.item), max(1, ceil(6 / rec[j.item].t)))
+      local name = rec[j.item].name or j.item
+      local k = min(ceil(j.n / rec[j.item].y), h.c.get_craftable_count(name), max(1, ceil(6 / rec[j.item].t)))
       if k > 0 then
-        k = h.c.begin_crafting{recipe = j.item, count = k, silent = true}
+        k = h.c.begin_crafting{recipe = name, count = k, silent = true}
         if k > 0 then
           j.n = j.n - k * rec[j.item].y
           h.crafted = h.crafted or {}
@@ -674,16 +802,26 @@ end
 local TRIGGER
 function H.triggers(st)
   local h, f = st.hand, E.force()
+  if not h.c.valid then return end
   if h.c.crafting_queue_size == 0 and h.making then h.crafted = h.crafted or {}; h.crafted[h.making[1]] = (h.crafted[h.making[1]] or 0) + h.making[2]; h.making = nil end
   if not TRIGGER then
     TRIGGER = {}
     for n, t in pairs(prototypes.technology) do
       local g = t.research_trigger
+      if g and g.type == "mine-entity" then
+        local set = {}
+        for _, e in pairs(g.entities or {g.entity}) do set[type(e) == "table" and e.name or e] = true end
+        TRIGGER[#TRIGGER + 1] = {tech = n, mined = set}
+      end
       if g and g.type == "craft-item" then TRIGGER[#TRIGGER + 1] = {tech = n, item = type(g.item) == "table" and g.item.name or g.item, count = g.count or 1} end
     end
     table.sort(TRIGGER, function(a, b) return a.tech < b.tech end)
   end
-  for _, g in ipairs(TRIGGER) do if ((h.crafted or {})[g.item] or 0) >= g.count then
+  local function earned(g)
+    if not g.mined then return ((h.crafted or {})[g.item] or 0) >= g.count end
+    for e in pairs(h.mined or {}) do if g.mined[e] then return true end end
+  end
+  for _, g in ipairs(TRIGGER) do if earned(g) then
     local t = f.technologies[g.tech]
     if not t.researched then
       local open = true
@@ -694,6 +832,7 @@ function H.triggers(st)
 end
 -- What the hands are on, as finished items to come.
 function H.wip(st, wip)
+  if st.hand.away or not st.hand.c.valid then return end
   local rec = MRP.recipes(st)
   for _, q in pairs(st.hand.c.crafting_queue or {}) do
     if not q.prerequisite and rec[q.recipe] then wip[q.recipe] = (wip[q.recipe] or 0) + q.count * rec[q.recipe].y end
@@ -706,7 +845,16 @@ MRP.by_hand = H.wip
 function H.tick(st)
   local h = st.hand
   local c, now = h.c, game.tick
-  if not c.valid then return end
+  if h.away or not c.valid then return end
+  -- on the way to a rocket nothing else matters
+  if h.walk_to then
+    if not h.goal then
+      if away(c, h.walk_to.x, h.walk_to.y) <= h.walk_to.r then h.there = true; return end
+      go(st, h, h.walk_to.x, h.walk_to.y, h.walk_to.r)
+    end
+    walk(st, h)
+    return
+  end
   if now % 10 == 0 then
     craft(st, h)
     -- where the time goes, for the log
@@ -715,21 +863,85 @@ function H.tick(st)
     h.time[w] = (h.time[w] or 0) + 10
     if c.crafting_queue_size > 0 then h.time["(crafting)"] = (h.time["(crafting)"] or 0) + 10 end
   end
+  -- a demolisher comes this way: drop everything and run for the base
+  if st.outpost and now % 30 == 0 and not h.flee and danger(h, c.position.x, c.position.y, 32) then
+    h.flee = true; h.dig, h.dig_e = nil, nil; c.mining_state = {mining = false}
+    h.stats.fled = (h.stats.fled or 0) + 1
+    local p = refuge(h)
+    if p then go(st, h, p.x, p.y, 3) else go(st, h, st.base.x + 6, st.base.y + 8, 5) end
+  end
+  if h.flee then
+    -- (still too close on arrival: on to the next place)
+    if not h.goal or walk(st, h) then h.flee = nil; h.idle = now + 30 end
+    return
+  end
+  -- a nest: turrets beside it do the shooting. Nobody there minds a visitor until the first shot. Then the eggs are picked up, and the turrets too.
+  if h.dig and h.dig.n:find("spawner") then
+    local x, s = h.dig_e, E.surface()
+    local d = h.dig
+    if not d.guns then
+      if not (x and x.valid) or now - d.t > 7200 then h.dig, h.dig_e, h.goal = nil, nil, nil; return end
+      -- (a turret reaches 18 tiles, and may end up a few tiles behind)
+      if away(c, d.x, d.y) > 11.5 then
+        if not h.goal then go(st, h, d.x, d.y, 10.5) end
+        walk(st, h)
+        return
+      end
+      if h.goal then halt(h); h.goal = nil end
+      d.guns, d.quiet = {}, now
+      for _ = 1, min(GUNS, count(h, "gun-turret")) do
+        local p = s.find_non_colliding_position("gun-turret", {c.position.x + (d.x - c.position.x) * 0.15, c.position.y + (d.y - c.position.y) * 0.15}, 8, 0.5)
+        local q = min(10, count(h, "firearm-magazine"))
+        local g = p and q > 0 and s.create_entity{name = "gun-turret", position = p, force = E.force()}
+        if g then give(h, "gun-turret", 1); g.insert{name = "firearm-magazine", count = q}; give(h, "firearm-magazine", q); d.guns[#d.guns + 1] = g end
+      end
+      h.cool = now + 60
+      return
+    end
+    -- until the nest is gone and all is quiet
+    if x and x.valid or #s.find_enemy_units({d.x, d.y}, 28, E.force()) > 0 and now - d.quiet < 3600 then
+      if now - d.quiet < 5400 then return end
+    end
+    -- out of reach behind some lake: another one, then
+    if x and x.valid then spare_it(h, d.x, d.y) end
+    if not d.loot then d.loot = now; h.mined = h.mined or {}; h.mined[d.n] = true; go(st, h, d.x, d.y, 2) end
+    if h.goal and now - d.loot < 1200 then walk(st, h); return end
+    for _, i in pairs(s.find_entities_filtered{type = "item-entity", position = {d.x, d.y}, radius = 14}) do
+      if i.valid and i.stack.valid_for_read and i.stack.name == "pentapod-egg" then
+        local q = c.insert{name = i.stack.name, count = i.stack.count}
+        d.got = (d.got or 0) + q
+        if q >= i.stack.count then i.destroy() end
+      end
+    end
+    for _, g in ipairs(d.guns) do if g.valid then c.mine_entity(g, true) end end
+    h.stats.nests = (h.stats.nests or 0) + 1
+    E.log{event = "nest", n = d.n, eggs = d.got or 0, took = now - d.t}
+    h.sites["pentapod-egg"] = nil
+    h.dig, h.dig_e, h.goal = nil, nil, nil
+    return
+  end
   if h.dig then
     -- mining goes on until the tree falls or enough ore is in the bag
     local x = h.dig_e
     if not (x and x.valid) or h.dig.until_ and count(h, h.dig.item) >= h.dig.until_ or now - h.dig.t > (h.dig.limit or 3600) then
+      -- a minute's walk and still not there, though it is close by or nobody has moved: something lies in between
+      if x and x.valid and not h.dig.limit and not h.dig.since and now - h.dig.t > 3600 and (away(c, h.dig.x, h.dig.y) < 40 or away(c, h.dig.from[1], h.dig.from[2]) < 10) then
+        spare_it(h, h.dig.x, h.dig.y); h.sites = {}
+      end
       -- a tree boxed in by what was built round it: it falls from where the engineer stands, or it would hold up that place for ever
       if x and x.valid and h.dig.limit then
         E.log{event = "felled", n = x.name, away = floor(away(c, x.position.x, x.position.y))}
         if not c.mine_entity(x, true) and x.valid then x.destroy() end
       end
+      if not (x and x.valid) or x.type == "resource" and h.dig.until_ and count(h, h.dig.item) >= h.dig.until_ then h.mined = h.mined or {}; h.mined[h.dig.n] = true end
       h.dig, h.dig_e = nil, nil
       c.mining_state = {mining = false}
       return
     end
-    if away(c, h.dig.x, h.dig.y) > (x.type == "resource" and 2.4 or 2.6) then
-      if not h.goal then go(st, h, h.dig.x, h.dig.y, x.type == "resource" and 2 or 2.2) end
+    -- (a boulder is wider than a tree, and within reach from further off)
+    local rock = x.name:find("volcanic") or x.name:find("stromatolite") or x.type == "plant"
+    if away(c, h.dig.x, h.dig.y) > (x.type == "resource" and 2.4 or rock and 6 or 2.6) then
+      if not h.goal then go(st, h, h.dig.x, h.dig.y, x.type == "resource" and 2 or rock and 5 or 2.2) end
       walk(st, h)
       return
     end
@@ -739,7 +951,7 @@ function H.tick(st)
     if c.selected == x and (x.type == "resource" or now - h.dig.since < 600) then c.mining_state = {mining = true, position = x.position}
     elseif now - h.dig.since > 60 * (x.prototype.mineable_properties.mining_time or 1) / 0.5 then
       -- something else covers it: the same time, without the cursor
-      if x.type == "resource" then h.sites[h.dig.item] = nil else c.mine_entity(x, true) end
+      if x.type == "resource" then h.sites[h.dig.item] = nil else h.mined = h.mined or {}; h.mined[x.name] = true; c.mine_entity(x, true) end
       h.dig, h.dig_e = nil, nil
       c.mining_state = {mining = false}
     end

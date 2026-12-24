@@ -9,6 +9,7 @@ local PIPE_HOP, BELT_HOP, FAST_HOP = 10, 5, 7
 R.FAST_COST = 12  -- a red underground pair costs some eighty gears: worth a dozen tiles of detour
 local function k2(x, y) return x * 4096 + y end
 local function ent(n, x, y, d) return {n = n, x = x + 0.5, y = y + 0.5, d = d} end
+R.PATIENCE = 1   -- how long a search may take: more where lava lies in the way
 R.ORE_COST = 4   -- ore is for drills: a run crosses it only when going round is much longer
 
 local function heap()
@@ -37,7 +38,10 @@ local function heap()
   end
   return H
 end
-local function toll(x, y) return T.any_ore(x, y, 1, 1) > 0 and R.ORE_COST or 0 end
+R.WET_COST = 6   -- a tile of marsh takes a landfill, and those are heavy
+local function firm(x, y) return T.firm(x, y, 1, 1) end
+R.BAD_COST = 12  -- and a demolisher's round is crossed by the shortest way
+local function toll(x, y) return (T.any_ore(x, y, 1, 1) > 0 and R.ORE_COST or 0) + (T.bad[x * 4096 + y] and R.BAD_COST or 0) + (T.wet and T.wet[x * 4096 + y] and R.WET_COST or 0) end
 
 -- Goal first, back to the start. Nodes only remember how they were reached (`hop`: tiles dived under, or nil), and the pieces are made
 -- here: building them for every step tried cost each world more than a gigabyte. `piece(from, node)` returns one or two entities.
@@ -73,7 +77,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
   local H = heap()
   local weight, turn = lane and 1 or 1.6, lane and TURN or 0.6
   local function h(x, y) return (abs(x - gx) + abs(y - gy)) * weight end
-  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and T.clear(x, y, 1, 1) and (not lane or lane[k2(x, y)]) end
+  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and firm(x, y) and (not lane or lane[k2(x, y)]) end
   if not ok(sx, sy) then R.why = "start taken"; return nil end
   if not ok(gx, gy) then R.why = "goal taken"; return nil end
   local open_side = false
@@ -88,7 +92,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
     if not best[key] then
       best[key] = true
       steps = steps + 1
-      if steps > (lane and 60000 or 15000) + 60 * h(sx, sy) then R.why = "budget"; return nil end
+      if steps > ((lane and 60000 or 15000) + 60 * h(sx, sy)) * R.PATIENCE then R.why = "budget"; return nil end
       if c.x == gx and c.y == gy and c.d ~= (gd + 1) % 4 + 1 then return trace(c, {ent("transport-belt", gx, gy, DIR[gd])}, belt_piece) end
       local function go(x, y, d, g, hop)
         if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then H.push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, hop = hop}) end
@@ -103,7 +107,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
         local axis = DX[c.d] ~= 0 and "x" or "y"
         for k = 1, R.FAST_COST and FAST_HOP or BELT_HOP do
           local ex, ey = c.x + DX[c.d] * k, c.y + DY[c.d] * k
-          if st.ugb[axis .. k2(ex, ey)] or st.ugb[axis .. k2(c.x, c.y)] then break end
+          if st.ugb[axis .. k2(ex, ey)] or st.ugb[axis .. k2(c.x, c.y)] or T.hot[k2(ex, ey)] then break end
           if k >= 2 and ok(ex, ey) then
             go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + k + (k > BELT_HOP and R.FAST_COST or 6), k)
           end
@@ -117,7 +121,7 @@ end
 local function search_pipe(st, starts, gx, gy, ban, open_start)
   local H = heap()
   local function h(x, y) return (abs(x - gx) + abs(y - gy)) * 0.7 end
-  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and T.clear(x, y, 1, 1) end
+  local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and firm(x, y) end
   local function lonely(x, y, d)
     for q = 1, 4 do
       if q ~= (d + 1) % 4 + 1 and st.fl[k2(x + DX[q], y + DY[q])] and not (x + DX[q] == gx and y + DY[q] == gy) then return false end
@@ -140,7 +144,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
     if not best[key] then
       best[key] = true
       steps = steps + 1
-      if steps > 15000 + 200 * far then R.why = "budget"; return nil end
+      if steps > (15000 + 200 * far) * R.PATIENCE then R.why = "budget"; return nil end
       if c.x == gx and c.y == gy then return trace(c, {ent("pipe", gx, gy)}, pipe_piece) end
       local function go(x, y, d, g, hop)
         if ok(x, y) and not best[k2(x, y) * 4 + d - 1] then H.push(g + h(x, y), {x = x, y = y, d = d, g = g, from = c, hop = hop, tag = c.tag}) end
@@ -154,7 +158,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
       if not st.ug[axis .. k2(c.x, c.y)] and not (open_start and not c.from) then
         for k = 1, PIPE_HOP do
           local ex, ey = c.x + DX[c.d] * k, c.y + DY[c.d] * k
-          if st.ug[axis .. k2(ex, ey)] then break end
+          if st.ug[axis .. k2(ex, ey)] or T.hot[k2(ex, ey)] then break end
           if k >= 2 and ok(ex, ey) then
             go(ex + DX[c.d], ey + DY[c.d], c.d, c.g + 3.2, k)
           end

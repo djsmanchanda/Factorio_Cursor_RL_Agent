@@ -7,7 +7,7 @@ import pytest
 spec = importlib.util.spec_from_file_location("check_plan", Path(__file__).parents[1] / "forge/check_plan.py")
 cp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cp)
-pytestmark = pytest.mark.fast
+pytestmark = pytest.mark.contracts
 
 
 def ent(n, x, y, d=0, kind="k", recipe=False, io=False):
@@ -58,6 +58,15 @@ def test_water_and_crude_pipes_side_by_side_are_one_system():
     joined, _ = cp.pipes(well + pump + [ent("pipe", 2, 2)])
     assert not any("WELL" in c and "PUMP" in c for _, c in apart)
     assert any("WELL" in c and "PUMP" in c for _, c in joined)
+
+
+def test_a_water_pipe_at_the_end_of_a_steam_engine_holds_two_fluids():
+    pump = [ent("offshore-pump", 4, -3, 0), ent("pipe", 3, -3), ent("pipe", 2, -3), ent("pipe", 1, -3)]
+    engine = ent("steam-engine", 0, 0, 0)
+    beside, _ = cp.pipes(pump + [engine])
+    touching, _ = cp.pipes(pump + [engine, ent("pipe", 0, -3)])
+    assert not any("steam-engine:steam" in c for _, c in beside)
+    assert any("steam-engine:steam" in c and "PUMP" in c for _, c in touching)
 
 
 def test_a_pipe_drawn_twice_is_reported():

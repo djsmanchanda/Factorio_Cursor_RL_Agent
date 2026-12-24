@@ -29,6 +29,14 @@ function M.recipes(st)
       if ok then out[name] = {t = r.energy, i = ings, y = main.amount or 1, hand = hand} end
     end
   end
+  -- a colony may make a thing by a recipe of another name
+  for item, name in pairs(st.ways or {}) do
+    local r, ings = game.forces.player.recipes[name], {}
+    if r and r.enabled then
+      for _, i in pairs(r.ingredients) do ings[i.name] = i.amount end
+      out[item] = {t = r.energy, i = ings, y = r.products[1].amount or 1, hand = true, name = name}
+    end
+  end
   st.recipes = out
   return out
 end
@@ -143,7 +151,8 @@ function M.refresh(st)
   if st.hand and M.by_hand then M.by_hand(st, st.wip) end
   st.pass = (st.pass or 0) + 1
   local patience = st.cfg.stuck_ticks * lag()
-  for id, p in pairs(st.pairs) do if p.req then
+  -- (robots swap a chest or a machine for a better one between two looks: that pair waits until its record is up to date)
+  for id, p in pairs(st.pairs) do if p.req and p.req.valid and not (p[1] and not p[1].m.valid) and not (p[2] and not p[2].m.valid) then
     local busy = p[1] and p[1].job or p[2] and p[2].job
     if not busy and p.sig == "" and not p.fixed and not p.labs then goto continue end
     -- a line with only standing orders changes slowly: look at it every fourth pass, reuse its figures in between
@@ -235,7 +244,8 @@ function M.plan(st, needs, stock)
   local short, waiting = {}, {}
   local idle, late = {}, {}
   for _, p in pairs(st.pairs) do for s = 1, 2 do
-    local c = p.req and p[s]
+    local c = p.req and p.req.valid and p[s]
+    if c and not c.m.valid then c = nil end
     if c and not c.next then
       local j = c.job
       if not j then idle[#idle + 1] = c

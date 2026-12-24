@@ -211,18 +211,26 @@ function B.silo(F)
 end
 
 ---------------------------------------------------------------- landing pad
--- Packs from orbit land here. One inserter puts them on the belt that starts at (9, 3).
-B.PAD_W, B.PAD_H = 9, 8
+-- Packs from orbit land here. Their belt starts at (10, 3) and is filled from both sides, one kind a lane: white ones from above, metallurgic ones, once
+-- there are any, from below. A third belt starts at (9, 6).
+B.PAD_W, B.PAD_H = 11, 8
+-- (The empty piece at (9, 3) makes that start a straight one. Without it white packs would come round a corner and fill the lane of the others.)
 function B.pad(F)
-  return {F:ent("cargo-landing-pad", 0, 0, N, 8, 8, {pad = true}), F:ent("fast-inserter", 8, 3, W, 1, 1, {filter = "space-science-pack"}), F:ent("medium-electric-pole", 8, 5)}
+  return {F:ent("transport-belt", 9, 3, E), F:ent("cargo-landing-pad", 0, 0, N, 8, 8, {pad = true}), F:ent("fast-inserter", 8, 2, W, 1, 1, {filter = "space-science-pack"}), F:ent("transport-belt", 9, 2, E), F:ent("transport-belt", 10, 2, S), F:ent("medium-electric-pole", 8, 5)}
+end
+function B.pad_outer(F, third)
+  local e = {F:ent("fast-inserter", 8, 4, W, 1, 1, {filter = "metallurgic-science-pack"}), F:ent("transport-belt", 9, 4, E), F:ent("transport-belt", 10, 4, N)}
+  if third then e[4] = F:ent("fast-inserter", 8, 6, W, 1, 1, {filter = "agricultural-science-pack"}) end
+  return e
 end
 
 ---------------------------------------------------------------- packs from elsewhere into a lab row
 -- Up to three more packs arrive at the row's far end on q3, q4 and q5. Inserters hand them to the last lab and on from lab to lab.
+-- `cut`: the outermost one forks right here, on its free side.
 B.FEED = 8
-function B.lab_feed(F, n, k)
+function B.lab_feed(F, n, k, cut)
   local e, p = {F:ent("inserter", 4 * n + 1, 2 + k, E)}, 4 * n + 2
-  for a = 0, B.FEED - 1 do e[#e + 1] = F:ent("transport-belt", p + a, 2 + k, W) end
+  for a = 0, B.FEED - 1 do e[#e + 1] = cut and a == 6 and F:ent("splitter", p + a, 2 + k, W, 1, 2) or F:ent("transport-belt", p + a, 2 + k, W) end
   return e
 end
 function B.lab_chain(F, n)

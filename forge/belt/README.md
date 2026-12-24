@@ -2,13 +2,15 @@
 # Belt factory
 
 The belt version of Forge. It plays a new game from the first hand-mined ore: an engineer builds a first base by hand, then a belt factory, and
-swaps machines for better ones as the labs unlock them. Ore, plates, parts, coal and science travel by belt. The older robot-fed version
+swaps machines for better ones as the labs unlock them. After white science the engineer flies to Vulcanus and Gleba, builds a factory on each and sends their packs
+home. Ore, plates, parts, coal and science travel by belt. The older robot-fed version
 stays in [../mod](../mod).
 
 ```bash
 python3 forge/forge.py demo --mod belt --ticks 600000 --every 20
 python3 forge/forge.py draw --mod belt --ticks 60 --cfg '{"dump":true}'             # draw only
 python3 forge/check_plan.py data/forge-lab/runs/draw/script-output/plan.json        # follow every belt, pipe and wire
+python3 forge/forge.py demo --mod belt --ticks 600000 --cfg '{"map":"plain-2"}'     # another map
 python3 forge/cohort.py NAME ARMS.json --ticks 900000 --host miniship --workers 6   # many worlds on another machine, about 2 GB each
 ```
 
@@ -56,7 +58,7 @@ one that can, and is swapped a few pieces at a time:
 | Inserter at a tap | plain | fast | |
 | Belt | yellow | | red, where a lane is the limit |
 | Chest | iron | | logistic, once robots fly |
-| Power | hand-filled chests | coal by belt | the second bus's spare solid fuel (solar farms if `solar` is set) |
+| Power | hand-filled chests | coal by belt | the second bus's spare solid fuel, then solar farms |
 
 **Robots come last**, as in the game: when the labs know them and the second bus makes their frames, the engineer sets the first roboport and puts the first
 twenty of each in. From then on they build beside the engineer.
@@ -103,6 +105,9 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [tiers.lua](tiers.lua) | the best machine known today, and upgrades in place |
 | [tech.lua](tech.lua) | what is known at the start and what to study next |
 | [pilot.lua](pilot.lua) | the first, robot-fed labs |
+| [terrain.lua](terrain.lua) | what the ground holds, on every planet |
+| [ship.lua](ship.lua), [expedition.lua](expedition.lua) | the freighter, its cargo and the journeys |
+| [colony.lua](colony.lua), [vulcanus.lua](vulcanus.lua), [gleba.lua](gleba.lua) | factories on other planets |
 
 ## How it is built
 
@@ -130,7 +135,26 @@ area that never rests. That area gets its next step:
 In a mixed row every recipe counts by itself. Helpers that rest would otherwise hide the machine that never does.
 
 When a third of a line's drills stand on bare ground, a fresh strip is drawn on what is left of the patches. It feeds the old strip
-from behind, and the idle drills are taken up.
+from behind or, where that end is walled in, joins the belt of the line from the side. The idle drills are taken up.
+
+Oil wells give less the longer they are pumped. When the refineries of a block stand without crude and its wells give less than they burn, the wells left over
+in the field join, then the pumpjacks get speed modules, then a pipe goes to the next field.
+
+**The target rises with research.** `climb = {per = 1 / 60, most = 3}`: every technology learnt, and every level of an endless one, adds a sixtieth of a pack a
+second. A new game starts at 0.65, stands near 0.85 at MP4 and passes 1.1 with white science. The packs of the second bus aim at the square of that times
+0.25, so they start low and catch up. When `speed-module-2` is known and the second bus makes processing units, every area gets another step.
+
+## Other maps
+
+`"map": "rich-1"` or `"plain-2"` plays on other ground; the number is the seed. `rich` has the playground's own settings, `plain` is what the game offers a new
+player. Biters are peaceful on both. The maps are made on first use.
+
+What ordinary ground needs that the playground did not:
+
+- Patches are small and far apart. The survey reaches 384 tiles; when no design fits, it looks out to 576, and after that for smaller designs (`shares`).
+- Oil may lie beyond the 320 tiles a pipeline spans. Pumps join the pieces, each with a pole of its own.
+- Up to four oil fields are tried when the nearest one cannot be reached.
+- Trees, rocks and the wrecks of the crash site are cleared where something is to stand.
 
 ## The second bus: military and utility science
 
@@ -141,7 +165,7 @@ from behind, and the idle drills are taken up.
 - Lubricant needs advanced oil, and advanced oil stops when any product backs up. Everything left over becomes solid fuel, and what
   the rockets do not take burns in a steam block. The refineries never stall and the surplus is power.
 - Batteries and electric engines share a lane, half each.
-- The packs travel by belt to the far end of the lab row and are handed on from lab to lab.
+- The packs travel by belt to the far ends of both lab rows and are handed on from lab to lab. Each belt forks shortly before the labs.
 
 Research goals are a list (`goals`). A goal waits until every pack it needs is being made; the last one fills the time until then.
 
@@ -155,7 +179,53 @@ says that whatever is left is enough.
 
 The platform stands round its hub. Three arms each hold an asteroid collector and a crusher for one kind of chunk; one furnace and two
 assemblers take the other places. Inserters stop on a circuit condition, so the hub never fills with one product. The landing pad asks
-for packs, and one belt takes them to the labs.
+for packs, and one belt takes them to the labs. (`platforms = 4` in a new game: when the target climbs past what the platforms make, 0.33 packs a second each,
+or the labs run short of white packs, another one goes up, as long as no journey needs the rockets.)
+
+## Other planets
+
+`planets = {"vulcanus", "gleba"}`: once white science lands, the labs learn thrusters and the way to the next planet.
+
+**The freighter** ([ship.lua](ship.lua)) is a second platform. It makes its own fuel from asteroids. Eight turrets on its front, fed by a belt, keep it whole. A
+flight takes up to 300 magazines, more than drifting ore gives, so it leaves with 700, made from ore and from iron plates that come up as cargo. It carries spare
+parts and puts back what asteroids knock off, in flight too. Weaker guns than `physical-projectile-damage-6` empty the hold on the way, so the engineer waits for that.
+
+**A journey** ([expedition.lua](expedition.lua)):
+
+1. The colony is drawn from orbit, so the first flight carries exactly what it takes, in the order things are built in, as far as the hold allows.
+2. The engineer loads the rockets by hand, each with whatever mix it lifts. A silo alone loads one kind of thing at a time.
+3. With empty pockets the engineer rides up and flies along. The landing pad comes down first, the engineer beside it.
+4. From then on robots run home, and the freighter shuttles: out with what the colony misses, back with its packs.
+5. When the first packs are home and the colony has nothing left to build, the engineer rides up from there, packs at home and flies to the next planet.
+
+The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
+
+A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
+on Gleba two machines beside the water pipe mix the concrete for the silo from bricks. A silo is of no use before its last part is there: when a colony lacks
+nothing else, the freighter waits for the whole load.
+
+A silo that orders by itself puts one kind of thing into a rocket. Once the engineer is away, two chests beside the silo collect a mix and an arm each loads
+it: an order of fourteen small things takes four rockets instead of fourteen. Only what a rocket is built from still goes by the silo's own order, because an arm puts
+that into the works.
+
+Refined concrete and barrels of lubricant take a fluid, which the mall has none of. One small machine each hangs on a pipe of the second bus.
+
+**A colony** ([colony.lua](colony.lua)) is a second factory with its own ground, queue, power and stock. It has no mall. Every part comes through the landing pad, except
+what only that ground can make; the pad also hands the parts for the next rocket straight to the silo beside it.
+
+| | Vulcanus ([vulcanus.lua](vulcanus.lua)) | Gleba ([gleba.lua](gleba.lua)) |
+|---|---|---|
+| Pack | metallurgic | agricultural |
+| Power | solar fields | four boilers on jellynuts, one solar field |
+| Made on the spot | foundries, big drills, tungsten carbide | biochambers, nutrients, eggs from nests |
+| Works | four foundries on lava, coal, calcite and tungsten by belt | eight biochambers along one belt that never stops |
+| Trouble | demolishers: nothing stands on their rounds, belts across them are mended | everything rots, and eggs hatch: what nobody takes is burnt |
+| Packs a second | 0.37 | 0.2 to 0.35 |
+
+**Into the labs.** Metallurgic packs share the belt of the white ones, agricultural packs join the belt of the military or utility ones. Each kind keeps a lane to
+itself, so one that no technology asks for cannot hold up the other. Research that has waited three minutes for a pack from another planet steps aside for ten.
+
+`{"bench": "planets"}` starts with silo, pad, power and endless chests at home, for trying the journeys alone.
 
 ## The starting chest
 
@@ -238,6 +308,7 @@ Both need the second bus, which makes robot frames and batteries.
   requester chest and an inserter beside a roboport put them to work.
 - `solar = {away = 200}`: when every steam block stands and power is still short, fields of 24 panels and 26 accumulators go up on clear ground at
   least that far from the factory. A field gives one megawatt, day and night.
+- A new game also has `share = 0.5, most = 60`: whenever nothing else is to be built, two more fields go up, until they give half of what the factory draws.
 
 ## Measured
 
@@ -298,8 +369,6 @@ With the test base and less research at the start, full starting chest unless no
 MP4 is from runs that stop there; the last two columns are from runs that go on to space, one line of code earlier. From nothing, the other layouts reach MP4 at 2,232,840 (rate 0.7), 2,607,060 (0.6) and 3,109,020 (0.5, an earlier version of the code). Red and nothing
 run their first labs from robots at 64,260 and 25,140.
 
-Not done yet: maps other than the start save.
-
 ## Checks
 
 `check_plan.py` follows every belt from drill to consumer, every pipe from well or pump to machine and every wire from the start grid.
@@ -313,10 +382,12 @@ which takes about four minutes.
 | Test | Proves |
 |---|---|
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
-| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, and in a new game |
+| `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, in a new game, and with the engineer on Vulcanus |
 | `tests/test_forge_space.py` | the platform builds itself from cargo and lands science |
 | `tests/test_forge_tech.py` | a start without research earns its first technologies, and a normal start keeps its own |
 | `tests/test_forge_scratch.py` | a new game starts with the game's own items and gets to drills, assemblers and steam power by hand |
+| `tests/test_forge_refill.py` | mines whose ore runs out are replaced before the line dries up |
+| `tests/test_forge_planets.py` | both colonies make their packs and ready a rocket; both buses fit two maps nobody tuned them for |
 
 Whatever goes into `storage` must be plain data: frames keep their methods in a registered metatable for that reason.
 
@@ -336,4 +407,15 @@ Things the game does that cost a run each:
 - A character without a player walks, mines and crafts like any other, but the pathfinder gives up on long ways. It walks in legs of 60 tiles.
 - A small pole taken down can cut off a whole mine that hung from it. Poles of the first base stay, and whatever loses the grid is wired up again.
 - An engineer who tidies its pockets into store chests and refills them at every tap empties the taps for ever: 7,000 belts in one world, and no green science.
+- An inserter whose filter is set after it was built has already picked up something else, and may hold it for ever. Filters belong on the blueprint.
+- The same goes for an inserter that serves two items: full of one, it keeps the other away. On Gleba every item has an arm of its own.
+- Bioflux and nutrients do not burn in a heating tower. Nutrients rot, and rot burns.
+- A platform may not enclose empty space, and a collector's mouth must hang over it.
+- A hub does not let go of a character without a player. An empty pod goes down, and the engineer stands where it landed.
+- Demolishers doze wherever they are until a player comes near. They walk fixed rounds and heal faster than 49 turrets hurt them.
+- Undergrounds do not pass beneath lava.
+- A cut boompuff blows up in the engineer's face.
+- A steam engine has an open end. A water pipe that touches it fills with steam: one refinery block never made a drop, and that world never flew.
+- A silo loads nothing for a hub that is nearly full, and a freighter without a free slot cannot store the magazines it makes.
+- Robots bring four of a thing when one is ordered. What is over a rocket's weight stays in the loader's hand until the next one.
 - All steam engines share the load evenly. Fuel that must be burned needs a block large enough to burn it when the factory is quiet.

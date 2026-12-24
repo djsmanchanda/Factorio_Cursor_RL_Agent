@@ -1,6 +1,6 @@
 # Path: tests/test_forge_save_reload.py | Purpose: A belt world must survive a save and reload in the middle of its build.
 """Test mode never saves, so a private headless server on a free localhost port does it. Needs the engine under FORGE_LAB and
-is skipped where that is missing. Takes about a minute."""
+is skipped where that is missing. Takes about three minutes; most of it is the flight to the other planet."""
 import importlib.util
 import json
 import socket
@@ -23,8 +23,8 @@ def reports(d):
     return {r["tick"]: r for r in forge.rows(d) if r["event"] == "report"}
 
 
-def serve(name, cfg):
-    """Build with Forge on a server, save at SAVE_AT, carry on to END. Returns the run directory."""
+def serve(name, cfg, save_at=SAVE_AT, end=END):
+    """Build with Forge on a server, save at `save_at`, carry on to `end`. Returns the run directory."""
     d = forge.stage(name, ROOT / "forge/belt", ROOT / "saves/mod_playground.zip")
     (d / "saves").mkdir(exist_ok=True)
     (d / "server.json").write_text(json.dumps({"name": name, "description": "", "visibility": {"public": False, "lan": False}, "auto_pause": False,
@@ -36,10 +36,10 @@ def serve(name, cfg):
         p = subprocess.Popen([str(forge.LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--start-server",
             str(d / "start.zip"), "--server-settings", str(d / "server.json"), "--bind", f"127.0.0.1:{port}"], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, cwd=d, text=True)
         try:
-            p.stdin.write("/forge " + json.dumps({"save_at": SAVE_AT, "speed": 1000, **cfg}) + "\n")
+            p.stdin.write("/forge " + json.dumps({"save_at": save_at, "speed": 1000, **cfg}) + "\n")
             p.stdin.flush()
             stop = time.time() + 150
-            while time.time() < stop and p.poll() is None and max(reports(d), default=0) < END:
+            while time.time() < stop and p.poll() is None and max(reports(d), default=0) < end:
                 time.sleep(0.5)
         finally:
             p.terminate()
@@ -66,3 +66,27 @@ def test_reloaded_world_builds_on_exactly_like_one_never_reloaded(tmp_path, name
     for t in later:
         for key in ("built", "made", "queue", "active"):
             assert json.dumps(resumed[t][key], sort_keys=True) == json.dumps(straight[t][key], sort_keys=True), (t, key)
+
+
+def test_reloaded_colony_builds_on_exactly_like_one_never_reloaded(tmp_path):
+    """Home from endless chests, the engineer on Vulcanus, the freighter on its way: all of it has to come back from the save."""
+    at, end = 229200, 241200
+    d = serve("test-save-server-colony", {"bench": "planets", "planets": ["vulcanus"], "max_ticks": 1000000, "stop_at": "none"}, at, end)
+    log = (d / "stdout.txt").read_text()
+    assert "Cannot serialise" not in log and "non-recoverable" not in log
+    straight = reports(d)
+    assert max(straight, default=0) >= end, log[-800:]
+    trip = straight[end]["far"]["trips"][0]
+    assert trip[0] == "vulcanus" and trip[2]["built"], trip[:2]
+    kept = tmp_path / "mid.zip"
+    kept.write_bytes((d / "saves/forge-mid.zip").read_bytes())
+    run = forge.run("test-save-resumed-colony", {"max_ticks": end - at + 5}, mod_dir=ROOT / "forge/belt", save=kept)
+    assert "non-recoverable" not in (Path(run["dir"]) / "stdout.txt").read_text()
+    resumed = reports(run["dir"])
+    later = [t for t in resumed if at < t <= end]
+    assert len(later) >= 5
+    for t in later:
+        a, b = resumed[t]["far"], straight[t]["far"]
+        for key in ("built", "made", "queue", "active"):
+            assert json.dumps(a["trips"][0][2][key], sort_keys=True) == json.dumps(b["trips"][0][2][key], sort_keys=True), (t, key)
+        assert a["hub"] == b["hub"] and a.get("at") == b.get("at"), t

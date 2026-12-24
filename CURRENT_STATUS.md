@@ -2482,3 +2482,12 @@ also reached white science (1,704,240 and 1,783,560). The old start is `{"start"
 the second bus reloads identically. One map, in peaceful mode: nothing is built against biters.
 Evidence: docs/overhaul/evidence/belt_from_scratch_20261223.json. 20 focused tests passed; fast gate failed only on its case budget (952/940, over
 before this change). Lifecycle: new Forge worlds only.
+
+## 2026-12-24 06:45 IST — Forge belt factory: other maps, solar, Vulcanus and Gleba, targets that rise
+`"map": "rich-N"` or `"plain-N"` plays a new game on other ground. A freighter with its own fuel, guns and spare parts takes the engineer to Vulcanus and
+Gleba; each colony is drawn from orbit, builds itself and sends its packs home, where they reach all labs. The target climbs a sixtieth of a pack a second
+with every technology. Solar fields join when power runs short. Mines and oil wells that run dry are replaced.
+Evidence: six new games of 5.5M ticks on six maps (docs/overhaul/evidence/belt_planets_20261224.json, one version earlier): all reached MP4 (1,181,580 to
+2,562,600), five white science, and two finished technologies on metallurgic packs (first at 2,903,156); no agricultural pack arrived. The faults behind that are fixed here and checked on benches with endless parts: both colonies make packs on every map tried and a kit takes
+10 rockets instead of 20. Full new games with this code are still to be run. The start with the test base reaches MP4 at 428,970 (419,760 before). All Forge tests and the fast gate (940) passed.
+Lifecycle: new Forge worlds only.

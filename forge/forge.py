@@ -9,6 +9,33 @@ LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "Github_Desktop/Factorio_Cu
 MODS = ["base", "elevated-rails", "quality", "recycler", "space-age", "factorio_forge"]
 
 
+# Maps besides the playground: "KIND-SEED", made on first use. "rich" has the playground's own settings on other ground, "plain" is what the game offers
+# a new player. Biters are peaceful on all of them: Forge builds no defences.
+ORE = ("coal", "copper-ore", "crude-oil", "iron-ore", "stone", "uranium-ore")
+KINDS = {
+    "rich": {"starting_area": 4, "autoplace_controls": {**{n: {"frequency": 2, "size": 2, "richness": 2} for n in ORE}, "enemy-base": {"frequency": 0.75, "size": 2, "richness": 1}}},
+    "plain": {},
+}
+
+
+def world(name):
+    path = LAB / "maps" / f"{name}.zip"
+    if not path.exists():
+        kind, seed = name.rsplit("-", 1)
+        d = LAB / "maps" / f"make-{name}-{os.getpid()}"
+        (d / "mods").mkdir(parents=True)
+        (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS[:-1]]}))
+        (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
+        (d / "gen.json").write_text(json.dumps({"peaceful_mode": True, **KINDS[kind]}))
+        r = subprocess.run([str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--create", str(d / "map.zip"),
+                            "--map-gen-settings", str(d / "gen.json"), "--map-gen-seed", seed], capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            raise RuntimeError(r.stdout[-2000:])
+        os.replace(d / "map.zip", path)
+        shutil.rmtree(d)
+    return path
+
+
 def stage(name, mod_dir, save):
     d = LAB / "runs" / name
     if d.exists():
@@ -24,7 +51,7 @@ def stage(name, mod_dir, save):
 
 
 def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600):
-    d = stage(name, mod_dir, save)
+    d = stage(name, mod_dir, world(cfg["map"]) if cfg.get("map") else save)
     t = time.time()
     cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
            "--test-save", str(d / "start.zip"), "--test-ticks", str(cfg.get("max_ticks", 400000) + 10), "--test-arg", json.dumps(cfg)]

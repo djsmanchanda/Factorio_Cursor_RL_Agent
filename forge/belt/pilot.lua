@@ -104,12 +104,17 @@ function P.tend(st, set_requests, ahead)
     local rest = ceil(t.research_unit_count * (1 - f.research_progress)) + 4
     for _, g in pairs(t.research_unit_ingredients) do
       if not P.PACKS[g.name] then want, group = {}, {}; break end
-      local have = 0
-      for _, e in ipairs(p.ents) do if e.pilot == "lab" then local m = s.find_entity("lab", {e.x, e.y}); if m then have = have + m.get_inventory(defines.inventory.lab_input).get_item_count(g.name) end end end
+      local have, short, each = 0, 0, st.hand and min(12, ceil(rest * g.amount / #p.labs)) or 0
+      for _, e in ipairs(p.ents) do if e.pilot == "lab" then
+        local m = s.find_entity("lab", {e.x, e.y})
+        local q = m and m.get_inventory(defines.inventory.lab_input).get_item_count(g.name)
+        if q then have = have + q; short = short + max(0, each - q) end
+      end end
       local lack = max(0, rest * g.amount - have)
       if st.hand then
-        -- shared out over the labs; what lies in the pockets and chests is counted by the mall
-        local each = min(12, ceil(rest * g.amount / #p.labs))
+        -- shared out over the labs, and every one of them needs its share: what others hold is of no use to it. What lies in the pockets and chests is
+        -- counted by the mall.
+        lack = max(lack, short)
         want[g.name] = each
         if lack > 0 then group[#group + 1] = {g.name, min(lack, ahead)} end
       elseif lack > 0 then
