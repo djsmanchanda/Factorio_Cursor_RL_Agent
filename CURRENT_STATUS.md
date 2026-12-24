@@ -2502,3 +2502,10 @@ silo on the playground at 972,000 (1,380,000 in round 2), white science at 1,083
 colony had sent packs by then. The start with the test base reaches MP4 at 434,160 (428,970 before).
 Speed (forge_threads_20261224.json): more update threads make a Forge world slower; caching in the script +39%, large memory pages +13%. `cohort.py --mode many|single`.
 All Forge tests and the fast gate (940) passed. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 00:42 IST — Forge belt factory: no electric poles on space platforms
+A platform is one electric network from end to end, so the science platform (13 poles) and the freighter (24, 6 spare) no longer take any; solar panels stand
+closer. Foundation: 191 to 171 and 527 to 488 tiles. Undergrounds need deck above them all the way: the first draft cut both magazine belts and left 14 of 15
+turrets empty, which test flights showed; `tests/test_forge_decks.py` now checks both decks without the game.
+Evidence: 8 trips to Vulcanus or Gleba and back with the new freighter and 8 with the old, nothing lost on any. Deck, space, planet (4), plan and continuous
+tests and the fast gate (940) passed. Lifecycle: new Forge worlds only; platforms in running games keep their poles.

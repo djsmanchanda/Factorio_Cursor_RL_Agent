@@ -239,7 +239,7 @@ packs, and puts back what asteroids knock off, in flight too. Of 85 flights on t
 
 **A journey** ([expedition.lua](expedition.lua)):
 
-0. The freighter takes 521 tiles, ten thousand plates of steel. They are made and laid aside from the moment the first platform goes up, not when the labs know thrusters.
+0. The freighter takes 488 tiles, nearly ten thousand plates of steel, and no poles: a platform is one electric network from end to end, and only what runs underground needs deck above it. They are made and laid aside from the moment the first platform goes up, not when the labs know thrusters.
 1. The colony is drawn from orbit, so the first flight carries exactly what it takes, in the order things are built in, as far as the hold allows.
 2. The engineer loads the rockets by hand, each with whatever mix it lifts. A silo alone loads one kind of thing at a time.
 3. With empty pockets the engineer rides up and flies along. The landing pad comes down first, the engineer beside it.
