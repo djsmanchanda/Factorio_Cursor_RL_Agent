@@ -762,6 +762,7 @@ local function run_belt(st, name, sx, sy, sd, gx, gy, gd)
     if e then local n = 0; for _, q in ipairs(e) do if q.n:find("^fast") then n = n + 1 end end; E.log{event = "red", what = name, n = n} end
   end
   if not e then E.log{event = "route_failed", what = name, why = R.why, from = {sx, sy}, to = {gx, gy}, at = {tostring(st.occ[k2(sx, sy)]), tostring(st.occ[k2(gx, gy)])}}; return nil end
+  if st.outpost then local n = 0; for _, q in ipairs(e) do if q.io == "input" then n = n + 1 end end; E.log{event = "belt", what = name, pieces = #e, dives = n, direct = math.abs(sx - gx) + math.abs(sy - gy)} end
   st.tag = "run " .. name
   E.claim(st, e)
   return e

@@ -10,6 +10,7 @@ R.FAST_COST = 12  -- a red underground pair costs some eighty gears: worth a doz
 local function k2(x, y) return x * 4096 + y end
 local function ent(n, x, y, d) return {n = n, x = x + 0.5, y = y + 0.5, d = d} end
 R.HASTE = 0.7    -- how strongly a pipe is drawn to its goal: above one it takes the first way it finds, however long the search would have been for the best
+R.HURRY = 1.6    -- the same for a belt's first, rough way
 R.PATIENCE = 1   -- how long a search may take: more where lava lies in the way
 R.ORE_COST = 4   -- ore is for drills: a run crosses it only when going round is much longer
 
@@ -40,7 +41,7 @@ local function heap()
   return H
 end
 R.WET_COST = 6   -- a tile of marsh takes a landfill, and those are heavy
-local function firm(x, y) return T.firm(x, y, 1, 1) end
+local function firm(x, y) return T.firm(x, y, 1, 1) or T.thin(x, y) end
 R.BAD_COST = 12  -- and a demolisher's round is crossed by the shortest way
 local function toll(x, y) return (T.any_ore(x, y, 1, 1) > 0 and R.ORE_COST or 0) + (T.bad[x * 4096 + y] and R.BAD_COST or 0) + (T.wet and T.wet[x * 4096 + y] and R.WET_COST or 0) end
 
@@ -76,7 +77,7 @@ end
 local TURN = 6
 local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
   local H = heap()
-  local weight, turn = lane and 1 or 1.6, lane and TURN or 0.6
+  local weight, turn = lane and 1 or R.HURRY, lane and TURN or 0.6
   local function h(x, y) return (abs(x - gx) + abs(y - gy)) * weight end
   local function ok(x, y) return not st.occ[k2(x, y)] and not ban[k2(x, y)] and firm(x, y) and (not lane or lane[k2(x, y)]) end
   if not ok(sx, sy) then R.why = "start taken"; return nil end

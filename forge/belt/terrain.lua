@@ -14,9 +14,10 @@ T.wet = nil              -- tiles a belt may cross once they are filled in: Gleb
 T.bad = {}               -- tiles a belt had better cross quickly: a demolisher's round
 function T.use(name)
   if name == here then return end
-  shelf[here] = {grids = grids, water = T.water, hot = T.hot, bad = T.bad, wet = T.wet, r = R}
+  shelf[here] = {grids = grids, water = T.water, hot = T.hot, bad = T.bad, wet = T.wet, slim = T.slim, r = R}
   local q = shelf[name] or {r = 384, hot = {}, bad = {}}
   T.bad, T.wet = q.bad, q.wet
+  T.slim = q.slim
   here, grids, T.water, T.hot, R, T.R, W = name, q.grids, q.water, q.hot, q.r, q.r, 2 * q.r + 1
 end
 -- One table per row: a flat one has more than 2^20 entries on a wide map, and from there on Lua takes minutes to fill it.
@@ -63,7 +64,7 @@ function T.survey(surface)
     surface.request_to_generate_chunks({0, 0}, floor(R / 32) + 1)
     surface.force_generate_chunk_requests()
   end
-  local blocked, amount = {}, {}
+  local blocked, amount, slim = {}, {}, {}
   local count = {}
   T.water, T.hot = {}, {}
   T.wet = here == "gleba" and {} or nil
@@ -78,15 +79,24 @@ function T.survey(surface)
     local b = e.bounding_box
     for x = floor(b.left_top.x) - 1, floor(b.right_bottom.x) + 1 do
       for y = floor(b.left_top.y) - 1, floor(b.right_bottom.y) + 1 do
-        if x >= -R and x < R and y >= -R and y < R then blocked[key(x, y)] = 1 end
+        if x >= -R and x < R and y >= -R and y < R then
+          blocked[key(x, y)] = 1
+          -- (the box round a cliff is far wider than the cliff, which often lies across it. Buildings and whoever walks between them keep that distance; a belt
+          -- needs only its own tile, and can dive under what is really there: on Vulcanus it went round every ridge, three times as far as the crow flies)
+          if here ~= "nauvis" and slim[x * 4096 + y] == nil then
+            slim[x * 4096 + y] = surface.count_entities_filtered{area = {{x + 0.1, y + 0.1}, {x + 0.9, y + 0.9}}, type = "cliff", limit = 1} == 0
+          end
+        end
       end
     end
   end
+  for _, q in pairs(T.water) do slim[q] = nil end
+  T.slim = slim
   -- nests stay where they are: nothing is built on them or right beside them
   for _, e in pairs(surface.find_entities_filtered{area = area, type = {"unit-spawner", "turret"}, force = "enemy"}) do
     local w = e.type == "turret" and 3 or 6
     for x = floor(e.position.x) - w, floor(e.position.x) + w do for y = floor(e.position.y) - w, floor(e.position.y) + w do
-      if x >= -R and x < R and y >= -R and y < R then blocked[key(x, y)] = 1 end
+      if x >= -R and x < R and y >= -R and y < R then blocked[key(x, y)] = 1; slim[x * 4096 + y] = nil end
     end end
   end
   grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
@@ -121,6 +131,8 @@ function T.amount(name, x, y, w, h) return sum(grids.amount[name], x, y, w, h) o
 function T.any_ore(x, y, w, h) return sum(grids.any, x, y, w, h) or 0 end
 -- True when no water or cliff touches the rectangle.
 function T.clear(x, y, w, h) return sum(grids.blocked, x, y, w, h) == 0 end
+-- One tile for a belt or a pipe: beside a cliff there is room for it.
+function T.thin(x, y) return T.slim and T.slim[x * 4096 + y] or false end
 -- The same, but marsh counts as ground: it can be filled in.
 function T.firm(x, y, w, h)
   if T.clear(x, y, w, h) then return true end

@@ -29,11 +29,14 @@ function C.with(col, f, ...)
   storage.world = col.world
   T.use(col.world)
   R.PATIENCE = 8
+  -- (few belts and long ones, with ridges in between: the best way is worth looking for, and so is a dive with red ones, which come along as spares)
+  local red, hurry = R.FAST_COST, R.HURRY
+  R.FAST_COST, R.HURRY = 12, 1.05
   if not T.ready() then T.survey(E.surface()) end
   local a, b = f(col, ...)
   storage.world = was
   T.use(was or "nauvis")
-  R.PATIENCE = 1
+  R.PATIENCE, R.FAST_COST, R.HURRY = 1, red, hurry
   return a, b
 end
 function C.new(st, world)
