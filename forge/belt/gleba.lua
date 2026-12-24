@@ -1,0 +1,352 @@
+-- Path: forge/belt/gleba.lua | Purpose: The colony on Gleba: fruit, eggs and nutrients on one belt that never stops, agricultural science packs.
+--
+-- Everything here rots. So nothing may ever stand still: one belt, the river, runs past all biochambers. Each takes what it needs from it and puts back
+-- what it makes, and whatever nobody wanted is burnt in two heating towers at the end, eggs before they hatch included. Bioflux does not burn: it has
+-- two short belts of its own. Nutrients do not burn either: what is left of them rots in a chest, and rot burns. Two agricultural towers on
+-- the natural soils feed it; robots only carry the few seeds back. The first chambers are started by hand, from then on the river keeps itself going.
+-- The sun gives a quarter of what it gives at home, but one jellynut holds ten megajoules: on its way that belt runs past four boilers.
+local T = require("terrain")
+local E = require("engine")
+local D = require("design")
+local R = require("router")
+local C = require("colony")
+local B = require("blocks")
+local frame = require("frame")
+local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
+local N, EA, SO, W = 0, 4, 8, 12
+local G = {}
+G.PACK = "agricultural-science-pack"
+-- what the engineer gathers, and from what
+G.DIG = {spoilage = true, yumako = true, jellynut = true, ["iron-ore"] = true, ["copper-ore"] = true, ["pentapod-egg"] = true}
+G.GATHER = {"iron-ore", "copper-ore", "yumako", "jellynut", "spoilage", "pentapod-egg"}
+G.DUG = {spoilage = true, yumako = true, jellynut = true, ["iron-ore"] = true, ["copper-ore"] = true, ["pentapod-egg"] = true, nutrients = true, ["yumako-seed"] = true, ["jellynut-seed"] = true}
+-- made by hand on the spot, with what has to come from home for one
+G.MADE = {
+  biochamber = {["iron-plate"] = 20, ["electronic-circuit"] = 5, landfill = 1}, nutrients = {}, ["agricultural-tower"] = {["steel-plate"] = 10, ["electronic-circuit"] = 3, landfill = 1},
+  ["heating-tower"] = {boiler = 2, concrete = 20, ["heat-pipe"] = 5}, ["heat-pipe"] = {["steel-plate"] = 10, ["copper-plate"] = 20},
+  ["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200},
+}
+G.WAYS = {nutrients = "nutrients-from-spoilage"}
+G.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
+G.LOAD = 200                        -- packs that are worth a flight: they rot within the hour
+G.SPARE = {["transport-belt"] = 20, ["medium-electric-pole"] = 5, pipe = 10, inserter = 2, ["fast-inserter"] = 2, ["gun-turret"] = 5, ["firearm-magazine"] = 60}
+G.WATCH = {"yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "biochamber", "agricultural-tower"}
+local function k2(x, y) return x * 4096 + y end
+local function h(F, d) return floor(F:dir(d) / 4) + 1 end
+
+---------------------------------------------------------------- the river
+-- Local tiles: the river runs along y = 0 from x = -6 to 21. Fruit has a belt of its own below, one kind a lane, that ends at the two chambers which
+-- open it: what is not wanted yet waits there or on the tree instead of drifting off to the fire.
+G.W, G.H, G.X, G.Y = 32, 16, -9, -7
+local function river(F)
+  local o = {belts = {}, pipes = {}, small = {}, C = {}, towers = {}}
+  local function put(l, n, x, y, d, w, q, extra) l[#l + 1] = F:ent(n, x, y, d, w, q, extra) end
+  local L, S = o.belts, o.small
+  -- what an arm may take for its chamber: without a list it picks up whatever drifts by before the chamber stands, and holds it for ever
+  local EAT = {filter = "nutrients"}
+  for x = -6, 21 do put(L, "fast-transport-belt", x, 0, EA) end
+  for x = -8, 5 do put(L, "transport-belt", x, 6, EA) end
+  for x = 6, -2, -1 do put(L, "transport-belt", x, -6, W) end           -- bioflux back to the head, for nutrients
+  for x = 8, 15 do put(L, "transport-belt", x, -6, EA) end              -- and on to science
+  local function chamber(key, x, y, d, recipe) o.C[key] = F:ent("biochamber", x, y, d, 3, 3, {recipe = recipe, role = key, takes = key == "food" or nil}) end
+  -- a spoonful of nutrients from spoilage, all the time: whatever happens, the river can start again
+  put(S, "assembling-machine-2", -7, -4, N, 3, 3, {recipe = "nutrients-from-spoilage"}); put(S, "inserter", -6, -1, N); put(S, "inserter", -6, -5, N, 1, 1, {filter = "spoilage"})
+  put(S, "requester-chest", -6, -6, nil, 1, 1, {role = "rot", ask = {spoilage = 100}})
+  -- two hampers of fruit to start with, each beside the lane that is not its own: arms lay things down on the far side
+  put(S, "inserter", -5, 7, SO, 1, 1, {filter = "yumako"}); put(S, "steel-chest", -5, 8, nil, 1, 1, {role = "hamper1"})
+  put(S, "inserter", -6, 5, N, 1, 1, {filter = "jellynut"}); put(S, "steel-chest", -6, 4, nil, 1, 1, {role = "hamper2"})
+  -- nutrients from bioflux, before anybody who eats them
+  chamber("rich", -3, -4, N, "nutrients-from-bioflux")
+  put(S, "fast-inserter", -3, -1, N); put(S, "fast-inserter", -2, -1, N); put(S, "inserter", -1, -1, SO, 1, 1, EAT); put(S, "inserter", -2, -5, N, 1, 1, {filter = "bioflux"})
+  -- the pilot light: fruit to mash, and some of the mash straight to nutrients. The two keep each other going on yumako alone.
+  chamber("mash", 1, 2, N, "yumako-processing"); put(S, "fast-inserter", 1, 5, SO, 1, 1, {filter = "yumako"}); put(S, "inserter", 3, 1, N, 1, 1, EAT)
+  for q, x in ipairs{1, 2} do put(S, "fast-inserter", x, 1, SO, 1, 1, {role = "out1" .. q, filter = {"yumako-mash", "spoilage"}}) end
+  chamber("food", 1, -4, N, "nutrients-from-yumako-mash"); put(S, "fast-inserter", 1, -1, SO, 1, 1, {filter = "yumako-mash"}); put(S, "fast-inserter", 2, -1, N); put(S, "inserter", 3, -1, SO, 1, 1, EAT)
+  chamber("jelly", 5, 2, N, "jellynut-processing"); put(S, "fast-inserter", 5, 5, SO, 1, 1, {filter = "jellynut"}); put(S, "inserter", 5, 1, N, 1, 1, EAT)
+  for q, x in ipairs{6, 7} do put(S, "fast-inserter", x, 1, SO, 1, 1, {role = "out2" .. q, filter = {"jelly", "spoilage"}}) end
+  -- the few seeds straight into chests, for the towers; fruit that has rotted at the end of its belt goes there as well
+  put(S, "inserter", 0, 3, EA, 1, 1, {filter = "yumako-seed"}); put(S, "passive-provider-chest", -1, 3, nil, 1, 1, {role = "seeds1"})
+  put(S, "inserter", 7, 5, N, 1, 1, {filter = "jellynut-seed"}); put(S, "inserter", 6, 6, W, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 7, 6, nil, 1, 1, {role = "seeds2"})
+  -- before the eggs: they would take every nutrient. (Every item comes with an arm of its own: one that holds something the chamber is full of would
+  -- keep what it lacks away for good.)
+  chamber("flux", 6, -4, N, "bioflux")
+  put(S, "inserter", 6, -1, SO, 1, 1, EAT); put(S, "fast-inserter", 7, -1, SO, 1, 1, {filter = "yumako-mash"}); put(S, "fast-inserter", 8, -1, SO, 1, 1, {filter = "jelly"})
+  for _, x in ipairs{6, 8} do put(S, "inserter", x, -5, SO, 1, 1, {filter = "bioflux"}) end
+  put(S, "inserter", 5, -3, EA, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 4, -3, nil, 1, 1)
+  -- eggs: each chamber takes one back for two and a half; what science leaves is burnt
+  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, EAT)
+  chamber("egg2", 13, 2, SO, "pentapod-egg"); put(S, "inserter", 13, 1, SO); put(S, "inserter", 14, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 15, 1, N, 1, 1, EAT)
+  chamber("science", 15, -4, N, G.PACK)
+  put(S, "inserter", 15, -1, N, 1, 1, {filter = "spoilage"}); put(S, "inserter", 16, -1, SO, 1, 1, {filter = "pentapod-egg"}); put(S, "inserter", 17, -1, SO, 1, 1, EAT); put(S, "inserter", 15, -5, N, 1, 1, {filter = "bioflux"})
+  put(S, "inserter", 16, -5, SO, 1, 1, {filter = G.PACK}); put(S, "passive-provider-chest", 16, -6, nil, 1, 1, {role = "packs"})
+  -- spoilage for the hand-made spoonful and for new machines
+  put(S, "inserter", 18, -1, SO, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 18, -2, nil, 1, 1, {bar = 4})
+  -- the end of everything
+  o.towers = {F:ent("heating-tower", 19, -4, N, 3, 3), F:ent("heating-tower", 17, 2, N, 3, 3)}
+  for x = 19, 21 do put(S, "fast-inserter", x, -1, SO) end
+  for x = 17, 19 do put(S, "fast-inserter", x, 1, N) end
+  put(S, "fast-inserter", 21, 1, N, 1, 1, {filter = {"nutrients", "bioflux"}}); put(S, "steel-chest", 21, 2); put(S, "fast-inserter", 20, 2, EA, 1, 1, {filter = "spoilage"})
+  for x = 11, 15 do put(o.pipes, "pipe", x, 5) end
+  for _, p in ipairs{{-5, -1}, {-4, -5}, {-4, 5}, {8, 5}, {0, 2}, {0, -1}, {4, -2}, {7, -5}, {9, -3}, {13, -5}, {14, -2}, {18, -4}, {8, 2}, {12, 2}, {4, 2}, {16, 2}, {20, 1}} do put(S, "medium-electric-pole", p[1], p[2]) end
+  return o
+end
+
+---------------------------------------------------------------- the towers
+-- A tower works a square of seven by seven beds of three tiles. Counts those that lie wholly on the right soil, less the two its own arms stand on.
+local function beds(count, x, y)
+  local n = 0
+  for i = -3, 3 do for j = -3, 3 do if (i ~= 0 or j ~= 0) and count(x - 1 + 3 * i, y - 1 + 3 * j, 3, 3) == 9 then n = n + 1 end end end
+  return n
+end
+local function soils(col, name)
+  local set, list = {}, {}
+  for _, t in pairs(E.surface().find_tiles_filtered{name = name, area = {{-T.R + 30, -T.R + 30}, {T.R - 30, T.R - 30}}}) do set[k2(t.position.x, t.position.y)] = true end
+  local count = T.counter(set)
+  for k in pairs(set) do
+    local x = floor(k / 4096 + 0.5); local y = k - x * 4096
+    for _, d in ipairs{{0, 0}, {4, 0}, {-4, 0}, {0, 4}, {0, -4}} do
+      local cx, cy = x + d[1], y + d[2]
+      if (cx + cy) % 2 == 0 and T.clear(cx - 1, cy - 1, 3, 3) then
+        local n = beds(count, cx, cy)
+        if n >= 6 then list[#list + 1] = {x = cx, y = cy, n = n} end
+      end
+    end
+  end
+  table.sort(list, function(a, b) local p, q = min(a.n, 14) * 6 - (abs(a.x) + abs(a.y)) * 0.25, min(b.n, 14) * 6 - (abs(b.x) + abs(b.y)) * 0.25; if p ~= q then return p > q end return k2(a.x, a.y) < k2(b.x, b.y) end)
+  -- a few places well apart
+  local out = {}
+  for _, c in ipairs(list) do
+    local far = true
+    for _, o in ipairs(out) do if abs(o.x - c.x) + abs(o.y - c.y) < 30 then far = false end end
+    if far and #out < 5 then out[#out + 1] = c end
+  end
+  return out
+end
+-- The tower with its arms: seeds come in on one side, fruit leaves on the other. `rot` turns the fruit side.
+local function tower(col, c, rot, seed, fruit)
+  local F = frame(nil, c.x, c.y, rot)
+  -- F's corner is a tile corner: the tower's middle tile is (0, 0) before turning
+  local o = {F:ent("agricultural-tower", -1, -1, N, 3, 3), F:ent("inserter", 2, 0, W, 1, 1, {filter = fruit}), F:ent("inserter", -2, 0, W, 1, 1, {filter = seed}), F:ent("requester-chest", -3, 0, nil, 1, 1, {ask = {[seed] = 6}}), F:ent("medium-electric-pole", 2, -1), F:ent("medium-electric-pole", -2, -1),
+    -- the wild trees in its beds fall too, and their wood would stay in its tray for ever
+    F:ent("inserter", -2, 1, EA, 1, 1, {filter = fruit, but = true}), F:ent("steel-chest", -3, 1)}
+  local x, y = F:tile(3, 0)
+  return o, x, y, h(F, EA)
+end
+
+-- Set the river going, all in one visit: fruit into the hampers and a few nutrients to burn into the pilot light. The others are fed by the river.
+function G.light(col, fruit)
+  local a, l, deps = col.at, {}, {}
+  l[1] = {n = "yumako", q = fruit, at = a.hamper1.n, x = a.hamper1.x, y = a.hamper1.y}
+  l[2] = {n = "jellynut", q = fruit, at = a.hamper2.n, x = a.hamper2.x, y = a.hamper2.y}
+  for k, q in pairs{food = 7, mash = 7} do l[#l + 1] = {n = "nutrients", q = q, at = a[k].n, x = a[k].x, y = a[k].y} end
+  table.sort(l, function(p, q) if p.n ~= q.n then return p.n > q.n end return p.x * 4096 + p.y < q.x * 4096 + q.y end)
+  for id, k in pairs(col.up) do if not k:find("egg") and k ~= "science" then deps[id] = true end end
+  E.add(col, {kind = "light", ents = {}, extra = {yumako = fruit, jellynut = fruit, nutrients = 14}, loads = l, deps = deps})
+end
+-- The engineer looks after the garden: fruit from the wild while its own trees are few, nuts for boilers that went out, a cold river lit again, an egg
+-- for a chamber that has lost its own.
+local FEW = 7
+local function feed(col, loads, kind)
+  local extra = {}
+  for _, l in ipairs(loads) do extra[l.n] = (extra[l.n] or 0) + l.q end
+  E.add(col, {kind = kind or "feed", ents = {}, extra = extra, loads = loads})
+end
+function G.tend(col)
+  for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local k = col.units[id].kind; if k == "light" or k == "feed" or k == "chamber" then col.cold_t = nil; return end end end
+  local out = {}
+  -- enough seeds in the chest: the rest goes down the river and is burnt, before the chamber chokes on it
+  for i = 1, 2 do
+    local box = col.role["seeds" .. i]
+    for q = 1, 2 do local arm = col.role["out" .. i .. q]; if box and box.valid and arm and arm.valid then arm.use_filters = box.get_item_count(i == 1 and "yumako-seed" or "jellynut-seed") < 200 end end
+  end
+  for _, b in pairs(E.surface().find_entities_filtered{name = "boiler", force = "player"}) do
+    if b.get_fuel_inventory().is_empty() then out[#out + 1] = {n = "jellynut", q = 10, at = "boiler", x = b.position.x, y = b.position.y} end
+  end
+  if #out > 0 then return feed(col, out) end
+  local food = col.role.food
+  local cold = food and food.valid and food.status == defines.entity_status.no_fuel
+  col.cold_t = cold and (col.cold_t or game.tick) or nil
+  if cold then
+    if game.tick - col.cold_t > 1200 then
+      col.cold_t = nil
+      E.log{event = "relight", world = col.world}
+      G.light(col, 150)
+    end
+    return
+  end
+  col.trees = col.trees or {}
+  for i, q in ipairs{{"yumako", "yumako-tree"}, {"jellynut", "jellystem"}} do
+    local g, m = col.grove[q[1]], col.role["hamper" .. i]
+    col.trees[q[1]] = E.surface().count_entities_filtered{name = q[2], area = {{g.x - 10, g.y - 10}, {g.x + 11, g.y + 11}}}
+    if col.trees[q[1]] < min(FEW, g.n) and m and m.valid and m.get_item_count(q[1]) < 10 then out[#out + 1] = {n = q[1], q = 200, at = m.name, x = m.position.x, y = m.position.y} end
+  end
+  if #out > 0 then return feed(col, out) end
+  -- (the second egg chamber picks its first egg from the river, once the first one works)
+  local m = col.role.egg1
+  if m and m.valid and m.status == defines.entity_status.item_ingredient_shortage and m.get_inventory(defines.inventory.crafter_input).get_item_count("pentapod-egg") == 0 then
+    for _, id in ipairs(col.queue) do if col.units[id].kind == "egg" then return end end
+    col.egg_t = col.egg_t or game.tick
+    if game.tick - col.egg_t > 3600 then col.egg_t = nil; feed(col, {{n = "pentapod-egg", q = 1, at = m.name, x = m.position.x, y = m.position.y}}, "egg") end
+    return
+  end
+  col.egg_t = nil
+end
+function G.design(col)
+  local ys, js = soils(col, "natural-yumako-soil"), soils(col, "natural-jellynut-soil")
+  if #ys == 0 or #js == 0 then return false, "no soil: " .. #ys .. " " .. #js end
+  local pairs_ = {}
+  for _, a in ipairs(ys) do for _, b in ipairs(js) do pairs_[#pairs_ + 1] = {a = a, b = b, v = abs(a.x - b.x) + abs(a.y - b.y) + 0.5 * (abs(a.x + b.x) + abs(a.y + b.y)) / 2 - 3 * min(a.n, 12) - 3 * min(b.n, 12)} end end
+  table.sort(pairs_, function(p, q) if p.v ~= q.v then return p.v < q.v end return p.a.x < q.a.x end)
+  local function try(i)
+    local p, ok, why = pairs_[i], nil, nil
+    -- a try that fails leaves nothing behind
+    col.occ, col.fl, col.ug, col.ugb, col.grid, col.ports, col.posts, col.units, col.queue, col.planned, col.pumps, col.depot_site = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+    col.nchunk, col.plan_mw, col.fail, col.filled, col.landfill, col.cast = nil, nil, nil, nil, nil, nil
+    ok, why = G.draw(col, p.a, p.b)
+    E.log{event = "gleba", try = i, beds = {p.a.n, p.b.n}, at = {p.a.x, p.a.y, p.b.x, p.b.y}, why = why, landfill = col.landfill}
+    return ok, why
+  end
+  -- landfill weighs fifty kilos a piece: of the first three sites that work the driest one, unless one needs next to none
+  local best, at, good, why = nil, nil, 0, nil
+  for i = 1, min(8, #pairs_) do
+    local ok
+    ok, why = try(i); at = i
+    if ok then
+      local n = col.landfill or 0
+      if n <= 60 then return true end
+      if not best or n < best.n then best = {i = i, n = n} end
+      good = good + 1
+      if good == 3 then break end
+    end
+  end
+  if not best then return false, why end
+  if best.i ~= at then try(best.i) end
+  return true
+end
+function G.draw(col, a, b)
+  local mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
+  col.hub = {x = floor(mx), y = floor(my)}
+  col.grove = {yumako = a, jellynut = b}
+  -- the works between the soils, with some room round them
+  local F = D.find_block(col, G.W, G.H, G.X, G.Y, mx, my, 130, function(F) local x, y = F:at(-8, 0); return abs(x - a.x) + abs(y - a.y) + abs(x - b.x) + abs(y - b.y) end, nil, 4)
+  if not F then return false, "no room for the works" end
+  local cx, cy = F:at(6, 0)
+  col.hub = {x = floor(cx), y = floor(cy)}
+  if not C.base(col, cx, cy, 90) then return false, "no landing site" end
+  local o = river(F)
+  local x0, y0, w0, h0 = F:rect(G.X, G.Y, G.W, G.H)
+  for x = x0, x0 + w0 - 1 do for y = y0, y0 + h0 - 1 do col.occ[k2(x, y)] = nil end end
+  local chambers = {}
+  for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do chambers[#chambers + 1] = o.C[k] end
+  for _, l in ipairs{o.belts, o.pipes, o.small, chambers, o.towers} do E.claim(col, l) end
+  local WAY = {yumako = {-8, 5, 0, -1}, jellynut = {-8, 7, 0, 1}, water = {16, 5, 1, 0}}
+  local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local x, y = F:tile(w[1] + q * w[3], w[2] + q * w[4]); local k = k2(x, y); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
+  for n in pairs(WAY) do way(n, true) end
+  -- the boilers, near the head of the fruit belt
+  local bx, by = F:tile(-8, 7)
+  local P = D.find_block(col, 9, B.STEAM_H, -2, B.STEAM_TOP, (bx + b.x) / 2, (by + b.y) / 2, 160, function(Q)
+    local ix, iy = Q:at(-2, 0); local ox, oy = Q:at(7, 0)
+    return abs(ix - b.x) + abs(iy - b.y) + 1.5 * (abs(ox - bx) + abs(oy - by))
+  end, nil, 2)
+  if not P then return false, "no room for boilers" end
+  local px, py, pw, ph = P:rect(-2, B.STEAM_TOP, 9, B.STEAM_H)
+  for x = px, px + pw - 1 do for y = py, py + ph - 1 do col.occ[k2(x, y)] = nil end end
+  local head, block = B.steam_head(P), B.steam_module(P, 0)
+  E.claim(col, head); E.claim(col, block)
+  local heat = {{-2, 0}, {-3, 0}, {-2, -2}, {-3, -2}, {7, 0}, {8, 0}}
+  for _, q in ipairs(heat) do local k = k2(P:tile(q[1], q[2])); col.occ[k] = col.occ[k] or "heat" end
+  local function open_heat(a, c) for _, q in ipairs{{a, c}, {a < 0 and a - 1 or a + 1, c}} do local k = k2(P:tile(q[1], q[2])); if col.occ[k] == "heat" then col.occ[k] = nil end end return P:tile(a, c) end
+  -- the towers and the belts that bring their fruit; the side the fruit leaves on is the one with the shortest way
+  local fruit = {}
+  for _, q in ipairs{{a, "yumako", {-8, 5}, SO, "yumako-seed"}, {b, "jellynut", {-8, 7}, N, "jellynut-seed"}} do
+    local c, n, goal, gd, seed = q[1], q[2], q[3], q[4], q[5]
+    local gx, gy = F:tile(goal[1], goal[2])
+    way(n)
+    local past
+    if n == "jellynut" then
+      -- from the boilers on to the river, then from the tower to the boilers
+      local ox, oy = open_heat(7, 0)
+      past = D.run_belt(col, "jellynut on", ox, oy, h(P, EA), gx, gy, h(F, gd))
+      if not past then return false, "jellynut on" end
+      gx, gy = open_heat(-2, 0)
+    end
+    local best
+    for rot = 0, 3 do
+      local e, sx, sy, sd = tower(col, c, rot, seed, n)
+      local free = E.free(col, e) and T.clear(sx, sy, 1, 1) and not col.occ[k2(sx, sy)]
+      for _, x in ipairs(e) do if x.n ~= "agricultural-tower" then free = free and T.clear(floor(x.x), floor(x.y), 1, 1) end end
+      if free then
+        local v = abs(sx + 6 * R.DX[sd] - gx) + abs(sy + 6 * R.DY[sd] - gy)
+        if not best or v < best.v then best = {v = v, e = e, sx = sx, sy = sy, sd = sd} end
+      end
+    end
+    if not best then return false, "no place for the " .. n .. " tower" end
+    E.claim(col, best.e)
+    local run = D.run_belt(col, n, best.sx, best.sy, best.sd, gx, gy, past and h(P, EA) or h(F, gd))
+    if not run then return false, n .. " run" end
+    fruit[n] = {e = best.e, run = run, past = past}
+  end
+  way("water")
+  local wx, wy = F:tile(16, 5)
+
+  -- Power first: boilers beside the landing site, lit with nuts from the wild trees. Samples teach what can be built here; the engineer gathers while
+  -- robots build.
+  E.add(col, {kind = "sample", ents = {}, extra = {["iron-ore"] = 1}})
+  local hx, hy = open_heat(-2, -2)
+  local taps = {}
+  local ok, why = C.pump(col, "boiler-water", hx, hy)
+  if not ok then return false, why end
+  for _, e in ipairs(why) do taps[#taps + 1] = e end
+  E.emit(col, "boilers", head, {size = 40})
+  local lit = E.emit(col, "boilers", block, {size = 60})
+  for _, e in ipairs(block) do if e.n == "boiler" then E.add(col, {kind = "feed", ents = {}, extra = {jellynut = 25}, loads = {{n = "jellynut", q = 25, at = "boiler", x = e.x, y = e.y}}, deps = {[lit.id] = true}}) end end
+  C.robots(col, 30, 20)
+  C.fields(col, 1)
+  E.add(col, {kind = "sample", ents = {}, extra = {yumako = 50}}); E.add(col, {kind = "sample", ents = {}, extra = {["copper-ore"] = 1}})
+  -- a sack of spoilage before the hunt for eggs, which do not keep; ten nutrients by hand teach how biochambers are made
+  local larder = E.add(col, {kind = "larder", ents = {}, extra = {spoilage = 500}})
+  local first = E.add(col, {kind = "larder", ents = {}, extra = {nutrients = 10}, deps = {[larder.id] = true}})
+  E.emit(col, "river-belt", o.belts, {nowire = true, size = 60})
+  E.emit(col, "river", o.small, {size = 40})
+  ok, why = C.pump(col, "water", wx, wy)
+  if not ok then return false, why end
+  for _, l in ipairs{why, o.pipes} do for _, e in ipairs(l) do taps[#taps + 1] = e end end
+  E.emit(col, "river-pipe", o.pipes, {nowire = true})
+  -- a rocket lifts a hundred slabs of concrete, but bricks for a thousand
+  local mix, n0 = {}, #col.queue
+  for _ = 1, 2 do mix[#mix + 1] = D.sip(col, taps, "concrete", {["stone-brick"] = 100}) end
+  for _, e in ipairs(mix) do
+    local u, q = E.emit(col, "concrete", e), ceil(110 / #mix)
+    E.add(col, {kind = "feed", ents = {}, extra = {["iron-ore"] = q}, loads = {{n = "iron-ore", q = q, at = e[3].n, x = e[3].x, y = e[3].y}}, deps = {[u.id] = true}})
+    col.cast = {concrete = {["stone-brick"] = 0.5}}
+  end
+  -- it takes the longest of all, so it begins as soon as there is power
+  local at = 1
+  for i = 1, n0 do if col.units[col.queue[i]].kind == "solar" or col.units[col.queue[i]].kind == "boiler-water" then at = i + 1 end end
+  for i = n0 + 1, #col.queue do table.insert(col.queue, at + i - n0 - 1, table.remove(col.queue, i)) end
+  E.log{event = "gleba", mixers = #mix}
+  for _, n in ipairs{"yumako", "jellynut"} do
+    E.emit(col, n .. "-belt", fruit[n].run, {nowire = true, size = 40})
+    if fruit[n].past then E.emit(col, n .. "-belt", fruit[n].past, {nowire = true, size = 40}) end
+    E.emit(col, n, fruit[n].e)
+  end
+  for _, t in ipairs(o.towers) do E.add(col, {kind = "river", ents = {t}, frame = "p0"}) end
+  col.at, col.up = {}, {}
+  for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do
+    local c = o.C[k]
+    col.at[k] = {n = c.n, x = c.x, y = c.y}
+    col.up[E.add(col, {kind = "chamber", ents = {c}, frame = "p0", deps = {[first.id] = true}}).id] = k
+  end
+  for _, e in ipairs(o.small) do if e.role and e.role:find("^hamper") then col.at[e.role] = {n = e.n, x = e.x, y = e.y} end end
+  -- the rest of the sack goes where the spoonful is made
+  local rot; for _, e in ipairs(o.small) do if e.role == "rot" then rot = e end end
+  if rot then E.add(col, {kind = "larder", ents = {}, extra = {spoilage = 300}, loads = {{n = "spoilage", q = 300, at = rot.n, x = rot.x, y = rot.y}}, deps = {[first.id] = true}}) end
+  G.light(col, 250)
+  local eggs = {}
+  for id, k in pairs(col.up) do eggs[id] = k:find("^egg") and true or nil end
+  E.add(col, {kind = "feed", ents = {}, extra = {["pentapod-egg"] = 2}, loads = {{n = "pentapod-egg", q = 1, at = o.C.egg1.n, x = o.C.egg1.x, y = o.C.egg1.y}, {n = "pentapod-egg", q = 1, at = o.C.egg2.n, x = o.C.egg2.x, y = o.C.egg2.y}}, deps = eggs})
+  C.silo(col)
+  return true
+end
+C.PLANET.gleba = G
+return G

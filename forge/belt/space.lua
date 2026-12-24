@@ -61,7 +61,7 @@ end
 -- What the finished platform needs beyond its hub, as items.
 function S.bill(ents) local b = {}; for _, e in ipairs(ents) do b[e.n] = (b[e.n] or 0) + 1 end return b end
 
--- Put the blueprint down round the hub; the platform builds it from what the rockets bring.
+-- Put the blueprint down round the hub; the platform builds it from what the rockets bring. The same again puts back what asteroids have knocked off.
 function S.lay(p, ents, tiles)
   local s, n = p.surface, 0
   for _, t in pairs(tiles) do
@@ -69,8 +69,28 @@ function S.lay(p, ents, tiles)
       if s.create_entity{name = "tile-ghost", inner_name = "space-platform-foundation", position = {t[1] + 0.5, t[2] + 0.5}, force = p.force} then n = n + 1 end
     end
   end
-  for _, e in ipairs(ents) do s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = p.force} end
+  for _, e in ipairs(ents) do
+    if not s.find_entity(e.n, {e.x, e.y}) and not s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.4, limit = 1}[1] then E.ghost(s, e, p.force); n = n + 1 end
+  end
   return n
+end
+-- A platform may not enclose empty space: the tile that would close a ring round a hole is never built. So holes are filled in.
+function S.solid(tiles)
+  local full, x0, x1, y0, y1 = {}, -5, 5, -5, 5
+  local function key(x, y) return x * 4096 + y end
+  for x = -5, 4 do for y = -5, 4 do full[key(x, y)] = true end end   -- the starter pack's own
+  for _, t in pairs(tiles) do full[key(t[1], t[2])] = true; x0, x1, y0, y1 = math.min(x0, t[1]), math.max(x1, t[1]), math.min(y0, t[2]), math.max(y1, t[2]) end
+  local seen, todo = {[key(x0 - 1, y0 - 1)] = true}, {{x0 - 1, y0 - 1}}
+  while #todo > 0 do
+    local c = table.remove(todo)
+    for _, d in ipairs{{1, 0}, {-1, 0}, {0, 1}, {0, -1}} do
+      local x, y = c[1] + d[1], c[2] + d[2]
+      local k = key(x, y)
+      if x >= x0 - 1 and x <= x1 + 1 and y >= y0 - 1 and y <= y1 + 1 and not full[k] and not seen[k] then seen[k] = true; todo[#todo + 1] = {x, y} end
+    end
+  end
+  for x = x0, x1 do for y = y0, y1 do local k = key(x, y); if not full[k] and not seen[k] then tiles[x .. "," .. y] = {x, y} end end end
+  return tiles
 end
 -- What the platform still misses, as items: blueprints less what its hub holds.
 function S.missing(p)
@@ -96,6 +116,11 @@ function S.request(p, want, memo)
   for k = i + 1, memo.slots or 0 do sec.clear_slot(k) end
   memo.slots = i
 end
+local function limit(x, e) x.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = e.gate}, comparator = e.above and ">" or "<", constant = e.above or e.keep} end
+-- Another amount for an arm that takes from the hub only what lies there beyond it.
+function S.spare(ents, item, n)
+  for _, e in ipairs(ents) do if e.above and e.gate == item and e.above ~= n then e.above = n; if e.e and e.e.valid then limit(e.e, e) end end end
+end
 -- Recipes, filters and circuit conditions of whatever stands by now. Returns how many pieces are still missing.
 function S.tend(p, ents)
   local s, hub, open = p.surface, p.hub, 0
@@ -109,12 +134,11 @@ function S.tend(p, ents)
         e.e = x
         if e.recipe then x.set_recipe(e.recipe) end
         if e.chunk then x.set_filter(1, e.chunk) end
-        if e.filter then x.use_filters = true; x.set_filter(1, e.filter) end
         if e.gate then
           x.get_wire_connector(red, true).connect_to(hub.get_wire_connector(red, true))
           local c = x.get_or_create_control_behavior()
           c.circuit_enable_disable = true
-          c.circuit_condition = {first_signal = {type = "item", name = e.gate}, comparator = "<", constant = e.keep}
+          limit(x, e)
         end
       end
     end
@@ -122,7 +146,38 @@ function S.tend(p, ents)
   return open
 end
 
+-- Poles built one by one in orbit may end up on separate wires. Joins them all; returns how many wires that took.
+function S.wire(p)
+  local copper, n = defines.wire_connector_id.pole_copper, 0
+  local poles = p.surface.find_entities_filtered{type = "electric-pole"}
+  for _ = 1, 40 do
+    local done = true
+    for _, a in ipairs(poles) do for _, b in ipairs(poles) do if a.electric_network_id ~= b.electric_network_id then
+      local x, y = a.get_wire_connector(copper, true), b.get_wire_connector(copper, true)
+      if x.can_wire_reach(y) and x.connect_to(y) then n = n + 1; done = false end
+    end end end
+    if done then break end
+  end
+  return n
+end
 ---------------------------------------------------------------- on the ground
+-- Everything one platform is made of.
+local function cargo(st)
+  -- it is made before the first launch, so that no rocket waits for the mall
+  local ents, tiles = S.plan(st.cfg.panels)
+  local n = 0
+  for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end
+  local list = S.bill(ents)
+  list["space-platform-starter-pack"], list["space-platform-foundation"] = 1, n
+  local names = {}
+  for item in pairs(list) do names[#names + 1] = item end
+  table.sort(names)
+  for _, item in ipairs(names) do
+    local q = list[item]
+    while q > 0 do local k = math.min(q, 25); E.add(st, {kind = "cargo", ents = {}, extra = {[item] = k}, keep = {[item] = k}}); q = q - k end
+  end
+  st.orbit = {step = "cargo"}
+end
 -- Silo, concrete, landing pad and the cargo for the platform, queued behind the second bus. `do_` holds the director's own steps.
 function S.open(st, do_)
   local d = st.D
@@ -139,22 +194,29 @@ function S.open(st, do_)
   E.cover(st, s.ents[1].x, s.ents[1].y, 20)
   E.emit(st, s.key, s.ents)
   E.emit(st, "pad-belt", d.pad.run, {nowire = true, size = 40})
-  E.emit(st, "pad-belt", B.lab_feed(lab.F, lab.cells, d.pad.k), {nowire = true})
+  E.emit(st, "pad-belt", B.lab_feed(lab.F, lab.cells, d.pad.k, d.pad.at_labs), {nowire = true})
+  local two = st.designs[1].labs[2]
+  if d.pad.arm then E.emit(st, "pad-belt", d.pad.arm, {nowire = true, size = 40}); E.emit(st, "pad-belt", B.lab_feed(two.F, two.cells, d.pad.k), {nowire = true}) end
   E.emit(st, "pad", B.pad(d.pad.F))
-  -- cargo is made before the first launch, so that no rocket waits for the mall
-  local ents, tiles = S.plan(st.cfg.panels)
-  local n = 0
-  for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end
-  local list = S.bill(ents)
-  list["space-platform-starter-pack"], list["space-platform-foundation"] = 1, n
-  local names = {}
-  for item in pairs(list) do names[#names + 1] = item end
-  table.sort(names)
-  for _, item in ipairs(names) do
-    local q = list[item]
-    while q > 0 do local k = math.min(q, 25); E.add(st, {kind = "cargo", ents = {}, extra = {[item] = k}, keep = {[item] = k}}); q = q - k end
+  cargo(st)
+end
+-- One platform makes a third of a white pack a second in a new game, and half a one once inserters carry more. When the target has climbed well past
+-- that, or the labs run short of them, another one goes up, as long as no journey needs the rockets.
+S.EACH = 0.33
+function S.grow(st, want)
+  local o = st.orbit
+  if not o or o.step ~= "run" or not st.miles.space or #st.queue > 20 or game.tick - (o.up or st.miles.space + st.t0) < 36000 then return end
+  local n = #(st.orbits or {}) + 1
+  local labs = st.areas and st.areas.lab
+  if n >= (st.cfg.platforms or 1) or want < 1.1 * S.EACH * n and not (labs and (labs.miss[S.PACK] or 0) > 0.15) then return end
+  if st.ship and st.ship.step ~= "ready" or st.cfg.planets and not st.ship and not K.locked("thruster") then return end
+  for _, t in ipairs(st.trips or {}) do
+    if t.step ~= "run" and t.step ~= "dead" and not (t.step == "find" and not E.force().technologies["planet-discovery-" .. t.world].researched) then return end
   end
-  st.orbit = {step = "cargo"}
+  st.orbits = st.orbits or {}
+  st.orbits[n] = o
+  E.log{event = "orbit", step = "another", n = n + 1, want = want}
+  cargo(st)
 end
 
 -- The platform's life: ordered when its cargo lies ready, laid out when its hub stands, tended until every piece works.
@@ -175,7 +237,7 @@ function S.tick(st)
     end
     for _, id in ipairs(st.active) do if st.units[id].kind == "cargo" then return end end
     f.unlock_space_platforms()
-    o.p = f.create_space_platform{name = "Forge", planet = storage.world or "nauvis", starter_pack = "space-platform-starter-pack"}
+    o.p = f.create_space_platform{name = "Forge " .. #(st.orbits or {}) + 1, planet = storage.world or "nauvis", starter_pack = "space-platform-starter-pack"}
     o.step = "starter"
     E.log{event = "orbit", step = "ordered"}
   elseif o.step == "starter" then
@@ -198,10 +260,22 @@ function S.tick(st)
       if game.tick - o.t > 7200 and q > have then st.orbit_lack = st.orbit_lack or {}; st.orbit_lack[n] = q - have end
     end
     if open == 0 and not next(want) then
-      o.step = "run"
+      local n = S.wire(o.p)
+      if n > 0 then E.log{event = "orbit", step = "wires", n = n} end
+      o.step, o.up = "run", game.tick
       S.request(o.p, {}, o)
       E.log{event = "orbit", step = "built"}
     end
+  elseif o.step == "run" and game.tick % 7200 < 60 then
+    for _, l in ipairs{st.orbits or {}, {o}} do for _, q in ipairs(l) do
+      if q.p and q.p.valid and q.p.hub and S.tend(q.p, q.ents) > 0 then
+        -- (one at a time: the rockets serve the platform that is being built)
+        for i, x in ipairs(st.orbits or {}) do if x == q then st.orbits[i], st.orbit = o, q end end
+        q.step, q.t = "build", game.tick
+        E.log{event = "orbit", step = "mends", pieces = S.lay(q.p, q.ents, q.tiles)}
+        return
+      end
+    end end
   end
   if o.p and o.p.valid and o.p.surface and st.pad and st.pad.valid and not st.pad_set then
     st.pad_set = true
@@ -216,7 +290,10 @@ function S.tick(st)
 end
 -- Packs made in orbit so far.
 function S.made(st)
-  local o = st.orbit
-  return o and o.p and o.p.valid and o.p.surface and E.force().get_item_production_statistics(o.p.surface).get_input_count(S.PACK) or 0
+  local n = 0
+  for _, l in ipairs{st.orbits or {}, {st.orbit}} do for _, o in ipairs(l) do
+    if o.p and o.p.valid and o.p.surface then n = n + E.force().get_item_production_statistics(o.p.surface).get_input_count(S.PACK) end
+  end end
+  return n
 end
 return S

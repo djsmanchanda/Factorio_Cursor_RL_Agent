@@ -40,7 +40,7 @@ local function sums(u)
   for _, e in pairs(u.ents) do local item = e.item or e.n; u.bom[item] = (u.bom[item] or 0) + 1 end
   for n, q in pairs(u.extra or {}) do u.bom[n] = (u.bom[n] or 0) + q end
   local w = 0
-  for n, q in pairs(u.bom) do w = w + (E.MW[n] or 0) * q end
+  for _, e in pairs(u.ents) do w = w + (E.MW[e.item or e.n] or 0) end
   u.mw = w
 end
 function M.fit(st, u)

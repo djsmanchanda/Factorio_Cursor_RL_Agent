@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "forge"))
 import evolve  # noqa: E402
 
-pytestmark = pytest.mark.fast
+pytestmark = pytest.mark.contracts
 
 
 def result(points, miles=(), code=0, advanced=0):

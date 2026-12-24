@@ -1,0 +1,277 @@
+-- Path: forge/belt/vulcanus.lua | Purpose: The colony on Vulcanus: metal from lava, tungsten from the ground, metallurgic science packs.
+--
+-- Four foundries and two small machines stand in one block beside a lava lake. Lava and acid come by pipe, calcite, coal and tungsten ore by belt; the
+-- stone that metal from lava leaves behind goes back into the lava. Foundries and big drills are only made here, from tungsten the engineer first
+-- breaks out of boulders. Tungsten patches lie where demolishers patrol: nothing is built near the line they walk, except the belt that crosses it.
+local T = require("terrain")
+local E = require("engine")
+local D = require("design")
+local R = require("router")
+local C = require("colony")
+local frame = require("frame")
+local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
+local N, EA, SO, W = 0, 4, 8, 12
+local V = {}
+V.PACK = "metallurgic-science-pack"
+V.DIG = {["tungsten-ore"] = true, calcite = true}   -- by the engineer's hand
+V.GATHER = {"calcite", "tungsten-ore"}
+V.DUG = {["tungsten-ore"] = true, calcite = true, ["tungsten-carbide"] = true}   -- never ordered from home
+-- made on the spot, and what of it comes from home
+V.MADE = {
+  foundry = {}, ["big-mining-drill"] = {},   -- their parts are ordered by the pieces that fill the machines
+  ["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200},
+}
+V.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}   -- for two rockets
+-- to mend what a demolisher flattens: comes with the first load and is kept in stock
+V.LOAD = 800                        -- packs that are worth a flight
+V.SPARE = {["transport-belt"] = 60, ["underground-belt"] = 12, ["fast-underground-belt"] = 8, ["medium-electric-pole"] = 5, ["big-electric-pole"] = 5, pipe = 20, ["pipe-to-ground"] = 6, ["electric-mining-drill"] = 1, inserter = 2}
+V.WATCH = {"tungsten-ore", "calcite", "coal", "carbon", "tungsten-carbide", "tungsten-plate", V.PACK, "foundry", "big-mining-drill"}
+local function k2(x, y) return x * 4096 + y end
+local function h(F, d) return floor(F:dir(d) / 4) + 1 end
+
+---------------------------------------------------------------- the works
+-- Local tiles; the copper foundry stands on -2 .. 2 both ways. Copper and iron foundries below, science and tungsten plate above them, carbide to
+-- the left. Pipes: lava along y = 3, acid along y = -9. Belts: calcite up x = 4, stone down x = 5, ore along y = -11, coal along y = -4.
+V.W, V.H, V.X, V.Y = 28, 19, -15, -13
+local function works(F)
+  local o = {pipes = {}, belts = {}, small = {}, late = {}, F = {}}
+  local function put(l, n, x, y, d, w, q, extra) l[#l + 1] = F:ent(n, x, y, d, w, q, extra) end
+  local P, L, S = o.pipes, o.belts, o.small
+  for x = -1, 2 do put(P, "pipe", x, 3) end
+  put(P, "pipe-to-ground", 3, 3, W); put(P, "pipe-to-ground", 6, 3, EA); put(P, "pipe", 7, 3); put(P, "pipe", 8, 3)
+  for _, x in ipairs{-1, 8} do put(P, "pipe", x, -3); put(P, "pipe", x, -4) end
+  for x = -10, -5 do put(P, "pipe", x, -9) end
+  for y = 4, -2, -1 do put(L, "transport-belt", 4, y, N) end
+  for y = -2, 4 do put(L, "transport-belt", 5, y, SO) end
+  for x = -12, 9 do put(L, "transport-belt", x, -11, EA) end
+  for x = -14, -9 do put(L, "transport-belt", x, -4, EA) end
+  put(L, "transport-belt", 5, -7, W); put(L, "transport-belt", 4, -7, W)
+  -- calcite in, stone out
+  put(S, "inserter", 3, 0, EA); put(S, "long-handed-inserter", 6, -1, W); put(S, "long-handed-inserter", 3, 1, W); put(S, "inserter", 6, 1, EA)
+  -- tungsten ore to the carbide machine and the plate foundry; plates and carbide to the science foundry
+  put(S, "long-handed-inserter", -4, -9, N); put(S, "inserter", 9, -10, N)
+  -- (these three only when the plate foundry makes plates: before that they would carry off the drills it makes and the carbide)
+  put(o.late, "inserter", 6, -7, EA); put(o.late, "inserter", 3, -7, EA); put(o.late, "inserter", -3, -7, W)
+  put(S, "inserter", -7, -7, W); put(S, "inserter", -9, -5, SO)
+  put(S, "inserter", 0, -4, N); put(S, "passive-provider-chest", 0, -3, nil, 1, 1, {role = "packs"})
+  for _, p in ipairs{{-3, -5}, {-7, -8}, {3, -1}, {6, 0}, {6, -8}} do put(S, "medium-electric-pole", p[1], p[2]) end
+  put(S, "assembling-machine-2", -6, -8, N, 3, 3, {recipe = "tungsten-carbide", role = "carbide", takes = true})
+  o.carbide = S[#S]
+  put(S, "chemical-plant", -10, -8, N, 3, 3, {recipe = "carbon"})
+  o.F.copper = F:ent("foundry", -2, -2, N, 5, 5, {recipe = "molten-copper-from-lava"})
+  o.F.iron = F:ent("foundry", 7, -2, N, 5, 5, {recipe = "molten-iron-from-lava"})
+  o.F.science = F:ent("foundry", -2, -9, N, 5, 5, {recipe = V.PACK})
+  o.F.plate = F:ent("foundry", 7, -9, N, 5, 5, {recipe = "big-mining-drill", role = "plate", takes = true})
+  return o
+end
+-- Barrels are emptied into the machine that makes foundries.
+local function yard(F)
+  return {F:ent("assembling-machine-2", 0, 0, N, 3, 3, {recipe = "empty-lubricant-barrel", role = "barrels"}), F:ent("pipe", 1, 3),
+    F:ent("assembling-machine-2", 0, 4, N, 3, 3, {recipe = "foundry", role = "maker", takes = true}), F:ent("medium-electric-pole", 3, 3)}
+end
+
+---------------------------------------------------------------- tungsten
+-- The line demolishers walk, as pieces of straight line.
+local function patrols()
+  local s, seen, out = E.surface(), {}, {}
+  for x = -floor(T.R / 32), floor(T.R / 32) - 1 do for y = -floor(T.R / 32), floor(T.R / 32) - 1 do
+    local t = s.get_territory_for_chunk{x, y}
+    if t and t.valid then
+      local p = t.get_patrol_path()
+      local key = #p .. ":" .. floor(p[1].x) .. ":" .. floor(p[1].y)
+      if not seen[key] then
+        seen[key] = true
+        for i = 1, #p do local q = p[i % #p + 1]; out[#out + 1] = {p[i].x, p[i].y, q.x, q.y} end
+      end
+    end
+  end end
+  return out
+end
+local function clear_of(lines, x, y, w, q, gap)
+  local cx, cy = x + w / 2, y + q / 2
+  for _, l in ipairs(lines) do
+    local dx, dy = l[3] - l[1], l[4] - l[2]
+    local len = dx * dx + dy * dy
+    local k = len > 0 and max(0, min(1, ((cx - l[1]) * dx + (cy - l[2]) * dy) / len)) or 0
+    if max(abs(l[1] + k * dx - cx) - w / 2, abs(l[2] + k * dy - cy) - q / 2) < gap then return false end
+  end
+  return true
+end
+-- Two pairs of big drills along a belt. Returns the frame: the belt leaves at (0, 11) heading +b.
+local function tungsten_site(col, lines, tx, ty)
+  local best
+  for rot = 0, 3 do for x = -T.R + 20, T.R - 20, 2 do for y = -T.R + 20, T.R - 20, 2 do
+    if T.ore("tungsten-ore", x - 6, y - 6, 12, 12) >= 60 then
+      local F = frame(nil, x, y, rot)
+      local rx, ry, rw, rh = F:rect(-5, 0, 11, 12)
+      if T.clear(rx, ry, rw, rh) and E.rect_free(col, rx, ry, rw, rh) and clear_of(lines, rx, ry, rw, rh, 9) then
+        local least = 1e9
+        for _, a in ipairs{-5, 1} do for _, b in ipairs{0, 6} do local ox, oy, ow, oh = F:rect(a - 4, b - 4, 13, 13); least = min(least, T.ore("tungsten-ore", ox, oy, ow, oh)) end end
+        if least >= 50 then
+          local ex, ey = F:tile(0, 13)
+          local v = abs(ex - tx) + abs(ey - ty) - min(least, 120) * 0.5
+          if (not best or v < best.v) and T.clear(ex, ey, 1, 1) then best = {v = v, x = x, y = y, rot = rot} end
+        end
+      end
+    end
+  end end end
+  return best and frame(nil, best.x, best.y, best.rot)
+end
+
+---------------------------------------------------------------- stone back into the lava
+-- The nearest place where a belt can end two tiles from lava: belt, inserter, lava in a row.
+local function dump(col, x, y)
+  local best
+  for _, k in ipairs(T.water) do
+    local wx = floor(k / 4096 + 0.5); local wy = k - wx * 4096
+    local d = abs(wx - x) + abs(wy - y)
+    if (not best or d < best.d) and d > 6 then for q = 1, 4 do
+      local ix, iy, bx, by = wx - R.DX[q], wy - R.DY[q], wx - 2 * R.DX[q], wy - 2 * R.DY[q]
+      if (not best or d < best.d) and T.clear(ix, iy, 1, 1) and T.clear(bx, by, 1, 1) and not col.occ[k2(ix, iy)] and not col.occ[k2(bx, by)] and T.clear(bx - R.DX[q], by - R.DY[q], 1, 1) and not col.occ[k2(bx - R.DX[q], by - R.DY[q])] then
+        best = {d = d, bx = bx, by = by, q = q, arm = {n = "fast-inserter", x = ix + 0.5, y = iy + 0.5, d = R.DIR[(q + 1) % 4 + 1]}}
+      end
+    end end
+  end
+  return best
+end
+
+---------------------------------------------------------------- what only this ground can make
+-- Orders for the engineer: ore into the carbide machine, parts into the machine that makes foundries, parts into the foundry that makes drills.
+local function order(col, kind, to, parts, deps)
+  local l, names = {}, {}
+  for n in pairs(parts) do names[#names + 1] = n end
+  table.sort(names)
+  for _, n in ipairs(names) do l[#l + 1] = {n = n, q = parts[n], at = to.n, x = to.x, y = to.y} end
+  return E.add(col, {kind = kind, ents = {}, extra = parts, loads = l, deps = deps, makes = true})
+end
+local function dig_carbide(col, k, deps) return order(col, "carbide", col.at.carbide, {["tungsten-ore"] = 2 * k}, deps) end
+local function make_foundry(col, deps) return order(col, "foundry", col.at.maker, {["tungsten-carbide"] = 50, ["steel-plate"] = 50, ["electronic-circuit"] = 30, ["refined-concrete"] = 20}, deps) end
+local function make_drill(col, deps) return order(col, "drill", col.at.plate, {["electric-mining-drill"] = 1, ["tungsten-carbide"] = 20, ["electric-engine-unit"] = 10, ["advanced-circuit"] = 10}, deps) end
+-- One more of something that got lost. (Drills only while the plate foundry still makes them.)
+V.REMAKE = {foundry = true, ["big-mining-drill"] = true}
+function V.remake(col, item)
+  if item == "foundry" then dig_carbide(col, 50); make_foundry(col)
+  elseif item == "big-mining-drill" then dig_carbide(col, 20); make_drill(col) end
+end
+function V.design(col)
+  local lines = patrols()
+  T.bad = {}
+  for _, l in ipairs(lines) do
+    local n = max(1, ceil(max(abs(l[3] - l[1]), abs(l[4] - l[2])) / 2))
+    for i = 0, n do local x, y = floor(l[1] + (l[3] - l[1]) * i / n), floor(l[2] + (l[4] - l[2]) * i / n); for a = -5, 5 do for b = -5, 5 do T.bad[k2(x + a, y + b)] = true end end end
+  end
+  -- a place between what is needed most: lava beside it, the other ores not far
+  local function near(name) local b; for x = -T.R + 20, T.R - 36, 16 do for y = -T.R + 20, T.R - 36, 16 do local q = T.ore(name, x, y, 16, 16); if q > 60 then local d = abs(x) + abs(y); if not b or d < b.d then b = {d = d, x = x + 8, y = y + 8} end end end end return b end
+  local cal, coal = near("calcite"), near("coal")
+  if not cal or not coal then return false, "no calcite or coal" end
+  local pools = {}
+  for i = 1, #T.water, 23 do local k = T.water[i]; local x = floor(k / 4096 + 0.5); pools[#pools + 1] = {x, k - x * 4096} end
+  local geyser = E.surface().find_entities_filtered{name = "sulfuric-acid-geyser", area = {{-T.R + 40, -T.R + 40}, {T.R - 40, T.R - 40}}}
+  if #geyser == 0 then return false, "no acid" end
+  local best
+  for x = -T.R + 60, T.R - 60, 8 do for y = -T.R + 60, T.R - 60, 8 do
+    if E.buildable(x - 18, y - 16, 36, 26) and clear_of(lines, x - 18, y - 16, 36, 26, 9) then
+      local lava, acid = 1e9, 1e9
+      for _, p in ipairs(pools) do lava = min(lava, abs(p[1] - x) + abs(p[2] - y)) end
+      for _, g in pairs(geyser) do acid = min(acid, abs(g.position.x - x) + abs(g.position.y - y)) end
+      local v = 2 * lava + 0.7 * acid + abs(cal.x - x) + abs(cal.y - y) + abs(coal.x - x) + abs(coal.y - y)
+      if not best or v < best.v then best = {v = v, x = x, y = y} end
+    end
+  end end
+  if not best then return false, "no site" end
+  col.hub = {x = best.x, y = best.y}
+  local F = D.find_block(col, V.W, V.H, V.X, V.Y, best.x, best.y, 24, function(F) local a, b = F:at(0, 0); return abs(a - best.x) + abs(b - best.y) end, nil, 5)
+  if not F then return false, "no room for the works" end
+  if not C.base(col, best.x, best.y, 70) then return false, "no landing site" end
+  local o = works(F)
+  -- the ground of the block opens for what comes in; its pieces are claimed as they are emitted
+  local x0, y0, w0, h0 = F:rect(V.X, V.Y, V.W, V.H)
+  for a = x0, x0 + w0 - 1 do for b = y0, y0 + h0 - 1 do col.occ[k2(a, b)] = nil end end
+  for _, l in ipairs{o.pipes, o.belts, o.small, o.late, {o.F.copper, o.F.iron, o.F.science, o.F.plate}} do E.claim(col, l) end
+  local function tile(a, b) return F:tile(a, b) end
+  -- a few tiles before every way in and out stay closed until it is that one's turn, so that no other run walls it in
+  local WAY = {acid = {-11, -9, -1, 0}, lava = {-2, 3, -1, 0}, calcite = {4, 5, 0, 1}, stone = {5, 5, 0, 1}, coal = {-15, -4, -1, 0}, tungsten = {-13, -11, -1, 0}}
+  local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local k = k2(tile(w[1] + q * w[3], w[2] + q * w[4])); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
+  for n in pairs(WAY) do way(n, true) end
+
+  E.add(col, {kind = "sample", ents = {}, extra = {calcite = 1}})   -- the first piece teaches what calcite is good for
+  -- power first: robots, pumps and drills live on it
+  C.fields(col, 1)
+  C.robots(col, 30, 10)
+  C.fields(col, 1)
+  way("acid"); way("lava")
+  local gx, gy = tile(-11, -9)
+  local ok, why = C.wells(col, "acid", "sulfuric-acid-geyser", 1, gx, gy)
+  if not ok then return false, why end
+  gx, gy = tile(-2, 3)
+  ok, why = C.pump(col, "lava", gx, gy)
+  if not ok then return false, why end
+  E.emit(col, "works-pipe", o.pipes, {nowire = true})
+  E.emit(col, "works-belt", o.belts, {nowire = true, size = 60})
+  local small = E.emit(col, "works", o.small, {size = 40})
+  -- stone: from the works to the nearest lava
+  way("stone")
+  local sx, sy = tile(5, 5)
+  local q = dump(col, sx, sy)
+  if not q then return false, "no place for stone" end
+  E.claim(col, {q.arm})
+  local run = D.run_belt(col, "stone", sx, sy, h(F, SO), q.bx, q.by, q.q)
+  if not run then return false, "stone run" end
+  E.emit(col, "stone-belt", run, {nowire = true, size = 40})
+  E.emit(col, "stone", {q.arm, E.spot(col, q.arm.x, q.arm.y, "medium-electric-pole", 3)})
+  way("coal")
+  gx, gy = tile(-15, -4)
+  ok, why = C.mine(col, "coal", "coal", 4, gx, gy, h(F, EA)); if not ok then return false, why end
+  way("calcite")
+  gx, gy = tile(4, 5)
+  ok, why = C.mine(col, "calcite", "calcite", 4, gx, gy, h(F, N)); if not ok then return false, why end
+  -- the tungsten mine and its long belt
+  way("tungsten")
+  gx, gy = tile(-13, -11)
+  local M = tungsten_site(col, lines, gx, gy)
+  if not M then return false, "no tungsten" end
+  local mine, belt = {}, {}
+  for m = 0, 1 do
+    for _, a in ipairs{-5, 1} do mine[#mine + 1] = M:ent("big-mining-drill", a, 6 * m, a < 0 and EA or W, 5, 5) end
+    belt[#belt + 1] = M:ent("medium-electric-pole", 1, 6 * m + 5)
+  end
+  local mb = {}
+  for b = 0, 11 do mb[#mb + 1] = M:ent("transport-belt", 0, b, SO) end
+  E.claim(col, mine); E.claim(col, belt); E.claim(col, mb)
+  sx, sy = M:tile(0, 12)
+  run = D.run_belt(col, "tungsten", sx, sy, h(M, SO), gx, gy, h(F, EA))
+  if not run then return false, "tungsten run" end
+  E.emit(col, "tungsten-belt", mb, {nowire = true}); E.emit(col, "tungsten-belt", run, {nowire = true, size = 40})
+  E.emit(col, "tungsten-pole", belt)
+  -- the yard, close to the works so that the engineer's rounds stay short
+  local cx, cy = F:at(0, 0)
+  local Y = D.find_block(col, 4, 7, 0, 0, cx, cy, 40, function(G) local a, b = G:at(2, 3); return abs(a - cx) + abs(b - cy) end, nil, 1)
+  if not Y then return false, "no yard" end
+  local yd = yard(Y)
+  E.emit(col, "yard", yd)
+
+  -- what only the engineer can do. Each step waits for what it needs: ore for carbide, carbide for a foundry, a foundry and its iron for the drills
+  local function at(e) return {n = e.n, x = e.x, y = e.y} end
+  local em = yd[1]
+  col.at = {carbide = at(o.carbide), maker = at(yd[3]), plate = at(o.F.plate)}
+  small = {[small.id] = true}
+  E.add(col, {kind = "barrels", ents = {}, extra = {["lubricant-barrel"] = 2}, loads = {{n = "lubricant-barrel", q = 2, at = em.n, x = em.x, y = em.y}}})
+  local function stand(e, after) make_foundry(col, after); return E.add(col, {kind = "works", ents = {e}}) end
+  dig_carbide(col, 50, small); stand(o.F.iron)
+  dig_carbide(col, 50, small)
+  local plate = stand(o.F.plate)
+  local dug = {}
+  for i, e in ipairs(mine) do
+    -- (a foundry gives half as much again, and one or two spare drills are worth having)
+    if i <= ceil((#mine + 1) / 1.5) then dig_carbide(col, 20, small); make_drill(col, {[plate.id] = true}) end
+    dug[E.add(col, {kind = "tungsten-mine", ents = {e}}).id] = true
+  end
+  local turn = E.add(col, {kind = "recipe", ents = {}, act = {role = "plate", recipe = "tungsten-plate"}, deps = dug})
+  E.add(col, {kind = "works", ents = o.late, frame = "p0", deps = {[turn.id] = true}})
+  stand(o.F.copper, {[turn.id] = true}); stand(o.F.science, {[turn.id] = true})   -- the drills come before these: from then on ore and carbide come by themselves
+  C.silo(col)
+  C.fields(col, 1)
+  return true
+end
+C.PLANET.vulcanus = V
+return V

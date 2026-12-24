@@ -5,6 +5,7 @@
 -- it reaches one that never rests. That area gets the next step of its ladder: a waiting supply line, speed modules and faster
 -- inserters, better assemblers, or faster belts. Then the measurement starts afresh.
 local E = require("engine")
+local K = require("tech")
 local G = {}
 local floor, min, max, huge = math.floor, math.min, math.max, math.huge
 local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt", splitter = "fast-splitter"}
@@ -112,19 +113,43 @@ local function culprit(st, a, seen)
   if a.busy >= 0.6 and not a.full then return a end
 end
 
+-- What the labs should use of every pack, a second. With `climb` it rises with every technology learnt and every level of an endless one: what is
+-- plenty for the first drills would take days for the last ones. The packs of the second bus start low and catch up.
+local function learnt()
+  local n = 0
+  for name, t in pairs(E.force().technologies) do
+    local first = prototypes.technology[name].level
+    n = n + (t.researched and 1 or 0) + max(0, t.level - first)
+  end
+  return n
+end
+function G.target(st)
+  local c = st.cfg.climb
+  if not c then return st.cfg.target, st.cfg.campus_target end
+  if not st.aim_t or game.tick - st.aim_t > 3600 then
+    st.aim_t = game.tick
+    st.aim = max(st.cfg.rate, min(c.most, learnt() * c.per))
+  end
+  return st.aim, min(st.aim, st.cfg.campus_target * max(1, st.aim) ^ 2)
+end
 -- How much of its goal the scarcest pack of the present research reaches, measured at the labs over ten minutes.
 local function score(st)
   local stats, tech, low = E.force().get_item_production_statistics(storage.world or "nauvis"), E.force().current_research, nil
+  local target, campus = G.target(st)
   for _, g in pairs(tech and tech.research_unit_ingredients or {}) do
-    local goal = st.cfg.target
-    for _, D in ipairs(st.designs) do for _, n in ipairs(D.demand.packs) do if n == g.name and D.pre ~= "" then goal = st.cfg.campus_target end end end
+    local goal = target
+    for _, D in ipairs(st.designs) do for _, n in ipairs(D.demand.packs) do if n == g.name and D.pre ~= "" then goal = campus end end end
+    if st.outer and st.outer[g.name] then goal = st.outer[g.name] end
     local q = stats.get_flow_count{name = g.name, category = "output", precision_index = defines.flow_precision_index.ten_minutes, count = false} / 60
     low = min(low or huge, q / goal)
   end
   return low or 1
 end
 
-local function speed_up(st, list) E.modules(st, "up-speed", list, "speed-module") end
+-- The best speed module there is, as its number. The second kind takes processing units, which only the second bus makes.
+local MODULE = {"speed-module", "speed-module-2"}
+local function known() local st = storage.F; return st and st.miles.utility and not K.locked("speed-module-2") and 2 or 1 end
+local function speed_up(st, list, k) E.modules(st, "up-speed", list, MODULE[k or 1]) end
 local function swap(st, kind, list, to)
   if #list == 0 then return end
   E.upgrade(st, kind, list, to)
@@ -138,7 +163,7 @@ local function improve(st, a, open_line)
   if part == "mine" or part == "smelt" then
     local L = open_line(key)
     if L then a.step = a.step - 1; return "line " .. L end
-    if a.step == 1 then speed_up(st, a.work); return "modules" end
+    if a.step <= known() then speed_up(st, a.work, a.step); return "modules" end
     return nil
   end
   if a.work[1].recipe and a.work[1].n:find("^assembling") then
@@ -148,9 +173,10 @@ local function improve(st, a, open_line)
       speed_up(st, a.work); return "modules"
     end
     if a.step == 2 then swap(st, "up-assemblers", a.work, BETTER); speed_up(st, a.work); return "assemblers" end
+    if a.step == 3 and known() >= 2 then speed_up(st, a.work, 2); return "modules" end
     return nil
   end
-  if a.step == 1 then speed_up(st, a.work); return "modules" end
+  if a.step <= known() then speed_up(st, a.work, a.step); return "modules" end
 end
 -- A lane that runs full gets fast belts all the way: the belts of the areas that fill it, the lane, and the rows that draw heavily.
 local function widen(st, l)
@@ -164,16 +190,28 @@ local function widen(st, l)
   for _, a in pairs(st.areas) do for _, r in ipairs(a.belts) do if r.lane == l.id or kinds[a.kind] then list[#list + 1] = r end end end
   swap(st, "up-belts", list, FAST)
 end
+-- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
+-- can stay open for a long time: none of those may keep the factory from growing.
+local SIDE = {["up-tier"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true}
+function G.building(st)
+  for _, id in ipairs(st.queue) do if not SIDE[st.units[id].kind] then return true end end
+  for _, id in ipairs(st.active) do local u = st.units[id]; if not SIDE[u.kind] and game.tick - u.placed < 7200 then return true end end
+  return false
+end
 function G.tick(st, open_line, power_up)
   local t = game.tick - st.t0
   if not st.cfg.upgrade or not st.lab_up or t % 600 >= st.cfg.plan_every then return end
   learn(st); sample(st)
-  if #st.queue > 0 or #st.active > 0 then return end
+  if G.building(st) then return end
   st.grow_t = st.grow_t or game.tick
   if game.tick - st.grow_t < st.cfg.grow_every then return end
   st.grow_t = game.tick
   local now, labs = score(st), st.areas.lab
-  if now >= 1 or not labs then return end
+  if st.full_at ~= known() then
+    st.full_at = known()
+    for _, a in pairs(st.areas) do if a.full then a.full = nil; a.step = a.step - 1 end end
+  end
+  if now >= 1 or not labs then st.rested = game.tick; return end
   local steps, spent = 0, {}
   for _ = 1, 12 do
     local a, lane = culprit(st, labs, spent)
@@ -199,6 +237,7 @@ function G.tick(st, open_line, power_up)
     st.queue = q
     return
   end
+  st.rested = game.tick
   local miss = {}
   for n, q in pairs(labs.miss) do if q > 0.05 then miss[n] = floor(q * 100) / 100 end end
   E.log{event = "grow", step = "none", share = floor(now * 100) / 100, labs = floor(labs.busy * 100) / 100, miss = miss}

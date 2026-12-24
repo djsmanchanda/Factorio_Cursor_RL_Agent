@@ -70,7 +70,7 @@ def check(ents):
 PORTS = {"basic-oil-processing": [(1, 3, "crude"), (2, -3, "gas")],
          "advanced-oil-processing": [(-1, 3, "water"), (1, 3, "crude"), (-2, -3, "heavy"), (0, -3, "light"), (2, -3, "gas")],
          "sulfur": [(-1, -2, "water"), (1, -2, "gas")], "plastic-bar": [(-1, -2, "gas"), (1, -2, "gas")],
-         "boiler": [(-2, 0, "water"), (2, 0, "water")],
+         "boiler": [(-2, 0, "water"), (2, 0, "water")], "steam-engine": [(0, -3, "steam"), (0, 3, "steam")],
          # one fluid in, one out: the game fills the first input only
          "sulfuric-acid": [(-1, -2, "water"), (-1, 2, "acid"), (1, 2, "acid")], "battery": [(-1, -2, "acid")],
          "lubricant": [(-1, -2, "heavy"), (-1, 2, "lubricant"), (1, 2, "lubricant")],
@@ -111,6 +111,13 @@ def pipes(ents):
                     if q["d"] == (e["d"] + 8) % 16:
                         near[(x, y)].add(o)
                     break
+    # a pump hands on to the pipe before it whatever the pipe behind it brings
+    for e in ents:
+        if e["n"] == "pump":
+            dx, dy = D[e["d"]]
+            ends = [(math.floor(e["x"] + 1.5 * q * dx), math.floor(e["y"] + 1.5 * q * dy)) for q in (-1, 1)]
+            if all(t in tile for t in ends):
+                near[ends[0]].add(ends[1]); near[ends[1]].add(ends[0])
     group, n = {}, 0
     for t in tile:
         if t in group:
@@ -136,8 +143,10 @@ def pipes(ents):
                 a, b = turn(a, b, e["d"])
                 if e["n"] == "boiler":
                     a, b = (a, 0) if a else (0, b)
-                g = group.get((cx + a, cy + b))
-                if g:
+                g, q = group.get((cx + a, cy + b)), tile.get((cx + a, cy + b))
+                # (an underground pipe joins only what it faces)
+                into = (-1 if a > 0 else 1, 0) if abs(a) > abs(b) else (0, -1 if b > 0 else 1)
+                if g and (q["n"] == "pipe" or D[q["d"]] == into):
                     touch[g]["%s:%s" % (key, name)] += 1
     size = Counter(group.values())
     return [(size[g], dict(c)) for g, c in touch.items()], [g for g in size if g not in touch]
@@ -145,7 +154,7 @@ def pipes(ents):
 
 SIZE = {"electric-mining-drill": (3, 3), "electric-furnace": (3, 3), "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "assembling-machine-3": (3, 3),
         "lab": (3, 3), "chemical-plant": (3, 3), "oil-refinery": (5, 5), "pumpjack": (3, 3), "roboport": (4, 4), "steam-engine": (3, 5), "inserter": (1, 1),
-        "long-handed-inserter": (1, 1), "fast-inserter": (1, 1), "rocket-silo": (9, 9), "cargo-landing-pad": (8, 8)}
+        "long-handed-inserter": (1, 1), "fast-inserter": (1, 1), "pump": (1, 2), "rocket-silo": (9, 9), "cargo-landing-pad": (8, 8)}
 SUPPLY = {"small-electric-pole": 2.5, "medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
 
 

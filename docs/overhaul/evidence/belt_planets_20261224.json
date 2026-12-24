@@ -1,0 +1,767 @@
+{
+ "m13-plain2": {
+  "end": 5500000,
+  "miles": {
+   "research": 33240,
+   "red": 58380,
+   "green": 253320,
+   "steel": 290100,
+   "plastic": 893970,
+   "advanced": 906300,
+   "rolling": 907200,
+   "blue": 912420,
+   "purple": 1027710,
+   "structure": 1556400,
+   "processing": 1558710,
+   "military": 1595880,
+   "utility": 1841220,
+   "space": 2486760,
+   "mp4": 2562600
+  },
+  "trip": {
+   "ship drawn": 3446340,
+   "ship built": 4544460,
+   "vulcanus kit": 4544520
+  },
+  "first_load": {},
+  "brought": {},
+  "studied_with_outer": {},
+  "solar_fields": 8,
+  "power": [
+   89,
+   197
+  ],
+  "refills": [
+   10,
+   0
+  ],
+  "grow": 8,
+  "target": [
+   1.2,
+   0.36
+  ],
+  "rates": {
+   "864000": {
+    "automation": 0.17,
+    "logistic": 0.13
+   },
+   "1296000": {
+    "automation": 0.57,
+    "logistic": 0.62,
+    "chemical": 0.22,
+    "production": 0.02
+   },
+   "1728000": {
+    "automation": 0.24,
+    "logistic": 0.3,
+    "chemical": 0.25,
+    "production": 0.03,
+    "military": 0.09
+   },
+   "2160000": {
+    "automation": 0.1,
+    "logistic": 0.11,
+    "chemical": 0.27,
+    "production": 0.03,
+    "military": 0.21,
+    "utility": 0.04
+   },
+   "2592000": {
+    "automation": 0.08,
+    "logistic": 0.08,
+    "chemical": 0.07,
+    "production": 0.08,
+    "utility": 0.02,
+    "space": 0.12
+   },
+   "3024000": {
+    "automation": 0.15,
+    "logistic": 0.15,
+    "chemical": 0.15,
+    "production": 0.15,
+    "utility": 0.03,
+    "space": 0.23
+   },
+   "3456000": {
+    "automation": 0.29,
+    "logistic": 0.28,
+    "chemical": 0.26,
+    "production": 0.14,
+    "utility": 0.02,
+    "space": 0.09
+   },
+   "3888000": {
+    "automation": 0.62,
+    "logistic": 0.62,
+    "chemical": 0.48,
+    "production": 0.06,
+    "military": 0.22,
+    "utility": 0.02,
+    "space": 0.34
+   },
+   "4320000": {
+    "automation": 0.17,
+    "logistic": 0.17,
+    "chemical": 0.19,
+    "production": 0.12,
+    "military": 0.1,
+    "utility": 0.02,
+    "space": 0.15
+   },
+   "4752000": {
+    "automation": 0.02,
+    "logistic": 0.02,
+    "chemical": 0.02,
+    "military": 0.02,
+    "utility": 0.02,
+    "space": 0.01
+   },
+   "5184000": {
+    "automation": 0.01,
+    "logistic": 0.01,
+    "chemical": 0.01,
+    "military": 0.01,
+    "utility": 0.01,
+    "space": 0.01
+   }
+  },
+  "study": "physical-projectile-damage-7"
+ },
+ "m13-plainA": {
+  "end": 5500000,
+  "miles": {
+   "research": 30180,
+   "red": 181470,
+   "green": 243990,
+   "steel": 272160,
+   "plastic": 859290,
+   "advanced": 871350,
+   "rolling": 872250,
+   "blue": 877470,
+   "purple": 1053900,
+   "mp4": 1953870,
+   "military": 1959690,
+   "structure": 2087070,
+   "processing": 2108040,
+   "utility": 2116410,
+   "space": 2784060
+  },
+  "trip": {
+   "ship drawn": 3016440,
+   "ship built": 3979980,
+   "vulcanus kit": 3980040
+  },
+  "first_load": {},
+  "brought": {},
+  "studied_with_outer": {},
+  "solar_fields": 2,
+  "power": [
+   99,
+   205
+  ],
+  "refills": [
+   14,
+   18
+  ],
+  "grow": 9,
+  "target": [
+   1.4,
+   0.48999999999999994
+  ],
+  "rates": {
+   "864000": {
+    "automation": 0.23,
+    "logistic": 0.15
+   },
+   "1296000": {
+    "automation": 0.35,
+    "logistic": 0.48,
+    "chemical": 0.28,
+    "production": 0.02
+   },
+   "1728000": {
+    "automation": 0.05,
+    "logistic": 0.05,
+    "chemical": 0.1,
+    "production": 0.05
+   },
+   "2160000": {
+    "automation": 0.4,
+    "logistic": 0.39,
+    "chemical": 0.28,
+    "production": 0.12,
+    "military": 0.14,
+    "utility": 0.01
+   },
+   "2592000": {
+    "automation": 0.26,
+    "logistic": 0.27,
+    "chemical": 0.27,
+    "production": 0.07,
+    "military": 0.19,
+    "utility": 0.05
+   },
+   "3024000": {
+    "automation": 0.29,
+    "logistic": 0.29,
+    "chemical": 0.28,
+    "production": 0.32,
+    "utility": 0.03,
+    "space": 0.28
+   },
+   "3456000": {
+    "automation": 0.62,
+    "logistic": 0.6,
+    "chemical": 0.46,
+    "military": 0.22,
+    "utility": 0.03,
+    "space": 0.5
+   },
+   "3888000": {
+    "automation": 0.2,
+    "logistic": 0.21,
+    "chemical": 0.22,
+    "production": 0.04,
+    "military": 0.12,
+    "utility": 0.04,
+    "space": 0.18
+   },
+   "4320000": {
+    "automation": 0.03,
+    "logistic": 0.03,
+    "chemical": 0.03,
+    "military": 0.03,
+    "utility": 0.03,
+    "space": 0.03
+   },
+   "4752000": {
+    "automation": 0.04,
+    "logistic": 0.03,
+    "chemical": 0.02,
+    "military": 0.02,
+    "utility": 0.02,
+    "space": 0.02
+   },
+   "5184000": {
+    "automation": 0.41,
+    "logistic": 0.41,
+    "chemical": 0.36,
+    "production": 0.18,
+    "utility": 0.02
+   }
+  },
+  "study": "worker-robots-speed-4"
+ },
+ "m13-play": {
+  "end": 5500000,
+  "miles": {
+   "research": 45930,
+   "red": 65880,
+   "green": 125520,
+   "steel": 157080,
+   "plastic": 555900,
+   "advanced": 565920,
+   "rolling": 566820,
+   "blue": 571800,
+   "purple": 697620,
+   "processing": 1052910,
+   "structure": 1081320,
+   "military": 1197420,
+   "utility": 1274370,
+   "mp4": 1548990,
+   "space": 1665960,
+   "metallurgic-science-pack": 2884500
+  },
+  "trip": {
+   "platforms": 3,
+   "ship drawn": 1843980,
+   "ship built": 2074020,
+   "vulcanus kit": 2074080,
+   "vulcanus rides up": 2321100,
+   "vulcanus arrives": 2331720,
+   "vulcanus lands": 2334000,
+   "gleba calls him back": 2874960,
+   "gleba is home": 2952420,
+   "gleba kit": 2952480,
+   "gleba rides up": 3229920,
+   "gleba arrives": 3240540,
+   "gleba lands": 3242820
+  },
+  "first_load": {
+   "vulcanus": 2874780
+  },
+  "brought": {
+   "vulcanus": 4576
+  },
+  "studied_with_outer": {
+   "asteroid-reprocessing": 2903156,
+   "turbo-transport-belt": 2958029
+  },
+  "solar_fields": 34,
+  "power": [
+   162,
+   272
+  ],
+  "refills": [
+   31,
+   3
+  ],
+  "grow": 57,
+  "target": [
+   1.75,
+   0.765625
+  ],
+  "rates": {
+   "864000": {
+    "automation": 0.58,
+    "logistic": 0.61,
+    "chemical": 0.3,
+    "production": 0.14
+   },
+   "1296000": {
+    "automation": 0.53,
+    "logistic": 0.57,
+    "chemical": 0.51,
+    "production": 0.18,
+    "military": 0.07,
+    "utility": 0.01
+   },
+   "1728000": {
+    "automation": 0.5,
+    "logistic": 0.49,
+    "chemical": 0.33,
+    "production": 0.27,
+    "military": 0.2,
+    "utility": 0.23,
+    "space": 0.08
+   },
+   "2160000": {
+    "automation": 0.58,
+    "logistic": 0.58,
+    "chemical": 0.56,
+    "military": 0.15,
+    "utility": 0.09,
+    "space": 0.87
+   },
+   "2592000": {
+    "automation": 0.91,
+    "logistic": 0.92,
+    "chemical": 0.72,
+    "production": 0.39,
+    "military": 0.14,
+    "utility": 0.19,
+    "space": 0.38
+   },
+   "3024000": {
+    "automation": 0.53,
+    "logistic": 0.53,
+    "chemical": 0.69,
+    "production": 0.36,
+    "space": 0.14
+   },
+   "3456000": {
+    "automation": 0.61,
+    "logistic": 0.61,
+    "chemical": 0.61,
+    "production": 0.61
+   },
+   "3888000": {
+    "automation": 0.45,
+    "logistic": 0.46,
+    "chemical": 0.46,
+    "production": 0.45
+   },
+   "4320000": {
+    "automation": 0.43,
+    "logistic": 0.43,
+    "chemical": 0.43,
+    "production": 0.42,
+    "space": 0.28
+   },
+   "4752000": {
+    "automation": 0.37,
+    "logistic": 0.37,
+    "chemical": 0.37,
+    "production": 0.37
+   },
+   "5184000": {
+    "automation": 0.38,
+    "logistic": 0.38,
+    "chemical": 0.37,
+    "production": 0.38
+   }
+  },
+  "study": "mining-productivity-3"
+ },
+ "m13-rich1": {
+  "end": 5500000,
+  "miles": {
+   "research": 35550,
+   "red": 67650,
+   "green": 148290,
+   "steel": 186450,
+   "plastic": 631380,
+   "advanced": 644520,
+   "rolling": 645780,
+   "blue": 652560,
+   "purple": 860520,
+   "structure": 1269150,
+   "processing": 1287780,
+   "military": 1384230,
+   "mp4": 1689600
+  },
+  "trip": {},
+  "first_load": {},
+  "brought": {},
+  "studied_with_outer": {},
+  "solar_fields": null,
+  "power": [
+   88,
+   176
+  ],
+  "refills": [
+   5,
+   0
+  ],
+  "grow": 0,
+  "target": [
+   1.2166666666666666,
+   0.3700694444444444
+  ],
+  "rates": {
+   "864000": {
+    "automation": 0.47,
+    "logistic": 0.48,
+    "chemical": 0.05,
+    "production": 0.01
+   },
+   "1296000": {
+    "automation": 0.34,
+    "logistic": 0.34,
+    "chemical": 0.24,
+    "production": 0.13
+   },
+   "1728000": {
+    "automation": 0.4,
+    "logistic": 0.4,
+    "chemical": 0.43,
+    "production": 0.17,
+    "military": 0.24
+   },
+   "2160000": {
+    "automation": 0.35,
+    "logistic": 0.33,
+    "chemical": 0.25,
+    "production": 0.25,
+    "military": 0.23
+   },
+   "2592000": {
+    "automation": 0.5,
+    "logistic": 0.51,
+    "chemical": 0.34,
+    "production": 0.18,
+    "military": 0.13
+   },
+   "3024000": {
+    "automation": 0.22,
+    "logistic": 0.23,
+    "chemical": 0.23,
+    "production": 0.23
+   },
+   "3456000": {
+    "automation": 0.19,
+    "logistic": 0.19,
+    "chemical": 0.19,
+    "production": 0.19
+   },
+   "3888000": {
+    "automation": 0.15,
+    "logistic": 0.15,
+    "chemical": 0.15,
+    "production": 0.15
+   },
+   "4320000": {
+    "automation": 0.12,
+    "logistic": 0.12,
+    "chemical": 0.12,
+    "production": 0.12
+   },
+   "4752000": {
+    "automation": 0.12,
+    "logistic": 0.12,
+    "chemical": 0.12,
+    "production": 0.12
+   },
+   "5184000": {
+    "automation": 0.12,
+    "logistic": 0.12,
+    "chemical": 0.12,
+    "production": 0.12
+   }
+  },
+  "study": "mining-productivity-3"
+ },
+ "m13-rich4": {
+  "end": 5500000,
+  "miles": {
+   "research": 28320,
+   "red": 55050,
+   "green": 106470,
+   "steel": 137880,
+   "plastic": 643470,
+   "advanced": 645360,
+   "rolling": 646440,
+   "blue": 654810,
+   "purple": 816960,
+   "mp4": 1181580,
+   "structure": 1524810,
+   "processing": 1531170,
+   "military": 1677870,
+   "utility": 1715010,
+   "space": 2180880
+  },
+  "trip": {
+   "platforms": 2,
+   "ship drawn": 2437560,
+   "ship built": 2626500,
+   "vulcanus kit": 2626560,
+   "vulcanus rides up": 2873520,
+   "vulcanus arrives": 2884140,
+   "vulcanus lands": 2886420
+  },
+  "first_load": {},
+  "brought": {},
+  "studied_with_outer": {},
+  "solar_fields": 60,
+  "power": [
+   173,
+   298
+  ],
+  "refills": [
+   12,
+   1
+  ],
+  "grow": 69,
+  "target": [
+   1.5666666666666667,
+   0.6136111111111111
+  ],
+  "rates": {
+   "864000": {
+    "automation": 0.52,
+    "logistic": 0.57,
+    "chemical": 0.17,
+    "production": 0.03
+   },
+   "1296000": {
+    "automation": 0.35,
+    "logistic": 0.34,
+    "chemical": 0.35,
+    "production": 0.16
+   },
+   "1728000": {
+    "automation": 0.48,
+    "logistic": 0.49,
+    "chemical": 0.48,
+    "production": 0.18,
+    "military": 0.03,
+    "utility": 0.0
+   },
+   "2160000": {
+    "automation": 0.4,
+    "logistic": 0.38,
+    "chemical": 0.25,
+    "production": 0.18,
+    "military": 0.3,
+    "utility": 0.24
+   },
+   "2592000": {
+    "automation": 0.63,
+    "logistic": 0.63,
+    "chemical": 0.55,
+    "production": 0.07,
+    "military": 0.14,
+    "utility": 0.09,
+    "space": 0.66
+   },
+   "3024000": {
+    "automation": 0.79,
+    "logistic": 0.7,
+    "chemical": 0.79,
+    "production": 0.26,
+    "military": 0.13,
+    "utility": 0.08,
+    "space": 0.67
+   },
+   "3456000": {
+    "automation": 0.48,
+    "logistic": 0.58,
+    "chemical": 0.5,
+    "production": 0.5,
+    "utility": 0.06
+   },
+   "3888000": {
+    "automation": 0.56,
+    "logistic": 0.57,
+    "chemical": 0.56,
+    "production": 0.56,
+    "utility": 0.05
+   },
+   "4320000": {
+    "automation": 0.61,
+    "logistic": 0.61,
+    "chemical": 0.61,
+    "production": 0.6
+   },
+   "4752000": {
+    "automation": 0.56,
+    "logistic": 0.56,
+    "chemical": 0.56,
+    "production": 0.57
+   },
+   "5184000": {
+    "automation": 0.69,
+    "logistic": 0.69,
+    "chemical": 0.69,
+    "production": 0.69
+   }
+  },
+  "study": "mining-productivity-3"
+ },
+ "m13-richB": {
+  "end": 5500000,
+  "miles": {
+   "research": 265740,
+   "red": 274740,
+   "steel": 465570,
+   "green": 744090,
+   "plastic": 997470,
+   "advanced": 1016580,
+   "rolling": 1017450,
+   "blue": 1022460,
+   "purple": 1143330,
+   "structure": 1667250,
+   "processing": 1686240,
+   "military": 1757400,
+   "utility": 1801380,
+   "space": 2172060,
+   "mp4": 2204640,
+   "metallurgic-science-pack": 4696200
+  },
+  "trip": {
+   "ship drawn": 2616660,
+   "ship built": 2803740,
+   "vulcanus kit": 2803800,
+   "vulcanus rides up": 3305880,
+   "vulcanus arrives": 3316500,
+   "vulcanus lands": 3318780,
+   "gleba calls him back": 4686540,
+   "gleba is home": 4770000,
+   "gleba kit": 4770060
+  },
+  "first_load": {
+   "vulcanus": 4686480
+  },
+  "brought": {
+   "vulcanus": 2000
+  },
+  "studied_with_outer": {
+   "asteroid-reprocessing": 4714941,
+   "turbo-transport-belt": 4777077
+  },
+  "solar_fields": 50,
+  "power": [
+   168,
+   292
+  ],
+  "refills": [
+   8,
+   8
+  ],
+  "grow": 65,
+  "target": [
+   1.6333333333333333,
+   0.6669444444444445
+  ],
+  "rates": {
+   "864000": {
+    "automation": 0.08,
+    "logistic": 0.06
+   },
+   "1296000": {
+    "automation": 0.57,
+    "logistic": 0.55,
+    "chemical": 0.32,
+    "production": 0.02
+   },
+   "1728000": {
+    "automation": 0.43,
+    "logistic": 0.53,
+    "chemical": 0.38,
+    "production": 0.03
+   },
+   "2160000": {
+    "automation": 0.07,
+    "logistic": 0.07,
+    "chemical": 0.08,
+    "production": 0.07,
+    "military": 0.27,
+    "utility": 0.07
+   },
+   "2592000": {
+    "automation": 0.42,
+    "logistic": 0.4,
+    "chemical": 0.38,
+    "production": 0.46,
+    "military": 0.03,
+    "utility": 0.11,
+    "space": 0.44
+   },
+   "3024000": {
+    "automation": 0.63,
+    "logistic": 0.63,
+    "chemical": 0.48,
+    "military": 0.2,
+    "utility": 0.17,
+    "space": 0.32
+   },
+   "3456000": {
+    "automation": 0.94,
+    "logistic": 0.88,
+    "chemical": 0.77,
+    "production": 0.38,
+    "military": 0.19,
+    "utility": 0.21,
+    "space": 0.29
+   },
+   "3888000": {
+    "automation": 0.62,
+    "logistic": 0.7,
+    "chemical": 0.78,
+    "production": 0.51,
+    "utility": 0.03
+   },
+   "4320000": {
+    "automation": 0.56,
+    "logistic": 0.56,
+    "chemical": 0.56,
+    "production": 0.57
+   },
+   "4752000": {
+    "automation": 0.62,
+    "logistic": 0.61,
+    "chemical": 0.6,
+    "production": 0.54,
+    "space": 0.06
+   },
+   "5184000": {
+    "automation": 0.51,
+    "logistic": 0.51,
+    "chemical": 0.53,
+    "production": 0.52,
+    "space": 0.08
+   }
+  },
+  "study": "mining-productivity-3"
+ }
+}
