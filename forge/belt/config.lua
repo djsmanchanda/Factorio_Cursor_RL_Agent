@@ -29,11 +29,12 @@ M.defaults = {
     haul = 250,                            -- the same for places far away: more than a part for every tile of the way, up to this many
     packs = 40,                            -- science packs in the works at once for the first labs
     boilers = 2, labs = 8, camp = 60, robots = {first = 20, early = 60}, fly = {"construction-robotics", "logistic-robotics"},
-    lift = {"research-speed-3"},  -- as soon as blue science runs: every inserter then carries two pieces, and most rows are held up by theirs
+    lift = {"research-speed-3"},  -- fallback when blue science runs and nothing on the main path can start
     first = {"electric-mining-drill", "automation", "logistics"},  -- in this order, before the cheapest one
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
-    path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack", "construction-robotics",
-      "advanced-material-processing-2", "research-speed-1", "research-speed-2", "inserter-capacity-bonus-2", "rocket-silo", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
+    path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
+      -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
+      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "rocket-silo", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
       "physical-projectile-damage-5", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system"},
     learn = {"advanced-material-processing", "fast-inserter"},  -- what the first labs study beyond what the build waits for
@@ -41,13 +42,13 @@ M.defaults = {
     mall_also = {coal = 2, ["iron-gear-wheel"] = 2},
     -- the first base, in the order it is put up
     order = {
-      {"cell", "iron-ore"}, {"smithy", 2}, {"cell", "iron-ore"}, {"cell", "stone"}, {"cell", "coal"}, {"cell", "iron-ore", 2}, {"cell", "coal"},
-      {"cell", "copper-ore"}, {"cell", "iron-ore"}, {"store"}, {"plant", 1}, {"labs", 2}, {"cell", "copper-ore"}, {"cell", "iron-ore", 2}, {"mall", 2},
+      {"cell", "iron-ore"}, {"cell", "coal"}, {"smithy", 2}, {"cell", "iron-ore"}, {"cell", "stone"}, {"cell", "iron-ore", 2}, {"cell", "coal"}, {"cell", "coal"},
+      {"cell", "copper-ore"}, {"cell", "iron-ore"}, {"store"}, {"cell", "coal"}, {"plant", 1}, {"labs", 2}, {"cell", "copper-ore"}, {"cell", "iron-ore", 2}, {"mall", 2},
       {"cell", "coal", 2, true}, {"cell", "iron-ore", 4}, {"cell", "copper-ore"}, {"mall", 4}, {"cell", "iron-ore", 2}},
     -- a new game plays on by itself: second bus as soon as the first one stands, robots, rocket and white science
     -- (belts lie about by the thousand before science asks for its next supply line: five hundred of them are no reason to do without it. Of the five steel lines
     -- that purple science would like only two are drawn: it comes last, and the others would take the ground and the ore of the second bus)
-    set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.45,
+    set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.25,
       campus_rate = {["military-science-pack"] = 0.3, ["utility-science-pack"] = 0.15}, bots = {strain = 0.6, step = 10, most = 200},
       climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
       planets = {"vulcanus", "gleba"}, platforms = 4,
@@ -55,7 +56,9 @@ M.defaults = {
         "carbon-fiber", "turbo-transport-belt", "physical-projectile-damage-7", "mining-productivity-3"},
       quick = {"advanced-material-processing"},
       extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
-        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2"}},
+        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2",
+        -- (what still helps when all of the above waits for purple packs: pockets, arms, the ship's guns, the next planet)
+        "toolbelt", "inserter-capacity-bonus-3", "weapon-shooting-speed-3", "military-3", "planet-discovery-fulgora", "quality-module", "productivity-module-2", "laser"}},
   },
   -- What is researched at the start: nil keeps the save's state. Otherwise every technology that costs a pack beyond the level is forgotten
   -- together with its bonus: "yellow", "purple", "blue", "green" (each with the packs before it), "red" or "none". The build then says what to study.

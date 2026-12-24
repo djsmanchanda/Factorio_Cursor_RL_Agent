@@ -193,6 +193,20 @@ function C.bill(col, first)
   for n in pairs(P.DUG) do b[n] = nil end
   return b
 end
+-- What is missing for as many pieces in line, one after the other, as `room` stacks hold the parts of: what a ship should bring first.
+function C.soon(col, room)
+  local miss = {}
+  for n = #col.queue, 0, -1 do
+    local s = 0
+    miss = {}
+    for item, q in pairs(C.bill(col, n)) do
+      local lack = q - (col.stock_seen[item] or 0)
+      if lack > 0 then miss[item] = lack; s = s + ceil(lack / prototypes.item[item].stack_size) end
+    end
+    if s <= room then break end
+  end
+  return miss
+end
 -- Something was flattened: back on the list it goes, ahead of everything else. (Robots put it up again; only what is lost for good has to be ordered.)
 function C.died(col, x)
   if not col.index then

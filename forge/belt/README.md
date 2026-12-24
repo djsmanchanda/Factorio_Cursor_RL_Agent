@@ -74,7 +74,7 @@ What else differs from a start with research:
 - Inserters carry one piece at a time. A plain one hands a circuit assembler enough cable for 0.3 circuits a second, so circuit, gear and belt rows get fast ones as
   soon as those are known. The gear and circuit taps keep slow ones: what they leave on the belt is science.
 - An idle mall makes parts for the next sixty pieces, as long as gears and circuits are to spare.
-- The labs go from robots over electric furnaces and `inserter-capacity-bonus-2`, which doubles what every inserter carries, straight to the rocket silo (`path`).
+- The labs study electric furnaces, then robots, then the rocket silo, and the inserter upgrades after it. Those upgrades can run while the silo is being built (`path`).
 - What has waited long counts for more: the last pole at the far end of a line, a part nobody fetched. Otherwise two hundred fires always come first.
 - **The labs study what they have packs for.** White, military and utility packs come at half the speed of the others or less. When half the labs stand without one of a
   kind, they switch to something that takes none of it and go back when nearly all have one again. One thing at a time to the end left them two thirds idle.
@@ -97,7 +97,10 @@ one that can, and is swapped a few pieces at a time:
 
 **Robots come as early as the labs allow.** The labs go straight for blue science and from there for robots (`scratch.path`); what they began meanwhile keeps its progress
 and waits. The first pumpjack is set ahead of its turn, as crude oil is what teaches refining. When blue science runs, a small workshop ([workshop.lua](workshop.lua))
-goes up near the mall: one refinery, four chemical plants and an assembler, fed by hand with engines, circuits and plates. It makes the electric engines and
+goes up near the mall: one refinery, six chemical plants and an assembler, fed by hand with engines, circuits and plates. Light oil is cracked into the gas tank that
+supplies sulfur. Above 4,500 lubricant (300 engines), the lubricant tank switches on heavy cracking too. Where a pipe fits,
+a pump sends gas above 3,000 to the first bus's plastic and sulfur plants. See [the oil district](OIL_DISTRICT.md) for the plumbing
+and proposed expansion. Once the labs know it, a mixer beside it makes the twelve hundred slabs of concrete for the first silo and its pad. Two more machines make the two hundred blue chips. The workshop makes the electric engines and
 batteries of the first robots, and the two hundred electric engines of the silo, long before the second bus does; a chest beside the engine lane saves the mall from making engines one by one. The engineer sets the first
 roboport and puts them in five at a time, up to sixty. The chests of the mall become ones robots can take from, and roboports go up first where chests with parts
 stand: a hundred robots that see no belts build nothing. Lab speed fills the wait for the first blue pack, and quicker robots come right after the robots themselves.
@@ -139,6 +142,7 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [grow.lua](grow.lua) | upgrades |
 | [space.lua](space.lua) | rocket cargo and the platform |
 | [fleet.lua](fleet.lua) | more robots, solar farms |
+| [ahead.lua](ahead.lua) | what the way to space is known to take, gathered from surplus |
 | [hand.lua](hand.lua) | the engineer of a new game |
 | [starter.lua](starter.lua) | the first base, put up by hand |
 | [workshop.lua](workshop.lua) | the hand-fed plant that makes the parts of the first robots and of the silo |
@@ -201,7 +205,8 @@ What ordinary ground needs that the playground did not:
 ## The second bus: military and utility science
 
 `campus = true` draws a second bus on the ground the first one leaves, near ore and oil nobody has claimed. It is built once
-`campus_from` is reached (`mp4` or `research`). It has its own mines, smelters and refineries and makes 0.25 of each pack a second.
+`campus_from` is reached (`mp4` or `research`). It has its own mines, smelters and refineries. A new game plans for 0.30 military and 0.15 utility packs a second.
+The test base defaults to 0.25 of each.
 
 - Acid and lubricant come from one plant each and reach their rows by pipe.
 - Lubricant needs advanced oil, and advanced oil stops when any product backs up. Everything left over becomes solid fuel, and what
@@ -209,18 +214,26 @@ What ordinary ground needs that the playground did not:
 - Batteries and electric engines share a lane, half each.
 - The packs travel by belt to the far ends of both lab rows and are handed on from lab to lab. Each belt forks shortly before the labs.
 
-Research goals are a list (`goals`). A goal waits until every pack it needs is being made; the last one fills the time until then.
+Research goals are a list (`goals`). When every list waits for packs nobody makes yet, the labs of a new game study whatever else is open, the cheapest first: they never stand still. A goal waits until every pack it needs is being made; the last one fills the time until then.
 
 ## Space
 
-`space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus. Four speed modules go into the silo as soon as they are known: a rocket takes nine
-thousand ticks to put together without them, longer than its parts take to make.
+`space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus. In Space Age the silo research needs only red, green and blue packs.
+A new game budgets 0.25 rocket parts a second (`silo_rate`), enough inputs for 20 launches in 240,000 ticks at 50 parts per launch.
+The first step opens 40% of this supply. The rest follows the platform cargo order. The mall and science have separate allowances.
+Four speed modules go into the silo as soon as they are known. Launches in quick succession rely on parts stocked ahead of time.
 
-Robots load the silo, so the first roboports after its technology make the shortest chain from the mall to it. When the chain drawn with the second bus runs all round it, a
+**Steel is gathered long before the silo** ([ahead.lua](ahead.lua)). Silo, pad and two platforms take fifteen thousand plates and more. The chests at the taps of the steel and
+copper lines stay open to their last slot while the belt behind the tap stands still, that is, while everybody on the bus has all he can take, and until there is enough for everything
+that is drawn and not begun. Otherwise they close where they always did. The second line of the first steel lane has no tap; once its belt has backed up, three arms with chests go up
+where it passes the mall. As soon as the tiles of a platform can be made, the mall makes up to thirty at a
+time after everything else, from what lies beyond a thousand plates. (In eleven games those chests held nine hundred plates, half of them three to six hundred tiles from the mall, while up to nineteen thousand lay on belts and in furnaces.)
+
+Robots load the silo, so the first roboports make the shortest chain from the mall to it, from the moment the labs are at the silo itself. When the chain drawn with the second bus runs all round it, a
 straight one is added. (Two finished silos of six once stood for hundreds of thousands of ticks because no robot could reach them.)
 
-The cargo for the platform is made first, so no rocket waits for the mall. The rest is the game's own automation: the platform asks for
-what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
+The first rocket takes nothing but the pack the hub comes in: silo and pack come before everything else once they are known. The rest of the cargo follows as it is made, and what
+rockets have taken already is struck off. All of that is the game's own automation: the platform asks for what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
 says that whatever is left is enough. The machines that make the packs get speed modules.
 
 The platform stands round its hub. Three arms each hold an asteroid collector and a crusher for one kind of chunk; one furnace and two
@@ -448,6 +461,7 @@ which takes about four minutes.
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
 | `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, in a new game, and with the engineer on Vulcanus |
 | `tests/test_forge_space.py` | the platform builds itself from cargo and lands science |
+| `tests/test_forge_ahead.py` | steel is gathered from a standing belt only, and no longer than something known still takes it |
 | `tests/test_forge_tech.py` | a start without research earns its first technologies, and a normal start keeps its own |
 | `tests/test_forge_scratch.py` | a new game starts with the game's own items and gets to drills, assemblers and steam power by hand |
 | `tests/test_forge_refill.py` | mines whose ore runs out are replaced before the line dries up |

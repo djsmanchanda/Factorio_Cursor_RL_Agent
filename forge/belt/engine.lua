@@ -579,13 +579,15 @@ function E.stands(st, x) local l = st.powers and st.powers[x.name]; if l then l[
 function E.track(st, finish)
   local s = E.surface()
   local keep = {}
-  st.ghosted = {}
+  -- `lost`: of pieces that have been open for two minutes
+  st.ghosted, st.lost = {}, {}
   -- the engineer notes down what it has built; the ground is only searched now and then
   st.look = (st.look or 0) + 1
   local blind = st.hand and not st.robots_up and st.look % 20 ~= 0
   for _, id in ipairs(st.active) do
     local u = st.units[id]
-    local open = 0
+    local open, late = 0, game.tick - u.placed > 7200
+    local function lacks(n, q) st.ghosted[n] = (st.ghosted[n] or 0) + q; if late then st.lost[n] = (st.lost[n] or 0) + q end end
     if u.remove then
       local stand = {}
       for _, e in pairs(u.remove) do
@@ -599,7 +601,7 @@ function E.track(st, finish)
         e.e = not blind and s.find_entity(e.n, {e.x, e.y}) or nil
         if e.e then E.stands(st, e.e) else
           open = open + 1
-          st.ghosted[e.n] = (st.ghosted[e.n] or 0) + 1
+          lacks(e.n, 1)
           if blind then goto next end
           local old = u.swap and s.find_entity(e.was, {e.x, e.y})
           if old then
@@ -608,8 +610,12 @@ function E.track(st, finish)
           end
           -- a blueprint placed before its roboport had power can stay unnoticed: put it down again
           -- (only while robots are free: a slow one is on its way for minutes, and would carry its load back)
+          -- (a robot needs four thousand ticks to the second bus. Every 3,600 the plan was taken away from under all of them: a hundred and eighty placed twelve
+          -- pieces in the time that ought to have been enough for hundreds, the rest carried their belts home again)
           if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 and not st.robots_out then
-            for _, g in pairs(s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6}) do g.destroy() end
+            for _, g in pairs(s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6}) do
+              if not st.hand or not st.robots_up or g.is_registered_for_construction() then g.destroy() end
+            end
           end
           if (game.tick - u.placed) % 1200 < st.cfg.plan_every and game.tick > u.placed + 600
             and not s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6, limit = 1}[1] then
@@ -625,14 +631,14 @@ function E.track(st, finish)
     end end
     -- (the engineer still has them, or they are lost and must be made again)
     -- (`free`: parts for pieces that count them already)
-    for _, l in ipairs(u.loads or {}) do if l.q > 0 then open = open + 1; if not l.free then st.ghosted[l.n] = (st.ghosted[l.n] or 0) + l.q end end end
+    for _, l in ipairs(u.loads or {}) do if l.q > 0 then open = open + 1; if not l.free then lacks(l.n, l.q) end end end
     for _, l in ipairs(u.takes or {}) do if l.q > 0 then open = open + 1 end end
     for _, e in ipairs(u.fold or {}) do if s.find_entity(e.n, {e.x, e.y}) then open = open + 1 end end
     if u.mods then
       for _, q in ipairs(u.mods) do
         local m = s.find_entity(q.n, {q.x, q.y})
         local lack = m and q.slots - m.get_module_inventory().get_item_count(u.item) or 0
-        if lack > 0 then open = open + 1; st.ghosted[u.item] = (st.ghosted[u.item] or 0) + lack end
+        if lack > 0 then open = open + 1; lacks(u.item, lack) end
       end
       if open > 0 and (game.tick - u.placed) % 1800 < st.cfg.plan_every then request_modules(s, u) end
     end

@@ -21,6 +21,8 @@ local PLACES = {
   {rot = 3, n = "assembling-machine-2", recipe = "space-science-pack", gives = "space-science-pack", keep = 2000},
 }
 S.PACK = "space-science-pack"
+local STARTER = "space-platform-starter-pack"
+local in_line
 
 -- Returns entities and foundation tiles. `panels`: rows of four solar panels below the hub.
 function S.plan(panels)
@@ -228,8 +230,28 @@ local function speed(st, o)
   o.sped = true
   E.log{event = "orbit", step = "modules", n = n}
 end
+-- What of the platform's cargo has yet to be made. Pieces in line for more than it still misses are cut down to that: rockets take whatever lies there, also
+-- what was made for a piece further back.
+function in_line(st, want)
+  local line, keep = {}, {}
+  for _, id in ipairs(st.queue) do
+    local u, none = st.units[id], false
+    if u.kind == "cargo" and not u.own and not u.bom[STARTER] then
+      none = true
+      for n, q in pairs(u.bom) do
+        local k = math.min(q, math.max(0, (want[n] or 0) - (line[n] or 0)))
+        line[n] = (line[n] or 0) + k
+        if k > 0 then none = false; u.bom[n], u.keep[n] = k, k end
+      end
+    end
+    if none then u.done = game.tick; st.built[u.kind] = (st.built[u.kind] or 0) + 1 else keep[#keep + 1] = id end
+  end
+  st.queue = keep
+  return line
+end
 -- The platform's life: ordered when its cargo lies ready, laid out when its hub stands, tended until every piece works.
-function S.tick(st)
+-- (`promote` moves pieces to the front of the line.)
+function S.tick(st, promote)
   local o = st.orbit
   if not o or game.tick % 60 >= st.cfg.plan_every then return end
   local f = E.force()
@@ -239,17 +261,17 @@ function S.tick(st)
     E.modules(st, "silo-speed", {{n = "rocket-silo", x = st.silo.position.x, y = st.silo.position.y, e = st.silo}}, "speed-module")
   end
   if o.step == "cargo" then
-    if not (st.silo and st.silo.valid) then return end
-    -- crushers and collectors can only be made once a platform exists: those pieces follow with later rockets
-    for _, id in ipairs(st.queue) do
-      local u = st.units[id]
-      if u.kind == "cargo" then
-        local later = false
-        for n in pairs(u.bom) do later = later or K.locked(n) end
-        if not later then return end
-      end
+    -- The first rocket carries nothing but the pack a hub comes in. (It used to wait for every tile and panel of the platform, up to fifty thousand ticks, with a
+    -- rocket standing ready; those take many rockets anyway and follow as they are made.)
+    local function pack(u) return u.kind == "cargo" and not u.own and u.bom[STARTER] ~= nil end
+    if promote and not o.first and not st.orbits and not K.locked(STARTER) then
+      o.first = true
+      local ids = {}
+      for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == st.D2.silo.key or pack(u) then ids[#ids + 1] = id end end
+      promote(st, ids)
     end
-    for _, id in ipairs(st.active) do if st.units[id].kind == "cargo" then return end end
+    if not (st.silo and st.silo.valid) then return end
+    for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if pack(st.units[id]) then return end end end
     f.unlock_space_platforms()
     o.p = f.create_space_platform{name = "Forge " .. #(st.orbits or {}) + 1, planet = storage.world or "nauvis", starter_pack = "space-platform-starter-pack"}
     o.step = "starter"
@@ -267,7 +289,9 @@ function S.tick(st)
     local want = S.missing(o.p)
     if game.tick % 600 < st.cfg.plan_every then S.request(o.p, want, o) end
     st.reserved, st.orbit_lack, o.want = {}, nil, want
-    for n, q in pairs(want) do
+    local line = in_line(st, want)
+    for n, all in pairs(want) do
+      local q = all - (line[n] or 0)
       local have = st.stock_seen and st.stock_seen[n] or 0
       st.reserved[n] = math.min(q, have)
       if have >= q then o.t = game.tick end

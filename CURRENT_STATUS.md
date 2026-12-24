@@ -2524,4 +2524,19 @@ Repairs a fault of 30cb572e: the freighter without poles is finished sooner, was
 found room, so in the planets bench it never left. A full ship in want of either now sends 400 iron plates down. The first boiler is no longer passed over when
 the engineer carries fewer than twenty pieces of coal (the check used a field nobody set); blue science from scratch is unchanged by it (495,000 against 498,000
 on average over five maps).
-Evidence: all Forge tests (26, among them save and reload 4 and planets 4) and the fast gate (940) passed. Lifecycle: new Forge worlds only.
+Evidence: all Forge tests (28, among them save and reload 4 and planets 4) and the fast gate (940) passed. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 04:25 IST — Forge belt factory: a silo on all five maps, about a hundred thousand ticks sooner
+Found by watching one game from the start to Vulcanus and by eight helpers looking for causes. What changed:
+- The workshop also makes the 1,200 slabs of concrete and 210 blue chips of the first silo; the rows of the second bus came up to 300,000 ticks too late for it.
+  Its light and heavy oil are cracked now, so the refinery no longer stops (batteries 1.6 to 3.4 a thousand ticks), and spare gas goes to the first bus.
+- Surplus steel and copper is kept for silo, platforms and freighter ([ahead.lua](forge/belt/ahead.lua)), tiles are made ahead, the starter pack flies alone.
+- Coal furnaces go as soon as electric ones can be made, which the labs study before robots; no steel ones once blue science is known; the engineer no longer
+  fuels boilers meant for solid fuel. Electric furnaces wait for the belts of their line. Coal drills in pairs at the start; each smelter gets its coal the shortest way.
+- The labs study the silo before inserter upgrades and never stand still. The second bus is drawn for 0.25 instead of 0.45 rocket parts a second.
+- Repairs: parts for a colony that take a fluid were never ordered when the freighter stood before `logistic-system`; its loads left without iron plates; one
+  furnace of the freighter dropped its plates on the floor; the belt for a third pack was walled in on two maps.
+Evidence, five maps, from tick 400,000 (games of the same version up to there): silo at 874/860/849/1,002/999 thousand, against 946/995/1,090/986/none by 1.1 million
+for a6c4bd19 (from other saves). First platform 892/884/1,060/none/none by 1.15 million; white science 1,075/1,038 on maps 1 and 2, none by 1.1 million before. Blue science from
+scratch is unchanged (490 against 495). All Forge tests and the fast gate (940) passed. Open: rockets lack structures and tiles lack steel after the silo, maps 4 and 5 worst.
+Lifecycle: new Forge worlds only.

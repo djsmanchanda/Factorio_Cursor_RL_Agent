@@ -237,8 +237,9 @@ local function homeward(st)
   if game.tick - m.t > 3600 then worse = n <= m.n; m.n, m.t = n, game.tick end
   return X.fit(st, X.BACK, 0.75) or worse and X.fit(st, 350, 0.75)
 end
-local function ship(st)
-  local s = st.ship
+-- What the ground needs for the colonies, as soon as the labs know requester chests: whether the freighter still has to be built or has long been waiting. (It was
+-- once part of building the ship. One that stood before that research was through never got any refined concrete, and the first foundry on Vulcanus waited for ever.)
+local function ground(st)
   -- the two parts that take a fluid, ready before the first kit is packed
   local wet = st.D2 and st.D2.wet
   if wet and not st.wet and st.campus_t and not K.locked("requester-chest") then
@@ -253,6 +254,9 @@ local function ship(st)
     st.dock = docks(st)
     if #st.dock == 0 then E.log{event = "ship", step = "no place for a dock"} end
   end
+end
+local function ship(st)
+  local s = st.ship
   -- The labs take a while to find out about thrusters. Meanwhile the mall makes everything else the freighter is built of, first of all three hundred tiles.
   -- (from the moment the first platform has its cargo: five hundred tiles take ten thousand plates of steel, and those lay idle until white science landed.
   -- A step of its own, after military science and before everything that was put off.)
@@ -624,7 +628,12 @@ local function line(st)
           if k > 0 then s.load[n] = (s.load[n] or 0) + k; room = room - ceil(k / prototypes.item[n].stack_size) end
         end
       end
-      take(first)
+      -- (what the next pieces in line take, as many of them as fit, comes first of all. Small orders alone once filled the hold twice over, the few hundred iron plates everything there
+      -- waited for stayed below, and the colony stood still for two hundred thousand ticks)
+      take(C.soon(t.col, HOLD))
+      local more = {}
+      for n, q in pairs(first) do local d = q - (s.load[n] or 0); if d > 0 then more[n] = d end end
+      take(more)
       s.first, s.rush = {}, nil
       local spare = C.PLANET[t.world].SPARE
       for n, q in pairs(s.load) do s.first[n] = q; if not spare[n] or q > spare[n] then s.rush = true end end
@@ -766,6 +775,7 @@ function X.tick(st)
   launch(st)
   if st.hand and not st.hand.away then st.silo.use_transitional_requests = pending(st) == 0 and not (st.ship and st.ship.mix) end
   if st.ship and st.ship.p and not st.ship.p.valid then E.log{event = "ship", step = "lost"}; st.ship = nil; return end
+  ground(st)
   if not st.ship or st.ship.step ~= "ready" then ship(st); return end
   if game.tick % 600 < 60 then ease(st) end
   -- what asteroids have knocked off is marked at once; the platform puts it back from what it carries

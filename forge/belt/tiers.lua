@@ -5,6 +5,7 @@
 local E = require("engine")
 local K = require("tech")
 local M = {}
+local min, max = math.min, math.max
 M.FAMILY = {
   ["electric-furnace"] = {"stone-furnace", "steel-furnace", "electric-furnace"},
   ["assembling-machine-2"] = {"assembling-machine-1", "assembling-machine-2"},
@@ -19,6 +20,8 @@ local function can(st, n)
   if K.locked(n) then return false end
   -- (in a new game steel is the scarcest thing of all: poles, pumpjacks, refineries and robots wait for it. Furnaces get what is left over)
   if n == "steel-furnace" and st.hand then
+    -- (once blue science is known the electric ones are next: a furnace changed twice is a walk and a machine wasted)
+    if not K.locked("chemical-science-pack") then return false end
     local s = st.stock_seen and st.stock_seen["steel-plate"] or 0
     st.steely = s > (st.steely and 200 or 600)
     return st.steely and st.robots_up and st.tapped["stone-brick"] ~= nil or false
@@ -59,6 +62,9 @@ function M.fit(st, u)
     if want and not e.fixed then
       e.want = want
       local n = M.best(st, want)
+      -- (the second bus is begun just before the labs know electric furnaces. Seventy-four stone ones stood there without ore or coal, and each was a fire
+      -- more to walk to, for hours: that bus waits for the real ones, and what else belongs to it goes up first)
+      if want == "electric-furnace" and st.hand and u.kind:sub(1, 2) == "c-" then n = want end
       if n ~= e.n or e.alt and not e.x0 then shape(e, n); changed = true end
     end
   end
@@ -85,8 +91,12 @@ end
 local ORDER = {"assembling-machine-2", "electric-furnace", "fast-inserter", "passive-provider-chest", "requester-chest"}
 function M.upgrade(st)
   if game.tick % 600 >= st.cfg.plan_every then return end
-  local open, busy = 0, {}
-  for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "up-tier" then open = open + 1; busy[u.tag] = true end end end
+  local open, busy, fires = 0, {}, 0
+  for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "up-tier" then open = open + 1; busy[u.tag] = true; if u.tag == "electric-furnace" then fires = fires + 1 end end end end
+  -- (one batch of eight at a time left two hundred and fifty fires burning seven hundred thousand ticks after electric furnaces were known)
+  if st.hand and fires > 0 and fires < 3 and st.stock_seen and (st.stock_seen["steel-plate"] or 0) >= 250 and (st.stock_seen["advanced-circuit"] or 0) >= 120 and (st.stock_seen["stone-brick"] or 0) >= 100 then
+    busy["electric-furnace"] = nil; open = min(open, 2)
+  end
   if open >= 3 then return end
   local list, what = {}, nil
   -- the first robots can only take from chests they see: those of the mall and the taps come before everything else
@@ -102,7 +112,8 @@ function M.upgrade(st)
   local plenty, steel = true, st.stock_seen and st.stock_seen["steel-plate"] or 0
   if st.hand then
     plenty = steel >= 100 and (st.stock_seen["advanced-circuit"] or 0) >= 40
-    if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and steel >= 12 and (st.stock_seen["stone-brick"] or 0) >= 40 then
+    -- (never again once electric ones are near: that is a new fire in the place of an old one)
+    if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and K.locked("chemical-science-pack") and steel >= 12 and (st.stock_seen["stone-brick"] or 0) >= 40 then
       what = "steel-furnace"
       for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind:find("steel") and #list < 4 then for _, e in ipairs(better(u)) do
         if e.n == "stone-furnace" and e.want and not e.fixed and not e.up and not e.dead and #list < 4 then list[#list + 1] = e end
@@ -111,12 +122,14 @@ function M.upgrade(st)
   end
   if #list == 0 then for _, want in ipairs(ORDER) do
     what = M.best(st, want)
-    -- (first of all those no coal belt found its way to)
+    -- (as many as lie ready, a whole smelter in one visit: a hundred new furnaces once lay in the chests while they were put up by eights)
+    local most = st.hand and what == "electric-furnace" and max(8, min(24, st.stock_seen and st.stock_seen[what] or 0)) or 8
+    -- (first of all those no coal belt found its way to, or that were drawn after the last one was)
     local lines = st.hand and st.designs[1].lines or {}
-    local function unlit(u) local L = lines[u.kind:match("^(.*)%-smelt$") or ""]; return L and L.coal and L.lit == false end
+    local function unlit(u) local L = lines[u.kind:match("^(.*)%-smelt$") or ""]; return L and L.coal and not L.lit end
     for pass = st.hand and want == "electric-furnace" and 0 or 2, 2 do if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, u in ipairs(st.units) do
-      if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < 8 then for _, e in ipairs(better(u)) do
-        if e.want == want and (pass == 2 or pass == 1 and e.n == "stone-furnace" or pass == 0 and unlit(u)) and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
+      if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < most then for _, e in ipairs(better(u)) do
+        if e.want == want and (pass == 2 or pass == 1 and e.n == "stone-furnace" or pass == 0 and unlit(u)) and not e.fixed and not e.up and not e.dead and #list < most and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
       end end
     end end end
     if #list > 0 then break end
@@ -135,6 +148,7 @@ function M.upgrade(st)
   end
   local u = E.add(st, {kind = "up-tier", ents = part, swap = not over or nil, tag = what})
   table.remove(st.queue)
-  table.insert(st.queue, what == "steel-furnace" and 1 or math.min(4, #st.queue + 1), u.id)
+  -- (in a new game electric furnaces go before everything else: the coal ones are to be gone as soon as that can be)
+  table.insert(st.queue, (what == "steel-furnace" or what == "electric-furnace" and st.hand) and 1 or min(4, #st.queue + 1), u.id)
 end
 return M

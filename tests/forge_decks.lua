@@ -1,11 +1,14 @@
 -- Path: tests/forge_decks.lua | Purpose: Check the decks of both space platforms without the game (see test_forge_decks.py).
 -- Run in forge/belt. Everything stands on foundation in one piece, nothing overlaps, no pole is taken along (a platform is one electric network), and what
--- runs underground has deck above it all the way: with two tiles missing there the magazines reached one turret of fifteen.
+-- runs underground has deck above it all the way: with two tiles missing there the magazines reached one turret of fifteen. Every arm takes from something and
+-- drops onto something: one furnace of four once laid its first plate on the bare floor and never made another.
 package.path = "./?.lua;" .. package.path
 local floor = math.floor
 local SIZE = {crusher = {2, 3}, ["asteroid-collector"] = {3, 3}, ["solar-panel"] = {3, 3}, ["chemical-plant"] = {3, 3}, ["assembling-machine-2"] = {3, 3},
   ["electric-furnace"] = {3, 3}, ["storage-tank"] = {3, 3}, thruster = {4, 5}, ["gun-turret"] = {2, 2}}
 local function size(n, d) local s = SIZE[n] or {1, 1}; if d == 4 or d == 12 then return s[2], s[1] end return s[1], s[2] end
+local HOLDS = {hub = true, crusher = true, ["asteroid-collector"] = true, ["chemical-plant"] = true, ["assembling-machine-2"] = true, ["electric-furnace"] = true, ["gun-turret"] = true,
+  ["transport-belt"] = true, ["underground-belt"] = true}
 local any = setmetatable({}, {__index = function() return setmetatable({}, {__index = function() return 0 end}) end})
 script, defines, prototypes = setmetatable({}, {__index = function() return function() end end}), any, any
 package.loaded.engine = {size = size}
@@ -39,6 +42,14 @@ local function check(name, ents, tiles, h0, h1)
       until occ[key(x, y)] == e.n
     end
   end
+  for x = -4, 3 do for y = -4, 3 do occ[key(x, y)] = "hub" end end
+  for _, e in ipairs(ents) do if e.n:find("inserter") then
+    local r = e.n == "long-handed-inserter" and 2 or 1
+    for side, way in pairs{["takes from"] = r, ["drops onto"] = -r} do
+      local k = key(floor(e.x) + way * DIR[e.d][1], floor(e.y) + way * DIR[e.d][2])
+      assert(HOLDS[occ[k]], name .. ": the " .. e.n .. " at " .. key(floor(e.x), floor(e.y)) .. " " .. side .. " " .. (occ[k] or "the floor") .. " at " .. k)
+    end
+  end end
   local seen, list, i = {["0,0"] = true}, {{0, 0}}, 1
   while list[i] do
     for _, d in pairs(DIR) do

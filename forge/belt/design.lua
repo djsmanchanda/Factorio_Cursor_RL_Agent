@@ -64,6 +64,8 @@ local ROWS = {
 }
 local BY = {}
 for _, r in ipairs(ROWS) do BY[r.key] = r end
+D.STOCK = {}   -- at how many of a part the arm to its chest stops
+for _, c in pairs(BY.kit.cells) do D.STOCK[c.recipe] = c.stock end
 -- The second bus: military and utility science. Rows with `fluid` take it from a pipe at their far end; `with` keeps rows that
 -- share a pipe on the same side of the bus; `export` sends the product out at the far end instead of back to the bus.
 -- Batteries and electric engines share one lane, a half each: the engines join it from the side.
@@ -1728,40 +1730,88 @@ local function attempt(st, site, P)
       local px, py = 1, 1
       if F then px, py = F:at(4, 4) end
       if not F or px % 2 ~= 0 or py % 2 ~= 0 then return nil, "landing pad" end
-      local sx, sy = F:tile(10, 3)
       E.claim(st, B.pad(F)); E.claim(st, B.pad_outer(F, true))
-      st.occ[k2(sx, sy)] = nil
-      local run = run_belt(st, "space packs", sx, sy, floor(F:dir(4) / 4) + 1, gx, gy, h)
-      if not run then return nil, "packs from orbit" end
-      d.pad = {F = F, run = run, k = 3}
-      for _, x in pairs(d.exports) do fork(x, x.item) end
-      fork(d.pad, "space packs")
+      local sx, sy = F:tile(9, 6)
+      local doors
+      local function white()
+        local x, y = F:tile(10, 3)
+        st.occ[k2(x, y)] = nil
+        local run = run_belt(st, "space packs", x, y, floor(F:dir(4) / 4) + 1, gx, gy, h)
+        d.pad = run and {F = F, run = run, k = 3} or nil
+        return run
+      end
+      local function forks() for _, x in pairs(d.exports) do fork(x, x.item) end end
+      local function wet()
+        d.wet = {oil = sip(st, d.nets and d.nets.lubricant, "lubricant-barrel", {barrel = 4}, 3)}
+        for _, p in ipairs(d.rows) do if p.water and not d.wet.stone then d.wet.stone = sip(st, p.water, "refined-concrete", {concrete = 60, ["steel-plate"] = 4, ["iron-stick"] = 32}, 3) end end
+        if d.acid and not d.wet.stone then d.wet.stone = sip(st, d.acid.water, "refined-concrete", {concrete = 60, ["steel-plate"] = 4, ["iron-stick"] = 32}, 3) end
+      end
       -- A third kind of pack from there. The packs of this bus keep to one lane of their belts: arms beside a row lay everything on the far side. So the
       -- third kind joins one of those belts from the side of the free lane. Without a way in it stays on the pad.
-      sx, sy = F:tile(9, 6)
-      st.occ[k2(sx, sy)] = nil; st.occ[k2(F:tile(10, 6))] = nil
-      local doors = {}
-      for _, x in pairs(d.exports) do
-        local at = {}
-        for _, e in ipairs(x.run) do at[k2(floor(e.x), floor(e.y))] = e end
-        -- which side of its way the row's far lane lies on: 1 right, -1 left
-        local ox, oy = x.F:at(0, 0); local hx, hy = x.F:at(1, 0); local vx, vy = x.F:at(0, 1)
-        local side = -(hy - oy) * (vx - ox) + (hx - ox) * (vy - oy) > 0 and 1 or -1
-        for i, e in ipairs(x.run) do
-          local q, tx, ty = e.d / 4 + 1, floor(e.x), floor(e.y)
-          local back = at[k2(tx - R.DX[q], ty - R.DY[q])]
-          local lx, ly = tx + side * R.DY[q], ty - side * R.DX[q]
-          if i > (x.cut or 0) + 1 and e.n == "transport-belt" and back and back.n == e.n and back.d == e.d and not st.occ[k2(lx, ly)] and T.clear(lx, ly, 1, 1) then doors[#doors + 1] = {lx, ly, side > 0 and q % 4 + 1 or (q - 2) % 4 + 1, abs(lx - sx) + abs(ly - sy)} end
+      local function third()
+        st.occ[k2(sx, sy)] = nil; st.occ[k2(F:tile(10, 6))] = nil
+        doors = {}
+        for _, x in pairs(d.exports) do
+          local at = {}
+          for _, e in ipairs(x.run) do at[k2(floor(e.x), floor(e.y))] = e end
+          -- which side of its way the row's far lane lies on: 1 right, -1 left
+          local ox, oy = x.F:at(0, 0); local hx, hy = x.F:at(1, 0); local vx, vy = x.F:at(0, 1)
+          local side = -(hy - oy) * (vx - ox) + (hx - ox) * (vy - oy) > 0 and 1 or -1
+          for i, e in ipairs(x.run) do
+            local q, tx, ty = e.d / 4 + 1, floor(e.x), floor(e.y)
+            local back = at[k2(tx - R.DX[q], ty - R.DY[q])]
+            local lx, ly = tx + side * R.DY[q], ty - side * R.DX[q]
+            if i > (x.cut or 0) + 1 and e.n == "transport-belt" and back and back.n == e.n and back.d == e.d and not st.occ[k2(lx, ly)] and T.clear(lx, ly, 1, 1) then doors[#doors + 1] = {lx, ly, side > 0 and q % 4 + 1 or (q - 2) % 4 + 1, abs(lx - sx) + abs(ly - sy), x, i} end
+          end
+        end
+        table.sort(doors, function(a, c) if a[4] ~= c[4] then return a[4] < c[4] end return k2(a[1], a[2]) < k2(c[1], c[2]) end)
+        for i = 1, min(#doors, 40), 5 do
+          local run = run_belt(st, "third pack", sx, sy, floor(F:dir(4) / 4) + 1, doors[i][1], doors[i][2], doors[i][3])
+          if run then return {run = run, x = doors[i][5], i = doors[i][6]} end
         end
       end
-      table.sort(doors, function(a, c) if a[4] ~= c[4] then return a[4] < c[4] end return k2(a[1], a[2]) < k2(c[1], c[2]) end)
-      d.wet = {oil = sip(st, d.nets and d.nets.lubricant, "lubricant-barrel", {barrel = 4}, 3)}
-      for _, p in ipairs(d.rows) do if p.water and not d.wet.stone then d.wet.stone = sip(st, p.water, "refined-concrete", {concrete = 60, ["steel-plate"] = 4, ["iron-stick"] = 32}, 3) end end
-      if d.acid and not d.wet.stone then d.wet.stone = sip(st, d.acid.water, "refined-concrete", {concrete = 60, ["steel-plate"] = 4, ["iron-stick"] = 32}, 3) end
-      for i = 1, min(#doors, 40), 5 do
-        if not d.pad.third then d.pad.third = run_belt(st, "third pack", sx, sy, floor(F:dir(4) / 4) + 1, doors[i][1], doors[i][2], doors[i][3]) end
+      -- White packs go first. On two maps of five their belt and its branch walled in the way out of the third kind, and with that one first a branch to the second row
+      -- of labs found none. So the order changes until everything has its way; if it never does, the order that joins most of it is kept, the usual one before others.
+      local was, runs = {occ = {}, ug = {}, ugb = {}, fl = {}}, {}
+      for tab, copy in pairs(was) do for q, v in pairs(st[tab]) do copy[q] = v end end
+      for i, x in pairs(d.exports) do runs[i] = {}; for n, e in ipairs(x.run) do runs[i][n] = e end end
+      local function undo()
+        for tab, copy in pairs(was) do
+          for q in pairs(st[tab]) do if copy[q] == nil then st[tab][q] = nil end end
+          for q, v in pairs(copy) do st[tab][q] = v end
+        end
+        for i, x in pairs(d.exports) do x.arm, x.cut, x.tried, x.at_labs = nil, nil, nil, nil; x.run = {}; for n, e in ipairs(runs[i]) do x.run[n] = e end end
+        d.pad = nil
       end
-      E.log{event = "extras", forks = {d.exports[1] and d.exports[1].arm and true or false, d.exports[2] and d.exports[2].arm and true or false, d.pad.arm and true or false}, third = d.pad.third and #d.pad.third or false, oil = d.wet.oil and true or false, stone = d.wet.stone and true or false, doors = #doors, map = not d.pad.third and T.picture(st.occ, sx, sy, 24) or nil}
+      local ORDERS = {"wfpt", "ftwp", "wtfp", "fwtp", "twfp", "wptf", "tfwp"}   -- white, forks of the others, its own fork (p), third
+      local function lay(order)
+        local way
+        for step in order:gmatch(".") do
+          if step == "w" then if not white() then return -1 end
+          elseif step == "f" then forks()
+          elseif step == "p" then fork(d.pad, "space packs")
+          else way = third() end
+        end
+        wet()
+        -- (the third kind has to join before the branch to the other labs)
+        if way and not (way.x.cut and way.i <= way.x.cut + 1) then d.pad.third = way.run end
+        local n = (d.pad.third and 1 or 0) + (d.wet.oil and 1 or 0) + (d.wet.stone and 1 or 0) + (d.pad.arm and 1 or 0)
+        for _, x in pairs(d.exports) do n = n + (x.arm and 1 or 0) end
+        return n
+      end
+      local all = 3 + (other and 1 + #d.exports or 0)
+      local best, pick, last = -1, nil, nil
+      for q, order in ipairs(ORDERS) do
+        if q > 1 then undo() end
+        local n = lay(order)
+        last = order
+        if n > best then best, pick = n, order end
+        if n == all then break end
+      end
+      if pick and pick ~= last then undo(); lay(pick) end
+      local good = best >= 0
+      if not good then return nil, "packs from orbit" end
+      E.log{event = "extras", order = pick, forks = {d.exports[1] and d.exports[1].arm and true or false, d.exports[2] and d.exports[2].arm and true or false, d.pad.arm and true or false}, third = d.pad.third and #d.pad.third or false, oil = d.wet.oil and true or false, stone = d.wet.stone and true or false, doors = #doors, map = not d.pad.third and T.picture(st.occ, sx, sy, 24) or nil}
     end
   end
   if burn then

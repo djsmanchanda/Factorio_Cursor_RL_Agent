@@ -1,5 +1,7 @@
 # Path: tests/test_forge_check_plan.py | Purpose: The plan checker must catch the breaks that once stopped a belt factory.
 import importlib.util
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -71,3 +73,109 @@ def test_a_water_pipe_at_the_end_of_a_steam_engine_holds_two_fluids():
 
 def test_a_pipe_drawn_twice_is_reported():
     assert cp.doubled([ent("pipe", 0, 0), ent("pipe", 1, 0), ent("pipe", 0, 0)]) == [("pipe", 0.5, 0.5)]
+
+
+@pytest.mark.parametrize("rotation", range(4))
+def test_workshop_balances_oil(rotation):
+    """Draw the actual workshop off the start grid, with one pipe at each inlet."""
+    if not shutil.which("lua"):
+        pytest.skip("requires Lua")
+    drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
+script = {register_metatable = function() end}
+local shop = require("workshop")
+local F = require("frame")(nil, 100, 100, %d)
+local o = shop.plan(F)
+local x, y, w, h = F:rect(shop.X, shop.Y, shop.W, shop.H)
+for _, port in ipairs{o.water, o.crude} do table.insert(o.pipes, F:ent("pipe", port[1], port[2])) end
+local all = {o.pipes, o.works}
+for _, q in ipairs(o.later) do all[#all + 1] = q.works end
+for _, list in ipairs(all) do for _, e in ipairs(list) do
+  if e.stock then
+    assert(e.box.n == "storage-tank" and (e.x-e.box.x)^2 + (e.y-e.box.y)^2 <= 9^2)
+  end
+  print(e.n, e.x - x + 100, e.y - y + 100, e.d or 0, e.recipe or "-", w, h)
+end end
+""" % rotation)
+    occupied, ents = set(), []
+    for line in drawing.splitlines():
+        n, x, y, d, recipe, width, height = line.split()
+        x, y = int(float(x)), int(float(y))
+        w, h = (3, 3) if n == "storage-tank" else cp.SIZE.get(n, (1, 1))
+        for i in range(x - w // 2, x + w // 2 + 1):
+            for j in range(y - h // 2, y + h // 2 + 1):
+                assert 100 <= i < 100 + int(width) and 100 <= j < 100 + int(height)
+                assert (i, j) not in occupied
+                occupied.add((i, j))
+        ents.append(ent(n, x, y, int(d), recipe=recipe))
+    assert not cp.unpowered(ents)
+    next(e for e in ents if e["n"] == "medium-electric-pole")["kind"] = "start"
+    assert not cp.loose(ents)
+    systems, orphan = cp.pipes(ents)
+    assert not orphan
+    expected = {
+        "crude": {"advanced-oil-processing"},
+        "water": {"advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking", "sulfur", "sulfuric-acid", "concrete"},
+        "heavy": {"advanced-oil-processing", "lubricant", "heavy-oil-cracking"},
+        "light": {"advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking"},
+        "gas": {"advanced-oil-processing", "light-oil-cracking", "sulfur"},
+        "lubricant": {"lubricant", "electric-engine-unit"},
+        "acid": {"sulfuric-acid", "battery", "processing-unit"},
+    }
+    assert len(systems) == len(expected)
+    for _, ports in systems:
+        fluid = next(iter(ports)).split(":")[1]
+        assert set(ports) == {f"{recipe}:{fluid}" for recipe in expected.pop(fluid)}
+
+
+@pytest.mark.parametrize("right", [False, True])
+def test_workshop_exports_only_into_the_basic_gas_line(right):
+    if not shutil.which("lua"):
+        pytest.skip("requires Lua")
+    drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
+script = {register_metatable = function() end}
+local E, D, T, B = require("engine"), require("design"), require("terrain"), require("blocks")
+local shop, frame = require("workshop"), require("frame")
+T.firm, T.any_ore = function() return true end, function() return 0 end
+local size = {["chemical-plant"]=3, ["assembling-machine-2"]=3, ["oil-refinery"]=5, ["storage-tank"]=3}
+prototypes = {entity=setmetatable({}, {__index=function(_, n)
+  return {tile_width=size[n] or 1, tile_height=size[n] or (n=="pump" and 2 or 1)}
+end})}
+local right = %s
+local F, G = frame(nil, 100, 100, 0), frame(nil, 140, 60, 0, not right, right)
+local o, b = shop.plan(F), B.oil(G, 3, 1)
+local oil = {F=G, o=b, row={nr=3}}
+local st = {occ={}, fl={}, ug={}, journal={}}
+local function emit(es)
+  for _, e in ipairs(es) do print(e.n, e.x, e.y, e.d or 0, e.recipe or "-") end
+end
+for _, list in ipairs{o.pipes, o.works, b.pipes, b.sulfur, b.plastic[1]} do E.claim(st, list); emit(list) end
+for _, list in ipairs(b.refineries) do E.claim(st, list); emit(list) end
+for _, k in ipairs(o.ug) do st.ug[k] = true end
+E.claim_rect(st, G:rect(0, 0, B.oil_len(3) - 3, B.OIL_H))
+local mark, span = #st.journal, D.PIPE_SPAN
+for row=2,4 do
+  local _, x, y = B.gas_inlet(G, 3, row)
+  st.fl[(x+1)*4096+y] = true
+end
+assert(not shop.export_gas(st, F, o, oil) and #st.journal == mark)
+local _, x, y = B.gas_inlet(G, 3, right and 2 or 4)
+st.fl[(x+1)*4096+y] = nil
+if right then st.occ[106*4096+100] = true end
+D.PIPE_SPAN = 1
+assert(not shop.export_gas(st, F, o, oil) and #st.journal == mark)
+D.PIPE_SPAN = span
+local link, pump = shop.export_gas(st, F, o, oil)
+assert(link and pump.d == 0 and pump.box == o.gas and pump.stock.comparator == ">")
+emit(link); emit{pump}
+""" % str(right).lower())
+    ents = []
+    for line in drawing.splitlines():
+        n, x, y, d, recipe = line.split()
+        ents.append(dict(n=n, x=float(x), y=float(y), d=int(d), recipe=recipe, kind="shop"))
+    assert not cp.doubled(ents)
+    systems, _ = cp.pipes(ents)
+    gas = [c for _, c in systems if any(k.endswith(":gas") for k in c)]
+    assert len(gas) == 1
+    assert set(gas[0]) == {"advanced-oil-processing:gas", "light-oil-cracking:gas", "sulfur:gas",
+                           "basic-oil-processing:gas", "plastic-bar:gas"}
+    assert gas[0]["sulfur:gas"] == 2
