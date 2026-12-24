@@ -2509,3 +2509,10 @@ closer. Foundation: 191 to 171 and 527 to 488 tiles. Undergrounds need deck abov
 turrets empty, which test flights showed; `tests/test_forge_decks.py` now checks both decks without the game.
 Evidence: 8 trips to Vulcanus or Gleba and back with the new freighter and 8 with the old, nothing lost on any. Deck, space, planet (4), plan and continuous
 tests and the fast gate (940) passed. Lifecycle: new Forge worlds only; platforms in running games keep their poles.
+
+## 2026-12-25 01:07 IST — Forge belt factory: colony belts dive under cliffs
+On other planets a belt went round every ridge. Cliffs count now as the tiles they really cover (buildings still keep their distance), red undergrounds are
+allowed whenever a colony is drawn, and the first search is nearly exact. Calcite on the playground's Vulcanus: 157 pieces instead of 296 for 180 tiles; stone 73
+instead of 97; rich-1 calcite 72 for 104, rich-4 stone 52 for 90. A belt round lava stays long: nothing passes below lava. Nauvis layouts are unchanged.
+Evidence: planet tests (4, both colonies make their packs), space, deck, plan, search tests and the fast gate (940) passed; not yet played in a full game.
+Lifecycle: colonies drawn from now on.
