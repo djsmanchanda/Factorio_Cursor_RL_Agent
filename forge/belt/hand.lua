@@ -638,6 +638,7 @@ function H.plan(st)
   if not st.outpost then for _, p in pairs(st.pairs) do local j = p.lacks and silo_job(p); if j then for n in pairs(j.i) do if p.lacks[n] then h.hot[n] = 2 end end end end end
   -- (a rocket that stands half built holds up everybody who wants to leave)
   for _, b in ipairs(st.benches or {}) do if b.silo then for _, f in ipairs(b.fill) do local x = f.lack and alive(f); if x and x.get_item_count(f.item) < 10 then h.hot[f.item] = 2 end end end end
+  for _, b in ipairs(st.benches or {}) do if not b.silo and H.wanted(st, b) then for _, f in ipairs(b.fill) do if f.lack then h.hot[f.item] = h.hot[f.item] or 1 end end end end
   -- (and a full load for the workshop is worth a walk to the far end of the bus: seven hundred bars of plastic lay ready there for eighty thousand ticks, and there was always something
   -- to do nearer by. Never for a handful, or the road would take the whole day.)
   local load = {}
@@ -1192,6 +1193,20 @@ end
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
 -- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
 function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.first or nil end
+-- Does the factory lack what a bench makes (`short`: mrp.lua)?
+function H.wanted(st, b)
+  for n in pairs(b.give) do if (st.short and st.short[n] or 0) > 0 then return true end end
+  return false
+end
+-- What it is worth to bring `mine` pieces to the chest `f` of a bench that holds `has`. One that makes what the factory lacks is filled before it runs dry, but not for a handful. (Two
+-- machines stood still for fifty-four thousand ticks for want of circuits. The silo waited for ninety blue chips and nothing else, and the engineer had the circuits in the bag all the time.)
+function H.feed(st, b, f, has, mine, now)
+  local wanted = b.silo or H.wanted(st, b)
+  local low = has < (wanted and max(10, f.keep / 4) or 10)
+  f.dry_t = low and (f.dry_t or now) or nil
+  if low and (b.silo or wanted and mine >= min(f.lack, max(20, f.lack / 4))) then return 15000 end
+  return low and 200 + min(3000, (now - f.dry_t) / 4) or 60
+end
 function H.spot(what, x, y) return what .. ":" .. floor(x) .. ":" .. floor(y) end
 function H.in_vain(h, b, now)
   local k = H.spot(b.what, b.x, b.y)
@@ -1269,9 +1284,7 @@ local function decide(st, h, hx, hy)
   for _, b in ipairs(st.benches or {}) do for _, f in ipairs(b.fill) do if f.lack and count(h, f.item) >= min(20, f.lack) then
     local x = alive(f)
     if x then
-      local low = x.get_item_count(f.item) < 10
-      f.dry_t = low and (f.dry_t or now) or nil
-      offer(f.x, f.y, low and b.silo and 15000 or low and 200 + min(3000, (now - f.dry_t) / 4) or 60, "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
+      offer(f.x, f.y, H.feed(st, b, f, x.get_item_count(f.item), count(h, f.item), now), "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
     end
   end end end
   local p_dry = false
