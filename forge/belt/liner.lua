@@ -82,7 +82,11 @@ local function serve(st, o, t, X)
   end
   -- (missing pieces are asked for at home only: over the colony that request would never be met)
   o.p.hub.request_missing_construction_materials = here == home() and not busy(st)
-  if here == t.world then return end          -- what it came for is settled while it flies
+  local pickup = st.ship.pick == 1
+  if here == t.world then
+    if pickup and o.back and o.back.key ~= "" then order(st, view, o.back, {}, t.world, nil, X) end
+    return
+  end
   -- plates for magazines, spare parts, and what the colony lacks. What comes up in the first minutes of a stop is still taken: a colony
   -- that finds something new to ask for all the time would keep it here
   if here == home() and (not o.list or game.tick - (o.came or 0) < 20000) then
@@ -106,7 +110,7 @@ local function serve(st, o, t, X)
   -- (a thousand plates before anything else: the magazines take longest, and the silo picks as it likes among what stands on one list)
   if here == home() and X.holds(view, Ship.AMMO) + (X.holds(view, "iron-plate") - own) / 4 < 250 then list = {["iron-plate"] = list["iron-plate"]} end
   order(st, view, o.out, busy(st) and {} or list, home(), nil, X)
-  local n = min(PACKS, t.col.stock_seen[pack] or 0)
+  local n = pickup and 0 or min(PACKS, t.col.stock_seen[pack] or 0)
   order(st, view, o.back, n >= FEW and {[pack] = n} or {}, t.world, FEW, X)
 end
 

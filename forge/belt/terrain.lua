@@ -11,7 +11,7 @@ local grids              -- derived cache; rebuilt lazily after a load
 local here, shelf = "nauvis", {}
 T.hot = {}               -- tiles nothing can be dug under: lava
 T.wet = nil              -- tiles a belt may cross once they are filled in: Gleba's marshes
-T.bad = {}               -- tiles a belt had better cross quickly: a demolisher's round
+T.bad = {}               -- patrol exposure per tile, highest near the centre of a demolisher's path
 function T.use(name)
   if name == here then return end
   local cur = shelf[here]

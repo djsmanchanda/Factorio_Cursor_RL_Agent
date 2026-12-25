@@ -57,4 +57,26 @@ assert(asked.nauvis["steel-plate"] == 500, "but it is once the hauler no longer 
 local n = asked.n
 game.tick = 9000; L.tick(st, X); assert(asked.n == n, "the same list is not written again while the silo loads for it")
 game.tick = 15000; L.tick(st, X); assert(asked.n == n + 1, "but when nothing comes of it")
+st.ship.pick = 1
+st.liner.p.space_location = {name="vulcanus"}
+L.tick(st, X)
+assert(not next(asked.vulcanus), "the liner relinquishes a rocket already reserved for the engineer")
+
+local H = require("handoff")
+local function store(items)
+  return {valid=true, get_inventory=function() return {get_item_count=function(k) return items[k] or 0 end} end}
+end
+local stock = {fuel=100, plates=100}
+prototypes.recipe = {["rocket-part"]={ingredients={{name="fuel",amount=1},{name="plates",amount=1}}}}
+local col = {pad=store{fuel=2},silo=store{fuel=2}}
+col.silo.rocket_parts = 46
+local gap = H.ride_gap(col, {STOCK=stock})
+assert(gap.plates==4 and not gap.fuel, "count only the silo and the pad")
+local s = {load={}, first={}, all={}}
+local wait, rewrite = H.reserve(s, gap, {plates=3})
+assert(wait and rewrite and s.all.plates==4 and s.first.plates==4)
+assert(not H.reserve(s, gap, {plates=4}), "the last four parts pay for the ride")
+assert(not next(H.ride_gap(col, {STOCK={}})), "local rocket production")
+col.silo.rocket_silo_status = defines.rocket_silo_status.rocket_ready
+assert(not next(H.ride_gap(col, {STOCK=stock})), "a ready rocket needs no extra delivery")
 print("ok")
