@@ -21,23 +21,29 @@ local HUB = defines.inventory.hub_main
 
 ---------------------------------------------------------------- freight
 -- Rockets for a list of things, each as full as its weight allows. `ahead`: what has to leave with the first ones.
-local function pack(items, ahead)
-  local names = {}
-  for n in pairs(items) do names[#names + 1] = n end
-  -- heavy things first, so that small ones fill the gaps
-  table.sort(names, function(a, b)
-    local p, q = ahead and ahead[a] and 0 or 1, ahead and ahead[b] and 0 or 1
-    if p ~= q then return p < q end
-    p, q = prototypes.item[a].weight, prototypes.item[b].weight
-    if p ~= q then return p > q end
-    return a < b
+-- `soon`: before everything else, what the next pieces in line lack; after it small orders first, by the weight of all of it. (With the light things last a hundred
+-- and twenty circuits, all that the first foundry on Vulcanus lacked, stayed behind on three flights in a row: every time the ship left before the last rocket.
+-- With the small orders first and nothing else it was the plates and gears for forty belts, and no coal came.) `stock`: what is not at hand comes last.
+local function pack(items, ahead, soon, stock)
+  local parts, order = {}, {}
+  for n, q in pairs(items) do
+    local w, k = prototypes.item[n].weight, soon and min(q, soon[n] or 0) or 0
+    local out = stock and (stock[n] or 0) < q and 1 or 0
+    if k > 0 then parts[#parts + 1] = {n = n, q = k, rank = {ahead and ahead[n] and 0 or 1, out, 0, k * w}} end
+    if q > k then parts[#parts + 1] = {n = n, q = q - k, rank = {ahead and ahead[n] and 0 or 1, out, 1, soon and (q - k) * w or -w}} end   -- (by hand heavy things first, so that small ones fill the gaps)
+  end
+  table.sort(parts, function(a, b)
+    for i = 1, 4 do if a.rank[i] ~= b.rank[i] then return a.rank[i] < b.rank[i] end end
+    return a.n < b.n
   end)
   local list = {}
-  for _, n in ipairs(names) do
-    local q, w, stack = items[n], prototypes.item[n].weight, prototypes.item[n].stack_size
+  for _, p in ipairs(parts) do
+    local n, q = p.n, p.q
+    local w, stack = prototypes.item[n].weight, prototypes.item[n].stack_size
     for _, r in ipairs(list) do
-      local k = min(q, floor((LIFT - r.w) / w + 1e-6), (SLOTS - r.slots) * stack)
-      if k > 0 then r.items[n] = (r.items[n] or 0) + k; r.w = r.w + k * w; r.slots = r.slots + ceil(k / stack); q = q - k end
+      local had = r.items[n] or 0
+      local k = min(q, floor((LIFT - r.w) / w + 1e-6), max(0, SLOTS - r.slots) * stack + (-had) % stack)
+      if k > 0 then r.items[n] = had + k; r.w = r.w + k * w; r.slots = r.slots + ceil((had + k) / stack) - ceil(had / stack); q = q - k end
     end
     while q > 0 do
       local k = min(q, max(1, floor(LIFT / w + 1e-6)), SLOTS * stack)
@@ -292,7 +298,7 @@ local function preload(st, want, ready_only)
   E.log{event = "ship", step = "kit", items = added, rockets = 1, preload = true}
   return added
 end
-X.pu_cost, X.pu_budget, X.kit_order, X.top_up, X.preload = pu_cost, pu_budget, kit_order, top_up, preload
+X.pu_cost, X.pu_budget, X.kit_order, X.top_up, X.preload, X.pack = pu_cost, pu_budget, kit_order, top_up, preload, pack
 -- What comes up to a hold without room for it is lost. (Three landing pads went that way, one after the other, while nineteen hundred plates of iron lay in there; then the
 -- freighter left without any.) So before a rocket goes the plates beyond the first few hundred go down, and after them of the largest heap. Returns true when there is room.
 local function room_for(st, load)
@@ -944,6 +950,7 @@ local function worth(st, t)
   for item, q in pairs(t.col.want or {}) do if not (P.SPARE[item] and q < P.SPARE[item] / 2) then return true end end
   return false
 end
+local function col_ready(t) return t.col.silo and t.col.silo.valid end
 local function line(st)
   local s = st.ship
   local at = where(st)
@@ -984,6 +991,7 @@ local function line(st)
       -- (what the next pieces in line take, as many of them as fit, comes first of all. Small orders alone once filled the hold twice over, the few hundred iron plates everything there
       -- waited for stayed below, and the colony stood still for two hundred thousand ticks)
       take(C.soon(t.col, HOLD))
+      s.soon = C.soon(t.col, 8)
       local more = {}
       for n, q in pairs(first) do local d = q - (s.load[n] or 0); if d > 0 then more[n] = d end end
       take(more)
@@ -1002,7 +1010,7 @@ local function line(st)
       if s.fix and holds(st, Ship.AMMO) < 100 then list[Ship.AMMO] = 200 end
       local few = Ship.KEEP - holds(st, Ship.AMMO) - 25
       if few > 0 then list["iron-plate"] = (list["iron-plate"] or 0) + min(1000, 4 * few); s.first["iron-plate"] = s.first["iron-plate"] or 0 end
-      s.all, s.crammed, s.asked, s.parted, s.rounds, s.mix = list, nil, nil, nil, 0, nil
+      s.all, s.crammed, s.asked, s.parted, s.direct, s.rounds, s.mix = list, nil, nil, nil, nil, 0, nil
       E.log{event = "ship", step = "loads", to = t.world, list = s.load, fix = s.fix}
       return
     end
@@ -1049,8 +1057,13 @@ local function line(st)
       end
       -- one rocket or three that the silo orders by itself, then the mixed ones
       local parts = {}
-      for n in pairs(PART) do if (s.all[n] or 0) > (held[n] or 0) then parts[n] = s.all[n] end end
-      if (s.all["iron-plate"] or 0) > (held["iron-plate"] or 0) then parts["iron-plate"] = s.all["iron-plate"] end
+      -- (a silo begins with nothing that does not lie there for a whole rocket. Home keeps five hundred plates and was asked for a thousand: twenty thousand ticks of
+      -- every round went by like that)
+      if not s.direct then
+        s.direct = {}
+        for n, q in pairs(s.all) do if PART[n] or n == "iron-plate" then s.direct[n] = (st.stock_seen[n] or 0) >= min(q - holds(st, n), LIFT / prototypes.item[n].weight) end end
+      end
+      for n, ok in pairs(s.direct) do if ok and s.all[n] > holds(st, n) then parts[n] = s.all[n] end end
       if docked(st) and next(parts) and waited < 20000 then
         if not s.parted then s.parted = true; orders(st, s, parts, at) end
         return
@@ -1062,7 +1075,7 @@ local function line(st)
         local miss = {}
         for n, q in pairs(s.all) do local d = q - (held[n] or 0); if d > 0 and not PART[n] then miss[n] = d end end
         s.rounds = s.rounds + 1
-        if next(miss) then s.mix = pack(miss, s.first); return end
+        if next(miss) then s.mix = pack(miss, s.first, s.soon or {}, st.stock_seen); return end
       end
       -- the rest, and plates for more magazines
       if s.mix then s.mix = {}; mix(st) end
@@ -1091,9 +1104,15 @@ local function line(st)
     for n in pairs(s.load or {}) do if holds(st, n) > 0 and (t.col.want or {})[n] then open = true end end
     local got = holds(st, pack)
     local stay = game.tick - s.there
+    -- Packs that are on their way into the rocket are waited for, and so is the rocket they need. (Ten robots carry a thousand in twenty thousand ticks: twice the ship left
+    -- after eighteen thousand, with seven hundred and forty of them in a rocket on the ground, and came for them again eighty thousand ticks later.)
+    local sum = got
+    if col_ready(t) then sum = sum + t.col.silo.rocket_parts + t.col.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_item_count(pack) end
+    if not s.seen or s.seen.at ~= s.there or s.seen.n ~= sum then s.seen = {at = s.there, n = sum, t = game.tick} end
+    local coming = got < s.goal and game.tick - s.seen.t < 6000 and stay < 60000
     -- it leaves with a full load, or when nothing more comes, but not without magazines for the way
     local fit, flee = homeward(st)
-    if flee or (not open and got >= s.goal and stay > 1800 or stay > 18000) and (fit or stay > 60000 and X.fit(st, 250, 0.5) or stay > 240000) then
+    if flee or (not open and got >= s.goal and stay > 1800 or stay > 18000 and not coming) and (fit or stay > 60000 and X.fit(st, 250, 0.5) or stay > 240000) then
       if got > 0 then t.first = t.first or game.tick end
       if st.trips[s.pick or 0] == t and not s.aboard then
         if s.slots ~= 0 then orders(st, s, {}, at) end

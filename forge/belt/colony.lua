@@ -267,7 +267,10 @@ local function requests(col, have)
   local inside = col.pad.get_inventory(PAD)
   -- (what the silo takes has to lie in the pad: in somebody's pockets it is of no use)
   local stay = col.silo and col.silo.valid and P.STOCK or {}
-  local function lacks(want)
+  -- (its first rocket is ordered together with the silo: ordered after it, that came a whole round of the freighter later)
+  local soon = {}
+  if not next(stay) then for n, q in pairs(P.STOCK or {}) do soon[n] = ceil(q / 2) end end
+  local function lacks(want, stay)
     for n, q in pairs(P.SPARE) do want[n] = (want[n] or 0) + q end
     for n in pairs(stay) do want[n] = want[n] or 0 end
     local names, ask, miss = {}, {}, {}
@@ -280,8 +283,8 @@ local function requests(col, have)
     end
     return ask, miss
   end
-  local ask, all = lacks(C.bill(col))
-  local _, first = lacks(C.bill(col, #col.queue))
+  local ask, all = lacks(C.bill(col), next(stay) and stay or soon)
+  local _, first = lacks(C.bill(col, #col.queue), stay)
   col.want, col.first = all, first
   local point = col.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()

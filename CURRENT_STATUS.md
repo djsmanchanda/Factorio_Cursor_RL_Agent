@@ -2659,3 +2659,14 @@ later, which may be chance or the price of 24 to 35 big poles and the new coal l
 Also tried, on ce602a01: growth beside building at three levels (modules, faster arms, better machines, red belts). Landed by 1.4 million: 2, 0 and 0 of five against 3 without. They want more
 power than there is and take circuits from the rockets. To be repeated on this version.
 Open: rockets after leaving 0.7 to 2.5 in 50,000 ticks. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 16:37 IST — Forge belt factory: the freighter takes what the colony needs next, packs of Vulcanus about 100 thousand ticks sooner
+- After the engineer has left a finished rocket stands in the silo nearly all the time: it is the freighter that waits, some 70,000 ticks a round, until its time is up, and then it flew
+  without what the colony waited for (thirty circuits for the first foundry, packed last, three times in one game). What the next pieces need and small orders go first now, the freighter
+  waits while packs are being loaded, and the first rocket parts of the colony are ordered together with its silo ([expedition.lua](forge/belt/expedition.lua), [colony.lua](forge/belt/colony.lua)).
+Evidence, five maps, one game each from saves of fe9df4a3 after the engineer has left (1.3 to 1.5 million) to 1.9 million: first packs of Vulcanus at home on map 1 at 1,761,000 (664, and 600
+more by 1,839,000) against none; on map 2 at 1,721,000 against 1,835,000. None on maps 3 to 5 in either, where the engineer landed at 1,397,000 or later. All 16 Forge test files and the
+fast gate (940) passed.
+Also tried, on fe9df4a3: growth beside building, with power to spare. Without modules until the engineer has left three of five maps landed by 1.5 million, with them four, against five
+without growth. Begun after the engineer has left: iron plates +19% on map 1, +8% on map 3, -34% on map 2, whose power sank to 61 MW. Not adopted.
+Open: after the engineer has left robots build nearly nothing (repair in test). Lifecycle: new Forge worlds only.
