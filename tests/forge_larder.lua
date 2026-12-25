@@ -53,3 +53,16 @@ for _ = 1, 16 do look() end
 assert(not e.wants()["logistic-robot"] and e.wants().concrete == 400, "what no load has asked for in a while goes back")
 st.hand.away = false; assert(next(look()) == nil and not e.point.trash_not_requested, "nothing is gathered while the engineer loads by hand, and what lies there stays")
 print("ok")
+
+-- The smallest load: a few plates may go up by themselves, but nothing a rocket is made of flies in handfuls. Fifty go into the rocket.
+local least, lies = {}, {["processing-unit"] = 7, ["iron-plate"] = 500, ["low-density-structure"] = 600}
+local sec = {is_manual = true, index = 1, clear_slot = function() end, set_slot = function(_, v) least[v.value.name] = v.minimum_delivery_count end}
+local point = {sections = {}}
+function point.add_section() point.sections[1] = sec; return sec end
+hub.get_requester_point = function() return point end
+silo.surface = {find_logistic_network_by_position = function() return {get_item_count = function(n) return lies[n] or 0 end} end}
+X.orders(st, {}, {["processing-unit"] = 247, ["iron-plate"] = 1000, ["low-density-structure"] = 1000, ["rocket-fuel"] = 28}, "nauvis")
+assert(least["iron-plate"] == 400, "plates: what lies there")
+assert(least["processing-unit"] == 100, "seven processing units are not worth a rocket")
+assert(least["low-density-structure"] == 480, "what lies there, when it is plenty")
+assert(least["rocket-fuel"] == 28, "never more than what is still missing")

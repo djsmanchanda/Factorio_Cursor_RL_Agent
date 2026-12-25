@@ -404,6 +404,7 @@ local function docks(st)
 end
 -- (what a rocket is built from an arm puts into the works, not into the hold: the silo has to order that by itself)
 local PART = {["processing-unit"] = true, ["low-density-structure"] = true, ["rocket-fuel"] = true}
+local WORTH = 100   -- a rocket is made of fifty of each: with fewer aboard it takes more of them away than it brings
 local function docked(st)
   local d = st.dock
   if not d or #d == 0 then return false end
@@ -758,7 +759,8 @@ local function rows(sec, list, from, least, ahead, st)
     i = i + 1
     local miss = max(1, list[n] - holds(st, n))
     local there = net and net.get_item_count(n) or 0
-    if there > 0 then miss = min(miss, max(1, floor(0.8 * there))) end
+    -- (never for what rockets are made of. One to seven processing units flew at a time, for fifty each, and a colony waited eight hundred thousand ticks for two hundred and forty-seven)
+    if there > 0 then miss = min(miss, max(PART[n] and WORTH or 1, floor(0.8 * there))) end
     if st.cfg and st.cfg.export_kit and from == (storage.world or "nauvis") and not least then
       -- The engine will not start an automatic delivery whose minimum
       -- exceeds the free hub slots. Accept a partial load in a crowded hub.
@@ -1401,7 +1403,8 @@ local function line(st)
     local done = false
     if AUTO and s.asked then
       local on = 0
-      for n in pairs(s.all) do on = on + (held[n] or 0) end
+      -- (what gathers on the ground for a load that is worth a rocket is on its way too)
+      for n, q in pairs(s.all) do on = on + (held[n] or 0) + (PART[n] and (held[n] or 0) < q and min(st.stock_seen[n] or 0, WORTH) or 0) end
       local pod = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
       if on ~= s.on or pod and not pod.is_empty() or st.silo.transitional_request_target then s.on, s.on_t = on, game.tick end
       done = game.tick - s.on_t > 5000
