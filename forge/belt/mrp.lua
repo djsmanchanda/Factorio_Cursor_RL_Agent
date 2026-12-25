@@ -4,6 +4,7 @@
 -- order, then hands idle crafters the first item whose ingredients exist. No fixed mall slots: any
 -- machine makes whatever is short, so one missing part can never wait behind an unrelated recipe.
 
+local Ring = require("ring")
 local M = {}
 local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
 
@@ -84,7 +85,7 @@ local function start(c, job)
     end
     c.recipe = job.item
   end
-  job.f0, job.t, job.seen = c.m.products_finished, game.tick, 0
+  job.f0, job.t, job.seen, job.born = c.m.products_finished, game.tick, 0, game.tick
   c.job = job
 end
 
@@ -191,10 +192,11 @@ function M.refresh(st)
           local j = c.job
           st.wip[j.item] = (st.wip[j.item] or 0) + (j.n - j.seen) * j.y
         end
-        if c.job then for n, q in pairs(remaining(c)) do want[n] = (want[n] or 0) + q end end
+        -- (what goes round on the belt of the mall an arm takes from there)
+        for n, q in pairs(Ring.share(st, c, remaining(c), c.job and tick - c.job.t > 3600 + 60 * c.t / c.speed)) do want[n] = (want[n] or 0) + q end
         if c.next then
           st.wip[c.next.item] = (st.wip[c.next.item] or 0) + c.next.n * c.next.y
-          for n, a in pairs(c.next.i) do want[n] = (want[n] or 0) + a * c.next.n end
+          for n, a in pairs(c.next.i) do local q = Ring.ahead(st, c, n, a * c.next.n); if q > 0 then want[n] = (want[n] or 0) + q end end
         end
       end
     end
@@ -241,6 +243,7 @@ function M.refresh(st)
     end
     ::continue::
   end end
+  Ring.deal(st)
 end
 
 -- needs: ordered list of {item, count}. stock: free items after unit reservations.
@@ -268,13 +271,28 @@ function M.plan(st, needs, stock)
   idle = late
   if #idle == 0 and st.pass % 4 ~= 0 then return end
   st.why = {}
+  -- (a thing the loop has run out of is waited for as well)
+  for n, q in pairs(Ring.room(st)) do if q == 0 and st.ring.n[n] < 5 then st.why["loop " .. n] = n end end
   st.by_hand = {}   -- what is left for the hands stays until the next look
   local phys = {}
   for k, v in pairs(stock) do phys[k] = v end
+  local room, own = Ring.room(st)   -- what comes by belt is nobody's work here, and no chest has to hold it
+  -- Machines that wait for a thing the loop has run out of. (All twenty-two once had begun one circuit each and waited for cable, for two hundred thousand ticks, while a
+  -- full rocket stood ready for five solar panels and ninety tiles.)
+  local wait = {}
+  for _, p in pairs(st.pairs) do for s = 1, 2 do local c = p[s]; for _, j in pairs{c and c.job, c and c.next} do
+    for ing in pairs(j.i or {}) do if room[ing] and room[ing] < j.i[ing] then wait[ing] = (wait[ing] or 0) + 1 end end
+  end end end
 
   local dem, list, use
   local allowance = {}   -- one share of each dedicated line per pass, spent in queue order
   local function need(item, q, depth)
+    if depth > 0 and room[item] then
+      if not own[item] then return end
+      local a = min(own[item], q)
+      own[item] = own[item] - a; q = q - a
+      if q <= 0 then return end
+    end
     local a = min(avail[item] or 0, q)
     if a > 0 then avail[item] = avail[item] - a; q = q - a; use[item] = (use[item] or 0) + a end
     if q <= 0 then return end
@@ -308,9 +326,9 @@ function M.plan(st, needs, stock)
         local k = d.n
         -- A rocket silo takes a thousand plates of steel, and all chests together hold hardly more. It is begun with four hundred and gets the rest as it comes:
         -- waiting for the whole heap kept that and everything after it from the steel for up to two hundred thousand ticks.
-        for ing, amt in pairs(d.r.i) do local have = phys[ing] or 0; k = min(k, amt > 400 and have >= 0.4 * amt and max(1, floor(have / amt)) or floor(have / amt)) end
+        for ing, amt in pairs(d.r.i) do local have = room[ing] and ((wait[ing] or 0) < Ring.QUEUE and max(room[ing], amt) or room[ing]) or phys[ing] or 0; k = min(k, amt > 400 and have >= 0.4 * amt and max(1, floor(have / amt)) or floor(have / amt)) end
         if k < 1 then
-          for ing, amt in pairs(d.r.i) do if (phys[ing] or 0) < amt then st.why[d.item] = ing end end
+          for ing, amt in pairs(d.r.i) do if not room[ing] and (phys[ing] or 0) < amt then st.why[d.item] = ing end end
           break
         end
         -- prefer a machine already set to this recipe
@@ -326,8 +344,11 @@ function M.plan(st, needs, stock)
         if c.job then c.next = job else start(c, job) end
         d.n = d.n - k
         for ing, amt in pairs(d.r.i) do
-          phys[ing] = phys[ing] - k * amt
-          use[ing] = (use[ing] or 0) - k * amt
+          if room[ing] and room[ing] < k * amt then wait[ing] = (wait[ing] or 0) + 1 end
+          if room[ing] then room[ing] = room[ing] - k * amt else
+            phys[ing] = phys[ing] - k * amt
+            use[ing] = (use[ing] or 0) - k * amt
+          end
         end
       end
       if d.n > 0 and #waiting < 24 then waiting[#waiting + 1] = d.item end

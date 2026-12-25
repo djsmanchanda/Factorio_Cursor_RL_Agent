@@ -269,6 +269,9 @@ function H.plan(st)
     for i = n0 + 1, #todo do todo[i].old = u.placed; todo[i].hot = u.kind == "camp" or u.kind == "freight" or nil; todo[i].rocket = u.kind == "freight" or nil end
     -- (twenty robots went for a walk of half an hour in the bag, while six did all the work at home)
     -- (nor was a finished silo: it lay in the bag for up to forty thousand ticks)
+    -- The first crude oil teaches how to refine it, and everything up to blue science waits for that. (The first pumpjack was ready within ten thousand ticks and then lay in the bag
+    -- for forty thousand, because there was always something to build nearer by.)
+    if u.kind == "jack" and K.locked("oil-refinery") then for i = n0 + 1, #todo do local q = todo[i]; q.hot = true; q.port = q.t == "build" and (pocket[q.item] or 0) > 0 and (pocket.pumpjack or 0) > 0 or nil end end
     if u.kind == "robots" or u.waited and not st.crew_up or st.D2 and st.D2.silo and u.kind == st.D2.silo.key then for i = n0 + 1, #todo do local q = todo[i]
       if q.t == "load" and (pocket[q.item] or 0) >= min(q.l.q, 5) or q.t == "build" and (q.item == "roboport" or q.item == "rocket-silo") and (pocket[q.item] or 0) > 0 then q.port = true end
     end end
@@ -283,10 +286,11 @@ function H.plan(st)
   end end
   -- parts for the workshop, as long as what it makes is still wanted
   for _, b in ipairs(st.benches or {}) do
-    b.on = false
+    b.on = b.always or false
     for n in pairs(b.give) do b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < (b.caps and b.caps[n] or b.cap or 400) end
     for _, f in ipairs(b.fill) do
       local x = alive(f)
+      if b.hamper then f.keep = b.hamper.keep or 0; if x and x.name == "requester-chest" then x = nil end end   -- (robots see to it from then on)
       local d = x and b.on and f.keep - x.get_item_count(f.item) or 0
       f.lack = d > 0.3 * f.keep and d or nil
       if f.lack then want(f.item, d) end
@@ -303,7 +307,11 @@ function H.plan(st)
   local low = 0
   for _, q in ipairs(h.burn) do if not q.boiler and not lit(st, q) then low = low + 1 end end
   h.bin = (st.stock_seen and st.stock_seen.coal or 0) > 5 * low + 60 and 200 or 25
-  for _, b in ipairs(h.bunker or {}) do local x = alive({ent = b.ent}); if x then want("coal", max(0, h.bin - x.get_inventory(CHEST).get_item_count("coal"))) end end
+  -- (once no fire is fed by hand, only when it is half empty, as nobody brings any before: every piece it burnt was an errand of its own, a tenth of all walking)
+  for _, b in ipairs(h.bunker or {}) do local x = alive({ent = b.ent}); if x then
+    local f = x.get_inventory(CHEST).get_item_count("coal")
+    if low > 0 or f < h.bin / 2 then want("coal", max(0, h.bin - f)) end
+  end end
   -- (a stone furnace burns fifty pieces in half an hour: filled to the brim it is a walk saved, and walking from fire to fire took a quarter of the day)
   -- (and when coal is short some burn for long and the rest stay cold: four pieces for each of a hundred would be a day of nothing but fires)
   h.full = max(st.lab_up and 15 or 3, min(45, floor((st.stock_seen and st.stock_seen.coal or 0) / max(1, low))))
@@ -575,7 +583,16 @@ function ACT.load(st, h, q)
   local x = l.rocket and st.silo or E.surface().find_entity(l.at or "roboport", {q.x, q.y})
   if l.rocket then x = x and x.valid and x.get_inventory(defines.inventory.rocket_silo_rocket) end
   if not x then q.skip = game.tick + 300; return false end
-  local d = put(h, x, q.l.n, q.l.q)
+  -- What a rocket still lacks goes to no camp. (One panel was taken out of the chest of a camp for a rocket and put back again, as that chest was nearer and wanted panels
+  -- too, for a hundred thousand ticks; and nobody made a new one, since there was one.)
+  local most = q.l.q
+  if l.free and st.silo and not st.outpost then
+    local left = count(h, l.n)
+    for _, o in ipairs(h.todo) do if o.t == "load" and o.l.rocket and not o.gone and o.l.n == l.n then left = left - o.l.q end end
+    most = min(most, left)
+    if most <= 0 then q.skip = game.tick + 300; return false end
+  end
+  local d = put(h, x, q.l.n, most)
   q.l.q = q.l.q - d
   if q.l.q <= 0 then q.gone = true end
   h.cool = game.tick + 6
@@ -595,8 +612,10 @@ function ACT.take(st, h, q)
 end
 -- What a rocket waits for and no robot can see, as it lies in a plain chest of the mall. (The first starter pack lay in one for eighty thousand ticks beside a finished rocket, until
 -- that chest was swapped for a better one.)
+-- Nor can they see a chest that no roboport reaches. (Two crushers lay in one, half a tile too far out, for a hundred thousand ticks beside a full rocket.)
+local function blind(x) return x.type == "container" or x.type == "logistic-container" and not x.logistic_network end
 local function stranded(h, q, x, i, mine)
-  local want = not q.store and x.type == "container" and h.ship and h.ship[i.name]
+  local want = not q.store and blind(x) and h.ship and h.ship[i.name]
   return want and min(i.count, want - mine) or 0
 end
 -- One thing within reach, or nothing. Called again as soon as the hands are free.
@@ -698,13 +717,13 @@ local function work_here(st, h, moving)
         local mine = count(h, i.name)
         local lack = max((h.need[i.name] or 0) - mine - (q.camp and h.free[i.name] or 0), stranded(h, q, x, i, mine))
         local top = max(lack, (q.store or h.ship and h.ship[i.name]) and 0 or free > 14 and spare(h, i.name, mine) or 0)
-        local k = min(q.twin and max(0, i.count - 6) or i.count, top)   -- (what keeps the pair going stays in it)
+        local k = ceil(min(q.twin and max(0, i.count - 6) or i.count, top))   -- (what keeps the pair going stays in it)
         if k > 0 and (free > 2 or mine > 0) then
           k = c.insert{name = i.name, count = k}
           if k > 0 then inv.remove{name = i.name, count = k}; q.look = now; h.cool = now + 6; return true end
         end
       end
-      if q.store and not q.camp and h.ship and x.type ~= "container" then for n in pairs(h.ship) do
+      if q.store and not q.camp and h.ship and not blind(x) then for n in pairs(h.ship) do
         local rest = count(h, n) - (h.need[n] or 0)
         if rest > 0 and put(h, x, n, rest) > 0 then q.look = now; h.cool = now + 6; return true end
       end end
@@ -949,9 +968,13 @@ local function decide(st, h)
   for n in pairs(h.ship or {}) do ship = ship or count(h, n) > (h.need[n] or 0) end
   if ship then for _, q in ipairs(h.out) do if q.store and not q.camp and not q.corpse then
     local x = alive(q)
-    if x and x.type ~= "container" and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, h.ship["space-platform-starter-pack"] and count(h, "space-platform-starter-pack") > 0 and 15000 or 200, "ship") end
+    if x and not blind(x) and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, h.ship["space-platform-starter-pack"] and count(h, "space-platform-starter-pack") > 0 and 15000 or 200, "ship") end
   end end end
-  if free < 12 then for _, q in ipairs(h.out) do if q.store and not q.camp then local x = alive(q); if x and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, free <= 2 and 3000 or 150, "unload") end end end end
+  -- (only with something to put down. Pockets full of what is needed are a reason to go and build: one engineer stood beside the chests for two hundred and forty thousand
+  -- ticks, with sixty-four electric furnaces and five hundred belts in the bag, as there was nothing to spare)
+  local over = false
+  if free < 12 then for _, i in pairs(c.get_main_inventory().get_contents()) do over = over or i.count > max(h.need[i.name] or 0, h.need[i.name] and min(carry(i.name), prototypes.item[i.name].stack_size) or 0) end end
+  if free < 12 and over then for _, q in ipairs(h.out) do if q.store and not q.camp then local x = alive(q); if x and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, free <= 2 and 3000 or 150, "unload") end end end end
   -- no coal left in or before the first boilers, and none in the pockets
   h.dry = false
   if not st.outpost and coal < 5 and (st.stock_seen and st.stock_seen.coal or 0) < 10 then for _, q in ipairs(h.burn) do if hearth(st, q) then

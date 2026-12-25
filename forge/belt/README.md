@@ -50,6 +50,22 @@ While plates, gears and circuits lie about in plenty two steps go on at a time (
 space can do without comes before the rocket silo: purple science, half of the military and utility rows and the last mall cells wait (`later`). What is urgent goes ahead of
 any step: boilers when power runs short (without them one factory lost all of its power for good: coal is dug with electricity), wells, fresh mines and robots.
 
+**The mall is fed by a belt loop** ([ring.lua](ring.lua), drawn by `B.ring` in [blocks.lua](blocks.lua)). One closed belt of 74 pieces runs past every machine of the mall. Iron, copper and
+steel plates and bricks run into it at docks, and seven machines beside it make gears, cable, circuits, iron sticks and pipes for it. Two arms at each machine take what its batch still lacks
+(the director sets their filters with the recipe, so nothing is left over when the recipe changes). The chest beside the machine stays for everything else, by hand or robot.
+
+- One piece of the loop reads all of it; red wires stop whatever brings a thing while enough of it goes round. A wired piece of belt that runs in from the side lets in several times what an
+  arm does, and stops at the very piece wanted. Belts fill the outer lane, arms from outside the inner one.
+- When there is too little of a thing the oldest batches get it first. What has not been seen on the loop for half a minute is carried by hand again until a dozen go round, and so is what a
+  machine has waited for longer than a minute. Of a heap larger than 300 (the silo's steel) the rest is carried as well.
+- Red circuits come by a belt of their own from the tap on the bus (`D.link` in [design.lua](design.lua)), drawn after both buses so that it stands in nobody's way. The first piece of it counts
+  all that lies on it, and the arm that loads it stops at what the batches in hand take and a few more: a full belt would hold a thousand red circuits that blue science needs. Nineteen times in
+  twenty when a machine stood without red circuits, enough of them lay in the chest at that tap.
+- What finds no way by belt goes into one chest at a free dock, which the engineer keeps filled: one visit serves every machine.
+- `"scratch": {"ring": false}` draws the older mall, fed by hand alone.
+
+Before, machines with a job stood waiting nine looks out of ten, seven times in ten for plates, gears, cable or circuits, while two thousand iron plates lay in chests a few steps away.
+
 **A row of building parts** stands on the first bus beside the belt row: arms of three kinds, pipes, underground belts, splitters, drills, steam engines and assemblers, one
 machine each with a chest that stops its arms when it is full. The mall is one line of machines fed by hand or by robots, and these few kinds are most of what it was asked for.
 
@@ -140,6 +156,7 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [router.lua](router.lua) | belt and pipe runs |
 | [engine.lua](engine.lua) | power, robot coverage, paying for each piece, swaps and modules |
 | [mrp.lua](mrp.lua) | the mall |
+| [ring.lua](ring.lua) | the belt loop that feeds it in a new game |
 | [control.lua](control.lua) | the director |
 | [grow.lua](grow.lua) | upgrades |
 | [space.lua](space.lua) | rocket cargo and the platform |
@@ -500,6 +517,7 @@ which takes about four minutes.
 | Test | Proves |
 |---|---|
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
+| `tests/test_forge_mall_ring.py` | the mall's loop is closed, every arm reaches from something to something, wooden poles and wires reach everything |
 | `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, in a new game, and with the engineer on Vulcanus |
 | `tests/test_forge_space.py` | the platform builds itself from cargo, lands science and grows once |
 | `tests/test_forge_ahead.py` | steel is gathered from a standing belt only, and no longer than something known still takes it |
@@ -512,6 +530,7 @@ Whatever goes into `storage` must be plain data: frames keep their methods in a 
 
 Things the game does that cost a run each:
 
+- "Read entire belt" on a closed loop counts every piece on it, with belts running in from the side too (2.1.28).
 - An assembler without a recipe has no direction. With a fluid recipe it must be turned again, or its inlet misses the pipe.
 - A pipeline that spans more than 320 tiles stops flowing.
 - A landing pad only builds with its middle on even coordinates.

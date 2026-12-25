@@ -840,45 +840,118 @@ end
 
 -- Plates for the mall by belt: the branch at the smelter runs on to a dock beside the mall's roboport, so that robots only make short hops.
 -- A branch that finds no way keeps its chest at the smelter.
+-- With the belt loop round the mall the docks lie at its two ends (B.ring_dock): what arrives there goes onto the loop, and only what that leaves into the chest.
 local DOCKS = {{19, 0, 1}, {21, 0, 1}, {19, 26, -1}, {21, 26, -1}}
 local function feed_mall(st, d, plan)
   local cost = R.FAST_COST
   if st.cfg.red_hops == "last" then R.FAST_COST = nil end
+  local docks, ring = d.mall.docks or DOCKS, d.mall.ring
+  -- the way in to a dock of the loop stays open while the belts to the others are drawn
+  local function door(i, val)
+    local q = docks[i]
+    for a = 1, 2 do local k = k2(d.mall.x + q[1] + (q[1] == 0 and -a or a), d.mall.y + q[2]); if val == nil and st.occ[k] == "way dock" or val and not st.occ[k] then st.occ[k] = val end end
+  end
   local taken, poles = {}, {}
+  if ring then for i in ipairs(docks) do door(i, "way dock") end end
   for _, item in ipairs{"iron-plate", "copper-plate", "steel-plate", "stone-brick"} do
-    local t, F = d.taps[item], nil
-    for _, L in ipairs(plan) do local line = d.lines[L.key]; if L.item == item and L.tap and line and line.smelt then F = line.smelt.F end end
+    local t, F, head = d.taps[item], nil, nil
+    for _, L in ipairs(plan) do local line = d.lines[L.key]; if L.item == item and L.tap and line and line.smelt then F, head = line.smelt.F, {line.head, line.tap} end end
     if t and t.smelter and F then
       local sx, sy = F:tile(6, -4)
       -- the nearest free dock
       local list = {}
-      for i, q in ipairs(DOCKS) do if not taken[i] then list[#list + 1] = {i = i, x = d.mall.x + q[1], y = d.mall.y + q[2], s = q[3]} end end
+      for i, q in ipairs(docks) do if not taken[i] then list[#list + 1] = {i = i, x = d.mall.x + q[1], y = d.mall.y + q[2], s = q[3] or 1, d = not q[3] and (q[1] == 0 and 2 or 4) or q[3] == 1 and 3 or 1} end end
       table.sort(list, function(p, q) return abs(p.x - sx) + abs(p.y - sy) < abs(q.x - sx) + abs(q.y - sy) end)
       local old = {}
       for _, q in ipairs{{6, -4}, {6, -5}, {6, -6}, {7, -4}} do local x, y = F:tile(q[1], q[2]); old[k2(x, y)] = st.occ[k2(x, y)] end
       local run
-      for _, c in ipairs(list) do
+      -- (once more through the gaps in the head of the smelter, if there is no other way out: its whole ground is taken for one block. One factory had its copper carried by
+      -- hand for the whole game, to a loop that turns three plates a second into cable, while the belt of the smelter stood full)
+      local gaps = {}
+      local function open_gaps()
+        local used = {}
+        for _, l in ipairs(head) do for _, e in ipairs(l or {}) do
+          local p = prototypes.entity[e.n]
+          local w, h = p.tile_width, p.tile_height
+          if e.d == 4 or e.d == 12 then w, h = h, w end
+          for x = floor(e.x - w / 2 + 0.1), floor(e.x + w / 2 - 0.1) do for y = floor(e.y - h / 2 + 0.1), floor(e.y + h / 2 - 0.1) do used[k2(x, y)] = true end end
+        end end
+        for a = 0, 9 do for bb = -B.SMELT_HEAD, -1 do
+          local k = k2(F:tile(a, bb))
+          if st.occ[k] == "block" and not used[k] then st.occ[k] = nil; gaps[#gaps + 1] = k end
+        end end
+      end
+      for pass = 1, ring and 2 or 1 do if pass == 2 and not run then open_gaps() end; for _, c in ipairs(list) do
         if not run then
           for k in pairs(old) do st.occ[k] = nil end
           local was = st.occ[k2(c.x, c.y)]
           st.occ[k2(c.x, c.y)] = nil
-          run = run_belt(st, item .. " to mall", sx, sy, floor(F:dir(0) / 4) + 1, c.x, c.y, c.s == 1 and 3 or 1)
+          if ring then door(c.i) end
+          run = run_belt(st, item .. " to mall", sx, sy, floor(F:dir(0) / 4) + 1, c.x, c.y, c.d)
           if run then
-            taken[c.i] = true
+            taken[c.i] = item
             local last = table.remove(run, 1)
             last.tapbelt = item
             local up = c.s == 1 and 0 or 8
-            local ents = {t.ents[1], last, {n = "fast-inserter", x = c.x + 0.5, y = c.y + c.s + 0.5, d = up}, {n = "passive-provider-chest", x = c.x + 0.5, y = c.y + 2 * c.s + 0.5, bar = t.ents[4].bar, tap = item}}
-            if not poles[c.s] then poles[c.s] = true; ents[5] = {n = "medium-electric-pole", x = d.mall.x + 20.5, y = c.y + c.s + 0.5} end
-            t.ents, t.run = ents, run
+            local ents, gate = {t.ents[1], last, {n = "fast-inserter", x = c.x + 0.5, y = c.y + c.s + 0.5, d = up}, {n = "passive-provider-chest", x = c.x + 0.5, y = c.y + 2 * c.s + 0.5, bar = t.ents[4].bar, tap = item}}, nil
+            if ring then
+              local dock
+              dock, gate = B.ring_dock(d.mall.x, d.mall.y, c.i, item, min(t.ents[4].bar, 4))
+              for q = 1, 3 do ents[2 + q] = dock[q] end
+            elseif not poles[c.s] then poles[c.s] = true; ents[5] = {n = "medium-electric-pole", x = d.mall.x + 20.5, y = c.y + c.s + 0.5} end
+            t.ents, t.run, t.gate = ents, run, gate
             E.log{event = "feed", item = item, belts = #run}
           else
             st.occ[k2(c.x, c.y)] = was
+            if ring then door(c.i, "way dock") end
             for k, v in pairs(old) do st.occ[k] = v end
           end
         end
-      end
+      end end
+      for _, k in ipairs(gaps) do if not st.occ[k] then st.occ[k] = "block" end end
     end
+  end
+  if ring then for i in ipairs(docks) do door(i) end end
+  if ring then d.mall.taken = taken end
+  R.FAST_COST = cost
+end
+-- What comes off the bus and is wanted in the mall all the time gets a belt as well, loaded by an arm from the chest at its tap. (Nineteen times in twenty when a
+-- machine stood without red circuits enough of them lay in that chest, a hundred and fifty tiles off.)
+-- (Drawn last of all, on ground both buses left free: drawn with the first one it cut off the water of the second, which had to go elsewhere.)
+function D.link(st)
+  local d = st.D
+  local docks, taken = d.mall.docks, d.mall.taken
+  if not d.mall.ring or not taken then return end
+  local cost = R.FAST_COST
+  if st.cfg.red_hops == "last" then R.FAST_COST = nil end
+  for _, item in ipairs{"advanced-circuit"} do
+    local t = d.taps[item]
+    local box, pole = t and not t.smelter and t.ents[4], t and t.ents[5]
+    local list, run = {}, nil
+    for i, q in ipairs(box and docks or {}) do if not taken[i] then
+      for h = 1, 4 do
+        local ax, ay = floor(box.x) + R.DX[h], floor(box.y) + R.DY[h]
+        local sx, sy = ax + R.DX[h], ay + R.DY[h]
+        if not st.occ[k2(ax, ay)] and not st.occ[k2(sx, sy)] and T.clear(ax, ay, 1, 1) and T.clear(sx, sy, 1, 1) and max(abs(ax + 0.5 - pole.x), abs(ay + 0.5 - pole.y)) <= 2 then
+          local gx, gy = d.mall.x + q[1], d.mall.y + q[2]
+          list[#list + 1] = {v = abs(sx - gx) + abs(sy - gy), i = i, h = h, ax = ax, ay = ay, sx = sx, sy = sy, gx = gx, gy = gy, d = q[1] == 0 and 2 or 4}
+        end
+      end
+    end end
+    table.sort(list, function(p, q) if p.v ~= q.v then return p.v < q.v end return p.i * 5 + p.h < q.i * 5 + q.h end)
+    for _, c in ipairs(list) do if not run then
+      local was = st.occ[k2(c.gx, c.gy)]
+      local arm = {n = "fast-inserter", x = c.ax + 0.5, y = c.ay + 0.5, d = R.DIR[(c.h + 1) % 4 + 1], filter = {}}
+      st.occ[k2(c.gx, c.gy)] = nil; E.claim(st, {arm})
+      run = run_belt(st, item .. " to mall", c.sx, c.sy, c.h, c.gx, c.gy, c.d)
+      if run then
+        taken[c.i] = item
+        local _, gate = B.ring_dock(d.mall.x, d.mall.y, c.i, item)
+        gate[1].pace = 1
+        t.link = {run = run, arm = arm, gate = gate, belt = run[#run], item = item}
+        E.log{event = "feed", item = item, belts = #run}
+      else st.occ[k2(c.gx, c.gy)] = was; st.occ[k2(c.ax, c.ay)] = nil end
+    end end
   end
   R.FAST_COST = cost
 end
@@ -1140,7 +1213,9 @@ local function supply(st, item, l, idx, pre)
     out[1] = {key = item .. idx, ore = item, n = drills(l.load)}
   else
     local ore = item == "iron-plate" and "iron-ore" or item == "copper-plate" and "copper-ore" or "stone"
-    local yield = item == "stone-brick" and 0.3125 or 0.625
+    -- (a furnace as it will be. The iron belt that also feeds the parts area is laid out for the stone furnaces it starts with: the loop there never stops
+    -- drawing, engines ran dry behind it, and without blue science no better furnace came to be.)
+    local yield = (item == "stone-brick" or item == "iron-plate" and l.mall and st.cfg.ring ~= false) and 0.3125 or 0.625
     out[1] = {key = item:match("^%a+") .. (item == "stone-brick" and "-brick" or "") .. idx, ore = ore, n = drills(l.load * (item == "stone-brick" and 2 or 1)), rows = 2 * max(1, ceil(l.load / yield / 4 - 0.02))}
   end
   for i, L in ipairs(out) do L.key = pre .. L.key; L.item, L.lane = item, l; L.tap = i == 1 and l.mall and L.rows ~= nil end
@@ -1507,16 +1582,18 @@ local function attempt(st, site, P)
   -- the mall's ground: three strips of machine pairs and a roboport, kept clear with a border until the runs are drawn
   do
     local at = st.cfg.mall_at
+    local ring = st.cfg.start == "scratch" and st.cfg.scratch.ring
+    local M = ring and B.RING or B.OLD_MALL
     local cx, cy = st.base_port.x + (st.head.x - st.base_port.x) * at, st.base_port.y + (st.head.y - st.base_port.y) * at
     local best
     for x = floor(cx) - 60, floor(cx) + 60, 2 do for y = floor(cy) - 60, floor(cy) + 60, 2 do
-      local v = abs(x + 11 - cx) + abs(y + 13 - cy)
-      if (not best or v < best.v) and E.buildable(x, y, 23, 27) and E.rect_free(st, x - 2, y - 2, 27, 31) then best = {v = v, x = x, y = y} end
+      local v = abs(x + floor(M.w / 2) - cx) + abs(y + floor(M.h / 2) - cy)
+      if (not best or v < best.v) and E.buildable(x, y, M.w, M.h) and E.rect_free(st, x - 2, y - 2, M.w + 4, M.h + 4) then best = {v = v, x = x, y = y} end
     end end
     if not best then return nil, "mall site" end
     st.tag = "mall"
-    E.claim_rect(st, best.x - 2, best.y - 2, 27, 31)
-    d.mall = best
+    E.claim_rect(st, best.x - 2, best.y - 2, M.w + 4, M.h + 4)
+    d.mall = {x = best.x, y = best.y, w = M.w, h = M.h, port = M.port, pole = M.pole, mast = M.mast, docks = M.docks, ring = ring or nil}
   end
   end
 
@@ -1867,8 +1944,9 @@ local function attempt(st, site, P)
 
   lap(nil)
   -- the border opens again: poles and pipes may use it
-  if d.mall then for x = d.mall.x - 2, d.mall.x + 24 do for y = d.mall.y - 2, d.mall.y + 28 do
-    if x < d.mall.x or x > d.mall.x + 22 or y < d.mall.y or y > d.mall.y + 26 then if st.occ[k2(x, y)] == "mall" then st.occ[k2(x, y)] = nil end end
+  if d.mall then local m = d.mall; for x = m.x - 2, m.x + m.w + 1 do for y = m.y - 2, m.y + m.h + 1 do
+    -- (and beside the docks, below the roboport, the last column: their belts come in there)
+    if x < m.x or x >= m.x + m.w or y < m.y or y >= m.y + m.h or m.ring and x == m.x + m.w - 1 and y >= m.y + m.docks[1][2] - 1 then if st.occ[k2(x, y)] == "mall" then st.occ[k2(x, y)] = nil end end
   end end end
   if d.mall and st.cfg.feed then feed_mall(st, d, plan) end
   -- how far each supply line's belts run. A very long one ties up the robots for too long: it waits until science needs it
@@ -2043,7 +2121,7 @@ function D.campus(st)
     st.cfg.campus_rate, st.cfg.silo_rate = {}, silo * share
     for n, q in pairs(rate) do st.cfg.campus_rate[n] = q * share end
     local P = campus_plan(st.cfg)
-    local sites = bus_sites(st, spots, P, {lx, ly, st.D.mall.x + 11, st.D.mall.y + 13})
+    local sites = bus_sites(st, spots, P, {lx, ly, st.D.mall.x + floor(st.D.mall.w / 2), st.D.mall.y + floor(st.D.mall.h / 2)})
     E.log{event = "design", bus = P.pre, share = share, lanes = shape_of(demand(st, P)), sites = #sites, labs = {lx, ly}}
     st.D2 = settle(st, P, sites, 16)
     return st.D2

@@ -26,6 +26,17 @@ V.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-
 -- to mend what a demolisher flattens: comes with the first load and is kept in stock
 V.LOAD = 800                        -- packs that are worth a flight
 V.SPARE = {["transport-belt"] = 60, ["underground-belt"] = 12, ["fast-underground-belt"] = 8, ["medium-electric-pole"] = 5, ["big-electric-pole"] = 5, pipe = 20, ["pipe-to-ground"] = 6, ["electric-mining-drill"] = 1, inserter = 2, ["repair-pack"] = 50}
+-- Guaranteed opening items in build order, for pre-loading the freighter before the planet is surveyed.
+V.OPEN = {
+  {"cargo-landing-pad", 1}, {"roboport", 1}, {"medium-electric-pole", 12}, {"storage-chest", 2},
+  {"substation", 2}, {"solar-panel", 48}, {"accumulator", 52},
+  {"construction-robot", 30}, {"logistic-robot", 10},
+  {"pumpjack", 1}, {"offshore-pump", 1}, {"assembling-machine-2", 1}, {"chemical-plant", 1},
+  {"passive-provider-chest", 1}, {"long-handed-inserter", 4}, {"inserter", 7}, {"bulk-inserter", 1},
+  {"transport-belt", 60}, {"underground-belt", 12}, {"fast-underground-belt", 8},
+  {"pipe", 20}, {"pipe-to-ground", 6}, {"big-electric-pole", 5}, {"electric-mining-drill", 1},
+  {"repair-pack", 50}, {"iron-gear-wheel", 20}, {"iron-plate", 200},
+}
 V.WATCH = {"tungsten-ore", "calcite", "coal", "carbon", "tungsten-carbide", "tungsten-plate", V.PACK, "foundry", "big-mining-drill"}
 local function k2(x, y) return x * 4096 + y end
 local function h(F, d) return floor(F:dir(d) / 4) + 1 end

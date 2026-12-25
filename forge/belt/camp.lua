@@ -28,11 +28,14 @@ local function work(st, front)
   end end
   return list
 end
--- The place with most of them round it, away from what the mall's own robots reach.
+-- The place with most of them round it, away from what the mall's own robots reach from any port that stands. (Robots were carried to places they could fly to.)
 local function site(st, list)
-  local n, home = {}, st.ports[1]
+  local n, up = {}, {}
+  for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then up[#up + 1] = q end end
   for _, p in ipairs(list) do
-    if max(abs(p[1] - home.x), abs(p[2] - home.y)) > M.RANGE then local k = floor(p[1] / CELL) * 4096 + floor(p[2] / CELL); n[k] = (n[k] or 0) + 1 end
+    local far = true
+    for _, q in ipairs(up) do if max(abs(p[1] - q.x), abs(p[2] - q.y)) <= M.RANGE then far = false; break end end
+    if far then local k = floor(p[1] / CELL) * 4096 + floor(p[2] / CELL); n[k] = (n[k] or 0) + 1 end
   end
   local best, most
   for k in pairs(n) do
@@ -116,7 +119,9 @@ function M.tick(st, promote)
     st.camp_t = game.tick + 1800
     local p = st.posts.p0 and st.posts.p0.active and E.surface().find_entity("roboport", {home.x, home.y})
     local net = p and p.logistic_network
-    local n = (net and net.available_construction_robots or 0) + st.hand.c.get_main_inventory().get_item_count("construction-robot")
+    -- (only what sits in this port can be taken along. The others rest in ports all over the factory: eight camps in a row were pitched for sixty robots,
+    -- found none, and were packed up again)
+    local n = (net and p.get_inventory(defines.inventory.roboport_robot).get_item_count("construction-robot") or 0) + st.hand.c.get_main_inventory().get_item_count("construction-robot")
     -- (a few stay at the mall)
     n = min(st.cfg.scratch.camp, n - 5)
     if n >= 20 then pitch(st, promote, n) end

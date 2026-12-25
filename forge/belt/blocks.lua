@@ -4,6 +4,7 @@
 -- no block contains a requester or provider chest except the mall and the taps that feed it.
 local B = {}
 local N, E, S, W = 0, 4, 8, 12
+local floor = math.floor
 
 ---------------------------------------------------------------- mining strip
 -- One belt with drills on both sides, flowing towards +b. Module m covers b = 7m .. 7m+6: drill, pole row, drill.
@@ -377,5 +378,71 @@ function B.mall_pair(x, y, c, machine, pole)
       e(pole or "medium-electric-pole", x0 + (c <= 2 and 2.5 or 0.5), y + 4.5)},
     b = {e(machine, rx, y + 7.5, S), e("inserter", rx, y + 5.5, N), e("inserter", px, y + 5.5, S)},
   }
+end
+---------------------------------------------------------------- mall on a belt loop
+-- One closed belt with machines on both sides of it. What nearly every part is made of goes round on it, and an arm at each machine takes what its batch
+-- still lacks; the chest beside the machine is left for the rest. (Carried in by one engineer, plates and gears kept the machines waiting nine looks out
+-- of ten, a few steps away from belts and chests full of them.)
+-- Tiles: x 2 and 27 and y 6 and 18 are the loop, clockwise. Eight pairs of machines inside it, eight single ones with chests of their own below, and above
+-- it the works: machines that make gears, cable, circuits, sticks and pipes for the loop. At both ends docks, where a belt runs into it from the side: a wired piece
+-- of belt lets in ten times what an arm does, stops at the very piece wanted, and takes no power.
+-- What runs in lies on the outer lane, what arms bring from outside on the inner one, so neither can shut the other out.
+B.RING = {w = 31, h = 25, slots = 24, port = {29, 2}, pole = {28, 5}, mast = {31, 12}, docks = {{29, 7}, {29, 10}, {29, 13}, {29, 16}, {0, 7}, {0, 10}, {0, 13}, {0, 16}}}
+B.OLD_MALL = {w = 23, h = 27, port = {21, 13}, pole = {21, 16}, mast = {18, -1}}
+local function tile(x, y, n, a, b, d, extra)
+  local e = {n = n, x = x + a + 0.5, y = y + b + 0.5, d = d}
+  for k, v in pairs(extra or {}) do e[k] = v end
+  return e
+end
+-- Slot 0, 1, 2 ..: both halves of the pairs inside the loop from the right to the left, then the single machines below.
+-- Returns the parts, the two arms to the loop, the pair they belong to and which half of it they are.
+local FREE = {3, 6, 11, 12, 15, 20, 21, 24}   -- beside the first arm of each machine, where no pole stands
+function B.ring_slot(x, y, slot, machine, pole)
+  if slot >= B.RING.slots then return end
+  local pair, half, c, top, row = floor(slot / 2), slot % 2, nil, 8, nil
+  if slot < 16 then c, row = 7 - pair, half == 0 and 7 or 17
+  else pair, half, c, top, row = slot - 8, 0, 23 - slot, 20, 19 end
+  local p = B.mall_pair(x + 3, y + top, c, machine, pole)
+  local ents = half == 0 and p.a or p.b
+  -- (two of them: a drill takes twenty-three pieces, half a minute's work for one plain arm and four seconds' for the machine)
+  local arms = {}
+  for i, a in ipairs{4 + 3 * c, FREE[c + 1]} do arms[i] = tile(x, y, "fast-inserter", a, row, (row == 7 or row == 19) and N or S, {filter = {}, take = {pair + 1, half + 1, 2 + i}}) end
+  return ents, arms, pair, half
+end
+function B.ring(x, y)
+  local o = {belts = {}, poles = {}, read = {}, makers = {}}
+  local function put(l, ...) l[#l + 1] = tile(x, y, ...); return l[#l] end
+  -- (three pieces count, each for the arms and belts its wire reaches)
+  for a = 2, 26 do local e = put(o.belts, "transport-belt", a, 6, E); if a == 12 then o.read[3] = e end end
+  for b = 6, 17 do local e = put(o.belts, "transport-belt", 27, b, S); if b == 12 then o.read[1] = e end end
+  for a = 27, 3, -1 do put(o.belts, "transport-belt", a, 18, W) end
+  for b = 18, 7, -1 do local e = put(o.belts, "transport-belt", 2, b, N); if b == 12 then o.read[2] = e end end
+  for _, b in ipairs{7, 17} do for _, a in ipairs{5, 9, 14, 18, 23} do put(o.poles, "medium-electric-pole", a, b) end end
+  for _, a in ipairs{6, 10, 15, 21, 26} do put(o.poles, "medium-electric-pole", a, 1) end
+  -- The works run by themselves: the arm that lays a part on the loop stops while enough of it goes round, and then the machine is full and stops too.
+  -- (An arm without a filter takes just what its machine can use.)
+  local function maker(l, item, a, out, side)
+    l[#l + 1] = {n = "assembling-machine-2", x = x + a + 1.5, y = y + 3.5, d = N, recipe = item, maker = item}
+    for q = 0, 2 do if q == out then put(l, "fast-inserter", a + q, 5, N, {filter = {}, gate = item, side = side or 3}) else put(l, "fast-inserter", a + q, 5, S) end end
+  end
+  -- cable goes straight on to the circuits between the two machines that make it: three to a circuit are more than an arm fishes off a belt
+  local wire = {}
+  maker(wire, "copper-cable", 3, 2); maker(wire, "electronic-circuit", 7, 2); maker(wire, "copper-cable", 11, 0)
+  for b = 2, 3 do put(wire, "fast-inserter", 6, b, W); put(wire, "fast-inserter", 10, b, E) end
+  o.makers["electronic-circuit"] = wire
+  local gear, stick, pipe = {}, {}, {}
+  maker(gear, "iron-gear-wheel", 14, 0); maker(gear, "iron-gear-wheel", 17, 0); maker(stick, "iron-stick", 20, 0); maker(pipe, "pipe", 23, 2, 1)
+  o.makers["iron-gear-wheel"], o.makers["iron-stick"], o.makers.pipe = gear, stick, pipe
+  return o
+end
+-- A dock: the belt that comes in, the wired piece that lets it onto the loop, and an arm that fills the chest the engineer takes from. `hand`: a chest and an
+-- arm in the place of the belts, for what no belt brings. Returns what stands without the loop, and what needs it.
+function B.ring_dock(x, y, i, item, bar, hand)
+  local a, b = B.RING.docks[i][1], B.RING.docks[i][2]
+  local at, d, side = a == 0 and 1 or 28, a == 0 and W or E, a == 0 and 2 or 1
+  local pole = tile(x, y, "medium-electric-pole", at, b + 1)
+  if hand then return {tile(x, y, "requester-chest", a, b, nil, {role = "hamper", feeds = item}), pole}, {tile(x, y, "fast-inserter", at, b, d, {filter = {}, gate = item, side = side})} end
+  return {tile(x, y, "fast-inserter", a, b + 1, N), tile(x, y, "passive-provider-chest", a, b + 2, nil, {bar = bar, tap = item}), pole},
+    {tile(x, y, "transport-belt", at, b, (d + 8) % 16, {gate = item, side = side})}
 end
 return B

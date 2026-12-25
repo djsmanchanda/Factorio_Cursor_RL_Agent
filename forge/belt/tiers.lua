@@ -106,6 +106,23 @@ function M.upgrade(st)
       if e.want == what and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
     end end end
   end
+  -- Then the machines that make the packs. The labs take every pack from the first belt-fed green one to blue science, and those machines work without a pause,
+  -- while the rows before them stand on full belts: with their turn after belts, gears and circuits they came a hundred thousand ticks late.
+  local packs = false
+  if st.hand and #list == 0 and not busy["assembling-machine-2"] and M.best(st, "assembling-machine-2") == "assembling-machine-2" then
+    for _, u in ipairs(st.units) do if u.done and not u.swap and not u.remove and u.kind ~= "mall" and #list < 8 then for _, e in ipairs(better(u)) do
+      if e.want == "assembling-machine-2" and e.n == "assembling-machine-1" and e.recipe and e.recipe:find("%-science%-pack$") and not e.fixed and not e.up and not e.dead and #list < 8 then list[#list + 1] = e end
+    end end end
+    if #list > 0 then what, packs = "assembling-machine-2", true end
+  end
+  -- Next the stone furnaces of the steel lines, a few at a time and out of the first steel there is. (They used to wait until a hundred plates lay ready. One factory never
+  -- had those: it made half its steel for four hundred thousand ticks, on twenty-eight stone furnaces, and the silo stood three hundred thousand ticks late.)
+  if st.hand and #list == 0 and not busy["electric-furnace"] and M.best(st, "electric-furnace") == "electric-furnace" and (st.stock_seen and st.stock_seen["steel-plate"] or 0) < 100 then
+    for _, u in ipairs(st.units) do if u.done and not u.swap and not u.remove and u.kind:find("steel") and #list < 4 then for _, e in ipairs(better(u)) do
+      if e.n == "stone-furnace" and e.want == "electric-furnace" and not e.fixed and not e.up and not e.dead and #list < 4 then list[#list + 1] = e end
+    end end end
+    if #list > 0 then what = "electric-furnace" end
+  end
   -- A stone furnace in a steel line is half as quick as the line is drawn for. A steel one is paid back in three minutes, and all that is built after it
   -- waits for steel: those go first. Electric ones follow as soon as their steel and red circuits are there: every one is a fire less to walk to, and stone
   -- furnaces, which are also half as quick, go before steel ones.
@@ -149,6 +166,6 @@ function M.upgrade(st)
   local u = E.add(st, {kind = "up-tier", ents = part, swap = not over or nil, tag = what})
   table.remove(st.queue)
   -- (in a new game electric furnaces go before everything else: the coal ones are to be gone as soon as that can be)
-  table.insert(st.queue, (what == "steel-furnace" or what == "electric-furnace" and st.hand) and 1 or min(4, #st.queue + 1), u.id)
+  table.insert(st.queue, (packs or what == "steel-furnace" or what == "electric-furnace" and st.hand) and 1 or min(4, #st.queue + 1), u.id)
 end
 return M

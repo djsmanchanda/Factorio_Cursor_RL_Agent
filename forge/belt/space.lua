@@ -265,6 +265,10 @@ local function cargo(st)
   local list, more = S.bill(ents), S.bill((S.plan(2)))
   -- (of machines, arms and panels as many as the second size takes: they fly on the same rockets)
   for item in pairs(list) do if not K.locked(item) then list[item] = more[item] end end
+  -- (the modules too: asked for only once the machines stood, they came seventy thousand ticks after everything else)
+  local fast = 0
+  for _, e in ipairs(ents) do fast = fast + (e.mods or 0) end
+  if fast > 0 then list["speed-module"] = fast end
   list["space-platform-starter-pack"], list[TILE] = 1, n
   local names = {}
   for item in pairs(list) do names[#names + 1] = item end
@@ -451,9 +455,13 @@ function S.tick(st, promote)
       local q = all - (line[n] or 0)
       local have = st.stock_seen and st.stock_seen[n] or 0
       st.reserved[n] = math.min(q, have)
-      if have >= q then o.t = game.tick end
-      if game.tick - o.t > 7200 and q > have then st.orbit_lack = st.orbit_lack or {}; st.orbit_lack[n] = q - have end
+      -- (each thing by itself: as long as two crushers lay ready the clock for all of them began anew, and four speed modules, known for two hundred thousand ticks, were
+      -- not even asked for while a full rocket waited)
+      o.since = o.since or {}
+      if have >= q then o.since[n] = nil else o.since[n] = o.since[n] or game.tick end
+      if q > have and game.tick - o.since[n] > 7200 then st.orbit_lack = st.orbit_lack or {}; st.orbit_lack[n] = q - have end
     end
+    for n in pairs(o.since or {}) do if not want[n] then o.since[n] = nil end end
     if open == 0 and not next(want) then
       o.step, o.up = "run", game.tick
       S.request(o.p, {}, o)

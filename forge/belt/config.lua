@@ -17,7 +17,7 @@ M.defaults = {
     round = 60,                            -- seconds of work a machine is given at a time: the engineer comes by about this often
     open = 12, window = {6, 16},           -- pieces open at once, and how far ahead parts are made: for the first base, and after it
     bulk = 80,                             -- pieces open at once when their parts lie about in plenty
-    wood = 16,                             -- so many steps of the order stand on wooden poles
+    wood = 18,                             -- so many steps of the order stand on wooden poles
     ease = 1,                              -- so many steps more at once while there is enough of everything
     strict = true, rest = 12,              -- the next step begins when no more than so many pieces of this one are missing
     fires = true,                          -- stone furnaces get their coal by belt, from the line to the first boilers; false: the engineer carries it
@@ -26,6 +26,7 @@ M.defaults = {
     look = 60,                             -- pieces beyond the window an idle mall already makes parts for
     trip = 40, keen = 6,                   -- parts that make a building trip worth it, and how much more it then counts than small errands
     workshop = true,                       -- parts of the first robots from a small hand-fed plant, as soon as blue science runs
+    ring = true,                           -- a belt loop past every machine of the mall brings what most parts are made of (ring.lua); false: all of it is carried
     haul = 250,                            -- the same for places far away: more than a part for every tile of the way, up to this many
     packs = 40,                            -- science packs in the works at once for the first labs
     boilers = 2, labs = 8, camp = 60, robots = {first = 20, early = 60}, fly = {"construction-robotics", "logistic-robotics"},
@@ -34,7 +35,9 @@ M.defaults = {
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
-      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "rocket-silo", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
+      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "rocket-silo",
+      -- (ten red packs, and the freighter does not leave without turrets. Behind the white and military packs they came up to a hundred and seventy thousand ticks after its hub)
+      "gun-turret", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
       -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
       "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
@@ -85,7 +88,8 @@ M.defaults = {
   feed = nil,                              -- plates reach the mall by belt instead of from the smelter's chest; nil: only when robots are slow
   lane_cap = 14.2, fan = 3,                -- items a second on one supply lane, and how many zones one lane may feed
   -- smoothed allowance for the mall, items a second: mostly precursors, nothing for science
-  mall = {["iron-plate"] = 3, ["copper-plate"] = 1, ["steel-plate"] = 1, ["stone-brick"] = 0.5, stone = 0.2, ["iron-gear-wheel"] = 1, ["electronic-circuit"] = 1, ["advanced-circuit"] = 0.5, ["electric-furnace"] = 0.12, ["plastic-bar"] = 0.2},
+  -- (copper: the loop turns three plates a second into cable. With one, on two of five maps nothing was left for it behind the red circuits)
+  mall = {["iron-plate"] = 3, ["copper-plate"] = 3, ["steel-plate"] = 1, ["stone-brick"] = 0.5, stone = 0.2, ["iron-gear-wheel"] = 1, ["electronic-circuit"] = 1, ["advanced-circuit"] = 0.5, ["electric-furnace"] = 0.12, ["plastic-bar"] = 0.2},
   steel_line = 2.0,                        -- steel a second from one supply line
   longest_run = 300,                       -- belts an extra supply line may need; longer ones wait until science needs them
   red_hops = true,                         -- runs may dive under wider obstacles with red underground belts (7 tiles, yellow 5)
@@ -129,13 +133,14 @@ M.defaults = {
     -- all pieces are belts; steel comes between the halves of the first science area, and coal before the first drills by hand are given up. The stone drill
     -- stays to the end: furnaces are made of what it digs.
     handmade = {
-      {"tap", "iron-plate", 2.4}, {"fires", 130}, {"tap", "copper-plate", 1.2}, {"tap", "iron-gear-wheel", 2}, {"zone", "belt", 0.5}, {"retire", "iron-plate"},
+      -- (`ring`: the belt loop of the mall, as soon as there are plates to put on it)
+      {"tap", "iron-plate", 2.4}, {"fires", 130}, {"tap", "copper-plate", 1.2}, {"ring"}, {"mall", 6, 9}, {"tap", "iron-gear-wheel", 2}, {"zone", "belt", 0.5}, {"retire", "iron-plate"},
       {"retire", "copper-plate"}, {"tap", "electronic-circuit", 1.2}, {"zone", "kit", 0.4}, {"science", 0.5, "rg"}, {"fires", 400}, {"tap", "steel-plate", 1}, {"science", 0.5, "rg"},
-      {"more", "iron-plate", 2.4}, {"tap", "stone-brick", 0.3}, {"tap", "coal", 3}, {"retire", "coal"}, {"tap", "plastic-bar", 0.2}, {"tap", "advanced-circuit", 0.6},
-      {"science", 0.5, "b"}, {"arm", "engine-unit"}, {"feed", "kit"}, {"feed", "belt"}, {"mall", 8, 13}, {"science", 0.5, "b"},
+      {"more", "iron-plate", 2.4}, {"tap", "stone-brick", 0.3}, {"tap", "coal", 3}, {"retire", "coal"}, {"tap", "plastic-bar", 0.2}, {"tap", "advanced-circuit", 0.6}, {"ring", "advanced-circuit"}, {"ring", "iron-stick"}, {"ring", "pipe"},
+      {"science", 0.5, "b"}, {"arm", "engine-unit"}, {"feed", "kit"}, {"feed", "belt"}, {"mall", 10, 15}, {"science", 0.5, "b"},
       -- (three red circuits go into two blue packs, and what is built takes them too: the silo is 2,400 blue packs away)
       {"more", "advanced-circuit", 0.6}, {"more", "steel-plate", 0.75}, {"more", "iron-plate", 4.8},
-      {"mall", 14, 21}, {"tap", "stone"}, {"retire", "stone-brick"},
+      {"mall", 16, 21}, {"tap", "stone"}, {"retire", "stone-brick"},
       -- no journey needs purple science, and it eats eight plates of steel a pack: the second bus and its silo come first
       {"later"}, {"mall", 22, 29}, {"science", 0.5, "p"}, {"science", 0.5, "p"},
     },
