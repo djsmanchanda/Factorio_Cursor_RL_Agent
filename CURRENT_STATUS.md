@@ -2599,3 +2599,14 @@ Evidence: tile area, five maps, one game each from scratch to 1.4 million, again
 1,092/1,184/1,264/1,313/1,348; white science 953/930/1,105/974/1,079 against 843/945/1,100/1,083/1,120. The other two changes came after that round and were checked on copies of
 saves only (the pad is on board, no fields without limit). All 15 Forge test files and the fast gate (940) passed. The game of e4a76cec on the desktop landed on Vulcanus at 1,216,000.
 Open: the weapon upgrade waits for military science, whose bricks wait for the engineer. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 13:12 IST — Forge belt factory: robots build where the work lies
+- With thirty robots idle at home the next roboport goes to where most open work lies, for each port it takes to get there. Before, ports were put up for chests and the silo only: on
+  map 5 a hundred and nineteen robots slept, two of 1,104 open pieces lay within their reach, and the engineer laid a thousand belts.
+- Military science is laid out for 0.5 packs a second instead of 0.3.
+Evidence, five maps, one game each from scratch to 1.4 million, against f1aa31c2 without its changes to launches and solar fields: landed on Vulcanus at 1,220/1,344/1,397 thousand on
+maps 1 to 3 against 1,340 on map 2 (map 1 broke off on arrival, which f1aa31c2 mends); freighter finished 1,054/1,040/1,241/1,182/1,254 against 1,124/1,054/1,229/1,130/1,223, so no
+gain there; silo 806/786/892/939/988 against 788/802/907/851/936. No standstill over 30,000 ticks after 400,000 but one at the end of map 1. In a copy of a save of map 5, 661 open
+pieces were within reach of robots after 45,000 ticks and none was idle. All 15 Forge test files and the fast gate (940) passed.
+Open: the weapon upgrade (maps 2, 3), white science for the last technologies (maps 4, 5); a colony on Vulcanus gets its parts in slices and sends no pack within 700,000 ticks.
+Lifecycle: new Forge worlds only.
