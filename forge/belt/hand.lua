@@ -1186,6 +1186,18 @@ local function refuge(h)
   end end
   return best
 end
+-- An errand that comes to nothing: arrived, and there is nothing to put down or take. For ten seconds that can be a matter of waiting; then the same place is left alone for a minute.
+-- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
+function H.spot(what, x, y) return what .. ":" .. floor(x) .. ":" .. floor(y) end
+function H.in_vain(h, b, now)
+  local k = H.spot(b.what, b.x, b.y)
+  if h.stand ~= k then h.stand, h.stand_t = k, now; return false end
+  if now - h.stand_t < 600 then return false end
+  local dull = {[k] = now + 3600}
+  for q, t in pairs(h.dull or {}) do if t > now then dull[q] = dull[q] or t end end
+  h.dull, h.stand = dull, nil
+  return true
+end
 local function decide(st, h, hx, hy)
   local c, now = h.c, game.tick
   if not hx then local pos = c.position; hx, hy = pos.x, pos.y end
@@ -1197,6 +1209,7 @@ local function decide(st, h, hx, hy)
   local spd = c.character_running_speed or STEP
   local function offer(x, y, value, what, work)
     if st.outpost and danger(h, x, y, 40) then return end
+    if h.dull and (h.dull[H.spot(what, x, y)] or 0) > now then return end
     local v = value / (max(0, dist(x, y) - 7) / spd + 60 + (work or 0))
     if not bs or v > bs then best, bs = {x = x, y = y, what = what}, v end
   end
@@ -1724,7 +1737,7 @@ function H.tick(st)
   if h.idle and now < h.idle then return end
   local pos = c.position
   local cx, cy = pos.x, pos.y
-  if work_here(st, h, false, cx, cy) then return end
+  if work_here(st, h, false, cx, cy) then h.stand = nil; return end
   if h.dig then return end
   local b = decide(st, h, cx, cy)
   h.doing = b and b.what or "idle"
@@ -1739,9 +1752,10 @@ function H.tick(st)
   local stop_r = b.what == "build" and 3.5 or 7
   if ((cx - b.x) ^ 2 + (cy - b.y) ^ 2) ^ 0.5 <= stop_r + 0.5 then
     -- in reach already and still nothing to do: look somewhere else for a while
-    h.idle = now + 20
+    if H.in_vain(h, b, now) then E.log{event = "in_vain", what = b.what, x = floor(b.x), y = floor(b.y)} else h.idle = now + 20 end
     return
   end
+  h.stand = nil
   go(st, h, b.x, b.y, stop_r)
 end
 return H
