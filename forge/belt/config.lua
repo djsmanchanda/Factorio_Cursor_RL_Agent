@@ -35,13 +35,15 @@ M.defaults = {
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
-      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "rocket-silo",
+      -- (research-speed-1/2, productivity-module and toolbelt are red+green only, filling the wait for blue packs without delaying robots or silo)
+      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "productivity-module", "toolbelt", "rocket-silo",
       -- (ten red packs, and the freighter does not leave without turrets. Behind the white and military packs they came up to a hundred and seventy thousand ticks after its hub)
       "gun-turret", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
       -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
       "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
-      "physical-projectile-damage-4", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system"},
+      -- (modular-armor + exoskeleton follow logistic-system so they never delay Vulcanus discovery while still equipping before boarding)
+      "physical-projectile-damage-4", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system", "battery-equipment", "exoskeleton-equipment"},
     learn = {"advanced-material-processing", "fast-inserter"},  -- what the first labs study beyond what the build waits for
     -- coal for the engineer, as a hundred furnaces burn two pieces a second; gears are what everything built by hand takes
     mall_also = {coal = 2, ["iron-gear-wheel"] = 2},
@@ -104,7 +106,7 @@ M.defaults = {
   depots = true, depot_from = 60, depot_ahead = 40,  -- buffer chests beside roboports farther than this from the mall, stocked for the pieces in line
   tap_slots = 3,                           -- the first closed slot of a tap's chest: a product may fill the two before it
   -- the mall starts a piece only when everything for it lies ready, so a chest must hold the largest order: a silo takes 200 of each
-  tap_hold = {["electric-engine-unit"] = 7, ["processing-unit"] = 5, ["low-density-structure"] = 4, ["rocket-fuel"] = 13},
+  tap_hold = {["electric-engine-unit"] = 9, ["processing-unit"] = 5, ["low-density-structure"] = 7, ["rocket-fuel"] = 21},
   steam_blocks = 5, steam_modules = 5,     -- a module is 7.2 MW
   window_units = 24,                       -- queued pieces funded at once
   pull_at = 0.25,                          -- share of an idle mall waiting for one material before its area is pulled forward
