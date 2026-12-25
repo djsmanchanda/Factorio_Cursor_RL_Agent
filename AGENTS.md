@@ -8,7 +8,7 @@
 
 **Goal:** reach space and other planets in the least game time. Judge changes by game ticks to robots, silo, first journey and first planet packs, on several maps.
 
-Everything else (the deterministic runtime, Laya, RL, and the robot-fed Forge in `forge/mod/`) is legacy. Ignore its code, docs and rules unless the user asks for it by name. Do not delete it.
+Laya, with the deterministic runtime and RL it builds on, was the previous implementation. If you are working on any of these, read [laya_agents.md](laya_agents.md); otherwise ignore their code and docs. The robot-fed Forge in `forge/mod/` is also superseded. Do not delete any of it.
 
 ## Core principle: Learn, don't accumulate exceptions
 
