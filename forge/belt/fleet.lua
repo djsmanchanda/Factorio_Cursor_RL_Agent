@@ -28,6 +28,49 @@ local function hangar(st)
     end end
   end end
 end
+-- Do robots get there from a port that stands?
+local function within(x, y)
+  for _, n in ipairs(E.surface().find_logistic_networks_by_construction_area({x, y}, E.force())) do if n.all_construction_robots > 0 then return true end end
+  return false
+end
+-- With the engineer on another planet only robots build. A piece they cannot reach stays in line until a port stands near enough. (Eighty-seven such pieces once lay open and took every
+-- place there was: two hundred robots slept for four hundred thousand ticks, and the port that would have brought them there was not put down either.)
+function M.reaches(u)
+  for _, e in pairs(u.ents) do if not (e.e and e.e.valid) and not within(e.x, e.y) then return false end end
+  return true
+end
+-- How many of the pieces that lie open wait for nothing but robots to get there.
+function M.beyond(st)
+  if not (st.hand and st.hand.away) then st.beyond = nil; return 0 end
+  if not st.beyond or game.tick - st.beyond[1] >= 600 then
+    local n = 0
+    for _, id in ipairs(st.active) do if not M.reaches(st.units[id]) then n = n + 1 end end
+    st.beyond = {game.tick, n}
+  end
+  return min(st.beyond[2], #st.active)
+end
+-- A port gets its electricity from what stands on the grid now, not from a line that was drawn for later and starts where no robot comes.
+local function rewire(st, u, promote)
+  local main = E.anchor(st)
+  local p = main and u.ents[1]
+  if not p then return end
+  local all, here, n0, ids = st.grid, {}, #st.units, {}
+  for _, g in ipairs(all) do local x = g.e and g.e.e; if x and x.valid and x.electric_network_id == main.electric_network_id and within(g.x, g.y) then here[#here + 1] = g end end
+  if #here == 0 then return end
+  if not T.ready() then T.survey(E.surface()) end
+  local k = #here
+  st.grid = here
+  st.tag = "port line"
+  local way = E.wire(st, p.x, p.y, 4)
+  for i = k + 1, #here do all[#all + 1] = here[i] end
+  st.grid = all
+  way.dep, p.dep, u.deps = nil, nil, nil
+  if #way > 0 then E.emit(st, "port-line", way, {nowire = true}) end
+  for i = n0 + 1, #st.units do u.deps = u.deps or {}; u.deps[i] = true; ids[#ids + 1] = i end
+  ids[#ids + 1] = u.id
+  promote(st, ids)
+  E.log{event = "robots", name = "wire", want = #way, x = p.x, y = p.y}
+end
 -- A new game has no robots until the labs know them and the second bus makes their frames. The engineer then sets the mall's roboport and puts the
 -- first ones in; the other ports follow where the lines run. Robots build whatever blueprint they reach, beside the engineer.
 function M.first(st, promote)
@@ -58,7 +101,14 @@ function M.first(st, promote)
     -- One port at a time, and first of all towards the chests with belts, inserters and plates: a hundred robots that see no parts build nothing, however
     -- much of the work lies within their reach. After that the nearest to those that stand.
     local open = 0
-    for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].waited then open = open + 1 end end end
+    for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.waited then
+      if h.away and not u.rewired then
+        for d in pairs(u.deps or {}) do if not st.units[d].done and not M.reaches(st.units[d]) then u.rewired = true end end
+        if u.rewired then st.port_t = game.tick; rewire(st, u, promote); return end
+      end
+      -- (one that lies where robots cannot come keeps no other from being built)
+      if not h.away or M.reaches(u) then open = open + 1 end
+    end end end
     if open >= 2 then return end
     local s, far = E.surface(), {}
     -- (a building camp has a network of its own that sees no chest of the mall)
@@ -145,12 +195,13 @@ function M.first(st, promote)
       for _, n in pairs(E.force().logistic_networks[s.name] or {}) do if n.network_id == home then idle = n.available_construction_robots end end
       if idle >= 30 then
         local at = {}
-        for _, id in ipairs(st.active) do local u = st.units[id]
+        -- (while the engineer is away what cannot be reached is still in line)
+        for _, l in ipairs{st.active, h.away and st.queue or nil} do for _, id in ipairs(l) do local u = st.units[id]
           if not u.swap and not u.waited then for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then
             local k = floor(e.x / 16) * 4096 + floor(e.y / 16)
             at[k] = at[k] or {floor(e.x / 16) * 16 + 8, floor(e.y / 16) * 16 + 8, 0}; at[k][3] = at[k][3] + 1
           end end end
-        end
+        end end
         local top
         for _, p in ipairs(st.ports) do if via[p.k] and hops[p.k] > 0 then
           local n = 0

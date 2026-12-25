@@ -1733,7 +1733,7 @@ local function plan(st)
   if st.hand then local w = st.cfg.scratch.window; window = st.queue[1] and (st.units[st.queue[1]].stage or 0) == 0 and w[1] or w[2] end
   -- With parts lying about, an engineer loads up for many pieces and stays out: beyond the window whatever takes less than half of what is there
   -- may be put down as well.
-  local bulk = st.hand and #st.active < st.cfg.scratch.bulk
+  local bulk = st.hand and #st.active - Fleet.beyond(st) < st.cfg.scratch.bulk
   -- One engineer, one thing at a time: the step in front gets every part, every trip and all of the mall until each of its pieces is on the way. What a
   -- finished line makes builds the next one faster than ten lines that are half done.
   local front
@@ -1906,6 +1906,7 @@ local function plan(st)
   end
   local kept_base = not st.hand and not st.tapped["advanced-circuit"] and not K.locked("passive-provider-chest") and st.vital_open or 0
   local hand_away = st.hand and st.hand.away
+  local gone = Fleet.beyond(st)   -- (what robots cannot reach takes nobody's place)
   local bulk_cap = st.hand and st.cfg.scratch.bulk or 0
   local open_cap = st.hand and (front and bulk_cap or st.cfg.scratch.open) or 0
   local silo_valid = st.silo and st.silo.valid or false
@@ -1913,13 +1914,13 @@ local function plan(st)
   local lab_or_bench = st.lab_up or st.gen_bench
   local strict_focus = st.hand and st.cfg.scratch.strict and front
   local function is_rich(u, ustage)
-    if bulk and #active < bulk_cap and not (wall and ustage > wall + ahead) and (ustage > 0 or lab_or_bench) and next(u.bom) then
+    if bulk and #active - gone < bulk_cap and not (wall and ustage > wall + ahead) and (ustage > 0 or lab_or_bench) and next(u.bom) then
       for n, q in pairs(u.bom) do if (left[n] or 0) < 2 * q + 4 then return false end end
       return true
     end
     return false
   end
-  local use_cand = front and (not spill or #active >= 6)
+  local use_cand = front and (not spill or #active - gone >= 6)
   local cand_ids
   if use_cand then
     local ckey = (st._hang_key or "") .. ":" .. look
@@ -1958,7 +1959,7 @@ local function plan(st)
       near = ustage <= front and ukind ~= "road"
         or ukind == "cargo" and silo_valid and (not TILES(u) or not u.own and orbit_step ~= "cargo") and (not u.own or orbit_step == "run")
         or hang[id] or u.first or false
-      if not near and ukind ~= "road" and spill and #active < 6 then
+      if not near and ukind ~= "road" and spill and #active - gone < 6 then
         rich = is_rich(u, ustage)
         near = rich
       end
@@ -1977,7 +1978,7 @@ local function plan(st)
       end
     else
       -- Compute `rich` for the active-cap bypass below only if `near` was true without having evaluated `rich` yet
-      if st.hand and not rich and #active >= open_cap and not u.vital and not u.poles then rich = is_rich(u, ustage) end
+      if st.hand and not rich and #active - gone >= open_cap and not u.vital and not u.poles then rich = is_rich(u, ustage) end
       local ready = st.hand and true or not u.frame or not st.posts[u.frame] or st.posts[u.frame].active
       -- (robots need the pole before the roboport; an engineer sets a whole line of poles on one walk)
       if u.deps then for id2 in pairs(u.deps) do local v = units[id2]; if not v.done and not (st.hand and not hand_away and v.placed) then ready = false; break end end end
@@ -2014,7 +2015,8 @@ local function plan(st)
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
       if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
-      if (st.robots_out and #active >= st.cfg.crew or st.hand and #active >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
+      if (st.robots_out and #active - gone >= st.cfg.crew or st.hand and #active - gone >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
+      if hand_away and ok and ready and #u.ents > 0 and not Fleet.reaches(u) then ready = false end
       if ok and ready then
         st.live_mw = st.live_mw + u.mw
         st.full_mw = (st.full_mw or 0) + u.mw
