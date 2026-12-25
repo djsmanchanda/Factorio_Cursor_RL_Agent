@@ -302,3 +302,14 @@ Evidence, five maps, one game each from saves of 6e5f41a3 before its ship was dr
 and the fast gate (940) passed.
 Open: Gleba is reached no sooner (1,920/1,785/1,996 against 1,847/1,801/1,951 on maps 1, 3 and 4): the engineer is flown home first and the next kit is loaded only then. Lifecycle: new Forge
 worlds; in a running game only before its first ship is drawn.
+
+## 2026-12-26 00:13 IST — Forge belt factory: a missing barrel no longer holds the hauler
+- A load waited until all of it lay at home: on map 5 two barrels of lubricant and some red circuits kept the last three rockets on the ground for 290,000 ticks, with robots and a port for the
+  colony in them. After 15,000 ticks without a rocket the waiting loads are packed anew: what is there goes, what the colony cannot begin without waits by itself, the rest comes later
+  (`repack` in [expedition.lua](forge/belt/expedition.lua)).
+Evidence, five maps from saves of 0564e077 before the hauler was loaded (1.0 to 1.3 million) to 1.85 million: landed at 1,589,000 on map 5 against 1,805,000; 1,237/1,308 on maps 1 and 2 against
+1,237/1,301; 1,322 on map 3, where the round before was stopped. The memory guard stopped map 4. On map 2 Gleba was reached at 1,712,000, the soonest so far.
+0564e077 from scratch to 2.0 million, for the record: silo 732/788/765/842/918, white science 885/988/914/981/1,159, landed 1,237/1,301/-/1,325/1,805, first packs of Vulcanus at home
+1,656/1,510/-/1,530/none (maps 2, 3 and 4 stopped by the memory guard at 1,756, 1,193 and 1,672 thousand).
+Tried and kept back: steel that no longer dries up on the mall loop (on it in 98% of the reports against 46%): from scratch silo 748/802/820/829/932, no gain. All 18 Forge test files and the
+fast gate (940) passed. Open: why no lubricant was barrelled on map 5 for 300,000 ticks. Lifecycle: new Forge worlds; saves can be continued with it.

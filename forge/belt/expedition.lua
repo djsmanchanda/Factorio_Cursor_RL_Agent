@@ -846,8 +846,34 @@ function step.down(st, t)
   t.step = "find"
   E.log{event = "trip", world = t.world, step = "is home"}
 end
+-- A load waits until all of it lies at home, and what does not come holds the rest: two barrels of lubricant kept three rockets on the ground for three hundred thousand ticks, with
+-- robots and a port for the colony in the same loads. After a while they are packed anew: what is there goes, what the colony cannot begin without waits by itself, the rest comes later.
+local function repack(st, t)
+  local s = st.ship
+  if (st.launch or 0) > 0 or X.busy(st) or game.tick - max(s.sent or 0, t.kit_t or 0, t.packed or 0) < 15000 then return end
+  local core, go_, stay, short = t.core or t.kit, {}, {}, false
+  for n, q in pairs(on_way(st)) do
+    local k = min(q, st.stock_seen and st.stock_seen[n] or 0)
+    if k > 0 then go_[n] = k end
+    if q > k then
+      short = true
+      local need = min(q - k, max(0, (core[n] or 0) - holds(st, n) - k))
+      if need > 0 then stay[n] = need end
+      if t.kit[n] then t.kit[n] = max(0, t.kit[n] - (q - k - need)) end
+    end
+  end
+  t.packed = game.tick
+  if not short or not next(go_) then return end
+  local keep = {}
+  for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == "freight" then u.done = game.tick else keep[#keep + 1] = id end end
+  st.queue = keep; E.reorder(st)
+  if next(stay) then X.freight(st, stay) end
+  X.freight(st, go_)   -- (the later order goes to the front of the line)
+  E.log{event = "trip", world = t.world, step = "repacks", go = go_, stay = stay}
+end
 function step.kit(st, t)
   if pending(st) > 0 then
+    repack(st, t)
     -- Everything the first half of the colony takes is aboard and home lacks something of the rest: what is missing comes with the next flight, together with the material of the silo.
     if not st.ship.hauler or (st.launch or 0) > 0 or X.busy(st) or not X.may_go(st) or game.tick - max(st.ship.sent or 0, t.kit_t or 0) < 15000 then return end
     for n, q in pairs(t.core or t.kit) do if holds(st, n) < q then return end end

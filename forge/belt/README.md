@@ -333,6 +333,9 @@ the material of its rocket silo (13 rockets); that is its second load (14 more).
 itself. It flies home and back for good on one schedule, and leaves when all requests of the planet below are met, with magazines and fuel for the way. (`fuel_full` never comes true while
 chemical plants pump straight into the thruster, and `damage_taken` makes a ship leave because it was hit: a hole in the deck is an open request instead and holds it.)
 
+A load goes up when all of it lies at home. If one part does not come for 15,000 ticks, the waiting loads are packed anew: what is there flies, what the colony cannot begin without waits by itself,
+and the rest follows with a later ship.
+
 The kit is packed as soon as the hauler stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
 
 A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
