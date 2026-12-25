@@ -732,7 +732,7 @@ local function open_campus(st)
   st.D, st.designs, st.slots = d, {first, d}, d.ports
   local lab = first.lab
   -- An engineer takes one thing after the other: steel, of which everything after it is made; what a silo is built from; the silo with the areas that feed it
-  -- two parts in five; the platform's cargo; military science for the guns of the freighter; then the rest of those areas and the other taps. Utility science, which no journey needs, comes last.
+  -- two parts in five, and before it military science for the guns of the freighter; the platform's cargo; then the rest of those areas and the other taps. Utility science, which no journey needs, comes last.
   local function step(later)
     if not st.hand then return end
     st.last = (st.last or #st.cfg.order) + 1
@@ -773,11 +773,11 @@ local function open_campus(st)
     local shop = st.shop and st.shop.x
     step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
     for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
+    -- (The guns of the freighter take seven hundred military packs. Until white science comes the labs have nothing on the way to space to study: with the packs there by then the
+    -- weapon upgrades fall into that gap. Built after the silo they came a hundred to three hundred thousand ticks later, and the finished freighter waited for them)
+    for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end
     if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
     step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
-    -- (the guns of the freighter take seven hundred military packs, at three in ten seconds: four games had everything ready and waited for those alone, up to
-    -- eighty thousand ticks)
-    for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end
     step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
     step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
   else
@@ -1609,6 +1609,7 @@ local function plan(st)
   end
   Ring.tick(st, MRP.set_requests)
   MRP.refresh(st)
+  if st.hand then Workshop.tend(st, net, MRP.set_requests, MRP.standing) end
   -- a product with its own line is no longer made in the mall while its tap delivers
   for item, c in pairs(st.tap_belt) do if c.valid then
     -- a trickle is gone from the belt before anyone looks: what lies in the chest counts too
@@ -1674,7 +1675,7 @@ local function plan(st)
   -- what the workshop works up besides plates the mall makes
   for _, b in ipairs(st.benches or {}) do if b.cap then
     local group = {}
-    for _, q in ipairs(b.fill) do if q.lack and not q.item:find("%-plate$") then group[#group + 1] = {q.item, q.lack} end end
+    for _, q in ipairs(b.fill) do local lack = q.lack or q.due; if lack and not q.item:find("%-plate$") then group[#group + 1] = {q.item, lack} end end
     if #group > 0 then needs[#needs + 1] = group end
   end end
   if packs and #st.queue == 0 then needs[#needs + 1] = packs; packs = nil end

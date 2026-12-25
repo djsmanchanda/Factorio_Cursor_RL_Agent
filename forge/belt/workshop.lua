@@ -1,6 +1,6 @@
 -- Path: forge/belt/workshop.lua | Purpose: The parts of the first robots, made by the handful long before the lines that make them by the hundred.
 --
--- The engineer brings engines, circuits and plates and fetches what comes out. Reserve lubricant for the robots and silo,
+-- The engineer brings engines, circuits and plates and fetches what comes out, until robots do both (`M.tend`). Reserve lubricant for the robots and silo,
 -- then crack the surplus to gas for sulfur. The gas tank lets engines run even between deliveries to the battery plant.
 local T = require("terrain")
 local E = require("engine")
@@ -10,7 +10,7 @@ local Pipes = require("pipenet")
 local B = require("blocks")
 local K = require("tech")
 local M = {}
-local floor, abs, max, min = math.floor, math.abs, math.max, math.min
+local floor, ceil, abs, max, min = math.floor, math.ceil, math.abs, math.max, math.min
 local N, EA, SO, W = 0, 4, 8, 12
 local function k2(x, y) return x * 4096 + y end
 M.W, M.H, M.X, M.Y = 30, 19, -8, 1
@@ -63,12 +63,13 @@ function M.plan(F, deep)
   for _, q in ipairs{{-2, 2, W}, {2, 2, W}, {10, 6, W}, {14, 6, EA}, {14, 2, EA}, {10, 2, EA}} do put("inserter", q[1], q[2], q[3], 1, 1, {fixed = true}) end
   for _, p in ipairs{{1, 4}, {5, 8}, {-2, 12}, {8, 13}, {10, 4}, {14, 3}} do put("medium-electric-pole", p[1], p[2]) end
   local function chest(x, y, items)
-    local e = put("iron-chest", x, y, nil, 1, 1, {role = "hamper", fixed = true})
+    local e = put("requester-chest", x, y, nil, 1, 1, {role = "hamper"})
     for n, q in pairs(items) do o.fill[#o.fill + 1] = {ent = e, x = e.x, y = e.y, item = n, keep = q} end
+    return e
   end
   -- (half an hour's work in each chest: with thirty engines the assembler stood still whenever the engineer was away)
-  chest(-3, 2, {["engine-unit"] = 100, ["electronic-circuit"] = 200}); chest(15, 6, {["iron-plate"] = 40}); chest(15, 2, {["iron-plate"] = 100, ["copper-plate"] = 100})
-  put("iron-chest", 3, 2, nil, 1, 1, {fixed = true}); put("iron-chest", 9, 2, nil, 1, 1, {fixed = true})
+  chest(-3, 2, {["engine-unit"] = 100, ["electronic-circuit"] = 200}); local acid = chest(15, 6, {["iron-plate"] = 40}); chest(15, 2, {["iron-plate"] = 100, ["copper-plate"] = 100})
+  put("passive-provider-chest", 3, 2, nil, 1, 1); put("passive-provider-chest", 9, 2, nil, 1, 1)
   -- What the workshop makes later, each piece as soon as the labs know it.
   o.later = {}
   local function more(item, rate, cap, draw)
@@ -83,7 +84,7 @@ function M.plan(F, deep)
   more("concrete", 0.75, 1250, function()
   put("assembling-machine-2", 10, 10, N, 3, 3, {recipe = "concrete", fixed = true})
   put("inserter", 13, 11, EA, 1, 1, {fixed = true}); put("inserter", 11, 13, N, 1, 1, {fixed = true}); put("medium-electric-pole", 13, 13)
-  chest(14, 11, {["stone-brick"] = 300, ["iron-ore"] = 60}); put("iron-chest", 11, 14, nil, 1, 1, {fixed = true})
+  chest(14, 11, {["stone-brick"] = 300, ["iron-ore"] = 60}); put("passive-provider-chest", 11, 14, nil, 1, 1)
   end)
   -- Two hundred blue chips for the silo, ten for the pad and the rest for the first rockets: the acid is here. (The row that makes them for the rockets is one of the last things of the second factory
   -- to run: two silos of five stood without theirs for two hundred thousand ticks, concrete and steel in plenty beside them.)
@@ -92,7 +93,9 @@ function M.plan(F, deep)
     put("assembling-machine-2", 17, 1, SO, 3, 3, {recipe = "processing-unit", fixed = true}); put("assembling-machine-2", 17, 5, N, 3, 3, {recipe = "processing-unit", fixed = true})
     put("medium-electric-pole", 20, 4)
     for _, y in ipairs{3, 7} do put("inserter", 20, y, EA, 1, 1, {fixed = true}); chest(21, y, {["electronic-circuit"] = 800, ["advanced-circuit"] = 80}) end
-    for _, y in ipairs{1, 5} do put("inserter", 20, y, W, 1, 1, {fixed = true}); put("iron-chest", 21, y, nil, 1, 1, {fixed = true}) end
+    -- (their acid takes iron too. With engines and batteries enough nobody brought any, and sixteen hundred green circuits lay here for three hundred thousand ticks without a drop)
+    o.fill[#o.fill + 1] = {ent = acid, x = acid.x, y = acid.y, item = "iron-plate", keep = 40}
+    for _, y in ipairs{1, 5} do put("inserter", 20, y, W, 1, 1, {fixed = true}); put("passive-provider-chest", 21, y, nil, 1, 1) end
   end)
   -- Fuel for the first rockets, solid fuel straight from hand to hand. (The rows for it run fifteen to two hundred thousand ticks after the silo stands. The chests are
   -- barred at a hundred and sixty each, or all light oil would end up in them.)
@@ -100,10 +103,10 @@ function M.plan(F, deep)
     for x = 8, 17 do pipe("pipe", x, 20) end
     put("chemical-plant", 8, 21, N, 3, 3, {recipe = "solid-fuel-from-light-oil"}); put("inserter", 11, 22, W, 1, 1, {fixed = true})
     put("assembling-machine-2", 12, 21, N, 3, 3, {recipe = "rocket-fuel", fixed = true})
-    put("inserter", 15, 22, W, 1, 1, {fixed = true}); put("iron-chest", 16, 22, nil, 1, 1, {fixed = true, bar = 9})
+    put("inserter", 15, 22, W, 1, 1, {fixed = true}); put("passive-provider-chest", 16, 22, nil, 1, 1, {bar = 9})
     put("chemical-plant", 12, 17, SO, 3, 3, {recipe = "solid-fuel-from-light-oil"}); put("inserter", 15, 18, W, 1, 1, {fixed = true})
     put("assembling-machine-2", 16, 17, SO, 3, 3, {recipe = "rocket-fuel", fixed = true})
-    put("inserter", 19, 18, W, 1, 1, {fixed = true}); put("iron-chest", 20, 18, nil, 1, 1, {fixed = true, bar = 9})
+    put("inserter", 19, 18, W, 1, 1, {fixed = true}); put("passive-provider-chest", 20, 18, nil, 1, 1, {bar = 9})
     for _, q in ipairs{{4, 18}, {11, 21}, {15, 21}, {19, 20}} do put("medium-electric-pole", q[1], q[2]) end
   end) end
   o.crude, o.water = {3, 19}, {10, 16}
@@ -154,8 +157,8 @@ function M.frames(F)
   for x = 0, 6, 3 do
     e[#e + 1] = F:ent("assembling-machine-2", x, 2, N, 3, 3, {recipe = "low-density-structure", fixed = true})
     e[#e + 1] = F:ent("inserter", x, 1, N, 1, 1, {fixed = true}); e[#e + 1] = F:ent("inserter", x + 2, 1, SO, 1, 1, {fixed = true})
-    local c = F:ent("iron-chest", x, 0, nil, 1, 1, {role = "hamper", fixed = true})
-    e[#e + 1] = c; e[#e + 1] = F:ent("iron-chest", x + 2, 0, nil, 1, 1, {fixed = true})
+    local c = F:ent("requester-chest", x, 0, nil, 1, 1, {role = "hamper"})
+    e[#e + 1] = c; e[#e + 1] = F:ent("passive-provider-chest", x + 2, 0, nil, 1, 1)
     for _, q in ipairs{{"copper-plate", 1000}, {"steel-plate", 100}, {"plastic-bar", 250}} do fill[#fill + 1] = {ent = c, x = c.x, y = c.y, item = q[1], keep = q[2]} end
   end
   e[#e + 1] = F:ent("medium-electric-pole", 1, 1); e[#e + 1] = F:ent("medium-electric-pole", 7, 1)
@@ -189,16 +192,85 @@ local function frames(st, promote)
   for i = n0 + 1, #st.units do ids[#ids + 1] = i end
   promote(st, ids)
 end
--- A chest beside the silo, filled by hand with what lies in other chests. (Every tap takes half of what comes by until its own chest is full: rockets took twenty-nine thousand
+-- A chest beside the silo, filled by hand and later by robots with what lies in other chests. (Every tap takes half of what comes by until its own chest is full: rockets took twenty-nine thousand
 -- ticks each instead of nine, with three hundred and fifty blue chips and a hundred structures in those chests.) The robots' own two chests stand left and right of it.
 function M.hopper(st, silo)
-  local c = silo.F:ent("iron-chest", 2, 7, nil, 1, 1, {role = "hamper", fixed = true})
+  local c = silo.F:ent("requester-chest", 2, 7, nil, 1, 1, {role = "hamper"})
   E.emit(st, silo.key, {silo.F:ent("fast-inserter", 3, 7, W, 1, 1, {fixed = true}), c}, {nowire = true})
   local fill = {}
   for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = 100} end
   st.benches = st.benches or {}
   -- (no `cap`: the mall makes nothing for it)
   st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
+end
+
+-- Once the labs know requester chests robots fill all of these, and take what comes out: plain chests until then, swapped like those of the mall (tiers.lua). (After the engineer
+-- had left, a rocket took thirty to eighty thousand ticks instead of five, with a hundred and fifty structures and four hundred blue chips in the chests of the taps.)
+function M.robots(x) return x and x.valid and x.name == "requester-chest" and x.logistic_network ~= nil or false end
+-- (a world that was begun with plain chests for good)
+local function adopt(st)
+  st.bench_chests = true
+  for _, u in ipairs(st.units) do for _, e in pairs(u.ents) do
+    if e.n == "iron-chest" and e.fixed and (e.role == "hamper" or u.kind == "shop") then e.want, e.fixed, u.better = e.role == "hamper" and "requester-chest" or "passive-provider-chest", nil, nil end
+  end end
+  for _, q in ipairs(st.shop and st.shop.later or {}) do for _, e in ipairs(q.works) do
+    if e.n == "iron-chest" and e.fixed then e.want, e.fixed = e.role == "hamper" and "requester-chest" or "passive-provider-chest", nil end
+  end end
+  local acid
+  for _, b in ipairs(st.benches) do if b.give.battery then for _, f in ipairs(b.fill) do if f.item == "iron-plate" and f.keep == 40 then acid = f end end end end
+  local function add(fill)
+    for _, f in ipairs(fill) do if f.ent == acid.ent then return end end
+    fill[#fill + 1] = {ent = acid.ent, x = acid.x, y = acid.y, item = acid.item, keep = acid.keep}
+  end
+  if acid then
+    for _, b in ipairs(st.benches) do if b.give["processing-unit"] then add(b.fill) end end
+    for _, q in ipairs(st.shop and st.shop.later or {}) do if q.item == "processing-unit" then add(q.fill) end end
+  end
+end
+-- Which benches work, and what the robots are asked for. A thousand plates are a thousand trips as long as a robot carries one thing: a bench gets what half of the idle ones can bring,
+-- and a tenth of a full chest in any case, as long as a quarter of a load stays where it lies. (Blue chips alone took the last green circuit from the mall, for a hundred thousand
+-- ticks.) The rocket does not wait.
+function M.tend(st, net, requests, standing)
+  if not st.benches then return end
+  if not st.bench_chests then adopt(st) end
+  for _, b in ipairs(st.benches) do
+    b.on = b.always or false
+    for n in pairs(b.give) do b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < (b.caps and b.caps[n] or b.cap or 400) end
+  end
+  if game.tick % 120 < st.cfg.plan_every then
+    local list, at = {}, {}
+    for _, b in ipairs(st.benches) do if not b.hamper then for _, f in ipairs(b.fill) do   -- (what the loop of the mall asks for is seen to there)
+      local x = f.ent.e
+      f.due = nil
+      if M.robots(x) then
+        local a = at[x.unit_number]
+        if not a then a = {x = x, e = f.ent, full = {}, hold = {}, by = {}, now = b.silo}; at[x.unit_number] = a; list[#list + 1] = a end
+        a.hold[f.item] = max(a.hold[f.item] or 0, f.keep + 20)
+        if b.on then a.full[f.item] = max(a.full[f.item] or 0, f.keep); a.by[f.item] = f end
+      end
+    end end end
+    local carry = 1 + E.force().worker_robots_storage_bonus
+    local spare = net and floor(net.available_logistic_robots / 2) * carry or 0
+    for _, a in ipairs(list) do
+      local want, coming, sig = {}, {}, ""
+      if a.now then want = a.full else a.e.low = a.e.low or {}; standing(a.x, a.e.low, a.full, want) end
+      for _, t in pairs(a.x.get_requester_point().targeted_items_deliver) do coming[t.name] = (coming[t.name] or 0) + t.count end
+      for n, q in pairs(want) do
+        local have = a.x.get_item_count(n) + (coming[n] or 0)
+        if not a.now then
+          local step, there = ceil(q / 10), net and net.get_item_count(n) - ceil(q / 4) or 0
+          local more = max(0, min(q - have, spare, there))
+          spare = spare - more
+          want[n] = min(q, max(there > 0 and step or 0, floor((have + more) / step) * step))
+        end
+        if want[n] > have then a.by[n].due = want[n] - have end
+      end
+      for n in pairs(a.hold) do sig = sig .. n .. (want[n] or 0) .. ";" end
+      if sig ~= a.e.sig then a.e.sig = sig; a.e.slots = a.e.slots or {}; requests(a.x, want, a.e.slots, a.hold) end
+    end
+  end
+  -- (plates on their way to a bench are nobody else's; what the mall makes for it is asked for in `needs`)
+  for _, b in ipairs(st.benches) do if b.cap then for _, f in ipairs(b.fill) do if f.due and f.item:find("%-plate$") then st.pending[f.item] = (st.pending[f.item] or 0) + f.due end end end end
 end
 
 -- Blue science flows and the oil field is tapped: a place near the mall, crude from the pipes that lie there, water from the shore.

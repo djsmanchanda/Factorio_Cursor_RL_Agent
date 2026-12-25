@@ -65,26 +65,31 @@ function M.first(st, promote)
     local function net(x, y) local n = s.find_logistic_network_by_position({x, y}, E.force()); return n and n.network_id end
     local home = net(st.ports[1].x, st.ports[1].y)
     local function seen(x, y) if net(x, y) ~= home then far[#far + 1] = {x, y} end end
+    local function outside(e, x, y, mall)
+      if not mall and net(x, y) == home then return end
+      far[#far + 1] = {x, y, mall = mall}
+      -- (no port is drawn near enough: one more, once)
+      local near = false
+      for _, q in ipairs(st.ports) do near = near or max(abs(q.x - x), abs(q.y - y)) <= 24 end
+      if not near and not e.unseen then
+        e.unseen = true
+        if not T.ready() then T.survey(s) end
+        E.cover(st, x, y, 24)
+        E.log{event = "robots", name = "eyes", want = 1, x = x, y = y}
+      end
+    end
     for _, q in ipairs(st.part_chest) do if q[2].valid then seen(q[3], q[4]) end end
     for _, c in pairs(st.tap_chest) do if c.valid then seen(c.position.x, c.position.y) end end
     -- (every chest of the mall, and all of those that gather steel: nine in one factory were seen by no robot. Two crushers lay in one, half a tile too far out, for a hundred
     -- thousand ticks beside a full rocket, and a thousand plates of steel in another. Coal is for the engineer's fires)
     for _, u in ipairs(st.units) do if u.done and not u.swap and (u.kind == "mall" or u.kind == "tap" and u.tag ~= "coal") then for _, e in pairs(u.ents) do
       local x = e.e
-      if x and x.valid and x.type == "logistic-container" and not x.logistic_network then
-        local f = {x.position.x, x.position.y, mall = u.kind == "mall"}
-        far[#far + 1] = f
-        -- (no port is drawn near enough: one more, once)
-        local near = false
-        for _, q in ipairs(st.ports) do near = near or max(abs(q.x - f[1]), abs(q.y - f[2])) <= 24 end
-        if not near and not e.unseen then
-          e.unseen = true
-          if not T.ready() then T.survey(s) end
-          E.cover(st, f[1], f[2], 24)
-          E.log{event = "robots", name = "eyes", want = 1, x = f[1], y = f[2]}
-        end
-      end
+      if x and x.valid and x.type == "logistic-container" and not x.logistic_network then outside(e, x.position.x, x.position.y, u.kind == "mall") end
     end end end
+    -- (and the workshop: once robots can fill its chests nobody else has to come by, and the engineer can leave)
+    if not K.locked("requester-chest") then for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind == "shop" then for _, e in pairs(u.ents) do
+      if e.want == "requester-chest" or e.want == "passive-provider-chest" then outside(e, e.x, e.y) end
+    end end end end
     -- (robots load the rockets)
     local site = st.D2 and st.D2.silo and st.D2.silo.ents[1]
     if site then local n = #far; seen(site.x, site.y); if far[n + 1] then

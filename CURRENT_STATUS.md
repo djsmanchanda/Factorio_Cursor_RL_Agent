@@ -2632,3 +2632,15 @@ sooner. Traced on map 2 to a robot that sets off for the same site a moment soon
 a hundred thousand ticks without cause. Longest game of a round 846 s against 1,320 s. All 15 Forge test files (planets repeated on Starship after the memory guard had stopped it on
 Miniship) and the fast gate (940) passed.
 Lifecycle: new Forge worlds only.
+
+## 2026-12-25 15:09 IST — Forge belt factory: military science before the silo, all five maps land on Vulcanus
+- The area for military science is built before the silo. Its packs are there when the labs have little else to study on the way to space, so the weapon upgrade no longer comes last.
+- Robots fill the chests of the workshop and the one beside the silo (`Workshop.tend` in [workshop.lua](forge/belt/workshop.lua)): the engineer did that by hand, and it ended when
+  they left.
+Evidence, five maps, one game each from saves at 400,000 to 1.5 million. Military science first against the same version without it: landed at 1,188/1,202/1,400/1,389/1,453 thousand
+against 1,200/1,397/1,450/1,501/none; weapon upgrade 891/1,016/1,289/1,008/1,293 against 1,124/1,379/1,432/1,334/1,392; silo 763/810/838/952/973 against 761/783/815/937/959, so a little
+later. Chests alone against ce602a01: map 1 launched 3.0 and 1.5 rockets in 50,000 ticks after the engineer left instead of 0.5 and 0.5; maps 2 and 3 landed about 110,000 later, which
+did not show again in the next two rounds that had them. These games were played with the code before 13d4bae9; the two were joined afterwards and tested, not played in full.
+All 16 Forge test files and the fast gate (940) passed.
+Open: on map 2 the home base died after the engineer had left (1,186,000): electric coal drills slow down with the grid, the boilers get less coal, from 88 MW to nothing by 1,249,000.
+Rockets after leaving stay at 0 to 1.6 in 50,000 ticks. Lifecycle: new Forge worlds only.
