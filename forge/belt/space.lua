@@ -469,8 +469,19 @@ function S.tick(st, promote)
     local function pack(u) return u.kind == "cargo" and not u.own and u.bom[STARTER] ~= nil end
     if promote and not o.first and not st.orbits and not K.locked(STARTER) then
       o.first = true
-      local ids = {}
-      for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == st.D2.silo.key or pack(u) then ids[#ids + 1] = id end end
+      local ids, pre, tile_stage = {}, st.D2 and st.D2.pre or "c-", nil
+      local t_row, t_belt = pre .. "tile", pre .. "tile-belt"
+      local cu_pat = "^" .. pre:gsub("%-", "%%-") .. "copper"
+      for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == t_row then tile_stage = u.stage; break end end
+      for _, id in ipairs(st.queue) do
+        local u = st.units[id]
+        if u.kind == st.D2.silo.key or u.kind == t_row or u.kind == t_belt
+          or (tile_stage and u.stage and u.stage <= tile_stage and u.stage >= tile_stage - 1
+            and ((u.kind == "lane" and (u.tag == "steel-plate" or u.tag == "copper-plate")) or u.kind:find(cu_pat)))
+          or pack(u) then
+          ids[#ids + 1] = id
+        end
+      end
       promote(st, ids)
     end
     if not (st.silo and st.silo.valid) then return end

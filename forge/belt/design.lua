@@ -17,10 +17,10 @@ local function k2(x, y) return x * 4096 + y end
 -- `belts`: which of the row's belts carries which item. Parts in `inline` are made and handed over inside the row.
 local function cell(recipe, inp, opt) local c = {recipe = recipe, inp = inp}; for k, v in pairs(opt or {}) do c[k] = v end; return c end
 local ROWS = {
-  {key = "circuit", product = "electronic-circuit", y = 4 / 3, pattern = {"W", "C"}, inline = {["copper-cable"] = true},
+  {key = "circuit", product = "electronic-circuit", y = 4, pattern = {"W", "C", "W", "C", "W"}, inline = {["copper-cable"] = true},
     belts = {A = "iron-plate", B = "copper-plate"},
-    cells = {W = cell("copper-cable", {B = true}, {feeds = true}), C = cell("electronic-circuit", {A = true}, {out = true, takes = {["copper-cable"] = true}})}},
-  {key = "gear", product = "iron-gear-wheel", y = 2, pattern = {"G"}, belts = {B = "iron-plate"}, cells = {G = cell("iron-gear-wheel", {B = true}, {out = true})}},
+    cells = {W = cell("copper-cable", {B = true}, {feeds = true, feeds2 = true, inp2 = "B"}), C = cell("electronic-circuit", {A = true}, {out = true, out2 = true, inp2 = "A", takes = {["copper-cable"] = true}})}},
+  {key = "gear", product = "iron-gear-wheel", y = 2, pattern = {"G"}, belts = {B = "iron-plate"}, cells = {G = cell("iron-gear-wheel", {B = true}, {out = true, out2 = true, inp2 = "B"})}},
   -- construction parts the mall uses by the hundred get their own area; the product goes straight into a passive chest
   {key = "belt", chest = "transport-belt", pattern = {"T"}, belts = {A = "iron-gear-wheel", B = "iron-plate"}, cells = {T = cell("transport-belt", {A = true, B = true}, {out = true})}},
   {key = "inserter", chest = "inserter", pattern = {"I"}, belts = {A = "iron-gear-wheel", B = "iron-plate", D = "electronic-circuit"},
@@ -57,7 +57,7 @@ local ROWS = {
     cells = {P = cell("electric-furnace", {A = true, B = true, D = true}, {out = true})}},
   {key = "rail", product = "rail", y = 8, pattern = {"P", "S", "P"}, inline = {["iron-stick"] = true},
     belts = {A = "iron-plate", B = "stone", D = "steel-plate"},
-    cells = {S = cell("iron-stick", {A = true}, {feeds = true}), P = cell("rail", {B = true, D = true}, {out = true, takes = {["iron-stick"] = true}})}},
+    cells = {S = cell("iron-stick", {A = true}, {feeds = true, feeds2 = true, inp2 = "A"}), P = cell("rail", {B = true, D = true}, {out = true, out2 = true, inp2 = "B", takes = {["iron-stick"] = true}})}},
   {key = "purple", product = "production-science-pack", y = 1 / 7, pattern = {"P"}, belts = {A = "electric-furnace", B = "rail", D = "productivity-module"},
     cells = {P = cell("production-science-pack", {A = true, B = true, D = true}, {out = true})}},
   {key = "lab", pattern = {"L"}, belts = {A = "automation-science-pack", B = "logistic-science-pack", C = "chemical-science-pack", D = "production-science-pack"},
@@ -73,11 +73,11 @@ for _, c in pairs(BY.kit.cells) do D.STOCK[c.recipe] = c.stock end
 local FRAME_PARTS = {lane = "frame-parts", items = {"battery", "electric-engine-unit"}}
 local ROWS2 = {
   BY.circuit, BY.gear, {key = "oil"}, BY.engine, BY.advanced, {key = "acid"}, {key = "fuel", with = "acid"},
-  {key = "processing", with = "acid", fluid = "sulfuric-acid", product = "processing-unit", y = 0.1, pattern = {"P"}, belts = {C = "electronic-circuit", D = "advanced-circuit"}},
+  {key = "processing", with = "acid", fluid = "sulfuric-acid", product = "processing-unit", y = 0.1, c2 = true, pattern = {"P"}, belts = {C = "electronic-circuit", D = "advanced-circuit"}},
   {key = "battery", with = "acid", fluid = "sulfuric-acid", machine = "chemical-plant", product = "battery", lane = "frame-parts", y = 0.25, pattern = {"P"}, belts = {C = "iron-plate", D = "copper-plate"}},
   {key = "motor", with = "acid", fluid = "lubricant", product = "electric-engine-unit", lane = "frame-parts", flank = true, y = 0.1, pattern = {"P"}, belts = {C = "engine-unit", D = "electronic-circuit"}},
   {key = "structure", product = "low-density-structure", y = 1 / 15, pattern = {"P"}, belts = {A = "steel-plate", B = "copper-plate", D = "plastic-bar"},
-    cells = {P = cell("low-density-structure", {A = true, B = true, D = true}, {out = true})}},
+    cells = {P = cell("low-density-structure", {A = true, B = true, D = true}, {out = true, inp2 = "B"})}},
   {key = "frame", product = "flying-robot-frame", y = 1 / 20, pattern = {"P"}, belts = {A = "steel-plate", B = FRAME_PARTS, D = "electronic-circuit"},
     cells = {P = cell("flying-robot-frame", {A = true, B = true, D = true}, {out = true})}},
   {key = "utility", product = "utility-science-pack", export = true, y = 1 / 7, pattern = {"P"}, belts = {A = "processing-unit", B = "low-density-structure", D = "flying-robot-frame"},
@@ -93,9 +93,9 @@ local ROWS2 = {
   {key = "concrete", space = true, fluid = "water", chest = "concrete", take = 2, rate = 0.75, pattern = {"P"}, belts = {C = "stone-brick", D = "iron-ore"}},
   -- Tiles for the platforms: three hundred for the freighter alone, twenty plates of steel and twenty cables each. Made in the mall between everything else they came by twos in a
   -- thousand ticks, and full rockets waited for them more than half of the time. (Two machines, three plates of steel a second.)
-  {key = "tile", space = true, chest = "space-platform-foundation", take = 1, rate = 0.15, pattern = {"P", "W", "P"}, inline = {["copper-cable"] = true},
+  {key = "tile", space = true, chest = "space-platform-foundation", take = 2, rate = 0.075, pattern = {"P", "W", "P"}, inline = {["copper-cable"] = true},
     belts = {A = "steel-plate", B = "copper-plate"},
-    cells = {W = cell("copper-cable", {B = true}, {feeds = true}), P = cell("space-platform-foundation", {A = true}, {out = true, takes = {["copper-cable"] = true}})}},
+    cells = {W = cell("copper-cable", {B = true}, {feeds = true, feeds2 = true, inp2 = "B"}), P = cell("space-platform-foundation", {A = true}, {out = true, inp2 = "A", takes = {["copper-cable"] = true}})}},
   {key = "rocketfuel", space = true, with = "acid", fluid = "light-oil", product = "rocket-fuel", y = 1 / 15, pattern = {"P"}, belts = {C = "solid-fuel"}},
   {key = "silo", space = true, belts = {A = "processing-unit", B = "low-density-structure", D = "rocket-fuel"}},
 }
