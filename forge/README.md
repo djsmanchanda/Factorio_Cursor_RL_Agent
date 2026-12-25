@@ -1,12 +1,11 @@
 <!-- Path: forge/README.md | Purpose: What Forge is, how to run it, how it plans, and what has been measured. -->
 # Forge
 
-Forge is a Factorio 2.1.28 mod that builds a factory by itself, from the repository's start save to
-mining productivity 4 and a rocket launch. All planning runs **inside the game**. There is no Python
+Forge is a Factorio 2.1.28 mod that builds a factory by itself. The goal is to reach space and other planets in as
+little game time as possible. All planning runs **inside the game**. There is no Python
 controller, server, RCON or port. One world is one single-threaded process.
 
-It replaces neither `factorio_mod/` nor the Laya runner in place. Those stay as they were until you decide to
-retire them.
+It is the repository's current implementation. `factorio_mod/` and the Laya runner are the previous one and stay as they were.
 
 There are two factories. [belt/](belt/README.md) moves everything by belt and uses robots only to build and to feed the mall; it is the
 one being developed, and plays a whole new game from hand-mined ore to white science and on to Vulcanus and Gleba. `mod/`, described below, feeds production by robot. Run the belt factory with
@@ -18,6 +17,8 @@ one being developed, and plays a whole new game from hand-mined ore to white sci
 python3 forge/forge.py demo --ticks 400000 --every 20      # one world, prints a timeline
 python3 forge/tl.py demo 20 -p                             # production rates and power flow of a finished run
 python3 forge/evolve.py e1 --workers 12 --minutes 60       # evolve the policy on parallel worlds
+python3 forge/events.py demo                               # which events the log holds, with their fields
+python3 forge/events.py demo milestone,step --last 10      # a few rows of it, cut short
 ```
 
 `FORGE_LAB` (default `data/forge-lab` in the main checkout) holds the private engine copy under `runtime/`, one
