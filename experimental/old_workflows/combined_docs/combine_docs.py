@@ -1,4 +1,4 @@
-# Path: scripts/combine_docs.py
+# Path: experimental/old_workflows/combined_docs/combine_docs.py
 # Purpose: Build FULL_DOCUMENTATION.md from active documentation while excluding archives.
 
 from pathlib import Path
