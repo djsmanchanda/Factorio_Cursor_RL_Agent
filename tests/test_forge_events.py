@@ -8,8 +8,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "forge"))
 import events
 
-pytestmark = pytest.mark.fast
-
 
 @pytest.fixture
 def log(tmp_path):
