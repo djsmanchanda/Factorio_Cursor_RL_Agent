@@ -173,12 +173,12 @@ end
 -- fill a hold of their own.
 function C.bill(col, first)
   local b = {}
-  for i, id in ipairs(col.queue) do if not (first and (i > first or col.units[id].kind == "silo")) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
+  for i, id in ipairs(col.queue) do if not (first and (i > first or col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
   for _, id in ipairs(col.active) do
     local u = col.units[id]
     for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then b[e.item or e.n] = (b[e.item or e.n] or 0) + 1 end end
     for _, l in ipairs(u.loads or {}) do if l.q > 0 then b[l.n] = (b[l.n] or 0) + l.q end end
-    for _, t in ipairs(u.tiles or {}) do if game.surfaces[col.world].get_tile(t[1], t[2]).collides_with("water_tile") then b[u.tile] = (b[u.tile] or 0) + 1 end end
+    for _, t in ipairs(u.tiles or {}) do if E.needs_tile(game.surfaces[col.world], t) then b[u.tile] = (b[u.tile] or 0) + 1 end end
   end
   -- what is made here is ordered as what goes into it, unless it is made already or the hands are on it
   local P = C.PLANET[col.world]
@@ -338,13 +338,13 @@ local function plan(col)
   end end
   for _, id in ipairs(col.queue) do
     local u = col.units[id]
-    local ready, ok = true, true
+    local ready, ok = not P.ready or P.ready(col, u), true
     for d in pairs(u.deps or {}) do if not col.units[d].done then ready = false end end
     if ready then for n, q in pairs(u.bom) do
       if (left[n] or 0) < q then
         ok = false
         -- things are gathered for one piece at a time; what the machines here make is taken out as it comes, or they stop on a full tray
-        if P.DIG[n] then if not dig then dig = true; wish[n] = max(wish[n] or 0, q) end elseif P.DUG[n] and not made(col, n) then wish[n] = (wish[n] or 0) + q end
+        if P.DIG[n] then if not dig then dig = true; wish[n] = max(wish[n] or 0, q) end elseif P.DUG[n] and not u.remote and not made(col, n) then wish[n] = (wish[n] or 0) + q end
         if made(col, n) then
           made_here(n, q - (left[n] or 0), 0)
           -- lost on the way, and nobody is on another one

@@ -68,6 +68,13 @@ def check(ents):
 
 # Fluid ports in tiles from the machine's centre for a machine facing north, as (dx, dy, name); they turn with it.
 PORTS = {"basic-oil-processing": [(1, 3, "crude"), (2, -3, "gas")],
+         "ammoniacal-solution-separation": [(-1, -2, "sea"), (-1, 2, "ammonia"), (1, 2, "ammonia")],
+         "lithium": [(-1, -2, "brine"), (1, -2, "ammonia")],
+         "ice-platform": [(0, -2, "ammonia")],
+         "fluoroketone": [(-2, 3, "fluorine"), (0, 3, "fluorine"), (2, 3, "ammonia"),
+                          (-2, -3, "hot"), (0, -3, "hot"), (2, -3, "hot")],
+         "fluoroketone-cooling": [(x, 3, "hot") for x in (-2, 0, 2)] + [(x, -3, "cold") for x in (-2, 0, 2)],
+         "cryogenic-science-pack": [(x, 3, "cold") for x in (-2, 0, 2)] + [(x, -3, "hot") for x in (-2, 0, 2)],
          "ice-melting": [(-1, 2, "water"), (1, 2, "water")],
          "holmium-solution": [(-1, -2, "water"), (-1, 2, "solution"), (1, 2, "solution")],
          "holmium-plate": [(0, -2, "solution")],
@@ -151,11 +158,11 @@ def pipes(ents):
                 if g:
                     touch[g]["PUMP"] += 1
         elif e["n"] == "pumpjack":
-            for q, (a, b) in {0: (1, -2), 4: (2, -1), 8: (-1, 2), 12: (-2, 1)}.items():
-                if e["d"] == q and group.get((cx + a, cy + b)):
-                    touch[group[(cx + a, cy + b)]]["WELL"] += 1
+            a, b = turn(1, -2, e["d"])
+            if group.get((cx + a, cy + b)):
+                touch[group[(cx + a, cy + b)]]["WELL"] += 1
         else:
-            key = e["recipe"] if e["n"] in ("chemical-plant", "assembling-machine-2", "oil-refinery", "electromagnetic-plant") else e["n"]
+            key = e["recipe"] if e["n"] in ("chemical-plant", "assembling-machine-2", "oil-refinery", "electromagnetic-plant", "cryogenic-plant") else e["n"]
             for a, b, name in PORTS.get(key, []):
                 a, b = turn(a, b, e["d"])
                 if e["n"] == "boiler":
@@ -173,13 +180,13 @@ def pipes(ents):
 SIZE = {"electric-mining-drill": (3, 3), "electric-furnace": (3, 3), "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "assembling-machine-3": (3, 3),
         "lab": (3, 3), "chemical-plant": (3, 3), "oil-refinery": (5, 5), "pumpjack": (3, 3), "roboport": (4, 4), "steam-engine": (3, 5), "inserter": (1, 1),
         "long-handed-inserter": (1, 1), "fast-inserter": (1, 1), "pump": (1, 2), "rocket-silo": (9, 9), "cargo-landing-pad": (8, 8)}
-SIZE.update({"recycler": (2, 4), "electromagnetic-plant": (4, 4), "lightning-rod": (1, 1), "accumulator": (2, 2)})
+SIZE.update({"cryogenic-plant": (5, 5), "recycler": (2, 4), "electromagnetic-plant": (4, 4), "lightning-rod": (1, 1), "accumulator": (2, 2)})
 SUPPLY = {"small-electric-pole": 2.5, "medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
 
 
 def fresh(ents):
     """A new game: nothing stands yet, and the grid grows from the mall's first pole."""
-    return any(e["n"] in ("small-electric-pole", "lightning-rod") for e in ents)
+    return any(e["n"] in ("small-electric-pole", "lightning-rod", "cryogenic-plant") for e in ents)
 
 
 def unpowered(ents):
@@ -208,7 +215,7 @@ WIRE = {"small-electric-pole": 7.5, "medium-electric-pole": 9, "big-electric-pol
 def loose(ents):
     """Poles that cannot be wired to the start kit's grid through the planned ones. Wire reach is the shorter of the two poles'."""
     poles = [(e["x"], e["y"], WIRE[e["n"]], e["kind"]) for e in ents if e["n"] in WIRE and e["kind"] != "boot"]
-    if poles and any(e["n"] == "lightning-rod" for e in ents):
+    if poles and any(e["n"] in ("lightning-rod", "cryogenic-plant") for e in ents):
         # A colony grows from the first pole beside its own pad.
         poles[0] = poles[0][:3] + ("start",)
     elif fresh(ents):
@@ -334,11 +341,27 @@ def main(path):
     print("pipe systems")
     for n, c in sorted(systems, key=lambda s: -s[0]):
         print("  ", n, "tiles", c)
-    # A shore pump brings heavy oil on Fulgora and water on Nauvis.
+    # The fluid a pump supplies depends on the surface. Aquilo has two kinds
+    # of vent. Their actual contents are also checked in the colony test.
+    polar = any(e["n"] == "cryogenic-plant" for e in ents)
     shore = "heavy" if any(e["n"] == "lightning-rod" for e in ents) else "water"
     def holds(c):
-        return {shore if k == "PUMP" else "crude" if k == "WELL" else k.split(":")[1] for k in c}
+        regular = {k.split(":")[1] for k in c if ":" in k}
+        if "PUMP" in c:
+            regular.add("sea" if polar else shore)
+        if "WELL" in c:
+            if polar:
+                if not regular & {"fluorine", "brine"}:
+                    regular.add("vent")
+            else:
+                regular.add("crude")
+        return regular
     mixed = [c for _, c in systems if len(holds(c)) > 1]
+    if polar:
+        for fluid in ("brine", "fluorine", "sea", "ammonia", "hot", "cold"):
+            runs = [c for _, c in systems if fluid in holds(c)]
+            if len(runs) != 1 or len(runs[0]) < 2:
+                mixed.append({"broken": fluid})
     lone = [c for _, c in systems if holds(c) & {"acid", "lubricant", "gas"} and len(c) == 1 and not any("oil-processing" in k for k in c)]
     print("   runs that touch nothing:", len(orphans), " mixed fluids:", len(mixed), mixed[:3], "fluids without a source or a use:", lone)
     dry = [c for _, c in systems if any(k.startswith(("sulfur:water", "boiler")) for k in c) and "PUMP" not in c and sum(c.values()) != c.get("boiler:water", 0)]

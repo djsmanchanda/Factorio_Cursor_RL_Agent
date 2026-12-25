@@ -208,6 +208,17 @@ function M.load(arg)
     over.scratch = nil
     for k, v in pairs(over) do cfg[k] = v; cfg.given[k] = true end
   end
+  -- Only an itinerary that asks for Aquilo needs the uranium industry. Keep
+  -- explicit research orders intact, including the final repeatable goal.
+  if cfg.given.planets and not cfg.given.goals then
+    for _, name in ipairs(cfg.planets or {}) do if name == "aquilo" then
+      local goals = cfg.start == "scratch" and cfg.scratch.set.goals or cfg.goals
+      local copy = {}
+      for i = 1, #goals-1 do copy[i] = goals[i] end
+      for _, tech in ipairs{"uranium-mining", "nuclear-power", "planet-discovery-aquilo", goals[#goals]} do copy[#copy+1] = tech end
+      cfg.goals, cfg.given.goals = copy, true
+    end end
+  end
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg
 end
