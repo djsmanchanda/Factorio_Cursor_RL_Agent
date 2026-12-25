@@ -2658,4 +2658,4 @@ million on. With the second strip (this version): no blackout; pieces held for w
 later, which may be chance or the price of 24 to 35 big poles and the new coal lines. All 16 Forge test files and the fast gate (940) passed; coalnet.lua has no test of its own yet.
 Also tried, on ce602a01: growth beside building at three levels (modules, faster arms, better machines, red belts). Landed by 1.4 million: 2, 0 and 0 of five against 3 without. They want more
 power than there is and take circuits from the rockets. To be repeated on this version.
-Open: rockets after leaving 1.4 to 2.5 in 50,000 ticks. Lifecycle: new Forge worlds only.
+Open: rockets after leaving 0.7 to 2.5 in 50,000 ticks. Lifecycle: new Forge worlds only.
