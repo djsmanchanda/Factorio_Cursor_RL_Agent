@@ -1,0 +1,190 @@
+-- Path: forge/belt/edge.lua | Purpose: The last journey: railguns for the outer freighter, what it must carry, and the flight to the solar system edge.
+--
+-- Huge asteroids take 99% less from rockets and lasers and 3,000 off every bullet, so only a railgun breaks them; one shell of 10,000 is enough, and for a
+-- big one too. The ship is the one that flew to Aquilo (polar.lua): everything of it stays but one gun beside the hub, whose arm hands out shells instead.
+-- A railgun turns 36 degrees to either side and its beam goes through whatever is ahead of it, so they stand in pairs at the bow, nothing in front of
+-- them, one pair on either side: from the middle alone the far corner of the deck lies outside the cone.
+local Ship = require("ship")
+local Polar = require("polar")
+local E = require("engine")
+local S = require("space")
+local frame = require("frame")
+local M = {PLACE = "solar-system-edge", TECH = "stellar-discovery-solar-system-edge", GUN = "railgun-turret", SHELL = "railgun-ammo"}
+local N, EA, SO, W = 0, 4, 8, 12
+-- Shells on the way from the hub to the guns. A lane full of them would be a hundred that never get fired.
+M.STREAM = 8
+M.targets = {}
+for _, size in ipairs{"huge", "big"} do for _, k in ipairs{"metallic", "carbonic", "oxide"} do M.targets[#M.targets + 1] = size .. "-" .. k .. "-asteroid" end end
+
+-- A belt that goes to the bow with a railgun on either side of its end. `from` is where it starts, `y` the row of the arms.
+local function pair(put, x, from, y, k)
+  for b = from, y, -1 do put("transport-belt", x, b, N, 1, 1, b == y and {meter = k} or nil) end
+  put("inserter", x - 1, y, EA, 1, 1, {filter = M.SHELL}); put(M.GUN, x - 4, y - 2, N, 3, 5)
+  put("inserter", x + 1, y, W, 1, 1, {filter = M.SHELL}); put(M.GUN, x + 2, y - 2, N, 3, 5)
+end
+-- Adds the railguns to the hull `ents`. Shells share the belt of the rockets on the port side, a lane each: rockets come in from the right, so shells
+-- have to come from the left, and only a belt that also runs straight on keeps the lanes apart.
+function M.arm(ents)
+  local F, at = frame(nil, 0, 0, 0), {}
+  local function put(n, x, y, d, w, h, extra) ents[#ents + 1] = F:ent(n, x, y, d, w, h, extra) end
+  local top = 1e9
+  for i = #ents, 1, -1 do
+    local e = ents[i]
+    if e.x == 4.5 and e.y == -0.5 or e.n == "gun-turret" and e.x == 6 and e.y == 0 then table.remove(ents, i)
+    elseif e.n == "transport-belt" and e.x == -13.5 and e.y < top then top = e.y end
+  end
+  put("fast-inserter", 4, -1, W, 1, 1, {filter = M.SHELL, stream = "right"})
+  put("transport-belt", 5, -1, EA)
+  put("fast-underground-belt", 6, -1, EA, 1, 1, {io = "input"}); put("fast-underground-belt", 11, -1, EA, 1, 1, {io = "output"})
+  pair(put, 12, -1, -12, "right")
+  put("fast-inserter", -5, 0, EA, 1, 1, {filter = M.SHELL, stream = "left"})
+  put("transport-belt", -6, 0, W)
+  put("fast-underground-belt", -7, 0, W, 1, 1, {io = "input"}); put("fast-underground-belt", -14, 0, W, 1, 1, {io = "output"})
+  put("transport-belt", -15, 0, N); put("transport-belt", -15, -1, N); put("transport-belt", -15, -2, EA)
+  put("transport-belt", -14, -1, N); put("transport-belt", -14, -2, N)
+  pair(put, -14, math.floor(top) - 1, math.floor(top) - 4, "left")
+  -- every shot takes ten megajoules out of the net at once
+  for y = -8, -2, 2 do put("accumulator", 13, y, N, 2, 2) end
+  return ents
+end
+function M.plan()
+  local ents, why = Polar.plan(true)
+  if not ents then return nil, why end
+  M.arm(ents)
+  return ents, S.solid(Ship.deck(ents))
+end
+
+-- Settings that no blueprint carries: what the railguns shoot at, and arms that stop while enough shells are under way.
+function M.tend(p, ents)
+  local open, roles = Polar.tend(p, ents)
+  local green = defines.wire_connector_id.circuit_green
+  local meter = {}
+  for _, e in ipairs(ents) do if e.meter and e.e and e.e.valid then meter[e.meter] = e.e end end
+  for _, e in ipairs(ents) do
+    local x = e.e and e.e.valid and e.e
+    if x and e.n == M.GUN and e.configured ~= x then
+      for i, n in ipairs(M.targets) do x.set_priority_target(i, n) end
+      x.ignore_unprioritised_targets = true
+      e.configured = x
+    elseif x and e.stream and meter[e.stream] and (e.configured ~= x or e.meters ~= meter[e.stream]) then
+      local belt = meter[e.stream]
+      local b = belt.get_or_create_control_behavior()
+      b.read_contents, b.read_contents_mode = true, defines.control_behavior.transport_belt.content_reading_mode.entire_belt_hold
+      belt.get_wire_connector(green, true).connect_to(x.get_wire_connector(green, true))
+      local c = x.get_or_create_control_behavior()
+      c.circuit_enable_disable = true
+      c.circuit_condition = {first_signal = {type = "item", name = M.SHELL}, comparator = "<", constant = M.STREAM}
+      e.configured, e.meters = x, belt
+    end
+  end
+  return open, roles
+end
+M.stores = {[M.SHELL] = 60, rocket = 400, [Ship.AMMO] = 1000, ["uranium-fuel-cell"] = 12, ["repair-pack"] = 50}
+-- It may leave when it is whole, every gun is loaded, nine tenths of its stores are aboard and the reactor runs with cells for the way.
+function M.ready(p, ents, roles)
+  local hub = p.hub.get_inventory(defines.inventory.hub_main)
+  for _, e in ipairs(ents) do
+    if not (e.e and e.e.valid) then return false, e.n end
+    local shot = e.n == M.GUN and M.SHELL or e.n == "rocket-turret" and "rocket" or e.n == "gun-turret" and Ship.AMMO
+    if shot and e.e.get_inventory(defines.inventory.turret_ammo).get_item_count(shot) < 5 then return false, "load " .. e.n end
+  end
+  for n, q in pairs(M.stores) do if hub.get_item_count(n) < 0.9 * q then return false, n end end
+  if Ship.reach(p) < Ship.REACH then return false, "fuel" end
+  if roles.boiler.temperature < 500 or roles.turbine0.get_fluid_count("steam") <= 0 or roles.water.get_fluid_count("water") < 150 or roles.reactor.burner.remaining_burning_fuel <= 0 then return false, "steam" end
+  return true
+end
+
+-- Exchange the hull under way for the one with railguns. What stays keeps its settings; the game puts back into the hub what is taken down.
+function M.refit(ship)
+  local plan, tiles = M.plan()
+  if not plan then return false end
+  local function slot(e) return e.n .. ":" .. e.x .. ":" .. e.y .. ":" .. (e.d or 0) .. ":" .. (e.filter or "") end
+  local keep = {}
+  for _, e in ipairs(plan) do keep[slot(e)] = e end
+  for _, old in ipairs(ship.ents) do
+    local new = keep[slot(old)]
+    if new then new.e, new.g = old.e, old.g
+    elseif old.e and old.e.valid then old.e.order_deconstruction(ship.p.force) end
+  end
+  ship.ents, ship.tiles, ship.edge = plan, tiles, true
+  return true
+end
+-- What the refit takes, as items: the new hull less the old one.
+function M.kit(ship)
+  local plan, tiles = M.plan()
+  local want, old, n = S.bill(plan), S.bill(ship.ents), 0
+  for k, q in pairs(want) do want[k] = q > (old[k] or 0) and q - (old[k] or 0) or nil end
+  for k in pairs(tiles) do if not ship.tiles[k] then n = n + 1 end end
+  want["space-platform-foundation"] = n
+  return want
+end
+
+---------------------------------------------------------------- the journey
+-- One way: the game is won when a platform comes to a halt there. Everything but the railguns comes from home, those are made on Aquilo.
+-- `X` lends what an expedition has: where the ship is, `fly`, `orders` for the hub, and what it `holds`. Returns true as long as the ship is taken.
+local step = {}
+local function lack(st, X, want) local l; for n, q in pairs(want) do local k = q - X.holds(st, n); if k > 0 then l = l or {}; l[n] = q end end return l end
+function step.stock(st, X, o)
+  local home = storage.world or "nauvis"
+  if X.where(st) ~= home then if X.where(st) and st.ship.to ~= home then X.fly(st, home) end return end
+  if not o.kit then
+    o.kit = M.kit(st.ship)
+    o.guns, o.kit[M.GUN] = o.kit[M.GUN], nil
+    for n, q in pairs(M.stores) do o.kit[n] = (o.kit[n] or 0) + q end
+  end
+  local list = lack(st, X, o.kit)
+  if list then if game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, st.ship, list, home) end return end
+  X.orders(st, st.ship, {}, home)
+  X.fly(st, "aquilo")
+  return "arm"
+end
+function step.arm(st, X, o)
+  local s = st.ship
+  if X.where(st) ~= "aquilo" then return end
+  s.to = nil
+  if not s.edge then
+    if not M.refit(s) then return end
+    s.p.hub.request_missing_construction_materials = false
+    E.log{event = "edge", step = "refit"}
+  end
+  S.lay(s.p, s.ents, s.tiles)
+  local _, roles = M.tend(s.p, s.ents)
+  local ok, why = M.ready(s.p, s.ents, roles)
+  o.why = why
+  if ok then
+    X.orders(st, s, {}, "aquilo")
+    X.fly(st, M.PLACE)
+    o.left = game.tick
+    E.log{event = "edge", step = "leaves", shells = X.holds(st, M.SHELL), rockets = X.holds(st, "rocket"), magazines = X.holds(st, Ship.AMMO)}
+    return "fly"
+  end
+  local miss = S.missing(s.p)
+  if next(miss) and game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, s, miss, "aquilo") end
+end
+function step.fly(st, X, o)
+  local s = st.ship
+  M.tend(s.p, s.ents)
+  if game.tick % 300 < 60 then S.lay(s.p, s.ents, s.tiles) end
+  if X.where(st) ~= M.PLACE then return end
+  s.to = nil
+  E.log{event = "edge", step = "reached", ticks = game.tick - o.left, shells = X.holds(st, M.SHELL), rockets = X.holds(st, "rocket"), magazines = X.holds(st, Ship.AMMO)}
+  E.log{event = "milestone", name = "edge"}
+  st.miles = st.miles or {}
+  st.miles.edge = game.tick - st.t0
+  return "done"
+end
+function M.tick(st, X)
+  if not st.cfg.edge or not st.ship or not st.ship.polar or not E.force().technologies[M.TECH].researched then return false end
+  if not st.edge then
+    for _, t in ipairs(st.trips or {}) do if t.step ~= "run" then return false end end
+    if not X.where(st) or st.ship.to then return false end
+    st.edge = {step = "stock"}
+  end
+  local o = st.edge
+  local f = step[o.step]
+  if not f then return false end
+  local to = f(st, X, o)
+  if to then E.log{event = "edge", step = to}; o.step = to end
+  return true
+end
+return M
