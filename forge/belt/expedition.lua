@@ -1,7 +1,8 @@
 -- Path: forge/belt/expedition.lua | Purpose: Other planets: the freighter, its cargo, the engineer's journeys and the packs that come home.
 --
--- After white science the labs learn thrusters and the way to the first planet. Its colony is drawn from orbit, so the first flight carries exactly
--- what it takes. While the engineer is at home rockets are loaded by hand, each with whatever mix it lifts; once it is gone the silo loads by itself,
+-- After white science the labs learn thrusters and the way to the first planet. Its colony is drawn from orbit, and the first ship, a hauler with cargo bays, carries on its first
+-- flight everything the colony takes but the material of its rocket silo: thirteen rockets, five more than the few pieces a hold without bays had room for. Nothing on the spot has to wait
+-- for the next round then; the silo's fourteen rockets come with the second flight, while the colony is built. While the engineer is at home rockets are loaded by hand, each with whatever mix it lifts; once it is gone the silo loads by itself,
 -- one kind of thing at a time. The freighter flies when its tanks, its magazines and its orders are filled.
 local T = require("terrain")
 local E = require("engine")
@@ -11,6 +12,7 @@ local S = require("space")
 local Ship = require("ship")
 local Hand = require("hand")
 local C = require("colony")
+local Liner = require("liner")
 local B = require("blocks")
 require("vulcanus")
 require("gleba")
@@ -69,7 +71,8 @@ local function queue_rockets(st, list)
   st.queue = q; E.reorder(st)
   return #list
 end
-function X.freight(st, items) return queue_rockets(st, pack(items, {["cargo-landing-pad"] = true})) end
+-- (with `soon`, for the hauler: its plates go with the first rockets. In the last ones they left it with a third of the magazines after forty thousand ticks, and it does not fly without)
+function X.freight(st, items, soon, stock) return queue_rockets(st, pack(items, {["cargo-landing-pad"] = true, ["iron-plate"] = soon and true or nil}, soon, stock)) end
 -- The director calls this when a rocket has everything in it.
 function X.loaded(st) st.launch = (st.launch or 0) + 1 end
 local function pending(st)
@@ -87,7 +90,14 @@ local function hub(st) local s = st.ship; return s and s.p and s.p.valid and s.p
 local function holds(st, n) local h = hub(st); return h and h.get_inventory(HUB).get_item_count(n) or 0 end
 -- Pre-loading colony kit while the freighter is built or waits on planet discovery, without crowding the hub or starving ship PUs.
 local DISCOVERY = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba"}
-local KIT_CAP = 30
+-- Stacks of cargo that go in beside what the ship keeps for itself: magazines, plates for more, fuel, spares. (With both bays of the hauler sixty, and a whole colony is fifty)
+local function cap(st) local h = hub(st); return h and max(30, #h.get_inventory(HUB) - 36) or 30 end
+-- What rockets have been ordered with and has not come up yet.
+local function on_way(st)
+  local o = {}
+  for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "freight" then for n, q in pairs(u.bom) do o[n] = (o[n] or 0) + q end end end end
+  return o
+end
 local pu_memo = {}
 local function pu_cost(n, d)
   if n == "processing-unit" then return 1 end
@@ -141,7 +151,7 @@ local function ship_ghosts(p)
   return g
 end
 local function kit_order(st, t)
-  local P, out, kit_items, tot = C.PLANET[t.world], {}, {}, {}
+  local P, out, kit_items, tot, KIT_CAP = C.PLANET[t.world], {}, {}, {}, cap(st)
   local tech = E.force().technologies[DISCOVERY[t.world]]
   if tech and tech.researched and not t.col then t.col = C.new(st, t.world) end
   local function push(n, q, is_kit)
@@ -149,6 +159,8 @@ local function kit_order(st, t)
     out[#out + 1] = {n, tot[n], is_kit}
     if is_kit then kit_items[n] = true end
   end
+  -- (the plates of the ship's own magazines first: nine hundred of those take it fifty thousand ticks, and it does not leave without)
+  if st.ship.hauler and st.ship.step == "ready" then push("iron-plate", 1000, false) end
   if t.col then
     local kit, part = {}, 0
     for n = #t.col.queue, 1, -1 do
@@ -184,9 +196,14 @@ local function hub_state(st, reserve, kit_items)
   local in_hub, kit_used = {}, 0
   for _, i in pairs(inv.get_contents()) do
     in_hub[i.name] = (in_hub[i.name] or 0) + i.count
-    if kit_items[i.name] then kit_used = kit_used + ceil(i.count / prototypes.item[i.name].stack_size) end
   end
-  return max(0, inv.count_empty_stacks() - reserve), max(0, KIT_CAP - kit_used), in_hub
+  local free = inv.count_empty_stacks()
+  for n, q in pairs(on_way(st)) do
+    local size, had = prototypes.item[n].stack_size, in_hub[n] or 0
+    in_hub[n] = had + q; free = free - ceil((had + q) / size) + ceil(had / size)
+  end
+  for n, q in pairs(in_hub) do if kit_items[n] then kit_used = kit_used + ceil(q / prototypes.item[n].stack_size) end end
+  return max(0, free - reserve), max(0, cap(st) - kit_used), in_hub
 end
 local function ready_stock(st, ship_send)
   local avail = {}
@@ -197,6 +214,9 @@ local function ready_stock(st, ship_send)
   end
   return avail
 end
+-- What has been sent of the kit: a pod in the air is in no list, and plates that have become magazines are no longer plates. (What gets lost is ordered again when the kit is closed)
+local function sent_of(s, n) return s.pre and s.pre[n] or n == "iron-plate" and s.pre_iron or 0 end
+local function note(s, n, k) s.pre = s.pre or {}; s.pre[n] = sent_of(s, n) + k end
 -- Fill spare weight/slots of already-planned ship rockets with ready kit items in colony build order.
 local function top_up(st, list, want, ship_send)
   local t = first_trip(st)
@@ -219,7 +239,7 @@ local function top_up(st, list, want, ship_send)
     local n, target, is_kit = entry[1], entry[2], entry[3]
     if not K.locked(n) and (avail[n] or 0) > 0 then
       local surplus = max(0, (in_hub[n] or 0) - (ghosts[n] or 0))
-      if n == "iron-plate" and not t.kit then surplus = max(surplus, st.ship.pre_iron or 0) end
+      if not t.kit then surplus = max(surplus, sent_of(st.ship, n)) end
       local take_max = min(target - surplus - (sent[n] or 0), avail[n])
       if n == "processing-unit" then take_max = min(take_max, max(0, pu_have - pu_need)) end
       if take_max > 0 then
@@ -235,7 +255,6 @@ local function top_up(st, list, want, ship_send)
             empty_room = empty_room - h_ds
             if is_kit then kit_room = kit_room - h_ds end
             avail[n], sent[n], take_max, total = avail[n] - k, (sent[n] or 0) + k, take_max - k, total + k
-            if n == "iron-plate" and not t.kit then st.ship.pre_iron = (st.ship.pre_iron or 0) + k end
             if n == "processing-unit" then pu_have = pu_have - k end
           end
           if take_max <= 0 then break end
@@ -243,19 +262,23 @@ local function top_up(st, list, want, ship_send)
       end
     end
   end
+  if not t.kit then for n, q in pairs(sent) do note(st.ship, n, q) end end
   return total
 end
+-- (Two more may wait with it, of things that lie ready: one rocket that waited for a landing pad kept the silo idle for thirty thousand ticks.)
 -- Launch one colony-kit rocket when the silo is idle and hub slots and processing units have room beyond what the ship needs.
 local function preload(st, want, ready_only)
   local s = st.ship
-  if not s or not hub(st) or pending(st) > 0 or st.orbit and st.orbit.step ~= "run" then return 0 end
+  local open = pending(st)
+  if not s or not hub(st) or open > (s.hauler and s.step == "ready" and 2 or 0) or st.orbit and st.orbit.step ~= "run" then return 0 end
   if game.tick <= (s.pre_t or -1e9) + 1800 then return 0 end
   local t = first_trip(st)
   if not t then return 0 end
   local tech = E.force().technologies[DISCOVERY[t.world]]
   if not ready_only and tech and tech.researched then return 0 end
   local pu_have, pu_need = pu_budget(st, want)
-  local pu_free = pu_have - pu_need - 50
+  ready_only = ready_only or open > 0
+  local pu_free = pu_have - pu_need - 50 * (1 + open)
   if pu_free < 0 then return 0 end
   local order, kit_items = kit_order(st, t)
   local ghosts, avail = ship_ghosts(s.p), ready_stock(st, nil)
@@ -266,7 +289,7 @@ local function preload(st, want, ready_only)
     local n, target, is_kit = entry[1], entry[2], entry[3]
     if not K.locked(n) then
       local surplus = max(0, (in_hub[n] or 0) - (ghosts[n] or 0))
-      if n == "iron-plate" and not t.kit then surplus = max(surplus, s.pre_iron or 0) end
+      if not t.kit then surplus = max(surplus, sent_of(s, n)) end
       local need = target - surplus - (r.items[n] or 0)
       if need > 0 then
         local take_max = ready_only and min(need, avail[n] or 0) or need
@@ -292,7 +315,7 @@ local function preload(st, want, ready_only)
     end
   end
   if added == 0 or (r.w < 0.4 * LIFT and r.slots < 6 and (ready_only or more)) then return 0 end
-  if r.items["iron-plate"] and not t.kit then s.pre_iron = (s.pre_iron or 0) + r.items["iron-plate"] end
+  if not t.kit then for n, q in pairs(r.items) do note(s, n, q) end end
   s.pre_t = game.tick
   s.rockets = (s.rockets or 0) + queue_rockets(st, {r})
   E.log{event = "ship", step = "kit", items = added, rockets = 1, preload = true}
@@ -566,7 +589,7 @@ local function grow(st)
   s.big, s.growing = true, game.tick
   local small = {}
   for _, e in ipairs(s.ents) do small[e.n .. e.x .. "," .. e.y] = e end
-  s.ents, s.tiles = Ship.plan(true); S.solid(s.tiles)
+  s.ents, s.tiles = Ship.plan(true, s.hauler); S.solid(s.tiles)
   for i, e in ipairs(s.ents) do local q = small[e.n .. e.x .. "," .. e.y]; if q then s.ents[i] = q else e.later = true end end
   E.log{event = "ship", step = "grows", pieces = S.lay(s.p, s.ents, s.tiles)}
 end
@@ -576,7 +599,7 @@ local function ship(st)
   -- (from the moment the first platform has its cargo: five hundred tiles take ten thousand plates of steel, and those lay idle until white science landed.
   -- A step of its own, after military science and before everything that was put off.)
   if not s and st.hand and not st.ship_parts and st.orbit and (st.orbit.step == "build" or st.orbit.step == "run") and K.locked("thruster") then
-    local ents, tiles = Ship.plan(); S.solid(tiles)
+    local ents, tiles = Ship.plan(false, true); S.solid(tiles)
     local list, n = S.bill(ents), 0
     for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end
     list["space-platform-foundation"], list["space-platform-starter-pack"] = n, 1
@@ -599,8 +622,8 @@ local function ship(st)
   if not s then
     -- (as soon as white packs come: its tiles need no thruster, and the way to a planet is studied meanwhile)
     if not (st.miles.space or st.cfg.bench == "planets") or st.orbit and not st.orbit.up then return end
-    s = {step = "pack"}; st.ship = s
-    s.ents, s.tiles = Ship.plan(); S.solid(s.tiles)
+    s = {step = "pack", hauler = true}; st.ship = s
+    s.ents, s.tiles = Ship.plan(false, true); S.solid(s.tiles)
     if not st.ship_parts then E.add(st, {kind = "cargo", first = true, ents = {}, extra = {["space-platform-starter-pack"] = 1}, keep = {["space-platform-starter-pack"] = 1}}) end
     E.log{event = "ship", step = "drawn", ents = #s.ents}
   elseif s.step == "pack" then
@@ -727,9 +750,10 @@ local function orders(st, s, list, from, least, ahead)
   s.slots = rows(sec, list, from, least, ahead, st)
 end
 
+X.orders, X.holds = orders, holds   -- (for the liner)
+
 ---------------------------------------------------------------- one planet after the other
 local TECH = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba"}
-local KIT = 30                       -- stacks of cargo beside what the freighter keeps for itself
 local step = {}
 -- Out of the pod on other ground. A hub does not let go of a character without a player, so the pod comes down empty and the engineer stands where it
 -- landed, with the empty pockets it left with.
@@ -767,7 +791,8 @@ function step.find(st, t)
   -- (what lies there as plates counts: the ship works them up while the kit is still on the ground)
   -- (the kit brings another thousand plates, and loading it takes longer than working these up)
   -- (two rockets of plates are five hundred, and a hundred of those go into the turrets and onto their belts)
-  if holds(st, Ship.AMMO) + holds(st, "iron-plate") / 4 < 380 and game.tick - t.arm_t < 60000 then
+  -- (the hauler has room for both, and its plates went up first)
+  if not s.hauler and holds(st, Ship.AMMO) + holds(st, "iron-plate") / 4 < 380 and game.tick - t.arm_t < 60000 then
     -- (robots bring them one by one; an engineer has room for two rockets' worth)
     if st.hand and not st.hand.away then if not t.plates then t.plates = true; X.freight(st, {["iron-plate"] = 2000}) end
     elseif at and (s.slots or 0) == 0 then orders(st, s, {["iron-plate"] = 2000}, at) end
@@ -776,24 +801,28 @@ function step.find(st, t)
   if s.slots ~= 0 then orders(st, s, {}, at) end
   t.col = t.col or C.new(st, t.world)
   if not t.col then t.step = "dead"; return end
-  -- the hold fills in the order things are built in; what does not fit follows later
+  if s.hauler and game.tick - (s.sent or -1e9) < 2400 then return end   -- (what is in the air is on nobody's list)
+  -- the hold fills in the order things are built in; what does not fit follows later. `core`: what it does not leave without
+  local KIT = cap(st)
+  local full
   for n = #t.col.queue, 1, -1 do
     local k, stacks = C.bill(t.col, n), 0
     for item, q in pairs(C.PLANET[t.world].SPARE) do k[item] = (k[item] or 0) + q end
     for item, q in pairs(k) do stacks = stacks + ceil(q / prototypes.item[item].stack_size) end
-    t.kit, t.part = k, n
-    if stacks <= KIT then break end
+    if not full then t.kit, t.part = k, n end
+    full, t.core = full or stacks <= KIT, k
+    if stacks <= 30 then break end
   end
   -- spare parts for the freighter come on top
-  local all = {}
-  for n, q in pairs(t.kit) do local d = q - holds(st, n); if d > 0 then all[n] = d end end
+  local all, way = {}, on_way(st)
+  for n, q in pairs(t.kit) do local d = q - holds(st, n) - (way[n] or 0); if d > 0 then all[n] = d end end
   for n, q in pairs(Ship.SPARE) do all[n] = (all[n] or 0) + max(0, q - holds(st, n)) end
   -- (and plates for the magazines of both ways, or everything waits in orbit for those)
-  all["iron-plate"] = (all["iron-plate"] or 0) + max(1000, ceil(4 * (X.OUT + 150 - holds(st, Ship.AMMO)) - holds(st, "iron-plate")))
+  all["iron-plate"] = (all["iron-plate"] or 0) + max(1000, ceil(4 * (X.OUT + 150 - holds(st, Ship.AMMO)) - holds(st, "iron-plate") - (way["iron-plate"] or 0)))
   if not st.ship.sped and not K.locked("speed-module") then all["speed-module"] = max(0, 2 - holds(st, "speed-module")) end
   if st.ship.mix then st.ship.mix = {}; mix(st) end
-  t.rockets = X.freight(st, all)
-  t.step = "kit"
+  t.rockets = X.freight(st, all, s.hauler and t.core or nil, s.hauler and st.stock_seen or nil)
+  t.step, t.kit_t, t.whole = "kit", game.tick, s.hauler and t.part == #t.col.queue or nil
   E.log{event = "trip", world = t.world, step = "kit", rockets = t.rockets, pieces = {t.part, #t.col.queue}, kit = t.kit}
 end
 -- On the way back: the line picks the engineer up, and over home a pod goes down.
@@ -818,7 +847,17 @@ function step.down(st, t)
   E.log{event = "trip", world = t.world, step = "is home"}
 end
 function step.kit(st, t)
-  if pending(st) > 0 then return end
+  if pending(st) > 0 then
+    -- Everything the first half of the colony takes is aboard and home lacks something of the rest: what is missing comes with the next flight, together with the material of the silo.
+    if not st.ship.hauler or (st.launch or 0) > 0 or X.busy(st) or not X.may_go(st) or game.tick - max(st.ship.sent or 0, t.kit_t or 0) < 15000 then return end
+    for n, q in pairs(t.core or t.kit) do if holds(st, n) < q then return end end
+    local lack, keep = on_way(st), {}
+    for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == "freight" then u.done = game.tick else keep[#keep + 1] = id end end
+    st.queue = keep; E.reorder(st)
+    for n, q in pairs(t.kit) do t.kit[n] = min(q, holds(st, n)) end
+    t.whole = nil
+    E.log{event = "trip", world = t.world, step = "goes without", lack = lack}
+  end
   for n, q in pairs(t.kit) do if holds(st, n) < q then
     -- in the air for a while; what never arrives is sent again
     t.miss_t = t.miss_t or game.tick
@@ -837,11 +876,12 @@ function step.kit(st, t)
   end end
   t.step = st.hand and "board" or "wait"
 end
+-- Weaker guns lose pieces on every second flight. (Six hundred test flights; see README.)
+function X.may_go(st) return E.force().technologies["physical-projectile-damage-4"].researched and minds_itself(st) end
 -- The engineer walks to the silo, empties the pockets (nobody travels to space with items) and rides up with the next rocket.
 function step.board(st, t)
   local h = st.hand
-  -- Weaker guns lose pieces on every second flight. (Six hundred test flights; see README.)
-  if not E.force().technologies["physical-projectile-damage-4"].researched or not minds_itself(st) then return end
+  if not X.may_go(st) then return end
   if not h.walk_to then h.walk_to = {x = st.silo.position.x, y = st.silo.position.y, r = 7}; h.goal, h.dig, h.dig_e = nil, nil, nil; h.c.mining_state = {mining = false} end
   if not h.there then return end
   st.silo.use_transitional_requests = false
@@ -957,7 +997,7 @@ local function lift(st, t)
   end
   return false
 end
-local HOLD = 22                      -- stacks of cargo the hub has room for beside what the freighter keeps for itself, and ten of plates for magazines: none came up into a full hold
+local HOLD = 22                      -- (and of the bays all but five slots) stacks of cargo the hub has room for beside what the freighter keeps for itself, and ten of plates for magazines: none came up into a full hold
 -- A flight takes magazines and a rocket at either end: it has to bring a load of packs or something the colony cannot do without.
 local function worth(st, t)
   local P = C.PLANET[t.world]
@@ -970,11 +1010,14 @@ local function worth(st, t)
   for item, q in pairs(t.col.want or {}) do if not (P.SPARE[item] and q < P.SPARE[item] / 2) then return true end end
   return false
 end
+-- Room for cargo: the hauler's bays count in full.
+local function berth(st) local h = hub(st); return HOLD + (h and max(0, #h.get_inventory(HUB) - 64) or 0) end
 -- What the next flight takes to a colony. `aboard`: what is on its way there already.
 -- What builds the colony comes before what builds its silo, and small orders first: a colony that lacks a few belts should not wait for a thousand
 -- slabs of concrete.
-local function choose(t, aboard)
-  local load, room = {}, HOLD
+local function choose(t, aboard, hold)
+  hold = hold or HOLD
+  local load, room = {}, hold
   local function less(want)
     if not aboard then return want end
     local o = {}
@@ -993,7 +1036,7 @@ local function choose(t, aboard)
   end
   -- (what the next pieces in line take, as many of them as fit, comes first of all. Small orders alone once filled the hold twice over, the few hundred iron plates everything there
   -- waited for stayed below, and the colony stood still for two hundred thousand ticks)
-  take(less(C.soon(t.col, HOLD)))
+  take(less(C.soon(t.col, hold)))
   local soon, first, more = C.soon(t.col, 8), less(t.col.first or {}), {}
   for n, q in pairs(first) do local d = q - (load[n] or 0); if d > 0 then more[n] = d end end
   take(more)
@@ -1062,7 +1105,7 @@ local function gather(st)
     -- (what the hold still has for them is as good as there)
     local aboard = {}
     if not at_home then for n in pairs(s.load or t.kit or {}) do aboard[n] = holds(st, n) end end
-    list = choose(t, aboard)
+    list = choose(t, aboard, berth(st))
     -- set aside, and made if it is not there
     st.standing = {{"barrel", 4}, {"iron-stick", 64}}
     for n, q in pairs(list) do st.standing[#st.standing + 1] = {n, q} end
@@ -1090,6 +1133,17 @@ local function gather(st)
     e.slots = i
   end
 end
+-- What a colony still lacks for its silo.
+function X.silo_open(t)
+  local o, col, P = {}, t.col, C.PLANET[t.world]
+  if col.silo and col.silo.valid then return o end
+  -- (less what is ordered beside it: spares, and the parts of the first rocket)
+  for n in pairs(P.MADE["rocket-silo"] or {}) do
+    local q = ((col.want or {})[n] or 0) - max(P.SPARE[n] or 0, ceil((P.STOCK or {})[n] and P.STOCK[n] / 2 or 0))
+    if q > 0 then o[n] = q end
+  end
+  return o
+end
 local function col_ready(t) return t.col.silo and t.col.silo.valid end
 local function line(st)
   local s = st.ship
@@ -1109,12 +1163,28 @@ local function line(st)
     for _, n in ipairs(X.PACKS) do if holds(st, n) > 0 and game.tick - s.home_t < 3600 then return end end
     if not t then
       -- the colony that waits for something, or has packs to give
-      for i, q in ipairs(st.trips) do if q.step == "run" and i ~= s.last and worth(st, q) then s.route = i end end
+      -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
+      local function due(q) return q.step == "run" and not Liner.serves(st, q) and worth(st, q) end
+      for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
       if s.pick then s.route = s.pick end
-      if not s.route and st.trips[s.last or 0] and st.trips[s.last].step == "run" and worth(st, st.trips[s.last]) then s.route = s.last end
-      if not s.route then return end
+      if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end
+      if not s.route then
+        -- nothing to fly for: what it lacks itself the game asks for by itself
+        if s.hauler and st.liner then
+          local fix = S.missing(s.p)
+          hub(st).request_missing_construction_materials = next(fix) ~= nil
+          st.standing = {{"barrel", 4}, {"iron-stick", 64}}
+          for n, q in pairs(fix) do st.standing[#st.standing + 1] = {n, q} end
+          table.sort(st.standing, function(a, b) return a[1] < b[1] end)
+        end
+        return
+      end
+      if s.hauler then hub(st).request_missing_construction_materials = false end
       t = st.trips[s.route]
-      s.load, s.soon, s.first, s.rush = choose(t)
+      s.load, s.soon, s.first, s.rush = choose(t, nil, berth(st))
+      -- (a hauler that brought the whole colony comes back while most of it is still in the hands of robots, on nobody's list. Called urgent, two poles and an inserter sent it off with an empty
+      -- hold, and the material of the silo came seventy thousand ticks later)
+      if t.whole then s.rush, t.whole = nil, nil end
       s.load_t = game.tick
       -- what asteroids have knocked off comes along with the same order
       local list, fix = {}, S.missing(s.p)
@@ -1129,6 +1199,12 @@ local function line(st)
       s.all, s.crammed, s.asked, s.parted, s.direct, s.rounds, s.mix, s.on, s.on_t = list, nil, nil, nil, nil, 0, nil, nil, game.tick
       E.log{event = "ship", step = "loads", to = t.world, list = s.load, fix = s.fix}
       return
+    end
+    -- (enough magazines: no more plates for them. The rest of a thousand, no longer of any use, kept the silo from the steel for thirty thousand ticks)
+    local own = s.load["iron-plate"] or 0
+    if s.all and (s.all["iron-plate"] or 0) > own and holds(st, Ship.AMMO) >= Ship.KEEP - 25 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+      s.all["iron-plate"] = own > 0 and own or nil
+      if s.asked then orders(st, s, s.all, at, nil, s.first) end
     end
     -- what is not on board yet is kept for it on the ground
     local h_ent = hub(st)
@@ -1168,6 +1244,8 @@ local function line(st)
       local pod = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
       if on ~= s.on or pod and not pod.is_empty() or st.silo.transitional_request_target then s.on, s.on_t = on, game.tick end
       done = game.tick - s.on_t > 5000
+      -- a silo is of no use before its last slab is there
+      if done and s.hauler and not s.rush then for n, q in pairs(X.silo_open(t)) do if (held[n] or 0) < min(q, s.load[n] or 0) then done = false end end end
     end
     local fit = X.fit(st, (crowded or waited > 108000) and X.FULL or (waited > 72000 or done) and X.FIRST or X.OUT, nil, waited < 36000 and not done)
     local late = done or waited > (not s.rush and 150000 or most and 36000 or 72000)
@@ -1297,6 +1375,7 @@ function X.tick(st)
   if (game.tick - st.t0) % 60 >= st.cfg.plan_every or (game.tick - st.t0) % st.cfg.plan_every ~= 0 then return end
   if not st.trips then st.trips = {}; for i, w in ipairs(st.cfg.planets) do st.trips[i] = {world = w, step = "find"} end end
   import(st)
+  if st.ship and st.ship.step == "ready" and game.tick % 60 < st.cfg.plan_every then supply(st); Liner.tick(st, X) end
   if st.pad_outer and game.tick % 600 < 60 then arrive(st) end
   launch(st)
   if st.hand and not st.hand.away then st.silo.use_transitional_requests = pending(st) == 0 and not (st.ship and st.ship.mix) end
@@ -1368,7 +1447,7 @@ function X.report(st)
     o.guns = {}
     for _, t in pairs(s.p.surface.find_entities_filtered{type = "ammo-turret"}) do o.guns[#o.guns + 1] = t.get_inventory(defines.inventory.turret_ammo).get_item_count() end
   end
-  o.trips = {}
+  o.trips, o.liner = {}, Liner.report(st)
   if s.mix and docked(st) then
     o.mix = {n = #s.mix, open = s.mix[1] and s.mix[1].open, items = s.mix[1] and s.mix[1].items}
     for i, q in ipairs(st.dock) do o.mix[i] = {arm = q.arm.e.status, energy = q.arm.e.energy, chest = q.chest.e.get_inventory(defines.inventory.chest).get_contents(), net = q.chest.e.logistic_network and q.chest.e.logistic_network.network_id, held = q.arm.e.held_stack.valid_for_read and q.arm.e.held_stack.name} end

@@ -1,0 +1,60 @@
+-- Path: tests/forge_liner.lua | Purpose: The freighter with the fixed schedule: what it loads, when it leaves, and that the hauler's load goes first (see test_forge_liner.py).
+package.path = "./?.lua;" .. package.path
+storage, defines = {}, {rocket_silo_status = {rocket_ready = 7}, inventory = {rocket_silo_rocket = 3}}
+prototypes = {item = setmetatable({}, {__index = function() return {weight = 1000, stack_size = 100} end})}
+game = {tick = 6000, forces = {player = {}}}
+local P = "metallurgic-science-pack"
+local gone = {}
+package.loaded.engine = {log = function() end, force = function() return {create_space_platform = function(o) return {valid = true} end} end}
+package.loaded.space = {solid = function(t) return t end, lay = function() return 0 end, tend = function() return 0 end, missing = function() return gone end, spare = function() end, bill = function() return {thruster = 1} end}
+package.loaded.ship = {KEEP = 1000, AMMO = "firearm-magazine", SPARE = {pipe = 5}, plan = function() return {{n = "thruster"}}, {{9, 9}} end}
+package.loaded.colony = {PLANET = {vulcanus = {PACK = P}}}
+local L = require("liner")
+local asked, mags, aboard = {}, 0, {}
+local open = {concrete = 1000}
+local X = {silo_open = function() return open end, OUT = 800, FULL = 700, BACK = 480, holds = function(v, n) if v.ship.hauler then return aboard[n] or 0 end return n == "firearm-magazine" and mags or 0 end, orders = function(_, memo, list, from) asked[from] = list; asked.n = (asked.n or 0) + 1 end}
+local function ship(where) return {step = "ready", hauler = true, p = {valid = true, space_location = where and {name = where}}} end
+local st = {silo = {rocket_silo_status = 7, get_inventory = function() return {is_empty = function() return true end} end}, ship = ship("vulcanus"), stock_seen = {}, trips = {{world = "vulcanus", step = "run", col = {landed = 1, stock_seen = {[P] = 640}, want = {concrete = 9000, inserter = 3, ["steel-plate"] = 500}}}}}
+-- its parts are ordered at once, the hub as soon as its pack is there and no rocket is needed for the hauler
+L.tick(st, X); assert(not st.liner, "not while the silo still lacks something")
+open, aboard = {}, {["steel-plate"] = 500, concrete = 1000}
+L.tick(st, X)
+local function ground(n) for _, q in ipairs(st.standing_more) do if q[1] == n then return q[2] end end end
+assert(ground("space-platform-starter-pack") == 1 and ground("space-platform-foundation") == 1 and ground("thruster") == 1, "parts")
+assert(st.liner.step == "pack")
+st.stock_seen["space-platform-starter-pack"] = 1
+st.ship = ship("nauvis"); st.ship.route, st.ship.load = 1, {["steel-plate"] = 500, concrete = 1000}
+L.tick(st, X); assert(st.liner.step == "pack", "the hauler loads: its rockets go first")
+st.ship.p.space_location = nil
+L.tick(st, X); assert(st.liner.step == "hub")
+local hub = {get_item_count = function() return 0 end}
+st.liner.p.hub, st.liner.p.space_location = hub, {name = "nauvis"}
+L.tick(st, X)
+gone = {thruster = 1}
+L.tick(st, X); assert(st.liner.step == "build" and hub.request_missing_construction_materials == true, "the game asks for the missing parts")
+gone = {}
+L.tick(st, X); assert(st.liner.step == "run" and #st.liner.p.schedule.records == 2 and L.serves(st, st.trips[1]) and not L.serves(st, {}), "two stops for good")
+-- every group of conditions looks at the magazines, but for the last way out
+for i, r in ipairs(st.liner.p.schedule.records) do
+  local groups, ok = 1, {}
+  for k, c in ipairs(r.wait_conditions) do
+    if k > 1 and c.compare_type == "or" then groups = groups + 1 end
+    if c.type == "item_count" and c.condition.first_signal.name == "firearm-magazine" then ok[groups] = true end
+    assert(c.type ~= "fuel_full" and c.type ~= "damage_taken", "never comes true, or for the wrong reason")
+  end
+  assert(ok[1] and ok[2], "leaves without magazines")
+end
+L.tick(st, X)
+assert(asked.nauvis["iron-plate"] == 1000 and not asked.nauvis.inserter, "plates for magazines first")
+mags = 1000; L.tick(st, X)
+assert(asked.nauvis["iron-plate"] == nil, "enough magazines: no more plates")
+assert(asked.nauvis["steel-plate"] == nil and asked.nauvis.inserter == 3, "what the hauler brings is not ordered twice")
+assert(asked.nauvis.concrete <= 2000 and asked.nauvis.concrete > 1000, "as far as the hold goes")
+assert(asked.vulcanus[P] == 640, "the packs that lie there")
+aboard = {}; st.liner.list = nil; game.tick = 6100; L.tick(st, X)
+st.liner.at = nil; game.tick = 6600; L.tick(st, X)
+assert(asked.nauvis["steel-plate"] == 500, "but it is once the hauler no longer has it aboard")
+local n = asked.n
+game.tick = 9000; L.tick(st, X); assert(asked.n == n, "the same list is not written again while the silo loads for it")
+game.tick = 15000; L.tick(st, X); assert(asked.n == n + 1, "but when nothing comes of it")
+print("ok")

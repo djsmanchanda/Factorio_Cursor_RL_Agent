@@ -351,7 +351,9 @@ assert(X.preload(st6c, nil, false) == 0, "preload yields while a second science 
 local h7 = make_hub({["iron-plate"] = 0}, 59)
 local p7 = make_platform(h7, {})
 local st7 = make_state{miles = {space = 10000}, stock = {["iron-plate"] = 500, ["space-platform-foundation"] = 20}}
-st7.ship = {step = "build", p = p7, ents = {}, tiles = {}, pre_iron = 200}
+local open_iron = 0
+for _, q in ipairs(V.OPEN) do if q[1] == "iron-plate" then open_iron = open_iron + q[2] end end
+st7.ship = {step = "build", p = p7, ents = {}, tiles = {}, pre_iron = open_iron}
 local list7 = {{items = {["space-platform-foundation"] = 20}, w = 400000, slots = 1}}
 X.top_up(st7, list7, {["space-platform-foundation"] = 20}, {["space-platform-foundation"] = 20})
 assert(list7[1].items["iron-plate"] == nil, "pre_iron prevents re-sending iron-plate after ship assembler consumes it")
@@ -412,5 +414,42 @@ game.tick = 70020
 X.tick(st10)
 assert(st10.launch == 0 and st10.ship.sent == 70020, "launch refreshes st.ship.sent")
 assert(#st10.queue == 0, "mid-air thruster is not duplicated immediately after launch")
+
+-- 11. The hauler, with ninety-nine slots: plates for its magazines first, then up to three rockets in line, the later ones of what lies ready, and nothing twice, not even what is in the air.
+local function slots(h, n) local inv = h.get_inventory(); for i = 1, n do inv[i] = false end return h end
+local h11 = slots(make_hub({}, 95), 99)
+local st11 = make_state{miles = {space = 10000}, stock = {["processing-unit"] = 1000, ["iron-plate"] = 4000, ["solar-panel"] = 72, accumulator = 78, roboport = 12, ["steel-plate"] = 400}}
+st11.ship = {step = "ready", hauler = true, p = make_platform(h11, {}), ents = {}, tiles = {}}
+local total, tick = {}, 80000
+for i = 1, 5 do
+  tick = tick + 3000; game.tick = tick
+  X.preload(st11, nil, false)
+end
+assert(#st11.queue == 3, "three rockets in line, got " .. #st11.queue)
+-- all three go up and are still in the air: no item is ordered a second time
+for round = 1, 60 do
+  for _, id in ipairs(st11.queue) do for n, q in pairs(st11.units[id].extra) do total[n] = (total[n] or 0) + q end end
+  st11.queue = {}
+  tick = tick + 3000; game.tick = tick
+  X.preload(st11, nil, false)
+end
+assert(total["iron-plate"] == 1000 + open_iron, "plates for magazines and the colony, once: " .. tostring(total["iron-plate"]))
+assert(total["solar-panel"] == 72 and total.accumulator == 78, "the whole colony's panels and accumulators, once: " .. tostring(total["solar-panel"]) .. " " .. tostring(total.accumulator))
+
+-- 12. Home lacks something of the second half: the hauler goes without it, but not without the first half and not at once.
+techs["physical-projectile-damage-4"] = {researched = true}
+local function late(have, since)
+  local st = make_state{miles = {space = 10000}, trips = {{world = "vulcanus", step = "kit", kit = {roboport = 2, ["refined-concrete"] = 80}, core = {roboport = 2}, kit_t = 0, col = C_stub.new(nil, "vulcanus")}}}
+  st.pairs = {}
+  st.ship = {step = "ready", hauler = true, sped = true, slots = 0, p = make_platform(slots(make_hub(have, 40), 99), {}), ents = {}, tiles = {}, sent = game.tick - since}
+  E_stub.add(st, {kind = "freight", extra = {["refined-concrete"] = 80}})
+  X.tick(st)
+  return st
+end
+game.tick = 200040
+local st12 = late({roboport = 2}, 20000)
+assert(st12.trips[1].step ~= "kit" and #st12.queue == 0 and st12.trips[1].kit["refined-concrete"] == 0, "goes without what home lacks")
+assert(late({roboport = 1}, 20000).trips[1].step == "kit", "not without the first half")
+assert(late({roboport = 2}, 5000).trips[1].step == "kit", "not at once")
 
 print("ok")
