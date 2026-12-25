@@ -333,9 +333,10 @@ A rocket lifts a ton, and that is what a journey costs most of. It takes 100 bel
 on Gleba two machines beside the water pipe mix the concrete for the silo from bricks. A silo is of no use before its last part is there: when a colony lacks
 nothing else, the freighter waits for the whole load.
 
-A silo that orders by itself puts one kind of thing into a rocket. Once the engineer is away, two chests beside the silo collect a mix and an arm each loads
-it: an order of fourteen small things takes four rockets instead of fourteen. Only what a rocket is built from still goes by the silo's own order, because an arm puts
-that into the works.
+**Loading is the game's own work.** Everything a colony needs stands on the list of the hub, and the silo has "Automatic requests from space platforms" on: robots fill the rockets, and small
+orders share one. Three rules keep that going. An order never asks for a fuller rocket than what robots see at home can fill, or it would not begin. Two buffer chests beside the silo gather
+the next load while the freighter is away, since the parts lie two to four hundred tiles off and carrying them was two thirds of all loading. And the ship leaves when nothing has come for
+5,000 ticks and nothing is on its way, whatever is still missing. While the engineer is at home, they load the rockets by hand.
 
 Refined concrete and barrels of lubricant take a fluid, which the mall has none of. One small machine each hangs on a pipe of the second bus.
 

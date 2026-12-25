@@ -235,7 +235,13 @@ function M.tend(st, net, requests, standing)
   if not st.bench_chests then adopt(st) end
   for _, b in ipairs(st.benches) do
     b.on = b.always or false
-    for n in pairs(b.give) do b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < (b.caps and b.caps[n] or b.cap or 400) end
+    for n in pairs(b.give) do
+      local cap = b.caps and b.caps[n] or b.cap or 400
+      -- What a line brings on its belt is made here only while it runs short once nobody but robots carries. (Twenty circuits for every blue chip, two at a time: a third of two hundred
+      -- robots flew for this bench with three hundred chips in the chests, while the freighter waited two journeys out of three for plates.)
+      if not b.silo and st.hand and st.hand.away and st.tapped[n] and game.tick - st.tapped[n] < 1200 then cap = cap / 4 end
+      b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < cap
+    end
   end
   if game.tick % 120 < st.cfg.plan_every then
     local list, at = {}, {}

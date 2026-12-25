@@ -270,3 +270,14 @@ Evidence, five maps from saves at 1.2 million to 1.9 million against the same ve
 and map 5 at 1.5 million: map 5 has no figure. The version against which it was compared lacked 277596a9 and ff89d0c9 as well. Growing before the engineer has left gave more still (map 5: iron
 +30%, processing units +46%) but landed 98,000 later there. First packs of Vulcanus: not sooner (map 2 1,797,000 against 1,765,000). All 17 Forge test files and the fast gate (940) passed.
 Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-25 19:45 IST — Forge belt factory: rockets load themselves, the engineer reaches a second planet
+- Everything a colony needs stands on the request list of the hub, with "Automatic requests from space platforms" on in the silo (the user's way). Mixed loads used to go through two chests
+  and their arms with that option off, and one missing part held a finished rocket for up to 18,000 ticks, four times a round.
+- Orders ask for no fuller rocket than what robots see at home can fill; two buffer chests beside the silo gather the next load while the freighter is away (robots carrying parts were 63% of
+  the loading time); the ship leaves when nothing has come for 5,000 ticks and nothing is on its way; plates for magazines are no longer ordered twice.
+Evidence, five maps, one game each from saves after the engineer has left (1.3 to 1.5 million) to 1.9 million, against b3d0c113 but for how the reach of robots is checked: loading 41,000 ticks
+a round on average against 56,000, 33 journeys to Vulcanus against 28. First packs of Vulcanus at home 1,800/1,708/1,822 thousand on maps 1 to 3 against 1,810/1,687/none; none on maps 4 and
+5. The colony done and the engineer called back at 1,841/1,708/1,854 against none/1,848/none; on map 2 they landed on Gleba at 1,835,000. The requests alone loaded slower and gave packs on two
+maps, the buffer chests alone (with the old way of loading) on four, but freed the engineer on one map only. Played without 48e946b8. All 17 Forge test files and the fast gate (940) passed.
+Open: finished rockets are now what is waited for more often; the fleet of logistic robots is at its limit of 200. Lifecycle: new Forge worlds; saves can be continued with it.
