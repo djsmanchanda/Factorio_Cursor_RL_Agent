@@ -203,8 +203,9 @@ area that never rests. That area gets its next step:
 
 In a mixed row every recipe counts by itself. Helpers that rest would otherwise hide the machine that never does.
 
-When a third of a line's drills stand on bare ground, a fresh strip is drawn on what is left of the patches. It feeds the old strip
-from behind or, where that end is walled in, joins the belt of the line from the side. The idle drills are taken up.
+Drills on bare ground are taken up as soon as the first crew of robots flies, and count no more. When a fifth of what a line once had is gone and its belt is not full all the same, a fresh
+strip is drawn on what is left of the patches. It feeds the old strip from behind or, where that end is walled in, joins the belt of the line from the side. Once the engineer has left, a mine
+also grows when a third of its furnaces stay without ore for half an hour while no drill waits: many are too small from the first day. One strip at a time.
 
 Oil wells give less the longer they are pumped. When the refineries of a block stand without crude and its wells give less than they burn, the wells left over
 in the field join, then the pumpjacks get speed modules, then a pipe goes to the next field.
