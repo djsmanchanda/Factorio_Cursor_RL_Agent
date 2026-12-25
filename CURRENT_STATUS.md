@@ -333,3 +333,9 @@ Lifecycle: update the mod and include Fulgora in a new itinerary. Default route 
 - [Aquilo](forge/belt/AQUILO.md) adds a uranium line, cold-start fission on land and in orbit, rocket defenses, heated crossings and a metered coolant return. Opt in with Aquilo after the inner planets. The default route is unchanged.
 Evidence: isolated 2.1.28 tests on Miniship. In test-aq-383233, Nauvis launched 140 cells, three reactors, three exchangers and six turbines. A dry, spent reactor recovered steam in 660 ticks. With supplied inbound orders, playground (reloaded) and rich-1 (aq96-rich8) returned 200 packs at 342,540 and 394,260 ticks after landing, both at six packs/min over the last 30 minutes. No hits or frozen machines at completion. The solar comparison returned at 336,840 on playground. Both plans, all 11 Lua tests, 41 Forge contract tests and the fast gate (939 passed, one skipped) passed.
 Lifecycle: use a new itinerary with the updated mod. The full campaign still needs interplanetary supplies and lab feeds. No tick-zero campaign or edge flight tested.
+
+## 2026-12-26 02:54 IST — Forge belt factory: leftovers of a load no longer hold the fleet back
+- Six logistic robots left over from a load lay in the buffer chests beside the silo, from which only the silo may take. The hangar waited for four, and with six in stock nobody made any: the fleet stayed
+  at 56 instead of 200 for 600,000 ticks and finished rockets waited for cargo. What no load has asked for in 9,000 ticks now goes back; what is on the list stays (`gather` in [expedition.lua](forge/belt/expedition.lua)).
+Evidence: that game (map 2) continued from 1.4 million: fleet 60 to 200 by 1,466,000, and 496 packs home at 1,547,000 where the ship had brought none. One game; a round on five maps is running. All 18 Forge
+test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.
