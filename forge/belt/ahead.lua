@@ -10,7 +10,7 @@ local Ship = require("ship")
 local A = {}
 local max, min, ceil, floor = math.max, math.min, math.ceil, math.floor
 local TILE, PACK, CHEST = "space-platform-foundation", "space-platform-starter-pack", defines.inventory.chest
-A.KEEP = {"steel-plate", "copper-plate"}   -- what tiles, silo and furnaces are made of, and what no other chest holds enough of
+A.KEEP = {"steel-plate", "copper-plate", "iron-plate"}   -- what tiles, silo and furnaces are made of, and what no other chest holds enough of
 A.FLOOR, A.TILES = 1000, 30                -- plates of steel that stay for the build, and tiles in the works at once
 A.NEAR = 120                               -- tiles from the mall within which a chest is of use to it
 
@@ -29,6 +29,14 @@ local function known(st)
     end
     for n, q in pairs(st.ship_bill) do add(n, q) end
   end
+  return list
+end
+-- What flies next, or stands in line for a rocket: that opens the chests even while the belt moves. (Its four thousand plates of iron are what the furnaces give in a minute. The chests
+-- closed at five hundred, no load could begin with so few, and so they lay there while a finished rocket waited.)
+local function cargo(st)
+  local list = {}
+  for _, q in ipairs(st.cargo or {}) do list[q[1]] = (list[q[1]] or 0) + q[2] end
+  for _, l in ipairs{st.queue, st.active or {}} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "freight" then for n, q in pairs(u.bom) do list[n] = (list[n] or 0) + q end end end end
   return list
 end
 -- What of it has yet to come out of a line with a tap: recipes are followed down to there, and whatever lies about is used up on the way.
@@ -96,7 +104,8 @@ function A.tick(st, counter)
   if not st.hand or not st.miles.blue or not st.stock_seen or game.tick % 300 >= st.cfg.plan_every then return end
   if not st.ahead or game.tick - st.ahead.t >= 1800 then
     local want, tiles = raw(st, known(st))
-    st.ahead = {t = game.tick, want = want, tiles = tiles}
+    local fly = cargo(st)
+    st.ahead = {t = game.tick, want = want, tiles = tiles, fly = next(fly) and raw(st, fly) or {}}
     -- The second line of a lane has no tap. Its belt stood for hours with four thousand plates on it, a few steps from the mall, while the mall waited for steel, and the second
     -- bus has its only chest three to six hundred tiles away. So this one gets a few chests as well, where it passes the mall.
     local d = st.designs[1]
@@ -119,7 +128,7 @@ function A.tick(st, counter)
       -- ticks while two thousand of them were laid aside in the chests before it)
       local r = b.d == st.designs[1] and st.ring
       local dry = r and r.on and r.top[b.item] and (r.n[b.item] or 0) < 0.8 * r.top[b.item]
-      local open = free[b.line] and not dry and (st.ahead.want[b.item] or 0) > 0
+      local open = not dry and (free[b.line] and b.item ~= "iron-plate" and (st.ahead.want[b.item] or 0) > 0 or (st.ahead.fly[b.item] or 0) > 0)
       local inv = x.get_inventory(CHEST)
       local bar = open and #inv + 1 or b.bar
       if open then st.ahead.open = st.ahead.open + 1 end

@@ -415,6 +415,18 @@ X.tick(st10)
 assert(st10.launch == 0 and st10.ship.sent == 70020, "launch refreshes st.ship.sent")
 assert(#st10.queue == 0, "mid-air thruster is not duplicated immediately after launch")
 
+-- 10b. While the hauler is built and the way is still studied, home is asked for the colony's things: once each, less what is aboard or has been sent, and no longer once the kit is packed.
+local h10b = make_hub({["solar-panel"] = 30, ["medium-electric-pole"] = 5}, 59)
+local st10b = make_state{miles = {space = 10000}}
+st10b.ship = {step = "build", p = make_platform(h10b, {["medium-electric-pole"] = 5}), ents = {}, tiles = {}, pre = {roboport = 4}}
+local function cargo10() local o = {}; for _, q in ipairs(X.cargo(st10b) or {}) do assert(not o[q[1]], q[1] .. " twice"); o[q[1]] = q[2] end return o end
+local c10 = cargo10()
+assert(c10["cargo-landing-pad"] == 1 and c10["solar-panel"] == 72 - 30 and c10.roboport == 11 - 4 and c10["iron-plate"] == 1060, "what is aboard or sent is not asked for again")
+assert(c10["medium-electric-pole"] == 24, "poles aboard that the ship itself waits for are not the colony's, got " .. tostring(c10["medium-electric-pole"]))
+assert(X.cargo(st10b).quiet, "nobody holds back for it")
+st10b.trips[1].kit = {}; assert(X.cargo(st10b) == nil, "from then on rockets ask")
+st10b.trips[1].kit, st10b.hand.away = nil, true; assert(X.cargo(st10b) == nil, "nobody at home")
+
 -- 11. The hauler, with ninety-nine slots: plates for its magazines first, then up to three rockets in line, the later ones of what lies ready, and nothing twice, not even what is in the air.
 local function slots(h, n) local inv = h.get_inventory(); for i = 1, n do inv[i] = false end return h end
 local h11 = slots(make_hub({}, 95), 99)
