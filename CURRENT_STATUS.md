@@ -339,3 +339,13 @@ Lifecycle: use a new itinerary with the updated mod. The full campaign still nee
   at 56 instead of 200 for 600,000 ticks and finished rockets waited for cargo. What no load has asked for in 9,000 ticks now goes back; what is on the list stays (`gather` in [expedition.lua](forge/belt/expedition.lua)).
 Evidence: that game (map 2) continued from 1.4 million: fleet 60 to 200 by 1,466,000, and 496 packs home at 1,547,000 where the ship had brought none. One game; a round on five maps is running. All 18 Forge
 test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-26 02:59 IST — Forge passenger pickups and Aquilo research
+- Reserve the engineer’s rocket, retry supply when it cannot be built, retain the second bus acid tap and delay automatic polar research until landfall. Improve belt crossings near patrols and wait for a quiet interval at nests.
+Evidence: 12 standalone Lua scripts, four focused pytest checks, fast gate (939 passed, one skipped), rich plan check and isolated 2.1.28 games. The uranium fixture launched 140 cells at 389,520. Vulcanus made 61 packs by 113,400 and Gleba 175 by 174,600. The two tick-zero checks ended early at 344,580 and 353,880 during wrap-up, before pickup. Full-route recovery remains unverified.
+Lifecycle: use a fresh scratch campaign for the changed research order and retained pipe locations. No save migration.
+
+## 2026-12-26 03:00 IST — Forge consolidated parent branch (`design/forge-integrated`)
+- Unified `design/mod-redesign` (`0958d700`, hauler/liner/larder robot-return fix + `at_once` cap), `design/forge-fulgora` (`0de96712`, Fulgora + Aquilo/nuclear/polar + campaign pickup/acid-tap/nest/patrol fixes), Pillar 2 (Nauvis planner, lab uptime, steel furnaces, prod modules, mobility gear), Pillar 3 (autonomous handoff + export-first manifest), Nauvis EM/cryogenic lab feeds (`B.lab_outer` + `import_late`), and the upstream Factorio 2.0 `orders()` manual-section-ordinal fix (`f973fb63`, preventing `request_missing_construction_materials` toggles from shifting indices and wiping Liner science requests).
+Evidence: 53/53 `luac -p`, 12/12 standalone Lua suites, Pillar 3 state-machine suite, live Factorio engine probe for `orders()` section stability, 42/42 non-slow Forge pytest tests, and targeted headless Factorio regression suites (`test_forge_scratch.py`, `test_forge_save_reload.py` colony reload, `test_forge_planets.py`).
+Lifecycle: new Forge worlds on `design/forge-integrated`; no save migration for worlds that already discarded acid tap locations.
