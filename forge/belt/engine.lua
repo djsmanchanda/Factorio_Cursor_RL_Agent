@@ -365,6 +365,10 @@ local MW = {["electric-mining-drill"] = 0.09, ["electric-furnace"] = 0.18, ["ass
   ["chemical-plant"] = 0.21, ["oil-refinery"] = 0.42, lab = 0.06, inserter = 0.008, ["long-handed-inserter"] = 0.008, ["fast-inserter"] = 0.02, pumpjack = 0.09, pump = 0.03, roboport = 0.1, ["rocket-silo"] = 3}
 E.MW = MW
 -- Landfill for whatever stands in a marsh: a piece of its own that this one waits for.
+-- Paving on Aquilo is a second, separately paid layer above the ice.
+function E.needs_tile(surface, tile)
+  return surface.get_tile(tile[1], tile[2]).collides_with(tile.layer or "water_tile")
+end
 local function fill(st, u)
   local tiles, seen = {}, {}
   for _, e in pairs(u.ents) do each_tile(e, function(k)
@@ -801,9 +805,9 @@ function E.track(st, finish)
         u._tracked = nil
       end
     end
-    if u.tiles then for _, t in pairs(u.tiles) do if s.get_tile(t[1], t[2]).collides_with("water_tile") then
+    if u.tiles then for _, t in pairs(u.tiles) do if E.needs_tile(s, t) then
       open = open + 1
-      if age % 3600 < plan_every and age > 3500 then s.create_entity{name = "tile-ghost", inner_name = u.tile, position = {t[1] + 0.5, t[2] + 0.5}, force = force} end
+      if age % 3600 < plan_every and age > 3500 and not s.find_entities_filtered{type = "tile-ghost", position = {t[1] + 0.5, t[2] + 0.5}, radius = 0.4, limit = 1}[1] then s.create_entity{name = "tile-ghost", inner_name = u.tile, position = {t[1] + 0.5, t[2] + 0.5}, force = force} end
     end end end
     -- (the engineer still has them, or they are lost and must be made again)
     -- (`free`: parts for pieces that count them already)

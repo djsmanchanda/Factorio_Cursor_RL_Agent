@@ -355,7 +355,7 @@ function H.plan(st)
           if lack > 0 then todo[#todo + 1] = {t = "mods", q = q, item = u.item, x = q.x, y = q.y, k = k}; want(u.item, lack) end
         end
       end
-      if u.tiles then for _, q in ipairs(u.tiles) do if s.get_tile(q[1], q[2]).collides_with("water_tile") then todo[#todo + 1] = {t = "tile", item = u.tile, q = q, x = q[1] + 0.5, y = q[2] + 0.5, k = k}; want(u.tile, 1) end end end
+      if u.tiles and not u.remote then for _, q in ipairs(u.tiles) do if E.needs_tile(s, q) then todo[#todo + 1] = {t = "tile", item = u.tile, q = q, x = q[1] + 0.5, y = q[2] + 0.5, k = k}; want(u.tile, 1) end end end
       if u.loads then for _, l in ipairs(u.loads) do if l.q > 0 then
         todo[#todo + 1] = {t = "load", l = l, item = l.n, x = l.x, y = l.y, k = 1}; want(l.n, l.q)
         if l.free then free_map[l.n] = (free_map[l.n] or 0) + l.q end
@@ -364,7 +364,7 @@ function H.plan(st)
       if u.fold then for _, e in ipairs(u.fold) do if s.find_entity(e.n, {e.x, e.y}) then todo[#todo + 1] = {t = "mine", e = e, x = e.x, y = e.y, k = 1} end end end
       -- (what the robots of the camp have parts for is theirs, unless they leave it lying)
       local chk_camp = camp_up and not u.swap and tick - u.placed < 5400
-      local ents = u.ents
+      local ents = u.remote and {} or u.ents
       local etype = u.swap and "swap" or "build"
       for i = 1, #ents do
         local e = ents[i]
@@ -567,7 +567,7 @@ function H.plan(st)
     for _, q in ipairs(st.standing or {}) do o[q[1]] = q[2] end
   end
   for n in pairs(o) do h.hot[n] = max(h.hot[n] or 0, n == "space-platform-starter-pack" and 2 or 1) end
-  h.ship = st.outpost and st.idle and pocket or next(o) and o or nil
+  h.ship = st.outpost and st.idle and pocket or next(o) and o or st.returns
   -- (far from home there is nowhere to put the rubble that comes with what is wanted)
   if st.outpost and slots(h) < 20 then for _, n in ipairs{"iron-ore", "copper-ore", "stone", "wood", "coal", "spoilage"} do
     local rest = (pocket[n] or 0) - (need[n] or 0)
@@ -752,7 +752,7 @@ end
 
 function ACT.tile(st, h, q)
   local s = E.surface()
-  if s.get_tile(q.q[1], q.q[2]).collides_with("water_tile") then s.set_tiles{{name = q.item, position = {q.q[1], q.q[2]}}}; give(h, q.item, 1); h.stats.built = h.stats.built + 1 end
+  if E.needs_tile(s, q.q) then s.set_tiles{{name = q.item, position = {q.q[1], q.q[2]}}}; give(h, q.item, 1); h.stats.built = h.stats.built + 1 end
   for _, g in pairs(s.find_entities_filtered{type = "tile-ghost", position = {q.x, q.y}, radius = 0.4}) do g.destroy() end
   q.gone = true
   h._td_dirty = (h._td_dirty or 0) + 1

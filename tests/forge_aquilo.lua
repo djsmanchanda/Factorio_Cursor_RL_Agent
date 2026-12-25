@@ -1,0 +1,71 @@
+-- Path: tests/forge_aquilo.lua | Purpose: Check both hulls, their ammunition and their independent commissioning requirements.
+script = {register_metatable = function() end}
+defines = {inventory = {hub_main = 1, turret_ammo = 2}}
+local sizes = {["solar-panel"] = {3, 3}, ["gun-turret"] = {2, 2}, ["rocket-turret"] = {3, 3}, ["electric-furnace"] = {3, 3},
+  ["chemical-plant"] = {3, 3}, ["asteroid-collector"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, crusher = {2, 3}, thruster = {4, 5},
+  ["steam-turbine"] = {3, 5}, ["nuclear-reactor"] = {5, 5}, ["heat-exchanger"] = {3, 2}, ["storage-tank"] = {3, 3}, accumulator = {2, 2}}
+local function size(n, d)
+  local s = sizes[n] or {1, 1}
+  if d == 4 or d == 12 then return s[2], s[1] end
+  return s[1], s[2]
+end
+package.loaded.engine = {size = size}
+for _, k in ipairs{"terrain", "design", "router", "hand", "tech", "mrp", "blocks", "colony"} do package.loaded[k] = {} end
+local P = require("polar")
+local Ship = require("ship")
+local function key(x, y) return math.floor(x) * 4096 + math.floor(y) end
+local dir = {[0] = {0, -1}, [4] = {1, 0}, [8] = {0, 1}, [12] = {-1, 0}}
+local function check(nuclear)
+  local ents, tiles = P.plan(nuclear)
+  local deck, occ, roles = {}, {}, {}
+  for x = -4, 3 do for y = -4, 3 do occ[key(x, y)] = "hub";deck[key(x, y)] = true end end
+  for _, t in pairs(tiles) do deck[key(t[1], t[2])] = true end
+  local turrets, panels = 0, 0
+  for _, e in ipairs(ents) do
+    local w, h = size(e.n, e.d)
+    for x = e.x - w / 2, e.x + w / 2 - 1 do for y = e.y - h / 2, e.y + h / 2 - 1 do
+      local k = key(x, y)
+      assert(not occ[k], e.n .. " overlaps " .. tostring(occ[k]) .. " at " .. x .. "," .. y)
+      assert(deck[k] or e.n == "asteroid-collector", e.n)
+      occ[k] = e.n
+    end end
+    if e.n == "rocket-turret" then turrets = turrets + 1 end
+    if e.n == "solar-panel" then panels = panels + 1 end
+    if e.role then roles[e.role] = e end
+  end
+  assert(turrets == 4 and panels > 0)
+  for _, e in ipairs(ents) do
+    if e.n:find("inserter") then
+      local d, r = dir[e.d], e.n == "long-handed-inserter" and 2 or 1
+      local a = assert(occ[key(e.x + d[1] * r, e.y + d[2] * r)])
+      local b = assert(occ[key(e.x - d[1] * r, e.y - d[2] * r)])
+      if e.filter == "uranium-fuel-cell" then assert(a == "hub" and b == "nuclear-reactor") end
+      if e.filter == "depleted-uranium-fuel-cell" then assert(a == "nuclear-reactor" and b == "hub") end
+    elseif e.n == "pipe-to-ground" or e.io == "input" then
+      local d = dir[e.io and e.d or (e.d + 8)%16]
+      for i = 1, 11 do
+        local k = key(e.x + i * d[1], e.y + i * d[2])
+        assert(i <= 10 and deck[k], "buried run missing foundation")
+        if occ[k] == e.n then break end
+      end
+    end
+  end
+  assert((roles.reactor ~= nil) == nuclear)
+  if nuclear then
+    assert(roles.water and roles.melt and roles.feed and roles.boiler and roles.turbine0)
+    local inv = {get_item_count = function() return 3200 end}
+    local p = {hub = {get_inventory = function() return inv end}}
+    for _, e in ipairs(ents) do e.e = {valid = true, get_inventory = function() return inv end} end
+    Ship.reach = function() return 2000 end
+    local tank = 400
+    local r = {reactor = {burner = {remaining_burning_fuel = 1}, get_fuel_inventory = function() return inv end}, boiler = {temperature = 800},
+      turbine0 = {get_fluid_count = function() return 100 end}, water = {get_fluid_count = function() return tank end}}
+    assert(P.ready(p, ents, r))
+    r.reactor.burner.remaining_burning_fuel = 0
+    assert(not P.ready(p, ents, r), "stored heat cannot certify a fresh fuel supply")
+    r.reactor.burner.remaining_burning_fuel = 1; tank = 0
+    assert(not P.ready(p, ents, r), "propulsion has taken the water reserve")
+  end
+end
+check(false);check(true)
+print("ok")
