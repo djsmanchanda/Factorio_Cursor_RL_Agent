@@ -319,3 +319,7 @@ fast gate (940) passed. Open: why no lubricant was barrelled on map 5 for 300,00
   put up for the mall, the taps and the workshop only; machines that take a fluid count now as well ([fleet.lua](forge/belt/fleet.lua)).
 Evidence: that game continued from 1.4 million: the port stands and four barrels lie in the chest at 1.5 million; before, nothing by 1.7 million. Landing unchanged (1,589,000), as the hauler no
 longer waits for them. All 18 Forge test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-26 00:46 IST — Forge: a limit for games at once on one machine
+- `forge.turn()` ([forge.py](forge/forge.py)): with a number in `data/forge-lab/at_once` no more games of the lab's engine than that run at once, tests and a visible one included. Starship has 2 (user).
+Evidence: three games started at once ran two and one; all 18 Forge test files passed with two at most at any moment; fast gate (940) passed. Lifecycle: nothing.
