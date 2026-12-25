@@ -68,6 +68,12 @@ def check(ents):
 
 # Fluid ports in tiles from the machine's centre for a machine facing north, as (dx, dy, name); they turn with it.
 PORTS = {"basic-oil-processing": [(1, 3, "crude"), (2, -3, "gas")],
+         "ice-melting": [(-1, 2, "water"), (1, 2, "water")],
+         "holmium-solution": [(-1, -2, "water"), (-1, 2, "solution"), (1, 2, "solution")],
+         "holmium-plate": [(0, -2, "solution")],
+         "electrolyte": [(-2.5, .5, "heavy"), (2.5, -.5, "solution"), (.5, 2.5, "electrolyte")],
+         "superconductor": [(-2.5, .5, "light")], "supercapacitor": [(-2.5, .5, "electrolyte")],
+         "electromagnetic-science-pack": [(-2.5, .5, "electrolyte"), (2.5, -.5, "solution")],
          "advanced-oil-processing": [(-1, 3, "water"), (1, 3, "crude"), (-2, -3, "heavy"), (0, -3, "light"), (2, -3, "gas")],
          "heavy-oil-cracking": [(-1, -2, "water"), (1, -2, "heavy"), (-1, 2, "light"), (1, 2, "light")],
          "light-oil-cracking": [(-1, -2, "water"), (1, -2, "light"), (-1, 2, "gas"), (1, 2, "gas")],
@@ -149,12 +155,13 @@ def pipes(ents):
                 if e["d"] == q and group.get((cx + a, cy + b)):
                     touch[group[(cx + a, cy + b)]]["WELL"] += 1
         else:
-            key = e["recipe"] if e["n"] in ("chemical-plant", "assembling-machine-2", "oil-refinery") else e["n"]
+            key = e["recipe"] if e["n"] in ("chemical-plant", "assembling-machine-2", "oil-refinery", "electromagnetic-plant") else e["n"]
             for a, b, name in PORTS.get(key, []):
                 a, b = turn(a, b, e["d"])
                 if e["n"] == "boiler":
                     a, b = (a, 0) if a else (0, b)
-                g, q = group.get((cx + a, cy + b)), tile.get((cx + a, cy + b))
+                pos = math.floor(e["x"] + a), math.floor(e["y"] + b)
+                g, q = group.get(pos), tile.get(pos)
                 # (an underground pipe joins only what it faces)
                 into = (-1 if a > 0 else 1, 0) if abs(a) > abs(b) else (0, -1 if b > 0 else 1)
                 if g and (q["n"] != "pipe-to-ground" or D[q["d"]] == into):
@@ -166,12 +173,13 @@ def pipes(ents):
 SIZE = {"electric-mining-drill": (3, 3), "electric-furnace": (3, 3), "assembling-machine-1": (3, 3), "assembling-machine-2": (3, 3), "assembling-machine-3": (3, 3),
         "lab": (3, 3), "chemical-plant": (3, 3), "oil-refinery": (5, 5), "pumpjack": (3, 3), "roboport": (4, 4), "steam-engine": (3, 5), "inserter": (1, 1),
         "long-handed-inserter": (1, 1), "fast-inserter": (1, 1), "pump": (1, 2), "rocket-silo": (9, 9), "cargo-landing-pad": (8, 8)}
+SIZE.update({"recycler": (2, 4), "electromagnetic-plant": (4, 4), "lightning-rod": (1, 1), "accumulator": (2, 2)})
 SUPPLY = {"small-electric-pole": 2.5, "medium-electric-pole": 3.5, "big-electric-pole": 2, "substation": 9}
 
 
 def fresh(ents):
     """A new game: nothing stands yet, and the grid grows from the mall's first pole."""
-    return any(e["n"] == "small-electric-pole" for e in ents)
+    return any(e["n"] in ("small-electric-pole", "lightning-rod") for e in ents)
 
 
 def unpowered(ents):
@@ -200,7 +208,10 @@ WIRE = {"small-electric-pole": 7.5, "medium-electric-pole": 9, "big-electric-pol
 def loose(ents):
     """Poles that cannot be wired to the start kit's grid through the planned ones. Wire reach is the shorter of the two poles'."""
     poles = [(e["x"], e["y"], WIRE[e["n"]], e["kind"]) for e in ents if e["n"] in WIRE and e["kind"] != "boot"]
-    if fresh(ents):
+    if poles and any(e["n"] == "lightning-rod" for e in ents):
+        # A colony grows from the first pole beside its own pad.
+        poles[0] = poles[0][:3] + ("start",)
+    elif fresh(ents):
         poles = [p[:3] + ("start",) if p[3] == "mall-pole" else p for p in poles]
     else:
         poles += [(x, y, 18, "start") for x in (-10, 8) for y in (-8, 10)]
@@ -256,6 +267,9 @@ def main(path):
         if e["n"] == "electric-mining-drill":
             dx, dy = D[e["d"]]
             src["ore:" + e["kind"]].add((math.floor(e["x"] + 2 * dx), math.floor(e["y"] + 2 * dy)))
+        elif e["n"] == "recycler":
+            dx, dy = turn(-.35, -2.3, e["d"])
+            src[e["kind"]].add((math.floor(e["x"] + dx), math.floor(e["y"] + dy)))
     big = {}
     for e in ents:
         if e["n"] in ("electric-furnace", "assembling-machine-1", "assembling-machine-2", "chemical-plant", "lab"):
@@ -267,6 +281,8 @@ def main(path):
             for a in range(-r, r + (e["n"] == "rocket-silo")):
                 for b in range(-r, r + (e["n"] == "rocket-silo")):
                     big[(math.floor(e["x"]) + a, math.floor(e["y"]) + b)] = e
+        elif e["n"] in ("steel-chest", "passive-provider-chest"):
+            big[(math.floor(e["x"]), math.floor(e["y"]))] = e
     drains = []
     for e in ents:
         if "inserter" not in e["n"]:
@@ -318,9 +334,10 @@ def main(path):
     print("pipe systems")
     for n, c in sorted(systems, key=lambda s: -s[0]):
         print("  ", n, "tiles", c)
-    # a system may hold one fluid only; a pump brings water and a well crude oil
+    # A shore pump brings heavy oil on Fulgora and water on Nauvis.
+    shore = "heavy" if any(e["n"] == "lightning-rod" for e in ents) else "water"
     def holds(c):
-        return {"water" if k == "PUMP" else "crude" if k == "WELL" else k.split(":")[1] for k in c}
+        return {shore if k == "PUMP" else "crude" if k == "WELL" else k.split(":")[1] for k in c}
     mixed = [c for _, c in systems if len(holds(c)) > 1]
     lone = [c for _, c in systems if holds(c) & {"acid", "lubricant", "gas"} and len(c) == 1 and not any("oil-processing" in k for k in c)]
     print("   runs that touch nothing:", len(orphans), " mixed fluids:", len(mixed), mixed[:3], "fluids without a source or a use:", lone)

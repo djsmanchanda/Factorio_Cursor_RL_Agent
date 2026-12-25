@@ -323,3 +323,8 @@ longer waits for them. All 18 Forge test files and the fast gate (940) passed. L
 ## 2026-12-26 00:46 IST — Forge: a limit for games at once on one machine
 - `forge.turn()` ([forge.py](forge/forge.py)): with a number in `data/forge-lab/at_once` no more games of the lab's engine than that run at once, tests and a visible one included. Starship has 2 (user).
 Evidence: three games started at once ran two and one; all 18 Forge test files passed with two at most at any moment; fast gate (940) passed. Lifecycle: nothing.
+
+## 2026-12-25 21:19 IST — Forge belt factory brings electromagnetic science home from Fulgora
+- [Fulgora](forge/belt/FULGORA.md) chooses a scrap plateau, builds under lightning rods and recycles excess on independent loops. The electrolyte plant gets its inlet pipes last, keeping oil out of the solution line while it turns.
+Evidence: isolated 2.1.28 landings on Miniship with supplied kit and pickup ship. Playground (test-fulgora-85192, saved at 46,800 and reloaded) and rich-1 (fg96-rich8) made their first packs at 182,700/191,640 and delivered 200 to Nauvis at 540,720/535,560. No damage or day without recycling after startup. With all useful taps closed for three days they consumed another 4,012/3,184 scrap. Both plans, 10 Lua tests, 40 non-slow Forge tests and the fast gate (939 passed, one skipped) passed.
+Lifecycle: update the mod and include Fulgora in a new itinerary. Default route unchanged. Full journeys from tick zero and a Nauvis lab feed remain unverified or outstanding.
