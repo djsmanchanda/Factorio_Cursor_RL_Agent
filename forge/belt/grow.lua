@@ -46,31 +46,39 @@ local function learn(st)
 end
 
 -- What an idle machine waits for, as item or fluid names.
-local function lacks(e, r, kind, note)
+local LAB_IN, CRAFT_IN = defines.inventory.lab_input, defines.inventory.crafter_input
+local function lacks(e, r, kind, miss, no_ing)
   if e.name == "lab" then
     local tech = E.force().current_research
-    local inv = e.get_inventory(defines.inventory.lab_input)
-    for _, g in pairs(tech and tech.research_unit_ingredients or {}) do if inv.get_item_count(g.name) == 0 then note(g.name) end end
+    local inv = e.get_inventory(LAB_IN)
+    if tech then for _, g in pairs(tech.research_unit_ingredients or {}) do if inv.get_item_count(g.name) == 0 then miss[g.name] = (miss[g.name] or 0) + 1 end end end
   elseif r.recipe then
-    local inv = e.get_inventory(defines.inventory.crafter_input)
+    local inv = e.get_inventory(CRAFT_IN)
     for _, g in pairs(prototypes.recipe[r.recipe].ingredients) do
       local have = g.type == "fluid" and e.get_fluid_count(g.name) or inv and inv.get_item_count(g.name) or 0
-      if have < g.amount then note(g.name) end
+      if have < g.amount then miss[g.name] = (miss[g.name] or 0) + 1 end
     end
-  elseif e.type == "furnace" and e.status == defines.entity_status.no_ingredients then note("ore " .. kind:sub(1, -7)) end
+  elseif e.type == "furnace" and e.status == no_ing then local k = "ore " .. kind:sub(1, -7); miss[k] = (miss[k] or 0) + 1 end
+end
+local function sync_list(l)
+  for _, r in ipairs(l) do local e = r.ent; if e and (r.n ~= e.n or r.x ~= e.x) then r.n, r.x, r.y, r.e = e.n, e.x, e.y, nil end end
 end
 local function sample(st)
   local s, code, blend = E.surface(), defines.entity_status, st.cfg.grow_blend
+  local working, low_power, no_ing = code.working, code.low_power, code.no_ingredients
+  local hand = st.hand
   for _, a in pairs(st.areas) do
     local n, k, miss = 0, 0, {}
-    -- in a new game the same place holds a better machine from time to time
-    if st.hand then for _, l in ipairs{a.work, a.arms, a.belts} do for _, r in ipairs(l) do local e = r.ent; if e and (r.n ~= e.n or r.x ~= e.x) then r.n, r.x, r.y, r.e = e.n, e.x, e.y, nil end end end end
+    -- in a new game the same place holds a better machine from time to time (sync arms/belts only when upgraded)
+    if hand then sync_list(a.work) end
     for _, r in ipairs(a.work) do
       if not (r.e and r.e.valid) then r.e = s.find_entity(r.n, {r.x, r.y}) end
-      if r.e then
+      local e = r.e
+      if e then
         n = n + 1
-        if r.e.status == code.working or r.e.status == code.low_power then k = k + 1
-        else lacks(r.e, r, a.kind, function(name) miss[name] = (miss[name] or 0) + 1 end) end
+        local status = e.status
+        if status == working or status == low_power then k = k + 1
+        else lacks(e, r, a.kind, miss, no_ing) end
       end
     end
     if n > 0 then
@@ -115,12 +123,16 @@ end
 
 -- What the labs should use of every pack, a second. With `climb` it rises with every technology learnt and every level of an endless one: what is
 -- plenty for the first drills would take days for the last ones. The packs of the second bus start low and catch up.
+local learnt_age, learnt_n
 local function learnt()
+  local age = storage.age or 0
+  if learnt_age == age and learnt_n then return learnt_n end
   local n = 0
   for name, t in pairs(E.force().technologies) do
     local first = prototypes.technology[name].level
     n = n + (t.researched and 1 or 0) + max(0, t.level - first)
   end
+  learnt_age, learnt_n = age, n
   return n
 end
 function G.target(st)
@@ -169,7 +181,7 @@ local function improve(st, a, open_line)
   if a.work[1].recipe and a.work[1].n:find("^assembling") then
     local row = st.areas[a.kind]
     if a.step == 1 then
-      if not row.armed then row.armed = true; swap(st, "up-inserters", row.arms, {inserter = "fast-inserter"}) end
+      if not row.armed then row.armed = true; if st.hand then sync_list(row.arms) end; swap(st, "up-inserters", row.arms, {inserter = "fast-inserter"}) end
       speed_up(st, a.work); return "modules"
     end
     if a.step == 2 then swap(st, "up-assemblers", a.work, BETTER); speed_up(st, a.work); return "assemblers" end
@@ -187,7 +199,10 @@ local function widen(st, l)
   for _, D in ipairs(st.designs) do for _, p in ipairs(D.rows) do for slot, o in pairs(p.row.inp) do
     if o == l and p.row.need[slot] * p.row.take > 5 then kinds[p.key .. "-belt"] = true end
   end end end
-  for _, a in pairs(st.areas) do for _, r in ipairs(a.belts) do if r.lane == l.id or kinds[a.kind] then list[#list + 1] = r end end end
+  for _, a in pairs(st.areas) do
+    if st.hand and #a.belts > 0 then sync_list(a.belts) end
+    for _, r in ipairs(a.belts) do if r.lane == l.id or kinds[a.kind] then list[#list + 1] = r end end
+  end
   swap(st, "up-belts", list, FAST)
 end
 -- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
@@ -235,7 +250,7 @@ function G.tick(st, open_line, power_up)
     local q = {}
     for i = m + 1, #st.queue do q[#q + 1] = st.queue[i] end
     for i = 1, m do q[#q + 1] = st.queue[i] end
-    st.queue = q
+    st.queue = q; E.reorder(st)
     return
   end
   st.rested = game.tick

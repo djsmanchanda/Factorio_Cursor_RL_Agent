@@ -92,6 +92,7 @@ local E_stub = {
   end,
   cover = function() end,
   emit = function() end,
+  reorder = function() end,
   free = function() return true end,
   claim = function() end,
   spot = function() end,

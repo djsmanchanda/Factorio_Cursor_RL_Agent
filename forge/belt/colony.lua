@@ -384,19 +384,28 @@ local function plan(col)
 end
 function C.tick(st, col)
   if not col.landed then return end
-  if col.hand and not col.hand.away and not col.hand.c.valid then return end
-  if col.hand and not col.hand.away then C.with(col, Hand.tick) end
-  if (game.tick - st.t0) % col.cfg.plan_every == 0 then C.with(col, plan) end
+  local h = col.hand
+  if h and not h.away and not h.c.valid then return end
+  local do_hand = h and not h.away
+  local do_plan = (game.tick - st.t0) % col.cfg.plan_every == 0
+  if not do_hand and not do_plan then return end
+  local was = storage.world
+  storage.world = col.world
+  if do_hand then Hand.tick(col) end
+  if do_plan then
+    T.use(col.world)
+    plan(col)
+    T.use(was or "nauvis")
+  end
+  storage.world = was
 end
 function C.report(col)
   local head = {}
   for i = 1, min(4, #col.queue) do local u = col.units[col.queue[i]]; head[i] = {u.kind, u.bom} end
   local h = col.hand and not col.hand.away and col.hand.c.valid and col.hand
   local flow = {}
-  C.with(col, function()
-    local stats = E.force().get_item_production_statistics(E.surface())
-    for _, n in ipairs(C.PLANET[col.world].WATCH) do flow[n] = stats.get_input_count(n) end
-  end)
+  local stats = E.force().get_item_production_statistics(game.surfaces[col.world])
+  for _, n in ipairs(C.PLANET[col.world].WATCH) do flow[n] = stats.get_input_count(n) end
   local silo = nil
   if col.silo and col.silo.valid then
     local inv = col.silo.get_inventory(defines.inventory.rocket_silo_rocket)

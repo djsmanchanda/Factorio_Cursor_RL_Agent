@@ -313,22 +313,52 @@ local function across(st, b, tmp, u0, u1, v)
   local s = tmp.step
   if (u1 - u0) * s < 0 then return {} end
   local d = s == 1 and 4 or 12
-  local function buried(ua, ue)
-    for u = ua, ue, s do
-      local x, y = b.F:tile(u, v)
-      local k = b.axis .. k2(x, y)
-      if st.ugb[k] or tmp.ugb[k] then return true end
+  local aoff = b.axis_off
+  local st_ugb, tmp_ugb, F = st.ugb, tmp.ugb, b.F
+  local ox, oy, rot = F.ox, F.oy, F.rot
+  local ok_u, ug_u = {}, {}
+  if rot == 0 then
+    local y = oy + v
+    for u = u0, u1, s do
+      ok_u[u] = open(st, b, tmp, u, v)
+      local uk = ((ox + u) * 4096 + y) * 2 + aoff
+      ug_u[u] = st_ugb[uk] or tmp_ugb[uk] or false
+    end
+  elseif rot == 1 then
+    local x = ox - v - 1
+    for u = u0, u1, s do
+      ok_u[u] = open(st, b, tmp, u, v)
+      local uk = (x * 4096 + (oy + u)) * 2 + aoff
+      ug_u[u] = st_ugb[uk] or tmp_ugb[uk] or false
+    end
+  elseif rot == 2 then
+    local y = oy - v - 1
+    for u = u0, u1, s do
+      ok_u[u] = open(st, b, tmp, u, v)
+      local uk = ((ox - u - 1) * 4096 + y) * 2 + aoff
+      ug_u[u] = st_ugb[uk] or tmp_ugb[uk] or false
+    end
+  else
+    local x = ox + v
+    for u = u0, u1, s do
+      ok_u[u] = open(st, b, tmp, u, v)
+      local uk = (x * 4096 + (oy - u - 1)) * 2 + aoff
+      ug_u[u] = st_ugb[uk] or tmp_ugb[uk] or false
     end
   end
   local cost, how = {[u1 + s] = 0}, {}
   for u = u1, u0, -s do
-    if open(st, b, tmp, u, v) then
+    if ok_u[u] then
       if cost[u + s] then cost[u] = cost[u + s] + 1; how[u] = 0 end
-      if u ~= u0 or not tmp.turn then
-        for h = 2, 5 do
+      if (u ~= u0 or not tmp.turn) and not ug_u[u] then
+        local buried = false
+        for h = 1, 5 do
           local e = u + s * h
-          if (u1 - e) * s >= 0 and cost[e + s] and cost[e + s] + 6 + 0.1 * h < (cost[u] or huge) and open(st, b, tmp, e, v) and not buried(u, e) then
-            cost[u] = cost[e + s] + 6 + 0.1 * h; how[u] = h
+          if (u1 - e) * s < 0 then break end
+          if ug_u[e] then buried = true; break end
+          if h >= 2 and ok_u[e] and cost[e + s] then
+            local c = cost[e + s] + 6 + 0.1 * h
+            if c < (cost[u] or huge) then cost[u] = c; how[u] = h end
           end
         end
       end
@@ -337,13 +367,13 @@ local function across(st, b, tmp, u0, u1, v)
   if not cost[u0] then return nil end
   local out, u = {}, u0
   while (u1 - u) * s >= 0 do
-    if how[u] == 0 then out[#out + 1] = b.F:ent("transport-belt", u, v, d); mark(b, tmp, u, v); u = u + s
+    if how[u] == 0 then out[#out + 1] = F:ent("transport-belt", u, v, d); mark(b, tmp, u, v); u = u + s
     else
       local e = u + s * how[u]
-      out[#out + 1] = b.F:ent("underground-belt", u, v, d, 1, 1, {io = "input"})
-      out[#out + 1] = b.F:ent("underground-belt", e, v, d, 1, 1, {io = "output"})
+      out[#out + 1] = F:ent("underground-belt", u, v, d, 1, 1, {io = "input"})
+      out[#out + 1] = F:ent("underground-belt", e, v, d, 1, 1, {io = "output"})
       mark(b, tmp, u, v); mark(b, tmp, e, v)
-      for q = u, e, s do local x, y = b.F:tile(q, v); note(tmp, "ugb", b.axis .. k2(x, y), true) end
+      for q = u, e, s do local x, y = F:tile(q, v); note(tmp, "ugb", (x * 4096 + y) * 2 + aoff, true) end
       u = e + s
     end
   end
@@ -354,7 +384,8 @@ end
 local function branch_(st, b, tmp, l, sd, v)
   -- a lane is complete only below the point where its last producer joins
   if v - 1 <= (l.joined or 0) then return nil end
-  if not l.v0 or v - 1 <= l.v0 or l.flank and (l.flank[v - 1] or l.flank[v]) or l.cuts[v - 1] or tmp.cuts[l.k .. "," .. (v - 1)] then return nil end
+  local ck = l.k * 65536 + (v - 1)
+  if not l.v0 or v - 1 <= l.v0 or l.flank and (l.flank[v - 1] or l.flank[v]) or l.cuts[v - 1] or tmp.cuts[ck] then return nil end
   local u = 3 * l.k + 1
   if not open(st, b, tmp, u + sd, v - 1) or not open(st, b, tmp, u + sd, v) then return nil end
   mark(b, tmp, u + sd, v - 1)
@@ -362,7 +393,7 @@ local function branch_(st, b, tmp, l, sd, v)
   local run = across(st, b, tmp, u + sd, sd == 1 and b.w - 1 or 0, v)
   tmp.turn = nil
   if not run then return nil end
-  note(tmp, "cuts", l.k .. "," .. (v - 1), {lane = l, v = v - 1, sd = sd})
+  note(tmp, "cuts", ck, {lane = l, v = v - 1, sd = sd})
   return run
 end
 -- Product of a row on side `sd` leaves at row v: opens a lane, or merges into the item's lane through a splitter.
@@ -370,11 +401,12 @@ local function deliver_(st, b, tmp, l, sd, v, sideload)
   tmp.step = -sd
   if sideload then
     -- straight into the flank of the lane: fills the half nearest to this side, which the first producer leaves empty
-    if not l.v0 or v <= l.v0 + 1 or l.cuts[v] or l.cuts[v - 1] or tmp.cuts[l.k .. "," .. v] then return nil end
+    local ck = l.k * 65536 + v
+    if not l.v0 or v <= l.v0 + 1 or l.cuts[v] or l.cuts[v - 1] or tmp.cuts[ck] then return nil end
     local u = 3 * l.k + 1 + sd
     local run = across(st, b, tmp, sd == 1 and b.w - 1 or 0, u, v)
     if not run then return nil end
-    note(tmp, "cuts", l.k .. ",s" .. v, {lane = l, v = v, sd = 0})
+    note(tmp, "cuts", -ck - 1, {lane = l, v = v, sd = 0})
     return run
   end
   if l.v0 then
@@ -386,7 +418,7 @@ local function deliver_(st, b, tmp, l, sd, v, sideload)
     if not run then return nil end
     run[#run + 1] = b.F:ent("transport-belt", u, v, 8)
     for q = 0, 2 do mark(b, tmp, u, v + q) end
-    note(tmp, "cuts", l.k .. "," .. (v + 1), {lane = l, v = v + 1, sd = sd, join = true})
+    note(tmp, "cuts", l.k * 65536 + (v + 1), {lane = l, v = v + 1, sd = sd, join = true})
     return run
   end
   local best
@@ -458,19 +490,20 @@ end
 local branch, deliver = branch_, deliver_
 -- ports: list of {slot, item, line, out}. Depth-first over the crossing lines each belt may use.
 local RANGE = {A = {0, -1, -2, -3, -4, -5, -6}, B = {0, -1, -2, -3, -4, -5}, C = {0, -1, -2, -3, -4}, D = {0, 1, 2, 3, 4, 5}, X = {0, -1, -2, -3}, Z = {0, 1, 2, 3}, SELF = {0}}
-local function connect(st, b, tmp, sd, ports, i, acc)
+local function connect(st, b, tmp, sd, ports, i, acc, bcache)
   local q = ports[i]
   if not q then return acc end
   acc.deep = max(acc.deep or 0, i)
+  local pc = bcache and bcache[i] and bcache[i][sd]
   for _, dv in ipairs(RANGE[q.range or q.slot]) do
     if q.flip then dv = -dv end
     local v, n = q.line + dv, #tmp.log
-    if v >= 5 and v < b.len + 8 then
+    if v >= 5 and v < b.len + 8 and (not pc or pc[v] ~= false) then
       local s = step_over(st, b, tmp, sd, COLUMN[q.slot], v, q.line, q.out)
       local r = s and (q.out and deliver or branch)(st, b, tmp, q.lane, sd, v, q.sideload)
       if r then
         acc[i] = {s, r}
-        local done = connect(st, b, tmp, sd, ports, i + 1, acc)
+        local done = connect(st, b, tmp, sd, ports, i + 1, acc, bcache)
         if done then return done end
       end
       undo(tmp, n)
@@ -511,6 +544,52 @@ local function add_tap(st, b, l, bar, item)
   end
 end
 
+-- Memoize bus-crossing feasibility per (port_index, side, v) across all v0 in a placement call.
+-- Since step_over uses margin columns outside [0, b.w - 1] and branch/deliver use [0, b.w - 1], they are disjoint on an empty probe.
+local function bus_feasible(st, b, sd, port, v, probe, pc)
+  local ok = pc[v]
+  if ok ~= nil then return ok end
+  if port.out then
+    if port.lane.v0 or port.sideload then
+      ok = deliver(st, b, probe, port.lane, sd, v, port.sideload) ~= nil
+    else
+      probe.step = -sd
+      local from = sd == 1 and b.w - 1 or 0
+      ok = false
+      for k = 0, b.k - 1 do
+        local free, u = true, 3 * k + 1
+        for _, o in ipairs(b.lanes[k] or {}) do
+          if not o.v1 or o.v1 >= v - 2 then free = false; break end
+        end
+        if free then
+          for j = v, max(v + 10, b.deep or 0) do
+            if not open(st, b, probe, u, j) then free = false; break end
+          end
+        end
+        if free and across(st, b, probe, from, u + sd, v) then ok = true; break end
+        undo(probe, 0)
+      end
+    end
+  else
+    ok = branch(st, b, probe, port.lane, sd, v) ~= nil
+  end
+  undo(probe, 0)
+  pc[v] = ok
+  return ok
+end
+
+local function port_available(st, b, sd, port, probe, pc)
+  for _, dv in ipairs(RANGE[port.range or port.slot]) do
+    if port.flip then dv = -dv end
+    local v = port.line + dv
+    if v >= 5 and v < b.len + 8 and bus_feasible(st, b, sd, port, v, probe, pc) then
+      if step_over(st, b, probe, sd, COLUMN[port.slot], v, port.line, port.out) then undo(probe, 0); return true end
+      undo(probe, 0)
+    end
+  end
+  return false
+end
+
 -- First place down the bus where the row and all its branches fit. Rows sharing an output lane alternate sides.
 local function place_row(st, b, r, row)
   local cells = row.take * #r.pattern + (r.tail and 1 or 0)
@@ -518,7 +597,16 @@ local function place_row(st, b, r, row)
   -- room beyond the far end: for a pipe, for the way out of an exported pack, or for packs coming in from the second bus
   local wide = len + (r.fluid and 2 or r.export and 1 or r.key == "lab" and st.cfg.campus and B.FEED + 3 or 0)
   local sides = row.want and {row.want} or b.flip and {1, -1} or {-1, 1}
-  for v0 = 6, b.len - B.ROW_H - 2 do
+  local first = 6
+  for _, slot in ipairs{"A", "B", "C", "D"} do
+    if r.belts[slot] then
+      local l = row.inp[slot]
+      if not l.v0 then return nil end
+      first = max(first, max(l.v0, l.joined or 0) + 2 - B.SLOT_Q[slot] - (slot == "D" and 5 or 0))
+    end
+  end
+  local probe, bcache = new_tmp(), {}
+  for v0 = first, b.len - B.ROW_H - 2 do
     for _, sd in ipairs(sides) do
       local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, v0, 0, sd == -1)
       if rect_ok(st, F, 0, 0, wide, B.ROW_H) then
@@ -528,8 +616,21 @@ local function place_row(st, b, r, row)
         end
         if r.fluid and r.product then ports[#ports + 1] = {slot = "A", lane = row.out, line = v0, out = true, sideload = r.flank}
         elseif r.product and not r.export then ports[#ports + 1] = {slot = "C", lane = row.out, line = v0 + 7, out = true} end
-        local try = {}
-        local acc = connect(st, b, tmp, sd, ports, 1, try)
+        for pi = 1, #ports do
+          local bc = bcache[pi]
+          if not bc then bc = {[-1] = {}, [1] = {}}; bcache[pi] = bc end
+        end
+        local try, acc, fail_idx = {}, nil, nil
+        if #ports > 1 then
+          for pi = #ports, 2, -1 do
+            if not port_available(st, b, sd, ports[pi], probe, bcache[pi][sd]) then fail_idx = pi; break end
+          end
+        end
+        if fail_idx then
+          try.deep = fail_idx
+        else
+          acc = connect(st, b, tmp, sd, ports, 1, try, bcache)
+        end
         if not acc then
           local w = ports[try.deep]
           local k = (w.out and "out:" or "in:") .. w.lane.item
@@ -560,20 +661,31 @@ end
 
 -- A block of its own shape beside the bus. `flip`: on the right it is turned upside down, which keeps fluid ports on the same hand.
 local function place_shape(st, b, row, w, h, flip, ports_of)
+  local probe, bcache = new_tmp(), {}
   for v0 = 6, b.len - h - 2 do
     for _, sd in ipairs(row.want and {row.want} or {-1, 1}) do
       local turn = flip and sd == 1
       local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, turn and v0 + h or v0, 0, sd == -1, turn)
       if rect_ok(st, F, 0, 0, w + 3, h) then
-        local tmp = new_tmp()
-        local acc = connect(st, b, tmp, sd, ports_of(function(q) return turn and v0 + h - 1 - q or v0 + q end, turn), 1, {})
-        if acc then
-          local cuts = commit(st, b, tmp)
-          b.deep = max(b.deep or 0, v0 + h + 5)
-          adopt(b, tmp)
-          local x, y, rw, rh = F:rect(0, 0, w, h)
-          E.claim_rect(st, x, y, rw, rh)
-          return {F = F, runs = flatten(acc), cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+        local ports = ports_of(function(q) return turn and v0 + h - 1 - q or v0 + q end, turn)
+        for pi = 1, #ports do
+          if not bcache[pi] then bcache[pi] = {[-1] = {}, [1] = {}} end
+        end
+        local ok_all = true
+        for pi = #ports, 1, -1 do
+          if not port_available(st, b, sd, ports[pi], probe, bcache[pi][sd]) then ok_all = false; break end
+        end
+        if ok_all then
+          local tmp = new_tmp()
+          local acc = connect(st, b, tmp, sd, ports, 1, {}, bcache)
+          if acc then
+            local cuts = commit(st, b, tmp)
+            b.deep = max(b.deep or 0, v0 + h + 5)
+            adopt(b, tmp)
+            local x, y, rw, rh = F:rect(0, 0, w, h)
+            E.claim_rect(st, x, y, rw, rh)
+            return {F = F, runs = flatten(acc), cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+          end
         end
       end
     end
@@ -603,6 +715,7 @@ end
 
 local function place_oil(st, b, row)
   local len = B.oil_len(row.nr)
+  local probe, bcache = new_tmp(), {}
   for v0 = 6, b.len - B.OIL_H - 2 do
     for _, sd in ipairs(row.want and {row.want} or {-1, 1}) do
       -- mirrored vertically on the right, so the sulfur plant's water port always faces away from the bus
@@ -610,19 +723,26 @@ local function place_oil(st, b, row)
       local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, flip and v0 + B.OIL_H or v0, 0, sd == -1, flip)
       local function line(q) return flip and v0 + B.OIL_H - 1 - q or v0 + q end
       if rect_ok(st, F, 0, 0, len, B.OIL_H) then
-        local tmp = new_tmp()
         -- three belts leave the block side by side: plastic, coal, sulfur
         local ports = {{slot = "C", lane = row.out, line = line(11), out = true, flip = flip, sideload = row.side % 2 == 0}, {slot = "D", lane = row.inp.coal, line = line(12), flip = flip, range = "SELF"}}
         if row.sulfur then ports[3] = {slot = "D", lane = row.sulfur, line = line(13), out = true, flip = flip} end
-        local acc = connect(st, b, tmp, sd, ports, 1, {})
-        if acc then
-          local cuts = commit(st, b, tmp)
-          b.deep = max(b.deep or 0, v0 + B.OIL_H + 5)
-          adopt(b, tmp)
-          local o = B.oil(F, row.nr, row.np)
-          local x, y, w, h = F:rect(0, 0, len - 3, B.OIL_H)
-          E.claim_rect(st, x, y, w, h)
-          return {F = F, o = o, runs = {plastic = flatten{acc[1]}, coal = flatten{acc[2]}, sulfur = acc[3] and flatten{acc[3]}}, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+        for pi = 1, #ports do if not bcache[pi] then bcache[pi] = {[-1] = {}, [1] = {}} end end
+        local ok_all = true
+        for pi = #ports, 1, -1 do
+          if not port_available(st, b, sd, ports[pi], probe, bcache[pi][sd]) then ok_all = false; break end
+        end
+        if ok_all then
+          local tmp = new_tmp()
+          local acc = connect(st, b, tmp, sd, ports, 1, {}, bcache)
+          if acc then
+            local cuts = commit(st, b, tmp)
+            b.deep = max(b.deep or 0, v0 + B.OIL_H + 5)
+            adopt(b, tmp)
+            local o = B.oil(F, row.nr, row.np)
+            local x, y, w, h = F:rect(0, 0, len - 3, B.OIL_H)
+            E.claim_rect(st, x, y, w, h)
+            return {F = F, o = o, runs = {plastic = flatten{acc[1]}, coal = flatten{acc[2]}, sulfur = acc[3] and flatten{acc[3]}}, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+          end
         end
       end
     end
@@ -651,65 +771,143 @@ local find_strip
 function find_strip(st, ore, n, tx, ty, tag, reach)
   local best
   reach = reach or 230
-  for _, rot in ipairs{0, 1, 2, 3} do
-    for c = -reach, reach, 1 do
-      local wx, wy, ww, wh
-      do
-        local G = frame(nil, 0, 0, rot)
-        local a = (rot == 0 and st.hub.x or rot == 2 and -st.hub.x or rot == 1 and st.hub.y or -st.hub.y) + c
-        local bb = (rot == 0 and st.hub.y or rot == 2 and -st.hub.y or rot == 1 and -st.hub.x or st.hub.x)
-        wx, wy, ww, wh = G:rect(a - 3, bb - reach, 7, 2 * reach)
-        local x2, y2 = min(wx + ww, T.R - 1), min(wy + wh, T.R - 1)
-        wx, wy = max(wx, -T.R + 1), max(wy, -T.R + 1); ww, wh = x2 - wx, y2 - wy
-      end
-      if ww > 0 and wh > 0 and T.ore(ore, wx, wy, ww, wh) >= 60 then for phase = 0, 6 do
-      -- local b runs along the flow; modules at 7m + phase
-      local F0 = frame(nil, 0, 0, rot)
-      local run, count, gap = {}, 0, 0
-      local cx, cy = st.hub.x, st.hub.y
-      local a0 = (rot == 0 and cx or rot == 2 and -cx or rot == 1 and cy or -cy) + c
-      local b0 = (rot == 0 and cy or rot == 2 and -cy or rot == 1 and -cx or cx)
-      local m0, m1 = floor((b0 - reach) / 7), floor((b0 + reach) / 7)
-      local function close()
-        if count >= min(n, 6) then
-          local last = run[#run]
-          local ex, ey = F0:tile(a0, 7 * last.m + phase + 7)
-          if not st.occ[k2(ex, ey)] and T.clear(ex, ey, 1, 1) then
-            local way = nil
-            local short = max(0, n - count)
-            local v = abs(ex - tx) + abs(ey - ty) + short * 30 + #run * 3
-            if not best or v < best.v then way = corridor(st, ex, ey, rot == 0 and 3 or rot == 1 and 4 or rot == 2 and 1 or 2); if way then best = {v = v, rot = rot, a = a0, phase = phase, run = run, count = count, exit = {ex, ey}, gate = way} end end
-          end
-        end
-        run, count, gap = {}, 0, 0
-      end
-      for m = m0, m1 do
-        local x, y, w, h = F0:rect(a0 - 3, 7 * m + phase, 7, 7)
-        local keep, k = {}, 0
-        if T.ore(ore, x, y, w, h) >= 20 and T.clear(x, y, w, h) and E.rect_free(st, x, y, w, h) then
-          for q, d in ipairs(B.STRIP) do
-            local dx, dy = F0:rect(a0 + d[1], 7 * m + phase + d[2], 3, 3)
-            if drill_ok(ore, dx, dy, st.cfg.min_ore or 5000) then keep[q] = true; k = k + 1 end
-          end
-        end
-        if k >= 2 then
-          run[#run + 1] = {m = m, keep = keep, n = k}; count = count + k; gap = 0
-          -- a full strip slides on towards the exit side: drop drills from the far end
-          while count - run[1].n >= n do count = count - run[1].n; table.remove(run, 1) end
-          if count >= n then
-            local keep_run, keep_count = {}, count
-            for i, r in ipairs(run) do keep_run[i] = r end
-            local last = run[#run]
-            local ex, ey = F0:tile(a0, 7 * last.m + phase + 7)
-            if not st.occ[k2(ex, ey)] and T.clear(ex, ey, 1, 1) then
-              local v = abs(ex - tx) + abs(ey - ty) + #run * 3
-              if not best or v < best.v then local way = corridor(st, ex, ey, rot == 0 and 3 or rot == 1 and 4 or rot == 2 and 1 or 2); if way then best = {v = v, rot = rot, a = a0, phase = phase, run = keep_run, count = keep_count, exit = {ex, ey}, gate = way} end end
+  local cx, cy, min_ore = st.hub.x, st.hub.y, st.cfg.min_ore or 5000
+  local blk_g, any_g, ore_gs, amt_gs, TR, TW = T.grids()
+  local ore_g, amt_g = ore_gs[ore], amt_gs[ore]
+  local lim_lo, lim_hi = -TR + 1, TR - 1
+  local occ = st.occ
+  local strip_defs = B.STRIP
+  local n_strip = #strip_defs
+  local min_n6 = min(n, 6)
+
+  local function gsum(g, x, y, w, h)
+    local x0, y0 = x + TR, y + TR
+    local x1, y1 = x0 + w, y0 + h
+    if x0 < 0 or y0 < 0 or x1 >= TW or y1 >= TW then return nil end
+    local a, b = g[y0], g[y1]
+    return b[x1] - a[x1] - b[x0] + a[x0]
+  end
+  local function drill_fast(dx, dy)
+    local x0, y0 = dx - 1 + TR, dy - 1 + TR
+    local x1, y1 = x0 + 5, y0 + 5
+    if x0 < 0 or y0 < 0 or x1 >= TW or y1 >= TW then return false end
+    local oa, ob = ore_g[y0], ore_g[y1]
+    local cnt = ob[x1] - oa[x1] - ob[x0] + oa[x0]
+    if cnt < 12 then return false end
+    local aa, ab = any_g[y0], any_g[y1]
+    if ab[x1] - aa[x1] - ab[x0] + aa[x0] ~= cnt then return false end
+    local ma, mb = amt_g[y0], amt_g[y1]
+    if mb[x1] - ma[x1] - mb[x0] + ma[x0] < min_ore then return false end
+    local bx0, by0 = dx + TR, dy + TR
+    local bx1, by1 = bx0 + 3, by0 + 3
+    local ba, bb = blk_g[by0], blk_g[by1]
+    return bb[bx1] - ba[bx1] - bb[bx0] + ba[bx0] == 0
+  end
+  local function rect_free7(x, y)
+    for a = x, x + 6 do
+      local a4 = a * 4096
+      for b = y, y + 6 do if occ[a4 + b] then return false end end
+    end
+    return true
+  end
+
+  for rot = 0, 3 do
+    local F0 = frame(nil, 0, 0, rot)
+    local b0 = rot == 0 and cy or rot == 2 and -cy or rot == 1 and -cx or cx
+    local base_a = rot == 0 and cx or rot == 2 and -cx or rot == 1 and cy or -cy
+    local m0, m1 = floor((b0 - reach) / 7), floor((b0 + reach) / 7)
+    local dir = rot == 0 and 3 or rot == 1 and 4 or rot == 2 and 1 or 2
+    -- Precompute drill local offsets for this rotation to avoid F0:rect calls inside inner loops
+    local dd_x, dd_y = {}, {}
+    for q = 1, n_strip do
+      local d = strip_defs[q]
+      if rot == 0 then dd_x[q], dd_y[q] = d[1], d[2]
+      elseif rot == 1 then dd_x[q], dd_y[q] = -d[2] - 3, d[1]
+      elseif rot == 2 then dd_x[q], dd_y[q] = -d[1] - 3, -d[2] - 3
+      else dd_x[q], dd_y[q] = d[2], -d[1] - 3 end
+    end
+    for c = -reach, reach do
+      local a0 = base_a + c
+      local wx, wy, ww, wh = F0:rect(a0 - 3, b0 - reach, 7, 2 * reach)
+      local x2, y2 = min(wx + ww, lim_hi), min(wy + wh, lim_hi)
+      wx, wy = max(wx, lim_lo), max(wy, lim_lo); ww, wh = x2 - wx, y2 - wy
+      if ww > 0 and wh > 0 and (gsum(ore_g, wx, wy, ww, wh) or 0) >= 60 then
+        -- Precompute 7x7 module validity once per integer b across [7*m0, 7*m1 + 6] by skipping empty 35-tile chunks.
+        local b_lo, b_hi = 7 * m0, 7 * m1 + 6
+        local mod_keep, mod_k = {}, {}
+        local b = b_lo
+        while b <= b_hi do
+          -- Coarse 35-tile window check (covers b .. b + 28 inclusive with 7-tile module height)
+          local span = min(35, b_hi - b + 7)
+          local cx0, cy0, cw, ch
+          if rot == 0 then cx0, cy0, cw, ch = a0 - 3, b, 7, span
+          elseif rot == 1 then cx0, cy0, cw, ch = -b - span, a0 - 3, span, 7
+          elseif rot == 2 then cx0, cy0, cw, ch = -a0 - 4, -b - span, 7, span
+          else cx0, cy0, cw, ch = b, -a0 - 4, span, 7 end
+          local sx1, sy1 = max(cx0, lim_lo), max(cy0, lim_lo)
+          local sx2, sy2 = min(cx0 + cw, lim_hi), min(cy0 + ch, lim_hi)
+          if sx2 > sx1 and sy2 > sy1 and (gsum(ore_g, sx1, sy1, sx2 - sx1, sy2 - sy1) or 0) >= 20 then
+            local bend = min(b_hi, b + 27)
+            for bb = b, bend do
+              local x, y
+              if rot == 0 then x, y = a0 - 3, bb
+              elseif rot == 1 then x, y = -bb - 7, a0 - 3
+              elseif rot == 2 then x, y = -a0 - 4, -bb - 7
+              else x, y = bb, -a0 - 4 end
+              if (gsum(ore_g, x, y, 7, 7) or 0) >= 20 and gsum(blk_g, x, y, 7, 7) == 0 and rect_free7(x, y) then
+                local keep, k = {}, 0
+                for q = 1, n_strip do
+                  local dx, dy
+                  if rot == 0 then dx, dy = a0 + dd_x[q], bb + dd_y[q]
+                  elseif rot == 1 then dx, dy = -bb + dd_x[q], a0 + dd_y[q]
+                  elseif rot == 2 then dx, dy = -a0 + dd_x[q], -bb + dd_y[q]
+                  else dx, dy = bb + dd_x[q], -a0 + dd_y[q] end
+                  if drill_fast(dx, dy) then keep[q] = true; k = k + 1 end
+                end
+                if k >= 2 then mod_keep[bb], mod_k[bb] = keep, k end
+              end
             end
           end
-        elseif #run > 0 then close() end
+          b = b + 28
+        end
+        if next(mod_k) then
+          for phase = 0, 6 do
+            local run, count = {}, 0
+            local function close()
+              if count >= min_n6 then
+                local last = run[#run]
+                local ex, ey = F0:tile(a0, 7 * last.m + phase + 7)
+                if not occ[ex * 4096 + ey] and gsum(blk_g, ex, ey, 1, 1) == 0 then
+                  local short = max(0, n - count)
+                  local v = abs(ex - tx) + abs(ey - ty) + short * 30 + #run * 3
+                  if not best or v < best.v then local way = corridor(st, ex, ey, dir); if way then best = {v = v, rot = rot, a = a0, phase = phase, run = run, count = count, exit = {ex, ey}, gate = way} end end
+                end
+              end
+              run, count = {}, 0
+            end
+            for m = m0, m1 do
+              local bb = 7 * m + phase
+              local k = mod_k[bb]
+              if k then
+                run[#run + 1] = {m = m, keep = mod_keep[bb], n = k}; count = count + k
+                while count - run[1].n >= n do count = count - run[1].n; table.remove(run, 1) end
+                if count >= n then
+                  local keep_run, keep_count = {}, count
+                  for i = 1, #run do keep_run[i] = run[i] end
+                  local last = run[#run]
+                  local ex, ey = F0:tile(a0, 7 * last.m + phase + 7)
+                  if not occ[ex * 4096 + ey] and gsum(blk_g, ex, ey, 1, 1) == 0 then
+                    local v = abs(ex - tx) + abs(ey - ty) + #run * 3
+                    if not best or v < best.v then local way = corridor(st, ex, ey, dir); if way then best = {v = v, rot = rot, a = a0, phase = phase, run = keep_run, count = keep_count, exit = {ex, ey}, gate = way} end end
+                  end
+                end
+              elseif #run > 0 then close() end
+            end
+            close()
+          end
+        end
       end
-      close()
-    end end end
+    end
   end
   if not best then return reach == 230 and find_strip(st, ore, n, tx, ty, tag, T.R + 200) or nil end
   local F = frame(nil, 0, 0, best.rot)
@@ -1485,6 +1683,8 @@ local function attempt(st, site, P)
   local d = {rows = {}, oils = {}, taps = {}, lines = {}, demand = dem, pre = P.pre}
   local b = {F = frame(nil, site.x, site.y, site.rot), rot = site.rot, k = P.lanes, w = 3 * P.lanes, len = site.len or P.spine, lanes = {}, pre = P.pre}
   b.axis = (site.rot % 2 == 0) and "x" or "y"
+  b.axis_off = (site.rot % 2 == 0) and 0 or 1
+  R.norm_ug(st.ugb)
   b.head = heading(site.rot)
   local kx, ky, kw, kh = b.F:rect(-8, -24, b.w + 16, 30)
   b.keepout = {kx, ky, kw, kh}

@@ -44,13 +44,45 @@ local FLUID = {pipe = true, ["pipe-to-ground"] = true, pumpjack = true, ["oil-re
   ["steam-engine"] = true, ["offshore-pump"] = true, pump = true, foundry = true, biochamber = true, ["storage-tank"] = true}
 -- `pass`: a tag that does not count, e.g. ground reserved for a mine that comes later.
 function E.free(st, ents, pass)
-  for _, e in pairs(ents) do if each_tile(e, function(k) return st.occ[k] and st.occ[k] ~= pass end) then return false end end
+  local occ = st.occ
+  for _, e in pairs(ents) do
+    local w, h = size(e.n, e.d)
+    local x0, y0 = floor(e.x - w / 2 + 0.01), floor(e.y - h / 2 + 0.01)
+    for x = x0, x0 + w - 1 do
+      local x4 = x * 4096
+      for y = y0, y0 + h - 1 do
+        local o = occ[x4 + y]
+        if o and o ~= pass then return false end
+      end
+    end
+  end
   return true
 end
 function E.claim(st, ents)
+  local occ, fl, tag, j = st.occ, st.fl, st.tag or true, st.journal
   for _, e in pairs(ents) do
     local fluid = FLUID[e.n]
-    each_tile(e, function(k) E.set(st, "occ", k, st.tag or true); if fluid then E.set(st, "fl", k, true) end end)
+    local w, h = size(e.n, e.d)
+    local x0, y0 = floor(e.x - w / 2 + 0.01), floor(e.y - h / 2 + 0.01)
+    if j then
+      for x = x0, x0 + w - 1 do
+        local x4 = x * 4096
+        for y = y0, y0 + h - 1 do
+          local k = x4 + y
+          j[#j + 1] = {"occ", k, occ[k]}; occ[k] = tag
+          if fluid then j[#j + 1] = {"fl", k, fl[k]}; fl[k] = true end
+        end
+      end
+    else
+      for x = x0, x0 + w - 1 do
+        local x4 = x * 4096
+        for y = y0, y0 + h - 1 do
+          local k = x4 + y
+          occ[k] = tag
+          if fluid then fl[k] = true end
+        end
+      end
+    end
   end
 end
 function E.rect_free(st, x, y, w, h)
@@ -446,6 +478,8 @@ function E.upgrade(st, kind, list, to, tag)
   end
   flush()
 end
+-- control.lua keeps a short list of the queue until this is called, or a piece is finished or added. Whoever changes the order says so.
+function E.reorder(st) st._qord = (st._qord or 0) + 1 end
 function E.modules(st, kind, list, item, tag)
   local part, n = {}, 0
   local function flush() if #part > 0 then E.add(st, {kind = kind, ents = {}, mods = part, item = item, extra = {[item] = n}, tag = tag}); part, n = {}, 0 end end
@@ -502,6 +536,7 @@ end
 function E.ghost(s, e, force)
   local g = s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = force or E.force(), type = e.io}
   if g and e.filter then E.filter(g, e) end
+  if g then e.g = g end
   return g
 end
 function E.place(st, u)
@@ -515,9 +550,10 @@ function E.place(st, u)
     return
   end
   if u.swap then
+    local force = E.force()
     for _, e in pairs(u.ents) do
       local x = s.find_entity(e.was, {e.x, e.y})
-      if x then x.order_upgrade{target = e.n, force = E.force()} end
+      if x then e.old = x; x.order_upgrade{target = e.n, force = force} end
     end
     u.placed = game.tick; st.active[#st.active + 1] = u.id
     return
@@ -547,7 +583,29 @@ end
 -- Empty stacks in the storage chests: robots with nowhere to put their load hover with it for ever.
 function E.room()
   local free, n = 0, 0
-  for _, c in pairs(E.surface().find_entities_filtered{name = "storage-chest", force = "player"}) do n = n + 1; free = free + c.get_inventory(defines.inventory.chest).count_empty_stacks() end
+  local st = storage.F
+  local on_home = st and (not storage.world or storage.world == "nauvis")
+  local list
+  if on_home then
+    list = st._storages
+    if not list then
+      list, st._storages_id = {}, {}
+      for _, c in pairs(E.surface().find_entities_filtered{name = "storage-chest", force = "player"}) do
+        list[#list + 1] = c
+        st._storages_id[c.unit_number] = true
+      end
+      st._storages = list
+    end
+    local CHEST = defines.inventory.chest
+    for i = #list, 1, -1 do
+      local c = list[i]
+      if c.valid then n = n + 1; free = free + c.get_inventory(CHEST).count_empty_stacks()
+      else table.remove(list, i) end
+    end
+    return free, n
+  end
+  local CHEST = defines.inventory.chest
+  for _, c in pairs(E.surface().find_entities_filtered{name = "storage-chest", force = "player"}) do n = n + 1; free = free + c.get_inventory(CHEST).count_empty_stacks() end
   return free, n
 end
 -- Slow robots carry off one or two items a trip, and the start has a single storage chest. Whatever still lies in a cell when it goes
@@ -574,82 +632,231 @@ local function take_down(stand, age, drain, urgent)
   end
   for _, x in ipairs(stand) do if left == 0 and not x.to_be_deconstructed() then x.order_deconstruction(f) end end
 end
--- Notes down what makes power as it is built (see `generation`).
-function E.stands(st, x) local l = st.powers and st.powers[x.name]; if l then l[#l + 1] = x end end
+-- Notes down what makes power, storage and labs as they are built (see `generation`, `E.room`, `study`).
+function E.stands(st, x)
+  local name = x.name
+  local l = st.powers and st.powers[name]
+  if l then l[#l + 1] = x end
+  if name == "storage-chest" and st._storages then
+    local uid = x.unit_number
+    if not st._storages_id[uid] then st._storages_id[uid] = true; st._storages[#st._storages + 1] = x end
+  elseif name == "lab" and st._labs then
+    local uid = x.unit_number
+    if not st._labs_id[uid] then st._labs_id[uid] = true; st._labs[#st._labs + 1] = x end
+  end
+end
 function E.track(st, finish)
-  local s = E.surface()
+  local s, tick, force, plan_every = E.surface(), game.tick, E.force(), st.cfg.plan_every
+  local sidx = s.index
+  local reg = storage._reg
+  if not reg then reg = {}; storage._reg = reg end
+  local gpos = storage._gpos
+  if not gpos then gpos = {}; storage._gpos = gpos end
   local keep = {}
   -- `lost`: of pieces that have been open for two minutes
-  st.ghosted, st.lost = {}, {}
+  local ghosted, lost = {}, {}
+  st.ghosted, st.lost = ghosted, lost
   -- the engineer notes down what it has built; the ground is only searched now and then
   st.look = (st.look or 0) + 1
   local blind = st.hand and not st.robots_up and st.look % 20 ~= 0
-  for _, id in ipairs(st.active) do
-    local u = st.units[id]
-    local open, late = 0, game.tick - u.placed > 7200
-    local function lacks(n, q) st.ghosted[n] = (st.ghosted[n] or 0) + q; if late then st.lost[n] = (st.lost[n] or 0) + q end end
+  local robots_out, hand_robots = st.robots_out, st.hand and st.robots_up
+  local units = st.units
+  for ai = 1, #st.active do
+    local id = st.active[ai]
+    local u = units[id]
+    local age = tick - u.placed
+    local open, late = 0, age > 7200
     if u.remove then
       local stand = {}
       for _, e in pairs(u.remove) do
         local x = s.find_entity(e.n, {e.x, e.y})
         if x then open = open + 1; stand[#stand + 1] = x end
       end
-      if u.drain then take_down(stand, game.tick - u.placed, u.drain, u.urgent and game.tick - u.urgent > u.drain) end
+      if u.drain then take_down(stand, age, u.drain, u.urgent and tick - u.urgent > u.drain) end
     end
-    for _, e in pairs(u.ents) do
-      if not (e.e and e.e.valid) then
-        e.e = not blind and s.find_entity(e.n, {e.x, e.y}) or nil
-        if e.e then E.stands(st, e.e) else
-          open = open + 1
-          lacks(e.n, 1)
-          if blind then goto next end
-          local old = u.swap and s.find_entity(e.was, {e.x, e.y})
-          if old then
-            if (game.tick - u.placed) % 1800 < st.cfg.plan_every and not old.to_be_upgraded() then old.order_upgrade{target = e.n, force = E.force()} end
-            goto next
-          end
-          -- a blueprint placed before its roboport had power can stay unnoticed: put it down again
-          -- (only while robots are free: a slow one is on its way for minutes, and would carry its load back)
-          -- (a robot needs four thousand ticks to the second bus. Every 3,600 the plan was taken away from under all of them: a hundred and eighty placed twelve
-          -- pieces in the time that ought to have been enough for hundreds, the rest carried their belts home again)
-          if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 and not st.robots_out then
-            for _, g in pairs(s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6}) do
-              if not st.hand or not st.robots_up or g.is_registered_for_construction() then g.destroy() end
+    local recheck_3600 = age % 3600 < plan_every and age > 3500 and not robots_out
+    local recheck_1200 = age % 1200 < plan_every and age > 600
+    local recheck_1800 = age % 1800 < plan_every
+    local is_swap = u.swap
+    local ents = u.ents
+    if u._tracked and not is_swap and not blind and not recheck_3600 and not recheck_1200 then
+      open = open + u._gopen
+      for en, cnt in pairs(u._gbom) do
+        ghosted[en] = (ghosted[en] or 0) + cnt
+        if late then lost[en] = (lost[en] or 0) + cnt end
+      end
+    else
+      local can_track = not is_swap and not blind and #ents > 0
+      local gbom, gopen
+      for ei = 1, #ents do
+        local e = ents[ei]
+        if not (e.e and e.e.valid) then
+          if blind then
+            open = open + 1
+            local en = e.n
+            ghosted[en] = (ghosted[en] or 0) + 1
+            if late then lost[en] = (lost[en] or 0) + 1 end
+          elseif is_swap then
+            local old = e.old
+            if old and old.valid then
+              open = open + 1
+              local en = e.n
+              ghosted[en] = (ghosted[en] or 0) + 1
+              if late then lost[en] = (lost[en] or 0) + 1 end
+              if recheck_1800 and not old.to_be_upgraded() then old.order_upgrade{target = en, force = force} end
+            else
+              e.old = nil
+              local x = s.find_entity(e.n, {e.x, e.y})
+              if x then e.e = x; E.stands(st, x) else
+                open = open + 1
+                local en = e.n
+                ghosted[en] = (ghosted[en] or 0) + 1
+                if late then lost[en] = (lost[en] or 0) + 1 end
+                old = s.find_entity(e.was, {e.x, e.y})
+                if old then
+                  e.old = old
+                  if recheck_1800 and not old.to_be_upgraded() then old.order_upgrade{target = en, force = force} end
+                else
+                  if recheck_3600 then
+                    for _, g in pairs(s.find_entities_filtered{ghost_name = en, position = {e.x, e.y}, radius = 0.6}) do
+                      if not hand_robots or g.is_registered_for_construction() then g.destroy() end
+                    end
+                  end
+                  if recheck_1200 and not s.find_entities_filtered{ghost_name = en, position = {e.x, e.y}, radius = 0.6, limit = 1}[1] then E.ghost(s, e) end
+                end
+              end
+            end
+          else
+            local g = e.g
+            if g and g.valid and not recheck_3600 then
+              open = open + 1
+              local en = e.n
+              ghosted[en] = (ghosted[en] or 0) + 1
+              if late then lost[en] = (lost[en] or 0) + 1 end
+              if can_track then
+                gbom = gbom or {}; gbom[en] = (gbom[en] or 0) + 1; gopen = (gopen or 0) + 1
+                if not e._greg then
+                  local rn = script.register_on_object_destroyed(g)
+                  e._greg = rn; reg[rn] = u
+                  local gk = sidx .. ":" .. en .. ":" .. floor(e.x * 2 + 0.5) .. ":" .. floor(e.y * 2 + 0.5)
+                  e._gkey = gk; gpos[gk] = u
+                end
+              end
+            else
+              if e._greg then reg[e._greg] = nil; e._greg = nil end
+              local x = s.find_entity(e.n, {e.x, e.y})
+              if x then
+                e.e, e.g = x, nil; E.stands(st, x)
+                if can_track and not e._ereg then
+                  local rn = script.register_on_object_destroyed(x)
+                  e._ereg = rn; reg[rn] = u
+                  local gk = sidx .. ":" .. e.n .. ":" .. floor(e.x * 2 + 0.5) .. ":" .. floor(e.y * 2 + 0.5)
+                  e._gkey = gk; gpos[gk] = u
+                end
+              else
+                open = open + 1
+                local en = e.n
+                ghosted[en] = (ghosted[en] or 0) + 1
+                if late then lost[en] = (lost[en] or 0) + 1 end
+                if recheck_3600 then
+                  e.g = nil
+                  for _, gg in pairs(s.find_entities_filtered{ghost_name = en, position = {e.x, e.y}, radius = 0.6}) do
+                    if not hand_robots or gg.is_registered_for_construction() then gg.destroy() else e.g = gg end
+                  end
+                end
+                if recheck_1200 then
+                  if not (e.g and e.g.valid) then
+                    local gg = s.find_entities_filtered{ghost_name = en, position = {e.x, e.y}, radius = 0.6, limit = 1}[1]
+                    if gg then e.g = gg else e.g = E.ghost(s, e) or false end
+                  end
+                elseif e.g == nil and not e.over then
+                  e.g = s.find_entities_filtered{ghost_name = en, position = {e.x, e.y}, radius = 0.6, limit = 1}[1] or false
+                elseif g then
+                  e.g = false
+                end
+                local gg = e.g
+                if can_track and gg and gg.valid then
+                  gbom = gbom or {}; gbom[en] = (gbom[en] or 0) + 1; gopen = (gopen or 0) + 1
+                  local rn = script.register_on_object_destroyed(gg)
+                  e._greg = rn; reg[rn] = u
+                  local gk = sidx .. ":" .. en .. ":" .. floor(e.x * 2 + 0.5) .. ":" .. floor(e.y * 2 + 0.5)
+                  e._gkey = gk; gpos[gk] = u
+                else
+                  can_track = false
+                end
+              end
             end
           end
-          if (game.tick - u.placed) % 1200 < st.cfg.plan_every and game.tick > u.placed + 600
-            and not s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.6, limit = 1}[1] then
-            E.ghost(s, e)
-          end
+        elseif can_track and not e._ereg then
+          local rn = script.register_on_object_destroyed(e.e)
+          e._ereg = rn; reg[rn] = u
+          local gk = sidx .. ":" .. e.n .. ":" .. floor(e.x * 2 + 0.5) .. ":" .. floor(e.y * 2 + 0.5)
+          e._gkey = gk; gpos[gk] = u
         end
       end
-      ::next::
+      if can_track then
+        u._tracked, u._gbom, u._gopen = true, gbom or {}, gopen or 0
+      else
+        u._tracked = nil
+      end
     end
-    for _, t in pairs(u.tiles or {}) do if s.get_tile(t[1], t[2]).collides_with("water_tile") then
+    if u.tiles then for _, t in pairs(u.tiles) do if s.get_tile(t[1], t[2]).collides_with("water_tile") then
       open = open + 1
-      if (game.tick - u.placed) % 3600 < st.cfg.plan_every and game.tick > u.placed + 3500 then s.create_entity{name = "tile-ghost", inner_name = u.tile, position = {t[1] + 0.5, t[2] + 0.5}, force = E.force()} end
-    end end
+      if age % 3600 < plan_every and age > 3500 then s.create_entity{name = "tile-ghost", inner_name = u.tile, position = {t[1] + 0.5, t[2] + 0.5}, force = force} end
+    end end end
     -- (the engineer still has them, or they are lost and must be made again)
     -- (`free`: parts for pieces that count them already)
-    for _, l in ipairs(u.loads or {}) do if l.q > 0 then open = open + 1; if not l.free then lacks(l.n, l.q) end end end
-    for _, l in ipairs(u.takes or {}) do if l.q > 0 then open = open + 1 end end
-    for _, e in ipairs(u.fold or {}) do if s.find_entity(e.n, {e.x, e.y}) then open = open + 1 end end
+    if u.loads then for _, l in ipairs(u.loads) do if l.q > 0 then
+      open = open + 1
+      if not l.free then ghosted[l.n] = (ghosted[l.n] or 0) + l.q; if late then lost[l.n] = (lost[l.n] or 0) + l.q end end
+    end end end
+    if u.takes then for _, l in ipairs(u.takes) do if l.q > 0 then open = open + 1 end end end
+    if u.fold then for _, e in ipairs(u.fold) do if s.find_entity(e.n, {e.x, e.y}) then open = open + 1 end end end
     if u.mods then
       for _, q in ipairs(u.mods) do
-        local m = s.find_entity(q.n, {q.x, q.y})
-        local lack = m and q.slots - m.get_module_inventory().get_item_count(u.item) or 0
-        if lack > 0 then open = open + 1; lacks(u.item, lack) end
+        if not q.done then
+          local m = q.m
+          if not (m and m.valid) then m = s.find_entity(q.n, {q.x, q.y}); q.m = m end
+          local lack = m and q.slots - m.get_module_inventory().get_item_count(u.item) or 0
+          if lack > 0 then open = open + 1; ghosted[u.item] = (ghosted[u.item] or 0) + lack; if late then lost[u.item] = (lost[u.item] or 0) + lack end
+          elseif m then q.done = true end
+        end
       end
-      if open > 0 and (game.tick - u.placed) % 1800 < st.cfg.plan_every then request_modules(s, u) end
+      if open > 0 and recheck_1800 then request_modules(s, u) end
     end
     if open == 0 then
-      u.done = game.tick
+      u.done = tick
+      st._done_v = (st._done_v or 0) + 1
+      u._tracked, u._gbom, u._gopen = nil, nil, nil
+      for ei = 1, #ents do
+        local e = ents[ei]
+        if e._greg then reg[e._greg] = nil; e._greg = nil end
+        if e._ereg then reg[e._ereg] = nil; e._ereg = nil end
+        if e._gkey then if gpos[e._gkey] == u then gpos[e._gkey] = nil end; e._gkey = nil end
+      end
       st.built[u.kind] = (st.built[u.kind] or 0) + 1
       if u.kind == "port" then st.posts[u.key].active = true end
+      if st._poles and not u.remove then
+        for _, e in pairs(u.ents) do if WIRE[e.n] then st._poles[#st._poles + 1] = e end end
+      end
       finish(st, u)
     else u.open = open; keep[#keep + 1] = id end
   end
   st.active = keep
+end
+function E.untouch(entity)
+  local gpos = storage._gpos
+  if not gpos or not (entity and entity.valid) then return end
+  local pos = entity.position
+  local gk = entity.surface.index .. ":" .. entity.name .. ":" .. floor(pos.x * 2 + 0.5) .. ":" .. floor(pos.y * 2 + 0.5)
+  local u = gpos[gk]
+  if u then u._tracked = nil end
+end
+function E.destroyed(reg_num)
+  local reg = storage._reg
+  if not reg then return end
+  local u = reg[reg_num]
+  if u then u._tracked = nil; reg[reg_num] = nil end
 end
 -- What is still in line, without the steps that were put off until there is a way to space.
 E.LATER = 1000
@@ -674,10 +881,20 @@ function E.strays(st)
   local a = E.anchor(st)
   if not a then return end
   local main = a.electric_network_id
-  st.dark = {}
-  for _, u in ipairs(st.units) do if u.done and not u.remove then for _, e in pairs(u.ents) do
-    if WIRE[e.n] and e.e and e.e.valid and e.e.electric_network_id ~= main then st.dark[#st.dark + 1] = e.e end
-  end end end
+  local poles = st._poles
+  if not poles then
+    poles = {}
+    for _, u in ipairs(st.units) do if u.done and not u.remove then for _, e in pairs(u.ents) do
+      if WIRE[e.n] then poles[#poles + 1] = e end
+    end end end
+    st._poles = poles
+  end
+  local dark = {}
+  for _, e in ipairs(poles) do
+    local x = e.e
+    if x and x.valid and x.electric_network_id ~= main then dark[#dark + 1] = x end
+  end
+  st.dark = dark
 end
 function E.light(st)
   local s = E.surface()

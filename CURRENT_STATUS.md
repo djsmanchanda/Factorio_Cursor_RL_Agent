@@ -2618,3 +2618,17 @@ Evidence, five maps, one game each from scratch to 1.4 million, against 9fddde76
 against 1,220/1,344/1,397; none on maps 4 and 5 in either. Freighter finished 1,089/1,029/1,221/1,201/1,351 against 1,054/1,040/1,241/1,182/1,254, so later on maps 1, 4 and 5.
 All 15 Forge test files and the fast gate (940) passed. Open: maps 4 and 5 wait for technologies that take white science; rocket launches fall from about six to one in
 50,000 ticks on maps 1 and 3 once the engineer has left. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 15:04 IST — Forge belt factory: the mod computes less, five test games in 14 minutes instead of 22
+- Merged the speed patch of the performance study on Miniship (made for 0bea5510 with later changes; six places clashed with newer rules): faster belt and pipe routing, rows that cannot
+  fit are given up at once, a grid for the engineer's work, building sites followed by event, remembered lists for queue, stock and research. Its launcher settings (fixed cores, another
+  allocator) are left out.
+- The remembered list of the queue was out of date after a piece was finished, moved in line or refitted for a better machine: the engineer made the wrong things by hand. Whoever changes
+  the order now says so (`E.reorder` in [engine.lua](forge/belt/engine.lua)).
+Evidence, against the recorded games of ce602a01, line by line. Final version, maps 2 and 4 from scratch: every log line alike to 957,600 and 1,006,000 ticks. The version one repair
+before it, all five maps to 1.4 million: map 1 alike to the end; maps 3, 4 and 5 alike to 1,281,600, 1,006,000 and 1,006,000 (failed-row notes aside); silo and first platform in the same
+thousand on all maps. Later the games drift apart: landings 1,195/1,283/1,345 against 1,195/1,281/1,342, on map 4 Vulcanus is known 127,000 later, on map 5 the freighter is done 87,000
+sooner. Traced on map 2 to a robot that sets off for the same site a moment sooner, with engineer, mall and sites alike; why is not known. So a single late milestone can move by about
+a hundred thousand ticks without cause. Longest game of a round 846 s against 1,320 s. All 15 Forge test files (planets repeated on Starship after the memory guard had stopped it on
+Miniship) and the fast gate (940) passed.
+Lifecycle: new Forge worlds only.
