@@ -892,7 +892,7 @@ function E.strays(st)
   local dark = {}
   for _, e in ipairs(poles) do
     local x = e.e
-    if x and x.valid and x.electric_network_id ~= main then dark[#dark + 1] = x end
+    if x and x.valid and x.electric_network_id ~= main and not (st.private and st.private[e.x * 4096 + e.y]) then dark[#dark + 1] = x end
   end
   st.dark = dark
 end

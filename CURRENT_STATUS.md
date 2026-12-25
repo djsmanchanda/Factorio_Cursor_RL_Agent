@@ -2644,3 +2644,18 @@ did not show again in the next two rounds that had them. These games were played
 All 16 Forge test files and the fast gate (940) passed.
 Open: on map 2 the home base died after the engineer had left (1,186,000): electric coal drills slow down with the grid, the boilers get less coal, from 88 MW to nothing by 1,249,000.
 Rockets after leaving stay at 0 to 1.6 in 50,000 ticks. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 15:53 IST — Forge belt factory: coal drills on networks of their own, no factory dies after the engineer has left
+- Fault: the electric drills that feed the boilers hung on the grid they feed. On map 2 some 135 MW were wanted of 102, the drills slowed down, the boilers got less coal, and by 1,249,000
+  the grid was dead for good. The engineer had hidden it by feeding boilers by hand.
+- The first boiler of each steam block now drives only the coal drills of that block, over a line of big poles ([coalnet.lua](forge/belt/coalnet.lua)); every other wire is cut. If that
+  boiler goes out they are joined to the grid again. It gives nothing to the rest, and the reckoning of power leaves it out.
+- A steam block whose strip of coal is too short for its five modules gets a second strip, once, before solar fields; boilers put off until later that burn solid fuel wait until the
+  rockets leave some.
+Evidence, five maps, one game each from saves of the version before at 800,000 to 1.5 million. Networks alone: no blackout, map 2 87 to 107 MW from 1.2 million on instead of 0 from 1.3
+million on. With the second strip (this version): no blackout; pieces held for want of power in 4/4/2/10/5% of the reports against 30/45/13/10/5% with networks alone; map 2 gives 59,000 and
+56,000 iron plates in the two 100,000 ticks after the engineer has left. Landed at 1,209/1,219/1,397/1,453/1,486 thousand against 1,188/1,202/1,400/1,389/1,453: all five, four of them
+later, which may be chance or the price of 24 to 35 big poles and the new coal lines. All 16 Forge test files and the fast gate (940) passed; coalnet.lua has no test of its own yet.
+Also tried, on ce602a01: growth beside building at three levels (modules, faster arms, better machines, red belts). Landed by 1.4 million: 2, 0 and 0 of five against 3 without. They want more
+power than there is and take circuits from the rockets. To be repeated on this version.
+Open: rockets after leaving 1.4 to 2.5 in 50,000 ticks. Lifecycle: new Forge worlds only.
