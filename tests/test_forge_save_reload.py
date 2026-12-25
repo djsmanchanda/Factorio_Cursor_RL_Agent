@@ -23,9 +23,9 @@ def reports(d):
     return {r["tick"]: r for r in forge.rows(d) if r["event"] == "report"}
 
 
-def serve(name, cfg, save_at=SAVE_AT, end=END):
+def serve(name, cfg, save_at=SAVE_AT, end=END, *, mod_dir=ROOT / "forge/belt", command="forge"):
     """Build with Forge on a server, save at `save_at`, carry on to `end`. Returns the run directory."""
-    d = forge.stage(name, ROOT / "forge/belt", ROOT / "saves/mod_playground.zip")
+    d = forge.stage(name, mod_dir, ROOT / "saves/mod_playground.zip")
     (d / "saves").mkdir(exist_ok=True)
     (d / "server.json").write_text(json.dumps({"name": name, "description": "", "visibility": {"public": False, "lan": False}, "auto_pause": False,
         "require_user_verification": False, "autosave_interval": 0, "non_blocking_saving": False}))
@@ -36,7 +36,7 @@ def serve(name, cfg, save_at=SAVE_AT, end=END):
         p = subprocess.Popen([str(forge.LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--start-server",
             str(d / "start.zip"), "--server-settings", str(d / "server.json"), "--bind", f"127.0.0.1:{port}"], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, cwd=d, text=True)
         try:
-            p.stdin.write("/forge " + json.dumps({"save_at": save_at, "speed": 1000, **cfg}) + "\n")
+            p.stdin.write(f"/{command} " + json.dumps({"save_at": save_at, "speed": 1000, **cfg}) + "\n")
             p.stdin.flush()
             stop = time.time() + 420   # drawing two buses takes minutes on a busy machine
             while time.time() < stop and p.poll() is None and max(reports(d), default=0) < end:

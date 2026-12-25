@@ -107,7 +107,7 @@ function T.survey(surface)
   end
   grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
   local any = {}
-  for _, name in pairs(ORES) do
+  for _, name in pairs(here == "fulgora" and {"scrap"} or ORES) do
     local cells, rich = {}, {}
     for _, e in pairs(surface.find_entities_filtered{area = area, name = name}) do
       local k = key(floor(e.position.x), floor(e.position.y))

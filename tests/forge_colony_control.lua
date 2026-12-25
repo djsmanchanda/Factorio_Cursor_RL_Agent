@@ -11,9 +11,11 @@ local names = {}
 for k, v in pairs(defines.entity_status) do names[v] = k end
 
 function s_find(col, n, x, y) return game.surfaces[col.world].find_entity(n, {x, y}) end
+local bench
 local function start()
   local f = game.forces.player
-  local cfg = Config.load(script.test_arg)
+  local cfg = Config.load(script.test_arg or storage.arg)
+  if cfg.speed then game.speed = cfg.speed end
   local st = {cfg = cfg, t0 = game.tick, units = {}, queue = {}, active = {}, hand = {}}
   storage.F = st
   -- everything that needs no other planet is known
@@ -57,14 +59,14 @@ local function start()
   col.landed = game.tick
   if cfg.dump then
     local o, ore = {}, {}
-    for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do o[#o + 1] = {e.n, e.x, e.y, e.d or 0, u.kind, u.id, e.recipe or false, e.io or false} end end
+    for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do o[#o + 1] = {e.n, e.x, e.y, e.d or 0, u.kind, u.id, e.recipe or e.process or false, e.io or false} end end
     for _, r in pairs(s.find_entities_filtered{type = "resource", area = {{-384, -384}, {384, 384}}}) do ore[#ore + 1] = {r.name, r.position.x, r.position.y} end
     helpers.write_file("plan.json", helpers.table_to_json{ents = o, ore = ore, base = col.base and {col.base.x, col.base.y}, hub = col.hub})
   end
 end
 script.on_event(defines.events.on_tick, function(e)
   local st = storage.F
-  if not st then start() return end
+  if not st then if script.test_arg or storage.arg then start() end; return end
   local t = e.tick - st.t0
   local col = st.col
   if not col then return end
@@ -80,6 +82,7 @@ script.on_event(defines.events.on_tick, function(e)
     st.sent = st.sent or {}
     for n, q in pairs(col.want) do st.sent[n] = (st.sent[n] or 0) + col.pad.insert{name = n, count = q} end
   end
+  if bench then bench(st, col, t); return end
   if col.silo and col.silo.valid and t % 600 == 0 then
     local n = col.silo.surface.find_logistic_network_by_position(col.base, "player")
     local pack = C.PLANET[col.world].PACK
@@ -157,3 +160,6 @@ end)
 script.on_event(defines.events.on_script_path_request_finished, function(e) local st = storage.F; if st and st.col then Hand.path_done(st.col, e) end end)
 script.on_event(defines.events.on_research_finished, function(e) K.learnt(); if storage.F then storage.F.recipes = nil; if storage.F.col then storage.F.col.recipes = nil end; E.log{event = "researched", name = e.research.name} end end)
 script.on_event(defines.events.on_entity_died, function(e) if storage.F and e.entity.force.name == "player" then if storage.F.col and e.entity.surface.name == storage.F.col.world then C.died(storage.F.col, e.entity) end; E.log{event = "died", n = e.entity.name, x = e.entity.position.x, y = e.entity.position.y, cause = e.cause and e.cause.name} end end)
+
+-- A planet-specific test may keep the landing and supplies and measure a longer journey.
+return function(tick) bench = tick end

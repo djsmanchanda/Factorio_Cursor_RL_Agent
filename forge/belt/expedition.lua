@@ -14,6 +14,7 @@ local C = require("colony")
 local B = require("blocks")
 require("vulcanus")
 require("gleba")
+require("fulgora")
 local X = {}
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 local LIFT, SLOTS = 1e6, 18          -- grams and stacks a rocket takes
@@ -86,7 +87,7 @@ end
 local function hub(st) local s = st.ship; return s and s.p and s.p.valid and s.p.hub or nil end
 local function holds(st, n) local h = hub(st); return h and h.get_inventory(HUB).get_item_count(n) or 0 end
 -- Pre-loading colony kit while the freighter is built or waits on planet discovery, without crowding the hub or starving ship PUs.
-local DISCOVERY = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba"}
+local DISCOVERY = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba", fulgora = "planet-discovery-fulgora"}
 local KIT_CAP = 30
 local pu_memo = {}
 local function pu_cost(n, d)
@@ -689,9 +690,9 @@ local function import(st)
   for i, n in ipairs(X.PACKS) do sec.set_slot(1 + i, {value = {type = "item", name = n, quality = "normal"}, min = 400, import_from = storage.world or "nauvis"}) end
   st.pad_outer = true
 end
-X.PACKS = {"metallurgic-science-pack", "agricultural-science-pack"}
+X.PACKS = {"metallurgic-science-pack", "agricultural-science-pack", "electromagnetic-science-pack"}
 -- What the labs get of them is what the freighter brings: the factory at home is not to blame when it is little.
-X.OUTER = {["metallurgic-science-pack"] = 0.1, ["agricultural-science-pack"] = 0.1}
+X.OUTER = {["metallurgic-science-pack"] = 0.1, ["agricultural-science-pack"] = 0.1, ["electromagnetic-science-pack"] = 0.1}
 -- Kinds that have reached a lab: from then on technologies that take them can be studied.
 local function arrive(st)
   st.outer, st.outer_in = X.OUTER, st.outer_in or {}
@@ -728,7 +729,7 @@ local function orders(st, s, list, from, least, ahead)
 end
 
 ---------------------------------------------------------------- one planet after the other
-local TECH = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba"}
+local TECH = DISCOVERY
 local KIT = 30                       -- stacks of cargo beside what the freighter keeps for itself
 local step = {}
 -- Out of the pod on other ground. A hub does not let go of a character without a player, so the pod comes down empty and the engineer stands where it

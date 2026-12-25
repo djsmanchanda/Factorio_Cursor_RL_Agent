@@ -281,3 +281,8 @@ a round on average against 56,000, 33 journeys to Vulcanus against 28. First pac
 5. The colony done and the engineer called back at 1,841/1,708/1,854 against none/1,848/none; on map 2 they landed on Gleba at 1,835,000. The requests alone loaded slower and gave packs on two
 maps, the buffer chests alone (with the old way of loading) on four, but freed the engineer on one map only. Played without 48e946b8. All 17 Forge test files and the fast gate (940) passed.
 Open: finished rockets are now what is waited for more often; the fleet of logistic robots is at its limit of 200. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-25 21:19 IST — Forge belt factory brings electromagnetic science home from Fulgora
+- [Fulgora](forge/belt/FULGORA.md) chooses a scrap plateau, builds under lightning rods and recycles excess on independent loops. The electrolyte plant gets its inlet pipes last, keeping oil out of the solution line while it turns.
+Evidence: isolated 2.1.28 landings on Miniship with supplied kit and pickup ship. Playground (test-fulgora-85192, saved at 46,800 and reloaded) and rich-1 (fg96-rich8) made their first packs at 182,700/191,640 and delivered 200 to Nauvis at 540,720/535,560. No damage or day without recycling after startup. With all useful taps closed for three days they consumed another 4,012/3,184 scrap. Both plans, 10 Lua tests, 40 non-slow Forge tests and the fast gate (939 passed, one skipped) passed.
+Lifecycle: update the mod and include Fulgora in a new itinerary. Default route unchanged. Full journeys from tick zero and a Nauvis lab feed remain unverified or outstanding.

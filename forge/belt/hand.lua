@@ -1387,7 +1387,7 @@ function H.tick(st)
       return
     end
     -- (a boulder is wider than a tree, and within reach from further off)
-    local rock = x.name:find("volcanic") or x.name:find("stromatolite") or x.type == "plant"
+    local rock = x.name:find("^fulgoran%-ruin") or x.name:find("volcanic") or x.name:find("stromatolite") or x.type == "plant"
     if away(c, h.dig.x, h.dig.y) > (x.type == "resource" and 2.4 or rock and 6 or 2.6) then
       if not h.goal then go(st, h, h.dig.x, h.dig.y, x.type == "resource" and 2 or rock and 5 or 2.2) end
       walk(st, h)
