@@ -289,6 +289,11 @@ function B.lab_chain(F, n)
   for i = 0, n - 2 do e[#e + 1] = F:ent("inserter", 5 + 4 * i, 3, E) end
   return e
 end
+-- Requester chest and long-handed inserter into the last lab for outer packs that have no belt of their own (electromagnetic, cryogenic).
+-- Sits on q = 0 (free when A and B share q = 1) and q = 2 (free beside the last lab); `lab_chain` hands them down the row.
+function B.lab_outer(F, n, ask)
+  return {F:ent("requester-chest", 4 * n, 0, nil, 1, 1, {ask = ask}), F:ent("long-handed-inserter", 4 * n, 2, N)}
+end
 
 ---------------------------------------------------------------- oil block
 -- q: 0 crude pipe, 1..5 refineries, 6 gas pipe, 7..9 chemical plants, 10 inserters, 11 plastic out, 12 coal in, 13 sulfur out.
