@@ -10,7 +10,8 @@ local function box(q) return {q = q, is_empty = function() return next(q) == nil
 local function chest()
   local c = {valid = true, slots = {}, box = box{}}
   local sec = {set_slot = function(i, v) c.slots[i] = {v.value.name, v.min} end, clear_slot = function(i) c.slots[i] = nil end, filters_count = 0}
-  c.get_requester_point = function() return {sections = {sec}} end
+  c.point = {sections = {sec}}
+  c.get_requester_point = function() return c.point end
   c.get_inventory = function() return c.box end
   c.get_item_count = c.box.get_item_count
   c.wants = function() local o = {}; for _, s in pairs(c.slots) do o[s[1]] = s[2] end return o end
@@ -44,5 +45,11 @@ assert(s["steel-plate"] == 400 and s.concrete == 101, "what the colony lacks, le
 assert(not s["iron-plate"], "plates for magazines come last")
 for _, e in ipairs(st.larder) do for n, q in pairs(e.e.wants()) do e.e.box.q[n] = q end end
 assert(look()["iron-plate"] == 1000, "and then they come")
-st.hand.away = false; assert(next(look()) == nil, "nothing is gathered while the engineer loads by hand")
+-- Robots left over from a load are kept a while and then go back; what is on the list never does, however much of it lies there.
+local e = st.larder[1].e
+e.box.q["logistic-robot"], e.box.q.concrete = 6, 400
+look(); assert(e.wants()["logistic-robot"] == 6 and e.wants().concrete == 400 and e.point.trash_not_requested, "nothing is thrown out at once")
+for _ = 1, 16 do look() end
+assert(not e.wants()["logistic-robot"] and e.wants().concrete == 400, "what no load has asked for in a while goes back")
+st.hand.away = false; assert(next(look()) == nil and not e.point.trash_not_requested, "nothing is gathered while the engineer loads by hand, and what lies there stays")
 print("ok")

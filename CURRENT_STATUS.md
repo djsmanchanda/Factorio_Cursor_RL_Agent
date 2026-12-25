@@ -323,3 +323,9 @@ longer waits for them. All 18 Forge test files and the fast gate (940) passed. L
 ## 2026-12-26 00:46 IST — Forge: a limit for games at once on one machine
 - `forge.turn()` ([forge.py](forge/forge.py)): with a number in `data/forge-lab/at_once` no more games of the lab's engine than that run at once, tests and a visible one included. Starship has 2 (user).
 Evidence: three games started at once ran two and one; all 18 Forge test files passed with two at most at any moment; fast gate (940) passed. Lifecycle: nothing.
+
+## 2026-12-26 02:54 IST — Forge belt factory: leftovers of a load no longer hold the fleet back
+- Six logistic robots left over from a load lay in the buffer chests beside the silo, from which only the silo may take. The hangar waited for four, and with six in stock nobody made any: the fleet stayed
+  at 56 instead of 200 for 600,000 ticks and finished rockets waited for cargo. What no load has asked for in 9,000 ticks now goes back; what is on the list stays (`gather` in [expedition.lua](forge/belt/expedition.lua)).
+Evidence: that game (map 2) continued from 1.4 million: fleet 60 to 200 by 1,466,000, and 496 packs home at 1,547,000 where the ship had brought none. One game; a round on five maps is running. All 18 Forge
+test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.
