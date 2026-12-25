@@ -102,15 +102,48 @@ function S.bill(ents) local b = {}; for _, e in ipairs(ents) do b[e.n] = (b[e.n]
 
 -- Put the blueprint down round the hub; the platform builds it from what the rockets bring. The same again puts back what asteroids have knocked off.
 function S.lay(p, ents, tiles)
-  local s, n = p.surface, 0
+  local s, n, floor = p.surface, 0, math.floor
+  local x0, y0, x1, y1 = 1e9, 1e9, -1e9, -1e9
   for _, t in pairs(tiles) do
-    -- (a second blueprint on the same tile would be a second tile to order)
-    if s.get_tile(t[1], t[2]).name ~= "space-platform-foundation" and not s.find_entities_filtered{type = "tile-ghost", position = {t[1] + 0.5, t[2] + 0.5}, radius = 0.4, limit = 1}[1] then
+    local tx, ty = t[1], t[2]
+    if tx < x0 then x0 = tx end
+    if tx > x1 then x1 = tx end
+    if ty < y0 then y0 = ty end
+    if ty > y1 then y1 = ty end
+  end
+  local area = x0 <= x1 and {{x0 - 4, y0 - 4}, {x1 + 5, y1 + 5}} or nil
+  local have_tile, have_tghost, have_eghost = {}, {}, {}
+  for _, ft in pairs(s.find_tiles_filtered{name = "space-platform-foundation", area = area}) do
+    local pos = ft.position
+    have_tile[pos.x * 4096 + pos.y] = true
+  end
+  for _, g in pairs(s.find_entities_filtered{type = "tile-ghost", area = area}) do
+    local pos = g.position
+    have_tghost[floor(pos.x) * 4096 + floor(pos.y)] = true
+  end
+  for _, t in pairs(tiles) do
+    local k = t[1] * 4096 + t[2]
+    if not have_tile[k] and not have_tghost[k] then
       if s.create_entity{name = "tile-ghost", inner_name = "space-platform-foundation", position = {t[1] + 0.5, t[2] + 0.5}, force = p.force} then n = n + 1 end
     end
   end
+  local need_e
   for _, e in ipairs(ents) do
-    if not s.find_entity(e.n, {e.x, e.y}) and not s.find_entities_filtered{ghost_name = e.n, position = {e.x, e.y}, radius = 0.4, limit = 1}[1] then E.ghost(s, e, p.force); n = n + 1 end
+    if not (e.e and e.e.valid) and not (e.g and e.g.valid) then need_e = true; break end
+  end
+  if need_e then
+    for _, g in pairs(s.find_entities_filtered{type = "entity-ghost", area = area}) do
+      local pos = g.position
+      have_eghost[g.ghost_name .. ":" .. floor(pos.x * 2 + 0.5) .. ":" .. floor(pos.y * 2 + 0.5)] = g
+    end
+    for _, e in ipairs(ents) do
+      if not (e.e and e.e.valid) and not (e.g and e.g.valid) then
+        local gk = e.n .. ":" .. floor(e.x * 2 + 0.5) .. ":" .. floor(e.y * 2 + 0.5)
+        local g = have_eghost[gk]
+        if g then e.g = g
+        elseif not s.find_entity(e.n, {e.x, e.y}) then E.ghost(s, e, p.force); n = n + 1 end
+      end
+    end
   end
   return n
 end
@@ -236,10 +269,10 @@ function S.tend(p, ents)
   book.read_contents, book.read_speed = true, true   -- (the speed as signal V, in km/s)
   for _, e in ipairs(ents) do
     if not (e.e and e.e.valid) then
-      local x = s.find_entity(e.n, {e.x, e.y})
+      local x = not (e.g and e.g.valid) and s.find_entity(e.n, {e.x, e.y})
       if not x then open = open + 1
       else
-        e.e = x
+        e.e, e.g = x, nil
         if e.recipe then x.set_recipe(e.recipe) end
         if e.chunk then x.set_filter(1, e.chunk) end
         if e.gate then
@@ -415,7 +448,7 @@ function in_line(st, want)
     end
     if none then u.done = game.tick; st.built[u.kind] = (st.built[u.kind] or 0) + 1 else keep[#keep + 1] = id end
   end
-  st.queue = keep
+  st.queue = keep; E.reorder(st)
   return line
 end
 -- The platform's life: ordered when its cargo lies ready, laid out when its hub stands, tended until every piece works.

@@ -14,8 +14,14 @@ T.wet = nil              -- tiles a belt may cross once they are filled in: Gleb
 T.bad = {}               -- tiles a belt had better cross quickly: a demolisher's round
 function T.use(name)
   if name == here then return end
-  shelf[here] = {grids = grids, water = T.water, hot = T.hot, bad = T.bad, wet = T.wet, slim = T.slim, r = R}
-  local q = shelf[name] or {r = 384, hot = {}, bad = {}}
+  local cur = shelf[here]
+  if cur then
+    cur.grids, cur.water, cur.hot, cur.bad, cur.wet, cur.slim, cur.r = grids, T.water, T.hot, T.bad, T.wet, T.slim, R
+  else
+    shelf[here] = {grids = grids, water = T.water, hot = T.hot, bad = T.bad, wet = T.wet, slim = T.slim, r = R}
+  end
+  local q = shelf[name]
+  if not q then q = {r = 384, hot = {}, bad = {}}; shelf[name] = q end
   T.bad, T.wet = q.bad, q.wet
   T.slim = q.slim
   here, grids, T.water, T.hot, R, T.R, W = name, q.grids, q.water, q.hot, q.r, q.r, 2 * q.r + 1
@@ -125,6 +131,8 @@ local function sum(p, x, y, w, h)
 end
 
 function T.ready() return grids ~= nil end
+function T.raw() if not grids then return nil, nil, R, W end return grids.blocked, grids.any, R, W end
+function T.grids() if not grids then return nil, nil, nil, nil, R, W end return grids.blocked, grids.any, grids.ore, grids.amount, R, W end
 -- Tiles of `name` in the rectangle, or 0 outside the survey.
 function T.ore(name, x, y, w, h) return sum(grids.ore[name], x, y, w, h) or 0 end
 function T.amount(name, x, y, w, h) return sum(grids.amount[name], x, y, w, h) or 0 end

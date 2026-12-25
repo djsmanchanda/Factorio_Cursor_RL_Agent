@@ -119,13 +119,13 @@ local function tungsten_site(col, lines, tx, ty)
     if T.ore("tungsten-ore", x - 6, y - 6, 12, 12) >= 60 then
       local F = frame(nil, x, y, rot)
       local rx, ry, rw, rh = F:rect(-5, 0, 11, 12)
-      if T.clear(rx, ry, rw, rh) and E.rect_free(col, rx, ry, rw, rh) and clear_of(lines, rx, ry, rw, rh, 9) then
+      if T.clear(rx, ry, rw, rh) and E.rect_free(col, rx, ry, rw, rh) then
         local least = 1e9
         for _, a in ipairs{-5, 1} do for _, b in ipairs{0, 6} do local ox, oy, ow, oh = F:rect(a - 4, b - 4, 13, 13); least = min(least, T.ore("tungsten-ore", ox, oy, ow, oh)) end end
         if least >= 50 then
           local ex, ey = F:tile(0, 13)
           local v = abs(ex - tx) + abs(ey - ty) - min(least, 120) * 0.5
-          if (not best or v < best.v) and T.clear(ex, ey, 1, 1) then best = {v = v, x = x, y = y, rot = rot} end
+          if (not best or v < best.v) and T.clear(ex, ey, 1, 1) and clear_of(lines, rx, ry, rw, rh, 9) then best = {v = v, x = x, y = y, rot = rot} end
         end
       end
     end
@@ -183,14 +183,16 @@ function V.design(col)
   for i = 1, #T.water, 23 do local k = T.water[i]; local x = floor(k / 4096 + 0.5); pools[#pools + 1] = {x, k - x * 4096} end
   local geyser = E.surface().find_entities_filtered{name = "sulfuric-acid-geyser", area = {{-T.R + 40, -T.R + 40}, {T.R - 40, T.R - 40}}}
   if #geyser == 0 then return false, "no acid" end
-  local best
+  local best, sites = nil, {}
+  for _, g in pairs(geyser) do sites[#sites + 1] = g.position end
   for x = -T.R + 60, T.R - 60, 8 do for y = -T.R + 60, T.R - 60, 8 do
-    if E.buildable(x - 18, y - 16, 36, 26) and clear_of(lines, x - 18, y - 16, 36, 26, 9) then
+    local lower = abs(cal.x - x) + abs(cal.y - y) + abs(coal.x - x) + abs(coal.y - y)
+    if (not best or lower < best.v) and E.buildable(x - 18, y - 16, 36, 26) then
       local lava, acid = 1e9, 1e9
       for _, p in ipairs(pools) do lava = min(lava, abs(p[1] - x) + abs(p[2] - y)) end
-      for _, g in pairs(geyser) do acid = min(acid, abs(g.position.x - x) + abs(g.position.y - y)) end
-      local v = 2 * lava + 0.7 * acid + abs(cal.x - x) + abs(cal.y - y) + abs(coal.x - x) + abs(coal.y - y)
-      if not best or v < best.v then best = {v = v, x = x, y = y} end
+      for _, g in ipairs(sites) do acid = min(acid, abs(g.x - x) + abs(g.y - y)) end
+      local v = 2 * lava + 0.7 * acid + lower
+      if (not best or v < best.v) and clear_of(lines, x - 18, y - 16, 36, 26, 9) then best = {v = v, x = x, y = y} end
     end
   end end
   if not best then return false, "no site" end

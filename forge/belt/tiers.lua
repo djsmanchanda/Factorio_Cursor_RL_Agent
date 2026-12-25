@@ -68,7 +68,7 @@ function M.fit(st, u)
       if n ~= e.n or e.alt and not e.x0 then shape(e, n); changed = true end
     end
   end
-  if changed then sums(u) end
+  if changed then sums(u); E.reorder(st) end
 end
 -- Fit everything still in line whenever what we can make has changed.
 function M.refresh(st)
@@ -89,6 +89,35 @@ local function better(u)
   return u.better
 end
 local ORDER = {"assembling-machine-2", "electric-furnace", "fast-inserter", "passive-provider-chest", "requester-chest"}
+-- Maintain a compact list of units that can still be upgraded, preserving exact unit-id order.
+local function up_candidates(st)
+  local cand = st._up_units
+  if not cand then
+    cand = {}
+    for i = 1, #st.units do
+      local u = st.units[i]
+      if not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #better(u) > 0 then cand[#cand + 1] = i end
+    end
+    st._up_units, st._up_seen = cand, #st.units
+  elseif (st._up_seen or 0) < #st.units then
+    for i = (st._up_seen or 0) + 1, #st.units do
+      local u = st.units[i]
+      if not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #better(u) > 0 then cand[#cand + 1] = i end
+    end
+    st._up_seen = #st.units
+  end
+  -- Periodically prune units whose upgradeable entities are all done/fixed/dead
+  if game.tick % 3600 < st.cfg.plan_every then
+    local keep = {}
+    for _, id in ipairs(cand) do
+      local u, any = st.units[id], false
+      for _, e in ipairs(better(u)) do if not e.fixed and not e.dead and e.n ~= e.want then any = true; break end end
+      if any then keep[#keep + 1] = id end
+    end
+    cand = keep; st._up_units = cand
+  end
+  return cand
+end
 function M.upgrade(st)
   if game.tick % 600 >= st.cfg.plan_every then return end
   local open, busy, fires = 0, {}, 0
@@ -100,11 +129,12 @@ function M.upgrade(st)
   -- (new furnaces first for the line in front that has everything else: swaps stand at the head of the queue and would take every one that is made. A precaution)
   if st.cold and game.tick - st.cold < 1200 and not (st.stock_seen and (st.stock_seen["steel-plate"] or 0) < 100) then busy["electric-furnace"] = true end
   if open >= 3 then return end
+  local cand = up_candidates(st)
   local list, what = {}, nil
   -- the first robots can only take from chests they see: those of the mall and the taps come before everything else
   if st.hand and st.robots_up and not st.crew_up and not busy["passive-provider-chest"] and M.best(st, "passive-provider-chest") == "passive-provider-chest" then
     what = "passive-provider-chest"
-    for _, u in ipairs(st.units) do if u.done and (u.kind == "mall" or u.kind == "tap" or u.kind == "belt" or u.kind == "inserter") and not u.swap and #list < 8 then for _, e in ipairs(better(u)) do
+    for _, id in ipairs(cand) do local u = st.units[id]; if u.done and (u.kind == "mall" or u.kind == "tap" or u.kind == "belt" or u.kind == "inserter") and #list < 8 then for _, e in ipairs(better(u)) do
       if e.want == what and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
     end end end
   end
@@ -134,7 +164,7 @@ function M.upgrade(st)
     -- (never again once electric ones are near: that is a new fire in the place of an old one)
     if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and K.locked("chemical-science-pack") and steel >= 12 and (st.stock_seen["stone-brick"] or 0) >= 40 then
       what = "steel-furnace"
-      for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind:find("steel") and #list < 4 then for _, e in ipairs(better(u)) do
+      for _, id in ipairs(cand) do local u = st.units[id]; if u.done and u.kind:find("steel") and #list < 4 then for _, e in ipairs(better(u)) do
         if e.n == "stone-furnace" and e.want and not e.fixed and not e.up and not e.dead and #list < 4 then list[#list + 1] = e end
       end end end
     end
@@ -146,8 +176,9 @@ function M.upgrade(st)
     -- (first of all those no coal belt found its way to, or that were drawn after the last one was)
     local lines = st.hand and st.designs[1].lines or {}
     local function unlit(u) local L = lines[u.kind:match("^(.*)%-smelt$") or ""]; return L and L.coal and not L.lit end
-    for pass = st.hand and want == "electric-furnace" and 0 or 2, 2 do if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, u in ipairs(st.units) do
-      if u.done and not u.swap and not u.remove and u.kind ~= "cell" and u.kind ~= "smithy" and #list < most then for _, e in ipairs(better(u)) do
+    for pass = st.hand and want == "electric-furnace" and 0 or 2, 2 do if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, id in ipairs(cand) do
+      local u = st.units[id]
+      if u.done and #list < most then for _, e in ipairs(better(u)) do
         if e.want == want and (pass == 2 or pass == 1 and e.n == "stone-furnace" or pass == 0 and unlit(u)) and not e.fixed and not e.up and not e.dead and #list < most and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
       end end
     end end end
@@ -169,5 +200,6 @@ function M.upgrade(st)
   table.remove(st.queue)
   -- (in a new game electric furnaces go before everything else: the coal ones are to be gone as soon as that can be)
   table.insert(st.queue, (packs or what == "steel-furnace" or what == "electric-furnace" and st.hand) and 1 or min(4, #st.queue + 1), u.id)
+  E.reorder(st)
 end
 return M

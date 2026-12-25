@@ -7,6 +7,8 @@
 local Ring = require("ring")
 local M = {}
 local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
+local CHEST, CRAFTER_IN = defines.inventory.chest, defines.inventory.crafter_input
+local EMPTY = {}
 
 local FLUIDLESS = {crafting = true, ["advanced-crafting"] = true, electronics = true}
 local HAND = {crafting = true, ["hand-crafting"] = true}
@@ -118,12 +120,12 @@ end
 
 -- Remaining ingredient need of one running batch, net of what the machine already holds.
 local function remaining(c)
-  local job, w = c.job, {}
-  if not job then return w end
+  local job = c.job
+  if not job then return EMPTY end
   local rem = job.n - (c.m.products_finished - job.f0)
   if c.m.is_crafting() then rem = rem - 1 end
-  if rem <= 0 then return w end
-  local inv = c.m.get_inventory(defines.inventory.crafter_input)
+  if rem <= 0 then return EMPTY end
+  local w, inv = {}, c.m.get_inventory(CRAFTER_IN)
   for name, a in pairs(job.i) do
     local q = a * rem - inv.get_item_count(name)
     if q > 0 then w[name] = q end
@@ -219,25 +221,36 @@ function M.refresh(st)
       end
     end end
     if p.labs then full = {}; for _, k in pairs(st.cfg.packs) do full[k] = p.labs * 6 end end
-    -- tolerate a small surplus instead of paying a robot to carry it away
-    local hold = {}
-    for n, q in pairs(want) do hold[n] = q + 12 end
+    local base_want
     if full then
       p.fill = p.fill or {}
-      for n, q in pairs(full) do hold[n] = 4 * ceil(q / 4) + 8 + (want[n] or 0) end
+      base_want = {}; for n, q in pairs(want) do base_want[n] = q end
       standing(p.req, p.fill, full, want, paused)
     end
     local sig = ""
     for n, q in pairs(want) do sig = sig .. n .. q .. ";" end
     if st.hand then p.want = want end   -- the engineer looks here
-    if sig ~= p.sig then p.sig = sig; p.slots = p.slots or {}; set_requests(p.req, want, p.slots, hold) end
+    if sig ~= p.sig then
+      -- tolerate a small surplus instead of paying a robot to carry it away
+      local hold = {}
+      for n, q in pairs(base_want or want) do hold[n] = q + 12 end
+      if full then for n, q in pairs(full) do hold[n] = 4 * ceil(q / 4) + 8 + (base_want[n] or 0) end end
+      p.sig = sig; p.slots = p.slots or {}; set_requests(p.req, want, p.slots, hold)
+    end
     if sig ~= "" then
-      local inv = p.req.get_inventory(defines.inventory.chest)
-      local coming = {}
-      local point = p.req.get_requester_point()
-      for _, t in pairs(point and point.targeted_items_deliver or {}) do coming[t.name] = t.count end
+      local inv = p.req.get_inventory(CHEST)
+      if p._log_req ~= p.req then p._log_req, p._is_log = p.req, p.req.type == "logistic-container" end
+      local coming
+      if p._is_log then
+        local point = p.req.get_requester_point()
+        local deliv = point and point.targeted_items_deliver
+        if deliv and next(deliv) then
+          coming = {}
+          for _, t in pairs(deliv) do coming[t.name] = t.count end
+        end
+      end
       for n, q in pairs(want) do
-        local d = q - inv.get_item_count(n) - (coming[n] or 0)
+        local d = q - inv.get_item_count(n) - (coming and coming[n] or 0)
         if d > 0 then st.pending[n] = (st.pending[n] or 0) + d; p.pend[n] = d end
       end
     end

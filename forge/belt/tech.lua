@@ -66,7 +66,8 @@ function K.locked(recipe)
   return v
 end
 local state   -- see K.road
-function K.learnt() memo = {}; state = nil; storage.age = (storage.age or 0) + 1 end
+local road_cache, road_age = {}, -1
+function K.learnt() memo = {}; state = nil; road_cache = {}; storage.age = (storage.age or 0) + 1 end
 -- Can everything in a piece be made, and may all of it work? Asked for every piece in line on every pass, half a million questions in a minute and a half, and
 -- answered anew only when the labs have finished something (or the piece has got other parts: `u.k` is wiped then).
 function K.piece(u)
@@ -117,6 +118,26 @@ local function wants(item, out, seen)
 end
 -- Technologies to study for a list of recipes, prerequisites before what needs them.
 function K.road(recipes, techs)
+  -- Cache pure-tech roads by research age (called repeatedly every 60/300 ticks in study())
+  if #recipes == 0 and techs then
+    local age = storage.age or 0
+    if road_age ~= age then road_cache, road_age = {}, age end
+    local ck = #techs == 1 and techs[1] or table.concat(techs, "\0")
+    local cached = road_cache[ck]
+    if cached then return cached end
+    local G, done = graph()
+    local out, seen = {}, {}
+    local function add(n)
+      if seen[n] then return end
+      seen[n] = true
+      if done[n].done then return end
+      for _, p in ipairs(G[n].pre) do add(p) end
+      out[#out + 1] = n
+    end
+    for _, n in ipairs(techs) do add(n) end
+    road_cache[ck] = out
+    return out
+  end
   local G, done = graph()
   local src, out, seen, looked = sources(), {}, {}, {}
   -- packs still to pay for a technology and everything before it that is not on the road yet
@@ -153,22 +174,33 @@ end
 -- `upto`: only pieces of steps up to this one.
 function K.needs(st, upto)
   local list, seen, have = {}, {}, {}
+  local age = storage.age or 0
+  local units = st.units
   local function note(n) if not seen[n] then seen[n] = true; if K.locked(n) then list[#list + 1] = n end end end
   -- machines that stand and cannot start yet come first
   for r in pairs(not upto and st.asleep or {}) do if K.locked(r) then list[#list + 1] = r end end
   table.sort(list)
   for _, r in ipairs(list) do seen[r] = true end
-  for _, id in ipairs(st.active) do for _, e in pairs(st.units[id].ents) do if e.recipe then note(e.recipe) end end end
-  for _, id in ipairs(st.queue) do
-    local u = st.units[id]
-    if not upto or (u.stage or 0) <= upto then
-      for n, q in pairs(u.kind == "up-tier" and {} or u.bom) do
-        if not seen[n] and K.locked(n) then
-          have[n] = (have[n] or st.stock_seen and st.stock_seen[n] or 0) - q
-          if have[n] < 0 then note(n) end
-        end
-      end
+  for _, id in ipairs(st.active) do
+    local u = units[id]
+    local k = u.k
+    if not (k and k[1] == age and not k[3]) then
       for _, e in pairs(u.ents) do if e.recipe then note(e.recipe) end end
+    end
+  end
+  for _, id in ipairs(st.queue) do
+    local u = units[id]
+    if not upto or (u.stage or 0) <= upto then
+      local k = u.k
+      if not (k and k[1] == age and k[2] and not k[3]) then
+        for n, q in pairs(u.kind == "up-tier" and {} or u.bom) do
+          if not seen[n] and K.locked(n) then
+            have[n] = (have[n] or st.stock_seen and st.stock_seen[n] or 0) - q
+            if have[n] < 0 then note(n) end
+          end
+        end
+        for _, e in pairs(u.ents) do if e.recipe then note(e.recipe) end end
+      end
     end
   end
   return list
