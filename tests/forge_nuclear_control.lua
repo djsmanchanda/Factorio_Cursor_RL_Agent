@@ -46,9 +46,12 @@ local function start()
   E.emit(st, "water", pipes, {nowire = true})
   E.emit(st, "acid", lab)
   E.emit(st, "acid", acid, {nowire = true})
-  st.cells, st.why = N.draw(st, acid)
-  E.log{event = "nuclear", why = st.why, units = #st.units, fail = st.fail}
-  assert(st.cells, st.why)
+  -- Start through the campaign entry point, with the pipe order consumed.
+  st.D2 = {acid = {pipes = acid}, nets = {["sulfuric-acid"] = false}}
+  st.robots_up, st.stock_seen = true, {}
+  N.tick(st)
+  E.log{event = "nuclear", units = #st.units, fail = st.fail}
+  assert(st.cells, "no acid tap after opening the second bus")
   local rack
   rack, st.machines = N.workshop(site(7, 12), {"nuclear-reactor", "heat-exchanger", "steam-turbine"})
   E.emit(st, "kit", rack)

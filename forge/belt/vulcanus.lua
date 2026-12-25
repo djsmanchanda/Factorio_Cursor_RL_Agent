@@ -180,7 +180,15 @@ function V.design(col)
   T.bad = {}
   for _, l in ipairs(lines) do
     local n = max(1, ceil(max(abs(l[3] - l[1]), abs(l[4] - l[2])) / 2))
-    for i = 0, n do local x, y = floor(l[1] + (l[3] - l[1]) * i / n), floor(l[2] + (l[4] - l[2]) * i / n); for a = -5, 5 do for b = -5, 5 do T.bad[k2(x + a, y + b)] = true end end end
+    -- Keep the wide exclusion for poles. Give belt mouths a narrower
+    -- high-risk core that one red underground pair can actually span.
+    for i = 0, n do
+      local x, y = floor(l[1] + (l[3] - l[1]) * i / n), floor(l[2] + (l[4] - l[2]) * i / n)
+      for a = -5, 5 do for b = -5, 5 do
+        local k = k2(x + a, y + b)
+        T.bad[k] = max(T.bad[k] or 0, max(abs(a), abs(b)) <= 2 and 4 or 1)
+      end end
+    end
   end
   -- a place between what is needed most: lava beside it, the other ores not far
   local function near(name) local b; for x = -T.R + 20, T.R - 36, 16 do for y = -T.R + 20, T.R - 36, 16 do local q = T.ore(name, x, y, 16, 16); if q > 60 then local d = abs(x) + abs(y); if not b or d < b.d then b = {d = d, x = x + 8, y = y + 8} end end end end return b end

@@ -68,4 +68,18 @@ local function check(nuclear)
   end
 end
 check(false);check(true)
+
+local Config = require("config")
+helpers = {json_to_table = function(arg) return arg end}
+local cfg = Config.load{planets={"vulcanus","gleba","fulgora","aquilo"}}
+cfg.goals = cfg.scratch.set.goals
+local old = cfg.goals
+local st = {cfg=cfg, study_i=#old, trips={{col={}}}}
+assert(Config.research_goals(st)==old, "leave the first research path alone")
+st.trips[1].col.landed = 1
+local goals = Config.research_goals(st)
+assert(#goals==#old+3 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
+assert(st.study_i==#goals and Config.research_goals(st)==goals, "preserve the repeatable goal across activation")
+local custom = Config.load{planets={"aquilo"},goals={"custom"}}
+assert(Config.research_goals{cfg=custom}==custom.goals and #custom.goals==1)
 print("ok")

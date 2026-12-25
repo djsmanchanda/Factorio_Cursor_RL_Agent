@@ -732,6 +732,8 @@ function open_fluid(st, name, p)
   local a, f, pre = d.acid, d.fuel, d.pre
   if name == "sulfuric-acid" and not a.drawn then
     a.drawn = true
+    -- Keep the tap locations after the one-shot pipe order is consumed.
+    a.pipes = d.nets[name]
     for _, l in pairs(a.row.inp) do require_(st, l, l.zones.acid) end
     for _, c in ipairs(a.cuts) do lane_to(st, c[1], c[2]) end
     E.emit(st, pre .. "acid-belt", a.runs, {nowire = true}); E.emit(st, pre .. "acid-belt", a.o.belts, {nowire = true})
@@ -1160,7 +1162,7 @@ local function study(st)
   if game.tick % 60 >= st.cfg.plan_every then return end
   if st.hand then Hand.triggers(st) end
   if not (st.lab_up or Pilot.stands(st)) then return end
-  local goals = st.cfg.goals
+  local goals = Config.research_goals(st)
   -- Packs from other planets come by the shipload. Labs that wait three minutes for the next one do something else for ten.
   st.stalled = st.stalled or {}
   local r, w = f.current_research, st.study_at
