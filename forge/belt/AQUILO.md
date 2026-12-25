@@ -2,13 +2,13 @@
 
 # Aquilo
 
-Append `"aquilo"` to an itinerary that already grows the freighter. The default itinerary is unchanged. With an explicit research order, include uranium mining, nuclear power and Aquilo discovery. Otherwise an Aquilo itinerary adds these goals. Discovery requires rocket turrets, advanced asteroid processing, heating towers, asteroid reprocessing and electromagnetic science.
+Append `"aquilo"` to an itinerary that already grows the freighter. The default itinerary is unchanged. With an explicit research order, include uranium mining, nuclear power and Aquilo discovery. Otherwise a scratch campaign adds these goals after the first inner-planet landing so the first flight keeps its research priorities. An Aquilo-first itinerary adds them immediately. Discovery requires rocket turrets, advanced asteroid processing, heating towers, asteroid reprocessing and electromagnetic science.
 
 The isolated checks in [test_forge_aquilo.py](../../tests/test_forge_aquilo.py) cover three stages. The Nauvis test begins with a working starter grid, supplied construction parts, sulfur, metals, circuits, concrete and rocket ingredients. It must mine the ore, process both isotopes, make the kit and launch it. The colony test supplies its initial pad and inbound orders, including interplanetary intermediates. A separately supplied platform starts at Nauvis, refits, flies out, receives an actual silo launch and brings packs to the Nauvis pad. The restart test interrupts orbital supplies. None of these tests supplies heat, electricity or fluids to the reactors or the Aquilo grid.
 
 ## From ore to orbit
 
-[Nuclear](nuclear.lua) samples four orientations of a uranium drill strip, scores adjoining drills against distance and requires room for the processing block off ore. A tap on the second bus fills sulfuric acid barrels. A local unbarreller returns barrels to the network and feeds acid through the side ports of consecutive drills. Ore goes by belt to centrifuges. Separate arms extract each isotope. A centrifuge consumes ten ore every twelve seconds before speed bonuses. The shared roll gives U-235 with probability 0.007. Budget roughly 1,429 ore per ten cells on average. Each batch takes one U-235, 19 U-238 and ten iron plates.
+[Nuclear](nuclear.lua) samples four orientations of a uranium drill strip, scores adjoining drills against distance and requires room for the processing block off ore. The second bus retains its sulfuric acid pipe locations after it issues the construction order. A tap on that network fills acid barrels once uranium mining and logistic systems are available. A local unbarreller returns barrels to the network and feeds acid through the side ports of consecutive drills. Ore goes by belt to centrifuges. Separate arms extract each isotope. A centrifuge consumes ten ore every twelve seconds before speed bonuses. The shared roll gives U-235 with probability 0.007. Budget roughly 1,429 ore per ten cells on average. Each batch takes one U-235, 19 U-238 and ten iron plates.
 
 The normal mall supplies construction orders and the expedition loads them. The isolated kit test uses the same recipe-driven requester logic for reactors, exchangers and turbines. There is a finite buffer for surplus U-238. Sustained operation beyond the first missions needs a consumer or enrichment.
 
@@ -33,7 +33,7 @@ The normal mall supplies construction orders and the expedition loads them. The 
 
 ## Integration boundary
 
-The isolated games end at delivery to the Nauvis pad. A full campaign still needs the other planets' exports, including holmium plates and superconductors from Fulgora and carbon fiber for rocket turrets, and the remaining planet science feeds into the Nauvis labs. The tests do not establish a tick-zero campaign, a fleet schedule, or an edge-capable ship.
+The isolated games end at delivery to the Nauvis pad. A full campaign still needs the other planets' exports, including holmium plates and superconductors from Fulgora and carbon fiber for rocket turrets, and verification of late science delivery to Nauvis labs. The tests do not establish a tick-zero campaign, a fleet schedule, or an edge-capable ship.
 
 ## Isolated evidence, 25 December 2026
 
