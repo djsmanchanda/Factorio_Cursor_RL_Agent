@@ -1200,6 +1200,7 @@ function D.refill(st, L, n, key)
   if not L.smelt and L.trunk then runs[#runs + 1] = L.trunk end
   for _, r in ipairs(L.fills or {}) do runs[#runs + 1] = r end
   local got, run
+  local dives = {}
   st.journal = {}
   for try = 1, 3 do
     local s = not got and find_strip(st, old.ore, n, gx, gy, "strip")
@@ -1207,9 +1208,11 @@ function D.refill(st, L, n, key)
       unshut(st, s)
       local goals = {{gx, gy, old.dir}}
       for _, d in ipairs(doors(st, runs, s.exit[1], s.exit[2], 4)) do goals[#goals + 1] = d end
+      local n0 = #st.journal
       for _, g in ipairs(goals) do
         if not run then run = run_belt(st, key .. " refill", s.exit[1], s.exit[2], s.dir, g[1], g[2], g[3]) end
       end
+      if run then for i = n0 + 1, #st.journal do local m = st.journal[i]; if m[1] ~= "occ" and m[1] ~= "fl" then dives[#dives + 1] = m end end end
       if run then got = s end
     elseif try == 1 then
       E.rollback(st, 0); st.journal = nil
@@ -1220,6 +1223,9 @@ function D.refill(st, L, n, key)
   -- the ground of the strips that found no way is free again
   E.rollback(st, 0); st.journal = nil
   if not got then return nil, "no way" end
+  -- (what runs below ground stays taken. It was forgotten here, and the next line dived in between the two ends of such a belt: four hundred tiles of iron ore stood still in front of
+  -- sixteen empty furnaces for the rest of the game)
+  for _, m in ipairs(dives) do st[m[1]][m[2]] = true end
   for _, r in ipairs(got.run) do E.claim_rect(st, got.F:rect(-3, 7 * r.m, 7, 7)) end
   E.claim(st, run)
   L.fills = L.fills or {}; L.fills[#L.fills + 1] = run
