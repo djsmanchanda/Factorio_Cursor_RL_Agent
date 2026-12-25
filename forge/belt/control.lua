@@ -20,6 +20,7 @@ local Hand = require("hand")
 local Ring = require("ring")
 local X = require("expedition")
 local Ahead = require("ahead")
+local CoalNet = require("coalnet")
 local R = require("router")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 
@@ -564,7 +565,30 @@ local function fires(st, far)
     E.log{event = "fires", what = bk, belts = run and #run, from = src and (src.tail and "end" or src.run.boilers and "boilers" or "smelter")}
   end
 end
-local function add_steam(st)
+-- A further strip of ore joins the belt of an old one: its way there first, then the drills from the exit back.
+local function open_strip(st, L, key, new, run)
+  L.strips[#L.strips + 1] = new
+  E.emit(st, key .. "-belt", run, {nowire = true, size = 40})
+  for i = #new.run, 1, -1 do
+    local r, below = new.run[i], new.run[i + 1]
+    if below then for m = r.m + 1, below.m - 1 do E.emit(st, key .. "-mine", B.strip_module(new.F, m, {})) end end
+    E.emit(st, key .. "-mine", B.strip_module(new.F, r.m, r.keep))
+  end
+end
+-- Opens the coal of a steam block, from the exit back, until `want` drills are ordered.
+local function dig(st, s, want)
+  while s.drills < want and s.mod >= 1 do
+    local r, below = s.strip.run[s.mod], s.strip.run[s.mod + 1]
+    if below then for m = r.m + 1, below.m - 1 do E.emit(st, "steam-mine", B.strip_module(s.strip.F, m, {})) end end
+    E.emit(st, "steam-mine", B.strip_module(s.strip.F, r.m, r.keep))
+    s.drills = s.drills + r.n; s.mod = s.mod - 1
+  end
+end
+-- `more`: the power is wanted now. A block has ground for five modules, but many a strip of coal feeds only two or three of them: two maps out of five had
+-- 14 or 15 modules of 25 and then held back every new machine for a hundred thousand ticks and more, until solar fields stood. So such a block gets a second strip, once,
+-- the one with the most ground left first.
+local add_steam
+function add_steam(st, more)
   for _, s in ipairs(st.D.steam) do
     if not s.drawn then
       s.drawn, s.mod, s.drills = 0, #s.strip.run, 0
@@ -589,16 +613,28 @@ local function add_steam(st)
       if most < 0.85 * want then s.modules = s.drawn end
     end
     if s.drawn < s.modules then
-      while s.drills < want and s.mod >= 1 do
-        local r, below = s.strip.run[s.mod], s.strip.run[s.mod + 1]
-        if below then for m = r.m + 1, below.m - 1 do E.emit(st, "steam-mine", B.strip_module(s.strip.F, m, {})) end end
-        E.emit(st, "steam-mine", B.strip_module(s.strip.F, r.m, r.keep))
-        s.drills = s.drills + r.n; s.mod = s.mod - 1
-      end
+      dig(st, s, want)
       E.emit(st, "steam", B.steam_module(s.F, s.drawn), {size = 60})
       s.drawn = s.drawn + 1
       st.steam_planned = (st.steam_planned or 0) + 1
       return true
+    end
+  end
+  while more do
+    local best
+    for _, s in ipairs(st.D.steam) do if not s.filled and s.drawn and s.modules < st.cfg.steam_modules and (not best or s.modules < best.modules) then best = s end end
+    if not best then return end
+    local s = best
+    s.filled, s.strips = true, s.strips or {s.strip}
+    dig(st, s, 1e9)   -- the new strip joins at the far end of the old one
+    local lack = ceil(st.cfg.steam_modules * 4 * 0.45 / (0.5 * (1 + E.force().mining_drill_productivity_bonus))) - s.drills
+    local new, run
+    if lack > 0 then new, run = D.refill(st, s, max(6, lack), "steam") end
+    E.log{event = "steam_strip", modules = s.modules, drills = s.drills, got = new and new.count, belts = new and #run, why = not new and run or nil}
+    if new or lack <= 0 then
+      if new then open_strip(st, s, "steam", new, run); s.drills = s.drills + new.count end
+      s.modules = st.cfg.steam_modules
+      return add_steam(st)
     end
   end
 end
@@ -1050,6 +1086,14 @@ local function depots(st, net)
   end
 end
 
+-- Is there solid fuel the rockets leave? Then the belt to the boilers that burn it stands full to its end. (With twenty to thirty of them built and none burning,
+-- a hundred steam engines were made and set up for nothing.)
+local function surplus(st)
+  local run = st.D2 and st.D2.burn and st.D2.burn.run
+  local e = run and run[#run]
+  local x = e and E.surface().find_entity(e.n, {e.x, e.y})
+  return not x or x.type ~= "transport-belt" or x.get_item_count("solid-fuel") >= 6
+end
 -- What the grid can really give: boilers count once they hold both coal and water.
 local function generation(st)
   if st.gen_bench then return st.gen_bench end
@@ -1067,7 +1111,8 @@ local function generation(st)
     l = st.powers["solar-panel"]
     for i = #l, 1, -1 do if l[i].valid then sun = sun + 1 else table.remove(l, i) end end
     -- a panel gives 42 kW over a day and a night
-    st.gen = (st.hand and 0 or 10) + 1.8 * n + 0.042 * sun
+    -- (a boiler that drives the coal drills gives nothing to the rest: coalnet.lua)
+    st.gen = (st.hand and 0 or 10) + 1.8 * (n - (st.coal_own or 0)) + 0.042 * sun
   end
   return st.gen
 end
@@ -1316,14 +1361,8 @@ local function refill(st)
         E.log{event = "refill", line = x.key, dead = #dead, of = all, got = new and new.count, belts = run and #run, why = not new and run or nil}
         L.vain = not new and (L.vain or 0) + 1 or nil
         if new then
-          L.strips[#L.strips + 1] = new
-          local kind, n0 = x.key .. "-mine", #st.units
-          E.emit(st, x.key .. "-belt", run, {nowire = true, size = 40})
-          for i = #new.run, 1, -1 do
-            local r, below = new.run[i], new.run[i + 1]
-            if below then for m = r.m + 1, below.m - 1 do E.emit(st, kind, B.strip_module(new.F, m, {})) end end
-            E.emit(st, kind, B.strip_module(new.F, r.m, r.keep))
-          end
+          local n0 = #st.units
+          open_strip(st, L, x.key, new, run)
           E.add(st, {kind = "clear", ents = {}, remove = dead})
           local ids = {}
           for i = n0 + 1, #st.units do ids[#ids + 1] = i end
@@ -1578,6 +1617,7 @@ local function plan(st)
   G.tick(st, function(key) return open_line(st, key) end, power_up)
   if st.hand and game.tick % 1200 < st.cfg.plan_every then E.strays(st) end
   if #st.dark > 0 then E.light(st) end
+  CoalNet.tick(st, promote)
   sunrise(st)
   if net then depots(st, net); Fleet.robots(st, net, promote) end
   hold_back(st)
@@ -1969,6 +2009,7 @@ local function plan(st)
         if not r.done then ready = false; clear = clear or id2; r.urgent = r.urgent or game.tick end
       end end
       if ukind == "freight" and X.busy(st) then ready = false end
+      if ukind == "burn" and ustage >= E.LATER and ok and not surplus(st) then ready = false end
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
       if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
@@ -2046,7 +2087,7 @@ local function plan(st)
     -- everything drawn already stands and it is still not enough: another steam module, or five more fields of panels
     if not on_way then
       local n0 = #st.units
-      if not add_steam(st) then for _ = 1, 5 do if not Fleet.solar(st) then break end end end
+      if not add_steam(st, true) then for _ = 1, 5 do if not Fleet.solar(st) then break end end end
       local ids = {}
       for i = n0 + 1, #st.units do ids[#ids + 1] = i end
       if #ids > 0 then promote(st, ids) end

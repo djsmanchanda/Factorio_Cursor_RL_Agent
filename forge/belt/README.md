@@ -165,6 +165,7 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [grow.lua](grow.lua) | upgrades |
 | [space.lua](space.lua) | rocket cargo and the platform |
 | [fleet.lua](fleet.lua) | more robots, solar farms |
+| [coalnet.lua](coalnet.lua) | the drills that feed the boilers on small networks of their own, so that a short grid never slows down its own coal |
 | [ahead.lua](ahead.lua) | what the way to space is known to take, gathered from surplus |
 | [hand.lua](hand.lua) | the engineer of a new game |
 | [starter.lua](starter.lua) | the first base, put up by hand |
