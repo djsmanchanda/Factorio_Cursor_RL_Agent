@@ -281,11 +281,21 @@ local function cargo(st)
 end
 -- The line for concrete: a quarry, a mine and a smelter of its own.
 function S.chests(st, do_)
-  for _, p in ipairs(st.D.rows) do if p.spec.chest then
+  for _, p in ipairs(st.D.rows) do if p.spec.chest and p.spec.fluid then
     for slot, l in pairs(p.row.inp) do do_.require(st, l, p.row.need[slot] * p.row.take) end
     do_.row_base(st, p)
     while p.drawn < p.cells do do_.row_unit(st, p) end
     for _, e in ipairs(B.fluid_cells(p.F, p.spec, 0, p.cells - 1, st.cfg.machine)) do if e.part then E.cover(st, e.x, e.y, 23) end end
+  end end
+end
+-- The area for platform tiles. Its chests hold as many as the freighter takes, and robots empty them.
+function S.tiles(st, do_)
+  for _, p in ipairs(st.D.rows) do if p.spec.chest == TILE then
+    for slot, l in pairs(p.row.inp) do do_.require(st, l, p.row.need[slot] * p.row.take) end
+    do_.row_base(st, p)
+    while p.drawn < p.cells do do_.row_unit(st, p) end
+    for _, e in ipairs(B.row_cells(p.F, p.spec, p.seq, 0, p.cells - 1, st.cfg.machine, p.row.joint)) do if e.part then E.cover(st, e.x, e.y, 23) end end
+    return true
   end end
 end
 -- Silo, concrete, landing pad and the cargo for the platform, queued behind the second bus. `do_` holds the director's own steps.
@@ -310,7 +320,7 @@ function S.open(st, do_, share, step, later)
   local two = st.designs[1].labs[2]
   if d.pad.arm then E.emit(st, "pad-belt", d.pad.arm, {nowire = true, size = 40}); E.emit(st, "pad-belt", B.lab_feed(two.F, two.cells, d.pad.k), {nowire = true}) end
   E.emit(st, "pad", B.pad(d.pad.F))
-  if step then step() end
+  if step then step(); if S.tiles(st, do_) then step() end end
   cargo(st)
 end
 -- What the step to the next size takes beyond what stands, as items.
