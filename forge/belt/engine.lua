@@ -183,6 +183,7 @@ end
 local function firm_node(st, g) return not st.pole or not g.e or g.e.n == st.pole end
 -- Poles joining a new pole to the planned grid. Returns the extra entities, already claimed.
 function E.wire(st, x, y, r)
+  if not T.ready() then T.survey(E.surface()) end   -- (the survey is not part of a save: a loaded game broke off here when a line of poles was the first thing it drew)
   local best
   for _, g in ipairs(st.grid) do if firm_node(st, g) then
     local d = ((g.x - x) ^ 2 + (g.y - y) ^ 2) ^ 0.5
