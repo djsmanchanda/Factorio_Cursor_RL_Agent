@@ -319,6 +319,25 @@ local function preload(st, want, ready_only)
   E.log{event = "ship", step = "kit", items = added, rockets = 1, preload = true}
   return added
 end
+-- What the first colony is going to ask for and has not been sent: {item, how many should lie at home}. The way to the planet is studied for a hundred thousand ticks while the hauler is
+-- built. Up to twenty machines of the mall stood idle in that time, and then not one of the colony's thirty kinds of things was there. (nil once the kit is packed: from then on rockets ask)
+function X.cargo(st)
+  local s = st.ship
+  if not s or not (s.step == "build" or s.step == "ready") or not hub(st) then return end
+  local t = first_trip(st)
+  if not t or t.kit then return end
+  local order, kit_items = kit_order(st, t)
+  local ghosts, total, names, out = ship_ghosts(s.p), {}, {}, {quiet = true}
+  for _, q in ipairs(order) do if kit_items[q[1]] and not K.locked(q[1]) then
+    if not total[q[1]] then names[#names + 1] = q[1] end
+    total[q[1]] = q[2]
+  end end
+  for _, n in ipairs(names) do
+    local k = total[n] - max(holds(st, n) - (ghosts[n] or 0), sent_of(s, n), 0)
+    if k > 0 then out[#out + 1] = {n, k} end
+  end
+  return out
+end
 X.pu_cost, X.pu_budget, X.kit_order, X.top_up, X.preload, X.pack = pu_cost, pu_budget, kit_order, top_up, preload, pack
 -- What comes up to a hold without room for it is lost. (Three landing pads went that way, one after the other, while nineteen hundred plates of iron lay in there; then the
 -- freighter left without any.) So before a rocket goes the plates beyond the first few hundred go down, and after them of the largest heap. Returns true when there is room.

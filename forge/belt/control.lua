@@ -1705,6 +1705,7 @@ local function plan(st)
   for _, c in pairs(net and alone and net.get_contents() or {}) do if c.quality == "normal" then stock[c.name] = c.count end end
   if not alone then for n, q in pairs(Hand.stock(st)) do stock[n] = (stock[n] or 0) + q end end
   st.stock_seen = stock
+  if game.tick % 600 < st.cfg.plan_every then st.cargo = X.cargo(st) end
   Ahead.tick(st, function(run, item, n)
     local n0, ids = #st.units, {}
     counter(st, run, item, n)
@@ -2104,6 +2105,8 @@ local function plan(st)
   end
   local tiles = st.hand and not pressed and Ahead.order(st, left)
   if tiles then needs[#needs + 1] = tiles end
+  -- (and what flies next, from machines nobody else needs)
+  if st.hand and st.cargo and #st.cargo > 0 then needs[#needs + 1] = st.cargo end
   if st.hand and not pressed and st.hand.gear_want and #st.hand.gear_want > 0 and (stock["steel-plate"] or 0) >= 250 then
     needs[#needs + 1] = st.hand.gear_want
   end

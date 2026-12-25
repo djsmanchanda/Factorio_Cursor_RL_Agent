@@ -305,7 +305,7 @@ function M.plan(st, needs, stock)
     end
   end end end
 
-  local dem, list, use
+  local dem, list, use, quiet
   local allowance = {}   -- one share of each dedicated line per pass, spent in queue order
   local function need(item, q, depth)
     if depth > 0 and room[item] then
@@ -326,11 +326,11 @@ function M.plan(st, needs, stock)
       local left = allowance[item] or st.rate[item] * (st.bench[item] and 90 or 20) + 5
       local own = min(left, q)
       allowance[item] = left - own
-      short[item] = (short[item] or 0) + own
+      if not quiet then short[item] = (short[item] or 0) + own end
       q = q - own
       if q <= 0 then return end
     end
-    if not r or depth > 12 then short[item] = (short[item] or 0) + q; return end
+    if not r or depth > 12 then if not quiet then short[item] = (short[item] or 0) + q end return end
     local crafts = max(ceil(q / r.y), st.cfg.min_batch[item] or 1)
     local d = dem[item]
     if not d then d = {item = item, n = 0, r = r}; dem[item] = d; list[#list + 1] = d end
@@ -340,7 +340,7 @@ function M.plan(st, needs, stock)
   end
 
   for at, group in ipairs(needs) do
-    dem, list, use = {}, {}, {}
+    dem, list, use, quiet = {}, {}, {}, group.quiet   -- (`quiet`: made with what is left over, and nobody is to hold back because it lacks something)
     for _, n in ipairs(group) do need(n[1], n[2], 0) end
     for _, d in ipairs(list) do
       while d.n > 0 and #idle > 0 and (stuck_item[d.item] or 0) < 2 do
@@ -349,7 +349,7 @@ function M.plan(st, needs, stock)
         -- waiting for the whole heap kept that and everything after it from the steel for up to two hundred thousand ticks.
         for ing, amt in pairs(d.r.i) do local have = room[ing] and ((wait[ing] or 0) < Ring.QUEUE and max(room[ing], amt) or room[ing]) or phys[ing] or 0; k = min(k, amt > 400 and have >= 0.4 * amt and max(1, floor(have / amt)) or floor(have / amt)) end
         if k < 1 then
-          for ing, amt in pairs(d.r.i) do if not room[ing] and (phys[ing] or 0) < amt then st.why[d.item] = ing end end
+          if not quiet then for ing, amt in pairs(d.r.i) do if not room[ing] and (phys[ing] or 0) < amt then st.why[d.item] = ing end end end
           break
         end
         -- prefer a machine already set to this recipe
