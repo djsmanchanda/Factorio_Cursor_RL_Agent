@@ -2688,3 +2688,8 @@ Open: loading the freighter takes 36,000 to 126,000 ticks a round beside a finis
   ("attempt to index upvalue 'grids'") when a line of poles for the coal drills was the first thing it drew. Since fe9df4a3.
 Evidence: seen once, in a game continued from 1.3 million, at 1,518,000. All 16 Forge test files and the fast gate (940) passed. Lifecycle: saves of versions since fe9df4a3 should be
 continued with this one.
+
+## 2026-12-25 17:31 IST — Forge belt factory: the unloading bay is studied last
+- `landing-pad-unloading-bay` (750 packs each of red, green, blue and white) is no goal any more but the last of the extras: nothing Forge draws uses it. In five games from scratch it was
+  done 60,000 to 290,000 ticks after `planet-discovery-gleba`, before the weapon upgrade and asteroid reprocessing.
+Evidence: all 16 Forge test files and the fast gate (940) passed; not played in full. Lifecycle: new Forge worlds only.
