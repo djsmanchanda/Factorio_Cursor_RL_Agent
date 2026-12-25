@@ -14,6 +14,7 @@ local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, mat
 local N, EA, SO, W = 0, 4, 8, 12
 local V = {}
 V.PACK = "metallurgic-science-pack"
+V.FLOW = {"tungsten-carbide", "tungsten-plate"}
 V.DIG = {["tungsten-ore"] = true, calcite = true}   -- by the engineer's hand
 V.GATHER = {"calcite", "tungsten-ore"}
 V.DUG = {["tungsten-ore"] = true, calcite = true, ["tungsten-carbide"] = true}   -- never ordered from home

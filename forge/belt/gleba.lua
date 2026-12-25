@@ -16,6 +16,7 @@ local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, mat
 local N, EA, SO, W = 0, 4, 8, 12
 local G = {}
 G.PACK = "agricultural-science-pack"
+G.FLOW = {"bioflux", "nutrients", "pentapod-egg"}
 -- what the engineer gathers, and from what
 G.DIG = {spoilage = true, yumako = true, jellynut = true, ["iron-ore"] = true, ["copper-ore"] = true, ["pentapod-egg"] = true}
 G.FRESH = {["pentapod-egg"] = true}
@@ -157,6 +158,17 @@ end
 -- The engineer looks after the garden: fruit from the wild while its own trees are few, nuts for boilers that went out, a cold river lit again, an egg
 -- for a chamber that has lost its own.
 local FEW = 7
+-- The river must have a working drain at both ends and both orchards
+-- must be able to replace the engineer's starter fruit.
+function G.safe(col, surface)
+  if col.cold_t or col.egg_t or not col.trees then return false end
+  for fruit,g in pairs(col.grove) do if (col.trees[fruit] or 0) < min(FEW,g.n) then return false end end
+  for _,role in ipairs{"food","egg1","science","rot","seeds1","seeds2"} do
+    local m = col.role[role]
+    if not (m and m.valid) or m.status == defines.entity_status.no_fuel then return false end
+  end
+  return surface.count_entities_filtered{name="heating-tower",force="player",limit=2} == 2
+end
 local function feed(col, loads, kind)
   local extra = {}
   for _, l in ipairs(loads) do extra[l.n] = (extra[l.n] or 0) + l.q end

@@ -11,6 +11,8 @@ local R = require("router")
 local Hand = require("hand")
 local Fleet = require("fleet")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
+local Manifest = require("manifest")
+local Handoff = require("handoff")
 local C = {}
 local N, EA, SO, W = 0, 4, 8, 12
 C.PLANET = {}                      -- name -> how that planet is laid out (vulcanus.lua, gleba.lua)
@@ -171,9 +173,9 @@ local function stock(col)
 end
 -- Everything still to be put down or filled in, as items. `first`: only that many pieces of the queue, and without the silo, whose steel and concrete
 -- fill a hold of their own.
-function C.bill(col, first)
+function C.bill(col, first, order)
   local b = {}
-  for i, id in ipairs(col.queue) do if not (first and (i > first or col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
+  for i, id in ipairs(order or col.queue) do if not (first and (i > first or col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
   for _, id in ipairs(col.active) do
     local u = col.units[id]
     for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then b[e.item or e.n] = (b[e.item or e.n] or 0) + 1 end end
@@ -196,10 +198,11 @@ end
 -- What is missing for as many pieces in line, one after the other, as `room` stacks hold the parts of: what a ship should bring first.
 function C.soon(col, room)
   local miss = {}
+  local order = col.cfg.export_kit and Manifest.order(col)
   for n = #col.queue, 0, -1 do
     local s = 0
     miss = {}
-    for item, q in pairs(C.bill(col, n)) do
+    for item, q in pairs(C.bill(col, n, order)) do
       local lack = q - (col.stock_seen[item] or 0)
       if lack > 0 then miss[item] = lack; s = s + ceil(lack / prototypes.item[item].stack_size) end
     end
@@ -209,6 +212,7 @@ function C.soon(col, room)
 end
 -- Something was flattened: back on the list it goes, ahead of everything else. (Robots put it up again; only what is lost for good has to be ordered.)
 function C.died(col, x)
+  col.hit = game.tick
   if not col.index then
     col.index = {}
     for _, u in ipairs(col.units) do for _, e in pairs(u.ents) do col.index[e.n .. ":" .. e.x .. ":" .. e.y] = e end end
@@ -269,7 +273,7 @@ local function requests(col, have)
   local stay = col.silo and col.silo.valid and P.STOCK or {}
   -- (its first rocket is ordered together with the silo: ordered after it, that came a whole round of the freighter later)
   local soon = {}
-  if not next(stay) then for n, q in pairs(P.STOCK or {}) do soon[n] = ceil(q / 2) end end
+  if not next(stay) then for n, q in pairs(P.STOCK or {}) do soon[n] = col.cfg.export_kit and q or ceil(q / 2) end end
   local function lacks(want, stay)
     for n, q in pairs(P.SPARE) do want[n] = (want[n] or 0) + q end
     for n in pairs(stay) do want[n] = want[n] or 0 end
@@ -383,6 +387,9 @@ local function plan(col)
   if lost and game.tick - col.lost_t > 5400 then col.lost_t = nil; E.log{event = "remake", item = lost, world = col.world}; P.remake(col, lost) end
   if game.tick % 600 < col.cfg.plan_every then requests(col, have) end
   if P.tend and game.tick % 300 < col.cfg.plan_every then P.tend(col, have) end
+  if col.cfg.handoff ~= false and game.tick % 300 < col.cfg.plan_every then
+    Handoff.observe(col, P, E.force().get_item_production_statistics(E.surface()), game.tick)
+  end
   if col.hand and not col.hand.away then col.dig = P.GATHER; Hand.triggers(col); Hand.plan(col) end
 end
 function C.tick(st, col)
@@ -417,7 +424,7 @@ function C.report(col)
     local n = game.surfaces[col.world].find_logistic_network_by_position({col.base.x, col.base.y}, "player")
     silo.home = n and {n.network_id, n.available_logistic_robots, n.all_logistic_robots, n.get_item_count(C.PLANET[col.world].PACK)}
   end
-  return {silo = silo, queue = #col.queue, active = #col.active, built = col.built, head = head, made = flow, want = col.want, wish = col.wish, doing = h and h.doing, at = h and {floor(h.c.position.x), floor(h.c.position.y)}, need = h and h.need, dark = #col.dark,
+  return {handoff = col.handoff, rescue = col.rescue, silo = silo, queue = #col.queue, active = #col.active, built = col.built, head = head, made = flow, want = col.want, wish = col.wish, doing = h and h.doing, at = h and {floor(h.c.position.x), floor(h.c.position.y)}, need = h and h.need, dark = #col.dark,
     hand = h and {goal = h.goal, final = h.final, asked = h.asked, ask_t = h.ask_t and game.tick - h.ask_t, path = h.path and #h.path, leg = h.leg, cool = h.cool - game.tick, idle = h.idle and h.idle - game.tick, dig = h.dig and h.dig.n, todo = #h.todo, tries = h.tries, pocket = h.pocket, stats = h.stats} or nil}
 end
 return C

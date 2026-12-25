@@ -11,7 +11,7 @@ local EMP, PACK, PLATE = "electromagnetic-plant", "electromagnetic-science-pack"
 local PU, LDS, STEEL = "processing-unit", "low-density-structure", "steel-plate"
 local BELT, ARM, BOX = "transport-belt", "fast-inserter", "passive-provider-chest"
 local ROD, VAULT = "lightning-rod", "fulgoran-ruin-vault"
-local F = {PACK = PACK, LOAD = 400, DIG = {}, GATHER = {}, DUG = {[EMP] = true}, STOCK = {}, SPARE = {}}
+local F = {PACK = PACK, LOAD = 400, FLOW = {PLATE, "superconductor", "supercapacitor"}, DIG = {}, GATHER = {}, DUG = {[EMP] = true}, STOCK = {}, SPARE = {}}
 F.WATCH = {"scrap", "holmium-ore", PLATE, EMP, "superconductor", "supercapacitor", PACK, "rocket-fuel", "rocket-part", "accumulator"}
 F.OPEN = {{"cargo-landing-pad", 1}, {"roboport", 1}, {"storage-chest", 2}, {"medium-electric-pole", 2},
   {"copper-cable", 24}, {STEEL, 16}, {"stone-brick", 8}, {"construction-robot", 30}, {"logistic-robot", 15}}
