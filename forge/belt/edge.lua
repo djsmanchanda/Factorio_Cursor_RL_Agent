@@ -69,7 +69,7 @@ function M.tend(p, ents)
     elseif x and e.stream and meter[e.stream] and (e.configured ~= x or e.meters ~= meter[e.stream]) then
       local belt = meter[e.stream]
       local b = belt.get_or_create_control_behavior()
-      b.read_contents, b.read_contents_mode = true, defines.control_behavior.transport_belt.content_reading_mode.entire_belt_hold
+      b.read_contents, b.read_contents_mode = true, defines.control_behavior.transport_belt.content_read_mode.entire_belt_hold
       belt.get_wire_connector(green, true).connect_to(x.get_wire_connector(green, true))
       local c = x.get_or_create_control_behavior()
       c.circuit_enable_disable = true
@@ -92,6 +92,68 @@ function M.ready(p, ents, roles)
   if Ship.reach(p) < Ship.REACH then return false, "fuel" end
   if roles.boiler.temperature < 500 or roles.turbine0.get_fluid_count("steam") <= 0 or roles.water.get_fluid_count("water") < 150 or roles.reactor.burner.remaining_burning_fuel <= 0 then return false, "steam" end
   return true
+end
+
+---------------------------------------------------------------- ammunition made on board
+-- A rocket lifts five finished shells or 25 rockets, but what fifty shells or 250 rockets are made of. The machine beside the hub that makes magazines from plates makes
+-- them too, one kind after the other, whichever the hold is shortest of.
+local function maker(ents)
+  local m
+  for _, e in ipairs(ents) do if e.recipe == Ship.AMMO and (not m or e.x < m.x) then m = e end end
+  local feed, out
+  for _, e in ipairs(ents) do if m and math.abs(e.x - m.x) <= 1 and e.y == m.y - 2 then if e.above then feed = e else out = e end end end
+  return m, feed, out
+end
+function M.recipe(item)
+  local r = prototypes.recipe[item]
+  local list = {}
+  for i, g in ipairs(r.ingredients) do list[i] = {g.name, g.amount} end
+  return list, r.products[1].amount
+end
+-- What has to be carried so that the stores can be made: ingredients for what is not there yet. `made`: which stores the ship makes itself.
+M.made = {M.SHELL, "rocket"}
+function M.materials(want, holds)
+  local list = {}
+  for n, q in pairs(want) do list[n] = q end
+  for _, n in ipairs(M.made) do
+    local k = (want[n] or 0) - holds(n)
+    list[n] = nil
+    if k > 0 then
+      local parts, gives = M.recipe(n)
+      for _, g in ipairs(parts) do list[g[1]] = (list[g[1]] or 0) + math.ceil(k / gives) * g[2] end
+    end
+  end
+  return list
+end
+-- Sets the machine to what is lacking most. Returns what it works on, or nil when all of it lies there and it is back at its magazines.
+function M.brew(p, ents, want)
+  local m, feed, out = maker(ents)
+  if not (m and feed and out and m.e and m.e.valid and feed.e and feed.e.valid and out.e and out.e.valid) then return end
+  local hub = p.hub.get_inventory(defines.inventory.hub_main)
+  local x, now, to, least = m.e, m.e.get_recipe(), nil, 1
+  now = now and now.name
+  for _, n in ipairs(M.made) do
+    local ready = hub.get_item_count(n) / math.max(1, want[n] or 0)
+    if (want[n] or 0) > 0 and E.force().recipes[n].enabled and ready < 1 then
+      local can = true
+      for _, g in ipairs(M.recipe(n)) do can = can and hub.get_item_count(g[1]) + x.get_item_count(g[1]) >= g[2] end
+      -- (it stays with what it is at until there is enough of that: every change empties the machine)
+      if can and (n == now and least >= 0 or ready < least) then to, least = n, n == now and -1 or ready end
+    end
+  end
+  local goal = to or Ship.AMMO
+  if now ~= goal then
+    if x.is_crafting() then return to end
+    for _, i in pairs(x.set_recipe(goal)) do hub.insert(i) end
+    local hand = feed.e.held_stack
+    if hand.valid_for_read then hub.insert(hand); hand.clear() end
+    for i = 1, feed.e.filter_slot_count do feed.e.set_filter(i, nil) end
+    for i, g in ipairs(M.recipe(goal)) do feed.e.set_filter(i, g[1]) end
+    -- (both arms ask the hub how many plates and magazines there are, which says nothing about the rest)
+    for _, arm in ipairs{feed, out} do arm.e.get_or_create_control_behavior().circuit_enable_disable = to == nil end
+    E.log{event = "edge", step = "makes", item = goal}
+  end
+  return to
 end
 
 -- Exchange the hull under way for the one with railguns. What stays keeps its settings; the game puts back into the hub what is taken down.
@@ -130,9 +192,12 @@ function step.stock(st, X, o)
   if not o.kit then
     o.kit = M.kit(st.ship)
     o.guns, o.kit[M.GUN] = o.kit[M.GUN], nil
-    for n, q in pairs(M.stores) do o.kit[n] = (o.kit[n] or 0) + q end
   end
-  local list = lack(st, X, o.kit)
+  local want = {}
+  for n, q in pairs(o.kit) do want[n] = q end
+  for n, q in pairs(M.stores) do want[n] = (want[n] or 0) + q end
+  local busy = M.brew(st.ship.p, st.ship.ents, M.stores)
+  local list = lack(st, X, M.materials(want, function(n) return X.holds(st, n) end)) or (busy or lack(st, X, M.stores)) and {}
   if list then if game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, st.ship, list, home) end return end
   X.orders(st, st.ship, {}, home)
   X.fly(st, "aquilo")
