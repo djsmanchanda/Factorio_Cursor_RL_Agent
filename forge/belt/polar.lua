@@ -37,7 +37,8 @@ local function fission(ents)
     local w, h = E.size(n, d)
     ents[#ents + 1] = g:ent(n, x, y, d, w, h, opt)
   end
-  for x = -13, -8 do put("transport-belt", x, -6, W) end
+  -- (the last tile turns away: straight on it would run into the side of the rocket belt, and magazines that no launcher takes would fill its lane)
+  for x = -13, -8 do put("transport-belt", x, -6, x == -13 and N or W) end
   for x = -13, -9, 2 do
     put("fast-inserter", x, -7, SOUTH, {filter = Ship.AMMO})
     put("gun-turret", x, -9, N)
