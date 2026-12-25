@@ -163,6 +163,7 @@ M.defaults = {
   },
   -- Upgrades once everything stands: the area that never rests while the labs go hungry gets better parts, one step at a time.
   planets = nil,                           -- other planets to settle, in this order: {"vulcanus"}
+  edge = false,                            -- after Aquilo: study the last technology and fly to the solar system edge (edge.lua)
   climb = nil,                             -- {per = ..., most = ...}: the target is `per` packs a second for every technology learnt, up to `most`
   upgrade = true, target = 1.0,            -- until the labs use so many packs of every colour a second; labs are drawn for it
   grow_every = 1800, grow_busy = 0.85, grow_blend = 0.3, grow_steps = 2,
@@ -217,6 +218,7 @@ function M.load(arg)
       if name == "aquilo" then cfg.polar_pending = true end
     end
   end
+  for _, name in ipairs(cfg.planets or {}) do if name == "aquilo" and cfg.edge then cfg.edge_pending = true end end
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg
 end
@@ -234,6 +236,13 @@ function M.research_goals(st)
       if st.study_i == #old then st.study_i = #goals end
       cfg.goals, cfg.polar_pending = goals, nil
     end
+  end
+  -- The end of the game: every technology on the way there is found from this one.
+  if cfg.edge_pending and not cfg.polar_pending then
+    local goals, old = {}, cfg.goals
+    for i, tech in ipairs(old) do if i == #old then goals[i] = "stellar-discovery-solar-system-edge" end; goals[#goals + 1] = tech end
+    if st.study_i == #old then st.study_i = #goals end
+    cfg.goals, cfg.edge_pending = goals, nil
   end
   return cfg.goals
 end
