@@ -259,3 +259,14 @@ Evidence: that game continued from 1.1 to 1.6 million with the repair: no buried
 million had no such cut. All 16 Forge test files and the fast gate (940) passed.
 Open: bare drills stand until a third of a line is bare, and many mines of the second factory are too small for their furnaces from the first day (in test). Lifecycle: new Forge worlds;
 belts that are cut already stay so.
+
+## 2026-12-25 19:26 IST — Forge belt factory: bare drills go at once, mines grow with their furnaces
+- Drills on bare ground are taken up as soon as the first crew of robots flies and no longer pass for drills that dig; before, they stood until a third of the line was bare. A fresh strip
+  comes when a fifth of what a line once had is gone and its belt is not full all the same.
+- Many mines are too small from the first day (ten drills for twenty-four electric furnaces, fifteen of them empty). Once the engineer has left, a mine grows when a third of its furnaces
+  stay without ore for half an hour while no drill waits. One strip at a time.
+Evidence, five maps from saves at 1.2 million to 1.9 million against the same version without it, per 100,000 ticks from 100,000 after landing on: iron plates +8/+5/+6/+3%, copper plates
++17/+7/+10/+5%, processing units +32/+5/+17/+17% on maps 1 to 4; landed at 1,203/1,256/1,341/1,407/1,500 thousand against 1,203/1,254/1,341/1,428/1,483. The memory guard stopped map 1 at 1.6
+and map 5 at 1.5 million: map 5 has no figure. The version against which it was compared lacked 277596a9 and ff89d0c9 as well. Growing before the engineer has left gave more still (map 5: iron
++30%, processing units +46%) but landed 98,000 later there. First packs of Vulcanus: not sooner (map 2 1,797,000 against 1,765,000). All 17 Forge test files and the fast gate (940) passed.
+Lifecycle: new Forge worlds; saves can be continued with it.

@@ -1311,7 +1311,9 @@ local function study(st)
     if pick then take(pick, 0) end
   end
 end
--- Ore runs out. When a third of a line's drills stand on bare ground a fresh strip is drawn on what is left of the patches and
+-- Ore runs out. Drills on bare ground are taken up as soon as robots fly, and count no more. (They stood until a third of the line was bare and passed for drills that dig, while the
+-- furnaces behind them ran empty: one mine of copper for the circuits of the rockets had none left that worked for three hundred thousand ticks.) When a fifth of what a line once had is
+-- gone, and its belt is not full all the same, a fresh strip is drawn on what is left of the patches and
 -- feeds the old one from behind; the idle drills are taken up and used again.
 local function strip_drills(s)
   local list = {}
@@ -1321,24 +1323,52 @@ end
 local promote
 local function refill(st)
   if not st.cfg.refill or (game.tick - st.t0) % 3600 >= st.cfg.plan_every then return end
-  local s, dry = E.surface(), defines.entity_status.no_minable_resources
+  local s, dry, full = E.surface(), defines.entity_status.no_minable_resources, defines.entity_status.waiting_for_space_in_destination
   local lines = {}
   for _, d in ipairs(st.designs) do
     for key, L in pairs(d.lines) do if L.drawn then lines[#lines + 1] = {key = key, line = L, strip = L.strip} end end
     for i, b in ipairs(d.steam or {}) do if b.mod == 0 or b.drawn == b.modules then lines[#lines + 1] = {key = "steam", line = b, strip = b.strip, i = i} end end
   end
   table.sort(lines, function(p, q) if p.key ~= q.key then return p.key < q.key end return (p.i or 0) < (q.i or 0) end)
+  -- What the furnaces say: a mine may be too small from the first day. (Ten drills fed twenty-four electric furnaces, fifteen of which stood empty, and no drill was bare.)
+  local ovens = {}
+  for _, u in ipairs(st.units) do local key = u.done and u.kind:match("^(.*)%-smelt$"); if key then
+    local o = ovens[key] or {0, 0}; ovens[key] = o
+    for _, e in pairs(u.ents) do local m = e.e; if m and m.valid and m.type == "furnace" then o[1] = o[1] + 1; if m.status == defines.entity_status.no_ingredients then o[2] = o[2] + 1 end end end
+  end end
+  local rate = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
   for _, x in ipairs(lines) do
     local L = x.line
-    if game.tick - (L.dug or -1e9) > 36000 * min(4, 1 + (L.vain or 0)) then
+    do
       L.strips = L.strips or {x.strip}
-      local dead, all = {}, 0
-      for _, q in ipairs(L.strips) do for _, e in ipairs(strip_drills(q)) do
+      local dead, all, idle, gone = {}, 0, 0, {}
+      local due = 0   -- drills of a later strip that are ordered and do not stand yet
+      for i, q in ipairs(L.strips) do for _, e in ipairs(strip_drills(q)) do
         local m = s.find_entity(e.n, {e.x, e.y})
-        if m then all = all + 1; if m.status == dry then dead[#dead + 1] = e end end
+        if not m and i > 1 and not (L.cleared and L.cleared[e.x * 4096 + e.y]) then due = due + 1 end
+        if m then all = all + 1; if m.status == dry then dead[#dead + 1] = e elseif m.status == full then idle = idle + 1 end end
       end end
+      local count = type(L.drawn) == "table" and L.drawn or x.key == "steam" and L or nil
       local rest = type(L.drawn) == "table" and L.drawn.mod or 0
-      if #dead > 0 and #dead >= all / 3 and rest > 0 then
+      L.peak = max(L.peak or 0, all)
+      local live, ripe = all - #dead, game.tick - (L.dug or -1e9) > 36000 * min(4, 1 + (L.vain or 0))
+      -- (each of them once: whoever takes it up may be a while)
+      L.cleared = L.cleared or {}
+      if st.crew_up then for _, e in ipairs(dead) do local k = e.x * 4096 + e.y; if not L.cleared[k] then L.cleared[k] = true; gone[#gone + 1] = e end end end
+      if #gone > 0 then
+        E.add(st, {kind = "clear", ents = {}, remove = gone})
+        if count and count.drills then count.drills = max(0, count.drills - #gone) end
+      end
+      -- hungry for five looks in a row, half an hour of play: not just late with a belt
+      local o = ovens[x.key]
+      L.hungry = o and o[2] >= 3 and o[2] >= o[1] / 3 and idle == 0 and live > 0 and (L.hungry or 0) + 1 or 0
+      -- (an electric furnace takes five ore in eight seconds)
+      -- (once the engineer has left: until then the freighter needs the belts, drills and hands more. One factory got twenty-four strips before that and landed a hundred thousand ticks later)
+      local more = st.hand and st.hand.away and L.hungry >= 5 and min(16, ceil(o[2] * 0.625 / rate)) or 0
+      -- (one strip after the other: the furnaces are hungry until it digs, and one mine was given sixteen drills more every half hour while the first of them still lay in the pockets. If
+      -- one cannot be built at all, the next may be tried after a while)
+      local short = ripe and L.peak > 0 and (due == 0 or game.tick - (L.dug or 0) > 150000) and (live <= 0.8 * L.peak and idle < 0.3 * live + 1 or more > 0)
+      if short and rest > 0 then
         -- only as much of a strip is opened as its furnaces need: the untouched part comes first
         L.dug = game.tick
         local n0, run, F = #st.units, L.strip.run, L.strip.F
@@ -1349,21 +1379,19 @@ local function refill(st)
           L.drawn.drills = L.drawn.drills + r.n
         end
         L.drawn.mod = 0
-        E.log{event = "refill", line = x.key, dead = #dead, of = all, got = L.drawn.drills - all, opened = rest}
-        E.add(st, {kind = "clear", ents = {}, remove = dead})
+        E.log{event = "refill", line = x.key, dead = #dead, of = all, peak = L.peak, empty = o and o[2], got = L.drawn.drills - all, opened = rest}
         local ids = {}
         for i = n0 + 1, #st.units do ids[#ids + 1] = i end
         promote(st, ids)
         return
-      elseif #dead > 0 and #dead >= all / 3 then
+      elseif short then
         L.dug = game.tick
-        local new, run = D.refill(st, L, max(6, #dead), x.key)
-        E.log{event = "refill", line = x.key, dead = #dead, of = all, got = new and new.count, belts = run and #run, why = not new and run or nil}
+        local new, run = D.refill(st, L, max(6, L.peak - live, more), x.key)
+        E.log{event = "refill", line = x.key, dead = #dead, of = all, peak = L.peak, empty = o and o[2], got = new and new.count, belts = run and #run, why = not new and run or nil}
         L.vain = not new and (L.vain or 0) + 1 or nil
         if new then
           local n0 = #st.units
           open_strip(st, L, x.key, new, run)
-          E.add(st, {kind = "clear", ents = {}, remove = dead})
           local ids = {}
           for i = n0 + 1, #st.units do ids[#ids + 1] = i end
           promote(st, ids)
