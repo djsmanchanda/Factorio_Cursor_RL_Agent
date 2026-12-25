@@ -2540,3 +2540,14 @@ Evidence, five maps, from tick 400,000 (games of the same version up to there): 
 for a6c4bd19 (from other saves). First platform 892/884/1,060/none/none by 1.15 million; white science 1,075/1,038 on maps 1 and 2, none by 1.1 million before. Blue science from
 scratch is unchanged (490 against 495). All Forge tests and the fast gate (940) passed. Open: rockets lack structures and tiles lack steel after the silo, maps 4 and 5 worst.
 Lifecycle: new Forge worlds only.
+
+## 2026-12-25 05:35 IST — Forge belt factory: parts for the first rockets are ready, white science about 120 thousand ticks sooner
+- A chest beside the silo that the engineer fills with rocket parts, so a silo no longer waits for one part that lies in a chest elsewhere. Three machines near the
+  mall make low density structures and the workshop makes rocket fuel; their lines on the second bus opened too late for the first rocket. The starter pack is fetched at once.
+- The first platform starts at 99 tiles and grows in steps (0.65 to 2.4 white packs a second) once the freighter stands. The first freighter has 314 tiles, with
+  4 accumulators and 7 panels, loads its chests first and leaves when everything ordered is aboard.
+Evidence, five maps, from tick 400,000 to 1.4 million. The rocket parts alone (same version with and without them): white science 979/914/1,005/1,073/1,150 thousand
+against 955/1,032/1,142/1,236/1,365; freighter finished 1,215/1,166/1,220/none/none against 1,204/1,221/1,383/none/none. Landed on Vulcanus on map 2 at 1,289 (1,379
+without); map 1 landed at 1,351 without them and not by 1.4 million with them. Purple science is later on four maps and missing on maps 4 and 5.
+All 12 Forge test files and the fast gate (940) passed. Open: the finished freighter waits for 10 to 11 rockets of cargo for Vulcanus, over 100 thousand ticks.
+Lifecycle: new Forge worlds only.

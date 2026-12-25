@@ -100,7 +100,9 @@ and waits. The first pumpjack is set ahead of its turn, as crude oil is what tea
 goes up near the mall: one refinery, six chemical plants and an assembler, fed by hand with engines, circuits and plates. Light oil is cracked into the gas tank that
 supplies sulfur. Above 4,500 lubricant (300 engines), the lubricant tank switches on heavy cracking too. Where a pipe fits,
 a pump sends gas above 3,000 to the first bus's plastic and sulfur plants. See [the oil district](OIL_DISTRICT.md) for the plumbing
-and proposed expansion. Once the labs know it, a mixer beside it makes the twelve hundred slabs of concrete for the first silo and its pad. Two more machines make the two hundred blue chips. The workshop makes the electric engines and
+and proposed expansion. Once the labs know it, a mixer beside it makes the twelve hundred slabs of concrete for the first silo and its pad. Two more machines make the blue chips for silo, pad and first rockets.
+Twenty thousand units of light oil are laid by before any is cracked, and become rocket fuel in a corner of the workshop (left out where there is no room for it). Three machines of their
+own near the mall make low density structures from plates and plastic; the tap chests for plastic and green circuits open further for these. The workshop makes the electric engines and
 batteries of the first robots, and the two hundred electric engines of the silo, long before the second bus does; a chest beside the engine lane saves the mall from making engines one by one. The engineer sets the first
 roboport and puts them in five at a time, up to sixty. The chests of the mall become ones robots can take from, and roboports go up first where chests with parts
 stand: a hundred robots that see no belts build nothing. Lab speed fills the wait for the first blue pack, and quicker robots come right after the robots themselves.
@@ -220,7 +222,8 @@ Research goals are a list (`goals`). When every list waits for packs nobody make
 
 `space = true` adds concrete, rocket fuel, a silo and a landing pad to the second bus. In Space Age the silo research needs only red, green and blue packs.
 A new game budgets 0.25 rocket parts a second (`silo_rate`), enough inputs for 20 launches in 240,000 ticks at 50 parts per launch.
-The first step opens 40% of this supply. The rest follows the platform cargo order. The mall and science have separate allowances.
+A chest beside the silo (`Workshop.hopper`) is filled by hand with structures, chips and fuel from other chests, as every tap keeps half of what passes until its own chest is full.
+Where there is a workshop, the line for concrete comes with the last taps. The first step opens 40% of this supply. The rest follows the platform cargo order. The mall and science have separate allowances.
 Four speed modules go into the silo as soon as they are known. Launches in quick succession rely on parts stocked ahead of time.
 
 **Steel is gathered long before the silo** ([ahead.lua](ahead.lua)). Silo, pad and two platforms take fifteen thousand plates and more. The chests at the taps of the steel and
@@ -234,25 +237,63 @@ straight one is added. (Two finished silos of six once stood for hundreds of tho
 
 The first rocket takes nothing but the pack the hub comes in: silo and pack come before everything else once they are known. The rest of the cargo follows as it is made, and what
 rockets have taken already is struck off. All of that is the game's own automation: the platform asks for what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
-says that whatever is left is enough. The machines that make the packs get speed modules.
+says that whatever is left is enough.
 
-The platform stands round its hub. Three arms each hold an asteroid collector and a crusher for one kind of chunk; one furnace and two
-assemblers take the other places. Inserters stop on a circuit condition, so the hub never fills with one product. The landing pad asks
-for packs, and one belt takes them to the labs. (`platforms = 4` in a new game: when the target climbs past what the platforms make, 0.33 packs a second each,
-or the labs run short of white packs, another one goes up, as long as no journey needs the rockets.)
+The platform stands round its hub. Each arm holds an asteroid collector and a crusher; one furnace and the assemblers take the other places. Inserters stop on
+a circuit condition, so the hub never fills with one product. The landing pad asks for packs, and one belt takes them to the labs.
+
+**Ice sets the pace.** Six chunks drift past for one with ice in it. A small platform in orbit round Nauvis is passed by 2.7 of those a minute, whether four, eight or
+twelve collectors look out for them. One side that caught only ice made 0.4 to 0.5 packs a second, and more assemblers changed nothing. So every collector
+takes every kind of chunk, and its crusher works on whatever the hub is shortest of (`S.steer`). Once `asteroid-reprocessing` is known, spare chunks of the
+other kinds are turned into ice.
+
+**It grows round the same hub** (`S.SIZES`), and nothing that stands is taken down or stopped for it:
+
+| Size | Assemblers | Tiles | Packs a second, measured | Tiles for one more pack a second |
+|---|---|---|---|---|
+| 1 | 2 at the hub with speed modules | 99 | 0.65 | |
+| 2 | 5 at the hub, a third arm | 169 | 1.3 | 110 |
+| 3 | speed modules in all of them | 205 | 1.45, with reprocessing 1.65 | 100 to 240 |
+| 4 | and a line of 4 | 361 | 2.4, needs reprocessing | 210 |
+
+Counting the 60 tiles in its starter pack, a second platform of the second size takes 175 tiles for one more pack a second, about the same. (Before, with one kind of
+chunk an arm and nothing but more platforms, it was 450.)
+
+The line on the fourth side has two belts between two rows of assemblers, with one kind of thing on each lane: ice, carbon, plates, and the packs that ride back to
+the hub. `tests/forge_decks.lua` follows every lane.
+
+**The freighter goes first.** One silo serves both, and every rocket and tile for a larger platform is one the freighter waits for. In a game where the platform grew at once
+it made 1.33 packs a second instead of 0.66, but green ones came at 0.75 and blue ones at 0.5: the study went no faster, and the freighter had half the loads. On another map it
+waited three hundred thousand ticks. So a platform grows when the freighter stands, no journey needs the rockets, the labs run short of white packs, and its steel comes
+together within a quarter of an hour. A second platform is only begun when none can grow
+(`platforms = 4` in a new game).
 
 ## Other planets
 
 `planets = {"vulcanus", "gleba"}`: once white science lands, the labs learn thrusters and the way to the next planet.
 
-**The freighter** ([ship.lua](ship.lua)) is a second platform. It makes its own fuel from asteroids. Fifteen turrets behind a stone wall, fed from a belt by fast arms, keep it
-whole: a turret fires a magazine a second, more than a plain arm hands it. A flight takes about 400 magazines, more than drifting ore gives, so it leaves with 750 and flies home
-with 450 or more, never with an empty turret. Two speed modules make them in time. The first flight waits for `physical-projectile-damage-5`. It carries spare parts and 50 repair
-packs, and puts back what asteroids knock off, in flight too. Of 85 flights on the test bench, one lost anything (it had left before every turret was loaded).
+**The freighter** ([ship.lua](ship.lua)) is a second platform that makes its own fuel from asteroids. The first one is as small as it can be, because every tile costs twenty
+plates of steel and a fiftieth of a rocket: 314 tiles instead of 488.
+
+- *No tanks.* The hub keeps the fuel as ice, carbon and ore, and two chemical plants pump straight into the thruster. That is a third of what it could burn, and the ship is nearly as fast
+  as the old one: a full thruster gets half as much out of its fuel, and drag grows with the square of the speed. In flight more chunks come in than it burns, so it may leave with
+  little (`REACH`).
+- *Turrets beside the hub.* Eight, four on either side. Two of them have an arm of their own straight from the hub, two hang on a belt of five tiles beside the collectors.
+- *Pace.* The hub puts its speed on the circuit wire, and no carbon goes into the fuel above 80 km/s. Faster, the guns have too little time and the panels cannot keep up.
+- *Accumulators.* Seven panels carry the average load and four accumulators the peaks, when three crushers and all plants run at once.
+- *Four furnaces* with a magazine machine of their own, past the hub: ten magazines in a thousand ticks from ore alone, twice what the guns take over Vulcanus. With one furnace
+  and its plates in the hub, the colony below took the plates and the ship hung there until its guns were empty.
+
+`plan(true)` is the same ship grown: four more turrets and three more panels for the weaker sun over Gleba, 377 tiles, nothing taken down. It grows once the first colony has its silo, with what
+flies along anyway, and goes to darker places only then.
+
+On the flight bench this ship lost one furnace in 86 legs with `physical-projectile-damage-4` and nothing in 36 with `-5`; the old one nothing in 105. With six turrets it was a piece in
+about every twelfth leg. It comes over Vulcanus with 500 magazines or more and home with 180 or more. In flight it uses 1.8 MW, 3.5 at the most; the panels give 1.26 at Nauvis, 1.9 on the way and 2.5 over
+Vulcanus. (Without anything from home it still comes back, with 117.) The accumulators run empty near Nauvis; then its machines slow down, and no turret has missed a magazine. The grown ship lost nothing in 21 legs to Gleba and back.
 
 **A journey** ([expedition.lua](expedition.lua)):
 
-0. The freighter takes 488 tiles, nearly ten thousand plates of steel, and no poles: a platform is one electric network from end to end, and only what runs underground needs deck above it. They are made and laid aside from the moment the first platform goes up, not when the labs know thrusters.
+0. Its tiles and parts are made and laid aside from the moment the first platform goes up, not when the labs know thrusters. No poles: a platform is one electric network from end to end, and only what runs underground needs deck above it.
 1. The colony is drawn from orbit, so the first flight carries exactly what it takes, in the order things are built in, as far as the hold allows.
 2. The engineer loads the rockets by hand, each with whatever mix it lifts. A silo alone loads one kind of thing at a time.
 3. With empty pockets the engineer rides up and flies along. The landing pad comes down first, the engineer beside it.
@@ -460,7 +501,7 @@ which takes about four minutes.
 |---|---|
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
 | `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, in a new game, and with the engineer on Vulcanus |
-| `tests/test_forge_space.py` | the platform builds itself from cargo and lands science |
+| `tests/test_forge_space.py` | the platform builds itself from cargo, lands science and grows once |
 | `tests/test_forge_ahead.py` | steel is gathered from a standing belt only, and no longer than something known still takes it |
 | `tests/test_forge_tech.py` | a start without research earns its first technologies, and a normal start keeps its own |
 | `tests/test_forge_scratch.py` | a new game starts with the game's own items and gets to drills, assemblers and steam power by hand |
@@ -495,6 +536,8 @@ Things the game does that cost a run each:
 - A cut boompuff blows up in the engineer's face.
 - A steam engine has an open end. A water pipe that touches it fills with steam: one refinery block never made a drop, and that world never flew.
 - A silo loads nothing for a hub that is nearly full, and a freighter without a free slot cannot store the magazines it makes.
+- Over Vulcanus the guns take about five magazines in a thousand ticks. The freighter used to wait there five minutes on every visit for packs nobody had made yet.
+- A freighter that ran out of magazines in mid flight lost up to 120 pieces; one with full guns never more than eleven. What it leaves with counts for more than the number of its guns.
 - Robots bring four of a thing when one is ordered. What is over a rocket's weight stays in the loader's hand until the next one.
 - A pipe beside another pipe joins it, whatever flows in it: crude in the water kept a whole workshop from starting.
 - A pipeline of a hundred short branches still counts from end to end. One small workshop more made it too wide, and every refinery on it stopped.

@@ -14,3 +14,11 @@ def test_decks_hang_together():
         pytest.skip("requires Lua")
     run = subprocess.run([lua, str(ROOT / "tests/forge_decks.lua")], cwd=ROOT / "forge/belt", text=True, capture_output=True)
     assert run.returncode == 0, run.stderr
+
+
+def test_platform_or_freighter_first():
+    lua = shutil.which("luajit") or shutil.which("lua")
+    if not lua:
+        pytest.skip("requires Lua")
+    run = subprocess.run([lua, str(ROOT / "tests/forge_first.lua")], cwd=ROOT / "forge/belt", text=True, capture_output=True)
+    assert run.returncode == 0, run.stderr

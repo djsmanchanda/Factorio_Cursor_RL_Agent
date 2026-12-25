@@ -681,10 +681,10 @@ local function open_campus(st)
     local shop = st.shop and st.shop.x
     step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
     for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
-    if d.silo then S.open(st, own, nil, step); power_up(st) end
+    if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
     step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
     step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
-    step(); for _, item in ipairs(items) do tap(item) end; power_up(st)
+    step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
   else
     for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
   end
