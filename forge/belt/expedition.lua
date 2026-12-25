@@ -771,10 +771,26 @@ local function rows(sec, list, from, least, ahead, st)
   return i
 end
 local AUTO = true
+-- Toggling hub.request_missing_construction_materials inserts/removes an automatic non-manual section at index 1,
+-- shifting every manual section index by 1. Keying by 1-based manual section ordinal keeps separate out/back sections stable.
+local function manual_section(point, ordinal)
+  local k = 0
+  for _, sec in ipairs(point.sections or {}) do
+    if sec.is_manual ~= false then
+      k = k + 1
+      if k == ordinal then return sec end
+    end
+  end
+end
 local function orders(st, s, list, from, least, ahead)
   local point = hub(st).get_requester_point()
-  local sec = s.section and point.get_section(s.section)
-  if not sec then sec = point.add_section(); s.section = sec.index end
+  local sec = s.m_section and manual_section(point, s.m_section)
+  if not sec then
+    sec = point.add_section()
+    local k = 0
+    for _, x in ipairs(point.sections or {}) do if x.is_manual ~= false then k = k + 1 end end
+    s.m_section = k > 0 and k or sec.index
+  end
   for k = 1, s.slots or 0 do sec.clear_slot(k) end
   s.slots = rows(sec, list, from, least, ahead, st)
 end
