@@ -411,7 +411,7 @@ local function mix(st)
   end
   st.silo.use_transitional_requests = false
   if not r.t then
-    -- half of the kinds in either chest, the many ones apart
+    -- half of the load in either chest
     local names = {}
     for n in pairs(r.items) do names[#names + 1] = n end
     table.sort(names, function(a, b) if r.items[a] ~= r.items[b] then return r.items[a] > r.items[b] end return a < b end)
@@ -419,13 +419,28 @@ local function mix(st)
     local sum = {}
     for k in ipairs(st.dock) do r.part[k], sum[k] = {}, 0 end
     for _, n in ipairs(names) do
-      local k = #sum > 1 and sum[2] < sum[1] and 2 or 1
-      r.part[k][n] = r.items[n]; sum[k] = sum[k] + r.items[n]
+      local k, q = #sum > 1 and sum[2] < sum[1] and 2 or 1, r.items[n]
+      -- (a heap goes through both: four hundred plates of steel in one chest kept one arm at work for five thousand ticks while the other had nothing to do)
+      if #sum > 1 and q >= 20 then
+        local half = floor(q / 2)
+        r.part[3 - k][n] = half; sum[3 - k] = sum[3 - k] + half; q = q - half
+      end
+      r.part[k][n] = q; sum[k] = sum[k] + q
     end
     shut(st, r.part)
   elseif not r.open then
     local all = true
-    for k, q in ipairs(st.dock) do for n, want in pairs(r.part[k]) do all = all and q.chest.e.get_item_count(n) >= want end end
+    for k, q in ipairs(st.dock) do
+      local coming
+      for n, want in pairs(r.part[k]) do if q.chest.e.get_item_count(n) < want then
+        -- (what lies in no chest at home and is on no robot does not come: the rocket goes without it. Two barrels of lubricant kept a finished one for eighteen thousand ticks, three rounds in a row.
+        -- That the chests have not grown for a while says nothing: the first plates of a load are four thousand ticks on their way)
+        coming = coming or q.chest.e.get_requester_point().targeted_items_deliver or {}
+        local due = (st.stock_seen[n] or 0) > 0 or game.tick - r.t < 1200
+        for _, i in pairs(coming) do due = due or i.name == n and i.count > 0 end
+        all = all and not due
+      end end
+    end
     if all or game.tick - r.t > 18000 then
       shut(st)
       for _, q in ipairs(st.dock) do q.arm.e.use_filters = false end
@@ -690,15 +705,20 @@ end
 local function rows(sec, list, from, least, ahead, st)
   local names, i = {}, 0
   for n in pairs(list) do names[#names + 1] = n end
-  local function rank(n) return n == "iron-plate" and 0 or ahead and ahead[n] and 1 or 2 end   -- (plates are magazines, and those take longest)
+  local function rank(n) return ahead and ahead[n] and 0 or n == "iron-plate" and 1 or 2 end   -- (plates are magazines, and those take long: next after what the colony waits for)
   table.sort(names, function(a, b) local p, q = rank(a), rank(b); if p ~= q then return p < q end return a < b end)
+  -- (a rocket begins only when all of its smallest load lies where robots see it. Home keeps some five hundred plates there and was asked for a thousand at a time: they never came)
+  local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)
   for _, n in ipairs(names) do
     i = i + 1
     local miss = max(1, list[n] - holds(st, n))
+    local there = net and net.get_item_count(n) or 0
+    if there > 0 then miss = min(miss, max(1, floor(0.8 * there))) end
     sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = list[n], minimum_delivery_count = least or min(miss, max(1, floor(LIFT / prototypes.item[n].weight))), import_from = from})
   end
   return i
 end
+local AUTO = true
 local function orders(st, s, list, from, least, ahead)
   local point = hub(st).get_requester_point()
   local sec = s.section and point.get_section(s.section)
@@ -950,6 +970,126 @@ local function worth(st, t)
   for item, q in pairs(t.col.want or {}) do if not (P.SPARE[item] and q < P.SPARE[item] / 2) then return true end end
   return false
 end
+-- What the next flight takes to a colony. `aboard`: what is on its way there already.
+-- What builds the colony comes before what builds its silo, and small orders first: a colony that lacks a few belts should not wait for a thousand
+-- slabs of concrete.
+local function choose(t, aboard)
+  local load, room = {}, HOLD
+  local function less(want)
+    if not aboard then return want end
+    local o = {}
+    for n, q in pairs(want) do local d = q - (aboard[n] or 0); if d > 0 then o[n] = d end end
+    return o
+  end
+  local function stacks(n, q) return q / prototypes.item[n].stack_size end
+  local function take(want)
+    local names = {}
+    for n in pairs(want) do names[#names + 1] = n end
+    table.sort(names, function(a, b) local p, q = stacks(a, want[a]), stacks(b, want[b]); if p ~= q then return p < q end return a < b end)
+    for _, n in ipairs(names) do
+      local k = min(want[n], room * prototypes.item[n].stack_size)
+      if k > 0 then load[n] = (load[n] or 0) + k; room = room - ceil(k / prototypes.item[n].stack_size) end
+    end
+  end
+  -- (what the next pieces in line take, as many of them as fit, comes first of all. Small orders alone once filled the hold twice over, the few hundred iron plates everything there
+  -- waited for stayed below, and the colony stood still for two hundred thousand ticks)
+  take(less(C.soon(t.col, HOLD)))
+  local soon, first, more = C.soon(t.col, 8), less(t.col.first or {}), {}
+  for n, q in pairs(first) do local d = q - (load[n] or 0); if d > 0 then more[n] = d end end
+  take(more)
+  local urgent, rush = {}, nil
+  local spare = C.PLANET[t.world].SPARE
+  for n, q in pairs(load) do urgent[n] = q; if not spare[n] or q > spare[n] then rush = true end end
+  local rest = {}
+  for n, q in pairs(less(t.col.want or {})) do local d = q - (first[n] or 0); if d > 0 then rest[n] = d end end
+  take(rest)
+  return load, soon, urgent, rush
+end
+-- Two chests beside the silo gather the next load while the freighter is away. (Parts lie two to four hundred tiles from there and a robot carries two: one rocket of steel is a journey
+-- of nine thousand ticks for all two hundred of them. That began only when the ship was back, with a finished rocket waiting beside empty chests for most of forty to a hundred and twenty
+-- thousand ticks a round.) The chests at the arms, and the silo itself, are filled from here.
+local function gather(st)
+  if game.tick % 600 >= st.cfg.plan_every or not st.dock or #st.dock == 0 or K.locked("buffer-chest") then return end
+  local s, d = st.ship, st.larder
+  if st.hand and not st.hand.away then
+    -- (the engineer loads rockets by hand)
+    for _, e in ipairs(d or {}) do
+      if (e.slots or 0) > 0 and e.e and e.e.valid then local sec = e.e.get_requester_point().sections[1]; for i = 1, e.slots do sec.clear_slot(i) end end
+      e.slots = 0
+    end
+    return
+  end
+  if not d then
+    d = {}; st.larder = d
+    local n0 = #st.queue
+    for _, q in ipairs(st.dock) do
+      local e = E.spot(st, q.chest.x, q.chest.y, "buffer-chest", 8)
+      if e then d[#d + 1] = e; E.emit(st, "larder", {e}, {nowire = true}) end
+    end
+    local q = {}
+    for i = n0 + 1, #st.queue do q[#q + 1] = st.queue[i] end
+    for i = 1, n0 do q[#q + 1] = st.queue[i] end
+    st.queue = q; E.reorder(st)
+    E.log{event = "ship", step = "larder", chests = #d}
+  end
+  -- Stronger arms as well, but not while a load is due soon: without its arms the silo threw back five hundred plates and loaded the rest of that round by itself.
+  if not AUTO and not st.dock_arms and not K.locked("bulk-inserter") and s.to ~= (storage.world or "nauvis") and where(st) ~= (storage.world or "nauvis") then
+    st.dock_arms = true
+    local n0, arms = #st.queue, {}
+    for _, q in ipairs(st.dock) do if q.arm.n == "fast-inserter" then arms[#arms + 1] = {n = q.arm.n, x = q.arm.x, y = q.arm.y, d = q.arm.d, ent = q.arm} end end
+    E.upgrade(st, "dock-arms", arms, {["fast-inserter"] = "bulk-inserter"})
+    for i = n0 + 1, #st.queue do table.insert(st.queue, i - n0, table.remove(st.queue, i)) end
+    E.reorder(st)
+  end
+  if #d == 0 then return end
+  for _, e in ipairs(d) do if not (e.e and e.e.valid) then return end end
+  if not d.open then
+    d.open = true
+    for _, q in ipairs(st.dock) do if q.chest.e and q.chest.e.valid then q.chest.e.request_from_buffers = true else d.open = nil end end
+    st.silo.request_from_buffers = true
+  end
+  local list = {}
+  local at_home = where(st) == (storage.world or "nauvis")
+  if at_home and s.route and s.all then
+    for n, q in pairs(s.all) do list[n] = q - holds(st, n) end
+    local function out(inv) for _, i in pairs(inv.get_contents()) do if list[i.name] then list[i.name] = list[i.name] - i.count end end end
+    out(st.silo.get_inventory(defines.inventory.rocket_silo_rocket))
+    for _, q in ipairs(st.dock) do if q.chest.e and q.chest.e.valid then out(q.chest.e.get_inventory(defines.inventory.chest)) end end
+  else
+    local t = st.trips[s.route or s.last or 0]
+    if not (t and t.col and t.col.landed) then t = nil; for _, q in ipairs(st.trips) do if q.col and q.col.landed and q.col.want then t = q; break end end end
+    if not t or not t.col.want then return end
+    -- (what the hold still has for them is as good as there)
+    local aboard = {}
+    if not at_home then for n in pairs(s.load or t.kit or {}) do aboard[n] = holds(st, n) end end
+    list = choose(t, aboard)
+    -- set aside, and made if it is not there
+    st.standing = {{"barrel", 4}, {"iron-stick", 64}}
+    for n, q in pairs(list) do st.standing[#st.standing + 1] = {n, q} end
+    -- Plates for the magazines of the way once all of that lies there: a thousand of them take the whole fleet two journeys and more.
+    local all = true
+    for n, q in pairs(list) do
+      local have = 0
+      for _, e in ipairs(d) do have = have + e.e.get_item_count(n) end
+      all = all and have >= min(q, st.stock_seen[n] or 0)
+    end
+    if all then list["iron-plate"] = (list["iron-plate"] or 0) + 1000 end
+    table.sort(st.standing, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
+  end
+  local names = {}
+  for n, q in pairs(list) do if q > 0 then names[#names + 1] = n end end
+  table.sort(names)
+  for k, e in ipairs(d) do
+    local point = e.e.get_requester_point()
+    local sec, i = point.sections[1] or point.add_section(), 0
+    for j, n in ipairs(names) do
+      local q = floor((list[n] + (j + k) % #d) / #d)
+      if q > 0 then i = i + 1; sec.set_slot(i, {value = {type = "item", name = n, quality = "normal", comparator = "="}, min = q}) end
+    end
+    for j = i + 1, e.slots or 0 do sec.clear_slot(j) end
+    e.slots = i
+  end
+end
 local function col_ready(t) return t.col.silo and t.col.silo.valid end
 local function line(st)
   local s = st.ship
@@ -963,7 +1103,7 @@ local function line(st)
     if not s.home_t then
       s.home_t = game.tick; s.route, t = nil, nil
       local few = 4 * (Ship.KEEP - holds(st, Ship.AMMO))
-      orders(st, s, few > 1000 and not (st.hand and not st.hand.away) and {["iron-plate"] = min(2000, few)} or {}, at)
+      orders(st, s, few > 1000 and not (st.hand and not st.hand.away) and {["iron-plate"] = min(1000, few)} or {}, at)
     end
     -- the packs go down first
     for _, n in ipairs(X.PACKS) do if holds(st, n) > 0 and game.tick - s.home_t < 3600 then return end end
@@ -974,33 +1114,8 @@ local function line(st)
       if not s.route and st.trips[s.last or 0] and st.trips[s.last].step == "run" and worth(st, st.trips[s.last]) then s.route = s.last end
       if not s.route then return end
       t = st.trips[s.route]
-      s.load, s.load_t = {}, game.tick
-      -- what builds the colony before what builds its silo, and small orders first: a colony that lacks a few belts should not wait for a thousand
-      -- slabs of concrete
-      local room, first = HOLD, t.col.first or {}
-      local function stacks(n, q) return q / prototypes.item[n].stack_size end
-      local function take(want)
-        local names = {}
-        for n in pairs(want) do names[#names + 1] = n end
-        table.sort(names, function(a, b) local p, q = stacks(a, want[a]), stacks(b, want[b]); if p ~= q then return p < q end return a < b end)
-        for _, n in ipairs(names) do
-          local k = min(want[n], room * prototypes.item[n].stack_size)
-          if k > 0 then s.load[n] = (s.load[n] or 0) + k; room = room - ceil(k / prototypes.item[n].stack_size) end
-        end
-      end
-      -- (what the next pieces in line take, as many of them as fit, comes first of all. Small orders alone once filled the hold twice over, the few hundred iron plates everything there
-      -- waited for stayed below, and the colony stood still for two hundred thousand ticks)
-      take(C.soon(t.col, HOLD))
-      s.soon = C.soon(t.col, 8)
-      local more = {}
-      for n, q in pairs(first) do local d = q - (s.load[n] or 0); if d > 0 then more[n] = d end end
-      take(more)
-      s.first, s.rush = {}, nil
-      local spare = C.PLANET[t.world].SPARE
-      for n, q in pairs(s.load) do s.first[n] = q; if not spare[n] or q > spare[n] then s.rush = true end end
-      local rest = {}
-      for n, q in pairs(t.col.want or {}) do local d = q - (first[n] or 0); if d > 0 then rest[n] = d end end
-      take(rest)
+      s.load, s.soon, s.first, s.rush = choose(t)
+      s.load_t = game.tick
       -- what asteroids have knocked off comes along with the same order
       local list, fix = {}, S.missing(s.p)
       s.fix = next(fix) and fix or nil
@@ -1009,8 +1124,9 @@ local function line(st)
       for n, q in pairs(Ship.SPARE) do if holds(st, n) < q / 2 then list[n] = (list[n] or 0) + q end end
       if s.fix and holds(st, Ship.AMMO) < 100 then list[Ship.AMMO] = 200 end
       local few = Ship.KEEP - holds(st, Ship.AMMO) - 25
-      if few > 0 then list["iron-plate"] = (list["iron-plate"] or 0) + min(1000, 4 * few); s.first["iron-plate"] = s.first["iron-plate"] or 0 end
-      s.all, s.crammed, s.asked, s.parted, s.direct, s.rounds, s.mix = list, nil, nil, nil, nil, 0, nil
+      if few > 0 then -- (what came up on arrival counts. It was ordered twice, and nine to eighteen stacks of plates nobody had asked for left the concrete of a silo behind)
+        list["iron-plate"] = (list["iron-plate"] or 0) + min(1000, max(0, 4 * few - holds(st, "iron-plate"))); s.first["iron-plate"] = s.first["iron-plate"] or 0 end
+      s.all, s.crammed, s.asked, s.parted, s.direct, s.rounds, s.mix, s.on, s.on_t = list, nil, nil, nil, nil, 0, nil, nil, game.tick
       E.log{event = "ship", step = "loads", to = t.world, list = s.load, fix = s.fix}
       return
     end
@@ -1026,14 +1142,35 @@ local function line(st)
     local full, most = true, true
     for n, q in pairs(s.load) do if (held[n] or 0) < q then full = false; break end end
     for n, q in pairs(s.first or {}) do if (held[n] or 0) < q then most = false; break end end
+    -- What home has none of is not waited for once the rest is up, if that is at least half of the load.
+    if not full and not s.mix and s.rounds > 0 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+      local none, up, sum = true, 0, 0
+      for n, q in pairs(s.load) do
+        local size, got = prototypes.item[n].stack_size, min(q, held[n] or 0)
+        up, sum = up + got / size, sum + q / size
+        if got < q and (st.stock_seen[n] or 0) > 0 then none = false end
+      end
+      s.none_t = none and up >= sum / 2 and (s.none_t or game.tick) or nil
+      if s.none_t and game.tick - s.none_t > 3000 then full = true end
+    else s.none_t = nil end
     -- (a wreck stays where it is until it is whole again, but a few panels are not worth more than ten minutes)
     local waited = game.tick - s.load_t
     local broken = s.fix and not s.growing and waited < 36000 and (S.tend(s.p, s.ents) > 0 or next(S.missing(s.p)))
     -- (a full hold has no room for more magazines)
     local crowded = h_ent.get_inventory(HUB).count_empty_stacks() == 0
-    local fit = X.fit(st, (crowded or waited > 108000) and X.FULL or waited > 72000 and X.FIRST or X.OUT, nil, waited < 36000)
-    local late = waited > (not s.rush and 150000 or most and 36000 or 72000)
     local aloft = s.shot and game.tick - s.shot < 2400   -- a rocket is still on its way up
+    -- Nothing has come for a while and nothing is on its way: home does not have the rest, or there is no room for it. (With all but forty red circuits on board, of which home had none,
+    -- the ship waited until its time was up.)
+    local done = false
+    if AUTO and s.asked then
+      local on = 0
+      for n in pairs(s.all) do on = on + (held[n] or 0) end
+      local pod = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
+      if on ~= s.on or pod and not pod.is_empty() or st.silo.transitional_request_target then s.on, s.on_t = on, game.tick end
+      done = game.tick - s.on_t > 5000
+    end
+    local fit = X.fit(st, (crowded or waited > 108000) and X.FULL or (waited > 72000 or done) and X.FIRST or X.OUT, nil, waited < 36000 and not done)
+    local late = done or waited > (not s.rush and 150000 or most and 36000 or 72000)
     if not s.crammed and not (late and fit) and (broken or not full or not fit) then
       if s.asked then
         -- An order says how few are enough, counted when it was written, and the silo waits at the first one it cannot fill. When nothing has come for a
@@ -1044,7 +1181,7 @@ local function line(st)
           if d > 0 then left = left + d; if (st.stock_seen[n] or 0) >= min(d, LIFT / prototypes.item[n].weight) then ready[n] = true end end
         end
         if left ~= s.left then s.left, s.left_t = left, game.tick
-        elseif game.tick - s.left_t > 6000 and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+        elseif game.tick - s.left_t > (AUTO and 1800 or 6000) and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
           s.left_t = game.tick
           orders(st, s, s.all, at, nil, ready)
         elseif game.tick - s.left_t > 6000 and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
@@ -1055,6 +1192,9 @@ local function line(st)
         end
         return
       end
+      -- Everything the hub wants stands on its list, and the silo sees to it: robots bring it, small orders share a rocket. (Loads mixed by hand, through two chests and their arms, held a
+      -- finished rocket for up to eighteen thousand ticks each when one part was missing, four times a round.)
+      if AUTO then st.silo.use_transitional_requests = true; s.asked = true; orders(st, s, s.all, at, nil, s.first); return end
       -- one rocket or three that the silo orders by itself, then the mixed ones
       local parts = {}
       -- (a silo begins with nothing that does not lie there for a whole rocket. Home keeps five hundred plates and was asked for a thousand: twenty thousand ticks of
@@ -1187,6 +1327,7 @@ function X.tick(st)
   if kept == 0 and st.ship.route and not (st.ship.there and game.tick - st.ship.there > 3600) then kept = st.ship.load and st.ship.load["iron-plate"] or 0 end
   S.spare(st.ship.ents, "iron-plate", kept)
   st.ship.kept = kept
+  gather(st)
   -- one journey at a time; the line runs in between
   for _, t in ipairs(st.trips) do
     if step[t.step] then step[t.step](st, t); if t.step ~= "find" and t.step ~= "fetch" then return end; break end
