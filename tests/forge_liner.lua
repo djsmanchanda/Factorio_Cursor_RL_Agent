@@ -80,3 +80,14 @@ assert(not next(H.ride_gap(col, {STOCK={}})), "local rocket production")
 col.silo.rocket_silo_status = defines.rocket_silo_status.rocket_ready
 assert(not next(H.ride_gap(col, {STOCK=stock})), "a ready rocket needs no extra delivery")
 print("ok")
+
+-- what is set aside for its next stop: only while it is under way, and only as much as the load lacks
+st.liner.p.space_location = {name = "nauvis"}; assert(not L.lends(st), "at home its plates are its own")
+st.liner.p.space_location = {name = "vulcanus"}; assert(L.lends(st))
+st.liner.p.space_location = nil; assert(L.lends(st), "in flight")
+st.liner.step = "build"; assert(not L.lends(st), "a ship that is being built needs its parts"); st.liner.step = "run"
+local lent, left = {["iron-plate"] = 974}, {["iron-plate"] = 0, pipe = 7}
+L.borrow(lent, left, {["iron-plate"] = 818, pipe = 5})
+assert(left["iron-plate"] == 818 and lent["iron-plate"] == 156 and left.pipe == 7)
+L.borrow(lent, left, {["iron-plate"] = 1000})
+assert(left["iron-plate"] == 974 and lent["iron-plate"] == 0, "never more than lies there")

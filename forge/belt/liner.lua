@@ -24,6 +24,15 @@ local function ground(st, want)
   table.sort(l, function(a, b) return a[1] < b[1] end)
   st.standing_more = l
 end
+-- What lies ready for its next stop, while it is under way: a rocket the engineer loads now may take of that.
+-- (The mall's chests hold about a thousand plates, and the last list still claimed as many: loads for Gleba and Fulgora waited beside a ready silo for up to two million ticks.)
+function L.lends(st) local o = st.liner; return o and o.step == "run" and o.p and o.p.valid and at(o) ~= home() or false end
+function L.borrow(lent, left, bom)
+  for n, q in pairs(bom) do
+    local k = min(lent[n] or 0, q - (left[n] or 0))
+    if k > 0 then left[n], lent[n] = (left[n] or 0) + k, lent[n] - k end
+  end
+end
 -- Does it look after this colony?
 function L.serves(st, t) return st.liner and st.liner.step == "run" and st.trips and st.trips[1] == t or false end
 
