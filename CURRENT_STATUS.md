@@ -329,3 +329,15 @@ Evidence: three games started at once ran two and one; all 18 Forge test files p
   at 56 instead of 200 for 600,000 ticks and finished rockets waited for cargo. What no load has asked for in 9,000 ticks now goes back; what is on the list stays (`gather` in [expedition.lua](forge/belt/expedition.lua)).
 Evidence: that game (map 2) continued from 1.4 million: fleet 60 to 200 by 1,466,000, and 496 packs home at 1,547,000 where the ship had brought none. One game; a round on five maps is running. All 18 Forge
 test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-26 03:27 IST — Forge belt factory: three changes tried and left out, work handed over
+Five maps each. Judged against rounds of the same code line; single late milestones move by up to 100,000 ticks by chance. Patches and reports lie in `data/forge-lab/helpers/<name>/`.
+- **Platforms drawn by a planner** (`platform`, 1.5 million): the first platform makes 0.50 packs a second instead of 0.65 for one rocket less. Vulcanus was researched later on all five maps, by 23,000 to
+  88,000 ticks. Left out as it is; not tried: `S.RATES[1] = 0.65`.
+- **Concrete and steel for the colony's silo made on Vulcanus** (`concrete`): the lead of the first trials on map 1 is gone with the fleet repaired (first packs home 1,594,000 against 1,580,000). The base round broke
+  off, so maps 3 to 5 have no full pair.
+- **Two belts instead of three at the silo** (`silos/belts.patch`, from scratch to 1.1 million): 139 to 365 belt pieces less; the silo stands 5,000 and 23,000 ticks sooner on two maps, 21,000 to 61,000 later on three.
+  **Several silos** (`silos/silos.patch`): no game ever built a second one.
+- **Open:** a game on map 4 went on without a log line after 1,357,200 (`route_failed` for "iron1 refill") while one game of the round grew to 8.4 GB and Starship ran out of memory. From its save at 1.3 million it
+  passes the spot with 3.9 GB. Play no more than about six late games at once there.
+Lifecycle: nothing.
