@@ -23,4 +23,17 @@ assert(H.in_vain(h, mall, 6300)); local n = 0; for _ in pairs(h.dull) do n = n +
 -- what something waits for stays urgent once it is marked on the ground, whatever kind it is; the rest of a factory is not
 assert(H.urgent{kind = "camp"} and H.urgent{kind = "freight"} and H.urgent{kind = "shop", first = true})
 assert(not H.urgent{kind = "shop"} and not H.urgent{kind = "c-iron3-mine", first = false})
+-- the chest of a bench: with nothing short it counts for more the longer it is empty
+local st, bench = {short = {}}, {give = {["processing-unit"] = 0.15}}
+local function fill(lack) return {item = "electronic-circuit", keep = 800, lack = lack} end
+local f = fill(800)
+assert(H.feed(st, bench, f, 0, 600, 0) == 200 and H.feed(st, bench, f, 0, 600, 4000) == 1200 and H.feed(st, bench, f, 300, 600, 4020) == 60 and not f.dry_t)
+-- when the factory lacks what it makes, it comes before other work and before it is empty, but not for a handful
+st.short["processing-unit"] = 92
+assert(H.feed(st, bench, fill(800), 0, 600, 0) == 15000 and H.feed(st, bench, fill(650), 150, 600, 0) == 15000)
+assert(H.feed(st, bench, fill(500), 300, 600, 0) == 60 and H.feed(st, bench, fill(800), 0, 40, 0) == 200)
+st.short = {["steel-plate"] = 50}
+assert(H.feed(st, bench, fill(800), 0, 600, 0) == 200)
+-- the chest beside the silo as before
+assert(H.feed(st, {give = {["rocket-part"] = 0}, silo = true}, {keep = 100, lack = 100}, 0, 20, 0) == 15000)
 print("ok")
