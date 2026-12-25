@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Path: forge/forge.py | Purpose: Run Forge worlds headless at full speed, one or many at a time, and collect results.
 """Each run is one Factorio process in --test-save mode: no server, no RCON, no network ports."""
-import argparse, concurrent.futures as cf, json, os, shutil, subprocess, sys, time
+import argparse, concurrent.futures as cf, contextlib, fcntl, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +54,32 @@ def workers(mode="many"):
     return max(1, min(int((free - KEEP_GB) / GAME_GB), (os.cpu_count() or 4) * 3 // 4))
 
 
+def running():
+    """How many games of the lab's own engine run on this machine, whoever started them."""
+    exe, n = str(LAB / "runtime/bin/x64/factorio"), 0
+    for p in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            n += p.read_bytes().split(b"\0")[0].decode(errors="replace") == exe
+        except OSError:
+            pass
+    return n
+
+
+@contextlib.contextmanager
+def turn():
+    """Start a game inside this: with a number in LAB/at_once no more than that many run at once here, a visible one included. Without the file there is no limit."""
+    try:
+        most = int((LAB / "at_once").read_text())
+    except (OSError, ValueError):
+        yield
+        return
+    with open(LAB / ".gate", "w") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        while running() >= max(1, most):
+            time.sleep(1)
+        yield
+
+
 def env():
     """Large memory pages for the game's own memory: a world is hundreds of MB read every tick (+13%, same results)."""
     old = os.environ.get("GLIBC_TUNABLES")
@@ -80,8 +106,13 @@ def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground
            "--test-save", str(d / "start.zip"), "--test-ticks", str(cfg.get("max_ticks", 400000) + 10), "--test-arg", json.dumps(cfg)]
     with open(d / "stdout.txt", "w") as out:
         try:
-            code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, timeout=timeout, cwd=d, env=env()).returncode
+            with turn():
+                t = time.time()   # (the wait for a turn does not count)
+                game = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=d, env=env())
+            code = game.wait(timeout)
         except subprocess.TimeoutExpired:
+            game.kill()
+            game.wait()
             code = "timeout"
     log = (d / "stdout.txt").read_text()
     err = log[log.find("non-recoverable") - 60:][:1500] if "non-recoverable" in log else ""

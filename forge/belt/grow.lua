@@ -170,6 +170,8 @@ end
 
 -- The ladder of one area. Returns a word for the log, or nil when nothing is left to improve.
 local function improve(st, a, open_line)
+  -- Labs are almost always pack-limited rather than lab-count-limited; keep productivity modules in labs instead of overwriting with speed.
+  if a.kind == "lab" and not K.locked("productivity-module") then return nil end
   a.step = a.step + 1
   local key, part = a.kind:match("^(.+)%-(%a+)$")
   if part == "mine" or part == "smelt" then
@@ -207,7 +209,92 @@ local function widen(st, l)
 end
 -- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
 -- can stay open for a long time: none of those may keep the factory from growing.
-local SIDE = {["up-tier"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
+local SIDE = {["up-tier"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
+-- Proactive productivity modules once bots fly: labs first (+8%/+12% free science on every pack), then rocket-part workshop benches,
+-- then high-value bus rows. One batch at a time, yielding whenever a rocket load is waiting or red circuits are tight.
+local PROD_MOD = {"productivity-module", "productivity-module-2"}
+local PROD_SHOP = {["processing-unit"] = true, ["low-density-structure"] = true, ["rocket-fuel"] = true}
+local PROD_AREAS = {
+  "lab",
+  "c-processing/processing-unit", "c-structure/low-density-structure", "c-fuel/rocket-fuel",
+  "purple/production-science-pack", "c-utility/utility-science-pack", "blue/chemical-science-pack",
+  "c-advanced/advanced-circuit", "advanced/advanced-circuit",
+}
+local function prods(st)
+  if not st.hand or not st.crew_up or K.locked("productivity-module") then return end
+  if st.wanting and game.tick - st.wanting < 1200 then return end
+  local red = st.stock_seen and st.stock_seen["advanced-circuit"] or 0
+  if red < 60 then return end
+  for _, l in ipairs{st.queue, st.active} do
+    for _, id in ipairs(l) do if st.units[id].kind == "up-prod" then return end end
+  end
+  local tier = not K.locked("productivity-module-2") and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
+  local item, s = PROD_MOD[tier], E.surface()
+  local function need_mod(m)
+    if not (m and m.valid) then return false end
+    local inv = m.get_module_inventory()
+    if not inv or #inv == 0 or inv.get_item_count(item) >= #inv then return false end
+    if inv.get_item_count(PROD_MOD[2]) >= #inv then return false end
+    if s.find_entities_filtered{name = "item-request-proxy", position = m.position, radius = 0.5, limit = 1}[1] then return false end
+    return inv.can_insert{name = item, count = 1}
+  end
+  local list, slots, tag = {}, 0, nil
+  local function push(n, x, y, m)
+    local k = prototypes.entity[n] and prototypes.entity[n].module_inventory_size or 0
+    if k > 0 and slots < 16 and need_mod(m) then
+      list[#list + 1] = {n = n, x = x, y = y, e = m}
+      slots = slots + k
+    end
+  end
+  -- 1. Labs first (highest multiplier in the game: stretches every science pack color).
+  -- Scan st.units directly so labs get moduled immediately at crew_up instead of waiting for learn() to pass every earlier undone unit.
+  for _, u in ipairs(st.units) do
+    if u.done and u.kind == "lab" and not u.remove then
+      for _, e in pairs(u.ents) do
+        if e.n == "lab" then
+          local m = (e.e and e.e.valid) and e.e or s.find_entity("lab", {e.x, e.y})
+          push("lab", e.x, e.y, m)
+        end
+      end
+    end
+  end
+  if #list > 0 then tag = "lab" end
+  local space_busy = (st.orbit and st.orbit.step ~= "run")
+    or (st.ship and st.ship.step ~= "run" and not (st.hand and st.hand.away))
+    or (st.wanting and game.tick - st.wanting < 1200)
+  -- 2. Workshop rocket-part benches (PU, LDS, rocket-fuel) — only once red circuits have headroom and no platform/ship is waiting
+  if #list == 0 and not space_busy and red >= 100 then
+    for _, u in ipairs(st.units) do
+      if u.done and u.kind == "shop" and not u.remove then
+        for _, e in pairs(u.ents) do
+          if e.recipe and PROD_SHOP[e.recipe] then
+            local m = (e.e and e.e.valid) and e.e or s.find_entity(e.n, {e.x, e.y})
+            push(e.n, e.x, e.y, m)
+          end
+        end
+      end
+    end
+    if #list > 0 then tag = "shop" end
+  end
+  -- 3. High-value bus rows — once the rocket silo stands and no platform/ship is building
+  if #list == 0 and not space_busy and st.silo and st.silo.valid and red >= 120 and st.areas then
+    for i = 2, #PROD_AREAS do
+      local key = PROD_AREAS[i]
+      local a = st.areas[key]
+      if a and a.step == 0 and #a.work > 0 then
+        for _, r in ipairs(a.work) do
+          local m = (r.e and r.e.valid) and r.e or s.find_entity(r.n, {r.x, r.y})
+          push(r.n, r.x, r.y, m)
+        end
+        if #list > 0 then tag = key; break end
+      end
+    end
+  end
+  if #list > 0 then
+    E.modules(st, "up-prod", list, item, tag)
+    E.log{event = "grow", area = tag, step = item, units = #list}
+  end
+end
 function G.building(st)
   -- (in a new game what was put off until later has time: the labs have none)
   for _, id in ipairs(st.queue) do local u = st.units[id]; if not SIDE[u.kind] and (u.stage or 0) < E.LATER then return true end end
@@ -218,6 +305,7 @@ function G.tick(st, open_line, power_up)
   local t = game.tick - st.t0
   if not st.cfg.upgrade or not st.lab_up or t % 600 >= st.cfg.plan_every then return end
   learn(st); sample(st)
+  prods(st)
   if G.building(st) then return end
   st.grow_t = st.grow_t or game.tick
   if game.tick - st.grow_t < st.cfg.grow_every then return end

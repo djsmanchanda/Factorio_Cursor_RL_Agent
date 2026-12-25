@@ -6,7 +6,7 @@
 package.path = "./?.lua;" .. package.path
 local floor = math.floor
 local SIZE = {crusher = {2, 3}, ["asteroid-collector"] = {3, 3}, ["solar-panel"] = {3, 3}, ["chemical-plant"] = {3, 3}, ["assembling-machine-2"] = {3, 3},
-  ["electric-furnace"] = {3, 3}, ["storage-tank"] = {3, 3}, thruster = {4, 5}, ["gun-turret"] = {2, 2}, accumulator = {2, 2}}
+  ["electric-furnace"] = {3, 3}, ["storage-tank"] = {3, 3}, thruster = {4, 5}, ["gun-turret"] = {2, 2}, accumulator = {2, 2}, ["cargo-bay"] = {4, 4}}
 local function size(n, d) local s = SIZE[n] or {1, 1}; if d == 4 or d == 12 then return s[2], s[1] end return s[1], s[2] end
 local HOLDS = {hub = true, crusher = true, ["asteroid-collector"] = true, ["chemical-plant"] = true, ["assembling-machine-2"] = true, ["electric-furnace"] = true, ["gun-turret"] = true,
   ["transport-belt"] = true, ["underground-belt"] = true}
@@ -22,6 +22,7 @@ local function check(name, ents, tiles, h0, h1)
   for x = h0, h1 do for y = h0, h1 do deck[key(x, y)] = true end end   -- the hub and what comes with it
   for _, e in ipairs(ents) do
     assert(not e.n:find("pole"), name .. ": takes a pole along")
+    assert(e.n ~= "cargo-bay" or e.x % 2 == 0 and e.y % 2 == 0, name .. ": a bay off its grid at " .. e.x .. "," .. e.y)
     local w, h = size(e.n, e.d)
     local x, y = floor(e.x - w / 2 + 0.01), floor(e.y - h / 2 + 0.01)
     for a = x, x + w - 1 do for b = y, y + h - 1 do
@@ -48,6 +49,7 @@ local function check(name, ents, tiles, h0, h1)
     local r = e.n == "long-handed-inserter" and 2 or 1
     for side, way in pairs{["takes from"] = r, ["drops onto"] = -r} do
       local k = key(floor(e.x) + way * DIR[e.d][1], floor(e.y) + way * DIR[e.d][2])
+      if side == "takes from" and occ[k] == "hub" then local b = occ[key(floor(e.x) - r * DIR[e.d][1], floor(e.y) - r * DIR[e.d][2])]; assert(b ~= "transport-belt" or e.filter, name .. ": an arm without a filter puts anything on a belt at " .. e.x .. "," .. e.y) end
       assert(HOLDS[occ[k]], name .. ": the " .. e.n .. " at " .. key(floor(e.x), floor(e.y)) .. " " .. side .. " " .. (occ[k] or "the floor") .. " at " .. k)
     end
   end end
@@ -118,14 +120,39 @@ end
 local ship = require("ship")
 local small, tiles = ship.plan(); check("freighter", small, tiles, -4, 3); plumbing("freighter", small)
 local big, more = ship.plan(true); check("grown freighter", big, more, -4, 3); plumbing("grown freighter", big)
+local S = require("space")
+local function count(tiles) local n = 0; for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end return n end
+-- The hauler: every bay touches the hub or a bay that does, no arm looks into one, and it has as many guns as the freighter.
+local haul, haul_deck = ship.plan(false, true); check("hauler", haul, haul_deck, -4, 3); plumbing("hauler", haul)
+local haul2, haul2_deck = ship.plan(true, true); check("grown hauler", haul2, haul2_deck, -4, 3); plumbing("grown hauler", haul2)
+do
+  local bill, plain, b2, p2 = S.bill(haul), S.bill(small), S.bill(haul2), S.bill(big)
+  assert(bill["cargo-bay"] == ship.BAYS and not plain["cargo-bay"], "bays")
+  for _, n in ipairs{"gun-turret", "solar-panel", "accumulator", "crusher", "thruster"} do assert(bill[n] == plain[n] and b2[n] == p2[n], "the hauler has fewer of " .. n) end
+  local box, joined = {{-4, -4, 3, 3}}, {true}
+  for _, e in ipairs(haul) do if e.n == "cargo-bay" then box[#box + 1] = {e.x - 2, e.y - 2, e.x + 1, e.y + 1} end end
+  for _ = 1, #box do for i, a in ipairs(box) do for k, b in ipairs(box) do if joined[k] and not joined[i] then
+    local dx, dy = math.max(a[1], b[1]) - math.min(a[3], b[3]), math.max(a[2], b[2]) - math.min(a[4], b[4])
+    if dx == 1 and dy <= -2 or dy == 1 and dx <= -2 then joined[i] = true end
+  end end end end
+  assert(#joined == #box, "a bay that touches nothing")
+  S.solid(haul_deck); local w = S.solid(ship.plan(false) and select(2, ship.plan(false)))
+  print("hauler tiles", count(haul_deck), "freighter tiles", count(w))
+  assert(count(haul_deck) <= 370, "the hauler has grown to " .. count(haul_deck) .. " tiles")
+end
+for _, pair in ipairs{{haul, haul2, "hauler"}} do
+  local there = {}
+  for _, e in ipairs(pair[2]) do there[e.n .. e.x .. "," .. e.y .. "," .. (e.d or 0) .. (e.recipe or "")] = true end
+  for _, e in ipairs(pair[1]) do assert(there[e.n .. e.x .. "," .. e.y .. "," .. (e.d or 0) .. (e.recipe or "")], "the grown " .. pair[3] .. " has no " .. e.n .. " at " .. e.x .. "," .. e.y) end
+end
 -- It grows without taking anything down, and nothing but asteroids comes before a collector's mouth or behind the thruster.
 local there = {}
 for _, e in ipairs(big) do there[e.n .. e.x .. "," .. e.y .. "," .. (e.d or 0) .. (e.recipe or "")] = true end
 for _, e in ipairs(small) do assert(there[e.n .. e.x .. "," .. e.y .. "," .. (e.d or 0) .. (e.recipe or "")], "the grown freighter has no " .. e.n .. " at " .. e.x .. "," .. e.y) end
-for _, t in pairs(more) do for _, e in ipairs(big) do if math.abs(t[1] + 0.5 - e.x) < 2 then
+for _, d in ipairs{{big, more}, {haul2, haul2_deck}} do for _, t in pairs(d[2]) do for _, e in ipairs(d[1]) do if math.abs(t[1] + 0.5 - e.x) < 2 then
   assert(e.n ~= "asteroid-collector" or t[2] + 0.5 > e.y - 1 or t[2] < e.y - 6, "foundation before a collector at " .. t[1] .. "," .. t[2])
   assert(e.n ~= "thruster" or t[2] < e.y + 2.5, "foundation behind the thruster at " .. t[1] .. "," .. t[2])
-end end end
+end end end end
 -- The tiles are what it costs: a rocket lifts fifty of them.
 local n = 0
 for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end
@@ -188,7 +215,6 @@ local function lanes(name, ents)
   return n, home
 end
 -- The science platform grows: each size holds all of the one before it, leaves the mouths of its collectors open and encloses no empty space.
-local S = require("space")
 local before, deck = {}, {}
 for i, z in ipairs(S.SIZES) do
   local name = "science platform " .. i

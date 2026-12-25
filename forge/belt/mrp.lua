@@ -291,11 +291,18 @@ function M.plan(st, needs, stock)
   local phys = {}
   for k, v in pairs(stock) do phys[k] = v end
   local room, own = Ring.room(st)   -- what comes by belt is nobody's work here, and no chest has to hold it
-  -- Machines that wait for a thing the loop has run out of. (All twenty-two once had begun one circuit each and waited for cable, for two hundred thousand ticks, while a
-  -- full rocket stood ready for five solar panels and ninety tiles.)
-  local wait = {}
-  for _, p in pairs(st.pairs) do for s = 1, 2 do local c = p[s]; for _, j in pairs{c and c.job, c and c.next} do
-    for ing in pairs(j.i or {}) do if room[ing] and room[ing] < j.i[ing] then wait[ing] = (wait[ing] or 0) + 1 end end
+  -- Machines that wait for a thing the loop has run out of, or recipes that already have a machine sitting idle waiting for ingredients.
+  -- (All twenty-two once had begun one circuit each and waited for cable, or five machines sat at 0% waiting for assembling-machine-1.)
+  local wait, stuck_item, now_t = {}, {}, game.tick
+  local ring_on = st.ring and st.ring.on
+  local SHORT_ST = defines and defines.entity_status and defines.entity_status.item_ingredient_shortage
+  for _, p in pairs(st.pairs) do for s = 1, 2 do local c = p[s]; if c then
+    if ring_on and c.job and c.m and c.m.valid and SHORT_ST and c.m.status == SHORT_ST and now_t - (c.job.t or now_t) > 900 + 60 * (c.t or 1) / (c.speed or 0.75) then
+      stuck_item[c.job.item] = (stuck_item[c.job.item] or 0) + 1
+    end
+    for _, j in pairs{c.job, c.next} do
+      for ing in pairs(j.i or {}) do if room[ing] and room[ing] < j.i[ing] then wait[ing] = (wait[ing] or 0) + 1 end end
+    end
   end end end
 
   local dem, list, use
@@ -336,7 +343,7 @@ function M.plan(st, needs, stock)
     dem, list, use = {}, {}, {}
     for _, n in ipairs(group) do need(n[1], n[2], 0) end
     for _, d in ipairs(list) do
-      while d.n > 0 and #idle > 0 do
+      while d.n > 0 and #idle > 0 and (stuck_item[d.item] or 0) < 2 do
         local k = d.n
         -- A rocket silo takes a thousand plates of steel, and all chests together hold hardly more. It is begun with four hundred and gets the rest as it comes:
         -- waiting for the whole heap kept that and everything after it from the steel for up to two hundred thousand ticks.

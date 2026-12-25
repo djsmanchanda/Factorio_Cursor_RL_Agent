@@ -14,6 +14,7 @@ local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, mat
 local N, EA, SO, W = 0, 4, 8, 12
 local V = {}
 V.PACK = "metallurgic-science-pack"
+V.FLOW = {"tungsten-carbide", "tungsten-plate"}
 V.DIG = {["tungsten-ore"] = true, calcite = true}   -- by the engineer's hand
 V.GATHER = {"calcite", "tungsten-ore"}
 V.DUG = {["tungsten-ore"] = true, calcite = true, ["tungsten-carbide"] = true}   -- never ordered from home
@@ -25,7 +26,9 @@ V.MADE = {
 V.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}   -- for two rockets
 -- to mend what a demolisher flattens: comes with the first load and is kept in stock
 V.LOAD = 800                        -- packs that are worth a flight
-V.SPARE = {["transport-belt"] = 60, ["underground-belt"] = 12, ["fast-underground-belt"] = 8, ["medium-electric-pole"] = 5, ["big-electric-pole"] = 5, pipe = 20, ["pipe-to-ground"] = 6, ["electric-mining-drill"] = 1, inserter = 2, ["repair-pack"] = 50}
+V.SPARE = {["transport-belt"] = 60, ["underground-belt"] = 12, ["fast-underground-belt"] = 8, ["medium-electric-pole"] = 5, ["big-electric-pole"] = 5, pipe = 20, ["pipe-to-ground"] = 6, ["electric-mining-drill"] = 1, inserter = 2, ["repair-pack"] = 50,
+  -- (seven underground belts broke one after the other, and the works stood still for a hundred thousand ticks: the engineer makes them by hand, but the last plates were gone)
+  ["iron-plate"] = 300, ["iron-gear-wheel"] = 60}
 -- Guaranteed opening items in build order, for pre-loading the freighter before the planet is surveyed.
 V.OPEN = {
   {"cargo-landing-pad", 1}, {"roboport", 1}, {"medium-electric-pole", 12}, {"storage-chest", 2},
@@ -36,6 +39,10 @@ V.OPEN = {
   {"transport-belt", 60}, {"underground-belt", 12}, {"fast-underground-belt", 8},
   {"pipe", 20}, {"pipe-to-ground", 6}, {"big-electric-pole", 5}, {"electric-mining-drill", 1},
   {"repair-pack", 50}, {"iron-gear-wheel", 20}, {"iron-plate", 200},
+  -- the rest of the colony without its silo, the least it took on three maps: a hold with bays has room for it, and the rockets are free while the labs still look for the way
+  {"solar-panel", 24}, {"accumulator", 26}, {"roboport", 10}, {"electronic-circuit", 120}, {"steel-plate", 200}, {"refined-concrete", 80}, {"lubricant-barrel", 2}, {"assembling-machine-2", 2},
+  {"electric-engine-unit", 40}, {"advanced-circuit", 40}, {"electric-mining-drill", 14}, {"iron-gear-wheel", 400}, {"iron-plate", 860}, {"medium-electric-pole", 12}, {"big-electric-pole", 24},
+  {"inserter", 3}, {"bulk-inserter", 1}, {"substation", 1}, {"speed-module", 2},
 }
 V.WATCH = {"tungsten-ore", "calcite", "coal", "carbon", "tungsten-carbide", "tungsten-plate", V.PACK, "foundry", "big-mining-drill"}
 local function k2(x, y) return x * 4096 + y end

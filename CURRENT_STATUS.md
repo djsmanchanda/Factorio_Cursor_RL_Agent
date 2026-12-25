@@ -282,6 +282,48 @@ a round on average against 56,000, 33 journeys to Vulcanus against 28. First pac
 maps, the buffer chests alone (with the old way of loading) on four, but freed the engineer on one map only. Played without 48e946b8. All 17 Forge test files and the fast gate (940) passed.
 Open: finished rockets are now what is waited for more often; the fleet of logistic robots is at its limit of 200. Lifecycle: new Forge worlds; saves can be continued with it.
 
+## 2026-12-25 21:27 IST — Forge belt factory: second arms and a lighter engineer, everything up to the freighter sooner on all five maps
+Worked out and offered by the thread "Boosting player productivity", tested here.
+- Machines whose one arm could not keep up get a second at a free place: gears, circuits (now three of cable to two), rails, structures, processing units; four machines for platform tiles.
+- The engineer carries what the present stage takes, nothing for space, looks ahead at the next eight pieces when at the chests, counts what the pockets hold only once, and makes things while
+  walking. The mall puts no third machine on a part when two already wait for its ingredients. The tile area is opened together with the silo.
+Evidence, five maps, one game each from scratch to 1.5 million, against 6e5f41a3: blue science 388/421/348/452/435 thousand against 411/452/392/461/488; silo 730/801/765/815/900 against
+748/810/811/919/943; white science 811/1,006/954/1,018/1,066 against 933/981/938/1,055/1,228; freighter finished 964/1,114/1,073/1,131/1,255 against 1,057/1,160/1,082/1,208/1,418; landed at
+1,126/1,280/-/1,285/1,467 against 1,178/1,262/1,218/1,415/none (map 3 was stopped by the memory guard at 1,168,000). All 17 Forge test files and the fast gate (940) passed.
+Tried and dropped the same evening: fast inserters before automation-2 with the belt zone opened whole (landings between 101,000 sooner and 179,000 later); 350 instead of 200 logistic robots
+after departure (no milestone sooner). Lifecycle: new Forge worlds only.
+
+## 2026-12-25 22:00 IST — Forge belt factory: a hauler for the first journey, a freighter on a fixed schedule after it
+- The engineer rides on a hauler of its own with two cargo bays (99 slots): it takes all that Vulcanus begins with, and on its second journey the material of the rocket silo there. Then a smaller
+  freighter is built and flies between the two for good, on the game's own schedule and conditions ([liner.lua](forge/belt/liner.lua)). The user's way.
+Evidence, five maps, one game each from saves of 6e5f41a3 before its ship was drawn (900,000 to 1.2 million) to 2.0 million, against 6e5f41a3: first packs of Vulcanus at home
+1,639/1,507/1,460/1,729 thousand on maps 1 to 4 against 1,662/1,767/1,625/1,742; the colony done 1,670/1,538/1,500/1,764 against 1,709/1,767/1,669/1,836. The memory guard stopped maps 2 and 5 at
+1,539,000 and 1,596,000; map 5 has no packs in either by then. The engineer leaves 35,000 to 114,000 later. Joined with f77bbe7b afterwards and tested, not played yet. All 18 Forge test files
+and the fast gate (940) passed.
+Open: Gleba is reached no sooner (1,920/1,785/1,996 against 1,847/1,801/1,951 on maps 1, 3 and 4): the engineer is flown home first and the next kit is loaded only then. Lifecycle: new Forge
+worlds; in a running game only before its first ship is drawn.
+
+## 2026-12-26 00:13 IST — Forge belt factory: a missing barrel no longer holds the hauler
+- A load waited until all of it lay at home: on map 5 two barrels of lubricant and some red circuits kept the last three rockets on the ground for 290,000 ticks, with robots and a port for the
+  colony in them. After 15,000 ticks without a rocket the waiting loads are packed anew: what is there goes, what the colony cannot begin without waits by itself, the rest comes later
+  (`repack` in [expedition.lua](forge/belt/expedition.lua)).
+Evidence, five maps from saves of 0564e077 before the hauler was loaded (1.0 to 1.3 million) to 1.85 million: landed at 1,589,000 on map 5 against 1,805,000; 1,237/1,308 on maps 1 and 2 against
+1,237/1,301; 1,322 on map 3, where the round before was stopped. The memory guard stopped map 4. On map 2 Gleba was reached at 1,712,000, the soonest so far.
+0564e077 from scratch to 2.0 million, for the record: silo 732/788/765/842/918, white science 885/988/914/981/1,159, landed 1,237/1,301/-/1,325/1,805, first packs of Vulcanus at home
+1,656/1,510/-/1,530/none (maps 2, 3 and 4 stopped by the memory guard at 1,756, 1,193 and 1,672 thousand).
+Tried and kept back: steel that no longer dries up on the mall loop (on it in 98% of the reports against 46%): from scratch silo 748/802/820/829/932, no gain. All 18 Forge test files and the
+fast gate (940) passed. Open: why no lubricant was barrelled on map 5 for 300,000 ticks. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-26 00:24 IST — Forge belt factory: robots see the chests for barrels and refined concrete
+- The machine for lubricant barrels on map 5 stood full of lubricant for 300,000 ticks: its chest asked for empty barrels 31 tiles from the nearest roboport. Ports for chests out of sight were
+  put up for the mall, the taps and the workshop only; machines that take a fluid count now as well ([fleet.lua](forge/belt/fleet.lua)).
+Evidence: that game continued from 1.4 million: the port stands and four barrels lie in the chest at 1.5 million; before, nothing by 1.7 million. Landing unchanged (1,589,000), as the hauler no
+longer waits for them. All 18 Forge test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-26 00:46 IST — Forge: a limit for games at once on one machine
+- `forge.turn()` ([forge.py](forge/forge.py)): with a number in `data/forge-lab/at_once` no more games of the lab's engine than that run at once, tests and a visible one included. Starship has 2 (user).
+Evidence: three games started at once ran two and one; all 18 Forge test files passed with two at most at any moment; fast gate (940) passed. Lifecycle: nothing.
+
 ## 2026-12-25 21:19 IST — Forge belt factory brings electromagnetic science home from Fulgora
 - [Fulgora](forge/belt/FULGORA.md) chooses a scrap plateau, builds under lightning rods and recycles excess on independent loops. The electrolyte plant gets its inlet pipes last, keeping oil out of the solution line while it turns.
 Evidence: isolated 2.1.28 landings on Miniship with supplied kit and pickup ship. Playground (test-fulgora-85192, saved at 46,800 and reloaded) and rich-1 (fg96-rich8) made their first packs at 182,700/191,640 and delivered 200 to Nauvis at 540,720/535,560. No damage or day without recycling after startup. With all useful taps closed for three days they consumed another 4,012/3,184 scrap. Both plans, 10 Lua tests, 40 non-slow Forge tests and the fast gate (939 passed, one skipped) passed.
