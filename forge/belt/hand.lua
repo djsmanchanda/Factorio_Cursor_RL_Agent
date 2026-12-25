@@ -1638,19 +1638,28 @@ function H.tick(st)
       h.cool = now + 60
       return
     end
-    -- until the nest is gone and all is quiet
-    if x and x.valid or #s.find_enemy_units({d.x, d.y}, 28, E.force()) > 0 and now - d.quiet < 3600 then
-      if now - d.quiet < 5400 then return end
+    -- A second wave can arrive from beyond the nest. Keep the guns
+    -- deployed through a quiet interval and check again before retrieval.
+    if not d.check or now >= d.check then
+      d.check = now + 15
+      if x and x.valid or #s.find_enemy_units(c.position, 36, E.force()) > 0 then d.safe = nil
+      else d.safe = d.safe or now end
     end
-    -- out of reach behind some lake: another one, then
-    if x and x.valid then spare_it(h, d.x, d.y) end
+    if not d.safe or now - d.safe < 180 then
+      if now - d.quiet < 5400 then return end
+      -- Do not walk into a defended nest just because the timer expired.
+      spare_it(h, d.x, d.y)
+      h.dig, h.dig_e, h.flee = nil, nil, true
+      go(st, h, st.base.x + 6, st.base.y + 8, 5)
+      return
+    end
     if not d.loot then d.loot = now; h.mined = h.mined or {}; h.mined[d.n] = true; h._tv = (h._tv or 0) + 1; go(st, h, d.x, d.y, 2) end
     if h.goal and now - d.loot < 1200 then walk(st, h); return end
     for _, i in pairs(s.find_entities_filtered{type = "item-entity", position = {d.x, d.y}, radius = 14}) do
       if i.valid and i.stack.valid_for_read and i.stack.name == "pentapod-egg" then
         local q = c.insert{name = i.stack.name, count = i.stack.count}
         d.got = (d.got or 0) + q
-        if q >= i.stack.count then i.destroy() end
+        if q >= i.stack.count then i.destroy() elseif q > 0 then i.stack.count = i.stack.count - q end
       end
     end
     for _, g in ipairs(d.guns) do if g.valid then c.mine_entity(g, true) end end
@@ -1658,6 +1667,10 @@ function H.tick(st)
     E.log{event = "nest", n = d.n, eggs = d.got or 0, took = now - d.t}
     h.sites["pentapod-egg"] = nil
     h.dig, h.dig_e, h.goal = nil, nil, nil
+    if (d.got or 0) > 0 then
+      h.flee = true
+      go(st, h, st.base.x + 6, st.base.y + 8, 5)
+    end
     return
   end
   if h.dig then

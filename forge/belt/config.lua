@@ -210,18 +210,31 @@ function M.load(arg)
     over.scratch = nil
     for k, v in pairs(over) do cfg[k] = v; cfg.given[k] = true end
   end
-  -- Only an itinerary that asks for Aquilo needs the uranium industry. Keep
-  -- explicit research orders intact, including the final repeatable goal.
+  -- Keep the first flight's research path intact. Goals are searched for
+  -- prerequisites even when all of the earlier goals are waiting on science.
   if cfg.given.planets and not cfg.given.goals then
-    for _, name in ipairs(cfg.planets or {}) do if name == "aquilo" then
-      local goals = cfg.start == "scratch" and cfg.scratch.set.goals or cfg.goals
-      local copy = {}
-      for i = 1, #goals-1 do copy[i] = goals[i] end
-      for _, tech in ipairs{"uranium-mining", "nuclear-power", "planet-discovery-aquilo", goals[#goals]} do copy[#copy+1] = tech end
-      cfg.goals, cfg.given.goals = copy, true
-    end end
+    for _, name in ipairs(cfg.planets or {}) do
+      if name == "aquilo" then cfg.polar_pending = true end
+    end
   end
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg
+end
+function M.research_goals(st)
+  local cfg = st.cfg
+  if cfg.polar_pending then
+    local first = st.trips and st.trips[1]
+    -- An Aquilo-only voyage needs the prerequisites before its own landing.
+    if cfg.start ~= "scratch" or cfg.planets[1] == "aquilo" or (first and first.col and first.col.landed) then
+      local goals, old = {}, cfg.goals
+      for i = 1, #old - 1 do goals[i] = old[i] end
+      for _, tech in ipairs{"uranium-mining", "nuclear-power", "planet-discovery-aquilo", old[#old]} do
+        goals[#goals + 1] = tech
+      end
+      if st.study_i == #old then st.study_i = #goals end
+      cfg.goals, cfg.polar_pending = goals, nil
+    end
+  end
+  return cfg.goals
 end
 return M

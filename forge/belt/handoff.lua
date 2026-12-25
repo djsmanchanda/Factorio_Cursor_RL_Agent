@@ -2,6 +2,39 @@
 -- belongs to science. Only pad and silo inventories can feed its inserters.
 local H = {}
 local function live(x) return x and x.valid end
+
+-- Reserve just the passenger's rocket. The hauler can top up the export
+-- buffer on a later visit. A colony with local rocket production has no
+-- imported ingredients in STOCK and must not request them from Nauvis.
+function H.ride_gap(col, P)
+  local silo, pad = col.silo, col.pad
+  local gap = {}
+  if not live(silo) or not live(pad) or silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then return gap end
+  local input = silo.get_inventory(defines.inventory.crafter_input)
+  local inside = pad.get_inventory(defines.inventory.cargo_landing_pad_main)
+  local parts = math.max(0, 50 - silo.rocket_parts)
+  for _, ingredient in ipairs(prototypes.recipe["rocket-part"].ingredients) do
+    local name = ingredient.name
+    if P.STOCK[name] then
+      local need = parts * ingredient.amount - inside.get_item_count(name) - input.get_item_count(name)
+      if need > 0 then gap[name] = need end
+    end
+  end
+  return gap
+end
+
+function H.reserve(ship, gap, held)
+  local missing, changed = false, false
+  for n, q in pairs(gap) do
+    if (held[n] or 0) < q then
+      missing = true
+      if (ship.all[n] or 0) < q then ship.all[n], changed = q, true end
+      ship.load[n] = math.max(q, ship.load[n] or 0)
+      ship.first[n] = math.max(q, ship.first[n] or 0)
+    end
+  end
+  return missing, changed
+end
 -- A silo with automatic requests can return nil for .logistic_network
 -- even during a successful export. Check coverage on the actual surface.
 local function same(surface, net, x)

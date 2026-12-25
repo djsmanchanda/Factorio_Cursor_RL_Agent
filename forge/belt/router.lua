@@ -230,6 +230,9 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
                 if tv == nil then tv = tile_toll(tx, ty) end
                 if tv >= 0 and not best[tk * 4 + cd - 1] then
                   local g = cg + k + (k > BELT_HOP and fast_cost or 6)
+                  -- Only the buried span is safe. Both mouths used to be
+                  -- free, so successive entrances sat on the patrol itself.
+                  if bad[ck] or bad[ek] then g = g + bad_cost * ((bad[ck] or 0) + (bad[ek] or 0)) end
                   local f = g + (abs(tx - gx) + abs(ty - gy)) * weight
                   nn = nn + 1
                   nx[nn], ny[nn], nd[nn], ng[nn], np[nn], nh[nn] = tx, ty, cd, g, cid, k
