@@ -759,7 +759,7 @@ local function rows(sec, list, from, least, ahead, st)
     local miss = max(1, list[n] - holds(st, n))
     local there = net and net.get_item_count(n) or 0
     if there > 0 then miss = min(miss, max(1, floor(0.8 * there))) end
-    if st.cfg.export_kit and from == (storage.world or "nauvis") and not least then
+    if st.cfg and st.cfg.export_kit and from == (storage.world or "nauvis") and not least then
       -- The engine will not start an automatic delivery whose minimum
       -- exceeds the free hub slots. Accept a partial load in a crowded hub.
       local size = prototypes.item[n].stack_size
